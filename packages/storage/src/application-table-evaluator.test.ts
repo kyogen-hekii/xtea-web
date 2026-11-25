@@ -1237,13 +1237,14 @@ for (const route of borrowedXf000Routes) {
     { event: 'AR', phase: 'BR()', call: 'next()', result: true },
     { event: 'BC', phase: 'BR()', call: 'insert()', result: 0 },
     { event: 'BC', phase: 'BR()', call: 'insert(true)', result: 0 },
+    { event: 'BC', phase: 'BR()', call: 'insert()', result: 0, syntax: true },
     { event: 'AC', phase: '', call: 'insert()', result: 1 },
     { event: 'AU', phase: '', call: 'update()', result: 1 },
     { event: 'AD', phase: '', call: 'delete()', result: 1 },
     { event: 'AC', phase: '', call: 'insert()', result: 1, setter: true },
   ])(
-    `3b ${route}: $event/$phase $call returns $result (direct setter=$setter) and can commit after shared rewind`,
-    async ({ event, phase, call, result, setter }) => {
+    `3b ${route}: $event/$phase $call returns $result (setter=$setter, syntax=$syntax) and can commit after shared rewind`,
+    async ({ event, phase, call, result, setter, syntax }) => {
       const f = evFixture(
         route,
         `
@@ -1270,7 +1271,7 @@ for (const route of borrowedXf000Routes) {
             `
         ${insertBorrowed(4, 'rule')}
         session.setAttribute('RULE',note(1)+':'+note(2)+':'+note(3));
-        ${setter ? "ev.setErrorAndCloseFunction(); session.setAttribute('RULE_TAIL','ran');" : `throw Error('ordinary ${event}');`}
+        ${setter ? "ev.setErrorAndCloseFunction(); session.setAttribute('RULE_TAIL','ran');" : syntax ? "ev.evalScript('dynamic BC', 'var x = ;');" : `throw Error('ordinary ${event}');`}
       `,
           ),
           ...(event === 'AR'
@@ -1283,7 +1284,13 @@ for (const route of borrowedXf000Routes) {
         const ended = await run.start();
         expect(ended, ended.kind === 'failed' ? ended.error.message : '').toMatchObject({
           kind: 'returned',
-          diagnostics: setter ? [] : [expect.stringContaining('ordinary ' + event)],
+          diagnostics: setter
+            ? []
+            : [
+                expect.stringContaining(
+                  syntax ? 'dynamic BC: Unexpected token' : 'ordinary ' + event,
+                ),
+              ],
           result: { returnMap: { RESULT: result, CODE_AT_RETURN: '99', RETURN_CODE: '99' } },
         });
         if (event === 'AR') expect(ended).toMatchObject({ result: { returnMap: { FIELD: 'A' } } });
@@ -1359,6 +1366,67 @@ for (const route of borrowedXf000Routes) {
         expect(ended.receipts.map(({ auditRows }) => auditRows)).toEqual([1, 1]);
         expect(await run.start()).toBe(ended);
         expect(f.committed()).toEqual(b);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test.each([false, true])(
+    `3b r1 ${route}: real owner DELETE checkOnly and readonly refusal (readonly=%s)`,
+    async (readonly) => {
+      const f = evFixture(
+        route,
+        `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      ${insertBorrowed(3, 'A')}
+      ${evCreate} ${evRead}
+      let count;
+      try { count=ev.delete(${!readonly}); }
+      catch(error) { try { instance.commit(); } catch (denied) {} throw Error('replacement after denied checkpoint'); }
+      instance.returnMap.put('COUNT',count);
+      instance.returnMap.put('TARGET',note(1));
+      ${borrowedRead}
+    `,
+        [
+          evRule('AD marker', 'AD', '', "session.setAttribute('AD','unexpected');"),
+          evRule('BD marker', 'BD', 'BR()', "session.setAttribute('BD','ran');"),
+        ],
+      );
+      try {
+        if (readonly) f.document.tables.find(({ id }) => id === evTable)!.attributes.NoUpdate = 'T';
+        const done = await f.run().start();
+        const p = evPrefix(f);
+        expect(f.committed()).toEqual(p);
+        expect(done.receipts).toEqual(f.workspace.receipts);
+        expect(done.receipts).toHaveLength(1);
+        expect(done.diagnostics).toEqual([]);
+        expect(f.session.attributes).not.toHaveProperty('AD');
+        if (readonly) {
+          expect(done).toMatchObject({
+            kind: 'failed',
+            error: { message: 'このテーブルは更新禁止です。' },
+          });
+          if (done.kind === 'failed') expect(isTerminalHostError(done.error)).toBe(true);
+          expect(f.session.attributes).not.toHaveProperty('BD');
+          expect(f.pending()).toEqual(p);
+          expect(f.workspace.calls).toEqual(['commit', 'rebase', 'discard']);
+        } else {
+          expect(done).toMatchObject({
+            kind: 'returned',
+            result: { returnMap: { RETURN_CODE: '00', COUNT: 0, TARGET: 'P' } },
+          });
+          expect(f.session.attributes.BD).toBe('ran');
+          const a = f.pending();
+          expect(a.rows).toEqual([...p.rows, { ID: 3, NOTE: 'A' }]);
+          expect(a.audit.slice(0, p.audit.length)).toEqual(p.audit);
+          expect(borrowedAuditDelta(p, a)).toEqual([borrowedAuditEntry('insert', 3, null, 'A')]);
+          expect(borrowedVersionTokens(a)).toEqual({
+            ...borrowedVersionTokens(p),
+            '["3"]': expect.any(String),
+          });
+          expect(f.workspace.calls).toEqual(['commit', 'rebase']);
+        }
       } finally {
         await f.close();
       }
@@ -1507,7 +1575,7 @@ for (const route of borrowedXf000Routes) {
     },
   );
 
-  test.each(['audit', 'version', 'cleanup'] as const)(
+  test.each(['audit', 'version', 'cleanup', 'policy'] as const)(
     `3b ${route}: %s failure cannot be normalized or caught into an explicit commit`,
     async (fault) => {
       const f = evFixture(
@@ -1519,7 +1587,12 @@ for (const route of borrowedXf000Routes) {
       try { ev.insert(); instance.returnMap.put('RETURNED',true); } catch (error) {}
       try { instance.commit(); } catch (error) {}
     `,
-        [evRule('AC', 'AC', '', "session.setAttribute('AC','ran');")],
+        [
+          evRule('AC', 'AC', '', "session.setAttribute('AC','ran');"),
+          ...(fault === 'policy'
+            ? [evRule('BC policy refusal', 'BC', 'BR()', "ev.evalScript('policy','arguments');")]
+            : []),
+        ],
       );
       const unbind = bindRuntimeOperatorStatements(f.db, () => {});
       const exec = f.db.exec.bind(f.db);
@@ -1542,7 +1615,11 @@ for (const route of borrowedXf000Routes) {
         if (done.kind !== 'failed') throw Error('Expected terminal failure');
         expect(isTerminalHostError(done.error)).toBe(true);
         expect(done.error.message).toContain(
-          fault === 'cleanup' ? '保存点の復旧に失敗' : fault + ' fault',
+          fault === 'cleanup'
+            ? '保存点の復旧に失敗'
+            : fault === 'policy'
+              ? 'arguments'
+              : fault + ' fault',
         );
         expect(f.session.attributes.AC).toBe(fault === 'cleanup' ? 'ran' : undefined);
         const p = evPrefix(f);

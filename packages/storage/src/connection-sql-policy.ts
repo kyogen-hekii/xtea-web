@@ -11,6 +11,7 @@ type Policies = {
   credentialSource?: { document: string; table: string };
   scopes: Authorizer[];
   managedAttach?: boolean;
+  credentialReadProbe?: { denied: boolean };
 };
 const policies = new WeakMap<DatabaseSync, Policies>();
 const lower = (value: string | null) => value?.toLowerCase() ?? '';
@@ -83,7 +84,11 @@ function install(db: DatabaseSync, state: Policies) {
           const decision = managedAttach
             ? constants.SQLITE_OK
             : credentialSqlDecision(state.credential, code, a, b, schema);
-          if (decision !== constants.SQLITE_OK) return decision;
+          if (decision !== constants.SQLITE_OK) {
+            if (code === constants.SQLITE_READ && state.credentialReadProbe)
+              state.credentialReadProbe.denied = true;
+            return decision;
+          }
           for (const scope of state.scopes) {
             const result = scope(code, a, b, schema, trigger);
             if (result !== constants.SQLITE_OK) return result;
@@ -200,6 +205,24 @@ export function credentialSqlColumns(db: DatabaseSync, document: string, table: 
   return state?.credentialSource?.document === document && state.credentialSource.table === table
     ? state.credential.map((rule) => rule.column)
     : [];
+}
+
+/** Observe a denial from the installed credential policy during a synchronous
+ * prepare. This conveys provenance only; it never grants access. */
+export function probeCredentialRead<T>(
+  db: DatabaseSync,
+  evidence: { denied: boolean },
+  prepare: () => T,
+): T {
+  const state = policies.get(db);
+  if (!state) return prepare();
+  const previous = state.credentialReadProbe;
+  state.credentialReadProbe = evidence;
+  try {
+    return prepare();
+  } finally {
+    state.credentialReadProbe = previous;
+  }
 }
 
 /** Temporary operator read restrictions compose with, and restore, the persistent

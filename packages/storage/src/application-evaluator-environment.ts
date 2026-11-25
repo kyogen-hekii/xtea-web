@@ -4,7 +4,7 @@ import type {
   EvaluatorRequest,
   TableEvaluators,
 } from './application-table-evaluator';
-import { terminalHostError } from './errors';
+import { isTerminalHostError, terminalHostError } from './errors';
 
 /** Only owner-bound VM bridges call this adapter. The numeric Evaluator ID
  * cannot redirect a retained Evaluator to another receiver (e.g. SubList). */
@@ -24,7 +24,16 @@ export function ownerEvaluatorBoundary(
   return {
     program(input: EvaluatorProgramRequest) {
       ownerOf(input.id);
-      return registry.program(input);
+      try {
+        return registry.program(input);
+      } catch (error) {
+        // The host parser runs before guest eval. Send only its ordinary
+        // syntax failure back as script data, not a terminal bridge fault.
+        // Policy refusals have already been marked by retainedOwnerProgram.
+        if (isTerminalHostError(error)) throw error;
+        if (error instanceof SyntaxError) return { syntaxError: error.message };
+        throw error;
+      }
     },
     request(input: EvaluatorRequest) {
       if (input.action === 'create') {
@@ -321,12 +330,18 @@ export const evaluatorEnvironment = `
       return result;
     }
     values(scoped=false) { return this.#values(!!scoped); }
+    #program(request) {
+      const program=__evaluatorParse(__evaluatorCompile(request));
+      if(__evaluatorHasOwner && program && __evaluatorHasOwn(program,'syntaxError'))
+        throw new SyntaxError(program.syntaxError);
+      return program;
+    }
     evalScript(name,text) {
       // An object is not a diagnostic label. Extract primitive text before
       // entry, without invoking valueOf, toString or Symbol.toPrimitive.
       const label=name===null || __arrayIncludes(['string','number','boolean','bigint','undefined','symbol'],typeof name) ? __evaluatorString(name) : 'evalScript';
       return this.#withFields(()=>{ try {
-        const program=__evaluatorParse(__evaluatorCompile('{"id":'+this.#id+',"text":'+__evaluatorQuote(__evaluatorString(text))+'}'));
+        const program=this.#program('{"id":'+this.#id+',"text":'+__evaluatorQuote(__evaluatorString(text))+'}');
         if(program!==null) return this.#run(program.text,program.names);
       } catch(error) {
         // Decorate in place: the host tracks protected-read provenance by
@@ -359,7 +374,7 @@ export const evaluatorEnvironment = `
     #event(event,phase) { this.#withFields(()=>{
       const prefix='{"id":'+this.#id+',"event":'+__evaluatorQuote(event)+',"phase":'+__evaluatorQuote(phase)+',"index":';
       for(let i=0;;i++) {
-        const program=__evaluatorParse(__evaluatorCompile(prefix+i+'}'));
+        const program=this.#program(prefix+i+'}');
         if(program===null) break;
         this.#run(program.text,program.names);
       }

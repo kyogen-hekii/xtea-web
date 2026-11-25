@@ -37,7 +37,7 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { useApi, readResponse, errorMessage } from './api';
+import { useApi, readResponse, errorMessage, ListClosedError } from './api';
 import { Loading, Modal, Notice } from './components';
 import { ExecutionMessage } from './ExecutionMessage';
 import { MetadataFilters } from './MetadataFilters';
@@ -286,6 +286,16 @@ export function FunctionPrompt({
   const [direction, setDirection] = useState<'asc' | 'desc'>(initialQuery?.direction ?? 'asc');
   const [error, setError] = useState('');
   const [selectedRows, setSelectedRows] = useState(selected);
+  const delivery = useRef(0);
+  const listError = (cause: unknown, generation: number) => {
+    if (generation !== delivery.current) return;
+    if (cause instanceof ListClosedError) {
+      delivery.current++;
+      setPage(undefined);
+      setSelectedRows([]);
+    }
+    setError(errorMessage(cause));
+  };
   const [declinedMore, setDeclinedMore] = useState(false);
   // An empty required candidate control is disabled, not an explicit blank
   // selection. Omit only that UI placeholder; forged values still reach the
@@ -309,6 +319,7 @@ export function FunctionPrompt({
     setPage(undefined);
     setDeclinedMore(false);
     setError('');
+    const generation = ++delivery.current;
     const cancel = activityTimeout(() => {
       const query = {
         search,
@@ -331,7 +342,7 @@ export function FunctionPrompt({
               .then(readResponse)
       )
         .then((value) => {
-          if (live) {
+          if (live && generation === delivery.current) {
             setPage(value);
             if (
               multiple &&
@@ -346,12 +357,13 @@ export function FunctionPrompt({
           }
         })
         .catch((error) => {
-          if (live) setError(errorMessage(error));
+          if (live) listError(error, generation);
         });
     }, 180);
     cancelQuery.current = cancel;
     return () => {
       live = false;
+      delivery.current++;
       cancel();
     };
   }, [
@@ -715,6 +727,7 @@ export function FunctionPrompt({
                 className="button secondary"
                 disabled={busy}
                 onClick={async () => {
+                  const generation = delivery.current;
                   try {
                     const query = {
                       search,
@@ -741,10 +754,11 @@ export function FunctionPrompt({
                             },
                           })
                           .then(readResponse);
+                    if (generation !== delivery.current) return;
                     setPage(next);
                     setOffset(next.offset);
                   } catch (error) {
-                    setError(errorMessage(error));
+                    listError(error, generation);
                   }
                 }}
               >
@@ -764,6 +778,7 @@ export function FunctionPrompt({
                     setDeclinedMore(true);
                     if (!loadPage) return;
                   }
+                  const generation = delivery.current;
                   try {
                     const query = {
                       search,
@@ -788,6 +803,7 @@ export function FunctionPrompt({
                             },
                           })
                           .then(readResponse);
+                    if (generation !== delivery.current) return;
                     if (
                       multiple &&
                       onSelectRows &&
@@ -812,7 +828,7 @@ export function FunctionPrompt({
                           : { ...page, hasMore: false },
                     );
                   } catch (error) {
-                    setError(errorMessage(error));
+                    listError(error, generation);
                   }
                 }}
               >

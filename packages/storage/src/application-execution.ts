@@ -102,7 +102,7 @@ import {
 } from './application-table-operator';
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { missingReferenceValue } from './application-record-values';
-import { validateHeaderKeyDialogValue } from './application-header-key-input';
+import { NullHeaderKey, validateHeaderKeyDialogValue } from './application-header-key-input';
 import {
   bindSession,
   runtimeApplication,
@@ -130,6 +130,7 @@ import {
   applicationBatchRows,
   applicationValidateBatchRows,
   applicationPersistBatchRow,
+  applicationUpdateBorrowedBatch,
   BatchAfterWriteError,
   applicationFilterMetadata,
   currentApplicationRevision,
@@ -137,6 +138,8 @@ import {
   referenceOptions,
   RecordInvocation,
   HeaderInvocation,
+  type UnloadedHeaderDialog,
+  type HeaderTreeOffer,
   AggregateFrame,
   AggregateDeleteVeto,
   AggregateStorageWriteError,
@@ -547,6 +550,7 @@ type RetainedCheckResult<T> =
   | { kind: 'refused'; error: StorageError };
 type RetainedAggregateAction =
   | { kind: 'save'; input: () => AggregateWrite }
+  | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
   | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
   | {
       kind: 'remove';
@@ -644,7 +648,17 @@ type SelectionQuery = Omit<
 type BorrowedSelectionReply =
   | { action: 'search'; operationId: string; query: SelectionQuery }
   | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
   | { action: 'close' };
+
+type BorrowedBatchRegistration = Readonly<{
+  present: (offer: {
+    stepId: string;
+    dialog: BatchDialog;
+  }) => Promise<ExecutionReply & { operationId: string }>;
+  /** Host-only native main flag observation; never taken from a SubList reply or Map. */
+  mainIsClosing?: () => boolean;
+}>;
 
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
@@ -672,6 +686,16 @@ type BorrowedXf000Options = Readonly<{
   ) => TableOperatorConstruction;
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** Explicit host registration for the retained XF300 owner (direct or nested). */
+  header?: (
+    turn: Readonly<{
+      stepId: string;
+      dialog: ScriptDialog | UnloadedHeaderDialog;
+      tree?: readonly HeaderTreeOffer[];
+    }>,
+  ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
+  /** 6b's private retained edit transport, registered independently of main reads. */
+  batch?: BorrowedBatchRegistration;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -737,6 +761,7 @@ export class BorrowedXf000Execution {
     frame: BorrowedFrame;
     step: { stepId: string; approvalId: string; revision: string; epoch: WorkspaceEpoch };
     current: () => boolean;
+    assertFresh?: () => void;
     continuation: ReturnType<typeof deferred<boolean>>;
   }>;
   #consoles = new Map<string, ParkedConsole>();
@@ -775,6 +800,7 @@ export class BorrowedXf000Execution {
       ...options,
       consoleClock: options.consoleClock && Object.freeze({ ...options.consoleClock }),
       childAdapters: Object.freeze({ ...options.childAdapters }),
+      batch: options.batch && Object.freeze({ ...options.batch }),
     });
     this.#parameters = readCallWireParameters(parameters);
   }
@@ -786,6 +812,22 @@ export class BorrowedXf000Execution {
       void this.#run();
     }
     return this.#deliver(this.#initial.promise, this.functionId);
+  }
+
+  /** Trusted 7b child handoff. The coordinator authenticates the live parent
+   * token; no public execution/HTTP request can supply it. */
+  async startFromList(parent: TransactionOwner, functionId: string, transfer?: MapTransfer) {
+    if (this.#started || !this.#options.coordinator.activeEpoch(parent))
+      throw terminalHostError(new Error('Invalid list child handoff.'));
+    this.#started = true;
+    const result = await this.#invoke(
+      this.functionId,
+      () => this.#parameters,
+      { id: randomUUID(), owner: parent, functionId, depth: 0 },
+      transfer,
+    );
+    for (const id of this.#contentFunctions) this.#options.authorize('replay', id);
+    return result;
   }
 
   #deliver(
@@ -878,10 +920,30 @@ export class BorrowedXf000Execution {
     const resumed = this.#options.coordinator.resume(pending.frame.owner, pending.step);
     if (resumed.kind === 'refused')
       throw new StorageError('明細削除の確認を再開できません: ' + resumed.reason, 409);
+    let fault: Error | undefined;
+    if (resumed.kind === 'resumed' && pending.assertFresh) {
+      try {
+        pending.assertFresh();
+      } catch (error) {
+        if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error)) {
+          // Reacquire before reading the pager but do not consume a stale
+          // approval. Return the borrow without invoking the continuation.
+          const parked = this.#options.coordinator.wait(pending.frame.owner, pending.step);
+          if (parked.kind === 'waiting') {
+            this.#removalApproval = {
+              ...pending,
+              step: { ...pending.step, epoch: parked.retained.epoch },
+            };
+            throw error;
+          }
+          fault = this.#outcomeError('removal wait', parked);
+        } else fault = this.#terminal(error);
+      }
+    } else if (resumed.kind !== 'resumed') fault = this.#outcomeError('removal approval', resumed);
     const result = (this.#next = deferred<BorrowedDelivery>()).promise;
     this.#removalApproval = undefined;
-    if (resumed.kind === 'resumed') pending.continuation.resolve(approve);
-    else pending.continuation.reject(this.#outcomeError('removal approval', resumed));
+    if (fault) pending.continuation.reject(fault);
+    else pending.continuation.resolve(approve);
     return this.#deliver(result, pending.frame.functionId);
   }
 
@@ -1061,7 +1123,11 @@ export class BorrowedXf000Execution {
     if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
-    if ((selection && adapter) || (fn.type !== 'XF000' && !selection && (!parent || !adapter)))
+    const header = fn.type === 'XF300' && this.#options.header;
+    if (
+      ((selection || header) && adapter) ||
+      (fn.type !== 'XF000' && !selection && !header && (!parent || !adapter))
+    )
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
@@ -1096,9 +1162,11 @@ export class BorrowedXf000Execution {
         return await this.#openConsole(frame, fn, timer.kind, input, transfer);
       const result = await (selection
         ? this.#selection(frame, fn, input, transfer, selection)
-        : adapter
-          ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-          : this.#frame(frame, fn, input, transfer));
+        : header
+          ? this.#header(frame, fn, input, transfer, header)
+          : adapter
+            ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+            : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       this.#returnBorrow(frame);
       return result;
@@ -1221,6 +1289,10 @@ export class BorrowedXf000Execution {
       { main, sublist },
       projection,
     );
+    rules.onEvaluatorStatementDiagnostic = (message) => {
+      this.#logs.push(boundedConsoleText(message).text);
+      if (this.#logs.length > 200) this.#logs.shift();
+    };
     let active = false;
     let closed = false;
     let aggregateRetained = false;
@@ -1282,14 +1354,16 @@ export class BorrowedXf000Execution {
             assertNotVetoed(
               action.kind === 'save'
                 ? 'UPDATE'
-                : action.kind === 'remove'
-                  ? 'REMOVE_ROW'
-                  : 'DELETE',
+                : action.kind === 'check'
+                  ? 'CHECK'
+                  : action.kind === 'remove'
+                    ? 'REMOVE_ROW'
+                    : 'DELETE',
             );
           active = true;
           try {
             const result =
-              action.kind === 'remove'
+              action.kind === 'remove' || action.kind === 'check'
                 ? await this.#retainedRemove(
                     bound,
                     fn,
@@ -1338,7 +1412,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Exclude<RetainedAggregateAction, { kind: 'remove' }>,
+    action: Exclude<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1521,8 +1595,8 @@ export class BorrowedXf000Execution {
     return result;
   }
 
-  /** One selected native removal. The local CLOSE mark never abandons the
-   * source-reached confirmation or its affirmative CHECK continuation. */
+  /** A retained CHECK can carry an ordered sequence of native removal
+   * gestures. Each Yes settles its own CHECK before the next BD can run. */
   async #retainedRemove(
     bound: BorrowedFrame,
     fn: ModelFunction,
@@ -1530,7 +1604,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Extract<RetainedAggregateAction, { kind: 'remove' }>,
+    action: Extract<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1554,23 +1628,161 @@ export class BorrowedXf000Execution {
     authorize();
     const { parameters } = maps();
     const { document, coordinator } = this.#options;
+    const operations = aggregateOperations(document, fn, parameters);
+    if (action.kind === 'check' && !operations.check)
+      return { kind: 'refused', error: new StorageError('CHECK は無効です。', 422) };
     if (
-      !aggregateOperations(document, fn, parameters).remove ||
-      (action.source !== undefined &&
-        !aggregateButtons(document, fn, parameters).some(
-          (button) =>
-            button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
-        ))
+      action.kind === 'remove' &&
+      (!operations.remove ||
+        (action.source !== undefined &&
+          !aggregateButtons(document, fn, parameters).some(
+            (button) =>
+              button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
+          )))
     )
       return {
         kind: 'refused',
         error: new StorageError('この一括編集では REMOVE_ROW を実行できません。', 422),
       };
-    const input = structuredClone(action.input());
-    authorize();
-    let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+    const runCheck = async (
+      next: AggregateWrite,
+      check: Parameters<AggregateFrame['validateRetainedCheck']>[2],
+      approved: boolean,
+    ): Promise<RetainedAggregateActionResult> => {
+      const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
+      const result = await this.#retainedCheck(
+        bound,
+        db,
+        rules,
+        projection,
+        receiver,
+        undefined,
+        {
+          isClosing,
+          validate: (controls) => controls.validateAggregate(frame, next),
+          offer,
+        },
+        check,
+      );
+      if (result.kind === 'closed') return result;
+      if (result.kind === 'checked') return { kind: 'removal', approved, ...result.offer };
+      if (!isAggregateCheckDiagnostic(result.error)) return result;
+      return { kind: 'removal', approved, ...offer(), error: result.error };
+    };
+    const one = async (
+      draft: AggregateWrite,
+      rowIndex: number,
+      prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>,
+      assertFresh?: () => void,
+    ): Promise<RetainedAggregateActionResult> => {
+      if (!prepared.diagnostic) {
+        authorize();
+        const offerRevision = frame.offerRevision;
+        const rowNumber = draft.rows
+          .slice(0, rowIndex + 1)
+          .filter(({ operation }) => operation !== 'delete').length;
+        const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
+          kind: 'aggregateRemovalApproval',
+          functionId,
+          approvalId: randomUUID(),
+          revision: prepared.revision,
+          rowNumber,
+          rowKind: prepared.rowKind,
+          title: '明細行削除の確認',
+          message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
+          options: [],
+          fields: [],
+        });
+        const step = {
+          stepId: randomUUID(),
+          approvalId: dialog.approvalId,
+          revision: dialog.revision,
+        };
+        if (this.#removalApproval)
+          throw terminalHostError(new Error('A removal approval is already waiting.'));
+        const waiting = coordinator.wait(bound.owner, step);
+        if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
+        const continuation = deferred<boolean>();
+        this.#removalApproval = {
+          frame: bound,
+          step: { ...step, epoch: waiting.retained.epoch },
+          current: () => frame.offerRevision === offerRevision,
+          assertFresh,
+          continuation,
+        };
+        this.#emit({
+          kind: 'removal-approval',
+          pending: Object.freeze({ stepId: step.stepId, dialog }),
+        });
+        const approve = await continuation.promise;
+        authorize();
+        if (approve) {
+          const { input: next, check } = prepared.approve(isClosing());
+          return runCheck(next, check, true);
+        }
+      }
+      // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
+      // In the AS catch case B is still real pending work for the caller.
+      if (isClosing()) return { kind: 'closed', result: maps() };
+      return {
+        kind: 'removal',
+        approved: false,
+        ...projectRetainedCheck(db, projection, prepared.reconcile),
+        error: prepared.diagnostic,
+      };
+    };
     try {
-      prepared = await frame.prepareRetainedRemoval(input.aggregate, input.rowIndex, fault);
+      if (action.kind === 'remove') {
+        const { aggregate, rowIndex } = structuredClone(action.input());
+        authorize();
+        return await one(
+          aggregate,
+          rowIndex,
+          await frame.prepareRetainedRemoval(aggregate, rowIndex, fault),
+        );
+      }
+      const { aggregate, removeNewRows = [] } = structuredClone(action.input());
+      authorize();
+      if (
+        (removeNewRows.length || aggregate.rows.some(({ operation }) => operation === 'delete')) &&
+        !operations.remove
+      )
+        return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
+      const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
+      let input = batch.input;
+      if (!batch.indices.length) return await runCheck(input, batch.check, false);
+      let dropped = 0;
+      let last: Extract<RetainedAggregateActionResult, { kind: 'removal' }> | undefined;
+      for (const index of batch.indices) {
+        const rowIndex = index - dropped;
+        let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+        try {
+          prepared = await batch.prepare(input, rowIndex, fault);
+        } catch (error) {
+          // The latest projected input already reflects settled gestures. A
+          // later admission refusal must not send the original draft back.
+          if (
+            last &&
+            error instanceof StorageError &&
+            error.status === 422 &&
+            !isClosing() &&
+            !this.#failure &&
+            !projection.failure &&
+            !isTerminalHostError(error)
+          )
+            return { ...last, error };
+          throw error;
+        }
+        const result = await one(input, rowIndex, prepared, () => {
+          authorize();
+          batch.check.assertSameWriter();
+        });
+        if (result.kind !== 'removal') return result;
+        dropped += input.rows.length - result.input.rows.length;
+        input = result.input;
+        last = result;
+      }
+      return last!;
     } catch (error) {
       if (this.#failure || projection.failure || isTerminalHostError(error))
         throw this.#failure ?? projection.failure ?? error;
@@ -1578,86 +1790,6 @@ export class BorrowedXf000Execution {
         return { kind: 'refused', error };
       throw error;
     }
-    if (!prepared.diagnostic) {
-      authorize();
-      const offerRevision = frame.offerRevision;
-      const rowNumber = input.aggregate.rows
-        .slice(0, input.rowIndex + 1)
-        .filter(({ operation }) => operation !== 'delete').length;
-      const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
-        kind: 'aggregateRemovalApproval',
-        functionId,
-        approvalId: randomUUID(),
-        revision: prepared.revision,
-        rowNumber,
-        rowKind: prepared.rowKind,
-        title: '明細行削除の確認',
-        message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
-        options: [],
-        fields: [],
-      });
-      const step = {
-        stepId: randomUUID(),
-        approvalId: dialog.approvalId,
-        revision: dialog.revision,
-      };
-      if (this.#removalApproval)
-        throw terminalHostError(new Error('A removal approval is already waiting.'));
-      const waiting = coordinator.wait(bound.owner, step);
-      if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
-      const continuation = deferred<boolean>();
-      this.#removalApproval = {
-        frame: bound,
-        step: { ...step, epoch: waiting.retained.epoch },
-        current: () => frame.offerRevision === offerRevision,
-        continuation,
-      };
-      this.#emit({
-        kind: 'removal-approval',
-        pending: Object.freeze({ stepId: step.stepId, dialog }),
-      });
-      const approve = await continuation.promise;
-      authorize();
-      if (approve) {
-        let admitted: ReturnType<typeof prepared.approve>;
-        try {
-          admitted = prepared.approve(isClosing());
-        } catch (error) {
-          if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error))
-            return { kind: 'refused', error };
-          throw error;
-        }
-        const { input: next, check } = admitted;
-        const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
-        const result = await this.#retainedCheck(
-          bound,
-          db,
-          rules,
-          projection,
-          receiver,
-          undefined,
-          {
-            isClosing,
-            validate: (controls) => controls.validateAggregate(frame, next),
-            offer,
-          },
-          check,
-        );
-        if (result.kind === 'closed') return result;
-        return result.kind === 'checked'
-          ? { kind: 'removal', approved: true, ...result.offer }
-          : { kind: 'removal', approved: true, ...offer(), error: result.error };
-      }
-    }
-    // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
-    // In the AS catch case B is still real pending work for the caller.
-    if (isClosing()) return { kind: 'closed', result: maps() };
-    return {
-      kind: 'removal',
-      approved: false,
-      ...projectRetainedCheck(db, projection, prepared.reconcile),
-      error: prepared.diagnostic,
-    };
   }
 
   /** Retained record, SubList and aggregate CHECK share the transaction seam,
@@ -2013,6 +2145,290 @@ export class BorrowedXf000Execution {
     if (outcome.kind !== 'resumed') return this.#outcomeError('console admission', outcome);
   }
 
+  async #header(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['header']>,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const db = this.#manual(frame, (view) => view);
+    const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
+    const withView = <T>(read: (view: DatabaseSync) => T) => {
+      this.#authorize('dispatch', fn.id);
+      return this.#manual(bound, (view) => {
+        try {
+          authorizeConnection(view);
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+        return read(view);
+      });
+    };
+    withView((view) => this.#assertCommitView(view));
+    let closeSignals = 0;
+    let initialNullSignal: number | undefined;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const close = new OwnerClose(
+      'XF300',
+      (signal) => {
+        if (signal.origin === 'operator-constructor') append(this.#diagnostics, signal.diagnostic);
+        if (signal.origin === 'native-catch') append(this.#diagnostics, signal.error.message);
+        // XF300:1147–1182 hides and rewinds but leaves isClosing unchanged.
+        this.#rewind(bound);
+        closeSignals++;
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    let header: HeaderInvocation | undefined;
+    const wait = async (dialog: ScriptDialog | UnloadedHeaderDialog, keys?: ModelField[]) => {
+      withView(() => {});
+      const stepId = randomUUID();
+      const waiting = coordinator.wait(frame.owner, { stepId });
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('header wait', waiting);
+      const step = { stepId, epoch: waiting.retained.epoch };
+      let reply: Awaited<ReturnType<typeof present>>;
+      const tree = dialog.kind === 'header' ? header?.treeOffers() : undefined;
+      try {
+        reply = await present({
+          stepId,
+          dialog: structuredClone(dialog),
+          ...(tree?.length ? { tree } : {}),
+        });
+        this.#authorize('dispatch', fn.id);
+      } catch (cause) {
+        const error = this.#terminal(cause);
+        const resumed = coordinator.resume(frame.owner, step);
+        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+        else if (resumed.kind === 'terminal') this.#outcomeError('header wait failure', resumed);
+        throw error;
+      }
+      const resumed = coordinator.resume(frame.owner, step);
+      if (resumed.kind !== 'resumed') throw this.#outcomeError('header resume', resumed);
+      withView(() => {});
+      if (reply.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
+      if (reply.treeNode !== undefined && !tree?.some(({ id }) => id === reply.treeNode))
+        throw new StorageError('Stale XF300 tree node.', 409);
+      if (keys && dialog.kind === 'input' && !reply.cancel) {
+        const values = Object.fromEntries(
+          dialog.fields.map((field) => [
+            field.key,
+            validateHeaderKeyDialogValue(
+              field,
+              Object.hasOwn(reply.values, field.key) ? reply.values[field.key] : field.value,
+              keys.find((item) => item.id === field.key),
+            ),
+          ]),
+        );
+        return { ...reply, values };
+      }
+      return reply;
+    };
+    try {
+      const invocation = (header = new HeaderInvocation(
+        db,
+        fn.id,
+        parameters,
+        transfer,
+        (offer) => wait(offer),
+        wait,
+        {
+          rules: () =>
+            new RuleExecution(
+              db,
+              document,
+              fn.id,
+              parameters,
+              transfer,
+              undefined,
+              { main: close },
+              projection,
+              undefined,
+              undefined,
+              {
+                withView,
+                classify: (view, request) => classifyOperator(view, document, request),
+                takeDispatchError: () => {
+                  const error = dispatchError;
+                  dispatchError = undefined;
+                  return error;
+                },
+              },
+            ),
+          onFault: (error) => {
+            this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind
+            header!.rules.signalOwnerClose(close, { origin: 'native-catch', error });
+            if (error instanceof NullHeaderKey && !header!.hasHeader)
+              initialNullSignal ??= closeSignals;
+          },
+        },
+      ));
+      const { rules } = invocation;
+      rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+      const snapshot = (): BorrowedReturn => {
+        withView(() => {});
+        const maps = rules.snapshotMaps(true);
+        const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+        return { ...maps, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
+      };
+      const finish = async (exit = false) => {
+        if (exit) rules.mergeReturnMap({ RETURN_TO: '' });
+        const maps = snapshot();
+        if (!maps.normalErrorReturn)
+          await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        return maps;
+      };
+      // Do not inherit the CHECK-only child restriction from the fixed-view guard.
+      const child = (id: string, input: ScriptParameters, graph?: MapTransfer) =>
+        this.#invoke(id, () => input, frame, graph);
+      await rules.enableAsync(async ({ action, args }) => {
+        try {
+          withView(() => {});
+          switch (action) {
+            case 'call':
+            case 'sessionCall':
+              try {
+                return await child(
+                  String(args[0]),
+                  readCallWireParameters(args[1]),
+                  args[2] as MapTransfer,
+                );
+              } catch (error) {
+                if (action !== 'call' || !(error instanceof NativeFunctionDispatchError))
+                  throw error;
+                dispatchError = error; // apply the setter on the resumed guest stack
+                return null;
+              }
+            case 'commit':
+              snapshot();
+              await this.#commit(bound);
+              return null;
+            case 'rollback':
+              this.#rewind(bound);
+              return null;
+            case 'cancel':
+              invocation.requestClose();
+              if (args[0]) append(this.#logs, String(args[0]));
+              return null;
+            case 'log':
+            case 'status':
+              append(this.#logs, String(args[0] ?? ''));
+              return null;
+            default:
+              throw unportedBorrow('XF300 ' + action);
+          }
+        } catch (error) {
+          if (error instanceof NativeFunctionDispatchError) throw error;
+          throw this.#terminal(error);
+        }
+      });
+      let message = await invocation.open();
+      if (invocation.closedAtEntry) return await finish();
+      // The U2 helper hides before first show, not after it. A second close
+      // reached by the initial tail or any later hide must not publish an offer.
+      let lastShownSignals: number | undefined;
+      for (;;) {
+        if (invocation.closedAtEntry) return await finish();
+        const maps = snapshot();
+        if (
+          lastShownSignals !== undefined
+            ? lastShownSignals !== closeSignals
+            : invocation.unloadedAfterCatch
+              ? initialNullSignal !== closeSignals
+              : !invocation.hasHeader || (closeSignals > 0 && maps.normalErrorReturn)
+        )
+          return maps;
+        lastShownSignals = closeSignals;
+        const reply = await wait(
+          invocation.unloadedAfterCatch
+            ? invocation.unloadedDialog(message)
+            : invocation.dialog(message),
+        );
+        if (reply.cancel) return await finish(true);
+        if (reply.menu) {
+          rules.routeReturnTo('MENU');
+          return await finish();
+        }
+        if (reply.treeNode !== undefined) {
+          await invocation.selectTreeNode(reply.treeNode);
+          message = '';
+        } else if (reply.action === 'headerTab') {
+          await invocation.selectTab(reply.source!);
+          message = '';
+        } else if (reply.action === 'headerQuery') {
+          await invocation.query(reply.query!);
+          message = '';
+        } else if (invocation.unloadedAfterCatch && (reply.selection || reply.selections)) {
+          message = '読み込まれた見出しがありません。';
+        } else if (reply.action === 'headerCheck' && reply.selection) {
+          invocation.toggleCheck(reply.selection);
+        } else if (reply.action === 'headerRows' && reply.selections) {
+          if (invocation.rowsReturn(reply.selections)) return await finish();
+        } else {
+          const activeGraph = rules.mapGraph();
+          const button =
+            reply.action === 'headerButton' ? invocation.button(reply.source!) : undefined;
+          if (button?.action === 'EXIT') return await finish(true);
+          if (
+            invocation.unloadedAfterCatch &&
+            button &&
+            ['OUTPUT', 'RETURN_ROWS'].includes(button.action)
+          ) {
+            message = '読み込まれた見出しがありません。';
+            continue;
+          }
+          const row =
+            reply.action === 'headerRow' && reply.selection
+              ? invocation.rowAction(reply.selection)
+              : undefined;
+          if (row && !row.call) return await finish();
+          const linked =
+            reply.action === 'headerLink' && reply.selection
+              ? invocation.linkedAction(reply.source!, reply.selection)
+              : undefined;
+          const prompt =
+            reply.action === 'headerPrompt'
+              ? invocation.filterPrompt(reply.source!, reply.values)
+              : undefined;
+          const target = row?.call ?? linked ?? prompt ?? (button && invocation.target(button.id));
+          if (!target) throw new StorageError('Invalid XF300 header reply.', 422);
+          if (prompt) invocation.retainFilterInput(prompt);
+          const shared = button?.action === 'ADD';
+          const returned = await child(target.functionId, target.parameters, {
+            ...activeGraph,
+            parametersMapId: shared ? activeGraph.parametersMapId : undefined,
+          });
+          if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
+            rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
+          else rules.applyGraph(returned.graph);
+          if (returned.normalErrorReturn && !prompt) continue;
+          const shouldClose = row
+            ? await invocation.afterRowChild(returned.returnMap, returned.graph)
+            : linked
+              ? invocation.afterLinkedChild(returned.returnMap)
+              : prompt
+                ? invocation.applyFilterPrompt(prompt, returned.returnMap)
+                : await invocation.afterChild(button!.action, returned.returnMap);
+          if (closeSignals !== lastShownSignals) return snapshot();
+          if (shouldClose) return await finish();
+          if (!linked) message = listChildMessage(returned.returnMap);
+        }
+      }
+    } finally {
+      try {
+        projection.close();
+      } finally {
+        header?.close();
+      }
+    }
+  }
+
   async #selection(
     frame: BorrowedFrame,
     fn: ModelFunction,
@@ -2023,6 +2439,8 @@ export class BorrowedXf000Execution {
     const { coordinator, document, classifyOperator } = this.#options;
     const ownerKind = fn.type === 'XF100' ? 'XF100' : 'XF110';
     const xf100 = ownerKind === 'XF100';
+    const batch = xf100 ? undefined : this.#options.batch;
+    let batchView: DatabaseSync | undefined;
     const withView = <T>(read: (db: DatabaseSync) => T) => {
       this.#authorize('dispatch', frame.functionId);
       if (!coordinator.activeEpoch(frame.owner))
@@ -2039,6 +2457,7 @@ export class BorrowedXf000Execution {
             isTransactionCheckpointProhibited(db)
           )
             throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
+          if (batchView && db !== batchView) throw unportedBorrow('changed SubList view');
           if (operatorStatementTurn(db)) throw unportedBorrow('mixed list statement policy');
         } catch (error) {
           throw this.#terminal(error);
@@ -2070,18 +2489,31 @@ export class BorrowedXf000Execution {
       },
       { coordinator, owner: frame.owner },
     );
+    let sublistError = false;
+    const sublist =
+      batch &&
+      new OwnerClose(
+        'XF110_SubList',
+        (signal) => {
+          sublistError = true;
+          if (signal.origin === 'native-catch') diagnose(signal.error.message);
+        },
+        { coordinator, owner: frame.owner },
+      );
+    if (batch) batchView = withView((db) => db);
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     const rules = new RuleExecution(
-      undefined,
+      batchView,
       document,
       fn.id,
       parameters,
       transfer,
       xf100 ? undefined : { put: { RETURN_CODE: '21' }, remove: [] },
-      { main: receiver },
+      { main: receiver, sublist },
       projection,
       {
         withView,
+        ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
         takeDispatchError: () => {
           const error = dispatchError;
@@ -2180,6 +2612,7 @@ export class BorrowedXf000Execution {
             this.#rewind(frame);
             return null;
           case 'cancel':
+            if (rules.inBatchEditing) throw unportedBorrow('SubList cancel dialog');
             if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
             if (args[0]) diagnose(String(args[0]));
             return null;
@@ -2380,7 +2813,7 @@ export class BorrowedXf000Execution {
               message,
               diagnostic,
               selectable:
-                !firstReadMore && mode === 'single'
+                !firstReadMore && (mode === 'single' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
                   : [],
             }),
@@ -2408,6 +2841,40 @@ export class BorrowedXf000Execution {
           searchOperations.add(operationId);
           diagnostic = undefined;
           await search(reply.query);
+        } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
+          if (
+            !batchButtons(document, fn, 'main').some(
+              ({ action, enabled }) => action === 'NEXT' && enabled,
+            )
+          )
+            throw unportedBorrow('disabled XF110 NEXT');
+          if (!reply.rows.length || reply.rows.length > 200) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          const picked = reply.rows.map(({ key, revision }) => {
+            const item = offers.get(rowKey(key));
+            return item && item.revision === revision && liveOffer(item) ? item : undefined;
+          });
+          if (picked.some((item) => !item) || new Set(picked).size !== picked.length) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          return await this.#subList(
+            frame,
+            fn,
+            batchView!,
+            rules,
+            receiver,
+            sublist,
+            [...offers.values()].filter((item) => picked.includes(item)),
+            metadata,
+            batch,
+            snapshot,
+            withView,
+            () => sublistError,
+            () => isClosing || batch.mainIsClosing?.() === true,
+          );
         } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
           const chosen = offers.get(rowKey(reply.key));
           if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
@@ -2419,6 +2886,213 @@ export class BorrowedXf000Execution {
       offers.clear();
       clearCursor();
       rules.close();
+    }
+  }
+
+  /** NEXT retains the admitted list's Map/VM, but the SubList has its own reply.
+   * A signal does not by itself end a validation or grouped UPDATE tail. */
+  async #subList(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    db: DatabaseSync,
+    rules: RuleExecution,
+    main: OwnerClose,
+    receiver: OwnerClose,
+    selected: AppRecord[],
+    metadata: ReturnType<typeof applicationFilterMetadata>,
+    batch: BorrowedBatchRegistration,
+    snapshot: () => BorrowedReturn,
+    withView: <T>(read: (db: DatabaseSync) => T) => T,
+    sublistError: () => boolean,
+    mainClosing: () => boolean,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document } = this.#options;
+    const error = (cause: Error) => {
+      withView(assertTransactionCheckpointAllowed);
+      this.#rewind(frame);
+      withView(() => {});
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error: cause });
+    };
+    const finish = (update?: string) => {
+      rules.setBatchEditing(false);
+      if (update !== undefined) rules.mergeReturnMap({ RETURN_CODE: '20', RETURN_MESSAGE: update });
+      else if (sublistError()) rules.signalOwnerClose(main, { origin: 'sublist-error' });
+      return snapshot();
+    };
+    const checkpoint = async () => {
+      snapshot(); // No fallible guest serialization first discovered after a receipt.
+      if (mainClosing()) this.#rewind(frame);
+      else await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
+      withView(() => {});
+    };
+    const nav = new BatchNavigation(
+      db,
+      document,
+      fn,
+      () => new Map(),
+      (key) => withView((view) => currentApplicationRevision(view, fn.id, key)),
+    );
+    const grouping = nav.grouping;
+    const table = document.tables.find(({ id }) => id === fn.table)!;
+    const used = new Set<string>();
+    let message = '';
+    rules.setBatchEditing(true);
+    try {
+      withView((view) => assertMainWrite(view, document.id, table, 'XF110'));
+      grouping.assertWritable();
+      grouping.assertKeys(selected);
+      grouping.prepare(rules);
+      nav.enter(
+        await applicationBatchRows(db, fn.id, selected, rules, [], {
+          onFault: error,
+          missing: (text) =>
+            rules.signalOwnerClose(receiver, { origin: 'native-catch', error: new Error(text) }),
+          isClosed: () => false,
+          isClosing: () => false,
+        }),
+      );
+      await grouping.initialize(nav.rows, rules);
+      if (sublistError()) return finish(); // readiness, not an UPDATE already in flight
+      for (;;) {
+        const stepId = randomUUID();
+        const dialog: BatchDialog = {
+          kind: 'batch',
+          functionId: fn.id,
+          stage: 'edit',
+          title: fn.name,
+          message,
+          options: [],
+          fields: [],
+          parameters: {},
+          filters: {},
+          metadata,
+          selected: selected.map(({ key, revision }) => ({ key, revision })),
+          rows: nav.rows,
+          editOffset: 0,
+          editable: nav.rows.map((row) => nav.editable(row)),
+          lists: nav.rows.map((row) => nav.lists(row)),
+          choices: {},
+          buttons: batchButtons(document, fn, 'edit'),
+          dependencies: [],
+          batch: grouping.input(rules),
+        };
+        const offered = structuredClone(dialog);
+        const wait = coordinator.wait(frame.owner, { stepId });
+        if (wait.kind !== 'waiting') throw this.#outcomeError('SubList wait', wait);
+        const waiting = { stepId, epoch: wait.retained.epoch };
+        let reply: ExecutionReply & { operationId: string };
+        try {
+          reply = await batch.present({ stepId, dialog: offered });
+          this.#authorize('dispatch', fn.id);
+        } catch (cause) {
+          const fault = this.#terminal(cause);
+          const resumed = coordinator.resume(frame.owner, waiting);
+          if (resumed.kind === 'resumed') this.#failFrame(frame, fault);
+          else if (resumed.kind === 'terminal')
+            throw this.#outcomeError('SubList wait fault', resumed);
+          throw fault;
+        }
+        const resumed = coordinator.resume(frame.owner, waiting);
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('SubList resume', resumed);
+        withView(() => {});
+        if (
+          reply.stepId !== stepId ||
+          typeof reply.operationId !== 'string' ||
+          !reply.operationId ||
+          reply.operationId.length > 256 ||
+          used.has(reply.operationId)
+        ) {
+          message = '一括編集の操作は既に終了しています。';
+          continue;
+        }
+        const checking = reply.action === 'batchCheck';
+        const updating =
+          reply.action === 'batchButton' &&
+          dialog.buttons.some(
+            ({ id, action, enabled }) => id === reply.source && action === 'UPDATE' && enabled,
+          );
+        try {
+          if (!reply.cancel && !checking && !updating)
+            throw new StorageError('この一括編集操作は登録されていません。', 422);
+          nav.validate(reply, dialog);
+          if (
+            !reply.cancel &&
+            nav.rows.some(
+              (row) =>
+                withView((view) => currentApplicationRevision(view, fn.id, row.key)) !==
+                row.revision,
+            )
+          )
+            throw new StorageError('編集対象が変更されました。再検索してください。', 409);
+        } catch (cause) {
+          if (isTerminalHostError(cause) || !(cause instanceof StorageError)) throw cause;
+          message = cause.message;
+          continue;
+        }
+        if (used.size >= 10_000) throw webLimitRefusal('一括編集の操作数が上限を超えました。');
+        used.add(reply.operationId);
+        if (reply.cancel) return finish();
+        nav.accept(reply);
+        for (const edit of reply.edits ?? []) {
+          const row = nav.rows.find(({ key }) => batchRowKey(key) === batchRowKey(edit.key))!;
+          rules.markDetailInputs(row.values, Object.keys(edit.values));
+          if (edit.binaryInputs?.length) rules.applyBinaryInputs(row.values, edit.binaryInputs);
+        }
+        const validation = await applicationValidateBatchRows(
+          db,
+          fn.id,
+          nav.rows,
+          rules,
+          grouping.configuration?.links.map(({ source }) => source),
+          error,
+        );
+        try {
+          await grouping.check(rules, nav.rows);
+        } catch (cause) {
+          if (isTerminalHostError(cause) || !(cause instanceof FieldValidationError)) throw cause;
+          validation.errors.push(cause.message);
+        }
+        if (checking || validation.errors.length) {
+          await checkpoint();
+          if (sublistError() || main.lastSignal || mainClosing()) return finish();
+          message =
+            validation.errors.join('\n') ||
+            '全行の更新検査が完了しました。業務データは未保存です。';
+          continue;
+        }
+        const inserted = await applicationUpdateBorrowedBatch(
+          db,
+          document,
+          rules,
+          grouping,
+          nav.rows,
+          validation.prepared,
+          async (target, parameters) => {
+            try {
+              await this.#invoke(target, () => parameters, frame);
+            } catch (cause) {
+              if (!(cause instanceof NativeFunctionDispatchError)) throw cause;
+              // Local group-call catch stops later group dispatch, not UPDATE.
+              error(cause);
+              return false;
+            }
+            withView(() => {});
+            return true; // Ignore every returned child Map and its routing.
+          },
+        );
+        await checkpoint();
+        return finish(
+          `${nav.rows.length}件の${table.name}を更新しました。` +
+            (inserted
+              ? `${inserted}件の${grouping.configuration!.table.name}を登録しました。`
+              : ''),
+        );
+      }
+    } catch (cause) {
+      if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+      if (!isRuleBodyError(cause) && !(cause instanceof BatchAfterWriteError)) throw cause;
+      error(cause);
+      return finish(); // outer AU/AC catch did not reach UPDATE or its checkpoint
     }
   }
 
@@ -3129,6 +3803,8 @@ export async function loadBorrowedAggregateInvocation(
       projection,
     );
     rules.onGeneratedReadFailure = (message) => diagnostics.push(message);
+    rules.onEvaluatorStatementDiagnostic = (message) =>
+      diagnostics.push(boundedConsoleText(message).text);
     await rules.enableAsync(
       async (input) => {
         if (input.action !== 'status')

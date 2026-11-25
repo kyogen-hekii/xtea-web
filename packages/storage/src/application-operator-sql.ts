@@ -40,7 +40,7 @@ import {
 } from './application-operator-write-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
-import { credentialSqlColumns } from './connection-sql-policy';
+import { credentialSqlColumns, probeCredentialRead } from './connection-sql-policy';
 import type { BoundOperatorRead } from './application-operator-bound';
 import {
   fromSpelling,
@@ -947,26 +947,31 @@ export function compileDerbyOperatorRead(
       reads.set(target, requested);
     },
   };
-  const authorizeReads = () => {
+  const authorizeReads = (hasOrdinaryPlan: boolean) => {
     // Trusted metadata-only probes check installed fields, view dependencies
     // and credentials. No target SQL is prepared, even for invalid queries.
     if (!reads.size) return;
+    const credential = { denied: false };
     try {
       withOperatorReadAuthorization(
         db,
         document,
-        () => {
-          for (const [target, fields] of reads)
-            db.prepare(
-              `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
-            );
-        },
+        () =>
+          probeCredentialRead(db, credential, () => {
+            for (const [target, fields] of reads)
+              db.prepare(
+                `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
+              );
+          }),
         [],
         undefined,
         routes.remote,
       );
     } catch (error) {
-      if (!statement) throw error;
+      // Legacy guest code can catch a denied credential read. Keep the denial
+      // itself, with no rows or −1. A failed proof for a rejected/opaque layout
+      // is still terminal and cannot be replaced by a statement diagnostic.
+      if (!statement || (hasOrdinaryPlan && credential.denied)) throw error;
       // Failed proof of authority outranks a bound lookup/layout diagnostic.
       throw terminalHostError(
         new Error(
@@ -1028,7 +1033,7 @@ export function compileDerbyOperatorRead(
     if (operatorStatementRefusal(error)?.kind === 'source-illegal') authorizeIncompleteRead?.();
     throw error;
   } finally {
-    authorizeReads();
+    authorizeReads(!!layout && !layout.diagnostic && !layout.incompleteReadSet);
   }
   if (!routes.sources.length)
     throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');

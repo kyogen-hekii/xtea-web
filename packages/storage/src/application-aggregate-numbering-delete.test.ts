@@ -169,6 +169,7 @@ for (const imported of [false, true])
     'veto DELETE',
     'veto UPDATE',
     'veto CHECK',
+    'veto CHECK owner',
     'veto REMOVE_ROW',
   ] as const)('10b retained XF310 %s, imported=' + imported, async (scenario) => {
     const f = aggregateNumberingDeleteFixture();
@@ -662,6 +663,14 @@ for (const imported of [false, true])
                     },
                   });
                 if (scenario === 'veto CHECK')
+                  await act({
+                    kind: 'check',
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto embedded removal draft inspected');
+                    },
+                  });
+                if (scenario === 'veto CHECK owner')
                   await check({
                     isClosing: () => closing,
                     validate: async () => {
@@ -708,9 +717,13 @@ for (const imported of [false, true])
           conflict.checkpoint.checkpointId,
         ]);
       }
-      const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK', 'veto REMOVE_ROW'].includes(
-        scenario,
-      );
+      const refused = [
+        'veto DELETE',
+        'veto UPDATE',
+        'veto CHECK',
+        'veto CHECK owner',
+        'veto REMOVE_ROW',
+      ].includes(scenario);
       if (refused || loseTransaction || invalidWire || oversized || metadata) {
         expect(result.kind).toBe('failed');
         if (result.kind !== 'failed') throw Error('expected refusal');
@@ -2918,6 +2931,9 @@ test('RV01 edited removed-row values reach BD for retained CHECK/save/DELETE and
       if (action === 'delete') state = await f.reply(state, { choice: 0 });
       if (action === 'check') {
         expect(dialog(state).message).toContain('まだ保存');
+        expect(state.pending?.dialog.kind).toBe('aggregate');
+        expect(state.pending?.dialog).not.toHaveProperty('removalApproval');
+        expect(state.pending?.dialog).not.toHaveProperty('approvalId');
         expect(f.raw()).toEqual(before);
         await f.reply(state, { cancel: true });
       } else expect(state.status, state.error).toBe('completed');

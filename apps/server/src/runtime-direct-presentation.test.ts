@@ -3,7 +3,23 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
-import { aggregateAdditionSchema, newFunction } from '@xtea/model';
+import {
+  aggregateAdditionSchema,
+  executeQuerySchema,
+  newFunction,
+  type ApplicationDefinition,
+} from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { DatabaseSync } from 'node:sqlite';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { ApplicationTransactionCoordinator } from '../../../packages/storage/src/application-transaction-coordinator';
+import { bindSession, newRuntimeSession } from '../../../packages/storage/src/application-session';
+import { openDatabase } from '../../../packages/storage/src/sqlite';
+import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { ProjectStore, StorageError } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -13,7 +29,7 @@ import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
-import { runtimeErrorHandler, runtimeLifetimeGuard, runtimeResponseGuard } from './app';
+import { createApp, runtimeErrorHandler, runtimeLifetimeGuard, runtimeResponseGuard } from './app';
 import { OwnerSessions, type AuthEnvironment, type AuthPrincipal } from './auth';
 
 const rmSync = runtimeRootRemover();
@@ -123,6 +139,271 @@ async function fixture() {
     },
   };
 }
+
+for (const imported of [false, true])
+  for (const scenario of ['two-window', 'first-close', 'handoff'] as const) {
+    test(`7b real records bypass: ${scenario}, imported=${imported}`, async () => {
+      const root = scratch();
+      const store = new ProjectStore(root);
+      const f = executionFixture('OwnedBypass');
+      const effects = { ...structuredClone(f.table), id: 'BYPASS_EFFECT' };
+      const list = newFunction('BYPASS_LIST', f.table, 'XF100');
+      list.attributes.InitialReadCount = '2';
+      const write = (statement: string) =>
+        `if(instance.createTableOperator(${JSON.stringify(statement)}).execute()!==1) throw Error('effect');`;
+      const a =
+        write("UPDATE BYPASS_EFFECT SET NOTE='A' WHERE ID=1") +
+        write('DELETE FROM BYPASS_EFFECT WHERE ID=2');
+      const b = write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (4, 4, \'B\')');
+      const observe = `const op=instance.createTableOperator('SELECT NOTE FROM BYPASS_EFFECT WHERE ID=1');if(!op.next())throw Error('read');`;
+      const failAt = scenario === 'first-close' ? 1 : 3;
+      f.root.scripts[0]!.text = `instance.returnMap.put('CHILD','done'); ${write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (5, 5, \'child\')')}`;
+      list.scripts = [
+        {
+          id: 'BR',
+          name: 'BR',
+          event: 'BR',
+          phase: '',
+          attributes: {},
+          text: `
+      if(session.getAttribute('private')) {
+        const n=Number(session.getAttribute('steps')||0)+1;
+        session.setAttribute('steps',String(n));
+        if(n===1){ ${a} ${observe} session.setAttribute('before',op.getValueOf('NOTE')); }
+        ${
+          scenario === 'handoff'
+            ? `if(n===3){
+          instance.callFunction('${f.root.id}');
+          if(instance.returnMap.get('CHILD')!=='done')throw Error('missing child Map');
+          const d=session.getOptionDialog();d.addOption('Continue');
+          if(d.request('Owned list continued')!==0) throw Error('unexpected reply');
+          ${b}
+        }`
+            : `if(n===${failAt}){
+          if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');
+          ${observe} session.setAttribute('after',op.getValueOf('NOTE')); ${b}
+        }`
+        }
+      }
+    `,
+        },
+      ];
+      f.document.tables.push(effects);
+      f.document.functions.push(list);
+      let definition: ApplicationDefinition = f.definition;
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: '7b',
+          files: [
+            {
+              name: 'bypass.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+            },
+          ],
+        });
+        definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+        );
+      }
+      const document = definition.documents[0]!;
+      const id = store.create({ name: 'Owned bypass' }).id;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, document.id);
+      const file = join(root, id, 'data.sqlite3');
+      const db = openDatabase(file);
+      const observer = new DatabaseSync(file, { readOnly: true });
+      const name = (table: string) => quoteIdentifier(physicalTable(db, document.id, table));
+      const effectTable = name(effects.id);
+      db.exec(`INSERT INTO ${name(f.table.id)} (ID,"COUNT",NOTE) VALUES (1,1,'one'),(2,2,'two'),(3,3,'three');
+      INSERT INTO ${effectTable} (ID,"COUNT",NOTE) VALUES (1,1,'first'),(2,2,'second'),(3,3,'P')`);
+      const snapshot = (view: DatabaseSync) => ({
+        rows: view
+          .prepare(`SELECT ID,NOTE FROM ${effectTable} ORDER BY ID`)
+          .all()
+          .map((row) => row.NOTE),
+        audit: view
+          .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
+          .all(),
+        versions: view
+          .prepare(
+            'SELECT record_key,token FROM xtea_app_versions WHERE table_id=? ORDER BY record_key',
+          )
+          .all(effects.id),
+      });
+      const durable = snapshot(observer);
+      const session = newRuntimeSession(db, document, 1);
+      bindSession(db, session, document);
+      session.attributes.private = 'yes';
+      const identity = {
+        sessionId: session.id,
+        projectId: id,
+        definitionId: document.id,
+        definitionRevision: 1,
+      };
+      const port = testApplicationWorkspacePort(db, identity);
+      const coordinator = new ApplicationTransactionCoordinator(port.port, identity);
+      const fresh = () => {
+        let done!: (value: unknown) => void;
+        const promise = new Promise<unknown>((resolve) => {
+          done = resolve;
+        });
+        return { promise, done };
+      };
+      const dialog = fresh(),
+        reply = fresh();
+      const searchId = randomUUID();
+      const lease = store.openApplicationListBypassOnOwner(
+        id,
+        {
+          coordinator,
+          currentView: () => db,
+          authorize: (fn) => {
+            expect(fn).toBe(list.id);
+          },
+        },
+        list.id,
+        executeQuerySchema.parse({}),
+        {
+          authorizeChild: (fn) => expect(fn).toBe(f.root.id),
+          dialog: async (offer) => {
+            dialog.done(offer);
+            return reply.promise;
+          },
+        },
+      );
+      const origin = 'http://localhost';
+      const uid = randomUUID(),
+        tab = randomUUID();
+      const app = createApp(store, [origin], {
+        devSkipLogin: true,
+        directListBypass: (project, client, fn, search) =>
+          project === id &&
+          fn === list.id &&
+          search === searchId &&
+          client.endsWith(`:xtea-tab:${tab}:${uid}`)
+            ? lease
+            : undefined,
+      });
+      const base = `${origin}/api/projects/${id}/execute/${list.id}/records`;
+      const get = async (operation: string, more = false, search = searchId) =>
+        app.request(`${base}?refresh=${search}${more ? '&more=true&offset=2&sort=' : ''}`, {
+          headers: {
+            origin,
+            cookie: `xtea-runtime=${uid}`,
+            'x-xtea-tab': tab,
+            'x-xtea-list-operation': operation,
+          },
+        });
+      try {
+        const first = await get('first');
+        if (scenario === 'first-close') {
+          expect(first.status).toBe(409);
+          const closed = await first.json();
+          expect(closed).toEqual({ kind: 'closed', error: expect.any(String) });
+          expect(await (await get('first')).json()).toEqual(closed);
+          expect(session.attributes).toMatchObject({ before: 'A', after: 'first', steps: '2' });
+        } else {
+          expect(first.status).toBe(200);
+          const page = await first.json();
+          expect(page).toMatchObject({
+            records: [{ key: { ID: '1' } }, { key: { ID: '2' } }],
+            hasMore: true,
+            readCount: 2,
+          });
+          const pending = snapshot(db);
+          expect(pending.rows).toEqual(['A', 'P']);
+          expect(pending.audit.map((row) => row.operation)).toEqual([
+            'operator-update',
+            'operator-delete',
+          ]);
+          expect(pending.versions).toEqual([
+            { record_key: '["1"]', token: expect.any(String) },
+            { record_key: '["2"]', token: expect.any(String) },
+          ]);
+          expect(snapshot(observer)).toEqual(durable);
+          const turns = [...port.turns];
+          expect(await (await get('first')).json()).toEqual(page);
+          expect(port.turns).toEqual(turns);
+          const continuation = get('next', true);
+          if (scenario === 'handoff') {
+            // If no dialog is reached, surface the real HTTP failure rather than timing out.
+            const delivered = await Promise.race([
+              dialog.promise,
+              continuation.then(async (response) => ({
+                status: response.status,
+                body: await response.clone().text(),
+              })),
+            ]);
+            expect(delivered).toMatchObject({
+              stepId: expect.any(String),
+              dialog: { kind: 'option', title: 'Owned list continued' },
+            });
+            expect(port.borrowers().parked).toHaveLength(1);
+            expect(snapshot(db).rows).toEqual(['A', 'P', 'child']);
+            expect(snapshot(observer)).toEqual(durable);
+            expect((await get('next', true)).status).toBe(409);
+            reply.done({ cancel: false, choice: 0 });
+          }
+          const end = await continuation;
+          expect(end.status).toBe(scenario === 'handoff' ? 200 : 409);
+          const body = await end.json();
+          if (scenario === 'handoff')
+            expect(body).toMatchObject({
+              records: [{ key: { ID: '3' } }],
+              hasMore: false,
+              readCount: 1,
+              offset: 2,
+            });
+          else expect(body).toEqual({ kind: 'closed', error: expect.any(String) });
+          expect(await (await get('next', true)).json()).toEqual(body);
+          expect((await get('first')).status).toBe(409);
+          expect(session.attributes.steps).toBe('3');
+        }
+        const tail = snapshot(db);
+        expect(tail.rows).toEqual(
+          scenario === 'handoff' ? ['A', 'P', 'B', 'child'] : ['first', 'second', 'P', 'B'],
+        );
+        expect(tail.audit.map((row) => row.operation)).toEqual(
+          scenario === 'handoff'
+            ? ['operator-update', 'operator-delete', 'operator-insert', 'operator-insert']
+            : ['operator-insert'],
+        );
+        expect(tail.versions.map((row) => row.record_key)).toEqual(
+          scenario === 'handoff' ? ['["1"]', '["2"]', '["4"]', '["5"]'] : ['["4"]'],
+        );
+        expect(snapshot(observer)).toEqual(durable);
+        expect(port.receipts).toEqual([]);
+        expect(port.borrowers()).toEqual({ active: [], parked: [] });
+        const turns = [...port.turns];
+        const publicSearch = randomUUID();
+        const publicResponse = await get('first', false, publicSearch);
+        expect(publicResponse.status).toBe(200);
+        const publicPage = await publicResponse.json();
+        expect(publicPage).toMatchObject({
+          records: [{ key: { ID: '1' } }, { key: { ID: '2' } }],
+          hasMore: true,
+        });
+        expect(publicPage).not.toHaveProperty('kind');
+        const publicNext = await (await get('next', true, publicSearch)).json();
+        expect(publicNext).toMatchObject({
+          records: [{ key: { ID: '3' } }],
+          hasMore: false,
+          readCount: 1,
+        });
+        expect(await (await get('next', true, publicSearch)).json()).toEqual(publicNext);
+        expect(port.turns).toEqual(turns);
+        expect(snapshot(db)).toEqual(tail);
+      } finally {
+        reply.done({ cancel: true });
+        lease.close();
+        await store.closeExecutions();
+        observer.close();
+        db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 
 test('a real runtime start can commit before its return projection fails with 409', async () => {
   const root = scratch();

@@ -11,6 +11,7 @@ import {
   type AggregateWrite,
   type ExecutionState,
   type ModelScript,
+  type RetainedAggregateCheckRequest,
   type RetainedAggregateRemovalRequest,
 } from '@xtea/model';
 import {
@@ -72,7 +73,12 @@ export type RemovalScenario =
   | 'closing-removed-key'
   | 'own-detail-sql'
   | 'external-detail-sql'
-  | 'read-only';
+  | 'read-only'
+  | 'batch'
+  | 'batch-fatal'
+  | 'batch-reuse'
+  | 'batch-external'
+  | 'batch-correct';
 
 /** Actual rules/workspace on an isolated DB. Only status requests are injected
  * for test DML; there is no new production VM or HTTP command. */
@@ -101,8 +107,20 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       'current-count-fault',
       'closing-removed-key',
     ].includes(scenario);
+  const batch = scenario.startsWith('batch');
   const readonly = scenario === 'read-only';
   const external = scenario === 'external-detail-sql';
+  const externalSecond = scenario === 'batch-external';
+  const correctable = scenario === 'batch-correct';
+  if (correctable) {
+    detail!.fields.push({ ...newField('PAYLOAD', 'Attachment'), type: 'BLOB' });
+    fn.details[0]!.columns.push({
+      source: 'U3_TASK.PAYLOAD',
+      caption: 'Attachment',
+      options: '',
+      visible: true,
+    });
+  }
   if (readonly) detail!.attributes.NoUpdate = 'T';
   root.scripts = [
     script(
@@ -152,6 +170,15 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       `if(instance.getVariant('removing'))
       instance.setStatusMessage('CHECK detail '+U3_TASK_SEQ.value+':'+U3_TASK_LABEL.oldValue);`,
     ),
+    ...(correctable
+      ? [
+          script(
+            'BU',
+            'AS()',
+            `if(instance.getVariant('removing') && U3_TASK_SEQ.value==2) U3_TASK_PAYLOAD.setEnabled(false);`,
+          ),
+        ]
+      : []),
     script('AD', '', "throw Error('REMOVE_ROW generated DELETE');"),
   ];
   header!.scripts = [
@@ -164,6 +191,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       ${scenario === 'detail-sets-header' ? 'U3_PROJECT_TITLE.setError(false);' : ''}
       ${scenario === 'header-sets-detail' ? "U3_TASK_LABEL.setError('cross from header');" : ''}
       ${closing && !reference ? "throw Error('header BD summary fault');" : ''}
+      ${scenario === 'batch-fatal' ? "if(instance.getVariant('seenBD')) throw Error('later BD summary fault'); instance.setVariant('seenBD',true);" : ''}
     `,
     ),
     script(
@@ -229,7 +257,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       'seed-token',
     );
   }
-  for (const id of [1, 2, 3, 4])
+  for (const id of batch ? [1, 2, 3, 4, 5] : [1, 2, 3, 4])
     db.prepare(`INSERT INTO ${table(marker.id)} (ID,TEXT) VALUES (?,'before')`).run(id);
   const read = (view: DatabaseSync) => ({
     marks: view.prepare(`SELECT * FROM ${table(marker.id)} ORDER BY ID`).all(),
@@ -268,12 +296,16 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     identity,
   );
   const ready = deferred<ExecutionState>();
-  const action = deferred<RetainedAggregateRemovalRequest | undefined>();
+  const action = deferred<
+    RetainedAggregateRemovalRequest | RetainedAggregateCheckRequest | undefined
+  >();
   const launchId = randomUUID(),
     step = { stepId: randomUUID() };
   const phases: string[] = [];
   const editor = deferred<ExecutionState>();
-  const followUp = deferred<void>();
+  const followUp = deferred<RetainedAggregateCheckRequest | undefined>();
+  const newRowId = randomUUID();
+  let retryStep: string | undefined;
   let saveError: string | undefined;
   const access = { allowApproval: true, inputReads: 0 };
   let prefix!: ReturnType<typeof read>;
@@ -307,15 +339,21 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
             ),
           );
           prefix = read(observer);
+          let summary = 0;
           await rules.enableAsync(async ({ action, args }) => {
             if (action !== 'status') throw Error('Unexpected borrowed rule control: ' + action);
             const phase = String(args[0]);
             phases.push(phase);
-            if (phase === 'header BD AS') beforeSummary = read(db);
+            if (phase === 'header BD AS') {
+              beforeSummary = read(db);
+              summary++;
+            }
             const statements =
-              phase === 'header BD AS' && !external
+              phase === 'header BD AS' && !external && !(externalSecond && summary > 1)
                 ? [
-                    "UPDATE U3_MARK SET TEXT='summary B' WHERE ID=3",
+                    batch && summary > 1
+                      ? "UPDATE U3_MARK SET TEXT='later B' WHERE ID=5"
+                      : "UPDATE U3_MARK SET TEXT='summary B' WHERE ID=3",
                     ...(['summary-yes', 'own-detail-sql'].includes(scenario)
                       ? [
                           "UPDATE U3_TASK SET LABEL='summary SQL' WHERE YEAR=2026 AND OWNER='A' AND SEQ=2",
@@ -362,6 +400,8 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
           if (load.kind !== 'loaded') throw Error('Expected loaded fixture');
           const frame = new AggregateFrame(db, fn.id, key, { rules, snapshot: load.snapshot });
           const act = retainAggregate(frame, () => closing);
+          if (correctable)
+            await frame.previewRowAsync(newRowId, 1, { SEQ: '3', LABEL: 'new draft' });
           const snapshot = frame.restore();
           if (readonly && snapshot.rows.length !== 1) throw Error('Expected one read-only detail');
           const wait = tx.wait(owner, step);
@@ -383,7 +423,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
                 options: [],
                 fields: [],
                 snapshot,
-                previews: {},
+                previews: snapshot.previews ?? {},
                 choices: { header: {}, details: {} },
                 buttons: aggregateButtons(document, fn),
                 removalApproval: true,
@@ -393,14 +433,26 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
           ready.resolve(initialEditor);
           const input = await action.promise;
           if (input) {
-            const result = await act({
-              kind: 'remove',
-              source: input.source,
-              input: () => {
-                access.inputReads++;
-                return { aggregate: input.aggregate, rowIndex: input.rowIndex };
-              },
-            });
+            const readInput = () => {
+              access.inputReads++;
+              return input;
+            };
+            let result = await act(
+              input.action === 'check'
+                ? { kind: 'check', input: readInput }
+                : {
+                    kind: 'remove',
+                    source: input.source,
+                    input: () => {
+                      readInput();
+                      return { aggregate: input.aggregate, rowIndex: input.rowIndex };
+                    },
+                  },
+            );
+            if (scenario === 'batch-reuse' && result.kind === 'removal') {
+              const reused = result.input;
+              result = await act({ kind: 'check', input: () => ({ aggregate: reused }) });
+            }
             rowResult = {
               queued: frame.removedRows.size,
               ...(result.kind === 'removal'
@@ -426,26 +478,38 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
                     JSON.stringify(saved.kind === 'closed' ? saved.result.returnMap : saved.kind),
                 );
               saveError = saved.error.message;
-            } else if (result.kind === 'refused' && external) {
+            } else if (result.kind === 'refused' && (external || batch)) {
               rowResult.diagnostic = result.error.message;
             } else if (result.kind !== 'removal')
               throw Error('Unexpected removal result: ' + result.kind);
-            if (scenario === 'healthy' && result.kind === 'removal') {
+            if ((scenario === 'healthy' || correctable) && result.kind === 'removal') {
               const dialog = initialEditor.pending!.dialog;
               if (dialog.kind !== 'aggregate') throw Error('Missing aggregate editor');
+              retryStep = randomUUID();
               editor.resolve({
                 ...initialEditor,
                 pending: {
-                  stepId: randomUUID(),
+                  stepId: retryStep,
                   dialog: {
                     ...dialog,
                     snapshot: result.offer,
+                    previews: result.offer.previews ?? {},
                     input: result.input,
                     message: result.error?.message ?? '',
                   },
                 },
               });
-              await followUp.promise;
+              const retry = await followUp.promise;
+              if (retry) {
+                const retried = await act({ kind: 'check', input: () => retry });
+                if (retried.kind === 'closed') return retried.result;
+                if (retried.kind !== 'removal' || retried.error)
+                  throw retried.kind === 'refused'
+                    ? retried.error
+                    : Error('Retry did not complete CHECK: ' + retried.kind);
+                rowResult = { queued: frame.removedRows.size, rows: retried.input.rows };
+                beforeReturn = read(db);
+              }
             }
           }
           const exit = await act({ kind: 'exit' });
@@ -467,7 +531,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       }),
     ]);
   };
-  const remove = (input?: RetainedAggregateRemovalRequest) => {
+  const remove = (input?: RetainedAggregateRemovalRequest | RetainedAggregateCheckRequest) => {
     if (input && input.stepId !== step.stepId) throw new StorageError('stale editor', 409);
     if (!epoch || tx.resume(owner, { ...step, epoch }).kind !== 'resumed')
       throw new StorageError('not active', 409);
@@ -498,10 +562,16 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     launchId,
     saveError: () => saveError,
     editor: editor.promise,
+    newRowId,
+    retry(input: RetainedAggregateCheckRequest) {
+      if (retryStep !== input.stepId) throw new StorageError('stale editor', 409);
+      retryStep = undefined;
+      followUp.resolve(input);
+    },
     externalChange() {
-      if (!external || !workspace.borrowers().parked.length)
+      if ((!external && !externalSecond) || !workspace.borrowers().parked.length)
         throw Error('Expected external conflict wait');
-      // No A or B SQL was issued in this scenario. Release the fixture's
+      // This parked epoch has no pending SQL. Release the fixture's
       // single-pager writer lock so a real second connection can commit.
       db.exec('ROLLBACK');
       try {
@@ -517,21 +587,27 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       }
     },
     async dispose() {
-      followUp.resolve();
+      followUp.resolve(undefined);
       try {
         if (started && epoch) remove();
         if (continuation) {
-          const outcome = await continuation;
-          if (outcome.kind === 'removal-approval') {
+          let outcome = await continuation;
+          while (outcome.kind === 'removal-approval') {
             const {
               stepId,
               dialog: { approvalId, revision },
             } = outcome.pending;
             access.allowApproval = true;
             try {
-              await run.replyRemovalApproval({ stepId, approvalId, revision, approve: false });
+              outcome = await run.replyRemovalApproval({
+                stepId,
+                approvalId,
+                revision,
+                approve: false,
+              });
             } catch (e) {
               if (!(e instanceof StorageError && e.status === 409)) throw e;
+              break;
             }
           }
         }

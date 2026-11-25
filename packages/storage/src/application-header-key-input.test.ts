@@ -1,5 +1,6 @@
-import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { expect, test, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,11 +19,22 @@ import {
 import { headerReadCountNativeXml } from '../../../tests/fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { BorrowedXf000Execution } from './application-execution';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { bindSession, newRuntimeSession } from './application-session';
+import {
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+} from './application-table-operator';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { openDatabase } from './sqlite';
 import {
   acceptedHeaderKeys,
   headerKeyDialogFields,
   headerKeyFields,
   missingHeaderKey,
+  NullHeaderKey,
   suppliedHeaderKeys,
   validateHeaderKeyDialogValue,
 } from './application-header-key-input';
@@ -87,9 +99,9 @@ test('qualified presence wins over bare value, NULL cannot fall back, one missin
   for (const id of ['TENANT', 'CODE']) {
     expect(() =>
       suppliedHeaderKeys(m.table, fields, { TENANT: 7, CODE: 'A', [m.table.id + '.' + id]: null }),
-    ).toThrow('NULL');
+    ).toThrow(NullHeaderKey);
     expect(() => suppliedHeaderKeys(m.table, fields, { TENANT: 7, CODE: 'A', [id]: null })).toThrow(
-      'NULL',
+      NullHeaderKey,
     );
     const parameters: ScriptParameters = { TENANT: 7, CODE: 'A' };
     delete parameters[id];
@@ -601,3 +613,323 @@ test('guest string zero skips input and child return/requery does not reclassify
   state = await f.reply(state, { cancel: true });
   expect(state.result?.RESUMED).toBe(true);
 });
+
+for (const mode of [
+  'direct',
+  'instance',
+  'session',
+  'detail',
+  'later-throw',
+  'tree',
+  'update',
+] as const) {
+  test(`8b private null ${mode}: catch, reached phases, and actual modal return`, async () => {
+    const prefix = 'NULLKEY';
+    const m = headerExecutionFixture(prefix);
+    const note = m.document.tables[2]!.id;
+    const qualified = m.table.id + '.TENANT';
+    const reread = mode === 'tree' || mode === 'update';
+    const hasTabs = reread || mode === 'detail' || mode === 'later-throw';
+    const write = (day: string, text: string) =>
+      `instance.createTableOperator("INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-12-${day}','A','${text}')").execute();`;
+    m.header.scripts = [headerRule("instance.setStatusMessage('HEADER_BR');", 'BR')];
+    m.root.scripts[0]!.text = `
+      ${write('01', 'ancestor A')}
+      ${mode === 'session' ? `var ret=session.executeFunction('${m.header.id}',instance.parmMap);` : `instance.callFunction('${m.header.id}'); var ret=instance.returnMap;`}
+      instance.returnMap.put('CHILD_CODE',ret.get('RETURN_CODE'));
+      instance.returnMap.put('CHILD_NULL',ret.get('${qualified}'));
+      instance.returnMap.put('CALLER_AFTER','yes');
+    `;
+    m.child.scripts[0]!.text =
+      mode === 'update'
+        ? `instance.parmMap.put('${qualified}',null);instance.returnMap.put('RETURN_CODE','10');`
+        : "instance.setStatusMessage('PARAMETER_CHILD '+instance.parmMap.get('CONTEXT')+' '+instance.parmMap.get('TENANT'));";
+    if (!hasTabs) {
+      m.header.details = [];
+    } else {
+      const first = m.header.details[0]!,
+        second = m.header.details[1]!;
+      // An orphan detail with initialized 0/empty is legitimate native selection context;
+      // it is seeded physically, not exposed as a selectable row on the unloaded offer.
+      first.scripts = [
+        headerRule(
+          `
+          var n=Number(instance.getVariant('passes')||0)+1;instance.setVariant('passes',n);
+          ${mode === 'update' ? `if(n===1) instance.parmMap.put('${qualified}',null);` : ''}
+          instance.returnMap.put('DETAIL_BR',${m.table.id}_TITLE.value);
+          if(n===${reread ? 2 : 1}) {
+            ${write('02', 'detail B')}
+            ${reread ? 'instance.commit();' : ''}
+            ${mode === 'later-throw' ? "throw Error('later detail exception');" : ''}
+          }
+        `,
+          'BR',
+        ),
+        {
+          ...headerRule(
+            `instance.returnMap.put('DETAIL_AR',${m.table.id}_TITLE.value+':'+${m.rows.id}_LABEL.value);`,
+            'AR',
+            'AR()',
+          ),
+          id: 'detail-ar',
+        },
+      ];
+      second.scripts = [headerRule("instance.returnMap.put('SECOND_TAB',true);", 'BR')];
+    }
+    const structure = newTable(prefix + '_EDGE', 'Structure');
+    if (mode === 'tree') {
+      structure.fields = ['ID', 'UP_YEAR', 'DOWN_YEAR'].map((id) => ({
+        ...newField(id, id),
+        type: 'INTEGER',
+        size: 8,
+      }));
+      structure.fields.push(newField('UP_CODE', 'Upper'), newField('DOWN_CODE', 'Child'));
+      structure.keys = [{ type: 'PK', fields: ['ID'] }];
+      m.document.tables.push(structure);
+      Object.assign(m.header.attributes, {
+        StructureTable: structure.id,
+        StructureUpperKeys: 'UP_YEAR;UP_CODE',
+        StructureChildKeys: 'DOWN_YEAR;DOWN_CODE',
+        StructureViewWidth: '200',
+      });
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'header-null-owner-'));
+    const store = new ProjectStore(dir);
+    try {
+      const projectId = store.create({ name: 'Header null' }).id;
+      store.saveApplication(projectId, 0, m.definition);
+      store.applyApplication(projectId, 1, m.document.id);
+      store.writeApplicationRecord(projectId, prefix + '_PROJECT_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { TENANT: '2026', CODE: 'A', TITLE: 'loaded' },
+      });
+      store.writeApplicationRecord(projectId, prefix + '_TASK_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'loaded row' },
+      });
+      const path = join(dir, projectId, 'data.sqlite3');
+      using db = openDatabase(path);
+      using observer = new DatabaseSync(path, { readOnly: true });
+      const physical = (id: string) => quote(physicalTable(db, m.document.id, id));
+      db.prepare(
+        `INSERT INTO ${physical(m.rows.id)} (YEAR,OWNER,SEQ,LABEL) VALUES(0,?,1,'initial row')`,
+      ).run('        ');
+      if (mode === 'tree')
+        db.prepare(
+          `INSERT INTO ${physical(structure.id)} (ID,UP_YEAR,UP_CODE,DOWN_YEAR,DOWN_CODE) VALUES(1,2026,'A',NULL,'B')`,
+        ).run();
+      const session = newRuntimeSession(db, m.document, 1);
+      bindSession(db, session, m.document);
+      const identity = {
+        projectId,
+        sessionId: session.id,
+        definitionId: m.document.id,
+        definitionRevision: 1,
+      };
+      const workspace = testApplicationWorkspacePort(db, identity);
+      const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
+      const image = (view: DatabaseSync) => ({
+        rows: view.prepare(`SELECT DAY,TEXT FROM ${physical(note)} ORDER BY DAY`).all(),
+        audit: view
+          .prepare(
+            "SELECT function_id,operation,before_json,after_json FROM xtea_app_history WHERE operation='operator-insert' ORDER BY rowid",
+          )
+          .all(),
+        versions: view
+          .prepare(
+            'SELECT record_key,token FROM xtea_app_versions WHERE table_id=? ORDER BY record_key',
+          )
+          .all(note),
+      });
+      if (mode === 'detail' || reread) {
+        const owner = coordinator.borrow('seed A');
+        if (owner.kind !== 'owned') throw Error('seed borrow');
+        coordinator.manual(owner.owner, (view) =>
+          executeTableOperator(
+            view,
+            m.document,
+            {
+              operation: 'insert',
+              table: note,
+              keys: [],
+              order: '',
+              fields: '',
+              distinct: false,
+              sqlConstructor: true,
+              sqlText: `INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-12-01','A','A')`,
+            },
+            m.header.id,
+          ),
+        );
+        expect(coordinator.retire(owner.owner).kind).toBe('returned');
+      }
+      const empty = image(observer);
+      const prepared = vi.spyOn(db, 'prepare');
+      const offers: string[] = [];
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const offered = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let finished = false;
+      const launch = new BorrowedXf000Execution(
+        {
+          document: m.document,
+          coordinator,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          header: async ({ stepId, dialog, tree }) => {
+            offers.push(dialog.kind);
+            if (reread) {
+              if (dialog.kind !== 'header') throw Error('Expected loaded header');
+              expect(dialog.header.values[m.table.id + '.TITLE']).toBe('loaded');
+              expect(dialog.tabs[1]!.enabled).toBe(false);
+              if (mode === 'tree')
+                return { stepId, cancel: false, treeNode: tree![0]!.id, values: {} };
+              const button = dialog.buttons.find(({ action }) => action.startsWith('CALL('))!;
+              return {
+                stepId,
+                cancel: false,
+                action: 'headerButton',
+                source: button.id,
+                values: {},
+              };
+            }
+            if (dialog.kind !== 'unloaded-after-catch')
+              throw Error('Unexpected dialog: ' + dialog.kind);
+            expect(dialog.headerValues).toHaveProperty([m.table.id + '.TITLE'], null);
+            expect(dialog.parameters.TENANT).toBe(mode === 'instance' ? 2026 : null);
+            expect(dialog).not.toHaveProperty('header');
+            expect(dialog).not.toHaveProperty('page');
+            expect(image(observer)).toEqual(empty);
+            expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(2);
+            if (offers.length === 1) {
+              entered();
+              await hold;
+              if (mode === 'detail') {
+                const button = dialog.buttons.find(({ action }) => action.startsWith('CALL('))!;
+                return {
+                  stepId,
+                  cancel: false,
+                  action: 'headerButton',
+                  source: button.id,
+                  values: {},
+                };
+              }
+            }
+            return { stepId, cancel: true, values: {} };
+          },
+        },
+        mode === 'instance' || mode === 'session' ? m.root.id : m.header.id,
+        {
+          TENANT: reread ? '2026' : mode === 'instance' ? 2026 : null,
+          CODE: 'A',
+          CONTEXT: 'live',
+          ...(mode === 'instance' ? { [qualified]: null } : {}),
+          ...(reread ? { DISABLED_TAB_LIST: '1' } : {}),
+        },
+      );
+      const pending = launch.start().then((outcome) => {
+        finished = true;
+        return outcome;
+      });
+      if (!reread && mode !== 'later-throw') {
+        try {
+          expect(
+            await Promise.race([
+              offered.then(() => 'offered'),
+              pending.then((o) => (o.kind === 'failed' ? o.error.message : o.kind)),
+            ]),
+          ).toBe('offered');
+          expect(finished).toBe(false);
+          const probe = coordinator.borrow('busy while displayed');
+          expect(probe.kind).toBe('refused');
+        } finally {
+          release();
+        }
+      }
+      const outcome = await pending;
+      if (outcome.kind !== 'returned')
+        throw outcome.kind === 'failed' ? outcome.error : Error('Unexpected header outcome');
+      const { returnMap } = outcome.result;
+      expect(outcome.logs.filter((log) => log === 'HEADER_BR')).toHaveLength(reread ? 1 : 0);
+      expect(
+        prepared.mock.calls.filter(
+          ([sql]) =>
+            sql.includes(' FROM ' + physical(m.table.id) + ' AS ') && sql.endsWith(' LIMIT 2'),
+        ),
+      ).toHaveLength(reread ? 1 : 0);
+      prepared.mockRestore();
+      expect(outcome.diagnostics[0]).toContain('見出しキーにNULL');
+      if (mode === 'later-throw') {
+        expect(offers).toEqual([]);
+        expect(outcome.diagnostics[1]).toContain('later detail exception');
+      } else if (reread) {
+        expect(offers).toEqual(['header']);
+        expect(returnMap).toMatchObject({ DETAIL_BR: 'loaded', DETAIL_AR: 'loaded:loaded row' });
+        expect(returnMap.SECOND_TAB).toBe(mode === 'tree' ? true : undefined);
+      } else if (mode === 'detail') {
+        expect(offers).toEqual(['unloaded-after-catch', 'unloaded-after-catch']);
+        expect(outcome.logs).toContain('PARAMETER_CHILD live null');
+        expect(returnMap).toMatchObject({
+          DETAIL_BR: '',
+          DETAIL_AR: ':initial row',
+          RETURN_TO: '',
+        });
+        expect(returnMap).not.toHaveProperty('SECOND_TAB');
+      } else {
+        expect(offers).toEqual(['unloaded-after-catch']);
+        if (mode !== 'direct')
+          expect(returnMap).toMatchObject({
+            CALLER_AFTER: 'yes',
+            CHILD_CODE: '99',
+            CHILD_NULL: null,
+          });
+      }
+      expect(returnMap.RETURN_CODE).toBe(mode === 'session' ? '00' : '99');
+      expect(await launch.start()).toEqual(outcome);
+      const observerBefore = image(observer);
+      const owner = coordinator.borrow('post-close probe');
+      if (owner.kind !== 'owned') throw Error('borrow leaked');
+      const local = coordinator.manual(owner.owner, image);
+      if (mode === 'detail' || reread) {
+        expect(local.rows).toEqual([{ DAY: '2026-12-02', TEXT: 'detail B' }]);
+        expect(local.audit).toEqual([
+          {
+            function_id: m.header.id,
+            operation: 'operator-insert',
+            before_json: JSON.stringify({ table: note, rows: [] }),
+            after_json: JSON.stringify({
+              table: note,
+              rows: [{ DAY: '2026-12-02', REF: 'A       ', TEXT: 'detail B', UPDCOUNTER: '0' }],
+            }),
+          },
+        ]);
+        expect(local.versions).toEqual([
+          { record_key: '["2026-12-02"]', token: expect.any(String) },
+        ]);
+        if (mode === 'detail') {
+          expect(observerBefore).toEqual(empty);
+          expect(outcome.receipts).toHaveLength(0);
+          expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(2);
+          expect(
+            coordinator.checkpoint(owner.owner, randomUUID(), { kind: 'explicit', permitted: true })
+              .kind,
+          ).toBe('committed');
+        } else {
+          expect(observerBefore).toEqual(local);
+          expect(outcome.receipts).toHaveLength(1);
+        }
+        expect(image(observer)).toEqual(local);
+      } else expect(local).toEqual(empty);
+      expect(coordinator.retire(owner.owner).kind).toBe('returned');
+      expect(returnMap.CONTEXT).toBe('live');
+    } finally {
+      await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
