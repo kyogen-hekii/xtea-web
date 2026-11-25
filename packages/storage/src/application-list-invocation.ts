@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { DEFAULT_LIST_PAGE_SIZE, type AppPage, type ModelDocument } from '@xtea/model';
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  type AppPage,
+  type ModelDocument,
+  type ScriptParameters,
+} from '@xtea/model';
 import {
   applicationBorrowedListAsync,
   applicationList,
@@ -40,6 +45,8 @@ import {
   operatorStatementTurn,
 } from './application-table-operator';
 import { validateReturnMap } from './application-argument-contracts';
+import { BorrowedXf000Execution } from './application-execution';
+import type { MapTransfer } from './application-map-transfer';
 import { functionStartIssues } from './application-script-source';
 
 /** Standalone HTTP adapter for the same accepted-row cursor used by native lists.
@@ -182,6 +189,12 @@ export type CachedListOwner = Readonly<{
   /** Trusted Session binding lookup, not a SQL borrow. It must not open a DB or execute SQL. */
   currentView: () => DatabaseSync;
 }>;
+export type BypassListControls = Readonly<{
+  /** The host owns the dialog transport. Only this exact wait may resume the VM. */
+  dialog?: (offer: { stepId: string; dialog: unknown }) => Promise<unknown>;
+  /** Explicit grant for child dispatch, including its transitive contributors. */
+  authorizeChild?: (functionId: string) => void;
+}>;
 export type CachedListRequest = Readonly<{
   functionId: string;
   searchId: string;
@@ -226,8 +239,16 @@ export class OwnedListInvocation {
     readonly coordinator: CachedListOwner['coordinator'],
     readonly functionId: string,
     query: CachedListRequest['query'],
+    private readonly bypass?: BypassListControls,
   ) {
-    this.#conditions = listPosition(query).conditions;
+    this.#conditions = this.#position(query).conditions;
+  }
+
+  #position(query: CachedListRequest['query']) {
+    if (!this.bypass || query.sort !== '') return listPosition(query);
+    // The standalone browser omits empty sort initially but includes it in read-more.
+    const { sort: _sort, ...rest } = query;
+    return listPosition(rest);
   }
 
   #view<T>(authorize: CachedListOwner['authorize'], read: (db: DatabaseSync) => T) {
@@ -297,7 +318,7 @@ export class OwnedListInvocation {
       )
     )
       throw new StorageError('同期一覧に保持済み読取設定は指定できません。', 422);
-    const position = listPosition(input);
+    const position = this.#position(input);
     if (!isDeepStrictEqual(position.conditions, this.#conditions)) throw staleList();
     if (this.#last?.id === operationId) {
       if (!isDeepStrictEqual(this.#last.input, input)) throw staleList();
@@ -328,9 +349,11 @@ export class OwnedListInvocation {
     if (more !== undefined && (!previous?.hasMore || offset !== cursor)) throw staleList();
     if (more === false) {
       this.#assertCachedDelivery(currentView);
+      if (this.bypass) throw staleList();
       return save(page(this.#last?.result.kind === 'page' ? this.#last.result.page.offset : 0));
     }
     if (previous && ((more !== true && !readAll) || (!previous.hasMore && readAll))) {
+      if (this.bypass) throw staleList(); // only exact delivery replay, no cached-page navigation
       if (previous.hasMore && offset > 0 && offset >= previous.records.length) throw staleList();
       this.#assertCachedDelivery(currentView);
       return save(page(readAll ? 0 : offset));
@@ -376,7 +399,9 @@ export class OwnedListInvocation {
           if (
             !fn ||
             (fn.type !== 'XF100' && fn.type !== 'XF110') ||
-            Number(fn.attributes.InitialReadCount ?? 0) !== 0
+            (this.bypass
+              ? !(Number(fn.attributes.InitialReadCount) > 0)
+              : Number(fn.attributes.InitialReadCount ?? 0) !== 0)
           )
             throw new StorageError('保持可能な一覧機能を指定してください。', 422);
           const issues = functionStartIssues(fn, document);
@@ -428,7 +453,54 @@ export class OwnedListInvocation {
             if (outcome.kind === 'merge-conflict') this.#returnBorrow();
             if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
           } else if (action === 'log' || action === 'status') this.#log(String(args[0] ?? ''));
-          else throw terminalHostError(new Error('Unported cached list control: ' + action));
+          else if ((action === 'call' || action === 'sessionCall') && this.bypass?.authorizeChild) {
+            const authorizeChild = this.bypass.authorizeChild;
+            const child = new BorrowedXf000Execution(
+              {
+                coordinator: tx,
+                document,
+                authorize: (phase, id) => {
+                  this.#authorize!(fn.id);
+                  authorizeChild(id);
+                  // This handoff does not register a child checkpoint-retry transport.
+                  if (phase === 'commit')
+                    throw terminalHostError(
+                      new Error('Unported standalone list child checkpoint.'),
+                    );
+                },
+                classifyOperator: classifyTableOperatorConstruction,
+              },
+              String(args[0]),
+              args[1] as ScriptParameters,
+            );
+            const result = await child.startFromList(owner, fn.id, args[2] as MapTransfer);
+            view(() => {});
+            return result;
+          } else if (action === 'dialog' && this.bypass?.dialog) {
+            const stepId = randomUUID();
+            const waiting = tx.wait(owner, { stepId });
+            if (waiting.kind !== 'waiting') throw listOutcome('dialog wait', waiting);
+            const step = { stepId, epoch: waiting.retained.epoch };
+            const resume = () => {
+              const resumed = tx.resume(owner, step);
+              if (resumed.kind !== 'resumed') throw listOutcome('dialog resume', resumed);
+            };
+            let reply: unknown;
+            try {
+              reply = await this.bypass.dialog({ stepId, dialog: structuredClone(args[0]) });
+            } finally {
+              resume();
+            }
+            view(() => {});
+            return reply;
+          } else
+            throw terminalHostError(
+              new Error(
+                (this.bypass
+                  ? 'Unported standalone list control: '
+                  : 'Unported cached list control: ') + action,
+              ),
+            );
           return null;
         });
       }
@@ -441,12 +513,12 @@ export class OwnedListInvocation {
             ...input,
             offset: cursor,
             more: Boolean(previous),
-            pagedRead: true,
+            pagedRead: !this.bypass,
           },
           rules,
           this.#cursor,
         );
-        if (this.#receiver?.kind === 'XF100' && this.#signal && next.hasMore) {
+        if (!this.bypass && this.#receiver?.kind === 'XF100' && this.#signal && next.hasMore) {
           // A close from inside a row does not stop the native count-zero
           // scan. Drain the existing frozen relation, without another offer
           // or a new query of the replacement epoch's primary rows.
@@ -481,20 +553,21 @@ export class OwnedListInvocation {
         return save(this.#closed);
       }
       if (!next) throw terminalHostError(new Error('Cached list finished without an outcome.'));
-      const records = previous
-        ? view((db) =>
-            orderApplicationRows(
-              db,
-              this.functionId,
-              input,
-              [...previous.records, ...next.records],
-              true,
-            ),
-          )
-        : next.records;
+      const records =
+        previous && !this.bypass
+          ? view((db) =>
+              orderApplicationRows(
+                db,
+                this.functionId,
+                input,
+                [...previous.records, ...next.records],
+                true,
+              ),
+            )
+          : next.records;
       this.#all = {
         ...next,
-        records,
+        records: this.bypass ? [] : records,
         offset: 0,
         limit: DEFAULT_LIST_PAGE_SIZE,
         total: next.hasMore ? next.total : records.length,
@@ -507,6 +580,8 @@ export class OwnedListInvocation {
         if (wait.kind !== 'waiting') throw listOutcome('wait', wait);
         this.#wait = { stepId, epoch: wait.retained.epoch };
       } else this.close();
+      if (this.bypass)
+        return save({ kind: 'page', page: next, diagnostics: [...this.#diagnostics] });
       return save(
         page(
           previous && !readAll

@@ -56,6 +56,7 @@ import {
   runtimeAggregatePresentation,
 } from './runtime-execution-presentation';
 import {
+  ownedListBypassPresentation,
   RuntimePresentationService,
   RuntimeStartNotDispatched,
   runtimePresentationRoutes,
@@ -269,6 +270,13 @@ export function createApp(
   options: {
     devSkipLogin?: boolean;
     runtimeSessions?: RuntimeSessions;
+    /** Trusted resolver for an exact owner tab/function/search. No shipped registration. */
+    directListBypass?: (
+      project: string,
+      client: string,
+      functionId: string,
+      searchId: string,
+    ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
     /** Private host registration. No shipped server installs a resolver. */
     directAggregate?: (
       project: string,
@@ -1436,8 +1444,23 @@ export function createApp(
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
       }),
-      (c) => {
+      async (c) => {
         const principal = c.get('principal');
+        const query = c.req.valid('query');
+        const project = c.req.param('id');
+        const client = c.get('runtimeClient');
+        const functionId = c.req.param('functionId');
+        const lease =
+          c.req.method === 'GET' && principal.role === 'owner' && query.refresh
+            ? options.directListBypass?.(project, client, functionId, query.refresh)
+            : undefined;
+        if (lease) {
+          if (lease.functionId !== functionId)
+            throw new StorageError('一覧の機能が一致しません。', 409);
+          const operation = c.req.header('x-xtea-list-operation') ?? randomUUID();
+          const result = await ownedListBypassPresentation(lease, query, operation);
+          return 'kind' in result ? c.json(result, 409) : c.json(result);
+        }
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.list(

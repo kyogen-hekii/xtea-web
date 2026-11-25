@@ -788,6 +788,22 @@ export class BorrowedXf000Execution {
     return this.#deliver(this.#initial.promise, this.functionId);
   }
 
+  /** Trusted 7b child handoff. The coordinator authenticates the live parent
+   * token; no public execution/HTTP request can supply it. */
+  async startFromList(parent: TransactionOwner, functionId: string, transfer?: MapTransfer) {
+    if (this.#started || !this.#options.coordinator.activeEpoch(parent))
+      throw terminalHostError(new Error('Invalid list child handoff.'));
+    this.#started = true;
+    const result = await this.#invoke(
+      this.functionId,
+      () => this.#parameters,
+      { id: randomUUID(), owner: parent, functionId, depth: 0 },
+      transfer,
+    );
+    for (const id of this.#contentFunctions) this.#options.authorize('replay', id);
+    return result;
+  }
+
   #deliver(
     pending: Promise<BorrowedDelivery>,
     functionId: string,

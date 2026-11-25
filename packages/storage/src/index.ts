@@ -155,6 +155,7 @@ import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   ListInvocation,
   OwnedListInvocation,
+  type BypassListControls,
   type CachedListOwner,
   type CachedListReply,
   type CachedListRequest,
@@ -2276,6 +2277,48 @@ export class ProjectStore {
       } finally {
         this.invalidatePersistedListings(id, entry.db, false, key);
       }
+    });
+  }
+  /** Host-owned positive-block reader. It retains only the VM/position and the
+   * last delivery; neither the public list cache nor the 7a cache is consulted. */
+  openApplicationListBypassOnOwner(
+    id: string,
+    ownership: CachedListOwner,
+    functionId: string,
+    initialQuery: CachedListRequest['query'],
+    controls: BypassListControls = {},
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('一覧のプロジェクトが一致しません。', 409);
+    ownership.authorize(functionId);
+    const reader = new OwnedListInvocation(
+      ownership.coordinator,
+      functionId,
+      structuredClone(initialQuery),
+      Object.freeze({ ...controls }),
+    );
+    let closed = false;
+    let busy = false;
+    return Object.freeze({
+      functionId,
+      query: async (query: CachedListRequest['query'], operationId: string) => {
+        this.assertAcceptingWork();
+        if (closed || busy) throw new StorageError('一覧の読取状態が変更されました。', 409);
+        if (!operationId || operationId.length > 256)
+          throw new StorageError('一覧の操作IDを確認してください。', 422);
+        busy = true;
+        try {
+          return await reader.query(structuredClone(query), operationId, ownership);
+        } finally {
+          busy = false;
+        }
+      },
+      close: () => {
+        if (busy) throw new StorageError('一覧を読取中です。', 409);
+        reader.close();
+        closed = true;
+      },
     });
   }
   /** Trusted admission for a single cached search on an injected Session. A

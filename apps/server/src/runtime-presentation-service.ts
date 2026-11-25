@@ -187,6 +187,28 @@ export class RuntimeStartNotDispatched extends Error {
 
 /** Internal service, separate from owner application/assets/workspace routes.
  * In CP2C1 admission denies runtime users before this service is called. */
+type OwnedListBypass = ReturnType<ProjectStore['openApplicationListBypassOnOwner']>;
+
+/** Private owner-only transport. Never send the live Maps, graph or internal
+ * diagnostics through the public records response. */
+export async function ownedListBypassPresentation(
+  lease: OwnedListBypass,
+  {
+    refresh: _refresh,
+    remember: _remember,
+    ...query
+  }: Parameters<ProjectStore['applicationList']>[2],
+  operationId: string,
+) {
+  const result = await lease.query(query, operationId);
+  return result.kind === 'page'
+    ? result.page
+    : {
+        kind: 'closed' as const,
+        error: '一覧の読取が終了しました。再検索してください。',
+      };
+}
+
 export class RuntimePresentationService {
   private readonly imageKey = randomBytes(32);
   private readonly helpDocuments: HelpDocuments;
