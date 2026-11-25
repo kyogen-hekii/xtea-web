@@ -1,10 +1,128 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import type { ExecutionState, ScriptParameters } from '@xtea/model';
+import { workspaceTimerFixture } from '../fixtures/workspace-timer';
 import { executionFixture } from '../fixtures/execution';
 import { loginOwner } from './support/owner-auth';
 import { timerOwner, timerServer } from './support/timer-server';
 import { reloadSettled, settled } from './support/settle';
 
 const option = 'REPEAT(00:00,23:59,2)';
+
+test('W3 modal child returns its real Session, then hidden Repeat runs without a browser reply', async ({
+  page,
+}) => {
+  const server = await timerServer({ workspaceRoots: true });
+  const f = workspaceTimerFixture();
+  const tab = randomUUID();
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin, 'X-Xtea-Tab': tab };
+    const request = async (
+      method: string,
+      path: string,
+      data?: object,
+      requestHeaders = headers,
+    ) => {
+      const response = await page.request.fetch(server.origin + path, {
+        method,
+        headers: requestHeaders,
+        ...(data && { data }),
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    };
+    const { project } = await request('POST', '/api/projects', { name: 'W3 timer' });
+    const base = '/api/projects/' + project.id;
+    await request('PUT', base + '/application', { revision: 0, definition: f.definition });
+    await request('POST', base + '/application/apply', { revision: 1, documentId: f.document.id });
+    for (const id of ['1', '2'])
+      await request(
+        'POST',
+        base + '/execute/' + f.edit.id + '/records',
+        {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: id, NOTE: 'seed ' + id },
+        },
+        { ...headers, 'X-Xtea-Record-Attempt': randomUUID() } as typeof headers,
+      );
+    await page.addInitScript((id) => sessionStorage.setItem('xtea-runtime-tab', id), tab);
+    await page.setExtraHTTPHeaders({ Origin: server.origin });
+    await page.goto(server.origin + '/#/projects/' + project.id + '/run');
+    await page.getByLabel('実行メニュー').selectOption('MAIN');
+    await page
+      .locator('.runner-layout .function-browser > button')
+      .filter({ hasText: f.root.id })
+      .click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const console = page.getByRole('region', { name: 'タイマー・コンソール' });
+    await expect(console.getByRole('heading')).toHaveText(f.child.name);
+    await console.getByRole('checkbox', { name: '休日も実行' }).check();
+    const arming = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') && response.request().postDataJSON()?.choice === 0,
+    );
+    await console.getByRole('button', { name: 'コンソール開始' }).click();
+    const armed: ExecutionState = await (await arming).json();
+    const schedule = armed.console!.schedule!;
+    const modalResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/reply') && response.request().postDataJSON()?.choice === 2,
+    );
+    server.setNow(schedule.target! + 1);
+    const modal: ExecutionState = await (await modalResponse).json();
+    expect(modal).toMatchObject({
+      status: 'completed',
+      commits: 0,
+      result: { CHILD: '99', MODAL: 'B' },
+    });
+    const start = (parameters: ScriptParameters, client = headers): Promise<ExecutionState> =>
+      request(
+        'POST',
+        base + '/execute/' + f.probe.id + '/start',
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters,
+        },
+        client,
+      );
+    expect((await start({ MODE: 'next' })).result).toMatchObject({
+      NOTE: 'B',
+      SESSION: modal.result!.SESSION,
+    });
+    const peer = { ...headers, 'X-Xtea-Tab': randomUUID() };
+    expect(await start({ MODE: 'peer' }, peer)).toMatchObject({
+      commits: 1,
+      result: { NOTE: 'seed 1' },
+    });
+    // There is no visible console and hence no browser due reply for this firing.
+    await expect(console).toHaveCount(0);
+    server.setNow(schedule.target! + 180_000);
+    await expect
+      .poll(async () => (await request('GET', base + '/execute')).session.attributes, {
+        timeout: 7000,
+      })
+      .toMatchObject({
+        TICKS: '2',
+        HIDDEN: 'B',
+        SEEN_ROOT: 'root',
+        TIMER_SESSION: modal.result!.SESSION,
+      });
+    expect((await start({})).result).toMatchObject({ NOTE: 'Repeat' });
+    const disposed = await request('DELETE', base + '/execute/runs/' + modal.id, {});
+    expect(disposed).toMatchObject({ commits: 0, result: modal.result });
+    expect((await start({})).result).toMatchObject({ NOTE: 'Repeat', TICKS: '2' });
+    expect(await start({ MODE: 'rewind' })).toMatchObject({
+      commits: 0,
+      result: { NOTE: 'seed 1' },
+    });
+  } finally {
+    await server.close();
+  }
+});
 
 test('R02 C3.9: a Stop overtaking a delayed parent tick adopts the immediate child, then reload and Exit restore the stopped parent', async ({
   page,

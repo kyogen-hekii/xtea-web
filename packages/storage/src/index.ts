@@ -2080,7 +2080,7 @@ export class ProjectStore {
     const authorize = this.executionAuthorization(id, client);
     const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
     for (const [key, entry] of this.executions) {
-      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.executions.delete(key);
+      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.expireExecution(key);
       else if (
         entry.project === id &&
         entry.client === client &&
@@ -2155,6 +2155,15 @@ export class ProjectStore {
           },
           document: active.document,
           coordinator,
+          consoleClock: {
+            now: this.timerClock,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          bindDetachedTimer: (view) => {
+            authorizeWorkspace();
+            bindSession(view, this.sessions.get(sessionKey)!, active.document, preparation);
+            bindTransactionGuard(view, authorizeWorkspace);
+          },
           classifyOperator: classifyTableOperatorConstruction,
           authorize: (phase, functionId, conflict) => {
             authorizeWorkspace();
@@ -2180,6 +2189,12 @@ export class ProjectStore {
           this.finishExecution(state.id);
         },
         () => this.invalidateListingCache(id),
+        () => {
+          authorizeWorkspace();
+          if (this.workspaceTurns.has(sessionKey) || this.runningProjects.has(id)) return;
+          this.workspaceTurns.set(sessionKey, id);
+          return () => this.workspaceTurns.delete(sessionKey);
+        },
       );
       execution.observer = this.executionFrameObserver(
         { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
@@ -2322,7 +2337,15 @@ export class ProjectStore {
     }
     entry.finishedAt = Date.now();
     // Reclaim replay graphs/VM state even if no subsequent request arrives.
-    setTimeout(() => this.executions.delete(executionId), 600001).unref();
+    setTimeout(() => this.expireExecution(executionId), 600001).unref();
+  }
+  private expireExecution(executionId: string) {
+    const entry = this.executions.get(executionId);
+    this.executions.delete(executionId);
+    if (entry?.execution instanceof WorkspaceExecution)
+      void entry.execution.retireTimers().catch((error: unknown) => {
+        this.recordDisposalFailure('execution:' + executionId, error);
+      });
   }
   private execution(id: string, executionId: string, client: string = this.localClient) {
     this.assertRuntimeClient(client);
@@ -2338,7 +2361,7 @@ export class ProjectStore {
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
     if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) {
-      this.executions.delete(executionId);
+      this.expireExecution(executionId);
       throw new StorageError(
         '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
         404,

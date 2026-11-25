@@ -759,6 +759,8 @@ export type BorrowedXf000Options = Readonly<{
   >;
   /** Host-only clock/due transport. A borrowed graph without it cannot open a timer. */
   consoleClock?: BorrowedConsoleClock;
+  /** Bind the latest Session state only after a dormant timer acquires a new root right. */
+  bindDetachedTimer?: (view: DatabaseSync) => void;
   bindRoot?: (view: DatabaseSync) => void;
   receiptAccepted?: (receipt: WorkspaceCommitReceipt) => void;
   frameObserver?: ExecutionFrameObserver;
@@ -828,6 +830,8 @@ export class BorrowedXf000Execution {
     continuation: ReturnType<typeof deferred<boolean>>;
   }>;
   #consoles = new Map<string, ParkedConsole>();
+  readonly #consoleTasks = new Set<Promise<void>>();
+  #retiringConsoles = false;
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
     { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
@@ -933,6 +937,18 @@ export class BorrowedXf000Execution {
         if (id !== this.functionId) this.#options.authorize('replay', id);
     }
     return offers.map(({ offer }) => offer);
+  }
+
+  /** Disposal is not a guest Exit and does not settle the Session. */
+  async retireConsoles() {
+    this.#retiringConsoles = true;
+    for (const waiting of this.#consoles.values()) {
+      if (waiting.wait) waiting.next.reject(retireBorrowedWait);
+      else waiting.next.resolve(undefined);
+    }
+    this.#consoles.clear();
+    this.retireCheckpoint();
+    await Promise.all(this.#consoleTasks);
   }
 
   replyConsole(offer: BorrowedConsoleOffer, input: BorrowedTimerAction) {
@@ -1351,6 +1367,7 @@ export class BorrowedXf000Execution {
       this.#committed(outcome);
       return;
     }
+    if (this.#retiringConsoles) throw retireBorrowedWait;
     if (this.#listChild) {
       // No retry transport in this lane. Return the parked stack without
       // settling its pending effects or delivering success to either rule.
@@ -2210,7 +2227,9 @@ export class BorrowedXf000Execution {
     };
     // A single task retains the VM. The ordinary call awaits only its modal
     // result; the task may still park a future firing after releasing it.
-    void this.#frame(frame, fn, parameters, transfer, console).catch(modal.reject);
+    const task = this.#frame(frame, fn, parameters, transfer, console).then(() => {}, modal.reject);
+    this.#consoleTasks.add(task);
+    void task.then(() => this.#consoleTasks.delete(task));
     return modal.promise;
   }
 
@@ -4108,6 +4127,8 @@ export class BorrowedXf000Execution {
       }
       try {
         this.#authorize('dispatch', frame.functionId);
+        if (!wait && !lender && this.#options.bindDetachedTimer)
+          coordinator.manual(frame.owner, this.#options.bindDetachedTimer);
         this.#manual(frame, checkConnection);
         if (!wait) projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
       } catch (error) {
@@ -4284,6 +4305,8 @@ export class BorrowedXf000Execution {
             switch (input.action) {
               case 'call':
               case 'sessionCall':
+                if (modalReturned && this.#options.bindDetachedTimer && !borrowedUnder)
+                  throw unportedBorrow('detached timer child dispatch');
                 result = await this.#invoke(
                   String(input.args[0]),
                   () => readCallWireParameters(input.args[1]),
@@ -4413,12 +4436,13 @@ export class BorrowedXf000Execution {
                 borrowedUnder = undefined;
               }
             }
-            if (!console.schedule?.armed) {
+            if (!console.schedule?.armed || this.#retiringConsoles) {
               if (releasing) handoff();
               else this.#emit({ kind: 'timer-finished', consoleId: frame.id });
               return consoleResult!;
             }
           }
+          if (this.#retiringConsoles) throw retireBorrowedWait;
           // Register a hidden offer before the parent continues, but do not
           // deliver it instead of the parent's eventual action/return reply.
           const waiting = this.#waitConsole(frame, fn, console, !releasing, target, admit);
@@ -4545,6 +4569,11 @@ export class BorrowedXf000Execution {
       return latch ? snapshot() : maps;
     } catch (cause) {
       if (!modalReturned) throw cause;
+      if (cause === retireBorrowedWait) {
+        if (projection) this.#returnBorrow(frame);
+        this.#emit({ kind: 'timer-finished', consoleId: frame.id });
+        return consoleResult!;
+      }
       const error = this.#terminal(cause);
       this.#failFrame(frame, error);
       if (borrowedUnder) this.#failFrame(borrowedUnder.frame, error);

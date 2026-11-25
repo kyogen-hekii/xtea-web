@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -14,6 +14,7 @@ import reference from '../../../docs/inventory/driver-timer-outcomes-1113b-refer
 import { readO09CapturedInput } from '../../../tests/fixtures/o09-captured-input';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
+import { workspaceTimerFixture } from '../../../tests/fixtures/workspace-timer';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import type { BorrowedXf000Outcome } from './application-execution';
 import { bindTransactionGuard } from './sqlite';
@@ -35,6 +36,154 @@ import {
   insertBorrowed,
   updateBorrowed,
 } from '../../../tests/fixtures/owner-close-xf000';
+
+for (const imported of [false, true]) {
+  test.each(['commit', 'rewind'] as const)(
+    'W3 real Session, imported=' + imported + ', %s after disposal',
+    async (ending) => {
+      const root = mkdtempSync(join(tmpdir(), 'w3-timer-'));
+      let now = Date.parse('2028-07-15T12:00:10Z');
+      const store = new ProjectStore(root, undefined, {}, () => now);
+      const f = workspaceTimerFixture(imported);
+      const project = store.create({ name: 'W3' }).id;
+      store.saveApplication(project, 0, f.definition);
+      store.applyApplication(project, 1, f.document.id);
+      for (const id of ['1', '2'])
+        store.writeApplicationRecord(project, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: id, NOTE: 'seed ' + id },
+        });
+      store.endApplicationSession(project);
+      store.enableSessionWorkspaceRoots();
+      const observer = new DatabaseSync(join(root, project, 'data.sqlite3'), { readOnly: true });
+      const table = q(physicalTable(observer, f.document.id, f.table.id));
+      const snapshot = () => ({
+        rows: observer.prepare(`SELECT ID,NOTE FROM ${table} ORDER BY ID`).all(),
+        audit: observer
+          .prepare(
+            'SELECT function_id, operation, before_json, after_json FROM xtea_app_history ORDER BY rowid',
+          )
+          .all(),
+        tokens: observer
+          .prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key')
+          .all(),
+      });
+      const start = (functionId: string, parameters: ScriptParameters = {}, client = 'timer-tab') =>
+        store.startExecution(
+          project,
+          functionId,
+          { requestId: randomUUID(), definitionRevision: 1, parameters },
+          client,
+        );
+      const reply = (state: ExecutionState, choice: number, values: ScriptParameters = {}) =>
+        store.replyExecution(
+          project,
+          state.id,
+          { stepId: state.pending!.stepId, cancel: false, choice, values },
+          'timer-tab',
+        );
+      try {
+        const seed = snapshot();
+        const offer = await start(f.root.id);
+        expect(offer.pending?.dialog.kind, offer.error).toBe('timerConsole');
+        const armed = await reply(offer, 0, { repeat: true, runNow: false, runOnOffDays: true });
+        const first = armed.console!.schedule!;
+        now = first.target! + 1;
+        const modal = await reply(armed, 2, {
+          generation: first.generation,
+          target: first.target!,
+        });
+        expect(modal, modal.error).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { CHILD: '99', MODAL: 'B' },
+        });
+        const session = modal.result!.SESSION;
+        expect(snapshot()).toEqual(seed);
+        const next = await start(f.probe.id, { MODE: 'next' });
+        expect(next.result).toMatchObject({ NOTE: 'B', SESSION: session, SIGNAL: 'seed 1' });
+        expect(snapshot()).toEqual(seed);
+        if (ending === 'rewind') {
+          const peer = await start(f.probe.id, { MODE: 'peer' }, 'other-tab');
+          expect(peer).toMatchObject({ commits: 1, result: { NOTE: 'seed 1' } });
+          expect(peer.result!.SESSION).not.toBe(session);
+          expect(snapshot().rows).toEqual([
+            { ID: 1, NOTE: 'seed 1' },
+            { ID: 2, NOTE: 'Peer' },
+          ]);
+        }
+        // Busy root owns the Session at the deadline; no background use-right is available.
+        const held = await start(f.edit.id, { ID: '1' });
+        expect(held.status, held.error).toBe('waiting');
+        now += 180_000;
+        const before = snapshot();
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        expect(snapshot()).toEqual(before);
+        expect(store.executionState(project, modal.id, 'timer-tab').commits).toBe(0);
+        await store.cancelExecution(project, held.id, 'timer-tab');
+        await expect
+          .poll(
+            () => ({
+              ...store.activeApplication(project, 'timer-tab').session.attributes,
+              error: store.executionState(project, modal.id, 'timer-tab').error,
+            }),
+            { timeout: 5000 },
+          )
+          .toMatchObject({
+            error: undefined,
+            TICKS: '2',
+            HIDDEN: 'B',
+            SEEN_ROOT: 'root',
+            TIMER_SESSION: session,
+          });
+        expect((await start(f.probe.id)).result).toMatchObject({
+          NOTE: 'Repeat',
+          SESSION: session,
+        });
+        expect(snapshot()).toEqual(before);
+        expect(store.executionState(project, modal.id, 'timer-tab')).toMatchObject({
+          commits: 0,
+          result: modal.result,
+        });
+        await store.cancelExecution(project, modal.id, 'timer-tab');
+        now += 180_000;
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        expect((await start(f.probe.id)).result).toMatchObject({ NOTE: 'Repeat', TICKS: '2' });
+        expect(snapshot()).toEqual(before);
+        expect(await start(f.probe.id, { MODE: ending })).toMatchObject({
+          commits: ending === 'commit' ? 1 : 0,
+        });
+        const after = snapshot();
+        if (ending === 'rewind') expect(after).toEqual(before);
+        else {
+          expect(after.rows).toEqual([
+            { ID: 1, NOTE: 'Repeat' },
+            { ID: 2, NOTE: 'seed 2' },
+          ]);
+          const edits = after.audit.slice(seed.audit.length);
+          expect(edits.map(({ operation, function_id }) => [operation, function_id])).toEqual([
+            ['operator-update', f.child.id],
+            ['operator-update', f.child.id],
+          ]);
+          const effects = edits.map(({ before_json, after_json }) =>
+            [before_json, after_json].map((text) => JSON.parse(String(text)).rows[0].NOTE),
+          );
+          // Changeset application orders audit INSERTs by key, not by local rowid.
+          expect(effects.sort()).toEqual([
+            ['B', 'Repeat'],
+            ['seed 1', 'B'],
+          ]);
+          expect(after.tokens[0]!.token).not.toBe(seed.tokens[0]!.token);
+          expect(after.tokens[1]).toEqual(seed.tokens[1]);
+        }
+      } finally {
+        observer.close();
+        await store.closeExecutions();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+}
 
 test('W19 original timer bodies qualify with explicit due transport and no invented native replay token', () => {
   expect(provenanceErrors('.', reference)).toEqual([]);

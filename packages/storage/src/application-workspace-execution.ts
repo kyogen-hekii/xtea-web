@@ -4,6 +4,7 @@ import type { ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/mod
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
+  type BorrowedConsoleOffer,
   type BorrowedXf000Options,
   type BorrowedXf000Outcome,
   type ExecutionFrame,
@@ -49,8 +50,12 @@ export class WorkspaceExecution {
   readonly query = unavailable; // synchronous read endpoint is W1b
   readonly hostChooserField = unavailable;
   readonly rememberHostChoice = unavailable;
-  readonly stopTimer = unavailable;
-  readonly renewTimer = unavailable;
+  #console?: BorrowedConsoleOffer;
+  #wake?: ReturnType<typeof setTimeout>;
+  #timerWork?: Promise<unknown>;
+  #releaseTimer?: () => void;
+  #modalResult?: ExecutionState;
+  #retiringTimers = false;
   readonly hostActor = '';
   observer?: ExecutionFrameObserver;
   readonly #frames: ExecutionFrame[] = [];
@@ -66,17 +71,27 @@ export class WorkspaceExecution {
     { checkpointId: string; result: Promise<ExecutionState> }
   >();
   #cancelled?: string;
+  readonly #clock: BorrowedXf000Options['consoleClock'];
 
   constructor(
     options: Pick<
       BorrowedXf000Options,
-      'document' | 'coordinator' | 'bindRoot' | 'classifyOperator' | 'authorize'
+      | 'document'
+      | 'coordinator'
+      | 'bindRoot'
+      | 'classifyOperator'
+      | 'authorize'
+      | 'consoleClock'
+      | 'bindDetachedTimer'
     >,
+
     functionId: string,
     input: ScriptParameters,
     private readonly finished: (state: ExecutionState) => void,
     receiptAccepted: (receipt: WorkspaceCommitReceipt) => void,
+    private readonly claimTimer?: () => (() => void) | undefined,
   ) {
+    this.#clock = options.consoleClock;
     this.#authorize = options.authorize;
     this.state = {
       id: randomUUID(),
@@ -239,13 +254,150 @@ export class WorkspaceExecution {
       });
       return;
     }
+    if (outcome.kind === 'console' && outcome.console.visible) {
+      const offer = (this.#console = outcome.console);
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        error: undefined,
+        console: {
+          title: offer.title,
+          mode: offer.mode,
+          executed: offer.executed,
+          timeZone: this.#clock!.timeZone,
+          schedule: offer.schedule,
+          lines: [...offer.lines],
+          omitted: 0,
+        },
+        pending: {
+          stepId: offer.stepId,
+          dialog: {
+            kind: 'timerConsole',
+            title: offer.title,
+            executed: offer.executed,
+            message: '',
+            options: [],
+            fields: [],
+          },
+        },
+      });
+      return;
+    }
     if (outcome.kind === 'returned') {
       this.#terminal({ ...metadata, status: 'completed', result: outcome.result.returnMap });
+      this.#modalResult = this.snapshot();
+      this.#scheduleHidden();
     } else
       this.#fail(
         outcome.kind === 'failed' ? outcome.error : new Error('Unsupported workspace outcome.'),
         metadata,
       );
+  }
+
+  #scheduleHidden() {
+    clearTimeout(this.#wake);
+    const clock = this.#clock;
+    if (
+      !clock ||
+      !this.claimTimer ||
+      this.#retiringTimers ||
+      this.#releaseTimer ||
+      !this.#modalResult
+    )
+      return;
+    let offer: BorrowedConsoleOffer | undefined;
+    try {
+      offer = this.#run
+        .consoleOffers()
+        .filter(
+          ({ visible, schedule }) => !visible && schedule?.armed && schedule.target !== undefined,
+        )
+        .sort((left, right) => left.schedule!.target! - right.schedule!.target!)[0];
+    } catch (error) {
+      this.#failTimer(error);
+      return;
+    }
+    if (!offer) return;
+    const { generation, target } = offer.schedule!;
+    // Poll the host clock with an unref'ed wake, not a browser lease. A busy
+    // Session does not consume the offer or create a second workspace.
+    this.#wake = setTimeout(
+      () => {
+        if (this.#retiringTimers) return;
+        try {
+          this.#authorize('timer', offer.functionId);
+          const release = clock.now() >= target! ? this.claimTimer?.() : undefined;
+          if (!release) {
+            this.#scheduleHidden();
+            return;
+          }
+          this.#releaseTimer = release;
+          let delivery;
+          try {
+            delivery = this.#run.replyConsole(offer, { kind: 'due', generation, target: target! });
+          } catch (error) {
+            this.#finishTimerTurn();
+            if (error instanceof StorageError && error.status === 409) {
+              this.#scheduleHidden();
+              return;
+            }
+            throw error;
+          }
+          this.#timerWork = delivery.then(
+            (result) => this.#settleHidden(result),
+            (error: unknown) => this.#failTimer(error),
+          );
+        } catch (error) {
+          this.#failTimer(error);
+        }
+      },
+      Math.max(100, Math.min(target! - clock.now(), 1000)),
+    ).unref();
+  }
+
+  #finishTimerTurn() {
+    this.#releaseTimer?.();
+    this.#releaseTimer = undefined;
+  }
+
+  #failTimer(error: unknown) {
+    this.#finishTimerTurn();
+    this.#retiringTimers = true;
+    this.#conflict = undefined;
+    this.#set({
+      status: this.#modalResult!.status,
+      checkpointConflict: undefined,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    // Do not await the task from its own delivery callback.
+    void this.#run.retireConsoles().catch((cause: unknown) => {
+      this.#deliveryFailure ??= terminalHostError(cause);
+    });
+  }
+
+  #settleHidden(outcome: BorrowedXf000Outcome) {
+    if (outcome.kind === 'merge-conflict' && !this.#retiringTimers) {
+      this.#settle(outcome);
+      return;
+    }
+    const root = this.#modalResult!;
+    this.#conflict = undefined;
+    this.#finishTimerTurn();
+    this.#set(
+      {
+        status: root.status,
+        result: root.result,
+        pending: undefined,
+        checkpointConflict: undefined,
+        commits: outcome.receipts.length,
+        logs: [...outcome.logs],
+        errorDiagnostics: [...outcome.diagnostics],
+        error: outcome.kind === 'failed' ? outcome.error.message : root.error,
+      },
+      false,
+    );
+    this.#next.resolve(this.snapshot());
+    if (outcome.kind !== 'failed') this.#scheduleHidden();
   }
 
   #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
@@ -258,7 +410,11 @@ export class WorkspaceExecution {
 
   #terminal(state: Partial<ExecutionState>) {
     this.#reply = undefined;
-    this.#set({ ...state, pending: undefined, checkpointConflict: undefined }, false);
+    this.#console = undefined;
+    this.#set(
+      { ...state, console: undefined, pending: undefined, checkpointConflict: undefined },
+      false,
+    );
     try {
       this.finished(this.state);
     } catch (error) {
@@ -280,6 +436,32 @@ export class WorkspaceExecution {
         throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
       return replay.result;
     }
+    if (this.#console?.stepId === input.stepId) {
+      if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+      const { values, choice } = input;
+      const { time, repeat, runNow, runOnOffDays } = values as {
+        time?: string;
+        repeat?: boolean;
+        runNow?: boolean;
+        runOnOffDays?: boolean;
+      };
+      const action = input.cancel
+        ? ({ kind: 'window' } as const)
+        : choice === 0
+          ? ({ kind: 'start', time, repeat, runNow, runOnOffDays } as const)
+          : choice === 1
+            ? ({ kind: 'exit' } as const)
+            : choice === 2 &&
+                typeof values.target === 'number' &&
+                typeof values.generation === 'number'
+              ? ({ kind: 'due', generation: values.generation, target: values.target } as const)
+              : choice === 3
+                ? ({ kind: 'stop' } as const)
+                : choice === 4
+                  ? ({ kind: 'menu' } as const)
+                  : unavailable();
+      return this.#consoleReply(this.#console, action, input);
+    }
     if (!this.#reply || this.state.pending?.stepId !== input.stepId)
       throw new StorageError('この入力要求は終了しています。', 409);
     if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
@@ -289,6 +471,36 @@ export class WorkspaceExecution {
     this.#set({ status: 'running', pending: undefined }, false);
     this.#replies.set(input.stepId, { input: structuredClone(input), result: this.#next.promise });
     return this.#next.promise;
+  }
+
+  #consoleReply(
+    offer: BorrowedConsoleOffer,
+    action: Parameters<BorrowedXf000Execution['replyConsole']>[1],
+    input?: ExecutionReply,
+  ) {
+    const delivery = this.#run.replyConsole(offer, action);
+    this.#console = undefined;
+    const next = (this.#next = response<ExecutionState>());
+    this.#set({ status: 'running', pending: undefined }, false);
+    if (input)
+      this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
+    void delivery.then(
+      (result) => this.#settle(result),
+      (error: unknown) => this.#fail(error),
+    );
+    return next.promise;
+  }
+
+  renewTimer(generation: number) {
+    this.assertPresentation();
+    if (!this.#console?.schedule?.armed || generation !== this.#console.schedule.generation)
+      throw new StorageError('タイマーの世代または待機状態が変更されています。', 409);
+    return this.snapshot();
+  }
+
+  stopTimer(generation: number) {
+    this.renewTimer(generation);
+    return this.#consoleReply(this.#console!, { kind: 'stop' });
   }
 
   retryCheckpoint(checkpointId: string, retryId: string) {
@@ -313,10 +525,12 @@ export class WorkspaceExecution {
     const next = (this.#next = response<ExecutionState>());
     this.#set({ status: 'running', error: undefined, checkpointConflict: undefined }, false);
     this.#retryAttempts.set(retryId, { checkpointId, result: next.promise });
-    void delivery.then(
-      (outcome) => this.#settle(outcome),
-      (error: unknown) => this.#fail(error),
+    const hidden = this.#releaseTimer !== undefined;
+    const work = delivery.then(
+      (outcome) => (hidden ? this.#settleHidden(outcome) : this.#settle(outcome)),
+      (error: unknown) => (hidden ? this.#failTimer(error) : this.#fail(error)),
     );
+    if (hidden) this.#timerWork = work;
     return next.promise;
   }
 
@@ -329,6 +543,10 @@ export class WorkspaceExecution {
 
   async cancel(message = '処理を中止しました。') {
     while (this.state.status === 'running') await this.nextState();
+    if (this.#modalResult) {
+      await this.retireTimers();
+      return this.snapshot();
+    }
     if (this.state.status !== 'waiting') return this.snapshot();
     this.#cancelled = message;
     const conflict = this.#conflict;
@@ -339,8 +557,24 @@ export class WorkspaceExecution {
       // The checkpoint already delivered to the previous waiter. Await graph cleanup.
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       this.#run.retireCheckpoint();
+    } else if (this.#console) {
+      await this.retireTimers();
     } else this.#reply?.reject(retireBorrowedWait);
     return this.#next.promise;
+  }
+
+  async retireTimers() {
+    this.#retiringTimers = true;
+    clearTimeout(this.#wake);
+    try {
+      await this.#run.retireConsoles();
+      await this.#timerWork;
+    } finally {
+      this.#finishTimerTurn();
+    }
+    this.#conflict = undefined;
+    if (this.#modalResult && this.state.checkpointConflict)
+      this.#set({ ...this.#modalResult, commits: this.state.commits }, false);
   }
 
   assertPresentation() {
