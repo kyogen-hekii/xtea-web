@@ -1274,6 +1274,86 @@ test.each(['OR REPLACE', 'OR IGNORE', 'UPSERT'] as const)(
   },
 );
 
+test.each(['update', 'insert'] as const)(
+  'RV-OC1C-08: a writing trigger refuses a nonempty %s without losing a prior commit',
+  async (operation) => {
+    const f = privateStatementFixture('MatchedTrigger', withOther);
+    const id = f.table.id;
+    const other = quote(physicalTable(f.db, f.document.id, 'Other'));
+    const enterTrigger = vi.fn(() => 1);
+    const sql =
+      operation === 'update'
+        ? `UPDATE ${id} SET NOTE='refused update' WHERE ID=1`
+        : `INSERT INTO ${id} (ID,NOTE) VALUES (2,'refused insert')`;
+    try {
+      transaction(f.db, () => {
+        expect(
+          executeTableOperator(f.db, f.document, {
+            operation: 'insert',
+            table: id,
+            keys: [],
+            fields: '',
+            order: '',
+            distinct: false,
+            values: { ID: 1, NOTE: 'kept' },
+          }),
+        ).toBe(1);
+      });
+      f.db.function('track_business_trigger', enterTrigger);
+      f.db.exec(`CREATE TABLE trigger_log(ID INTEGER);
+        CREATE TRIGGER retained_write AFTER ${operation === 'update' ? 'UPDATE OF NOTE' : 'INSERT'} ON ${f.physical} BEGIN
+          SELECT track_business_trigger();
+          INSERT INTO trigger_log VALUES (NEW.ID);
+        END;`);
+      const before = f.snapshot();
+      // A writing-trigger refusal is terminal, so commit the earlier write
+      // before the refusal and prove that a guest catch can't commit again.
+      const done = await f
+        .run(`
+        const earlier=instance.createTableOperator("INSERT INTO Other (ID,NOTE) VALUES (7,'earlier')");
+        if (earlier.execute() !== 1) throw Error('Expected earlier write');
+        instance.commit();
+        const guarded=instance.createTableOperator(${JSON.stringify(sql)});
+        try { guarded.execute(); } catch(e) {}
+        try { instance.commit(); } catch(e) {}
+      `)
+        .start();
+      expect(done, done.error).toMatchObject({
+        status: 'failed',
+        commits: 1,
+        error: expect.stringContaining('トリガーによる更新対象外'),
+      });
+      expect(enterTrigger).not.toHaveBeenCalled();
+      expect(f.observer.prepare('SELECT ID FROM trigger_log').all()).toEqual([]);
+      expect(f.observer.prepare(`SELECT ID,NOTE FROM ${other}`).all()).toEqual([
+        { ID: 7, NOTE: 'earlier' },
+      ]);
+      const after = f.snapshot();
+      expect(after.rows).toEqual(before.rows);
+      expect(after.audit).toEqual([
+        ...before.audit,
+        {
+          operation: 'operator-insert',
+          before_json: JSON.stringify({ table: 'Other', rows: [] }),
+          after_json: expect.any(String),
+        },
+      ]);
+      expect(JSON.parse(String(after.audit.at(-1)!.after_json))).toMatchObject({
+        table: 'Other',
+        rows: [{ ID: '7', NOTE: 'earlier' }],
+      });
+      expect(after.versions).toEqual([
+        ...before.versions,
+        { table_id: 'Other', record_key: '["7"]', token: expect.any(String) },
+      ]);
+      expect(f.effects).toEqual([{ operation: 'insert', count: 1, tables: ['Other'], lane: f.db }]);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
 test('RV-OC1C-06: an authored OR REPLACE is not silently stripped on the private lane', async () => {
   const f = privateStatementFixture('GuestConflict');
   try {
