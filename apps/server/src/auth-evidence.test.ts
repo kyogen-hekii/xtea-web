@@ -19,6 +19,7 @@ import { createApp } from './app';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { createStrongCredential, recoverOwner, setupOwner } from './owner-credentials';
+import * as credentials from './owner-credentials';
 
 const rm = runtimeRootRemover();
 const origin = 'http://localhost';
@@ -578,7 +579,10 @@ test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, bu
       return async (path: string, method = 'GET', data: unknown = {}) => {
         const r = await h.app.request(origin + path, {
           method,
-          headers,
+          headers:
+            path === '/api/auth/logout'
+              ? { ...headers, 'x-xtea-owner-logout-lifetime': ownerStatus.ownerLogoutLifetime }
+              : headers,
           ...(method === 'GET' ? {} : { body: JSON.stringify(data) }),
         });
         const runtime = r.headers.get('set-cookie')?.split(';')[0];
@@ -588,6 +592,9 @@ test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, bu
         return r.json();
       };
     };
+    const ownerStatus = await (
+      await h.app.request(origin + '/api/auth/session', { headers: { origin, cookie: login } })
+    ).json();
     const request = make(login),
       foreign = make(peer);
     const projects = ['Err', 'End', 'Empty', 'Missing'].map((kind, index) => {
@@ -662,9 +669,25 @@ test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, bu
       logout: {
         complete: true,
         sessions: expect.arrayContaining([
-          { project: err.id, name: 'Authentication evidence', status: 'ended' },
-          { project: end.id, name: 'End', status: 'ended', closingScriptFailed: true },
-          { project: empty.id, name: 'Empty', status: 'ended' },
+          expect.objectContaining({
+            project: err.id,
+            name: 'Authentication evidence',
+            status: 'ended',
+            closingScript: 'ran',
+          }),
+          {
+            project: end.id,
+            name: 'End',
+            status: 'committed-with-issues',
+            closingScriptFailed: true,
+            closingScript: 'failed',
+          },
+          expect.objectContaining({
+            project: empty.id,
+            name: 'Empty',
+            status: 'ended',
+            closingScript: 'ran',
+          }),
         ]),
       },
     });
@@ -699,6 +722,196 @@ test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, bu
     await h.close();
   }
 }, 30000);
+
+test.each(['retained', 'direct', 'rebase'] as const)(
+  'W6 review: %s, original owner label and exact release',
+  async (mode) => {
+    const f = workspaceSessionEndFixture('W6Review');
+    if (mode === 'direct') f.document.functions.find((fn) => fn.type === 'XF200')!.id = 'runs';
+    const h = await fixture(f);
+    try {
+      const owner = async () => {
+        const r = await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        );
+        const cookie = r.headers.get('set-cookie')!.split(';')[0]!;
+        const { ownerLogoutLifetime: label } = await r.json();
+        const headers = {
+          ...json({}, cookie).headers,
+          'x-xtea-tab': randomUUID(),
+          'x-xtea-owner-logout-lifetime': label,
+          'x-xtea-record-attempt': randomUUID(),
+        };
+        const call = async (
+          path: string,
+          method = 'GET',
+          data: unknown = {},
+          extra: Record<string, string> = {},
+        ) => {
+          const result = await h.app.request(origin + path, {
+            method,
+            headers: { ...headers, ...extra },
+            ...(method === 'GET' ? {} : { body: JSON.stringify(data) }),
+          });
+          const runtime = result.headers.get('set-cookie')?.split(';')[0];
+          if (runtime?.startsWith('xtea-runtime=') && !headers.cookie.includes('xtea-runtime='))
+            headers.cookie += '; ' + runtime;
+          return result;
+        };
+        return { call, label, cookie };
+      };
+      const selected = await owner(),
+        other = await owner();
+      const base = `/api/projects/${h.id}/execute`;
+      const start = async (client: typeof selected, id: string, parameters = {}) => {
+        const r = await client.call(base + '/' + id + '/start', 'POST', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters,
+        });
+        expect(r.status, await r.clone().text()).toBe(200);
+        return (await r.json()) as ExecutionState;
+      };
+      const logout = (data: unknown = {}, extra: Record<string, string> = {}) =>
+        selected.call('/api/auth/logout', 'POST', data, extra);
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const table = q(physicalTable(db, f.document.id, f.table.id));
+      const durable = () => db.prepare(`SELECT ID,NOTE FROM ${table} ORDER BY ID`).all();
+      if (mode === 'direct') {
+        const seed = h.store.writeApplicationRecord(h.id, 'runs', 'create', {
+          definitionRevision: 1,
+          values: { ID: '2', COUNT: '1', NOTE: 'delete target' },
+        });
+        const deletionInput = {
+          definitionRevision: 1,
+          key: seed!.key,
+          revision: seed!.revision,
+          values: {},
+        };
+        // A second login commits while the selected login has a private baseline.
+        await start(selected, f.root.id);
+        await start(other, f.root.id, { MODE: 'external' });
+        const parked = await selected.call(base + '/runs/records', 'DELETE', deletionInput);
+        expect(parked.status, await parked.clone().text()).toBe(409);
+        expect(await parked.json()).toMatchObject({ kind: 'checkpoint-conflict' });
+        expect(await (await logout()).json()).toMatchObject({
+          logout: { sessions: [{ status: 'busy' }] },
+        });
+        const deletion = await selected.call(base + '/runs/records', 'DELETE', deletionInput, {
+          'x-xtea-record-retry': randomUUID(),
+        });
+        expect(deletion.status).toBe(409);
+        expect(await deletion.text()).toContain('ログアウトのため');
+        expect(await (await logout({ releaseBusy: true })).json()).toMatchObject({ released: 1 });
+        // Disposing the direct continuation never commits or consumes pending A.
+        expect(durable()).toEqual([
+          { ID: 1, NOTE: 'external' },
+          { ID: 2, NOTE: 'delete target' },
+        ]);
+        expect(await (await logout({ retryId: randomUUID() })).json()).toMatchObject({
+          logout: { sessions: [{ status: 'conflict' }] },
+        });
+      } else if (mode === 'retained') {
+        await start(selected, f.root.id);
+        const waiting = await start(selected, f.list.id);
+        expect(waiting.status).toBe('waiting');
+        const usersPath = `/api/projects/${h.id}/users`;
+        let release!: () => void;
+        let entered!: () => void;
+        const reading = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const credential = await createStrongCredential(password);
+        const ready = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const observer = vi
+          .spyOn(credentials, 'createStrongCredential')
+          .mockImplementationOnce(async () => {
+            entered();
+            await ready;
+            return credential;
+          });
+        const pending = selected.call(usersPath, 'POST', {
+          ...h.profile,
+          id: 'late',
+          password,
+          confirmation: password,
+        });
+        try {
+          expect(
+            await Promise.race([
+              reading.then(() => 'deriving'),
+              pending.then(async (r) => `${r.status}: ${await r.text()}`),
+            ]),
+          ).toBe('deriving');
+          expect(await (await logout()).json()).toMatchObject({
+            logout: { sessions: [{ status: 'busy' }] },
+          });
+        } finally {
+          release();
+          observer.mockRestore();
+        }
+        expect((await pending).status).toBe(409);
+        expect(h.users.list(h.id).some((user) => user.id === 'late')).toBe(false);
+        for (const body of [{}, { retryId: randomUUID() }, { releaseBusy: true }])
+          expect(
+            (
+              await other.call('/api/auth/logout', 'POST', body, {
+                'x-xtea-owner-logout-lifetime': selected.label,
+              })
+            ).status,
+          ).toBe(401);
+        expect((await selected.call(base + '/runs/' + waiting.id, 'DELETE')).status).toBe(200);
+        expect(durable()).toEqual([]);
+        expect((await selected.call(base)).status).toBe(409);
+        expect(await (await logout({ retryId: randomUUID() })).json()).toMatchObject({
+          authenticated: false,
+        });
+        expect(durable()).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 99, NOTE: expect.stringMatching(/^ERR:A:/) },
+        ]);
+      } else {
+        await start(selected, f.root.id);
+        const current = (await (await selected.call(base)).json()).session.id as string;
+        const registration = h.store.sessionWorkspaces.lookup(current)!;
+        const rebase = vi
+          .spyOn(registration.port, 'rebase')
+          .mockReturnValueOnce({ kind: 'failed', cause: Error('post-commit rebase') });
+        const closing = vi.spyOn(SessionLoginScriptLifecycle.prototype, 'completeEnd');
+        try {
+          // A stale owner page's first request cannot settle even before B is blocked.
+          expect((await logout({}, { 'x-xtea-owner-logout-lifetime': other.label })).status).toBe(
+            401,
+          );
+          expect(durable()).toEqual([]);
+          expect(await (await logout()).json()).toMatchObject({
+            authenticated: false,
+            logout: {
+              sessions: [
+                { status: 'committed-with-issues', closingScript: 'not-run', cleanupFailed: true },
+              ],
+            },
+          });
+          expect(durable()).toEqual([{ ID: 1, NOTE: 'A' }]);
+          expect((await logout()).status).toBe(401);
+          expect(rebase).toHaveBeenCalledOnce();
+          expect(closing).not.toHaveBeenCalled();
+          expect(db.prepare('SELECT count(*) AS n FROM xtea_workspace_receipts').get()?.n).toBe(1);
+        } finally {
+          rebase.mockRestore();
+          closing.mockRestore();
+        }
+      }
+      expect(await h.status(other.cookie)).toBe(true);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
 
 test('W5 unswitched Session End never repeats the startup-only LoginScript', async () => {
   const f = workspaceSessionEndFixture('LegacyEnd');

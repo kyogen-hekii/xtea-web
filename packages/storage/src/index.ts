@@ -19,7 +19,8 @@ export { ApplicationSessionWorkspaces } from './application-session-workspaces';
 type LogoutSessionOutcome = Readonly<{
   project: string;
   name: string;
-  status: 'ended' | 'conflict' | 'busy' | 'failed' | 'pending';
+  status: 'ended' | 'committed-with-issues' | 'conflict' | 'busy' | 'failed' | 'pending';
+  closingScript?: 'ran' | 'failed' | 'not-run';
   closingScriptFailed?: true;
   cleanupFailed?: true;
 }>;
@@ -1835,7 +1836,8 @@ export class ProjectStore {
   }
 
   endApplicationSession(id: string, client: string = this.localClient) {
-    return this.settleApplicationSession(id, client);
+    const { closingScript: _closingScript, ...result } = this.settleApplicationSession(id, client);
+    return result;
   }
 
   private settleApplicationSession(id: string, client: string, retryId?: string) {
@@ -1851,6 +1853,7 @@ export class ProjectStore {
     if (this.runningProjects.has(id) || this.workspaceTurns.has(key))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     let closingScriptFailed = false;
+    let closingScript: LogoutSessionOutcome['closingScript'] = 'not-run';
     let cleanupFailed = false;
     let durable = false;
     let changed = false;
@@ -1909,7 +1912,11 @@ export class ProjectStore {
         changed = result.receipt.changedRows > 0;
         try {
           login?.prepareEnd(session, owner);
-          if (login?.lifecycle.completeEnd(result.receipt).diagnostic) closingScriptFailed = true;
+          if (login) {
+            const close = login.lifecycle.completeEnd(result.receipt);
+            closingScriptFailed = !!close.diagnostic;
+            closingScript = closingScriptFailed ? 'failed' : 'ran';
+          }
         } catch {
           closingScriptFailed = true;
         } finally {
@@ -1945,6 +1952,7 @@ export class ProjectStore {
       ended: true as const,
       ...(closingScriptFailed ? { closingScriptFailed: true as const } : {}),
       ...(cleanupFailed ? { cleanupFailed: true as const } : {}),
+      closingScript,
     };
   }
 
@@ -2004,7 +2012,12 @@ export class ProjectStore {
     for (const entry of state.remaining) {
       const { key, project, client, sessionId } = entry;
       const base = state.outcomes.get(key)!;
-      if (base.status === 'ended' || base.status === 'failed') continue;
+      if (
+        base.status === 'ended' ||
+        base.status === 'committed-with-issues' ||
+        base.status === 'failed'
+      )
+        continue;
       let outcome: LogoutSessionOutcome;
       if (this.sessions.get(key)?.id !== sessionId) outcome = { ...base, status: 'failed' };
       else {
@@ -2012,7 +2025,9 @@ export class ProjectStore {
           const end = this.settleApplicationSession(project, client, retryId);
           outcome = {
             ...base,
-            status: 'ended',
+            status:
+              end.cleanupFailed || end.closingScriptFailed ? 'committed-with-issues' : 'ended',
+            closingScript: end.closingScript,
             closingScriptFailed: end.closingScriptFailed,
             cleanupFailed: end.cleanupFailed,
           };
@@ -2031,10 +2046,44 @@ export class ProjectStore {
       state.outcomes.set(key, outcome);
     }
     const sessions = [...state.outcomes.values()];
-    const result = { complete: sessions.every(({ status }) => status === 'ended'), sessions };
+    const result = {
+      complete: sessions.every(
+        ({ status }) => status === 'ended' || status === 'committed-with-issues',
+      ),
+      sessions,
+    };
     state.attempts.set(attempt, result);
     state.latest = result;
     return result;
+  }
+
+  /** Explicitly abandon only executions belonging to the busy lifetimes of this logout. */
+  async releaseAuthenticatedLogout(authKey: string, projectScope?: string) {
+    const state = this.#logoutSettlements.get(authKey);
+    if (!state || this.revokedAuthSessions.has(authKey)) return 0;
+    const releases: Promise<unknown>[] = [];
+    for (const { key, project, client, sessionId } of state.remaining) {
+      if (
+        (projectScope && project !== projectScope) ||
+        state.outcomes.get(key)?.status !== 'busy' ||
+        this.sessions.get(key)?.id !== sessionId
+      )
+        continue;
+      for (const entry of this.executions.values()) {
+        if (entry.project === project && entry.client === client && !entry.finishedAt)
+          releases.push(Promise.resolve().then(() => entry.execution.cancel()));
+      }
+      const direct = this.workspaceDirectRecords.get(key);
+      if (direct?.sessionId === sessionId) {
+        this.workspaceDirectRecords.delete(key);
+        for (const owner of direct.functions.values())
+          releases.push(Promise.resolve().then(() => owner.close()));
+      }
+    }
+    const results = await Promise.allSettled(releases);
+    if (results.some((result) => result.status === 'rejected'))
+      throw new StorageError('実行を安全に解除できませんでした。', 503);
+    return results.length;
   }
 
   private assertNotLoggingOut(client: string) {

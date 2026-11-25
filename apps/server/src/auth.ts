@@ -32,11 +32,18 @@ type OwnerPrincipal = {
 };
 export type AuthPrincipal = OwnerPrincipal | RuntimePrincipal;
 export type AuthEnvironment = {
-  Variables: { principal: AuthPrincipal; admissionComplete: boolean };
+  Variables: {
+    principal: AuthPrincipal;
+    admissionComplete: boolean;
+    logoutBlocked?: () => boolean;
+  };
 };
 
 class AuthLimitError extends Error {}
 const digest = (token: string) => createHash('sha256').update(token, 'ascii').digest('hex');
+// Non-credential label; never expose the server's ownership key to the browser.
+const ownerLogoutLifetime = (principal: OwnerPrincipal) =>
+  digest('owner-logout:' + principal.sessionKey);
 
 /** Accept one canonical opaque token only; duplicate auth cookies are ambiguous. */
 export function authCookie(header: string | undefined): string | undefined {
@@ -261,6 +268,8 @@ export const unauthenticatedStatus = (path: string) => (runPath.test(path) ? 404
 export function requireCurrentOwner(c: Context<AuthEnvironment>, sessions: OwnerSessions) {
   const principal = c.get('principal');
   if (!sessions.isCurrent(principal)) throw new HTTPException(401);
+  if (c.get('logoutBlocked')?.())
+    throw new HTTPException(409, { message: 'ログアウトのため実行を停止しました。' });
   return principal.sessionKey;
 }
 
@@ -385,7 +394,7 @@ export function ownerAuthRoutes(
   runtime?: RuntimeSessions,
   workspace?: Pick<
     import('@xtea/storage').ProjectStore,
-    'settleAuthenticatedLogout' | 'workspaceLogoutStatus'
+    'settleAuthenticatedLogout' | 'workspaceLogoutStatus' | 'releaseAuthenticatedLogout'
   >,
 ) {
   const routes = new Hono<AuthEnvironment>();
@@ -448,6 +457,12 @@ export function ownerAuthRoutes(
           authenticated: true as const,
           user: { id: principal.id, role: principal.role },
           protection: 'enforced' as const,
+          ...(workspace && principal.role === 'owner'
+            ? {
+                workspaceLogout: true as const,
+                ownerLogoutLifetime: ownerLogoutLifetime(principal),
+              }
+            : {}),
         });
       } catch (error) {
         return c.json(
@@ -489,6 +504,7 @@ export function ownerAuthRoutes(
         user: { id: principal.id, role: principal.role, project: principal.project },
         runtimeLifetime: lifetime,
         protection: 'enforced' as const,
+        ...(workspace ? { workspaceLogout: true as const } : {}),
       });
     })
     .get('/api/auth/session', async (c) => {
@@ -524,7 +540,12 @@ export function ownerAuthRoutes(
               authenticated: true as const,
               user: { id: principal.id, role: principal.role },
               protection: 'enforced' as const,
-              ...(workspace ? { workspaceLogout: true as const } : {}),
+              ...(workspace && principal.role === 'owner'
+                ? {
+                    workspaceLogout: true as const,
+                    ownerLogoutLifetime: ownerLogoutLifetime(principal),
+                  }
+                : {}),
               ...(logout ? { logout } : {}),
             }
           : { authenticated: false as const, protection: 'enforced' as const },
@@ -546,6 +567,10 @@ export function ownerAuthRoutes(
         authCookie(c.req.header('cookie')),
         input.data.currentPassword,
         input.data.password,
+        () => {
+          if (c.get('logoutBlocked')?.())
+            throw new HTTPException(409, { message: 'ログアウトのため実行を停止しました。' });
+        },
       );
       if (!changed) return c.json({ error: message }, 422);
       setCookie(c, AUTH_COOKIE, '', {
@@ -564,8 +589,10 @@ export function ownerAuthRoutes(
       let settlement;
       if (workspace) {
         const input = z
-          .object({ retryId: z.uuid().optional() })
-          .strict()
+          .union([
+            z.object({ retryId: z.uuid().optional() }).strict(),
+            z.object({ releaseBusy: z.literal(true) }).strict(),
+          ])
           .safeParse(await c.req.json().catch(() => null));
         if (!input.success) return c.json({ error: 'ログアウト要求が不正です。' }, 400);
         if (!principal || !(await currentPrincipalAfterBody(sessions, runtime, principal)))
@@ -577,6 +604,21 @@ export function ownerAuthRoutes(
             c.req.header('x-xtea-runtime-lifetime') !== runtime.sessionLifetime(principal))
         )
           return c.json({ error: '認証セッションが変更されました。' }, 401);
+        if (
+          principal.role === 'owner' &&
+          c.req.header('x-xtea-owner-logout-lifetime') !== ownerLogoutLifetime(principal)
+        )
+          return c.json({ error: '認証セッションが変更されました。' }, 401);
+        if ('releaseBusy' in input.data) {
+          const logout = workspace.workspaceLogoutStatus(principal.sessionKey);
+          if (!logout || !logout.sessions.some(({ status }) => status === 'busy'))
+            return c.json({ error: '解除できる実行がありません。' }, 409);
+          const released = await workspace.releaseAuthenticatedLogout(
+            principal.sessionKey,
+            project,
+          );
+          return c.json({ authenticated: true as const, logout, released }, 409);
+        }
         if (input.data.retryId && !workspace.workspaceLogoutStatus(principal.sessionKey))
           return c.json({ error: 'ログアウトを開始してください。' }, 409);
         settlement = workspace.settleAuthenticatedLogout(

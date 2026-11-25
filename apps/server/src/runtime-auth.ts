@@ -1724,6 +1724,7 @@ export class RuntimeSessions {
     token: string | undefined,
     currentPassword: string,
     password: string,
+    checkBeforeWrite?: () => void,
   ): Promise<boolean> {
     if (!newProjectPasswordSchema.safeParse(password).success) return false;
     return (
@@ -1741,6 +1742,7 @@ export class RuntimeSessions {
         const latest = this.snapshot(principal.project, principal.id);
         if (!current || current.sessionKey !== principal.sessionKey || !same(initial, latest))
           return false;
+        checkBeforeWrite?.();
         try {
           this.users.reset(principal.project, principal.id, principal.revision, credential);
         } catch {

@@ -48,7 +48,6 @@ for (const role of ['owner', 'runtime'] as const)
     await page.context().setExtraHTTPHeaders({ Origin: server.origin });
     try {
       await loginOwner(api, server.origin, owner.id, owner.password);
-      await loginOwner(page.request, server.origin, owner.id, owner.password);
       const create = async (name: string) => {
         const f = workspaceSessionEndFixture();
         const { project } = await (await api.post('/api/projects', { data: { name } })).json();
@@ -69,9 +68,9 @@ for (const role of ['owner', 'runtime'] as const)
         (id) => sessionStorage.setItem('xtea-runtime-tab', id),
         tab['x-xtea-tab'],
       );
-      let lifetime: string | undefined;
+      await page.goto(server.origin + '/');
+      const password = 'Runtime logout test secret';
       if (role === 'runtime') {
-        const password = 'Runtime logout test secret';
         new ProjectUsers(server.root).create(
           second.project,
           {
@@ -86,15 +85,35 @@ for (const role of ['owner', 'runtime'] as const)
           },
           await createStrongCredential(password),
         );
-        await page.context().clearCookies();
-        const login = await page.request.post(server.origin + '/api/auth/runtime/login', {
-          data: { project: second.project, id: 'alice', password },
-        });
-        expect(login.ok(), await login.text()).toBe(true);
-        lifetime = (await login.json()).runtimeLifetime;
-        expect(lifetime).toBeTruthy();
+        await page.getByRole('button', { name: '利用者としてログイン' }).click();
+        await page.getByLabel('プロジェクトID').fill(second.project);
       }
-      const headers = { ...tab, ...(lifetime ? { 'X-Xtea-Runtime-Lifetime': lifetime } : {}) };
+      await page
+        .getByLabel(role === 'runtime' ? '利用者ID' : '所有者ID')
+        .fill(role === 'runtime' ? 'alice' : owner.id);
+      await page
+        .getByLabel('パスワード', { exact: true })
+        .fill(role === 'runtime' ? password : owner.password);
+      const loginResponse = page.waitForResponse((r) =>
+        r.url().endsWith(role === 'runtime' ? '/api/auth/runtime/login' : '/api/auth/login'),
+      );
+      const presentation =
+        role === 'runtime'
+          ? page.waitForResponse((r) => r.url().endsWith(second.base + '/presentation') && r.ok())
+          : undefined;
+      await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+      const login = await (await loginResponse).json();
+      // Let the real shell acquire the tab's runtime cookie before issuing test requests.
+      await presentation;
+      expect(login.workspaceLogout).toBe(true);
+      const lifetime = login.runtimeLifetime;
+      const ownerLabel = login.ownerLogoutLifetime;
+      const headers = {
+        ...tab,
+        ...(lifetime
+          ? { 'X-Xtea-Runtime-Lifetime': lifetime }
+          : { 'X-Xtea-Owner-Logout-Lifetime': ownerLabel }),
+      };
       const start = async (
         client: APIRequestContext,
         f: typeof first,
@@ -157,7 +176,6 @@ for (const role of ['owner', 'runtime'] as const)
       await start(api, second, { 'x-xtea-tab': randomUUID() }, { MODE: 'external' });
       const external = read(second);
       expect(external.rows).toEqual([{ ID: 1, NOTE: 'external' }]);
-      await page.goto(server.origin + '/');
       const authCookie = (await page.context().cookies(server.origin)).find(
         (c) => c.name === 'xtea-auth',
       )!.value;
@@ -165,9 +183,28 @@ for (const role of ['owner', 'runtime'] as const)
         page.waitForResponse(
           (r) => r.url() === server.origin + '/api/auth/logout' && r.request().method() === 'POST',
         );
-      const firstResponse = capture();
+      let loseResponse!: () => void;
+      const loss = new Promise<void>((resolve) => {
+        loseResponse = resolve;
+      });
+      await page.route(
+        '**/api/auth/logout',
+        async (route) => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(409);
+          await loss;
+          await route.abort();
+        },
+        { times: 1 },
+      );
       await page.getByRole('button', { name: 'ログアウト', exact: true }).click();
+      await expect(page.getByText('通常の操作を停止しています。')).toBeVisible();
+      loseResponse();
+      await expect(page.getByText('ログアウトの応答を確認できませんでした。')).toBeVisible();
+      const firstResponse = capture();
+      await page.getByRole('button', { name: '確定を再試行' }).click();
       const blocked = await firstResponse;
+      expect(blocked.request().postDataJSON()).toEqual({});
       expect(blocked.status()).toBe(409);
       expect((await blocked.request().allHeaders())['x-xtea-runtime-lifetime']).toBe(lifetime);
       await expect(page.getByText(/W6 conflicting project：競合/)).toBeVisible();
@@ -235,6 +272,7 @@ for (const role of ['owner', 'runtime'] as const)
       const done = await retryResponse;
       expect(done.status(), await done.text()).toBe(200);
       expect((await done.request().allHeaders())['x-xtea-runtime-lifetime']).toBe(lifetime);
+      expect((await done.request().allHeaders())['x-xtea-owner-logout-lifetime']).toBe(ownerLabel);
       expect((await done.request().allHeaders()).cookie).toContain('xtea-auth=' + authCookie);
       await expect
         .poll(

@@ -93,7 +93,7 @@ const modelerSqlitePreviewSchema = z
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
     const admitted = c as unknown as Context<ApplicationEnvironment>;
-    if (admitted.get('logoutBlocked')?.())
+    if (admitted.get('logoutBlocked')?.() && !admitted.get('logoutCancel'))
       return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
     admitted.get('checkSessionEnd')?.();
     if (!result.success) {
@@ -113,13 +113,19 @@ function jsonBody<T extends z.ZodType>(schema: T) {
 /** A retained validator must not consume a direct function's differently shaped
  * body when Hono matches both paths. The direct route still validates its own
  * body, and the paired retained handler also falls through for that same path. */
-function retainedJsonBody<T extends z.ZodType>(schema: T) {
+function retainedJsonBody<T extends z.ZodType>(
+  schema: T,
+  directAlias?: (method: string, path: string) => boolean,
+) {
   const validator = jsonBody(schema);
   const middleware: typeof validator = (c, next) => {
     // This validator runs only after admission populates the principal;
     // zValidator's generic environment does not carry application variables.
     const principal = (c as unknown as Context<ApplicationEnvironment>).get('principal');
-    return isRuntimeDirectRoute(principal, c.req.method, c.req.url) ? next() : validator(c, next);
+    return isRuntimeDirectRoute(principal, c.req.method, c.req.url) ||
+      directAlias?.(c.req.method, c.req.path)
+      ? next()
+      : validator(c, next);
   };
   return middleware;
 }
@@ -216,6 +222,7 @@ type ApplicationEnvironment = {
   Variables: AuthEnvironment['Variables'] & {
     runtimeClient: string;
     logoutBlocked?: () => boolean;
+    logoutCancel?: string;
     checkSessionEnd?: () => void;
   };
 };
@@ -393,6 +400,8 @@ export function createApp(
     const project = c.req.param('id')!;
     const functionId = c.req.param('functionId')!;
     const client = c.get('runtimeClient');
+    if (c.get('logoutBlocked')?.())
+      throw new StorageError('ログアウトのため実行を停止しました。', 409);
     const principal = c.get('principal');
     const authorize = () => {
       if (!functions.authorize(principal, project, functionId, client))
@@ -564,12 +573,30 @@ export function createApp(
       if (
         !principal ||
         (c.req.method === 'GET' && c.req.path === '/api/auth/session') ||
-        (c.req.method === 'POST' && c.req.path === '/api/auth/logout') ||
-        (c.req.method === 'DELETE' &&
-          /^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+$/.test(c.req.path))
+        (c.req.method === 'POST' && c.req.path === '/api/auth/logout')
       )
         return next();
       const blocked = () => !!store.workspaceLogoutStatus(principal.sessionKey);
+      const cancel =
+        c.req.method === 'DELETE' &&
+        /^\/api\/projects\/([^/]+)\/execute\/runs\/([^/]+)$/.exec(c.req.path);
+      if (cancel && z.uuid().safeParse(cancel[2]).success) {
+        const cookie = getCookie(c, 'xtea-runtime');
+        const tab = c.req.header('X-Xtea-Tab');
+        if (
+          cookie &&
+          z.uuid().safeParse(cookie).success &&
+          (tab === undefined || z.uuid().safeParse(tab).success)
+        ) {
+          const client =
+            `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie);
+          if (store.authorizationRun(cancel[1]!, cancel[2]!, client)) {
+            c.set('logoutBlocked', blocked);
+            c.set('logoutCancel', cancel[2]);
+            return next();
+          }
+        }
+      }
       if (blocked()) return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
       c.set('logoutBlocked', blocked);
       return next();
@@ -763,6 +790,8 @@ export function createApp(
     } catch {
       return c.json({ error: '認証セッションを終了できません。' }, 503);
     }
+    if (c.get('logoutBlocked')?.() && !c.get('logoutCancel'))
+      return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
     return next();
   });
   app.onError(runtimeErrorHandler(functions));
@@ -1453,10 +1482,22 @@ export function createApp(
     )
     .delete(
       '/api/projects/:id/execute/runs/:executionId',
-      retainedJsonBody(z.object({}).strict()),
+      retainedJsonBody(
+        z.object({}).strict(),
+        (method, path) =>
+          store.sessionWorkspaceRootsEnabled &&
+          method === 'DELETE' &&
+          path.endsWith('/execute/runs/records'),
+      ),
       async (c, next) => {
         const principal = c.get('principal');
-        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
+        if (
+          isRuntimeDirectRoute(principal, c.req.method, c.req.url) ||
+          (store.sessionWorkspaceRootsEnabled && c.req.param('executionId') === 'records')
+        )
+          return next();
+        if (c.get('logoutBlocked')?.() && c.get('logoutCancel') !== c.req.param('executionId'))
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
         return c.json(
           principal.role === 'runtime'
             ? await runtimePresentation.cancel(
