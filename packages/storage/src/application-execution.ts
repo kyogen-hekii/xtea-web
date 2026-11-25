@@ -193,12 +193,19 @@ import { applicationExcelOutput } from './application-excel-output';
 import { guardHostAccess } from './host-access';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
-import { readReportRecord, readHeaderDetailReportBlock } from './application-runtime';
+import {
+  readReportRecord,
+  readHeaderDetailReportBlock,
+  readBorrowedReportBlock,
+} from './application-runtime';
 import { headerDetailReportDefinition } from '@xtea/model';
 import { runtimePreparation } from './application-preparation';
-import { headerDetailReportTable } from './application-header-detail-report';
+import {
+  headerDetailReportCaption,
+  headerDetailReportTable,
+} from './application-header-detail-report';
 import { readAssets } from './project-assets';
-import { renderReportPdf } from './application-report-pdf';
+import { renderReportPdf, type ReportBodyBlock } from './application-report-pdf';
 import { reportTextResolver, type ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
 
@@ -2668,24 +2675,33 @@ export class BorrowedXf000Execution {
       const adapters = defaultReportAdapters;
       const text = reportTextResolver(db, document, fn, values, colors(), adapters.format);
       const detailValues = { ...values };
-      const tables = [];
+      const tables: ReportBodyBlock[] = [];
       const warnings: string[] = [];
       let bytes: Uint8Array;
       try {
         for (const block of headerDetail?.blocks ?? []) {
-          const records = await readHeaderDetailReportBlock(
-            db,
-            rules,
-            document,
-            fn,
-            block,
-            detailValues,
+          const caption = headerDetailReportCaption(block);
+          const result = await readBorrowedReportBlock(
+            [db, rules, document, fn, block, detailValues],
+            (error) => signal(error, true),
           );
           withView(() => {});
+          // Read the actual header cells even when the block exited mid-rule.
           Object.assign(detailValues, rules.reportValues(scope));
-          tables.push(
-            headerDetailReportTable(db, document, fn, definition, block, records, adapters.format),
-          );
+          if (result.kind === 'caught') {
+            if (caption) tables.push({ captionOnly: caption });
+          } else
+            tables.push(
+              headerDetailReportTable(
+                db,
+                document,
+                fn,
+                definition,
+                block,
+                result.records,
+                adapters.format,
+              ),
+            );
         }
         const footer = reportTextResolver(
           db,

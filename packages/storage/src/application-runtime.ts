@@ -3304,6 +3304,21 @@ export async function readReportRecord(
   }
   return scope;
 }
+/** XF390:1051–1056 catches a rule exception around the whole table. A local
+ * catch never returns the buffered prefix as an apparently complete table. */
+export async function readBorrowedReportBlock(
+  args: Parameters<typeof readHeaderDetailReportBlock>,
+  onFault: (error: RuleScriptError) => void,
+): Promise<{ kind: 'table'; records: AppRecord[] } | { kind: 'caught' }> {
+  try {
+    return { kind: 'table', records: await readHeaderDetailReportBlock(...args) };
+  } catch (error) {
+    if (!isOrdinaryScriptFault(error)) throw error;
+    onFault(error);
+    return { kind: 'caught' };
+  }
+}
+
 /** XF390:818–1018: each block owns a retained column scope; BR runs per source row,
  * then AR/reference phases, then reference/virtual ordering. No terminal empty AR. */
 export async function readHeaderDetailReportBlock(

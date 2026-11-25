@@ -66,6 +66,7 @@ export type ReportTableInput = {
   rows: ReportCellInput[][];
   total?: ReportCellInput[];
 };
+export type ReportBodyBlock = ReportTableInput | { captionOnly: ReportCellInput };
 export type RenderReportInput = {
   signal?: AbortSignal;
   document: ModelDocument;
@@ -77,7 +78,7 @@ export type RenderReportInput = {
   externalValue?: (source: string) => string;
   graphics?: ReportGraphicRenderer;
   warning?: (message: string) => void;
-  tables?: ReportTableInput[];
+  tables?: ReportBodyBlock[];
   footer?: Omit<ReportCellInput, 'phrase'>;
 };
 type Atom = {
@@ -371,13 +372,14 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     return { phrase, font, lines, drawings, leading, lineHeights, ascent };
   };
   let prepared: Prepared[] = [];
-  const tables: {
+  type PreparedTable = {
     widths: number[];
     caption?: Prepared;
     headings: Prepared[];
     rows: Prepared[][];
     total?: Prepared[];
-  }[] = [];
+  };
+  const tables: (PreparedTable | { captionOnly: Prepared })[] = [];
   await settleReportParts(
     [
       async () => {
@@ -395,6 +397,11 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
         );
       },
       ...(input.tables ?? []).map((table, tableIndex) => async () => {
+        if ('captionOnly' in table) {
+          const cell = table.captionOnly;
+          tables.push({ captionOnly: await prepare(cell.phrase, bodyWidth, cell) });
+          return;
+        }
         const sum = table.widths.reduce((a, b) => a + b, 0);
         if (sum <= 0 || table.headings.length !== table.widths.length)
           throw new Error('PDF表のカラム幅が不正です。');
@@ -415,7 +422,7 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
             ),
           );
         };
-        const result: (typeof tables)[number] = { widths, headings: [], rows: [] };
+        const result: PreparedTable = { widths, headings: [], rows: [] };
         await settleReportParts(
           [
             async () => {
@@ -598,6 +605,10 @@ export async function renderReportPdf(input: RenderReportInput): Promise<Uint8Ar
     drawPart(() => drawParagraph(p));
   for (const table of tables) {
     drawPart(() => {
+      if ('captionOnly' in table) {
+        drawParagraph(table.captionOnly);
+        return;
+      }
       if (pendingPage) advancePage();
       const height = (cells: Prepared[]) =>
         Math.max(...cells.map((p) => p.lines.length * p.leading)) + 4;

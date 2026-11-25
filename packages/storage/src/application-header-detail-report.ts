@@ -12,6 +12,28 @@ import { sessionApi } from './application-session';
 import { reportTextResolver, type ReportFormatProvider } from './application-report-text';
 import type { ReportCellInput, ReportTableInput } from './application-report-pdf';
 
+/** The caption is a separate paragraph in XF390:769–779, before the table read. */
+export function headerDetailReportCaption(
+  block: HeaderDetailReportBlock,
+): ReportCellInput | undefined {
+  if (!block.caption) return;
+  return {
+    phrase: {
+      id: block.detail.id,
+      block: 'PARAGRAPH',
+      style: block.captionStyle,
+      alignment: 'LEFT',
+      fontSize: block.captionSize,
+      fontId: block.fontId,
+      left: 0,
+      right: 0,
+      spacingAfter: 0,
+      tokens: [{ kind: 'Text', args: [block.caption], raw: block.caption }],
+    },
+    text: () => ({ text: block.caption }),
+  };
+}
+
 /** Table cells use exactly the phrase text/graphic/font adapters, not another formatter. */
 export function headerDetailReportTable(
   db: DatabaseSync,
@@ -139,9 +161,7 @@ export function headerDetailReportTable(
     widths,
     rows,
     total,
-    caption: block.caption
-      ? literal(block.caption, block.captionStyle, 'LEFT', block.captionSize)
-      : undefined,
+    caption: headerDetailReportCaption(block),
     headings: [
       ...(block.rowNoWidth ? [literal('No', 'BOLD', 'CENTER')] : []),
       ...block.columns.map((c) => literal(caption(c.caption), 'BOLD', c.alignment)),
