@@ -1028,9 +1028,16 @@ export class ProjectStore {
     };
   }
 
+  /** Keep writes to the asset store out of a switched project's maintenance barrier. */
+  assertAssetMaintenance(id: string) {
+    if (this.#workspaceEnabled && this.projectBusy(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
+  }
+
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
   putContent(id: string, path: string, mime: string, base64: string) {
     this.get(id);
+    this.assertAssetMaintenance(id);
     if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
     if (
       !['text/html', 'text/css', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(

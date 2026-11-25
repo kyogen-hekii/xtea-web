@@ -5,6 +5,7 @@ import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { dataFixture, definitionInput, encodeData } from '../../../tests/fixtures/legacy/data';
 import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
 import { getNextNumber } from '../../../packages/storage/src/application-numbering';
 import { setSystemVariant } from '../../../packages/storage/src/application-system-variants';
@@ -21,10 +22,19 @@ import {
   physicalTable,
   quoteIdentifier as q,
 } from '../../../packages/storage/src/application-store';
-import type { ApplicationDefinition, ExecutionState } from '@xtea/model';
+import {
+  newDetail,
+  newField,
+  newFunction,
+  newTable,
+  type ApplicationDefinition,
+  type ExecutionState,
+} from '@xtea/model';
 import { workspaceTimerFixture } from '../../../tests/fixtures/workspace-timer';
 import { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { assetImageFixture } from '../../../tests/fixtures/project-assets';
+import type { HostFeedbackJournal } from '../../../packages/storage/src/host-feedback';
 import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/application-session-login-script';
 import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
@@ -51,13 +61,19 @@ async function fixture(
   workspaceEnabled = !!workspace,
   timerClock?: () => number,
   authorizeRetry?: () => boolean,
+  legacyProject = false,
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-evidence-'));
   const store = new ProjectStore(root, undefined, {}, timerClock);
   const f = workspace ?? executionFixture('AuthEvidence');
   if (workspaceEnabled) store.enableSessionWorkspaceRoots(authorizeRetry);
-  const id = store.create({ name: 'Authentication evidence' }).id;
+  const id = (
+    legacyProject
+      ? store.importLegacy(definitionInput)
+      : store.create({ name: 'Authentication evidence' })
+  ).id;
+  if (legacyProject) store.importLegacyData(id, encodeData(dataFixture()));
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
   await setupOwner(root, 'owner', ownerPassword);
@@ -221,22 +237,75 @@ test.each(['expired', 'recovered'] as const)(
   30000,
 );
 
+const journalReads = [
+  ['/content?path=journal.html', 'live'],
+  ['/application', 'snapshot'],
+  ['/sql/databases', 'busy'],
+  ['/application/export/$doc?encoding=utf8', 'snapshot'],
+  ['/application/plan/$doc', 'busy'],
+  ['/legacy-data', 'busy'],
+  ['/legacy-data/original', 'busy'],
+  ['/legacy-data/tables/AT010', 'busy'],
+  ['/users/legacy', 'snapshot'],
+  ['/sql-context', 'busy'],
+  ['/assets', 'snapshot'],
+  ['/assets/resolve?reference=journal.html', 'snapshot'],
+  ['/assets/download?path=journal.html', 'snapshot'],
+  ['/assets/portable', 'busy'],
+] as const;
+const journalWrites = [
+  ['PUT', '/content', 'busy'],
+  ['POST', '/sql/modules', 'busy'],
+  ['PUT', '/application', 'busy'],
+  ['PUT', '/assets', 'busy'],
+  ['PATCH', '/assets', 'snapshot-busy'],
+  ['DELETE', '/assets', 'busy'],
+  ['PUT', '/assets/portable', 'busy'],
+  ['POST', '/assets/portable/transfers', 'snapshot'],
+  ['PUT', '/assets/portable/transfers/$transfer', 'staging'],
+  ['DELETE', '/assets/portable/transfers/$transfer', 'staging'],
+  ['POST', '/assets/portable/transfers/$transfer/finish', 'busy'],
+] as const;
+
 test.each([
-  ['GET', '/application'],
-  ['HEAD', '/application'],
-  ['GET', '/sql/databases'],
-  ['HEAD', '/sql/databases'],
-  ['GET', '/content?path=journal.html'],
-  ['HEAD', '/content?path=journal.html'],
+  ...journalReads.flatMap(
+    ([path, gate]) =>
+      [
+        ['GET', path, gate],
+        ['HEAD', path, gate],
+      ] as const,
+  ),
+  ...journalWrites,
 ] as const)(
-  'W1e next live open %s %s replays both journals without settling the waiting Session',
-  async (method, route) => {
+  'W1g next live open %s %s (%s) replays both journals without settling the waiting Session',
+  async (method, route, gate) => {
     const f = executionFixture('W1Journal');
     const number = numberingFixture('W1Number');
     const variant = systemVariantsFixture('W1Variant');
     f.document.tables.push(number.numbers, variant.table);
     f.document.attributes.NumberingTable = number.numbers.id;
     f.document.attributes.VariantsTable = variant.table.id;
+    const users = newTable('JournalUsers', 'Users');
+    users.fields = [
+      'IDUSER',
+      'TXPASSWORD',
+      'DTVALID',
+      'DTEXPIRE',
+      'TXNAME',
+      'NREMPLOYEE',
+      'TXEMAIL',
+      'TXMENUS',
+    ].map((id) => ({ ...newField(id, id), size: id === 'IDUSER' ? 5 : 80 }));
+    users.keys = [{ type: 'PK', fields: ['IDUSER'] }];
+    const userVariants = newTable('JournalUserVariants', 'User variants');
+    userVariants.fields = [{ ...newField('IDUSERKUBUN', 'Category'), size: 20 }];
+    userVariants.keys = [{ type: 'PK', fields: ['IDUSERKUBUN'] }];
+    f.document.tables.push(users, userVariants);
+    f.document.attributes.UserTable = users.id;
+    f.document.attributes.UserVariantsTable = userVariants.id;
+    f.document.groups = [{ id: 'W1JournalGroup', name: 'Journal' }];
+    for (const item of [...f.document.tables, ...f.document.functions])
+      item.group = 'W1JournalGroup';
     f.root.scripts[0]!.text = `
     const op=instance.createTableOperator('Insert','${f.table.id}');
     op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.setValueOf('NOTE','A');
@@ -245,7 +314,7 @@ test.each([
     f.child.scripts[0]!.text = `
       const read=instance.createTableOperator('Select','${f.table.id}');read.addKeyValue('ID',1);
       if(read.next())instance.returnMap.put('NOTE',read.getValueOf('NOTE'));`;
-    const h = await fixture(f);
+    const h = await fixture(f, true, undefined, undefined, route.startsWith('/legacy-data'));
     try {
       const path = join(h.root, h.id, 'data.sqlite3');
       const owner = await h.app.request(
@@ -265,10 +334,86 @@ test.each([
         'text/html',
         Buffer.from('known asset').toString('base64'),
       );
-      const post = (url: string, body: object) =>
-        h.app.request(base + url, { method: 'POST', headers, body: JSON.stringify(body) });
+      const send = (method: string, url: string, body?: object, auth = headers) =>
+        h.app.request(base + url, {
+          method,
+          headers: auth,
+          ...(body && { body: JSON.stringify(body) }),
+        });
+      const post = (url: string, body: object) => send('POST', url, body);
+      const assetState = h.store.assets(h.id);
+      const cas = {
+        revision: assetState.revision,
+        definitionRevision: assetState.definitionRevision,
+      };
+      const newAsset = {
+        path: 'second.txt',
+        name: 'second.txt',
+        mime: 'text/plain',
+        kind: 'attachment',
+        base64: Buffer.from('new asset').toString('base64'),
+        metadata: {},
+      } as const;
+      const bundle = h.store.exportAssets(h.id);
+      bundle.assets.push(newAsset);
+      const bytes = Buffer.from(JSON.stringify(bundle));
+      const transferBase = '/assets/portable/transfers';
+      const createTransfer = async () => {
+        const response = await post(transferBase, { ...cas, size: bytes.length });
+        expect(response.status, await response.clone().text()).toBe(201);
+        return (await response.json()).id as string;
+      };
+      const chunk = { offset: 0, base64: bytes.toString('base64') };
+      let transfer: string | undefined;
+      if (route.includes('$transfer')) {
+        transfer = await createTransfer();
+        if (route.endsWith('/finish'))
+          expect((await send('PUT', `${transferBase}/${transfer}`, chunk)).status).toBe(200);
+      }
+      const body =
+        method === 'GET' || method === 'HEAD'
+          ? undefined
+          : route === '/content'
+            ? { path: 'second.html', mime: 'text/html', base64: newAsset.base64 }
+            : route === '/sql/modules'
+              ? { document: '', id: '' }
+              : route === '/application'
+                ? { revision: 1, definition: f.definition }
+                : route === '/assets'
+                  ? {
+                      revision: cas.revision,
+                      ...(method === 'PUT'
+                        ? { asset: newAsset }
+                        : {
+                            path: 'journal.html',
+                            ...(method === 'PATCH' && { metadata: { description: 'patched' } }),
+                          }),
+                    }
+                  : route === '/assets/portable'
+                    ? { ...cas, bundle }
+                    : route === transferBase
+                      ? { ...cas, size: bytes.length }
+                      : method === 'PUT'
+                        ? chunk
+                        : {};
+      const url = route.replace('$doc', f.document.id).replace('$transfer', transfer ?? '');
       using observer = new DatabaseSync(path);
       const p = (table: string) => q(physicalTable(observer, f.document.id, table));
+      observer
+        .prepare(`INSERT INTO ${p(userVariants.id)} (IDUSERKUBUN) VALUES (?)`)
+        .run('KBCALENDAR');
+      observer
+        .prepare(
+          `INSERT INTO ${p(variant.table.id)} (IDVARIANT,TXNAME,TXTYPE,TXVALUE) VALUES (?,?,?,?)`,
+        )
+        .run('LOGIN_PERMITTED', 'Login', 'STRING', 'T');
+      const runtime = method === 'HEAD' ? await h.login() : undefined;
+      if (runtime) expect(runtime.response.status).toBe(200);
+      const deniedHeaders = {
+        ...headers,
+        cookie: runtime?.cookie ?? '',
+        'x-xtea-runtime-lifetime': runtime?.body.runtimeLifetime,
+      };
       observer
         .prepare(
           `INSERT INTO ${p(number.numbers.id)} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,?,?,?,?)`,
@@ -292,7 +437,9 @@ test.each([
       const run = '/execute/runs/' + waiting.id;
       const capture = (db: DatabaseSync) => ({
         number: db.prepare(`SELECT * FROM ${p(number.numbers.id)}`).all(),
-        variant: db.prepare(`SELECT * FROM ${p(variant.table.id)}`).all(),
+        variant: db
+          .prepare(`SELECT * FROM ${p(variant.table.id)} WHERE trim(IDVARIANT) = 'JOURNAL_MARKER'`)
+          .all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
         cursor: db
@@ -300,57 +447,423 @@ test.each([
           .get()
           ? db.prepare('SELECT * FROM xtea_numbering_checkpoint').all()
           : [],
+        receipts: db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all(),
         pending: db.prepare(`SELECT ID,NOTE FROM ${p(f.table.id)}`).all(),
       });
-      const before = capture(observer);
-      let replayed;
-      {
+      const seedJournal = (marker: string) => {
         using seed = openDatabase(path);
         seed.exec('BEGIN IMMEDIATE');
         getNextNumber(seed, f.document, 'PLAIN');
-        setSystemVariant(seed, f.document, 'JOURNAL_MARKER', 'journal only');
-        replayed = capture(seed);
+        setSystemVariant(seed, f.document, 'JOURNAL_MARKER', marker);
+        const replay = capture(seed);
         seed.exec('ROLLBACK');
-      }
+        return replay;
+      };
+      const before = capture(observer);
+      const replayed = seedJournal('journal only');
       expect(replayed.number[0]?.NRCURRENT).toBe(2);
       expect(replayed.variant[0]?.TXVALUE).toEqual(expect.stringContaining('journal only'));
       expect(replayed.history).toHaveLength(before.history.length + 2);
       expect(replayed.versions).toHaveLength(before.versions.length + 2);
       expect(replayed.cursor).not.toEqual(before.cursor);
       expect(capture(observer)).toEqual(before);
-      const opened = await h.app.request(base + route, { method, headers });
-      const allowedLive = route.startsWith('/content');
-      expect(opened.status, await opened.clone().text()).toBe(
-        route === '/sql/databases' ? 409 : 200,
-      );
+      if (method === 'HEAD') {
+        const denied = await send('HEAD', url, undefined, deniedHeaders);
+        expect(denied.status).toBe(403);
+        expect(await denied.text()).toBe('');
+        expect(capture(observer)).toEqual(before);
+      }
+      const open = () => send(method, url, body);
+      const opened = await open();
+      const allowedLive = gate === 'live';
+      const success = route === transferBase ? 201 : 200;
+      const busy = gate === 'busy' || gate === 'snapshot-busy';
+      expect(opened.status, await opened.clone().text()).toBe(busy ? 409 : success);
       if (method === 'HEAD') expect(await opened.text()).toBe('');
       expect(capture(observer)).toEqual(allowedLive ? replayed : before);
-      if (allowedLive) {
-        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
-        expect(capture(observer)).toEqual(replayed);
+      if (route === transferBase) {
+        const staged = (await opened.json()).id;
+        expect((await send('DELETE', `${transferBase}/${staged}`, {})).status).toBe(200);
+        expect(capture(observer)).toEqual(before);
       }
       const stillWaiting = await h.app.request(base + run, { headers });
       expect(await stillWaiting.json()).toMatchObject({ pending: waiting.pending });
       const resumed = await h.app.request(base + run, { method: 'DELETE', headers, body: '{}' });
       expect(await resumed.json()).toMatchObject({ status: 'cancelled', commits: 0 });
-      if (!allowedLive) {
-        expect(capture(observer)).toEqual(before);
-        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
-        expect(capture(observer)).toEqual(replayed);
-        expect((await h.app.request(base + route, { method, headers })).status).toBe(200);
+      if (!allowedLive) expect(capture(observer)).toEqual(before);
+      const admitted =
+        gate === 'staging' ? await send('GET', '/content?path=journal.html') : await open();
+      expect(admitted.status, await admitted.clone().text()).toBe(
+        gate === 'staging' ? 200 : success,
+      );
+      if (method === 'HEAD') {
+        expect(await admitted.text()).toBe('');
+        expect(admitted.headers.get('content-type')).toBeTruthy();
+        if (/download|original|export/.test(route))
+          expect(admitted.headers.get('content-disposition')).toContain('attachment');
       }
+      expect(capture(observer)).toEqual(replayed);
+      // Read-only live open, no CAS resend or duplicate asset publication.
+      expect((await send('GET', '/application')).status).toBe(200);
+      expect(capture(observer)).toEqual(replayed);
       expect(await start(f.child.id)).toMatchObject({
         status: 'completed',
         commits: 0,
         result: { NOTE: 'A' },
       });
       expect(capture(observer)).toEqual(replayed);
+      if (method === 'GET' || method === 'HEAD') {
+        // Repeat with new events and a fresh authenticated browser namespace.
+        // No boot, inventory probe, or intervening opener after seeding.
+        const sessions = Reflect.get(h.store, 'sessions') as Map<string, unknown>;
+        const oldSessions = [...sessions];
+        const fresh = { ...headers, 'x-xtea-tab': randomUUID() };
+        const second = seedJournal('fresh tab');
+        expect(capture(observer)).toEqual(replayed);
+        expect((await send(method, url, undefined, fresh)).status).toBe(200);
+        expect(capture(observer)).toEqual(second);
+        expect([...sessions]).toEqual(oldSessions);
+        expect((await send(method, url, undefined, fresh)).status).toBe(200);
+        expect(capture(observer)).toEqual(second);
+      }
     } finally {
       await h.close();
     }
   },
   30000,
 );
+
+test('W1g replay on the offered header refuses its old approval without settling A', async () => {
+  const f = workspaceDiscardFixture();
+  const variant = systemVariantsFixture('W1Offer');
+  const header = variant.table;
+  const detail = newTable('OfferLines', 'Lines');
+  detail.fields = [
+    structuredClone(header.fields[0]!),
+    { ...newField('SEQ', 'Line'), type: 'INTEGER', size: 6, nullable: false },
+  ];
+  detail.keys = [{ type: 'PK', fields: ['IDVARIANT', 'SEQ'] }];
+  const line = newFunction('OfferLine', detail, 'XF200');
+  const head = variant.document.functions[0]!;
+  const aggregate = newFunction('OfferAggregate', header, 'XF310');
+  aggregate.details = [newDetail('lines', header, detail)];
+  f.document.attributes.VariantsTable = header.id;
+  f.document.tables.push(header, detail);
+  f.document.functions.push(head, line, aggregate);
+  const h = await fixture(f);
+  try {
+    const key = { IDVARIANT: 'CONTROL' };
+    h.store.writeApplicationRecord(h.id, head.id, 'create', {
+      definitionRevision: 1,
+      values: { ...key, TXNAME: 'Control', TXTYPE: 'STRING', TXVALUE: 'before' },
+    });
+    h.store.writeApplicationRecord(h.id, line.id, 'create', {
+      definitionRevision: 1,
+      values: { ...key, SEQ: '1' },
+    });
+    h.store.putContent(
+      h.id,
+      'journal.html',
+      'text/html',
+      Buffer.from('journal').toString('base64'),
+    );
+    const login = await h.app.request(
+      origin + '/api/auth/login',
+      json({ id: 'owner', password: ownerPassword }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    const client = executionClient(
+      `${origin}/api/projects/${h.id}/execute`,
+      { cookie },
+      (url, init) => h.app.request(url, init),
+    );
+    expect(await client.start(f.root.id, { BASE: 10, MODE: 'seed' })).toMatchObject({
+      status: 'completed',
+      commits: 1,
+    });
+    const authKey = createHash('sha256').update(cookie.slice('xtea-auth='.length)).digest('hex');
+    const owner = sessionFor(h.store, h.id, authKey);
+    const endpoint = '/' + aggregate.id + '/aggregate';
+    const opened = await client.call(endpoint, 'POST', key);
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    const offer = (await opened.json()) as import('@xtea/model').AppAggregate;
+    const headers = {
+      'x-xtea-aggregate-owner': offer.frameId!,
+      'x-xtea-aggregate-attempt': randomUUID(),
+    };
+    const check = await client.call(
+      endpoint + '/check',
+      'POST',
+      {
+        definitionRevision: 1,
+        key,
+        revision: offer.revision,
+        offerRevision: offer.offerRevision,
+        header: {},
+        rows: offer.rows.map((row) => ({
+          key: row.key,
+          revision: row.revision,
+          values: {},
+          operation: 'delete',
+        })),
+      },
+      headers,
+    );
+    expect(check.status, await check.clone().text()).toBe(200);
+    const { kind, rowNumber, ...token } = await check.json();
+    expect({ kind, rowNumber }).toEqual({ kind: 'removal-approval', rowNumber: 1 });
+    const path = join(h.root, h.id, 'data.sqlite3');
+    using observer = new DatabaseSync(path, { readOnly: true });
+    const physical = q(physicalTable(observer, f.document.id, header.id));
+    const snapshot = () => ({
+      row: observer.prepare(`SELECT * FROM ${physical}`).get(),
+      ...durableWorkspaceImage(h.root, h.id, f),
+    });
+    const before = snapshot();
+    {
+      using seed = openDatabase(path);
+      seed.exec('BEGIN IMMEDIATE');
+      setSystemVariant(seed, f.document, 'CONTROL', 'replayed');
+      seed.exec('ROLLBACK');
+    }
+    expect(snapshot()).toEqual(before);
+    const replay = await h.app.request(`${origin}/api/projects/${h.id}/content?path=journal.html`, {
+      headers: json({}, cookie).headers,
+    });
+    expect(replay.status).toBe(200);
+    const after = snapshot();
+    expect(after.row?.TXVALUE).toEqual(expect.stringContaining('replayed'));
+    expect(after.rows).toEqual(before.rows);
+    expect(after.audit).toHaveLength(before.audit.length + 1);
+    expect(after.versions).not.toEqual(before.versions);
+    expect(after.receipts).toEqual(before.receipts);
+    const stale = await client.call(
+      endpoint + '/check/approval',
+      'POST',
+      { ...token, approve: true },
+      headers,
+    );
+    expect(stale.status, await stale.clone().text()).toBe(409);
+    expect(snapshot()).toEqual(after);
+    expect((await client.call(endpoint + '/close', 'POST', {}, headers)).status).toBe(200);
+    const borrow = owner.coordinator.borrow(randomUUID());
+    if (borrow.kind !== 'owned') throw Error('Pending Session not reusable');
+    try {
+      expect(
+        owner.coordinator.manual(borrow.owner, (db) =>
+          db
+            .prepare(
+              `SELECT NOTE FROM ${q(physicalTable(db, f.document.id, f.table.id))} WHERE ID >= 13`,
+            )
+            .all(),
+        ),
+      ).toEqual([{ NOTE: 'A' }, { NOTE: 'B' }]);
+    } finally {
+      owner.coordinator.retire(borrow.owner);
+    }
+    expect(snapshot()).toEqual(after);
+  } finally {
+    await h.close();
+  }
+}, 30000);
+
+test('W1g HEAD is an owner-only alias for the non-journal GET routes', async () => {
+  const f = executionFixture('W1Head');
+  Object.assign(
+    f.table.fields.find(({ id }) => id === 'NOTE')!,
+    { type: 'CHAR', attributes: { TypeOptions: 'IMAGE' } },
+  );
+  const extra = headerDetailFixture('W1HeadRef').documents[0]!;
+  f.document.tables.push(...extra.tables);
+  f.document.functions.push(...extra.functions);
+  f.document.menus[0]!.functions.push(...extra.functions.map(({ id }) => id));
+  f.document.menus[0]!.helpUrl = 'help.html';
+  f.document.scripts = [
+    {
+      ...f.root.scripts[0]!,
+      event: 'LoginScript',
+      text: `
+    if(session.getStatus()==='ACT') {
+      const op=session.createTableOperator('Insert','${f.table.id}');
+      op.setValueOf('ID',10);op.setValueOf('COUNT',1);op.setValueOf('NOTE','startup');
+      const exists=session.createTableOperator('Select','${f.table.id}');exists.addKeyValue('ID',10);
+      if(!exists.next())op.execute();
+      else {
+        const update=session.createTableOperator('Update','${f.table.id}');
+        update.addKeyValue('ID',10);update.setValueOf('COUNT',Number(exists.getValueOf('COUNT'))+1);update.execute();
+      }
+      session.setAttribute('head-started','yes');
+    }`,
+    },
+  ];
+  const h = await fixture(f, true, undefined, undefined, true);
+  try {
+    h.store.putContent(
+      h.id,
+      'help.html',
+      'text/html',
+      Buffer.from('<p>HEAD help</p>').toString('base64'),
+    );
+    h.store.putContent(h.id, 'sample.png', 'image/png', assetImageFixture.toString('base64'));
+    h.store.putWorkspaceFile(h.id, 0, 'sample.txt', Buffer.from('sample').toString('base64'));
+    const owner = await h.app.request(
+      origin + '/api/auth/login',
+      json({ id: 'owner', password: ownerPassword }),
+    );
+    expect(owner.status).toBe(200);
+    const ownerCookie = owner.headers.get('set-cookie')!.split(';')[0]!;
+    const runtime = await h.login();
+    expect(runtime.response.status).toBe(200);
+    const runtimeHeaders = {
+      origin,
+      cookie: runtime.cookie + '; xtea-runtime=' + randomUUID(),
+      'x-xtea-runtime-lifetime': runtime.body.runtimeLifetime as string,
+    };
+    const makeOwner = () => ({
+      origin,
+      cookie: ownerCookie + '; xtea-runtime=' + randomUUID(),
+      'x-xtea-tab': randomUUID(),
+      'content-type': 'application/json',
+    });
+    const P = `/api/projects/${h.id}`;
+    const X = P + '/execute';
+    const V = X + '/presentation';
+    const list = f.document.functions.find(({ type }) => type === 'XF100')!;
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    const startHeaders = makeOwner();
+    const request = (
+      path: string,
+      method: string,
+      headers: Record<string, string>,
+      body?: object,
+    ) =>
+      h.app.request(origin + path, {
+        method,
+        headers,
+        ...(body && { body: JSON.stringify(body) }),
+      });
+    const source = h.store.legacy(h.id).documents[0]!;
+    const reference = extra.functions.find(({ id }) => id === 'W1HeadRef_TASK_EDIT')!;
+    const sessions = Reflect.get(h.store, 'sessions') as Map<
+      string,
+      { id: string; attributes: Record<string, string> }
+    >;
+    const fresh = [
+      X,
+      V,
+      V + '/help?menu=MAIN',
+      V + '/help/download?menu=MAIN',
+      V + '/help/document?reference=help.html',
+      X + '/' + edit.id + '/picker',
+      X + '/' + edit.id + '/field-options',
+      X + '/' + reference.id + '/references/owner',
+      X + '/' + list.id + '/records',
+    ];
+    using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'), { readOnly: true });
+    const physical = q(physicalTable(db, f.document.id, f.table.id));
+    const startupCount = () =>
+      Number(db.prepare(`SELECT COUNT FROM ${physical} WHERE ID=10`).get()?.COUNT ?? 0);
+    expect(sessions.size).toBe(0);
+    for (const path of [...fresh, X + '/' + list.id + '/records?refresh=' + randomUUID()]) {
+      const headers = makeOwner();
+      const prior = sessions.size;
+      const started = startupCount();
+      const rejected = await request(path, 'HEAD', runtimeHeaders);
+      expect(rejected.status, path).toBe(403);
+      expect(await rejected.text()).toBe('');
+      expect(sessions.size, path).toBe(prior);
+      const head = await request(path, 'HEAD', headers);
+      expect(head.status, path).toBe(200);
+      expect(head.headers.get('content-type'), path).toBeTruthy();
+      expect(await head.text()).toBe('');
+      const definitionOnly = path.includes('/help/document');
+      expect(sessions.size, path).toBe(prior + Number(!definitionOnly));
+      expect(startupCount(), path).toBe(started + Number(!definitionOnly));
+      const current = [...sessions.values()].at(-1);
+      if (!definitionOnly) {
+        expect(current?.attributes).toMatchObject({ 'head-started': 'yes' });
+        expect(h.store.sessionWorkspaces.lookup(current!.id)).toBeDefined();
+      }
+      const warm = await request(path, 'HEAD', headers);
+      expect(warm.status, path).toBe(200);
+      expect(await warm.text()).toBe('');
+      expect(sessions.size, path).toBe(prior + Number(!definitionOnly));
+      expect(startupCount(), path).toBe(started + Number(!definitionOnly));
+    }
+    const key = createHash('sha256').update(ownerCookie.slice('xtea-auth='.length)).digest('hex');
+    const feedbackClient = `xtea-auth:${key}:xtea-tab:${startHeaders['x-xtea-tab']}:${startHeaders.cookie.split('xtea-runtime=')[1]}`;
+    const feedback = Reflect.get(h.store, 'hostFeedbackJournal') as HostFeedbackJournal;
+    feedback.add(h.id, feedbackClient, {
+      name: 'sample.txt',
+      bytes: Buffer.from('known feedback'),
+    });
+    const feedbackId = feedback.list(h.id, feedbackClient)[0]!.id;
+    const start = await request(X + '/' + edit.id + '/start', 'POST', startHeaders, {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: { ID: '10', INSTANCE_MODE: 'EDIT' },
+    });
+    expect(start.status).toBe(200);
+    const run = await start.json();
+    expect(run.status, JSON.stringify(run)).toBe('waiting');
+    const R = X + '/runs/' + run.id;
+    // The switched root does not yet have a registered XF290 report bridge.
+    const absentOutput = randomUUID();
+    const images = await request(V + '/images?run=' + run.id, 'GET', startHeaders);
+    expect(images.status, await images.clone().text()).toBe(200);
+    const [image] = (await images.json()).images;
+    expect(image.name).toContain('sample.png');
+    const other = [
+      ['/api/owner/runtime-host', 200],
+      ['/api/auth/session', 200],
+      ['/api/health', 200],
+      ['/api/projects', 200],
+      [P, 200],
+      [P + '/subdb', 200],
+      [P + '/legacy', 200],
+      [P + '/legacy/' + source.id + '/original', 200],
+      [P + '/legacy/' + source.id + '/nodes/n1', 200],
+      [P + '/users', 200],
+      [P + '/workspace', 200],
+      [P + '/workspace/download?path=sample.txt', 200],
+      [P + '/host-access', 200],
+      [X + '/host-feedback', 200],
+      [X + '/host-feedback/' + feedbackId + '/download', 200],
+      [R, 200],
+      [R + '/presentation', 200],
+      [R + '/outputs/' + absentOutput, 404],
+      [R + '/presentation/outputs/' + absentOutput, 404],
+      [V + '/images?run=' + run.id, 200],
+      [V + '/images/resolve?run=' + run.id + '&reference=' + encodeURIComponent(image.name), 200],
+      [image.preview as string, 200],
+    ] as const;
+    for (const [path, status] of [...other, [P + '/backup', 409] as const]) {
+      const rejected = await request(path, 'HEAD', runtimeHeaders);
+      expect(rejected.status, path).toBe(path.startsWith(X + '/runs/') ? 404 : 403);
+      expect(await rejected.text()).toBe('');
+      const head = await request(path, 'HEAD', startHeaders);
+      expect(head.status, path).toBe(status);
+      expect(await head.text()).toBe('');
+      if (status === 200) {
+        expect(head.headers.get('content-type'), path).toBeTruthy();
+        if (/\/outputs\/|\/download\?|\/original$|\/download$/.test(path))
+          expect(head.headers.get('content-disposition'), path).toContain('attachment');
+      }
+    }
+    expect(feedback.list(h.id, feedbackClient).map(({ id }) => id)).toEqual([feedbackId]);
+    const owned = await request(R, 'GET', startHeaders);
+    expect(await owned.json()).toMatchObject({ pending: run.pending, commits: 0 });
+    const cancelled = await request(R, 'DELETE', startHeaders, {});
+    expect(await cancelled.json()).toMatchObject({ status: 'cancelled', commits: 0 });
+    const backup = await request(P + '/backup', 'HEAD', startHeaders);
+    expect(backup.status).toBe(200);
+    expect(backup.headers.get('content-disposition')).toContain('attachment');
+    expect(await backup.text()).toBe('');
+    expect((await request(V, 'GET', runtimeHeaders)).status).toBe(200);
+  } finally {
+    await h.close();
+  }
+}, 30000);
 
 test('C1.4/C4.3 credential/login failures have one status/body, no secret responses or console material', async () => {
   const h = await fixture();

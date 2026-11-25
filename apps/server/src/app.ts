@@ -1933,13 +1933,16 @@ export function createApp(
         const client = c.get('runtimeClient');
         const functionId = c.req.param('functionId');
         const lease =
-          c.req.method === 'GET' && principal.role === 'owner' && query.refresh
+          (c.req.method === 'GET' ||
+            (store.sessionWorkspaceRootsEnabled && c.req.method === 'HEAD')) &&
+          principal.role === 'owner' &&
+          query.refresh
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
         const operation = c.req.header('x-xtea-list-operation');
-        if (store.sessionWorkspaceRootsEnabled && c.req.method === 'HEAD')
-          return c.json({ error: 'GET を使用してください。' }, 405, { Allow: 'GET' });
-        if (store.sessionWorkspaceRootsEnabled && c.req.method === 'GET') {
+        // Owner HEAD has the same admitted read turn as GET; Hono suppresses
+        // only the body. Runtime HEAD is denied upstream by the route policy.
+        if (store.sessionWorkspaceRootsEnabled) {
           const retryId = c.req.header('x-xtea-list-retry');
           const checkpointId = c.req.header('x-xtea-list-checkpoint');
           if (

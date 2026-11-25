@@ -138,6 +138,8 @@ export class PortableAssetTransfers {
     const transfer = this.get(project, id, owner);
     if (transfer.received !== transfer.size)
       throw new StorageError('パッケージの転送が未完了です', 409);
+    // A switched maintenance refusal is not a failed publication attempt.
+    this.store.assertAssetMaintenance(project);
     try {
       let input: unknown;
       try {

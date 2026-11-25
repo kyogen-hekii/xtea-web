@@ -729,13 +729,26 @@ test.each(
               : {}),
           },
         });
-      expect((await get('head', '', undefined, headers, search, 'HEAD')).status).toBe(
-        runtime ? 403 : 405,
+      const pref =
+        mode === 'history'
+          ? '&remember=true&filters=' + encodeURIComponent(JSON.stringify({ '0': 'row1' }))
+          : '';
+      // Owner HEAD actually makes the first read. The following GET uses the
+      // same attempt to retrieve the otherwise suppressed page without replaying BR.
+      const head = await get(
+        mode === 'history' ? 'remember' : 'first',
+        pref,
+        undefined,
+        headers,
+        search,
+        'HEAD',
       );
+      expect(head.status).toBe(runtime ? 403 : 200);
+      expect(await head.text()).toBe('');
+      if (runtime) expect(scope).not.toHaveBeenCalled();
+      else expect(scope).toHaveBeenCalledOnce();
       expect(snapshot(observer)).toEqual(durable);
       if (mode === 'history') {
-        const pref =
-          '&remember=true&filters=' + encodeURIComponent(JSON.stringify({ '0': 'row1' }));
         const remembered = await get('remember', pref);
         expect(remembered.status, await remembered.clone().text()).toBe(200);
         const preference = () => {
