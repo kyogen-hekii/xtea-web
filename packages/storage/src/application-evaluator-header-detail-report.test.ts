@@ -10,6 +10,14 @@ import { legacyHeaderDetailXml } from '../../../tests/fixtures/header-detail-rep
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
+import { DatabaseSync } from 'node:sqlite';
+import { RuleExecution } from './application-rule-execution';
+import { OwnerClose } from './application-owner-close';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { bindSession, newRuntimeSession } from './application-session';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { executeTableOperator } from './application-table-operator';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 
 for (const location of ['header', 'detail'] as const) {
@@ -93,6 +101,183 @@ for (const location of ['header', 'detail'] as const) {
     const pdf = (s: ExecutionState) => store.executionOutput(id, s.id, s.outputs![0]!.id, 'owner');
     return { ...f, store, id, start, reply, snapshot, seed, pdf };
   }
+
+  if (location === 'detail')
+    test.each([false, true])(
+      '3b registered XF390 detail-rule owner: fetched reference catch returns true (imported=%s)',
+      async (legacy) => {
+        const f = harness(legacy, (f) => {
+          f.work.scripts = [];
+          f.lines.scripts = [
+            {
+              id: 'reference fault',
+              name: 'reference fault',
+              event: 'AR',
+              phase: 'AR(party)',
+              attributes: {},
+              text: `party_LABEL.value += ' / retained'; throw Error('ordinary reference exception');`,
+            },
+            {
+              id: 'skipped summary',
+              name: 'skipped summary',
+              event: 'AR',
+              phase: 'AR()',
+              attributes: {},
+              text: "instance.getReturnMap().put('UNEXPECTED_SUMMARY',true);",
+            },
+          ];
+        });
+        f.seed();
+        const document = f.store.application(f.id).definition.documents[0]!;
+        const path = join(f.store.root, f.id, 'data.sqlite3');
+        using db = openDatabase(path);
+        using observer = new DatabaseSync(path, { readOnly: true });
+        const session = newRuntimeSession(db, document, 1);
+        bindSession(db, session, document);
+        const identity = {
+          sessionId: session.id,
+          projectId: f.id,
+          definitionId: document.id,
+          definitionRevision: 1,
+        };
+        const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
+        const tx = new ApplicationTransactionCoordinator(port, identity);
+        const admitted = tx.borrow(f.report.id);
+        if (admitted.kind !== 'owned') throw Error('Expected report borrow');
+        const { owner } = admitted;
+        const snapshot = (view: DatabaseSync) => ({
+          work: view
+            .prepare(
+              `SELECT CODE,QTY,REF FROM ${quote(physicalTable(view, document.id, f.work.id))} ORDER BY CODE`,
+            )
+            .all(),
+          audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: view
+            .prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key')
+            .all(),
+        });
+        const prefix = snapshot(observer);
+        const projection = new RegisteredOfferProjection(tx, owner, document);
+        const close = new OwnerClose(
+          'XF390',
+          () => {
+            // XF390.java:493–509 setter rewinds, independent of the helper's rewind.
+            expect(tx.manual(owner, snapshot)).toEqual(prefix);
+            expect(tx.rewind(owner)).toMatchObject({ kind: 'rewound' });
+          },
+          { coordinator: tx, owner },
+        );
+        const rules = new RuleExecution(
+          db,
+          document,
+          f.report.id,
+          {},
+          undefined,
+          undefined,
+          { main: close },
+          projection,
+        );
+        try {
+          const pending = tx.manual(owner, (view) => {
+            expect(
+              executeTableOperator(
+                view,
+                document,
+                {
+                  operation: 'insert',
+                  table: f.work.id,
+                  keys: [],
+                  order: '',
+                  fields: '',
+                  distinct: false,
+                  values: { CODE: 'A', QTY: '1', REF: 'P' },
+                },
+                f.report.id,
+                { throwWriteFailure: true },
+              ),
+            ).toBe(1);
+            return snapshot(view);
+          });
+          expect(pending.work).toHaveLength(1);
+          expect(pending.audit).toHaveLength(prefix.audit.length + 1);
+          expect(pending.versions).toHaveLength(prefix.versions.length + 1);
+          expect(snapshot(observer)).toEqual(prefix);
+          rules.run(
+            [
+              {
+                id: 'detail boundary',
+                name: 'detail boundary',
+                event: 'AR',
+                phase: 'AR()',
+                attributes: {},
+                text: `const ev=instance.createTableEvaluator('${f.lines.id}');
+            ev.addKeyValue('OWNER','one');
+            instance.getReturnMap().put('FOUND',ev.next());
+            instance.getReturnMap().put('VALUE',ev.getValueOf('party_LABEL'));
+            const tail=instance.createTableEvaluator('${f.work.id}');
+            tail.setValueOf('${f.work.id}_CODE','B'); tail.setValueOf('${f.work.id}_QTY',2); tail.setValueOf('${f.work.id}_REF','P');
+            instance.getReturnMap().put('AFTER_METHOD',tail.insert());`,
+              },
+            ],
+            'private XF390 detail rule',
+          );
+          expect(close.lastSignal).toMatchObject({
+            origin: 'native-catch',
+            error: { message: 'ordinary reference exception' },
+          });
+          expect(rules.snapshotMaps(true).returnMap).toEqual({
+            RETURN_CODE: '99',
+            FOUND: true,
+            VALUE: 'Reference party / retained',
+            AFTER_METHOD: 1,
+          });
+          const b = tx.manual(owner, snapshot);
+          expect(b.work).toEqual([
+            { CODE: expect.stringMatching(/^B *$/), QTY: 2, REF: expect.stringMatching(/^P *$/) },
+          ]);
+          expect(b.audit.slice(0, prefix.audit.length)).toEqual(prefix.audit);
+          expect(b.audit.at(-1)).toMatchObject({
+            function_id: f.report.id,
+            operation: 'operator-insert',
+          });
+          const audit = b.audit.at(-1)!;
+          expect(JSON.parse(String(audit.before_json))).toEqual({ table: f.work.id, rows: [] });
+          expect(JSON.parse(String(audit.after_json))).toMatchObject({
+            table: f.work.id,
+            rows: [
+              {
+                CODE: expect.stringMatching(/^B *$/),
+                QTY: '2',
+                REF: expect.stringMatching(/^P *$/),
+              },
+            ],
+          });
+          expect(b.versions.filter(({ table_id }) => table_id !== f.work.id)).toEqual(
+            prefix.versions,
+          );
+          expect(b.versions.filter(({ table_id }) => table_id === f.work.id)).toEqual([
+            expect.objectContaining({ record_key: '["B"]', token: expect.any(String) }),
+          ]);
+          expect(snapshot(observer)).toEqual(prefix);
+          const committed = tx.checkpoint(owner, 'report continuation B', {
+            kind: 'explicit',
+            permitted: true,
+          });
+          expect(committed).toMatchObject({
+            kind: 'committed',
+            receipt: { auditRows: 1, reason: 'explicit' },
+          });
+          if (committed.kind === 'committed') expect(committed.receipt).toBe(receipts[0]);
+          expect(calls).toEqual(['rewind', 'rewind', 'commit', 'rebase']);
+          expect(snapshot(observer)).toEqual(b);
+          expect(tx.retire(owner)).toEqual({ kind: 'returned' });
+        } finally {
+          rules.close();
+          tx.forceDiscard('expiry');
+          await f.store.closeExecutions();
+        }
+      },
+    );
 
   for (const legacy of [false, true])
     for (const kind of ['insert', 'update', 'delete'] as const)

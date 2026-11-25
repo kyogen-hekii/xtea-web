@@ -59,11 +59,13 @@ export function borrowedXf000Fixture(
     child?: string;
     clock: NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['consoleClock']>;
   },
+  tableScripts: readonly ModelScript[] = [],
 ) {
   const authored = executionFixture(prefix);
   const { table } = borrowedIds;
   authored.root.scripts = [script(root)];
   authored.child.scripts = [script(child)];
+  authored.table.scripts = [...tableScripts];
   if (timer?.root) authored.root.attributes.TimerOption = timer.root;
   if (timer?.child) authored.child.attributes.TimerOption = timer.child;
   const timerXml = (option?: string) => (option ? ` TimerOption="${xmlText(option)}"` : '');
@@ -77,7 +79,7 @@ export function borrowedXf000Fixture(
       { ...script(shared), name: 'ScriptFunctions', event: 'ScriptFunctions' },
     ];
   const xml = `<System Name="Borrowed XF000" ID="${prefix}"${shared ? ` ScriptFunctions="${xmlText(shared)}"` : ''}>
-    <Table ID="${table}" Name="Rows"><Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="COUNT" Type="INTEGER" Size="8"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/></Table>
+    <Table ID="${table}" Name="Rows"><Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="COUNT" Type="INTEGER" Size="8"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/>${tableScripts.map((rule) => `<Script Name="${xmlText(rule.name)}" EventP="${xmlText(rule.event)}" EventR="${xmlText(rule.phase)}" Text="${xmlText(rule.text)}"/>`).join('')}</Table>
     <Function ID="${borrowedIds.root}" Name="${borrowedIds.root}" Type="XF000"${timerXml(timer?.root)} Script="${xmlText(root)}"/>
     ${
       childKind === 'XF000'

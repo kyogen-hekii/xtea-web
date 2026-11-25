@@ -1,3 +1,73 @@
+import type { OwnerClose, OwnerCloseSignal } from './application-owner-close';
+import type {
+  EvaluatorProgramRequest,
+  EvaluatorRequest,
+  TableEvaluators,
+} from './application-table-evaluator';
+import { terminalHostError } from './errors';
+
+/** Only owner-bound VM bridges call this adapter. The numeric Evaluator ID
+ * cannot redirect a retained Evaluator to another receiver (e.g. SubList). */
+export function ownerEvaluatorBoundary(
+  registry: TableEvaluators,
+  receiver: () => OwnerClose | undefined,
+  close: (owner: OwnerClose, signal: OwnerCloseSignal) => void,
+  beforeRewind: () => void,
+) {
+  const owners = new Map<number, OwnerClose>();
+  const ownerOf = (id?: number) => {
+    const owner = receiver();
+    if (!owner?.transaction || (id !== undefined && owners.get(id) !== owner))
+      throw terminalHostError(new Error('TableEvaluator: incorrect owner receiver.'));
+    return owner;
+  };
+  return {
+    program(input: EvaluatorProgramRequest) {
+      ownerOf(input.id);
+      return registry.program(input);
+    },
+    request(input: EvaluatorRequest) {
+      if (input.action === 'create') {
+        const owner = ownerOf();
+        const created = registry.request(input) as { id: number };
+        owners.set(created.id, owner);
+        return created;
+      }
+      if (input.id === undefined) throw new Error('TableEvaluator: missing evaluator ID.');
+      const owner = ownerOf(input.id);
+      if (input.action === 'close') {
+        close(owner, { origin: 'setter' });
+        return null;
+      }
+      if (input.action !== 'nativeCatch') return registry.request(input);
+      const [token, vmFault, message] = input.args;
+      if (
+        (token !== null && typeof token !== 'string') ||
+        typeof vmFault !== 'boolean' ||
+        typeof message !== 'string'
+      )
+        throw new Error('TableEvaluator: invalid native catch.');
+      if (vmFault) throw terminalHostError(new Error('TableEvaluator VM: ' + message));
+      registry.assertActive();
+      beforeRewind();
+      // Release, not abort: the native helper rewinds the whole Session,
+      // including the generated row and any real before-rule writes. A failed
+      // release is terminal and must not become a successful method return.
+      if (token !== null) registry.request({ id: input.id, action: 'finish', args: [token] });
+      const { coordinator, owner: bound } = owner.transaction!;
+      const result = coordinator.rewind(bound);
+      if (result.kind !== 'rewound')
+        throw terminalHostError(
+          result.kind === 'terminal' && result.fault.kind === 'failed'
+            ? result.fault.cause
+            : new Error('TableEvaluator: owner rewind refused.'),
+        );
+      close(owner, { origin: 'native-catch', error: new Error(message) });
+      return null;
+    },
+  };
+}
+
 /** Evaluator scripts share the caller's instance and VM; host handles own DB snapshots. */
 export const evaluatorEnvironment = `
   class EvaluatorField extends ScriptField {
@@ -143,6 +213,7 @@ export const evaluatorEnvironment = `
     #fieldCount=0;
     #runtimeCells=Object.create(null);
     #tableId;
+    #pendingSelect;
     constructor(table) {
       const response=__evaluator(__adapterWire(()=>'{"action":"create","args":['+__evaluatorQuote(__evaluatorString(table))+']}'));
       const [result,metadata]=__adapterWire(()=>[__evaluatorParse(response),__evaluatorParse(response)]);
@@ -203,7 +274,7 @@ export const evaluatorEnvironment = `
         println(text='') { self.exceptionText+=String(text)+'\\n'; self.request('log',String(text)); },
         write(text) { self.exceptionText+=String(text); self.request('log',String(text)); }, flush() {} };
     }
-    setErrorAndCloseFunction() { this.#request('close',[this.exceptionText.trim()]); }
+    setErrorAndCloseFunction() { this.#request('close',__evaluatorHasOwner ? [] : [this.exceptionText.trim()]); }
     getSQLToSelect() { return this.request('diagnostic',{kind:'select',keys:this.keys,order:this.order}); }
     getSQLToGetLastDetailRowNumberValue() { return this.request('diagnostic',{kind:'detail',values:this.values()}); }
     getSQLToCheckSKDuplication(keys,isToUpdate) { return this.request('diagnostic',{kind:'unique',fields:Array.from(keys),isToUpdate:!!isToUpdate,values:this.values()}); }
@@ -218,11 +289,11 @@ export const evaluatorEnvironment = `
       else if (args.length===4) this.keys.push({prefix:String(args[0]),field:String(args[1]),value:args[2],postfix:String(args[3])});
       else __refuseAdapter('addKeyValueには2個または4個の引数を指定してください。');
       // Both original overloads discard the existing select operator.
-      this.selected=false; this.#request('clear');
+      this.selected=false; this.#pendingSelect=undefined; this.#request('clear');
     }
     setOrderBy(value) { this.order=String(value); }
     clear() {
-      this.order=''; this.selected=false; this.#request('clear');
+      this.order=''; this.selected=false; this.#pendingSelect=undefined; this.#request('clear');
       for (const field of Object.values(this.cells)) field.value=null;
       // The original clear() retains the predicates; a fresh evaluator starts a new query.
     }
@@ -317,31 +388,61 @@ export const evaluatorEnvironment = `
       }
       this.#phase(this.#request('referencePhase',['end',token]));
     }
+    #executeSelect(query) {
+      this.#pendingSelect=undefined;
+      const count=this.#request('select',[query]); this.selected=true; return count;
+    }
     #select(phase) {
-      const fields=Object.values(this.#runtimeCells);
-      for(let i=0;i<fields.length;i++) fields[i].value=null;
-      this.#phase(phase);
-      const count=this.#request('select',[{keys:this.keys,order:this.order}]); this.selected=true; return count;
+      try {
+        // Native select() constructs the selection before BR. If BR throws,
+        // next() can still execute that selection without rerunning BR.
+        const query=__evaluatorHasOwner
+          ? __adapterWire(()=>__evaluatorParse(__wireJSON({keys:this.keys,order:this.order})))
+          : undefined;
+        this.#pendingSelect=query;
+        const fields=Object.values(this.#runtimeCells);
+        for(let i=0;i<fields.length;i++) fields[i].value=null;
+        this.#phase(phase);
+        return this.#executeSelect(query ?? {keys:this.keys,order:this.order});
+      } catch(error) { this.#ownerCatch(error); return 0; }
+    }
+    #ownerCatch(error,token=null) {
+      if(!__evaluatorHasOwner) throw error;
+      // Use captured brands/descriptors; neither an Error name nor a guest
+      // accessor can turn an ordinary body throw into a host/VM refusal.
+      const vmFault=__isEvaluatorError(error) && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype;
+      const detail=__nativeParse(__readGuestError(error));
+      const message=__evaluatorOwnDescriptor(detail,'message')?.value;
+      this.#request('nativeCatch',[token,vmFault,message ?? 'TableEvaluator: スクリプト例外']);
     }
     select() { return this.#select(this.#request('readPhase',['select'])); }
     next() {
-      const phase=this.#request('readPhase',['next']);
-      if(phase!==null) this.#select(phase);
-      const row=this.#request('next'); if (!row) return false;
-      for(let i=0;i<this.#fields.length;i++) {
-        const field=this.#fields[i];
-        if(!field.virtual) this.#runtimeCells[this.#tableId+'_'+field.id].load(row[field.id]);
-      }
-      this.#runReferences(null);
-      for(let i=0;i<this.#fields.length;i++) {
-        const cell=this.#runtimeCells[this.#tableId+'_'+this.#fields[i].id]; cell.oldValue=cell.value;
-      }
-      return true;
+      let found=false;
+      try {
+        if(!this.#pendingSelect) {
+          const phase=this.#request('readPhase',['next']);
+          if(phase!==null) this.#select(phase);
+        }
+        if(this.#pendingSelect) this.#executeSelect(this.#pendingSelect);
+        const row=this.#request('next'); if (!row) return false;
+        // Java assigns hasFound before loading fields or running AR/refs.
+        found=true;
+        for(let i=0;i<this.#fields.length;i++) {
+          const field=this.#fields[i];
+          if(!field.virtual) this.#runtimeCells[this.#tableId+'_'+field.id].load(row[field.id]);
+        }
+        this.#runReferences(null);
+        for(let i=0;i<this.#fields.length;i++) {
+          const cell=this.#runtimeCells[this.#tableId+'_'+this.#fields[i].id]; cell.oldValue=cell.value;
+        }
+      } catch(error) { this.#ownerCatch(error); }
+      return found;
     }
     #write(kind,checkOnly) {
       // Keep the host's opaque operation token in this activation across
       // reference rules/child calls; no physical SQL handle is needed here.
       const token=this.#request('beginWrite',[!!checkOnly,kind]);
+      let count=0;
       try {
         const fields=Object.values(this.#runtimeCells);
         for(let i=0;i<fields.length;i++) fields[i].clearErrorState();
@@ -352,6 +453,7 @@ export const evaluatorEnvironment = `
         }
         const invalid=__arraySome(fields,field=>!!__ownCellData(field,'invalid'));
         const result=this.#request('persistWrite',[token,invalid ? null : this.#values(),invalid]);
+        count=result.count;
         // Only an own field in the host reply can select private settlement.
         const validationEnd=__evaluatorHasOwn(result,'keepRuleWrites') && result.keepRuleWrites===true ? 'finish' : 'abort';
         if (result.abort===true) { this.#request(validationEnd,[token]); return result.count; }
@@ -363,7 +465,8 @@ export const evaluatorEnvironment = `
         for(let i=0;i<generated.length;i++) this.getFieldOf(this.table.id+'_'+generated[i][0]).value=generated[i][1];
         try { this.#phase(result.after); }
         catch (error) {
-          if (kind==='insert' && result.after && __nativeEvaluatorInsertAC()) {
+          // Keep the shipped SubList-only fallback until the owner switch.
+          if (!__evaluatorHasOwner && kind==='insert' && result.after && __nativeEvaluatorInsertAC?.()) {
             // Inspect only engine-branded errors, never guest diagnostic getters.
             const isError=__isEvaluatorError(error);
             if (isError && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype) throw error;
@@ -373,7 +476,10 @@ export const evaluatorEnvironment = `
           throw error;
         }
         this.#request('finish',[token]); return result.count;
-      } catch (error) { this.#request('abort',[token]); throw error; }
+      } catch (error) {
+        if(__evaluatorHasOwner) { this.#ownerCatch(error,token); return count; }
+        this.#request('abort',[token]); throw error;
+      }
     }
     insert(checkOnly=false) { return this.#write('insert',checkOnly); }
     update(checkOnly=false) { return this.#write('update',checkOnly); }

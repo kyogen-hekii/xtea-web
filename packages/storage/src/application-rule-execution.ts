@@ -50,10 +50,7 @@ import {
 } from './application-owner-close';
 import { runtimeApplication, runtimeSession, sessionApi } from './application-session';
 import { authorizeConnection } from './connection-authorization';
-import type {
-  ApplicationTransactionCoordinator,
-  TransactionOwner,
-} from './application-transaction-coordinator';
+import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
 import { wire } from './application-record-values';
 import {
@@ -78,6 +75,8 @@ import {
   type EvaluatorProgramRequest,
   type EvaluatorRequest,
 } from './application-table-evaluator';
+import { ownerEvaluatorBoundary } from './application-evaluator-environment';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { scriptDialogEnvironment } from './application-script-dialogs';
 import {
   assertTransactionCheckpointAllowed,
@@ -300,6 +299,7 @@ const borrowedListEnvironment = `
 export class RuleExecution {
   private vm?: QuickJSContext;
   private evaluators?: TableEvaluators;
+  private hasOwnerEvaluator = false;
   private deadline = 0;
   private operations = 0;
   private vmFailure?: string;
@@ -828,10 +828,28 @@ export class RuleExecution {
     );
     const bridgeHandles = new Map<string, QuickJSHandle>();
     bridgeHandles.set('__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
+    const evaluatorReceiver = () =>
+      this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main;
+    const evaluatorBinding = this.ownerClose?.main?.transaction;
+    const evaluatorCoordinator = evaluatorBinding?.coordinator;
+    // Borrowed list and sync-read turns construct no TableEvaluators, so they
+    // never take the native Evaluator boundary.
+    const coordinatedEvaluator =
+      !borrowed &&
+      !!db &&
+      !!this.registeredProjection &&
+      evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
+      evaluatorBinding?.owner
+        ? {
+            coordinator: evaluatorCoordinator as ApplicationTransactionCoordinator<DatabaseSync>,
+            owner: evaluatorBinding.owner,
+          }
+        : undefined;
+    this.hasOwnerEvaluator = coordinatedEvaluator !== undefined;
     const evaluators = borrowed
       ? undefined
       : new TableEvaluators(
-          db,
+          coordinatedEvaluator ?? db,
           this.document,
           this.functionId,
           noteWrite,
@@ -842,6 +860,45 @@ export class RuleExecution {
           this.statementTurn,
         );
     this.evaluators = evaluators;
+    let evaluatorSignalling = false;
+    const assertEvaluatorTurn = () => {
+      if (
+        this.closed ||
+        !this.ruleBodyTurns ||
+        this.serializationTurns ||
+        this.pendingHostControls ||
+        this.vmFailure ||
+        Date.now() > this.deadline
+      )
+        throw new Error('TableEvaluator: not an active owner rule turn.');
+      this.registeredProjection!.authorize();
+      coordinatedEvaluator!.coordinator.manual(coordinatedEvaluator!.owner, (view) => {
+        if (view !== db || operatorStatementTurn(view) !== this.statementTurn)
+          throw new Error('TableEvaluator: owner view or statement policy changed.');
+        assertTransactionCheckpointAllowed(view);
+      });
+    };
+    const nativeEvaluator =
+      coordinatedEvaluator &&
+      ownerEvaluatorBoundary(
+        evaluators!,
+        () => {
+          const owner = evaluatorReceiver();
+          return owner?.transaction?.owner === coordinatedEvaluator.owner &&
+            owner.transaction.coordinator === coordinatedEvaluator.coordinator
+            ? owner
+            : undefined;
+        },
+        (owner, signal) => {
+          evaluatorSignalling = true;
+          try {
+            this.ownerCloseBridge!.signal(owner, signal);
+          } finally {
+            evaluatorSignalling = false;
+          }
+        },
+        () => assertTransactionCheckpointAllowed(db),
+      );
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
@@ -857,7 +914,7 @@ export class RuleExecution {
             throw new Error('Owner close: the rule VM is not on its guest turn.');
           if (this.vmFailure || Date.now() > this.deadline)
             throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
-          if (this.ruleBodyTurns && signal.origin !== 'setter' && !borrowed)
+          if (this.ruleBodyTurns && signal.origin !== 'setter' && !borrowed && !evaluatorSignalling)
             throw new Error('Owner close: a host signal requires an idle rule VM.');
           evaluators?.assertActive();
           if (!borrowed) this.registeredProjection?.authorize();
@@ -949,11 +1006,21 @@ export class RuleExecution {
       }
     });
     bridgeHandles.set('__refuseGuestTransport', refuseTransport);
+    const evaluatorTurn = <T>(run: () => T) => {
+      try {
+        assertEvaluatorTurn();
+        return run();
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+    };
     bridge('__evaluator', (input: EvaluatorRequest) => {
+      if (nativeEvaluator) return evaluatorTurn(() => nativeEvaluator.request(input));
       legacyOnly('Evaluator');
       return evaluators!.request(input);
     });
     bridge('__evaluatorCompile', (input: EvaluatorProgramRequest) => {
+      if (nativeEvaluator) return evaluatorTurn(() => nativeEvaluator.program(input));
       legacyOnly('Evaluator');
       return evaluators!.program(input);
     });
@@ -1359,7 +1426,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator)}
       ${borrowedList ? borrowedListEnvironment : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
@@ -1538,8 +1605,11 @@ export class RuleExecution {
     // The registered sync-read bridge blocks controls before dispatch, as in
     // 6a. Its classifier may still inspect the manual view before getter SQL
     // executes on the disposable projection, never on this connection.
+    // Only a real private rule body can take its synchronous native Evaluator
+    // helper. Serializers and enclosing legacy preview scopes still prohibit it.
+    const ownerBody = this.hasOwnerEvaluator && this.ruleBodyTurns && !this.serializationTurns;
     const endCheckpoints =
-      this.syncRead || !this.db ? undefined : beginCheckpointProhibition(this.db);
+      this.syncRead || !this.db || ownerBody ? undefined : beginCheckpointProhibition(this.db);
     this.synchronousTurns++;
     try {
       return work();

@@ -91,7 +91,7 @@ export class OwnerCloseBridge {
     this.#writeReturnCode = writer;
   }
 
-  signal(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
+  signal(owner: OwnerClose, signal: OwnerCloseSignal) {
     this.#dispatch(owner, signal, true);
   }
 

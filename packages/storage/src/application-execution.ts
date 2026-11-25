@@ -3,6 +3,7 @@ import {
   type EvaluatorProgramRequest,
   type EvaluatorRequest,
 } from './application-table-evaluator';
+import { ownerEvaluatorBoundary } from './application-evaluator-environment';
 import { randomUUID } from 'node:crypto';
 import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
@@ -277,6 +278,7 @@ type BorrowedXf000Bridges = Readonly<{
   dynamic: QuickJSHandle;
   control: QuickJSHandle;
   dispatch: QuickJSHandle;
+  evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
 }>;
 
 /** The XF000 VM bootstrap is also a private host construction seam. No ScriptExecution
@@ -389,12 +391,16 @@ export function createXf000VmOwner(
         [8, 'Evaluator recovery'],
       ] as const)
         setters[index] = own(vm.newFunction(name, () => refuse(name)));
-      // Always replace the private probe's legacy adapters. Only the explicit
-      // borrowed policy can bind these three ported bridges to this owner.
+      // The private probe cannot use legacy dispatch. Each ported bridge
+      // requires an explicit binding to this borrowed owner.
       if (borrowed) {
         setters[0] = borrowed.session;
         setters[4] = borrowed.dynamic;
         setters[5] = borrowed.control;
+        if (borrowed.evaluator) {
+          setters[2] = borrowed.evaluator.request;
+          setters[3] = borrowed.evaluator.compile;
+        }
       }
       setters[1] = own(
         vm.newFunction('__table', (request) => {
@@ -424,7 +430,17 @@ export function createXf000VmOwner(
       }
     }
     using factory = unwrap(
-      vm.evalCode(xf000Environment(functionId, methods, parameters, transfer, !!close, !!borrowed)),
+      vm.evalCode(
+        xf000Environment(
+          functionId,
+          methods,
+          parameters,
+          transfer,
+          !!close,
+          !!borrowed,
+          !!borrowed?.evaluator,
+        ),
+      ),
       'environment',
     );
     using setter = close?.createFunction(boundOwner);
@@ -860,11 +876,11 @@ export class BorrowedXf000Execution {
     const resumed = this.#options.coordinator.resume(pending.frame.owner, pending.step);
     if (resumed.kind === 'refused')
       throw new StorageError('明細削除の確認を再開できません: ' + resumed.reason, 409);
-    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
     this.#removalApproval = undefined;
     if (resumed.kind === 'resumed') pending.continuation.resolve(approve);
     else pending.continuation.reject(this.#outcomeError('removal approval', resumed));
-    return result;
+    return this.#deliver(result, pending.frame.functionId);
   }
 
   retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
@@ -2626,6 +2642,30 @@ export class BorrowedXf000Execution {
         return this.#terminal(error);
       }
     };
+    const statementTurn = frame.statements?.turn;
+    // 3b ports the stable 2c owner. A detached timer's changing turn token
+    // cannot yet carry a retained Evaluator registry across re-borrow.
+    const evaluators = console
+      ? undefined
+      : new TableEvaluators(
+          { coordinator, owner: frame.owner },
+          document,
+          fn.id,
+          undefined,
+          undefined,
+          statementTurn,
+        );
+    const nativeEvaluator =
+      evaluators &&
+      ownerEvaluatorBoundary(
+        evaluators,
+        () => receiver,
+        (owner, signal) => boot!.close!.signal(owner, signal),
+        () => {
+          this.#manual(frame, (view) => this.#assertCommitView(view));
+          snapshot();
+        },
+      );
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
@@ -2637,7 +2677,35 @@ export class BorrowedXf000Execution {
           return wire(this.#manual(frame, (view) => sessionApi(view, document)[name]!(...args)));
         }),
       );
-      using evaluator = unavailable('TableEvaluator');
+      using evaluator = nativeEvaluator
+        ? vm.newFunction('__evaluator', (request) =>
+            host(() => {
+              const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
+              const release =
+                input.action === 'persistWrite' && statementTurn
+                  ? bindOperatorStatementLog(statementTurn, (entry) =>
+                      appendLog(formatStatementDiagnostic(entry)),
+                    )
+                  : undefined;
+              try {
+                return wire(nativeEvaluator.request(input));
+              } finally {
+                release?.();
+              }
+            }),
+          )
+        : unavailable('TableEvaluator');
+      using evaluatorCompile = nativeEvaluator
+        ? vm.newFunction('__evaluatorCompile', (request) =>
+            host(() =>
+              wire(
+                nativeEvaluator.program(
+                  JSON.parse(primitiveGuestString(vm, request)) as EvaluatorProgramRequest,
+                ),
+              ),
+            ),
+          )
+        : unavailable('TableEvaluator compile');
       using table = unavailable('legacy TableOperator');
       using dynamic = vm.newFunction('__dynamicProgram', (request) =>
         host(() =>
@@ -2731,6 +2799,8 @@ export class BorrowedXf000Execution {
           const action = primitiveGuestString(vm, kind);
           const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
+          if (evaluators?.inOperation && (action === 'commit' || action === 'rollback'))
+            throw unportedBorrow('explicit checkpoint inside an Evaluator write');
           if (action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
           return { action, args };
         });
@@ -2799,12 +2869,12 @@ export class BorrowedXf000Execution {
           sessionBridge,
           table,
           evaluator,
-          evaluator,
+          evaluatorCompile,
           dynamic,
           control,
           refuseTransport,
           adapterRefusal,
-          evaluator,
+          vm.undefined,
         ],
         unwrap,
         {
@@ -2818,7 +2888,15 @@ export class BorrowedXf000Execution {
           },
         },
         undefined,
-        { session: sessionBridge, dynamic, control, dispatch: borrowed },
+        {
+          session: sessionBridge,
+          dynamic,
+          control,
+          dispatch: borrowed,
+          evaluator: nativeEvaluator
+            ? { request: evaluator, compile: evaluatorCompile }
+            : undefined,
+        },
       );
       errorReader = command('errorReader');
       if (console) {
@@ -2979,10 +3057,14 @@ export class BorrowedXf000Execution {
       this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? error });
       return consoleResult!;
     } finally {
-      errorReader?.dispose();
-      boot?.close?.dispose();
-      boot?.command.dispose();
-      vm.dispose();
+      try {
+        evaluators?.close();
+      } finally {
+        errorReader?.dispose();
+        boot?.close?.dispose();
+        boot?.command.dispose();
+        vm.dispose();
+      }
     }
   }
 }
@@ -9133,7 +9215,7 @@ export class ScriptExecution {
       controlBridge,
       refuseTransport,
       adapterRefusal,
-      vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false),
+      vm.undefined, // Legacy AC recovery is only installed in the shipped SubList VM.
     ] as const;
     let errorReader: QuickJSHandle | undefined;
     let owner: QuickJSHandle | undefined;

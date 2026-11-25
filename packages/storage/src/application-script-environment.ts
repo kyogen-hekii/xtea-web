@@ -113,12 +113,13 @@ export function xf000Environment(
   transfer: MapTransfer | undefined,
   privateOwnerClose = false,
   borrowedXf000 = false,
+  ownerEvaluator = false,
 ) {
   return `
     (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -259,6 +260,7 @@ export function scriptHostEnvironment(
   privateOwnerClose = false,
   borrowedXf000 = false,
   aggregateLoadCancel = false,
+  ownerEvaluator = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -294,6 +296,7 @@ export function scriptHostEnvironment(
         },
       });
     })();
+    const __evaluatorHasOwner = ${ownerEvaluator};
     ${evaluatorEnvironment}
     let __deniedFieldBindings=Object.create(null);
     const __deniedFieldGlobals=new Map();
