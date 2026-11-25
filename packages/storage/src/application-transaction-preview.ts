@@ -71,6 +71,21 @@ export function beginTransactionPreview(
   };
 }
 
+/** A real retained CHECK does not enter the legacy transaction preview. Its
+ * recovery/offer work alone is synchronous and uses the registered projection. */
+export function projectRetainedCheck<T>(
+  db: DatabaseSync,
+  projection: { run: <Value>(work: () => Value) => Value },
+  work: () => T,
+): T {
+  const end = beginCheckpointProhibition(db);
+  try {
+    return projection.run(work);
+  } finally {
+    end();
+  }
+}
+
 const staleTrial = Object.freeze({ kind: 'refused', reason: 'stale' } as const);
 const validatedTrial = Object.freeze({ kind: 'validated' } as const);
 const trialRejection = (error: unknown) =>

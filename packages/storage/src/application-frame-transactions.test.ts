@@ -30,7 +30,11 @@ import {
   insertBorrowed,
   updateBorrowed,
 } from '../../../tests/fixtures/owner-close-xf000';
-import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -39,19 +43,26 @@ import {
   type CheckpointPreparation,
 } from './application-transaction-coordinator';
 import {
+  AggregateFrame,
   currentApplicationRevision,
+  loadAggregateAsync,
   planApplicationAggregateTrial,
   type PreparedWrite,
 } from './application-runtime';
 import { bindSession, newRuntimeSession } from './application-session';
 import { RuleExecution } from './application-rule-execution';
-import { createXf000VmOwner, ScriptExecution } from './application-execution';
+import {
+  BorrowedXf000Execution,
+  createXf000VmOwner,
+  ScriptExecution,
+} from './application-execution';
 import { RegisteredOfferProjection } from './application-offer-projection';
 import { OwnerClose } from './application-owner-close';
 import { bindTransactionGuard } from './connection-authorization';
-import { isTerminalHostError, StorageError } from './errors';
+import { FieldValidationError, isTerminalHostError, StorageError } from './errors';
 import {
   bindOperatorStatementTurn,
+  classifyTableOperatorConstruction,
   executeTableOperator,
   privateOperatorStatementPolicy,
   type OperatorStatementEffect,
@@ -961,6 +972,492 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
     expect(f.session().child).toBe('saved');
   }
 });
+
+for (const imported of [false, true])
+  for (const ending of [
+    'open',
+    'closing',
+    'explicit child',
+    'automatic conflict',
+    'unported',
+    'recovery',
+    'rule fault',
+    'terminal getter',
+  ] as const)
+    test(`4c retained XF310 CHECK ${ending}, imported=${imported}`, async () => {
+      const prefix = 'CheckTail';
+      let definition = headerDetailFixture(prefix);
+      let document = definition.documents[0]!;
+      const fnId = prefix + '_BATCH';
+      const headerId = prefix + '_PROJECT';
+      const detailId = prefix + '_TASK';
+      const noteId = prefix + '_NOTE';
+      const rootId = prefix + '_Root';
+      const childId = prefix + '_Rewind';
+      const commitId = prefix + '_Commit';
+      const key = { TENANT: '2026', CODE: 'A' };
+      const start = (id: string, text: string) => {
+        const fn = newFunction(id, document.tables[0]!, 'XF000');
+        fn.scripts = [script(text)];
+        document.functions.push(fn);
+      };
+      start(
+        rootId,
+        `const result=session.executeFunction('${fnId}',instance.getParmMap());
+        instance.getReturnMap().put('CHECK_CODE',result.get('RETURN_CODE'));
+        session.setAttribute('caller','resumed');`,
+      );
+      start(
+        childId,
+        `${ending === 'explicit child' ? "session.rollback(); instance.getReturnMap().put('RETURN_CODE','99');" : 'instance.setErrorAndCloseFunction();'}
+        instance.getReturnMap().put('AFTER_REWIND',true);`,
+      );
+      start(commitId, `instance.commit(); session.setAttribute('explicit','resumed');`);
+      document.tables[0]!.scripts = [
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.getReturnMap().put('RETURN_CODE',instance.setStatusMessage('child'));
+          ${ending === 'closing' ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
+          instance.getReturnMap().put('HEADER_DONE',true);
+        }`,
+          'BU',
+          'AR()',
+        ),
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.setStatusMessage('summary');
+          instance.getReturnMap().put('SUMMARY_DONE',true);
+          ${ending === 'rule fault' ? "throw Error('native CHECK rule fault');" : ''}
+          ${
+            ending === 'terminal getter'
+              ? `Object.defineProperty(${headerId}_TITLE,'warning',{get(){
+            try { instance.commit(); } catch(e) {} return '';
+          }});`
+              : ''
+          }
+        }`,
+          'BU',
+          'AS()',
+        ),
+      ];
+      document.tables[1]!.scripts = [
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') instance.setStatusMessage('detail');`,
+          'BU',
+          'AR()',
+        ),
+      ];
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: prefix,
+          files: [
+            {
+              name: 'check.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(document)).toString('base64'),
+            },
+          ],
+        });
+        definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+        );
+        document = definition.documents[0]!;
+      }
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-check-tail-')));
+      let cleanup: (() => void) | undefined;
+      try {
+        const id = store.create({ name: prefix }).id;
+        store.saveApplication(id, 0, definition);
+        store.applyApplication(id, 1, document.id);
+        store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { ...key, TITLE: 'before' },
+        });
+        store.writeApplicationRecord(id, prefix + '_TASK_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+        });
+        const path = join(store.root, id, 'data.sqlite3');
+        const db = openDatabase(path);
+        const observer = new DatabaseSync(path, { readOnly: true });
+        cleanup = () => {
+          observer.close();
+          db.close();
+        };
+        const session = newRuntimeSession(db, document, 1);
+        bindSession(db, session, document);
+        const identity = {
+          sessionId: session.id,
+          projectId: id,
+          definitionId: document.id,
+          definitionRevision: 1,
+        };
+        const snapshot = (view: DatabaseSync) => ({
+          tables: [headerId, detailId, noteId].map((table) =>
+            view
+              .prepare(
+                'SELECT * FROM ' + quote(physicalTable(view, document.id, table)) + ' ORDER BY 1,2',
+              )
+              .all(),
+          ),
+          audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: view
+            .prepare(
+              'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+            )
+            .all(),
+        });
+        const durable = snapshot(observer);
+        let trialRows: ReturnType<typeof snapshot> | undefined;
+        const workspace = testApplicationWorkspacePort(db, identity, (scratch) => {
+          trialRows = snapshot(scratch);
+        });
+        const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
+        const trace: string[] = [];
+        let projected = 0;
+        let pendingB: ReturnType<typeof snapshot> | undefined;
+        const run = new BorrowedXf000Execution(
+          {
+            document,
+            coordinator: tx,
+            classifyOperator: classifyTableOperatorConstruction,
+            authorize: () => {},
+            childAdapters: {
+              XF310: async (fn, { owner }, _parameters, _transfer, registerCheck) => {
+                let closing = false;
+                const receiver = new OwnerClose(
+                  'XF310',
+                  () => {
+                    closing = true;
+                  },
+                  { coordinator: tx, owner },
+                );
+                const { rules, run: check, close } = registerCheck(receiver);
+                const live = () => tx.manual(owner, snapshot);
+                const insert = (day: string, text: string) =>
+                  tx.manual(owner, (view) =>
+                    expect(
+                      executeTableOperator(
+                        view,
+                        document,
+                        {
+                          operation: 'insert',
+                          table: noteId,
+                          keys: [],
+                          order: '',
+                          fields: '',
+                          distinct: false,
+                          sqlConstructor: true,
+                          sqlText: `INSERT INTO ${noteId} (DAY,REF,TEXT) VALUES ('2026-10-${day}','A','${text}')`,
+                        },
+                        fn.id,
+                      ),
+                    ).toBe(1),
+                  );
+                let control: Parameters<Parameters<typeof check>[0]['validate']>[0] | undefined;
+                try {
+                  // 4c registers the retained tail, not new table-rule VM dispatch.
+                  // A fixture hook calls the real 2c child from the original BU turn.
+                  await rules.enableAsync(async ({ action, args }) => {
+                    expect(action).toBe('status');
+                    const phase = String(args[0]);
+                    trace.push(phase);
+                    const dispatch = control!;
+                    if (phase === 'child') {
+                      expect(live().tables[2]).toMatchObject([{ TEXT: 'A' }]);
+                      const before = tx.activeEpoch(owner);
+                      const child = await dispatch.callXf000(childId);
+                      expect(child.returnMap).toMatchObject({
+                        RETURN_CODE: '99',
+                        AFTER_REWIND: true,
+                      });
+                      expect(tx.activeEpoch(owner)).not.toBe(before);
+                      expect(live()).toEqual(durable);
+                      expect(snapshot(observer)).toEqual(durable);
+                      // 2c tests the actual adoption/alias wire. Leave its code in
+                      // the parent CHECK's real Map without setting the parent's flag.
+                      return child.returnMap.RETURN_CODE;
+                    }
+                    if (phase === 'detail') {
+                      expect(live()).toEqual(durable);
+                      insert('02', 'B');
+                      pendingB = live();
+                      return null;
+                    }
+                    expect(phase).toBe('summary');
+                    expect(live()).toEqual(pendingB);
+                    expect(snapshot(observer)).toEqual(durable);
+                    if (ending === 'explicit child') await dispatch.callXf000(commitId);
+                    if (ending === 'automatic conflict') workspace.conflicts.remaining = 1;
+                    if (ending === 'unported') await dispatch.callXf000(prefix + '_NOTE_EDIT');
+                    return null;
+                  });
+                  const loaded = await loadAggregateAsync(db, rules, fn.id, key);
+                  const retained = new AggregateFrame(db, fn.id, key, { rules, snapshot: loaded });
+                  insert('01', 'A');
+                  const input: AggregateWrite = {
+                    definitionRevision: loaded.definitionRevision,
+                    revision: loaded.revision,
+                    key,
+                    header: { TITLE: 'checked' },
+                    rows: loaded.rows.map((row) => ({
+                      operation: 'update',
+                      key: row.key,
+                      revision: row.revision,
+                      values: { LABEL: 'draft label' },
+                    })),
+                  };
+                  const checked = await check({
+                    isClosing: () => closing,
+                    validate: async (controls) => {
+                      control = controls;
+                      await retained.writeAsync(input, true);
+                      if (ending !== 'open') return;
+                      // Exercise the optional physical probe before the native tail,
+                      // with detached edits against the post-rewind borrowed view.
+                      const header: PreparedWrite = {
+                        table: document.tables[0]!,
+                        fn,
+                        operation: 'update',
+                        event: 'U',
+                        before: { ...loaded.header, values: { ...key, TITLE: 'before' } },
+                        values: { ...key, TITLE: 'checked' },
+                        scope: {},
+                        scopeWrites: {},
+                      };
+                      expect(
+                        planApplicationAggregateTrial(
+                          tx,
+                          owner,
+                          document,
+                          header,
+                          [],
+                        ).probeConstraints(),
+                      ).toEqual({ kind: 'validated' });
+                      expect(trialRows!.tables[0]).toMatchObject([{ TITLE: 'checked' }]);
+                      expect(trialRows!.tables[2]).toEqual(live().tables[2]);
+                      expect(live()).toEqual(pendingB);
+                    },
+                    offer: () => {
+                      projected++;
+                      if (ending === 'recovery')
+                        throw new StorageError('ordinary recovery refusal', 422);
+                      return retained.restore();
+                    },
+                  });
+                  if (checked.kind === 'closed') return checked.result;
+                  if (checked.kind === 'checked') {
+                    expect(checked.offer.header.values[headerId + '.TITLE']).toBe('checked');
+                    expect(checked.offer.rows[0]!.values[detailId + '.LABEL']).toBe('draft label');
+                  } else expect(checked.error.message).toBe('ordinary recovery refusal');
+                  return { ...rules.snapshotMaps(true), normalErrorReturn: true };
+                } finally {
+                  close();
+                }
+              },
+            },
+          },
+          rootId,
+        );
+        let outcome = await run.start();
+        if (ending === 'automatic conflict') {
+          expect(outcome.kind).toBe('merge-conflict');
+          if (outcome.kind !== 'merge-conflict') throw Error('missing conflict');
+          expect(outcome.receipts).toEqual([]);
+          expect(snapshot(db)).toEqual(pendingB);
+          expect(snapshot(observer)).toEqual(durable);
+          expect(session.attributes.caller).toBeUndefined();
+          expect(await run.start()).toBe(outcome);
+          outcome = await run.retryCheckpoint('CHECK retry', outcome.conflict);
+        }
+        const failed = ending === 'unported' || ending === 'terminal getter';
+        if (failed) {
+          expect(outcome.kind).toBe('failed');
+          if (outcome.kind !== 'failed') throw Error('expected terminal CHECK');
+          expect(isTerminalHostError(outcome.error)).toBe(true);
+          expect(session.attributes.caller).toBeUndefined();
+        } else {
+          if (outcome.kind === 'failed') throw outcome.error;
+          expect(outcome).toMatchObject({
+            kind: 'returned',
+            diagnostics:
+              ending === 'rule fault' ? [expect.stringContaining('native CHECK rule fault')] : [],
+            result: { returnMap: { CHECK_CODE: ending === 'closing' ? '00' : '99' } },
+          });
+          expect(session.attributes.caller).toBe('resumed');
+        }
+        expect(trace).toEqual(['child', 'detail', 'summary']);
+        const commits =
+          ending === 'explicit child' ? 2 : ['open', 'automatic conflict'].includes(ending) ? 1 : 0;
+        expect(outcome.receipts).toEqual(workspace.receipts);
+        expect(outcome.receipts).toHaveLength(commits);
+        expect(session.attributes.explicit).toBe(
+          ending === 'explicit child' ? 'resumed' : undefined,
+        );
+        for (const [index, receipt] of outcome.receipts.entries()) {
+          const request = workspace.commits.at(index - commits)!;
+          expect(receipt).toMatchObject({
+            session: tx.session,
+            checkpointId: request.checkpointId,
+            ownerId: request.ownerId,
+            epoch: request.use.epoch,
+            id: `sql-receipt-${index + 1}`,
+          });
+        }
+        expect(
+          outcome.receipts.map(({ reason, auditRows, outputIds }) => ({
+            reason,
+            auditRows,
+            outputIds,
+          })),
+        ).toEqual([
+          ...(ending === 'explicit child'
+            ? [{ reason: 'explicit', auditRows: 1, outputIds: [] }]
+            : []),
+          ...(commits
+            ? [
+                {
+                  reason: 'native-automatic',
+                  auditRows: ending === 'explicit child' ? 0 : 1,
+                  outputIds: [],
+                },
+              ]
+            : []),
+        ]);
+        const liveB = pendingB!;
+        expect(liveB.tables).toMatchObject([durable.tables[0], durable.tables[1], [{ TEXT: 'B' }]]);
+        expect(liveB.audit.slice(durable.audit.length)).toEqual([
+          expect.objectContaining({
+            operation: 'operator-insert',
+            before_json: JSON.stringify({ table: noteId, rows: [] }),
+            after_json: JSON.stringify({
+              table: noteId,
+              rows: [{ DAY: '2026-10-02', REF: 'A       ', TEXT: 'B', UPDCOUNTER: '0' }],
+            }),
+          }),
+        ]);
+        expect(liveB.versions.filter((row) => row.table_id !== noteId)).toEqual(durable.versions);
+        expect(liveB.versions.filter((row) => row.table_id === noteId)).toEqual([
+          expect.objectContaining({ record_key: '["2026-10-02"]', token: expect.any(String) }),
+        ]);
+        expect(snapshot(observer)).toEqual(commits ? liveB : durable);
+        expect(snapshot(db)).toEqual(commits || ending === 'recovery' ? liveB : durable);
+        expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(
+          ['closing', 'rule fault'].includes(ending) ? 3 : 2,
+        );
+        expect(workspace.calls.filter((call) => call === 'discard')).toHaveLength(failed ? 1 : 0);
+        expect(projected).toBe(['closing', 'rule fault'].includes(ending) || failed ? 0 : 1);
+      } finally {
+        cleanup?.();
+        await store.closeExecutions();
+        rmSync(store.root, { recursive: true, force: true });
+      }
+    });
+
+test.each(['record', 'SubList error', 'main closing', 'field count'] as const)(
+  '4c %s reaches only the owner-specific CHECK tail',
+  async (scenario) => {
+    const record = scenario === 'record';
+    const target = record ? 'BORROWED_Edit' : borrowedIds.child;
+    const f = borrowedXf000Fixture(
+      'authored',
+      `
+      ${insertBorrowed(3, 'real CHECK SQL')}
+      const r=session.executeFunction('${target}',null);
+      instance.getReturnMap().put('CHECK_TAIL',r.get('CHECK_TAIL'));
+    `,
+      '',
+      '',
+      'XF110',
+    );
+    type Adapter = NonNullable<
+      NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['childAdapters']>['XF110']
+    >;
+    let pending: ReturnType<typeof f.pending> | undefined;
+    const adapter: Adapter = async (fn, { owner }, _parameters, _transfer, register) => {
+      pending = f.tx.manual(owner, f.pending);
+      const binding = { coordinator: f.tx, owner };
+      const main = new OwnerClose(fn.type, () => {}, binding);
+      let sublistError = false;
+      const sublist = record
+        ? undefined
+        : new OwnerClose(
+            'XF110_SubList',
+            () => {
+              sublistError = true;
+            },
+            binding,
+          );
+      const { rules, run } = register(main, sublist);
+      await rules.enableAsync(async () => {
+        throw Error('unexpected control');
+      });
+      rules.setBatchEditing(!record);
+      const result = await run({
+        isClosing: () => scenario === 'main closing',
+        validate: async () => {
+          await rules.evaluateAsync(
+            f.document.tables[0]!,
+            {
+              ...fn,
+              scripts: [
+                script(
+                  scenario === 'SubList error' ? 'instance.setErrorAndCloseFunction();' : '',
+                  'BU',
+                  'AR()',
+                ),
+              ],
+            },
+            {},
+            'BU',
+            'AR()',
+          );
+          expect(f.tx.manual(owner, f.pending)).toEqual(pending);
+          expect(f.committed()).toEqual(f.seed);
+          expect(sublistError).toBe(scenario === 'SubList error');
+          if (scenario === 'field count') throw new FieldValidationError('ordinary field error');
+        },
+        offer: () => ({ checked: true }),
+      });
+      expect(result.kind).toBe(
+        scenario === 'main closing' ? 'closed' : scenario === 'field count' ? 'refused' : 'checked',
+      );
+      if (result.kind === 'refused') expect(result.error.message).toBe('ordinary field error');
+      rules.mergeReturnMap({ CHECK_TAIL: result.kind });
+      return { ...rules.snapshotMaps(true), normalErrorReturn: false };
+    };
+    try {
+      const run = new BorrowedXf000Execution(
+        {
+          document: f.document,
+          coordinator: f.tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          childAdapters: { [record ? 'XF200' : 'XF110']: adapter },
+        },
+        borrowedIds.root,
+      );
+      const outcome = await run.start();
+      if (outcome.kind === 'failed') throw outcome.error;
+      expect(outcome.kind).toBe('returned');
+      const committed = !record && scenario !== 'main closing';
+      expect(f.workspace.calls).toEqual(
+        record ? [] : committed ? ['commit', 'rebase'] : ['rewind'],
+      );
+      expect(outcome.receipts).toEqual(f.workspace.receipts);
+      expect(outcome.receipts.map(({ reason, auditRows }) => ({ reason, auditRows }))).toEqual(
+        committed ? [{ reason: 'native-automatic', auditRows: 1 }] : [],
+      );
+      expect(f.committed()).toEqual(committed ? pending : f.seed);
+      expect(f.pending()).toEqual(scenario === 'main closing' ? f.seed : pending);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test('XF310 after-event commit keeps every persisted row/audit/revision when the owner closes on a fault', async () => {
   const prefix = 'AfterCheckpoint';

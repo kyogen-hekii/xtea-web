@@ -65,6 +65,7 @@ import {
 import { OwnerClose, OwnerCloseBridge, type OwnerCloseRoute } from './application-owner-close';
 import type {
   ApplicationTransactionCoordinator,
+  TransactionCheckpointAuthority,
   TransactionCheckpointOutcome,
   TransactionFault,
   TransactionOwner,
@@ -137,6 +138,7 @@ import {
   isTransactionCheckpointProhibited,
   beginTransactionPreview,
   beginRejectedWriteTail,
+  projectRetainedCheck,
 } from './application-transaction-preview';
 import {
   isOfferProjection,
@@ -473,12 +475,46 @@ type BorrowedReturn = {
   normalErrorReturn: boolean;
 };
 
-type BorrowedFrame = Readonly<{ owner: TransactionOwner; functionId: string; depth: number }>;
+type BorrowedFrame = Readonly<{
+  owner: TransactionOwner;
+  functionId: string;
+  depth: number;
+  /** A retained CHECK cannot rebind its live field VM to another SQLite connection yet. */
+  checkView?: DatabaseSync;
+}>;
+type RetainedCheckControls = Readonly<{
+  callXf000: (
+    functionId: string,
+    parameters?: ScriptParameters,
+    transfer?: MapTransfer,
+  ) => Promise<BorrowedReturn>;
+  commit: () => Promise<void>;
+  rewind: () => void;
+}>;
+type RetainedCheckProgram<T> = Readonly<{
+  /** XF110 supplies the main flag, not the SubList reply; never derive it from a Map. */
+  isClosing: () => boolean;
+  validate: (controls: RetainedCheckControls) => Promise<void>;
+  offer: () => T;
+}>;
+type RetainedCheckResult<T> =
+  | { kind: 'checked'; offer: T }
+  | { kind: 'closed'; result: BorrowedReturn }
+  | { kind: 'refused'; error: StorageError };
+type RegisterRetainedCheck = (
+  main: OwnerClose,
+  sublist?: OwnerClose,
+) => Readonly<{
+  rules: RuleExecution;
+  run: <T>(program: RetainedCheckProgram<T>) => Promise<RetainedCheckResult<T>>;
+  close: () => void;
+}>;
 type BorrowedChildAdapter = (
   fn: ModelFunction,
   frame: BorrowedFrame,
   parameters: ScriptParameters,
   transfer: MapTransfer | undefined,
+  registerRetainedCheck: RegisterRetainedCheck,
 ) => BorrowedReturn | Promise<BorrowedReturn>;
 type BorrowedControl = { action: string; args: unknown[] };
 type BorrowedRequest =
@@ -599,6 +635,7 @@ export class BorrowedXf000Execution {
         // reacquired a different view. Don't enter a guest turn on denial.
         this.#options.authorize('commit', parked.frame.functionId);
         this.#assertWorkspaceView(view);
+        this.#assertRetainedCheckView(parked.frame, view);
         this.#assertCommitView(view);
         return true;
       },
@@ -707,8 +744,14 @@ export class BorrowedXf000Execution {
   #manual<T>(frame: BorrowedFrame, operation: (view: DatabaseSync) => T) {
     return this.#options.coordinator.manual(frame.owner, (view) => {
       this.#assertWorkspaceView(view);
+      this.#assertRetainedCheckView(frame, view);
       return operation(view);
     });
+  }
+
+  #assertRetainedCheckView(frame: BorrowedFrame, view: DatabaseSync) {
+    if (frame.checkView && (frame.checkView !== view || !view.isOpen || !view.isTransaction))
+      throw terminalHostError(new Error('Retained CHECK lost its bound view.'));
   }
 
   async #invoke(
@@ -725,6 +768,7 @@ export class BorrowedXf000Execution {
     if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
+    if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     if (fn.type === 'XF000' ? !!fn.attributes.TimerOption : !parent || !adapter)
       throw unportedBorrow(fn.type + ' child/console');
@@ -736,7 +780,12 @@ export class BorrowedXf000Execution {
     const id = randomUUID();
     const admission = coordinator.borrow(id, parent?.owner);
     if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
-    const frame = Object.freeze({ owner: admission.owner, functionId, depth });
+    const frame = Object.freeze({
+      owner: admission.owner,
+      functionId,
+      depth,
+      checkView: parent?.checkView,
+    });
     try {
       this.#manual(frame, (view) => {
         if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
@@ -745,7 +794,7 @@ export class BorrowedXf000Execution {
       });
       const input = parameters();
       const result = await (adapter
-        ? adapter(fn, frame, input, transfer)
+        ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
         : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       const returned = coordinator.retire(frame.owner);
@@ -764,8 +813,10 @@ export class BorrowedXf000Execution {
   }
 
   #rewind(frame: BorrowedFrame) {
+    if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+    if (frame.checkView) this.#manual(frame, authorizeConnection);
   }
 
   #assertCommitView(view: DatabaseSync) {
@@ -773,13 +824,13 @@ export class BorrowedXf000Execution {
     authorizeConnection(view);
   }
 
-  async #commit(frame: BorrowedFrame) {
+  async #commit(
+    frame: BorrowedFrame,
+    authority: TransactionCheckpointAuthority = { kind: 'explicit', permitted: true },
+  ) {
     this.#authorize('commit', frame.functionId);
     this.#manual(frame, (view) => this.#assertCommitView(view));
-    const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), {
-      kind: 'explicit',
-      permitted: true,
-    });
+    const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), authority);
     if (outcome.kind !== 'merge-conflict') {
       this.#committed(outcome);
       return;
@@ -789,6 +840,237 @@ export class BorrowedXf000Execution {
     // This promise is the original Asyncify control. Do not return, reject or
     // enter an owner helper at conflict; even an ancestor remains suspended.
     await continuation.promise;
+  }
+
+  async #invokeRetainedAdapter(
+    adapter: BorrowedChildAdapter,
+    fn: ModelFunction,
+    frame: BorrowedFrame,
+    input: ScriptParameters,
+    transfer?: MapTransfer,
+  ) {
+    let registration: ReturnType<RegisterRetainedCheck> | undefined;
+    let admitting = true;
+    try {
+      return await adapter(fn, frame, input, transfer, (main, sublist) => {
+        if (!admitting || registration)
+          throw terminalHostError(new Error('Retained CHECK frame already registered or expired.'));
+        return (registration = this.#registerRetainedCheck(
+          frame,
+          fn,
+          input,
+          transfer,
+          main,
+          sublist,
+        ));
+      });
+    } finally {
+      admitting = false;
+      registration?.close();
+    }
+  }
+
+  /** One registered rule VM for the lifetime of a retained CHECK adapter.
+   * The caller cannot supply an unrelated/legacy VM as the CHECK program. */
+  #registerRetainedCheck(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    input: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    main: OwnerClose,
+    sublist?: OwnerClose,
+  ): ReturnType<RegisterRetainedCheck> {
+    const { coordinator, document } = this.#options;
+    const owns = (receiver: OwnerClose, kind: OwnerClose['kind']) =>
+      receiver.kind === kind &&
+      receiver.transaction?.coordinator === coordinator &&
+      receiver.transaction.owner === frame.owner;
+    if (
+      !['XF200', 'XF110', 'XF310'].includes(fn.type) ||
+      !owns(main, fn.type) ||
+      (fn.type === 'XF110' ? !sublist || !owns(sublist, 'XF110_SubList') : !!sublist)
+    )
+      throw this.#terminal(new Error('Unregistered retained CHECK owner.'));
+    const db = this.#manual(frame, (view) => {
+      this.#assertCommitView(view);
+      if (!view.isTransaction || TableEvaluators.inOperation(view))
+        throw unportedBorrow('retained CHECK on a legacy SQL scope');
+      return view;
+    });
+    const bound = Object.freeze({ ...frame, checkView: db });
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const rules = new RuleExecution(
+      db,
+      document,
+      fn.id,
+      input,
+      transfer,
+      undefined,
+      { main, sublist },
+      projection,
+    );
+    let active = false;
+    let closed = false;
+    return Object.freeze({
+      rules,
+      run: async <T>(program: RetainedCheckProgram<T>) => {
+        if (closed || active) throw terminalHostError(new Error('Retained CHECK is not idle.'));
+        active = true;
+        try {
+          return await this.#retainedCheck(bound, db, rules, projection, sublist ?? main, program);
+        } finally {
+          active = false;
+        }
+      },
+      close: () => {
+        if (closed) return;
+        if (active) throw this.#terminal(new Error('Cannot close an active retained CHECK.'));
+        closed = true;
+        try {
+          projection.close();
+        } finally {
+          rules.close();
+        }
+      },
+    });
+  }
+
+  /** Retained record, SubList and aggregate CHECK share the transaction seam,
+   * but only SubList and XF310 nominate a normal automatic checkpoint. */
+  async #retainedCheck<T>(
+    bound: BorrowedFrame,
+    db: DatabaseSync,
+    rules: RuleExecution,
+    projection: RegisteredOfferProjection,
+    receiver: OwnerClose,
+    { isClosing, validate, offer }: RetainedCheckProgram<T>,
+  ): Promise<RetainedCheckResult<T>> {
+    const { functionId } = bound;
+    const { document } = this.#options;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+    };
+    const maps = (): BorrowedReturn => {
+      const result = rules.snapshotMaps(true);
+      validateReturnMap(result.returnMap, functionId);
+      return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+    };
+    let validating = true;
+    const guestTurn = () => {
+      if (!validating) throw terminalHostError(new Error('Expired retained CHECK rule turn.'));
+      try {
+        if (projection.serializing) throw new Error('Not an active retained CHECK rule turn.');
+        authorize();
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    const controls: RetainedCheckControls = Object.freeze({
+      callXf000: async (functionId, parameters = {}, transfer) => {
+        guestTurn();
+        try {
+          if (
+            !document.functions.some((child) => child.id === functionId && child.type === 'XF000')
+          )
+            throw unportedBorrow('retained CHECK child');
+          const result = await this.#invoke(
+            functionId,
+            () => readCallWireParameters(parameters),
+            bound,
+            transfer,
+          );
+          authorize();
+          return result;
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+      commit: async () => {
+        guestTurn();
+        try {
+          projectRetainedCheck(db, projection, maps);
+          await this.#commit(bound);
+          authorize();
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+      rewind: () => {
+        guestTurn();
+        try {
+          this.#rewind(bound);
+          authorize();
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+    });
+    try {
+      authorize();
+      if ((receiver.kind === 'XF110_SubList') !== rules.inBatchEditing)
+        throw new Error('Retained CHECK does not own the active rule receiver.');
+      let diagnostic: StorageError | undefined;
+      try {
+        await validate(controls);
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        authorize();
+        if (isRuleBodyError(error)) {
+          this.#rewind(bound);
+          authorize();
+          rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+          this.#diagnostics.push(boundedConsoleText(error.message).text);
+          return { kind: 'closed', result: projectRetainedCheck(db, projection, maps) };
+        }
+        // A native field count still reaches the normal tail. A general
+        // input/serialization refusal does not authorize a checkpoint.
+        if (error instanceof FieldValidationError) diagnostic = error;
+        else if (error instanceof StorageError && [409, 422].includes(error.status))
+          return { kind: 'refused', error };
+        else throw error;
+      } finally {
+        validating = false;
+      }
+      authorize();
+      const closing = isClosing();
+      let result: RetainedCheckResult<T>;
+      try {
+        result = projectRetainedCheck(db, projection, () => {
+          const snapshot = maps();
+          if (closing) return { kind: 'closed', result: snapshot };
+          if (diagnostic) return { kind: 'refused', error: diagnostic };
+          const ready = offer();
+          if (ready instanceof Promise)
+            throw terminalHostError(new Error('Asynchronous CHECK offer.'));
+          return { kind: 'checked', offer: ready };
+        });
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        if (error instanceof StorageError && [409, 422].includes(error.status)) {
+          authorize();
+          return { kind: 'refused', error };
+        }
+        throw error;
+      }
+      authorize();
+      // XF200 CHECK is not the AC/AU write tail (:1581,1684); it
+      // makes no automatic transaction decision, even on deferred close.
+      if (receiver.kind === 'XF200') return result;
+      // XF310:1764–1769; XF110_SubList:1449–1452. The source reached
+      // the action tail. A child99, rewind or dirty flag cannot veto it.
+      if (closing) this.#rewind(bound);
+      else await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+      authorize();
+      return result;
+    } catch (cause) {
+      throw this.#terminal(cause);
+    } finally {
+      validating = false;
+    }
   }
 
   async #frame(
