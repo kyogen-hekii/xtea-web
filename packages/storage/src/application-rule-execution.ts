@@ -69,7 +69,6 @@ import {
   type TableOperatorConstructionRequest,
 } from './application-table-operator';
 import { operatorInputLimit } from './application-operator-input';
-import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import {
   callGuestAsync,
   guestIntrinsics,
