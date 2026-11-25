@@ -40,128 +40,130 @@ function definition(imported: boolean): ModelDocument {
   return document;
 }
 
-test('BYTEA screen, list and editable detail retain distinct native objects and companion links', () => {
-  const document = definition(false);
-  const table = document.tables[0]!;
-  const list = newFunction('LIST', table, 'XF100');
-  const batch = newFunction('BATCH', table, 'XF110');
-  document.functions.push(list, batch);
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-binary-guest-')));
-  const id = store.create({ name: 'Guest bytes' }).id;
-  store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
-  store.applyApplication(id, 1, document.id);
-  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
-  bindSession(db, newRuntimeSession(db, document, 1), document);
-  const values = {
-    ID: 'A',
-    RAW: 'AP+A',
-    KIND: 'png',
-    FIXED: null,
-    VARIABLE: null,
-    BLOBVALUE: null,
-  };
-  const scope = () =>
-    Object.fromEntries(Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]));
-  const run = (
-    rules: RuleExecution,
-    fn: typeof list,
-    state: Record<string, string | null>,
-    text: string,
-  ) => {
-    fn.scripts = [{ id: 'probe', name: 'probe', event: 'AR', phase: '', text, attributes: {} }];
-    rules.evaluate(
-      table,
-      fn,
-      Object.fromEntries(table.fields.map((f) => [f.id, state['RECORDS.' + f.id] ?? null])),
-      'AR',
-      '',
-      undefined,
-      state,
-    );
-  };
-  try {
-    const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
-    const screenScope = scope(),
-      sr = new RuleExecution(db, document, screen.id);
+test.each([false, true])(
+  'RV-u4-11: BYTEA result reads and script setters retain visible companion links (imported=%s; XF200.java:436–439,2868–2916,2924–2930; XFUtility.java:4000–4044)',
+  (imported) => {
+    const document = definition(imported);
+    const table = document.tables[0]!;
+    const list = newFunction('LIST', table, 'XF100');
+    const batch = newFunction('BATCH', table, 'XF110');
+    document.functions.push(list, batch);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-binary-guest-')));
+    const id = store.create({ name: 'Guest bytes' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = {
+      ID: 'A',
+      RAW: 'AP+A',
+      KIND: 'png',
+      FIXED: null,
+      VARIABLE: null,
+      BLOBVALUE: null,
+    };
+    const scope = () =>
+      Object.fromEntries(Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]));
+    const run = (
+      rules: RuleExecution,
+      fn: typeof list,
+      state: Record<string, string | null>,
+      text: string,
+    ) => {
+      fn.scripts = [{ id: 'probe', name: 'probe', event: 'AR', phase: '', text, attributes: {} }];
+      rules.evaluate(
+        table,
+        fn,
+        Object.fromEntries(table.fields.map((f) => [f.id, state['RECORDS.' + f.id] ?? null])),
+        'AR',
+        '',
+        undefined,
+        state,
+      );
+    };
     try {
-      sr.initialize(table, values, screenScope, values);
-      sr.setupByteaTypes(screenScope);
-      run(
-        sr,
-        screen,
-        screenScope,
-        `
+      const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
+      const screenScope = scope(),
+        sr = new RuleExecution(db, document, screen.id);
+      try {
+        sr.initialize(table, values, screenScope, values);
+        sr.setupByteaTypes(screenScope);
+        run(
+          sr,
+          screen,
+          screenScope,
+          `
         const field=RECORDS_RAW, bytes=field.getValue();
         if(!(bytes instanceof Int8Array) || bytes.length!==3 || bytes[0]!==0 || bytes[1]!==-1 || field.isNull()) throw Error('screen bytes');
         var threw=false;try{field.getOldValue();}catch(e){threw=true;}if(!threw)throw Error('old getter must cast');
         field.setOldValue('ignored');threw=false;try{field.getOldValue();}catch(e){threw=true;}if(!threw)throw Error('BYTEA old setter must be ignored');
         instance.setVariant('heldBytes',bytes);bytes[0]=-128;
       `,
-      );
-      expect(screenScope['RECORDS.RAW']).toBe('gP+A');
-      run(
-        sr,
-        screen,
-        screenScope,
-        `
+        );
+        expect(screenScope['RECORDS.RAW']).toBe('gP+A');
+        run(
+          sr,
+          screen,
+          screenScope,
+          `
         const field=RECORDS_RAW;if(field.getValue()!==instance.getVariant('heldBytes'))throw Error('byte identity');
         field.setValue(null);if(field.getValue()!==null || RECORDS_KIND.getValue()!=='')throw Error('clear link');
       `,
-      );
-      expect(screenScope).toMatchObject({ 'RECORDS.RAW': null, 'RECORDS.KIND': '' });
-    } finally {
-      sr.close();
-    }
-    const listScope = scope(),
-      lr = new RuleExecution(db, document, list.id);
-    try {
-      lr.initialize(table, values, listScope, values);
-      run(
-        lr,
-        list,
-        listScope,
-        `
+        );
+        expect(screenScope).toMatchObject({ 'RECORDS.RAW': null, 'RECORDS.KIND': '' });
+      } finally {
+        sr.close();
+      }
+      const listScope = scope(),
+        lr = new RuleExecution(db, document, list.id);
+      try {
+        lr.initialize(table, values, listScope, values);
+        run(
+          lr,
+          list,
+          listScope,
+          `
         if(RECORDS_RAW.getValue().getInternalValue()!==null || RECORDS_RAW.getValue().getType()!=='null')throw Error('list read must omit bytes');
       `,
-      );
-      lr.setupByteaTypes(listScope);
-      run(
-        lr,
-        list,
-        listScope,
-        `
+        );
+        lr.setupByteaTypes(listScope);
+        run(
+          lr,
+          list,
+          listScope,
+          `
         const field=RECORDS_RAW;if(field.value.getType()!=='png' || field.oldValue!==field.value || field.valueChanged)throw Error('list placeholder');
       `,
-      );
-      expect(lr.columnReplyValues(listScope)['RECORDS.RAW']).toMatch(
-        /^xeadDriver\.XFByteArray@[0-9a-f]+$/,
-      );
-      expect(lr.binaryDisplayValues(listScope)['RECORDS.RAW']).toBe('<png>');
-      expect(listScope['RECORDS.RAW']).toBe('AP+A');
-    } finally {
-      lr.close();
-    }
-    const detailScope = scope(),
-      dr = new RuleExecution(db, document, batch.id);
-    dr.setBatchEditing(true);
-    try {
-      dr.initialize(table, values, detailScope, values);
-      run(
-        dr,
-        batch,
-        detailScope,
-        `
+        );
+        expect(lr.columnReplyValues(listScope)['RECORDS.RAW']).toMatch(
+          /^xeadDriver\.XFByteArray@[0-9a-f]+$/,
+        );
+        expect(lr.binaryDisplayValues(listScope)['RECORDS.RAW']).toBe('<png>');
+        expect(listScope['RECORDS.RAW']).toBe('AP+A');
+      } finally {
+        lr.close();
+      }
+      const detailScope = scope(),
+        dr = new RuleExecution(db, document, batch.id);
+      dr.setBatchEditing(true);
+      try {
+        dr.initialize(table, values, detailScope, values);
+        run(
+          dr,
+          batch,
+          detailScope,
+          `
         const cell=RECORDS_RAW,v=cell.value;if(v!==cell.oldValue || v.getInternalValue()[1]!==-1 || cell.valueChanged)throw Error('detail read snapshot');
         instance.setVariant('heldBinary',v);v.getInternalValue()[2]=7;
       `,
-      );
-      expect(detailScope['RECORDS.RAW']).toBe('AP8H');
-      dr.setupByteaTypes(detailScope);
-      run(
-        dr,
-        batch,
-        detailScope,
-        `
+        );
+        expect(detailScope['RECORDS.RAW']).toBe('AP8H');
+        dr.setupByteaTypes(detailScope);
+        run(
+          dr,
+          batch,
+          detailScope,
+          `
         const cell=RECORDS_RAW,v=cell.value;if(v!==instance.getVariant('heldBinary') || cell.oldValue!==v || cell.valueChanged)throw Error('detail identity');
         if(v.getTypeColumn()!==RECORDS_KIND || v.getType()!=='png')throw Error('column link');
         v.setType('doc');if(RECORDS_KIND.value!=='doc')throw Error('write through link');
@@ -169,14 +171,15 @@ test('BYTEA screen, list and editable detail retain distinct native objects and 
         const bytes=v.getInternalValue();v.setInternalValue(null);let threw=false;try{cell.valueChanged;}catch(e){threw=true;}if(!threw)throw Error('NULL comparison');
         v.setInternalValue(bytes);
       `,
-      );
+        );
+      } finally {
+        dr.close();
+      }
     } finally {
-      dr.close();
+      db.close();
     }
-  } finally {
-    db.close();
-  }
-});
+  },
+);
 
 test('XF100 missing BYTEA reference clears its row before the source-visible type-link failure', () => {
   const document = definition(false),

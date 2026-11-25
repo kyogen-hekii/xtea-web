@@ -2107,26 +2107,35 @@ test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller tra
   }
 });
 
-test.each([true, false])(
-  'RV-u4-11: clearing a BYTEA attachment uses the extension setter (visible=%s)',
-  async (visible) => {
-    const h = createHarness('U4AttachmentClear', false, (doc) => {
-      const table = newTable('ATTACHMENTS', 'Attachments');
-      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
-      file.attributes.ByteaTypeField = 'EXT';
-      const ext = makeField('EXT', 'Extension', 'CHAR', 8, false);
-      ext.attributes.TypeOptions = 'VALUES(pdf;png)';
-      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), file, ext];
-      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-      table.scripts = [
-        script('ac', 'AC', `instance.returnMap.put('AC_EXT', ATTACHMENTS_EXT.getValue());`),
-      ];
-      const form = newFunction('ATTACH', table, 'XF200');
-      form.attributes.KeyFields = 'ID;EXT';
-      form.fields.find(({ source }) => source === 'ATTACHMENTS.EXT')!.visible = visible;
-      doc.tables.push(table);
-      doc.functions.push(form);
-    });
+test.each([
+  { visible: false, imported: false },
+  { visible: true, imported: false },
+  { visible: false, imported: true },
+  { visible: true, imported: true },
+])(
+  'RV-u4-11: clearing a BYTEA attachment uses the extension setter (visible=$visible; imported=$imported; XF200.java:436–439,2868–2916,2924–2930; XFUtility.java:4000–4044,4076–4095)',
+  async ({ visible, imported }) => {
+    const h = createHarness(
+      'U4AttachmentClear' + (imported ? 'Imported' : 'Authored') + (visible ? 'Visible' : 'Hidden'),
+      imported,
+      (doc) => {
+        const table = newTable('ATTACHMENTS', 'Attachments');
+        const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+        file.attributes.ByteaTypeField = 'EXT';
+        const ext = makeField('EXT', 'Extension', 'CHAR', 8, false);
+        ext.attributes.TypeOptions = 'VALUES(pdf;png)';
+        table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), file, ext];
+        table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+        table.scripts = [
+          script('ac', 'AC', `instance.returnMap.put('AC_EXT', ATTACHMENTS_EXT.getValue());`),
+        ];
+        const form = newFunction('ATTACH', table, 'XF200');
+        form.attributes.KeyFields = 'ID;EXT';
+        form.fields.find(({ source }) => source === 'ATTACHMENTS.EXT')!.visible = visible;
+        doc.tables.push(table);
+        doc.functions.push(form);
+      },
+    );
     try {
       const waiting = await h.start('ATTACH');
       const attached = await h.reply(waiting, {
@@ -2163,6 +2172,56 @@ test.each([true, false])(
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
       expect(done.result).toMatchObject({ ID: 1, EXT: 'pdf', AC_EXT: 'pdf' });
       expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'pdf'.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-u4-11: a shared BYTEA companion follows the changed field through its scalar setter (imported=%s; XF200.java:436–439,2924–2930; XFUtility.java:4000–4044,4076–4095)',
+  async (imported) => {
+    const h = createHarness('U7SharedByteaCompanion' + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const first = makeField('FILE_A', 'First file', 'BYTEA', 0, true);
+      first.attributes.ByteaTypeField = 'EXT';
+      const second = makeField('FILE_B', 'Second file', 'BYTEA', 0, true);
+      second.attributes.ByteaTypeField = 'EXT';
+      const ext = makeField('EXT', 'Extension', 'VARCHAR', 8, false);
+      ext.attributes.TypeOptions = 'VALUES(pdf;pdf)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), first, second, ext];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID;EXT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      let state = await h.start('ATTACH');
+      state = await h.reply(state, {
+        action: 'check',
+        values: keyComboDialog(state).values,
+        recordChoiceItems: { 'ATTACHMENTS.EXT': 1 },
+      });
+      expect(keyComboDialog(state).choiceItems).toMatchObject({ 'ATTACHMENTS.EXT': 1 });
+
+      state = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.FILE_A': 'QVE9PQ==',
+          'ATTACHMENTS.FILE_B': null,
+          'ATTACHMENTS.EXT': 'pdf',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE_A'],
+      });
+      expect(keyComboDialog(state).values).toMatchObject({
+        'ATTACHMENTS.FILE_A': 'QVE9PQ==',
+        'ATTACHMENTS.FILE_B': null,
+        'ATTACHMENTS.EXT': 'pdf',
+      });
+      expect(keyComboDialog(state).choiceItems).toMatchObject({ 'ATTACHMENTS.EXT': 0 });
     } finally {
       await h.close();
     }

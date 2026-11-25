@@ -2823,7 +2823,7 @@ export class RecordInvocation {
     // A BYTEA chooser writes its companion even when that field is hidden or
     // read-only. Grant only the exact companion of a submitted, currently
     // editable binary field; never let a client forge unrelated hidden fields.
-    const companions = new Map<string, string>();
+    const companions = new Map<string, Set<string>>();
     for (const [source, value] of Object.entries(values)) {
       const resolved = sourceField(this.ctx.document, this.ctx.table, source);
       const control = offered.controls[source];
@@ -2840,28 +2840,35 @@ export class RecordInvocation {
       const id =
         resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
       const companion = id && byteaCompanionSource(Object.keys(this.scope), id);
-      if (companion && companion !== source && Object.hasOwn(values, companion))
-        companions.set(companion, source);
+      if (companion && companion !== source && Object.hasOwn(values, companion)) {
+        const binaries = companions.get(companion) ?? new Set<string>();
+        binaries.add(source);
+        companions.set(companion, binaries);
+      }
     }
     for (const [source, value] of Object.entries(values)) {
       if (!Object.hasOwn(this.scope, source) || (value !== null && typeof value !== 'string'))
         fail('入力項目の形式を確認してください: ' + source, source);
       const control = offered.controls[source];
-      const binary = companions.get(source);
+      const binaries = companions.get(source);
       const fileChanged =
-        binary !== undefined &&
-        (binaryInputs.includes(binary) || values[binary] !== this.scope[binary]);
+        binaries !== undefined &&
+        [...binaries].some(
+          (binary) => binaryInputs.includes(binary) || values[binary] !== this.scope[binary],
+        );
       const validExtension =
         typeof value === 'string' &&
         validByteaExtension(value) &&
-        (binary === undefined || values[binary] !== null || value === '');
+        (binaries === undefined ||
+          [...binaries].some((binary) => values[binary] !== null) ||
+          value === '');
       const companionSetter =
         this.insertChoiceFields.has(source) &&
         fileChanged &&
         validExtension &&
         !Object.hasOwn(choiceItems, source);
       if (!control?.editable || !control.enabled || companionSetter) {
-        if (binary !== undefined && (fileChanged || value !== this.scope[source])) {
+        if (binaries !== undefined && fileChanged) {
           if (!validExtension) fail('BYTEA型項目を確認してください: ' + source, source);
           (companionSetter ? companionSetters : accepted)[source] = value;
         } else if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
