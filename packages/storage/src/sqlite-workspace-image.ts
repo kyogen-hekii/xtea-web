@@ -1,0 +1,484 @@
+import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
+import { primaryKey, type ModelDocument, type ModelTable } from '@xtea/model';
+import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
+import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import { isOperatorDml } from './application-operator-write-sql';
+import { wire } from './application-record-values';
+import { registerQueryFunctions } from './application-sql';
+import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
+import type { WorkspaceSession } from './application-workspace-port';
+import { borrowedDatabase } from './sqlite-workspace-view';
+import { bindSubDbImageDirectory } from './subdb';
+
+export type WorkspaceOperator = Readonly<{ input: OperatorRequest; functionId: string }>;
+export type WorkspaceOperatorResult = Exclude<
+  ReturnType<typeof executeTableOperator>,
+  null | string
+>;
+export type SqliteWorkspaceView = DatabaseSync &
+  Readonly<{
+    execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
+    scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+  }>;
+export const receiptsTable = 'xtea_workspace_receipts';
+export class DependencyConflict extends Error {}
+type Predicate = { table: ModelTable; where: string; params: SQLInputValue[] };
+type Rows = Record<string, SQLOutputValue>[];
+
+function rows(db: DatabaseSync, sql: string, params: SQLInputValue[] = []): Rows {
+  const statement = db.prepare(sql);
+  statement.setReadBigInts(true);
+  return statement.all(...params);
+}
+
+// serialize/deserialize are present in Node 24.19 before their @types declarations.
+type ImageDatabase = DatabaseSync & {
+  serialize(): Uint8Array;
+  deserialize(bytes: Uint8Array): void;
+};
+function clone(db: DatabaseSync) {
+  const bytes = Buffer.from((db as ImageDatabase).serialize());
+  if (bytes[18] === 2 && bytes[19] === 2) bytes[18] = bytes[19] = 1;
+  const copy = new DatabaseSync(':memory:') as ImageDatabase;
+  try {
+    copy.deserialize(bytes);
+    registerQueryFunctions(copy);
+    return copy;
+  } catch (error) {
+    copy.close();
+    throw error;
+  }
+}
+
+export function applicationFor(db: DatabaseSync, identity: WorkspaceSession) {
+  const { document, revision } = activeApplication(db);
+  if (document.id !== identity.definitionId || revision !== identity.definitionRevision)
+    throw new Error('Workspace application definition changed.');
+  return document;
+}
+
+export function isWorkspaceWrite(command: WorkspaceOperator) {
+  return isOperatorDml(command.input.operation.toLowerCase());
+}
+
+/** TableOperator already enlists business rows, history and version tombstones together.
+ * Keep its compiler, credential rules, actual row count and binary/value conversions. */
+export function runOperator(
+  db: DatabaseSync,
+  document: ModelDocument,
+  command: WorkspaceOperator,
+  observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void,
+  independentWrite?: (count: number) => void,
+): WorkspaceOperatorResult {
+  if (command.input.resolveTable || command.input.renderSql)
+    throw new Error('Expected an executable workspace operator.');
+  const write = isWorkspaceWrite(command);
+  const result = executeTableOperator(db, document, command.input, command.functionId, {
+    throwWriteFailure: true,
+    observePredicate,
+    independentWrite,
+  });
+  if (result == null || typeof result === 'string' || (write && typeof result !== 'number'))
+    throw new Error('Workspace operator did not execute.');
+  return result;
+}
+
+function same(a: unknown, b: unknown, reason: string) {
+  if (!isDeepStrictEqual(a, b)) throw new DependencyConflict(reason);
+}
+function scan(db: DatabaseSync, table: string) {
+  // Stable across VACUUM and different query plans, including tables without a primary key.
+  const sql = 'SELECT * FROM ' + q(table);
+  const columns = db.prepare(sql).columns();
+  return rows(db, sql + ' ORDER BY ' + columns.map((_, i) => i + 1 + ' COLLATE BINARY').join(','));
+}
+const versionSql =
+  'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+
+function selection(db: DatabaseSync, document: string, { table, where, params }: Predicate) {
+  const keys = primaryKey(table);
+  const selected = rows(
+    db,
+    'SELECT * FROM ' +
+      q(physicalTable(db, document, table.id)) +
+      where +
+      ' ORDER BY ' +
+      keys.map(q).join(','),
+    params,
+  );
+  const version = db.prepare(versionSql);
+  return selected.map((row) => {
+    const key = JSON.stringify(
+      keys.map((id) =>
+        wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
+      ),
+    );
+    return [row, version.get(document, table.id, key)?.token];
+  });
+}
+
+function schema(db: DatabaseSync) {
+  return rows(db, 'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
+}
+
+function checkMergeTable(db: DatabaseSync, physical: string) {
+  const columns = rows(db, 'PRAGMA main.table_xinfo(' + q(physical) + ')');
+  const keys = columns.filter((c) => c.pk !== 0n);
+  // The session extension silently skips tables without declared keys and rows with NULL keys.
+  // Generated columns, allocator state and trigger programs require a different merge proof.
+  const ddl = String(
+    db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(physical)?.sql,
+  );
+  if (
+    !keys.length ||
+    keys.some(
+      (c) =>
+        !c.notnull &&
+        !(
+          keys.length === 1 &&
+          c.type === 'INTEGER' &&
+          !rows(db, 'PRAGMA index_list(' + q(physical) + ')').some((index) => index.origin === 'pk')
+        ),
+    ) ||
+    columns.some((c) => c.hidden !== 0n) ||
+    /\bAUTOINCREMENT\b/i.test(ddl) ||
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").get(physical)
+  )
+    throw new Error('Unsupported workspace merge schema for ' + physical);
+  return keys.sort((a, b) => Number(a.pk) - Number(b.pk)).map((column) => String(column.name));
+}
+
+export class WorkspaceImage {
+  readonly base: DatabaseSync;
+  readonly local: DatabaseSync;
+  readonly document: ModelDocument;
+  readonly changes: ReturnType<DatabaseSync['createSession']>;
+  #predicates: Predicate[] = [];
+  #full = false;
+  #checked = new Set<string>();
+  #triggers = new Set<string>();
+  readonly #business: Set<string>;
+
+  constructor(
+    main: DatabaseSync,
+    readonly identity: WorkspaceSession,
+    readonly runtime: boolean,
+  ) {
+    this.base = clone(main);
+    // A regular in-memory pager serializes uncommitted pages for the bounded operator reader.
+    // sqlite3_serialize on a deserialized pager can return the unmodified backing buffer.
+    const uri = 'file:xtea-workspace-' + randomUUID() + '?mode=memory&cache=shared';
+    this.local = new DatabaseSync(uri);
+    try {
+      this.document = applicationFor(this.base, identity);
+      this.base.exec("VACUUM INTO '" + uri + "'");
+      bindSubDbImageDirectory(this.local, dirname(main.location()!));
+      registerQueryFunctions(this.local);
+      this.#business = new Set(
+        rows(this.base, 'SELECT physical FROM xtea_table_bindings WHERE document=?', [
+          identity.definitionId,
+        ]).map((row) => String(row.physical)),
+      );
+      bindCredentialSqlPolicy(this.local, this.document, runtime);
+      this.local.exec(
+        'PRAGMA temp_store=MEMORY; PRAGMA recursive_triggers=ON; CREATE TEMP TABLE workspace_counts(t TEXT,k TEXT,n INTEGER); BEGIN',
+      );
+      this.#installCounters();
+      this.changes = this.local.createSession();
+    } catch (error) {
+      this.local.close();
+      this.base.close();
+      throw error;
+    }
+  }
+
+  #installCounters() {
+    const db = this.local;
+    const foreignTables = new Set<string>();
+    for (const row of rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'")) {
+      const table = String(row.name);
+      for (const fk of rows(this.base, 'PRAGMA foreign_key_list(' + q(table) + ')')) {
+        foreignTables.add(table.toLowerCase());
+        foreignTables.add(String(fk.table).toLowerCase());
+      }
+    }
+    for (const name of ['xtea_app_history', 'xtea_app_versions', ...this.#business]) {
+      if (foreignTables.has(name.toLowerCase())) continue;
+      let keys: string[];
+      try {
+        keys = checkMergeTable(this.base, name);
+      } catch {
+        continue;
+      }
+      if (this.#business.has(name)) {
+        const logical = this.base
+          .prepare('SELECT table_id FROM xtea_table_bindings WHERE physical=?')
+          .get(name)!.table_id;
+        const model = this.document.tables.find((table) => table.id === logical);
+        if (!model || model.attributes.DB || !isDeepStrictEqual(primaryKey(model), keys)) continue;
+        const keyFunction = 'xtea_workspace_key_' + this.#checked.size;
+        const char = keys.map(
+          (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
+        );
+        db.function(keyFunction, { varargs: true, useBigIntArguments: true }, (...args) =>
+          JSON.stringify(args.map((v, i) => wire(v, char[i]))),
+        );
+        for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+          const trigger = keyFunction + '_' + op;
+          this.#triggers.add(trigger);
+          const log = (source: string, count: number) =>
+            'INSERT INTO workspace_counts VALUES (' +
+            "'" +
+            model.id.replaceAll("'", "''") +
+            "'," +
+            keyFunction +
+            '(' +
+            keys.map((k) => source + '.' + q(k)).join(',') +
+            '),' +
+            count +
+            ');';
+          db.exec(
+            'CREATE TEMP TRIGGER ' +
+              q(trigger) +
+              ' AFTER ' +
+              op +
+              ' ON main.' +
+              q(name) +
+              ' BEGIN ' +
+              (op === 'UPDATE' ? log('old', 0) : '') +
+              log(op === 'DELETE' ? 'old' : 'new', 1) +
+              ' END',
+          );
+        }
+      }
+      this.#checked.add(name);
+    }
+  }
+
+  #writePolicy(code: number, table: string | null, schema: string | null, source: string | null) {
+    if (![constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE].includes(code))
+      return constants.SQLITE_OK;
+    if (
+      code === constants.SQLITE_INSERT &&
+      source &&
+      this.#triggers.has(source) &&
+      schema === 'temp' &&
+      table === 'workspace_counts'
+    )
+      return constants.SQLITE_OK;
+    if (
+      (table === 'xtea_app_history' && code !== constants.SQLITE_INSERT) ||
+      (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
+    )
+      return constants.SQLITE_DENY;
+    return !source && schema === 'main' && table && this.#checked.has(table)
+      ? constants.SQLITE_OK
+      : constants.SQLITE_DENY;
+  }
+
+  view(assertActive: () => void): SqliteWorkspaceView {
+    this.#assertTransaction();
+    let initialized = false;
+    const check = () => {
+      assertActive();
+      this.#assertTransaction();
+    };
+    const view = borrowedDatabase(
+      (policy, operation) => {
+        if (initialized) {
+          check();
+          this.#full = true;
+        }
+        return withSqlPolicy(
+          this.local,
+          (code, a, b, schema, source) => {
+            const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
+            if (code === constants.SQLITE_PRAGMA) {
+              if (
+                ![
+                  'table_info',
+                  'table_xinfo',
+                  'index_list',
+                  'index_info',
+                  'database_list',
+                  'page_count',
+                  'page_size',
+                  'table_list',
+                ].includes(a ?? '')
+              )
+                return deny;
+              if (
+                b !== null &&
+                ['page_count', 'page_size', 'database_list', 'table_list'].includes(a!)
+              )
+                return deny;
+            } else if (
+              ![
+                constants.SQLITE_SELECT,
+                constants.SQLITE_READ,
+                constants.SQLITE_FUNCTION,
+                constants.SQLITE_SAVEPOINT,
+                constants.SQLITE_INSERT,
+                constants.SQLITE_UPDATE,
+                constants.SQLITE_DELETE,
+                constants.SQLITE_RECURSIVE,
+              ].includes(code)
+            )
+              return deny;
+            if (
+              a === receiptsTable ||
+              (schema === 'temp' && (!source || !this.#triggers.has(source)))
+            )
+              return deny;
+            if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
+            return policy?.(code, a, b, schema, source) ?? ok;
+          },
+          () => operation(this.local),
+        );
+      },
+      {
+        execute: (command: WorkspaceOperator) => {
+          check();
+          return this.execute(command);
+        },
+        scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
+          check();
+          this.scope(op, name);
+        },
+      },
+    );
+    bindCredentialSqlPolicy(view, this.document, this.runtime);
+    initialized = true;
+    return view;
+  }
+
+  #assertTransaction() {
+    if (!this.local.isTransaction)
+      throw new Error('SQLite rolled back the private workspace transaction.');
+  }
+
+  execute(command: WorkspaceOperator) {
+    let observed = false;
+    const write = isWorkspaceWrite(command);
+    try {
+      const execute = () =>
+        runOperator(this.local, this.document, command, (table, where, params) => {
+          observed = true;
+          // INSERT has no scan predicate. The version target and changeset still validate its key.
+          if (command.input.operation.toLowerCase() !== 'insert')
+            this.#predicates.push({ table, where, params: [...params] });
+        });
+      // Read compilers authorize their own sources, including managed, immutable
+      // sub-DB attachments. A workspace write additionally needs a mergeable target.
+      return write
+        ? withSqlPolicy(
+            this.local,
+            (code, table, _column, schema, trigger) =>
+              this.#writePolicy(code, table, schema, trigger),
+            execute,
+          )
+        : execute();
+    } catch (error) {
+      this.#full = true;
+      throw error;
+    } finally {
+      // Raw SQL, subqueries and other multi-source operations may observe a missing row or
+      // a predicate in another table, including through the bounded child reader.
+      if (!observed) this.#full = true;
+    }
+  }
+
+  scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
+    const keyword = { savepoint: 'SAVEPOINT', release: 'RELEASE', 'rollback-to': 'ROLLBACK TO' }[
+      operation
+    ];
+    this.local.exec(keyword + ' ' + q('scope_' + name));
+  }
+
+  trial<T>(probe: (db: DatabaseSync) => T) {
+    this.#assertTransaction();
+    this.#full = true;
+    const scratch = clone(this.local);
+    try {
+      bindCredentialSqlPolicy(scratch, this.document, this.runtime);
+      scratch.exec('BEGIN');
+      const value = withSqlPolicy(
+        scratch,
+        (code) =>
+          [constants.SQLITE_ATTACH, constants.SQLITE_DETACH, constants.SQLITE_TRANSACTION].includes(
+            code,
+          )
+            ? constants.SQLITE_DENY
+            : constants.SQLITE_OK,
+        () => probe(scratch),
+      );
+      if (value instanceof Promise) throw new Error('Workspace trial must be synchronous.');
+      return value;
+    } finally {
+      scratch.close();
+    }
+  }
+
+  validate(main: DatabaseSync) {
+    same(schema(this.base), schema(main), 'Project schema changed.');
+    const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
+    for (const { name } of metadata) {
+      const table = String(name);
+      if (table === receiptsTable) continue;
+      if (
+        !this.#full &&
+        (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))
+      )
+        continue;
+      same(scan(this.base, table), scan(main, table), 'Workspace dependency changed in ' + table);
+    }
+    for (const predicate of this.#predicates) {
+      same(
+        selection(this.base, this.identity.definitionId, predicate),
+        selection(main, this.identity.definitionId, predicate),
+        'Workspace predicate changed in ' + predicate.table.id,
+      );
+    }
+
+    // Includes INSERT, DELETE, changed keys and write/delete/reinsert ABA, even when
+    // the data changeset coalesced an intermediate write away.
+    const baseVersion = this.base.prepare(versionSql);
+    const liveVersion = main.prepare(versionSql);
+    for (const row of rows(this.local, 'SELECT * FROM xtea_app_versions')) {
+      const key = [row.document!, row.table_id!, row.record_key!];
+      const before = baseVersion.get(...key)?.token;
+      if (before !== row.token)
+        same(before, liveVersion.get(...key)?.token, 'Workspace write target changed.');
+    }
+  }
+
+  prepareMerge() {
+    this.#assertTransaction();
+    const before = this.base.prepare(versionSql);
+    const after = this.local.prepare(versionSql);
+    for (const { t, k } of rows(this.local, 'SELECT DISTINCT t,k FROM workspace_counts')) {
+      const key = [this.identity.definitionId, t!, k!];
+      if (!after.get(...key) || before.get(...key)?.token === after.get(...key)?.token)
+        throw new Error('Workspace write is missing its key version.');
+    }
+    const changedRows = Number(
+      this.local.prepare('SELECT coalesce(sum(n),0) AS n FROM workspace_counts').get()!.n,
+    );
+    const audits = (db: DatabaseSync) =>
+      Number(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
+    const auditRows = audits(this.local) - audits(this.base);
+    if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
+    return { delta: this.changes.changeset(), effects: { changedRows, auditRows } };
+  }
+
+  close() {
+    try {
+      this.local.close();
+    } finally {
+      this.base.close();
+    }
+  }
+}

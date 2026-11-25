@@ -30,6 +30,7 @@ import {
   nativeBinaryType,
   sqlTypeBinary,
   type ModelDocument,
+  type ModelTable,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
@@ -253,6 +254,10 @@ export function bindRuntimeOperatorStatements(db: DatabaseSync, notice: (message
 }
 
 type OperatorOptions = {
+  /** Storage-only read dependency for a compiled, single-table predicate. */
+  observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void;
+  /** On the independent lane only, report validated DML after its statement savepoint releases. */
+  independentWrite?: (count: number) => void;
   literalValues?: boolean;
   /** Evaluator-generated writes retain their legacy error/rollback contract. */
   throwWriteFailure?: boolean;
@@ -996,6 +1001,10 @@ export function executeTableOperator(
   const selectParams = options.selectPredicate?.sql
     ? [...params, ...options.selectPredicate.params]
     : params;
+  if (!remote && !replay && !compiledExtra && !extraWrite && !options.selectPredicate) {
+    if (!text) options.observePredicate?.(table, where, params);
+    else if (explicit) options.observePredicate?.(table, explicit.where, explicit.whereParams);
+  }
   if (operation === 'insert' || operation === 'update' || operation === 'delete') {
     if (!input.renderSql && !db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
@@ -1164,7 +1173,10 @@ export function executeTableOperator(
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
       let checkDelete: ReturnType<typeof prepareRuntimeOperatorDelete>['check'];
       const prepareReturning = (sql: string) => {
-        const finalSql = (attempt ? abortOperatorWriteOnConflict(operation, sql) : sql) + returning;
+        const finalSql =
+          (attempt || options.independentWrite
+            ? abortOperatorWriteOnConflict(operation, sql)
+            : sql) + returning;
         const prepared =
           attempt?.publicRuntime && operation === 'delete' && rowids.length
             ? prepareRuntimeOperatorDelete(db, finalSql)
@@ -1177,7 +1189,8 @@ export function executeTableOperator(
       // retained triggers can contribute counted side effects to a write.
       const location = statementLocation();
       const changedBefore: typeof before = [];
-      const changeCount = attempt ? db.prepare('SELECT total_changes() AS n') : undefined;
+      const changeCount =
+        attempt || options.independentWrite ? db.prepare('SELECT total_changes() AS n') : undefined;
       changeCount?.setReadBigInts(true);
       const initialChanges = changeCount?.get()!.n as bigint | undefined;
       const returned = function* () {
@@ -1220,7 +1233,7 @@ export function executeTableOperator(
       // step, a row trigger cannot run; don't apply the trigger write guard.
       const canStep = operation === 'insert' || rowids.length > 0;
       const rows =
-        attempt && !attempt.publicRuntime && canStep
+        ((attempt && !attempt.publicRuntime) || options.independentWrite) && canStep
           ? withOperatorBusinessWrite(db, writeRows)
           : writeRows();
       if (changeCount) {
@@ -1258,6 +1271,7 @@ export function executeTableOperator(
         );
       checkDeadline();
       db.exec('RELEASE ' + savepoint);
+      options.independentWrite?.(rows.length);
       if (attempt && rows.length)
         attempt.effect = { operation, count: rows.length, tables: [table.id], lane: db };
       return rows.length;
@@ -1275,7 +1289,7 @@ export function executeTableOperator(
       // compilation, resource and transaction failures must remain visible errors.
       if (
         !attempt &&
-        !options.throwWriteFailure &&
+        (!options.throwWriteFailure || (options.independentWrite && !businessComplete)) &&
         error instanceof Error &&
         'errcode' in error &&
         typeof error.errcode === 'number' &&

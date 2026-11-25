@@ -7852,6 +7852,21 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Host-only Session workspace contract for native checkpoint and operator compatibility; no Java bodies copied or production routing changed."
     },
+    "packages/storage/src/sqlite-session-workspace.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host implementation of Session workspace admission, settlement and independent receipts."
+    },
+    "packages/storage/src/sqlite-workspace-view.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Revocable host access to SQLite statements and cursors on a private Session view."
+    },
+    "packages/storage/src/sqlite-workspace-image.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Private SQLite images, dependency validation and changeset merge for native transaction boundaries."
+    },
     "packages/storage/src/application-transaction-coordinator.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
