@@ -3005,7 +3005,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 2: visible BYTEA uses the first matching function-field companion before table fallback (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
+  'U7 row 2: visible BYTEA uses the first matching hidden function-field companion before table fallback (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
   async (imported) => {
     const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
       const table = newTable('ATTACHMENTS', 'Attachments');
@@ -3039,7 +3039,7 @@ test.each([false, true])(
       const form = newFunction('ATTACH', table, 'XF200');
       form.attributes.KeyFields = 'ID';
       form.fields = [
-        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: true },
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
         { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
         { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
         { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
@@ -3050,6 +3050,7 @@ test.each([false, true])(
     });
     try {
       const state = await h.start('ATTACH');
+      expect(keyComboDialog(state).controls['R.EXT']?.editable).toBe(false);
       const submitted = await h.reply(state, {
         action: 'check',
         values: {
@@ -3062,8 +3063,8 @@ test.each([false, true])(
         },
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
+      expect(submitted.error ?? submitted.pending?.dialog.message).toBeFalsy();
       expect(keyComboDialog(submitted).values).toMatchObject({
-        'R.EXT': 'reference-extension',
         'ATTACHMENTS.EXT': 'table-extension',
       });
     } finally {
