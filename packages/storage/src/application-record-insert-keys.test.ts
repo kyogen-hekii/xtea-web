@@ -2545,6 +2545,33 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 9: impossible raw HTTP DATE remains rejected for a physical key (imported=%s; XF200.java:2909–2911; XFUtility.java:3458–3479)',
+  async (imported) => {
+    const h = createHarness('U7StrictHttpDate' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const date = makeField('DATE_KEY', 'Date key', 'DATE', 10, false);
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), date];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;DATE_KEY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.DATE_KEY': '2026-02-30' },
+      });
+      expect(done.status).not.toBe('completed');
+      expect(done.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 10: YMONTH misses and MSEQ parse failures use native component values (imported=%s; XFUtility.java:179–209,5773–5922,6148–6262,1056–1072; XF200.java:3136–3144)',
   async (imported) => {
     const h = createHarness('U7CalendarComponents' + imported, imported, (doc) => {
