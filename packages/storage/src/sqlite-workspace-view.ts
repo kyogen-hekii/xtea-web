@@ -1,5 +1,13 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
+const accounting = new WeakMap<DatabaseSync, () => bigint>();
+export function bindWorkspaceAccounting(db: DatabaseSync, count: () => bigint) {
+  accounting.set(db, count);
+}
+export function workspaceAccounting(db: DatabaseSync) {
+  return accounting.get(db)?.() ?? 0n;
+}
+
 type Authorizer = Parameters<DatabaseSync['setAuthorizer']>[0];
 export type NativeAccess = <T>(policy: Authorizer, work: (db: DatabaseSync) => T) => T;
 

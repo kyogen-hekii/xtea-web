@@ -80,6 +80,7 @@ import {
   checkScriptSyntax,
   SCRIPT_SYNTAX_MAX_TEXT,
   SCRIPT_SYNTAX_BODY_LIMIT,
+  type SyncAggregateOutcome,
 } from '@xtea/storage';
 
 const modelerSqlitePreviewSchema = z
@@ -349,6 +350,39 @@ export function createApp(
   // A lease cannot migrate to another tab, owner, or search. Keep the first
   // trusted binding with the lease, without retaining dead lease objects.
   const bypassBindings = new WeakMap<object, string>();
+  const workspaceAggregate = (c: Context<ApplicationEnvironment>) => {
+    const project = c.req.param('id')!,
+      fn = c.req.param('functionId')!,
+      client = c.get('runtimeClient');
+    const principal = c.get('principal');
+    const authorize = () => {
+      if (!functions.authorize(principal, project, fn, client))
+        throw new StorageError('一括編集の機能が見つかりません。', 404);
+    };
+    authorize();
+    return { project, fn, client, authorize };
+  };
+  const workspaceAggregateOwner = (c: Context<ApplicationEnvironment>) => {
+    const scope = workspaceAggregate(c);
+    const entry = store.workspaceAggregate(scope.project, scope.client, scope.fn);
+    if (!entry || c.req.header('x-xtea-aggregate-owner') !== entry.frameId)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    return { ...scope, entry };
+  };
+  const workspaceAggregateResult = (
+    entry: NonNullable<ReturnType<ProjectStore['workspaceAggregate']>>,
+    perform: () => SyncAggregateOutcome,
+  ) => {
+    try {
+      const result = perform();
+      const view = ownedAggregateWritePresentation(result, entry.document, entry.fn);
+      return result.kind === 'checkpoint-conflict'
+        ? { ...view, checkpointId: result.conflict.checkpoint.checkpointId }
+        : view;
+    } finally {
+      if (entry.owner.ended) entry.release();
+    }
+  };
   const directAggregate = (c: Context<ApplicationEnvironment>) => {
     if (c.get('principal').role !== 'owner') return;
     const project = c.req.param('id')!;
@@ -374,6 +408,33 @@ export function createApp(
     action: 'check' | 'save',
     input: AggregateWrite,
   ) => {
+    if (store.sessionWorkspaceRootsEnabled) {
+      const { entry, project, client, fn } = workspaceAggregateOwner(c);
+      const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
+      const checkpoint = c.req.header('x-xtea-aggregate-checkpoint');
+      const retry = c.req.header('x-xtea-aggregate-retry');
+      const retryInput = z
+        .object({ checkpointId: z.uuid(), retryId: z.uuid() })
+        .safeParse({ checkpointId: checkpoint, retryId: retry });
+      if (
+        !attempt.success ||
+        ((checkpoint !== undefined || retry !== undefined) && !retryInput.success)
+      )
+        throw new StorageError('一括編集の操作IDが必要です。', 422);
+      return workspaceAggregateResult(entry, () =>
+        retryInput.success
+          ? entry.owner.retry(
+              attempt.data,
+              {
+                ...retryInput.data,
+                authorize: (conflict) =>
+                  store.authorizeWorkspaceAggregateRetry(project, client, fn, conflict),
+              },
+              { action, input },
+            )
+          : entry.owner.run(action, attempt.data, input),
+      );
+    }
     const registered = directAggregate(c);
     if (!registered) {
       requireDirectRegistration(c);
@@ -616,7 +677,9 @@ export function createApp(
     'aggregate/row',
     'aggregate/add',
     'aggregate/check',
-    ...(options.directAggregate ? ['aggregate/check/approval'] : []),
+    ...(options.directAggregate || store.sessionWorkspaceRootsEnabled
+      ? ['aggregate/check/approval']
+      : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -1006,11 +1069,18 @@ export function createApp(
   const approvalRoutes = new Hono<ApplicationEnvironment>().post(
     '/api/projects/:id/execute/:functionId/aggregate/check/approval',
     async (c, next) => {
-      if (!directAggregate(c)) return c.notFound();
+      if (!store.sessionWorkspaceRootsEnabled && !directAggregate(c)) return c.notFound();
       return next();
     },
     jsonBody(ownedAggregateApprovalReplySchema),
     (c) => {
+      if (store.sessionWorkspaceRootsEnabled) {
+        const { entry } = workspaceAggregateOwner(c);
+        const result = workspaceAggregateResult(entry, () =>
+          entry.owner.resume(c.req.valid('json')),
+        );
+        return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+      }
       const registered = directAggregate(c);
       if (!registered) return c.notFound();
       const result = ownedAggregateWritePresentation(
@@ -1021,14 +1091,33 @@ export function createApp(
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
     },
   );
+  const aggregateCloseRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/close',
+    (c) => {
+      const { entry, project, client, fn } = workspaceAggregateOwner(c);
+      store.closeWorkspaceAggregate(project, client, fn, entry.frameId);
+      return c.json({ closed: true as const });
+    },
+  );
   const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
     '/api/projects/:id/execute/:functionId/records',
     jsonBody(recordWriteSchema),
     async (c) => (await ownedRecord(c, 'update', c.req.valid('json'))) ?? c.notFound(),
   );
   return appWithSyntax
-    .route('/', options.directAggregate ? approvalRoutes : new Hono<ApplicationEnvironment>())
+    .route(
+      '/',
+      options.directAggregate || store.sessionWorkspaceRootsEnabled
+        ? approvalRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
     .route('/', options.directRecord ? recordPatchRoutes : new Hono<ApplicationEnvironment>())
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled
+        ? aggregateCloseRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
     .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>
@@ -1518,6 +1607,26 @@ export function createApp(
       return c.json(store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
     })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
+      if (store.sessionWorkspaceRootsEnabled) {
+        const { project, client, fn, authorize } = workspaceAggregate(c);
+        const registered = store.openWorkspaceAggregate(
+          project,
+          client,
+          fn,
+          c.req.valid('json'),
+          authorize,
+        );
+        return c.json({
+          ...runtimeAggregatePresentation(
+            registered.owner.offer(c.req.valid('json')),
+            registered.document,
+            registered.fn,
+            definitionSecrets(registered.document),
+          ),
+          frameId: registered.frameId,
+          directWrite: true as const,
+        });
+      }
       const registered = directAggregate(c);
       if (registered) {
         const offer = registered.owner.offer(c.req.valid('json'));

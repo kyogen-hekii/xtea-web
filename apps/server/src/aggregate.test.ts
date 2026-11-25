@@ -3,7 +3,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { setupOwner, createStrongCredential } from './owner-credentials';
+import { ProjectUsers } from './project-users';
+import { RuntimeSessions } from './runtime-auth';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { newFunction } from '@xtea/model';
+import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
@@ -21,6 +31,411 @@ import {
 } from '../../../tests/fixtures/owner-auth';
 import { createApp as createHostApp } from './app';
 import { syncAggregateFixture } from '../../../tests/fixtures/sync-aggregate-owner';
+
+const removeWorkspaceRoot = runtimeRootRemover();
+
+test.each([
+  ['save', false],
+  ['save', true],
+  ['check', false],
+  ['check', true],
+  ['dry', false],
+  ['dry', true],
+  ['stale-epoch', false],
+  ['stale-row', true],
+  ['multi', false],
+  ['multi', true],
+] as const)('W1c real aggregate %s (imported and runtime=%s)', async (action, runtime) => {
+  const root = mkdtempSync(join(tmpdir(), 'w1c-real-aggregate-'));
+  let approveRetry = false;
+  const store = new ProjectStore(root);
+  store.enableSessionWorkspaceRoots(() => approveRetry);
+  const runtimeSessions = new RuntimeSessions(store);
+  try {
+    let definition = headerDetailFixture('W1C');
+    const source = definition.documents[0]!;
+    const fn = source.functions.find(({ type }) => type === 'XF310')!;
+    const [headerTable, detailTable, notes] = source.tables;
+    fn.buttons.push(
+      { action: 'CHECK', caption: 'Check' },
+      { action: 'REMOVE_ROW', caption: 'Remove' },
+    );
+    const note = newFunction('W1C_PEER', notes!, 'XF000');
+    note.table = '';
+    note.fields = [];
+    note.columns = [];
+    note.scripts = [
+      {
+        id: 'commit',
+        name: '',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `var op=instance.createTableOperator('UPDATE','${notes!.id}');op.addKeyValue('DAY','2026-11-02');op.setValueOf('TEXT','peer');if(op.execute()!==1)throw Error('peer update failed');instance.commit();`,
+      },
+    ];
+    source.functions.push(note);
+    const script = (event: string, phase: string, text: string) => ({
+      id: event + phase,
+      name: event + phase,
+      event,
+      phase,
+      attributes: {},
+      text,
+    });
+    const mark = (event: string) =>
+      `session.setAttribute('${event}',String(Number(session.getAttribute('${event}')||0)+1));`;
+    detailTable!.scripts.push(
+      script(
+        'BD',
+        'BR()',
+        mark('BD') +
+          (action === 'check' || action === 'multi'
+            ? `var op=instance.createTableOperator('UPDATE','${notes!.id}');op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT',${action === 'multi' ? "'pending '+W1C_TASK_SEQ.value" : "'pending'"});if(op.execute()!==1)throw Error('BD update failed');`
+            : ''),
+      ),
+    );
+    detailTable!.scripts.push(script('AD', '', mark('AD')));
+    headerTable!.scripts.push(script('BU', 'AS()', mark('BU')), script('AU', '', mark('AU')));
+    if (runtime) {
+      const imported = importLegacyFiles({
+        name: 'real XF310',
+        files: [
+          {
+            name: 'aggregate.xeaf',
+            base64: Buffer.from(exportRuntimeFunctionsXml(source)).toString('base64'),
+          },
+        ],
+      });
+      definition = applicationFromLegacy(
+        imported.bundle,
+        Object.fromEntries(imported.sources.map(({ document, tree }) => [document.id, tree])),
+      );
+    }
+    const doc = definition.documents[0]!;
+    doc.menus = [{ id: 'MAIN', name: 'Main', functions: [fn.id, note.id, 'W1C_NOTE_EDIT'] }];
+    const project = store.create({ name: 'W1c real aggregate' }).id;
+    store.saveApplication(project, 0, definition);
+    store.applyApplication(project, 1, doc.id);
+    const key = { TENANT: '2026', CODE: 'A' };
+    const seed = (functionId: string, values: Record<string, string>) =>
+      store.writeApplicationRecord(project, functionId, 'create', {
+        definitionRevision: 1,
+        values,
+      });
+    seed('W1C_PROJECT_EDIT', { ...key, TITLE: 'seed' });
+    seed('W1C_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' });
+    if (action === 'multi')
+      seed('W1C_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'second detail' });
+    seed('W1C_NOTE_EDIT', { DAY: '2026-11-01', REF: 'A', TEXT: 'seed one' });
+    seed('W1C_NOTE_EDIT', { DAY: '2026-11-02', REF: 'A', TEXT: 'seed two' });
+    const origin = 'http://localhost';
+    const password = 'fixture password';
+    await setupOwner(root, 'owner', password);
+    new ProjectUsers(root).create(
+      project,
+      {
+        id: 'alice',
+        name: 'Alice',
+        employeeNumber: '',
+        email: '',
+        enabled: true,
+        validFrom: '2020-01-01T00:00:00.000Z',
+        validUntil: null,
+        menuGrant: 'MAIN',
+      },
+      await createStrongCredential(password),
+    );
+    const app = createHostApp(store, [origin], { runtimeSessions });
+    const baseHeaders = { origin, 'content-type': 'application/json' };
+    const login = await app.request(origin + '/api/auth/' + (runtime ? 'runtime/login' : 'login'), {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({
+        ...(runtime && { project }),
+        id: runtime ? 'alice' : 'owner',
+        password,
+      }),
+    });
+    expect(login.status, await login.clone().text()).toBe(200);
+    const lifetime = (await login.json()).runtimeLifetime as string | undefined;
+    const tab = randomUUID();
+    const liveHeaders = {
+      ...baseHeaders,
+      cookie: login.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+      'x-xtea-tab': tab,
+      ...(lifetime && { 'x-xtea-runtime-lifetime': lifetime }),
+    };
+    const base = origin + '/api/projects/' + project + '/execute/';
+    const endpoint = base + fn.id + '/aggregate';
+    const send = (
+      url: string,
+      method: string,
+      data: object,
+      headers: Record<string, string> = liveHeaders,
+    ) => app.request(url, { method, headers, body: JSON.stringify(data) });
+    const opened = await send(endpoint, 'POST', key);
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    const offer: AppAggregate = await opened.json();
+    expect(offer.directWrite).toBe(true);
+    const attempt = randomUUID();
+    const headers = {
+      ...liveHeaders,
+      'x-xtea-aggregate-owner': offer.frameId!,
+      'x-xtea-aggregate-attempt': attempt,
+    };
+    const peer = { ...liveHeaders, 'x-xtea-tab': randomUUID() };
+    let draft: AggregateWrite = {
+      definitionRevision: 1,
+      key,
+      revision: offer.revision,
+      offerRevision: offer.offerRevision,
+      header: { TITLE: 'submitted' },
+      rows: offer.rows.map((row) => ({
+        key: row.key,
+        revision: row.revision,
+        values: {},
+        operation: action === 'dry' ? 'update' : 'delete',
+      })),
+    };
+    const write = (extra: Record<string, string> = {}) =>
+      send(
+        endpoint + (action === 'save' ? '' : '/check'),
+        action === 'save' ? 'PUT' : 'POST',
+        draft,
+        { ...headers, ...extra },
+      );
+    using observer = new DatabaseSync(join(root, project, 'data.sqlite3'));
+    const name = (table: string) => quoteIdentifier(physicalTable(observer, doc.id, table));
+    const physical = name(notes!.id);
+    const read = (db: DatabaseSync) => ({
+      head: db.prepare(`SELECT TITLE FROM ${name(headerTable!.id)}`).all(),
+      details: db.prepare(`SELECT SEQ,LABEL FROM ${name(detailTable!.id)}`).all(),
+      notes: db.prepare(`SELECT DAY,TEXT,UPDCOUNTER FROM ${physical} ORDER BY DAY`).all(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY id').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
+    });
+    const receipts = () =>
+      observer
+        .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+        .all()
+        .map(({ body }) => JSON.parse(String(body)));
+    if (action === 'save') {
+      const checked = await send(endpoint + '/check', 'POST', draft, {
+        ...headers,
+        'x-xtea-aggregate-attempt': randomUUID(),
+      });
+      expect(checked.status, await checked.clone().text()).toBe(200);
+      const { kind, rowNumber: _row, ...token } = await checked.json();
+      expect(kind).toBe('removal-approval');
+      const approved = await send(
+        endpoint + '/check/approval',
+        'POST',
+        { ...token, approve: true },
+        headers,
+      );
+      expect(approved.status, await approved.clone().text()).toBe(200);
+      const outcome = await approved.json();
+      expect(outcome.kind).toBe('removal-reviewed');
+      draft = outcome.input;
+    }
+    let committed = read(observer);
+    if (action === 'dry') {
+      const reply = await write();
+      expect(reply.status, await reply.clone().text()).toBe(200);
+      expect(await reply.json()).toEqual({ kind: 'checked' });
+      expect(receipts()).toEqual([]);
+      expect(read(observer)).toEqual(committed);
+      expect(() => store.applyApplication(project, 1, doc.id)).toThrow();
+      const same = await send(base + note.id + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      expect(same.status).toBe(409);
+      const closed = await send(endpoint + '/close', 'POST', {}, headers);
+      expect(closed.status, await closed.clone().text()).toBe(200);
+      expect(await closed.json()).toEqual({ closed: true });
+      expect(receipts()).toEqual([]);
+      expect(read(observer)).toEqual(committed);
+      return;
+    }
+    const sessions = (
+      store as unknown as {
+        sessions: Map<string, { id: string; attributes: Record<string, string> }>;
+      }
+    ).sessions;
+    const session = [...sessions].find(([k]) => k.includes(tab))![1];
+    const registration = store.sessionWorkspaces.lookup(session.id)!;
+    const commit = registration.port.commit.bind(registration.port);
+    const images: ReturnType<typeof read>[] = [];
+    vi.spyOn(registration.port, 'commit').mockImplementation((request) => {
+      if (request.session.sessionId === session.id) images.push(read(registration.view));
+      return commit(request);
+    });
+    const rewind = vi.spyOn(registration.port, 'rewind');
+    let approval: object | undefined;
+    if (action === 'check' || action === 'multi' || action.startsWith('stale')) {
+      const reply = await write();
+      expect(reply.status, await reply.clone().text()).toBe(200);
+      const { kind, rowNumber, ...token } = await reply.json();
+      expect(kind).toBe('removal-approval');
+      expect(rowNumber).toBe(1);
+      approval = { ...token, approve: true };
+      expect(
+        (
+          await send(endpoint + '/check/approval', 'POST', approval!, {
+            ...peer,
+            'x-xtea-aggregate-owner': offer.frameId!,
+          })
+        ).status,
+      ).toBe(404);
+      expect(read(observer)).toEqual(committed);
+      expect(receipts()).toEqual([]);
+      if (action === 'multi') {
+        const first = await send(endpoint + '/check/approval', 'POST', approval!, headers);
+        expect(first.status, await first.clone().text()).toBe(200);
+        const { kind: next, rowNumber, ...second } = await first.json();
+        expect({ next, rowNumber }).toEqual({ next: 'removal-approval', rowNumber: 2 });
+        approval = { ...second, approve: true };
+        expect(receipts()).toMatchObject([{ changedRows: 1, auditRows: 1 }]);
+        committed = read(observer);
+        expect(committed.notes[0]?.TEXT).toBe('pending 1');
+        expect(committed.audit).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ after_json: expect.stringContaining('pending 1') }),
+          ]),
+        );
+        images.length = 0; // Observe the second checkpoint independently.
+      }
+    }
+    if (action.startsWith('stale')) {
+      if (action === 'stale-epoch') {
+        const loan = registration.port.borrow({
+          session: registration.coordinator.session,
+          ownerId: 'test epoch advance',
+        });
+        if (loan.kind !== 'borrowed') throw new Error('Expected a parked owner');
+        const result = registration.port.rewind(loan.borrow);
+        if (result.kind !== 'borrowed') throw new Error('Expected a newer epoch');
+        registration.port.returnBorrow(result.borrow);
+      } else {
+        observer.prepare(`UPDATE ${name(detailTable!.id)} SET LABEL='peer change'`).run();
+      }
+      const before = read(observer);
+      const refusal = await send(endpoint + '/check/approval', 'POST', approval!, headers);
+      expect(refusal.status, await refusal.clone().text()).toBe(409);
+      expect(read(observer)).toEqual(before);
+      expect(receipts()).toEqual([]);
+      expect(images).toEqual([]);
+      return;
+    }
+    if (runtime && action === 'check') {
+      const noteKey = { DAY: '2026-11-02' };
+      const last = store.applicationRecord(project, 'W1C_NOTE_EDIT', noteKey, 'fixture observer');
+      const response = await send(
+        base + 'W1C_NOTE_EDIT/records',
+        'PUT',
+        {
+          key: noteKey,
+          revision: last.revision,
+          definitionRevision: 1,
+          values: { TEXT: 'peer' },
+        },
+        { ...peer, 'x-xtea-record-attempt': randomUUID() },
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+    } else {
+      const peerWrite = await send(
+        base + note.id + '/start',
+        'POST',
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        peer,
+      );
+      expect(peerWrite.status, await peerWrite.clone().text()).toBe(200);
+      expect(await peerWrite.json()).toMatchObject({ status: 'completed', commits: 1 });
+    }
+    const outside = read(observer);
+    expect(outside.notes[1]?.TEXT).toBe('peer');
+    const peerReceipt = receipts();
+    const dispatch = () =>
+      approval ? send(endpoint + '/check/approval', 'POST', approval, headers) : write();
+    const first = await dispatch();
+    expect(first.status, await first.clone().text()).toBe(409);
+    const conflict = await first.json();
+    expect(conflict).toMatchObject({
+      kind: 'checkpoint-conflict',
+      checkpointId: expect.any(String),
+    });
+    expect(conflict).not.toHaveProperty('checked');
+    expect(conflict).not.toHaveProperty('updated');
+    expect(read(observer)).toEqual(outside);
+    expect(receipts()).toEqual(peerReceipt);
+    expect(images).toHaveLength(1);
+    const pending = images[0]!;
+    expect(pending.details).toEqual(action === 'save' ? [] : committed.details);
+    if (action === 'save') {
+      const added = pending.audit.filter(({ id }) => !committed.audit.some((row) => row.id === id));
+      expect(added.map(({ operation }) => operation).sort()).toEqual(['delete', 'update']);
+      expect(added.find(({ operation }) => operation === 'delete')).toMatchObject({
+        before_json: expect.stringContaining('detail'),
+        after_json: null,
+      });
+    } else expect(pending.notes[0]?.TEXT).toBe(action === 'multi' ? 'pending 2' : 'pending');
+    expect(pending.versions).not.toEqual(committed.versions);
+    expect(session.attributes.BD).toBe(action === 'multi' ? '2' : '1');
+    expect(session.attributes.BU).toBe(action === 'save' || action === 'multi' ? '3' : '2');
+    expect(session.attributes.AD).toBe(action === 'save' ? '1' : undefined);
+    expect(session.attributes.AU).toBe(action === 'save' ? '1' : undefined);
+    const markers = { ...session.attributes };
+    expect(await (await dispatch()).json()).toEqual(conflict);
+    const retryHeaders = {
+      'x-xtea-aggregate-checkpoint': conflict.checkpointId,
+      'x-xtea-aggregate-retry': randomUUID(),
+    };
+    expect((await write(retryHeaders)).status).toBe(401);
+    expect((await write({ ...retryHeaders, 'x-xtea-tab': peer['x-xtea-tab'] })).status).toBe(404);
+    expect(images).toHaveLength(1);
+    observer.exec('BEGIN IMMEDIATE');
+    observer
+      .prepare(`UPDATE ${physical} SET TEXT=?,UPDCOUNTER=? WHERE DAY=?`)
+      .run(committed.notes[1]!.TEXT!, committed.notes[1]!.UPDCOUNTER!, committed.notes[1]!.DAY!);
+    const extra = outside.audit.filter(({ id }) => !committed.audit.some((row) => row.id === id));
+    expect(extra).toHaveLength(1);
+    observer.prepare('DELETE FROM xtea_app_history WHERE id=?').run(extra[0]!.id!);
+    for (const row of committed.versions)
+      observer
+        .prepare(
+          'UPDATE xtea_app_versions SET token=? WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .run(row.token!, row.document!, row.table_id!, row.record_key!);
+    observer.exec('COMMIT');
+    expect(read(observer)).toEqual(committed);
+    approveRetry = true;
+    const done = await write(retryHeaders);
+    expect(done.status, await done.clone().text()).toBe(200);
+    const body = await done.json();
+    expect(body.kind).toBe(action === 'save' ? 'updated' : 'removal-reviewed');
+    expect(await (await write(retryHeaders)).json()).toEqual(body);
+    expect(await (await dispatch()).json()).toEqual(conflict);
+    expect(images).toEqual([pending, pending]);
+    expect(session.attributes).toEqual(markers);
+    expect(read(observer)).toEqual(pending);
+    expect(receipts()).toMatchObject([
+      ...peerReceipt,
+      {
+        checkpointId: conflict.checkpointId,
+        changedRows: action === 'save' ? 2 : 1,
+        auditRows: action === 'save' ? 2 : 1,
+      },
+    ]);
+    expect(rewind).not.toHaveBeenCalled();
+  } finally {
+    await store.closeExecutions();
+    runtimeSessions.closeRecovery();
+    removeWorkspaceRoot(root, { recursive: true, force: true });
+  }
+});
 
 test('public LoginScript, cached list and retained direct XF310 preview deliver SQL notices', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-statement-notice-'));

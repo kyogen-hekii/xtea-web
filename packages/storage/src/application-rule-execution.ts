@@ -3741,6 +3741,12 @@ export type SyncReadOwner = Readonly<{
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
   authorizeApproval?: (functionId: string) => void;
+  /** Real workspace registration: bind the admitted facade, never open a legacy transaction. */
+  workspace?: Readonly<{
+    bind: (view: DatabaseSync) => void;
+    onReceipt: (receipt: WorkspaceCommitReceipt) => void;
+    assertOffer: (rows: readonly { table: string; key: RecordValues }[]) => void;
+  }>;
 }>;
 export type SyncReadClosed = {
   kind: 'closed';
@@ -3770,6 +3776,7 @@ export type SyncOwnedActionResult<T> =
     };
 export type SyncOwnedLease = Readonly<{
   authorize: () => void;
+  ended: () => boolean;
   act: <Input, T>(
     prepare: () => Input,
     run: (input: Input) => {
@@ -3933,6 +3940,7 @@ export function withOwnedReadRules<T, Prepared>(
       admissionRefusal = true;
       throw error;
     }
+    if (ownership.workspace) coordinator.manual(owner, ownership.workspace.bind);
     const { db, document, fn, prepared, input } = inspect((db) => {
       try {
         const { document } = runtimeApplication(db);
@@ -4080,6 +4088,7 @@ export function withOwnedReadRules<T, Prepared>(
     };
     const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
       authorize: () => authorize(functionId),
+      ended: () => ended,
       act: (prepare, run, approval) => {
         authorize(functionId);
         if (
@@ -4144,6 +4153,8 @@ export function withOwnedReadRules<T, Prepared>(
                   );
                 },
               };
+            if (outcome.kind === 'terminal' && outcome.receipt)
+              ownership.workspace?.onReceipt(outcome.receipt);
             if (outcome.kind !== 'committed') {
               if (outcome.kind === 'refused')
                 throw new StorageError('一括編集の確定を再開できません。', 409);
@@ -4153,6 +4164,7 @@ export function withOwnedReadRules<T, Prepared>(
               return failAction(error);
             }
             try {
+              ownership.workspace?.onReceipt(outcome.receipt);
               withView(() => {});
               finish();
             } catch (error) {

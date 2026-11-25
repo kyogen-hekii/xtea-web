@@ -17,6 +17,7 @@ import type {
 import { createIndependentOperators } from './application-independent-operators';
 import type { SessionLoginScriptLifecycle } from './application-session-login-script';
 import type { RuntimeSession } from './application-session';
+import { bindWorkspaceAccounting, workspaceAccounting } from './sqlite-workspace-view';
 
 type Registration = {
   port: SqliteSessionWorkspacePort;
@@ -27,6 +28,7 @@ type Registration = {
   >;
   independent: ReturnType<typeof createIndependentOperators>;
   view: DatabaseSync;
+  assertOffer: (rows: Parameters<SqliteSessionWorkspacePort['assertCurrentOffer']>[1]) => boolean;
   reserveRecordNumbers: (
     functionId: string,
     authorize: () => void,
@@ -92,6 +94,7 @@ export class ApplicationSessionWorkspaces {
         return typeof value === 'function' ? value.bind(current.view) : value;
       },
     });
+    bindWorkspaceAccounting(facade, () => (current ? workspaceAccounting(current.view) : 0n));
     const admitted = (
       result: Extract<WorkspaceAdmission<SqliteWorkspaceView>, { kind: 'borrowed' }>,
     ) => {
@@ -140,6 +143,8 @@ export class ApplicationSessionWorkspaces {
       coordinator,
       independent: createIndependentOperators(port, coordinator, publish),
       view: facade,
+      assertOffer: (rows: Parameters<SqliteSessionWorkspacePort['assertCurrentOffer']>[1]) =>
+        !!current && port.assertCurrentOffer(current, rows),
       reserveRecordNumbers: (functionId: string, authorize: () => void) => {
         if (!current) throw new Error('Numbering requires a current workspace use-right.');
         return port.reserveRecordNumbers(current, functionId, authorize);

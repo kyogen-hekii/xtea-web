@@ -29,6 +29,130 @@ import {
 } from '../fixtures/aggregate-numbering-delete';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { headerDetailFixture } from '../fixtures/header-detail';
+import { timerOwner, timerServer } from './support/timer-server';
+import { loginOwner } from './support/owner-auth';
+
+test('W1c real direct SAVE with approved detail DELETE parks and retries only its checkpoint', async ({
+  page,
+}) => {
+  const server = await timerServer({ workspaceRoots: true, authorizeRetry: () => true });
+  try {
+    const owner = timerOwner(server.origin)!;
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    await loginOwner(page.request, server.origin, owner.id, owner.password);
+    const headers = { Origin: server.origin, 'x-xtea-tab': randomUUID() };
+    const def = headerDetailFixture('WSAVE');
+    const doc = def.documents[0]!;
+    const fn = doc.functions.find(({ type }) => type === 'XF310')!;
+    fn.buttons.push(
+      { action: 'CHECK', caption: 'Check' },
+      { action: 'REMOVE_ROW', caption: 'Remove' },
+    );
+    const project = (
+      await (
+        await page.request.post(server.origin + '/api/projects', {
+          headers,
+          data: { name: 'Workspace SAVE' },
+        })
+      ).json()
+    ).project.id as string;
+    const base = server.origin + '/api/projects/' + project;
+    const save = await page.request.put(base + '/application', {
+      headers,
+      data: { revision: 0, definition: def },
+    });
+    expect(save.ok(), await save.text()).toBe(true);
+    const applied = await page.request.post(base + '/application/apply', {
+      headers,
+      data: { revision: 1, documentId: doc.id },
+    });
+    expect(applied.ok(), await applied.text()).toBe(true);
+    const key = { TENANT: '2026', CODE: 'A' };
+    for (const [id, values] of [
+      ['WSAVE_PROJECT_EDIT', { ...key, TITLE: 'seed' }],
+      ['WSAVE_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' }],
+      ['WSAVE_NOTE_EDIT', { DAY: '2026-11-02', REF: 'A', TEXT: 'seed' }],
+    ] as const) {
+      const created = await page.request.post(base + '/execute/' + id + '/records', {
+        headers: { ...headers, 'x-xtea-record-attempt': randomUUID() },
+        data: { definitionRevision: 1, values },
+      });
+      expect(created.status(), await created.text()).toBe(201);
+    }
+    const endpoint = base + '/execute/' + fn.id + '/aggregate';
+    const loaded = await page.request.post(endpoint, { headers, data: key });
+    expect(loaded.ok(), await loaded.text()).toBe(true);
+    const offer = await loaded.json();
+    const owned = { ...headers, 'x-xtea-aggregate-owner': offer.frameId };
+    const draft = {
+      key,
+      definitionRevision: 1,
+      revision: offer.revision,
+      offerRevision: offer.offerRevision,
+      header: { TITLE: 'updated' },
+      rows: [
+        {
+          key: offer.rows[0].key,
+          revision: offer.rows[0].revision,
+          operation: 'delete',
+          values: {},
+        },
+      ],
+    };
+    const checked = await page.request.post(endpoint + '/check', {
+      headers: { ...owned, 'x-xtea-aggregate-attempt': randomUUID() },
+      data: draft,
+    });
+    expect(checked.ok(), await checked.text()).toBe(true);
+    const { kind, rowNumber, ...step } = await checked.json();
+    expect({ kind, rowNumber }).toEqual({ kind: 'removal-approval', rowNumber: 1 });
+    const approved = await page.request.post(endpoint + '/check/approval', {
+      headers: owned,
+      data: { ...step, approve: true },
+    });
+    expect(approved.ok(), await approved.text()).toBe(true);
+    const reviewed = await approved.json();
+    expect(reviewed.kind).toBe('removal-reviewed');
+    using observer = new DatabaseSync(join(server.root, project, 'data.sqlite3'));
+    const notes = quote(physicalTable(observer, doc.id, 'WSAVE_NOTE'));
+    const detail = quote(physicalTable(observer, doc.id, 'WSAVE_TASK'));
+    const receipts = () =>
+      observer.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+    const prefix = receipts();
+    observer.prepare(`UPDATE ${notes} SET TEXT=?`).run('external conflict');
+    const write = { ...owned, 'x-xtea-aggregate-attempt': randomUUID() };
+    const send = (extra = {}) =>
+      page.request.put(endpoint, { headers: { ...write, ...extra }, data: reviewed.input });
+    const first = await send();
+    expect(first.status(), await first.text()).toBe(409);
+    const conflict = await first.json();
+    expect(conflict).toMatchObject({
+      kind: 'checkpoint-conflict',
+      checkpointId: expect.any(String),
+    });
+    expect(await (await send()).json()).toEqual(conflict);
+    expect(receipts()).toEqual(prefix);
+    expect(observer.prepare(`SELECT LABEL FROM ${detail}`).all()).toEqual([{ LABEL: 'detail' }]);
+    observer.prepare(`UPDATE ${notes} SET TEXT=?`).run('seed');
+    const retry = {
+      'x-xtea-aggregate-checkpoint': conflict.checkpointId,
+      'x-xtea-aggregate-retry': randomUUID(),
+    };
+    const settled = await send(retry);
+    expect(settled.ok(), await settled.text()).toBe(true);
+    expect(await settled.json()).toEqual({ kind: 'updated', key });
+    expect(await (await send(retry)).json()).toEqual({ kind: 'updated', key });
+    expect(observer.prepare(`SELECT LABEL FROM ${detail}`).all()).toEqual([]);
+    expect(receipts()).toHaveLength(prefix.length + 1);
+  } finally {
+    await page.context().close();
+    await server.close();
+  }
+});
 
 for (const alternate of [false, true])
   for (const nonempty of [false, true])

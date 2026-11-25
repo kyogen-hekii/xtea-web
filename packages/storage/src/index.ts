@@ -2619,6 +2619,7 @@ export class ProjectStore {
       consoleDrain,
       this.closeWorkspaceDirectRecords(prefix),
       this.drainWorkspaceLists(prefix),
+      Promise.resolve().then(() => this.drainWorkspaceAggregates(prefix)),
       this.drainOwners(
         owned.map(([, entry]) => entry.execution),
         frames.map(([key]) => key),
@@ -2664,6 +2665,7 @@ export class ProjectStore {
       Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
       this.closeWorkspaceDirectRecords(),
       this.drainWorkspaceLists(),
+      Promise.resolve().then(() => this.drainWorkspaceAggregates()),
       ...ownedLists.map(async ([coordinator, entry]) => {
         await entry.inFlight?.catch(() => {});
         this.ownedListingCache.delete(coordinator);
@@ -3293,6 +3295,181 @@ export class ProjectStore {
       throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
     return applicationSyncRead(ownership, request);
   }
+  private readonly workspaceAggregates = new Map<
+    string,
+    {
+      client: string;
+      functionId: string;
+      sessionId: string;
+      owner: Extract<ReturnType<typeof openSyncAggregateOwner>, { kind: 'read' }>['value'];
+      frameId: string;
+      release: () => void;
+      expiry: ReturnType<typeof setTimeout>;
+      document: ModelDocument;
+      fn: ModelDocument['functions'][number];
+    }
+  >();
+
+  workspaceAggregate(project: string, client: string, fn: string) {
+    this.assertAcceptingWork();
+    this.assertNotLoggingOut(client);
+    this.assertSessionNotEnding(project, client);
+    this.authenticatedContext(project, client);
+    const key = client + ':' + project;
+    const entry = this.workspaceAggregates.get(key);
+    if (!entry || entry.functionId !== fn || this.sessions.get(key)?.id !== entry.sessionId) return;
+    return entry;
+  }
+
+  openWorkspaceAggregate(
+    project: string,
+    client: string,
+    functionId: string,
+    input: RecordValues,
+    authorizeFunction: () => void,
+  ) {
+    this.assertAcceptingWork();
+    if (!this.#workspaceEnabled) throw new StorageError('一括編集の機能が見つかりません。', 404);
+    authorizeFunction();
+    const key = client + ':' + project;
+    const previous = this.workspaceAggregate(project, client, functionId);
+    if (previous && !previous.owner.ended) return previous;
+    if (!this.workspaceAggregates.has(key) && this.workspaceAggregates.size >= 100)
+      throw new StorageError('一括編集の入力待ちは100件までです。', 409);
+    const identity = this.authenticatedContext(project, client);
+    const { session, document, preparation } = this.withRuntime(
+      project,
+      client,
+      (db, session, preparation) => ({
+        session,
+        document: runtimeApplication(db).document,
+        preparation,
+      }),
+    );
+    const fn = document.functions.find((item) => item.id === functionId && item.type === 'XF310');
+    if (!fn) throw new StorageError('一括編集の機能が見つかりません。', 404);
+    const registration = this.sessionWorkspaces.lookup(session.id)!;
+    const authorize = () => {
+      this.assertAcceptingWork();
+      this.assertRuntimeClient(client);
+      this.assertNotLoggingOut(client);
+      if (
+        this.sessions.get(key)?.id !== session.id ||
+        !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+      )
+        throw new StorageError('認証セッションが終了しました。', 401);
+      authorizeFunction();
+    };
+    this.workspaceTurns.set(key, project);
+    try {
+      const result = openSyncAggregateOwner(
+        {
+          coordinator: registration.coordinator,
+          authorize,
+          authorizeApproval: authorize,
+          workspace: {
+            bind: (view) => {
+              bindSession(view, session, document, preparation);
+              bindTransactionGuard(view, authorize);
+            },
+            onReceipt: (receipt) => {
+              if (receipt.changedRows) this.invalidateListingCache(project);
+            },
+            assertOffer: (rows) => {
+              if (!registration.assertOffer(rows))
+                throw new StorageError('明細の版が変更されています。', 409);
+            },
+          },
+        },
+        functionId,
+        input,
+        (attemptId) =>
+          claimExecutionRequest(
+            join(this.directory(project), '.execution-requests.sqlite3'),
+            client,
+            identity.user?.ID,
+            'direct-aggregate:' + attemptId,
+          ),
+      );
+      if (result.kind !== 'read') throw new StorageError('一括編集の読取を終了しました。', 409);
+      let reserved = true;
+      const release = () => {
+        if (!reserved) return;
+        reserved = false;
+        this.workspaceTurns.delete(key);
+      };
+      const frameId = randomUUID();
+      const expiry = setTimeout(() => {
+        if (this.workspaceAggregates.get(key)?.frameId !== frameId) return;
+        try {
+          this.retireWorkspaceAggregate(key);
+        } catch (error) {
+          this.recordDisposalFailure('workspace aggregate:' + frameId, error);
+        }
+      }, 600000).unref();
+      const entry = {
+        client,
+        functionId,
+        sessionId: session.id,
+        owner: result.value,
+        document,
+        fn,
+        frameId,
+        release,
+        expiry,
+      };
+      const retired = this.workspaceAggregates.get(key);
+      if (retired) clearTimeout(retired.expiry);
+      this.workspaceAggregates.set(key, entry);
+      return entry;
+    } catch (error) {
+      this.workspaceTurns.delete(key);
+      throw error;
+    }
+  }
+
+  closeWorkspaceAggregate(project: string, client: string, functionId: string, frameId: string) {
+    const entry = this.workspaceAggregate(project, client, functionId);
+    if (!entry || entry.frameId !== frameId)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    this.retireWorkspaceAggregate(client + ':' + project);
+  }
+
+  private retireWorkspaceAggregate(key: string) {
+    const entry = this.workspaceAggregates.get(key);
+    if (!entry) return;
+    clearTimeout(entry.expiry);
+    try {
+      entry.owner.dispose();
+    } finally {
+      entry.release();
+      this.workspaceAggregates.delete(key);
+    }
+  }
+
+  authorizeWorkspaceAggregateRetry(
+    project: string,
+    client: string,
+    functionId: string,
+    conflict: WorkspaceMergeConflict,
+  ) {
+    if (this.#authorizeWorkspaceRetry?.({ project, client, functionId, conflict }) !== true)
+      throw new StorageError('確定の再試行は許可されていません。', 401);
+  }
+
+  private drainWorkspaceAggregates(prefix?: string) {
+    const failures: unknown[] = [];
+    for (const [key, entry] of this.workspaceAggregates) {
+      if (prefix !== undefined && !entry.client.startsWith(prefix)) continue;
+      try {
+        this.retireWorkspaceAggregate(key);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Workspace aggregate disposal failed.');
+  }
+
   /** Host-only 10c registration, independent of the retained /reply owner. */
   openApplicationAggregateOnOwner(
     id: string,

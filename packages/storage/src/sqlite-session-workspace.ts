@@ -406,6 +406,17 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     return state;
   }
 
+  assertCurrentOffer(
+    use: WorkspaceUse,
+    rows: readonly { table: string; key: import('@xtea/model').RecordValues }[],
+  ) {
+    const state = this.#owned(use);
+    if (!state) return false;
+    return transaction(this.#main, false, () =>
+      rows.every(({ table, key }) => state.image!.currentOffer(this.#main, table, key)),
+    );
+  }
+
   /** Metadata/diagnostic rendering is not a statement attempt and never gets a writer lease. */
   inspectIndependent<T>(
     session: WorkspaceSession,

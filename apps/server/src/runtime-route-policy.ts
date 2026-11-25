@@ -129,7 +129,10 @@ export function classifyRuntimeProjectRoute(
   const operation = tail.slice(1).join('/');
   if (
     direct.has(method + ' ' + operation) ||
-    (privateRecordPatch && method === 'PATCH' && operation === 'records')
+    (privateRecordPatch && method === 'PATCH' && operation === 'records') ||
+    (privateCheckpointRetry &&
+      method === 'POST' &&
+      ['aggregate/check/approval', 'aggregate/close'].includes(operation))
   )
     return { kind: 'function', functionId, operation };
   if (

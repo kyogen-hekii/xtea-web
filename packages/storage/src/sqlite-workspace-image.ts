@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
-import { primaryKey, type ModelDocument, type ModelTable } from '@xtea/model';
+import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
 import {
   bindRuntimeOperatorStatements,
@@ -15,11 +15,11 @@ import {
   type OperatorRequest,
 } from './application-table-operator';
 import { isOperatorDml } from './application-operator-write-sql';
-import { wire } from './application-record-values';
+import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
-import { borrowedDatabase } from './sqlite-workspace-view';
+import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
 import { bindSubDbImageDirectory } from './subdb';
 
 export type WorkspaceOperator = Readonly<{
@@ -357,6 +357,7 @@ export class WorkspaceImage {
                   'page_size',
                   'table_list',
                   'function_list', // Compiler inspects registered internal functions; no mutation.
+                  'data_version',
                 ].includes(a ?? '')
               )
                 return deny;
@@ -368,6 +369,7 @@ export class WorkspaceImage {
                   'database_list',
                   'table_list',
                   'function_list',
+                  'data_version',
                 ].includes(a!)
               )
                 return deny;
@@ -390,6 +392,16 @@ export class WorkspaceImage {
             )
               return deny;
             if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
+            // The port already verified this exact internal counter trigger.
+            // It is not a business-side trigger write subject to guest SQL policy.
+            if (
+              code === constants.SQLITE_INSERT &&
+              schema === 'temp' &&
+              a === 'workspace_counts' &&
+              source &&
+              this.#triggers.has(source)
+            )
+              return ok;
             return policy?.(code, a, b, schema, source) ?? ok;
           },
           () => operation(this.local),
@@ -408,6 +420,12 @@ export class WorkspaceImage {
     );
     bindCredentialSqlPolicy(view, this.document, this.runtime);
     inheritQueryFunctions(view, this.local);
+    bindWorkspaceAccounting(view, () => {
+      check();
+      const count = this.local.prepare('SELECT count(*) AS n FROM workspace_counts');
+      count.setReadBigInts(true);
+      return count.get()!.n as bigint;
+    });
     initialized = true;
     return view;
   }
@@ -510,6 +528,22 @@ export class WorkspaceImage {
       if (before !== row.token)
         same(before, liveVersion.get(...key)?.token, 'Workspace write target changed.');
     }
+  }
+
+  currentOffer(main: DatabaseSync, tableId: string, key: RecordValues) {
+    const table = this.document.tables.find(({ id }) => id === tableId);
+    if (!table || table.attributes.DB) return false;
+    const keys = primaryKey(table);
+    if (!keys.length || keys.some((id) => !Object.hasOwn(key, id))) return false;
+    const predicate = {
+      table,
+      where: ' WHERE ' + keys.map((id) => q(id) + '=?').join(' AND '),
+      params: keys.map((id) => boundValue(table, id, key[id] ?? null)),
+    };
+    return isDeepStrictEqual(
+      selection(this.base, this.identity.definitionId, predicate),
+      selection(main, this.identity.definitionId, predicate),
+    );
   }
 
   assertReservationTarget(main: DatabaseSync, table: string) {

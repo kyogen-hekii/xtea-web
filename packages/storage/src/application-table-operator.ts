@@ -286,6 +286,8 @@ export type OperatorStatementResult =
   | { kind: 'rejected'; diagnostic: StatementDiagnostic }
   | { kind: 'native-exception' | 'failure'; error: Error };
 
+import { workspaceAccounting } from './sqlite-workspace-view';
+
 type StatementAttempt = { publicRuntime: boolean; effect?: OperatorStatementEffect };
 class NativeReadOnlyOperatorWrite extends Error {}
 
@@ -1232,7 +1234,9 @@ export function executeTableOperator(
       const changeCount =
         attempt || options.independentWrite ? db.prepare('SELECT total_changes() AS n') : undefined;
       changeCount?.setReadBigInts(true);
-      const initialChanges = changeCount?.get()!.n as bigint | undefined;
+      const initialChanges = changeCount
+        ? (changeCount.get()!.n as bigint) - workspaceAccounting(db)
+        : undefined;
       const returned = function* () {
         if (explicit?.insertRows) {
           for (const tuple of explicit.insertRows) {
@@ -1278,7 +1282,8 @@ export function executeTableOperator(
           : writeRows();
       if (changeCount) {
         const direct = BigInt(rows.length);
-        const changed = (changeCount.get()!.n as bigint) - initialChanges!;
+        const changed =
+          (changeCount.get()!.n as bigint) - workspaceAccounting(db) - initialChanges!;
         checkDelete?.(direct, changed);
         if (
           changed < direct ||
