@@ -220,12 +220,51 @@ test('C4.2 forged isolation cookies, headers, parameters and project IDs never a
   }
 }, 30000);
 
-test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as const)(
+test.each([
+  'END',
+  'ERR',
+  'list99',
+  'list-map99',
+  'retained99',
+  'aggregate99',
+  'map99',
+  'record99',
+  'failed',
+  'empty',
+  'conflict',
+] as const)(
   'W5 real authenticated explicit Session end: %s',
   async (mode) => {
     const f = workspaceSessionEndFixture('W5', mode === 'failed');
-    if (mode === 'map99') f.list.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+    if (mode === 'map99' || mode === 'list-map99')
+      f.list.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+    if (mode === 'list99') f.list.scripts[0]!.text = "throw Error('standalone list fault');";
     const record = f.document.functions.find(({ type }) => type === 'XF200')!;
+    if (mode === 'retained99')
+      f.table.scripts = [
+        {
+          ...f.list.scripts[0]!,
+          event: 'BR',
+          phase: '',
+          text: `instance.setErrorAndCloseFunction(); instance.callFunction('${f.child.id}');
+          instance.returnMap.put('AFTER_SETTER',instance.returnMap.get('RETURN_CODE'));`,
+        },
+      ];
+    const aggregate = headerDetailFixture('WCError').documents[0]!;
+    const aggregateFn = aggregate.functions.find(({ type }) => type === 'XF310')!;
+    if (mode === 'aggregate99') {
+      aggregate.tables.find(({ id }) => id === aggregateFn.table)!.scripts = [
+        {
+          ...f.list.scripts[0]!,
+          event: 'BU',
+          phase: 'AS()',
+          text: "if (WCError_PROJECT_TITLE.value==='changed') throw Error('direct aggregate fault');",
+        },
+      ];
+      f.document.tables.push(...aggregate.tables);
+      f.document.functions.push(...aggregate.functions);
+      f.document.menus[0]!.functions.push(aggregateFn.id);
+    }
     if (mode === 'record99')
       record.scripts = [
         {
@@ -240,6 +279,20 @@ test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as 
     const startups = () =>
       scripts.mock.calls.filter(([, label]) => label === 'LoginScript startup').length;
     try {
+      const key = { TENANT: '2026', CODE: 'A' };
+      if (mode === 'aggregate99') {
+        const seed = new ProjectStore(h.root);
+        seed.enableSessionWorkspaceRoots();
+        try {
+          seed.writeApplicationRecord(h.id, 'WCError_PROJECT_EDIT', 'create', {
+            definitionRevision: 1,
+            values: { ...key, TITLE: 'seed' },
+          });
+        } finally {
+          await seed.closeExecutions();
+        }
+        scripts.mockClear();
+      }
       const auth = await h.login();
       const makeClient = () => {
         const headers = {
@@ -248,10 +301,10 @@ test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as 
           'x-xtea-runtime-lifetime': auth.body.runtimeLifetime,
           'x-xtea-record-attempt': randomUUID(),
         };
-        const request = async (tail: string, method = 'GET', body: unknown = {}) => {
+        const request = async (tail: string, method = 'GET', body: unknown = {}, extra = {}) => {
           const response = await h.app.request(`${origin}/api/projects/${h.id}/execute${tail}`, {
             method,
-            headers,
+            headers: { ...headers, ...extra },
             ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
           });
           const cookie = response.headers.get('set-cookie')?.split(';')[0];
@@ -326,6 +379,63 @@ test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as 
           result: { RETURN_CODE: '00', CHILD_OK: 'yes' },
         });
         expect((await client.start(f.child.id)).result).toMatchObject({ RETURN_CODE: '00' });
+      } else if (
+        mode === 'list99' ||
+        mode === 'list-map99' ||
+        mode === 'retained99' ||
+        mode === 'aggregate99'
+      ) {
+        if (mode === 'retained99') {
+          // Unlike a final Map99, the actual setter's close survives child00.
+          await client.start(f.root.id);
+          expect(await client.start(record.id, { ID: '1', INSTANCE_MODE: 'EDIT' })).toMatchObject({
+            status: 'completed',
+            result: { AFTER_SETTER: '00', CHILD_OK: 'yes' },
+          });
+        } else if (mode === 'aggregate99') {
+          const path = '/' + aggregateFn.id + '/aggregate';
+          const opened = await client.request(path, 'POST', key);
+          expect(opened.status, await opened.clone().text()).toBe(200);
+          const offer = await opened.json();
+          const closed = await client.request(
+            path,
+            'PUT',
+            {
+              key,
+              definitionRevision: 1,
+              revision: offer.revision,
+              offerRevision: offer.offerRevision,
+              header: { TITLE: 'changed' },
+              rows: [],
+            },
+            { 'x-xtea-aggregate-owner': offer.frameId, 'x-xtea-aggregate-attempt': randomUUID() },
+          );
+          expect(await closed.json()).toMatchObject({
+            kind: 'closed',
+            result: { RETURN_CODE: '99' },
+          });
+          expect(
+            db
+              .prepare(
+                `SELECT TITLE FROM ${q(physicalTable(db, f.document.id, aggregateFn.table))}`,
+              )
+              .get()?.TITLE,
+          ).toBe('seed');
+          await client.start(f.root.id);
+        } else {
+          // The BR() rule needs a row in this Session's pending image. A native
+          // exception rewinds it; a bare Map assignment keeps the pending row.
+          await client.start(f.root.id);
+          const read = await client.request(
+            '/' + f.list.id + '/records?searchId=list-close&operationId=read',
+          );
+          expect(await read.json()).toMatchObject({ kind: 'closed' });
+          if (mode === 'list99') await client.start(f.root.id);
+        }
+        expect((await client.start(f.child.id)).result).toMatchObject({ RETURN_CODE: '00' });
+        expect(h.store.sessionWorkspaces.lookup(live.id)?.login?.lifecycle.hasErrorJudgment).toBe(
+          mode !== 'list-map99',
+        );
       } else if (mode === 'record99') {
         const insert = { definitionRevision: 1, values: { ID: '1', COUNT: '1' } };
         const invalid = await client.request('/' + record.id + '/records', 'POST', {});
@@ -364,7 +474,9 @@ test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as 
           ended: true,
           ...(mode === 'failed' ? { closingScriptFailed: true } : {}),
         });
-        const phase = mode === 'ERR' || mode === 'record99' ? 'ERR' : 'END';
+        const phase = ['ERR', 'record99', 'list99', 'retained99', 'aggregate99'].includes(mode)
+          ? 'ERR'
+          : 'END';
         const marker = phase === 'ERR' ? 99 : 100;
         const image = [
           ...(mode === 'empty' ? [] : [{ ID: 1, NOTE: 'A' }]),
@@ -376,10 +488,10 @@ test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as 
           { changedRows: 1, auditRows: 1, statementId: expect.any(String) },
         ]);
         expect(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(
-          image.length,
+          image.length + Number(mode === 'aggregate99'),
         );
         expect(db.prepare('SELECT count(*) AS n FROM xtea_app_versions').get()?.n).toBe(
-          image.length,
+          image.length + Number(mode === 'aggregate99'),
         );
         expect(h.store.sessionWorkspaces.lookup(live.id)).toBeUndefined();
         expect(await (await end()).json()).toEqual({ ended: true });
@@ -674,6 +786,273 @@ test.each(['end', 'logout', 'hidden-conflict'] as const)(
       now += 180_000;
       await new Promise((resolve) => setTimeout(resolve, 1100));
       expect(receipts()).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each(['disjoint', 'same', 'phantom', 'visible'] as const)(
+  'combined review: real VM checkpoint and retirement (%s)',
+  async (mode) => {
+    const f = executionFixture('WCVM');
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    if (mode === 'visible') f.root.attributes.TimerOption = 'REPEAT(00:00,23:59,2)';
+    const table = f.table.id;
+    f.root.scripts[0]!.text = `
+      var a=instance.createTableOperator('Update','${table}');
+      a.addKeyValue('ID',1); a.setValueOf('NOTE','A');
+      if(a.execute()!==1) throw Error('manual A');
+      ${
+        mode === 'phantom'
+          ? `var p=instance.createTableOperator('Select','${table}');
+        p.addWhere('ID >= 3'); if(p.next()) throw Error('expected empty range');`
+          : ''
+      }
+      var s=session.createTableOperator('${mode === 'phantom' ? 'Insert' : 'Update'}','${table}');
+      ${mode === 'phantom' ? "s.setValueOf('ID',3); s.setValueOf('COUNT',1);" : `s.addKeyValue('ID',${mode === 'disjoint' ? 2 : 1});`}
+      s.setValueOf('NOTE','S'); if(s.execute()!==1) throw Error('independent S');
+      try { instance.commit(); } catch(e) { session.setAttribute('guestCatch','yes'); }
+      finally { session.setAttribute('guestFinally','yes'); }
+      session.setAttribute('guestTail','yes');`;
+    f.child.scripts[0]!.text = `
+      var a=instance.createTableOperator('Select','${table}'); a.addKeyValue('ID',1);
+      if(a.next()) instance.returnMap.put('NOTE',a.getValueOf('NOTE'));
+      for(var k of ['guestCatch','guestFinally','guestTail']) {
+        if(session.getAttribute(k)==='yes') instance.returnMap.put(k,'yes');
+      }`;
+    const h = await fixture(f, true, () => Date.parse('2028-07-15T12:00:10Z'));
+    try {
+      for (const id of ['1', '2'])
+        h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: id, NOTE: 'seed' + id },
+        });
+      const login = await h.login();
+      const headers = {
+        ...json({}, `${login.cookie}; xtea-runtime=${randomUUID()}`).headers,
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': login.body.runtimeLifetime,
+      };
+      const call = async (path: string, body: object, method = 'POST') => {
+        const res = await h.app.request(`${origin}/api/projects/${h.id}/execute/${path}`, {
+          method,
+          headers,
+          body: JSON.stringify(body),
+        });
+        expect(res.status, await res.clone().text()).toBe(200);
+        return (await res.json()) as ExecutionState;
+      };
+      const start = (fn: string) =>
+        call(fn + '/start', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+      let state = await start(f.root.id);
+      if (mode === 'visible')
+        state = await call(`runs/${state.id}/reply`, {
+          stepId: state.pending!.stepId,
+          choice: 0,
+          values: { runNow: true, repeat: true, runOnOffDays: true },
+          cancel: false,
+        });
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const receipts = () =>
+        db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all();
+      const rows = () =>
+        db
+          .prepare(`SELECT ID,NOTE FROM ${q(physicalTable(db, f.document.id, table))} ORDER BY ID`)
+          .all();
+      if (mode === 'disjoint') {
+        expect(state).toMatchObject({ status: 'completed', commits: 1 });
+        expect(rows()).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 2, NOTE: 'S' },
+        ]);
+        expect(receipts()).toHaveLength(2);
+      } else {
+        expect(state, JSON.stringify(state)).toMatchObject({
+          status: 'waiting',
+          commits: 0,
+          checkpointConflict: { checkpointId: expect.any(String) },
+        });
+        const committed = rows(),
+          before = receipts();
+        expect(before).toHaveLength(1);
+        expect(committed).not.toContainEqual({ ID: 1, NOTE: 'A' });
+        expect(await call(`runs/${state.id}`, {}, 'DELETE')).toMatchObject({
+          status: 'cancelled',
+          commits: 0,
+        });
+        const next = await start(f.child.id);
+        expect(next).toMatchObject({ status: 'completed', commits: 0 });
+        expect(next.result).toEqual({ RETURN_CODE: '00', NOTE: 'A' });
+        expect(rows()).toEqual(committed);
+        expect(receipts()).toEqual(before);
+      }
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  ['record', 'owner'],
+  ['record', 'runtime'],
+  ['check', 'owner'],
+  ['check', 'runtime'],
+  ['save', 'owner'],
+  ['save', 'runtime'],
+] as const)(
+  'combined review: independent rules in direct %s (%s)',
+  async (operation, role) => {
+    const fixtureModel = executionFixture('WCDIRECT');
+    // Native one-argument SQL uppercases the extracted table ID.
+    const table = fixtureModel.table.id.toUpperCase();
+    const definition: ApplicationDefinition = JSON.parse(
+      JSON.stringify(fixtureModel.definition).replaceAll(fixtureModel.table.id, table),
+    );
+    const document = definition.documents[0]!;
+    const f = { definition, document, table: document.tables[0]!, root: document.functions[0]! };
+    const edit = document.functions.find(({ type }) => type === 'XF200')!;
+    const extra = headerDetailFixture('WCIndependent').documents[0]!;
+    const fn = extra.functions.find(({ type }) => type === 'XF310')!;
+    fn.buttons.push({ action: 'CHECK', caption: 'Check' });
+    f.document.tables.push(...extra.tables);
+    f.document.functions.push(...extra.functions);
+    f.document.menus[0]!.functions.push(fn.id);
+    const ruleTable =
+      operation === 'record' ? f.table : extra.tables.find(({ id }) => id === fn.table)!;
+    f.root.scripts[0]!.text = `
+    var a=instance.createTableOperator('Update','${table}');
+    a.addKeyValue('ID',1); a.setValueOf('NOTE','A');
+    if(a.execute()!==1) throw Error('pending A');`;
+    ruleTable.scripts = [
+      {
+        ...f.root.scripts[0]!,
+        event: 'BU',
+        phase: operation === 'record' ? '' : 'AS()',
+        text: `
+      ${operation === 'record' ? f.root.scripts[0]!.text : "if(WCIndependent_PROJECT_TITLE.value!=='seed') {"}
+      var read=session.createTableOperator('SELECT ID, NOTE FROM ${table} WHERE ID=1');
+      if(!read.next() || String(read.getValueOf('NOTE'))!=='seed') throw Error('read pending A');
+      var s=session.createTableOperator('Update','${table}');
+      s.addKeyValue('ID',1); s.setValueOf('NOTE','S');
+      if(s.execute()!==1) throw Error('independent S');
+      ${operation === 'record' ? 'instance.commit();' : ''}
+      ${operation === 'check' ? f.root.scripts[0]!.text : ''}
+      ${operation === 'record' ? '' : '}'}`,
+      },
+    ];
+    const h = await fixture(f);
+    try {
+      const key = { TENANT: '2026', CODE: 'A' };
+      h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+        definitionRevision: 1,
+        values: { ID: '1', COUNT: '1', NOTE: 'seed' },
+      });
+      if (operation === 'record')
+        h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: '2', COUNT: '1', NOTE: 'form' },
+        });
+      h.store.writeApplicationRecord(h.id, 'WCIndependent_PROJECT_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { ...key, TITLE: 'seed' },
+      });
+      const runtime = role === 'runtime' ? await h.login() : undefined;
+      const login =
+        runtime?.response ??
+        (await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        ));
+      expect(login.status).toBe(200);
+      const headers = {
+        ...json(
+          {},
+          login.headers.get('set-cookie')!.split(';')[0]! + '; xtea-runtime=' + randomUUID(),
+        ).headers,
+        'x-xtea-tab': randomUUID(),
+        ...(runtime && { 'x-xtea-runtime-lifetime': runtime.body.runtimeLifetime }),
+      };
+      const base = `${origin}/api/projects/${h.id}/execute/`;
+      const send = (path: string, method: string, body?: object, extra = {}) =>
+        h.app.request(base + path, {
+          method,
+          headers: { ...headers, ...extra },
+          ...(body && { body: JSON.stringify(body) }),
+        });
+      const recordPath = edit.id + '/records';
+      const aggregatePath = fn.id + '/aggregate';
+      const recordOffer =
+        operation === 'record' ? await send(edit.id + '/record', 'POST', { ID: '2' }) : undefined;
+      if (operation !== 'record') {
+        const pending = await send(f.root.id + '/start', 'POST', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+        expect(await pending.json()).toMatchObject({ status: 'completed', commits: 0 });
+      }
+      const opened = recordOffer ?? (await send(aggregatePath, 'POST', key));
+      expect(opened.status, await opened.clone().text()).toBe(200);
+      const offer = await opened.json();
+      const attempt = randomUUID();
+      const dispatch = () =>
+        operation === 'record'
+          ? send(
+              recordPath,
+              'PUT',
+              {
+                definitionRevision: 1,
+                key: { ID: '2' },
+                revision: offer.revision,
+                values: { COUNT: '2' },
+              },
+              { 'x-xtea-record-attempt': attempt },
+            )
+          : send(
+              aggregatePath + (operation === 'check' ? '/check' : ''),
+              operation === 'check' ? 'POST' : 'PUT',
+              {
+                definitionRevision: 1,
+                key,
+                revision: offer.revision,
+                offerRevision: offer.offerRevision,
+                header: { TITLE: 'A' },
+                rows: [],
+              },
+              { 'x-xtea-aggregate-owner': offer.frameId, 'x-xtea-aggregate-attempt': attempt },
+            );
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const rows = () =>
+        db
+          .prepare(
+            `SELECT COUNT,NOTE FROM ${q(physicalTable(db, f.document.id, table))} WHERE ID=1`,
+          )
+          .all();
+      const receipts = () =>
+        db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all();
+      expect(rows()).toEqual([{ COUNT: 1, NOTE: 'seed' }]);
+      const signal = vi.spyOn(RuleExecution.prototype, 'signalOwnerClose');
+      const result = await dispatch();
+      const conflict = await result.json();
+      const causes = signal.mock.calls.map(([, cause]) =>
+        'error' in cause ? cause.error.message : cause.origin,
+      );
+      signal.mockRestore();
+      expect(conflict, JSON.stringify({ conflict, causes, rows: rows() })).toMatchObject({
+        kind: 'checkpoint-conflict',
+      });
+      expect(rows()).toEqual([{ COUNT: 1, NOTE: 'S' }]);
+      const before = receipts();
+      expect(before).toHaveLength(1);
+      expect(await (await dispatch()).json()).toEqual(conflict);
+      expect(receipts()).toEqual(before);
+      expect(rows()).toEqual([{ COUNT: 1, NOTE: 'S' }]);
     } finally {
       await h.close();
     }

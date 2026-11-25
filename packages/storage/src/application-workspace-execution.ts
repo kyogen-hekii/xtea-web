@@ -56,10 +56,15 @@ export class WorkspaceExecution {
   #releaseTimer?: () => void;
   #modalResult?: ExecutionState;
   #retiringTimers = false;
+  #timerRetirement?: Promise<void>;
   #historyExpired = false;
 
   get hasDetachedTimer() {
-    return this.#wake !== undefined || this.#releaseTimer !== undefined;
+    return (
+      this.#wake !== undefined ||
+      this.#releaseTimer !== undefined ||
+      (this.#modalResult !== undefined && this.#timerRetirement !== undefined)
+    );
   }
 
   expireReplayHistory() {
@@ -389,21 +394,17 @@ export class WorkspaceExecution {
   }
 
   #failTimer(error: unknown) {
-    this.#finishTimerTurn();
-    this.#retiringTimers = true;
     this.#conflict = undefined;
     this.#set({
       status: this.#modalResult!.status,
       checkpointConflict: undefined,
       error: error instanceof Error ? error.message : String(error),
     });
-    // Do not await the task from its own delivery callback.
-    void this.#run.retireConsoles().then(
-      () => this.timerFinished?.(),
-      (cause: unknown) => {
-        this.#deliveryFailure ??= terminalHostError(cause);
-      },
-    );
+    // Do not await retirement from its own delivery callback. Keep the turn
+    // until the VM has been reclaimed, including on the failed tick path.
+    void this.retireTimers().catch((cause: unknown) => {
+      this.#deliveryFailure ??= terminalHostError(cause);
+    });
   }
 
   #settleHidden(outcome: BorrowedXf000Outcome) {
@@ -413,7 +414,7 @@ export class WorkspaceExecution {
     }
     const root = this.#modalResult!;
     this.#conflict = undefined;
-    this.#finishTimerTurn();
+    if (!this.#retiringTimers) this.#finishTimerTurn();
     this.#set(
       {
         status: root.status,
@@ -586,32 +587,34 @@ export class WorkspaceExecution {
     this.#conflict = undefined;
     this.#next = response<ExecutionState>();
     this.#set({ status: 'running', pending: undefined }, false);
-    if (conflict) {
-      // The checkpoint already delivered to the previous waiter. Await graph cleanup.
-      void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
-      this.#run.retireCheckpoint();
-    } else if (this.#console) {
-      // The visible offer has already resolved the previous graph delivery.
-      // Owner disposal produces a final outcome, not another console reply.
+    if (conflict || this.#console) {
+      // The old graph delivery has resolved. Retire under the host's owner
+      // token and await the final outcome, not a guest close or another reply.
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       await this.retireTimers();
     } else this.#reply?.reject(retireBorrowedWait);
     return this.#next.promise;
   }
 
-  async retireTimers(acknowledgeDisposal = false) {
+  retireTimers(acknowledgeDisposal = false) {
+    if (this.#timerRetirement) return this.#timerRetirement;
     this.#retiringTimers = true;
+    const retiring = (async () => {
+      try {
+        await this.#run.retireConsoles();
+        await this.#timerWork;
+      } finally {
+        this.#finishTimerTurn();
+        this.#timerRetirement = undefined;
+      }
+      this.#conflict = undefined;
+      if (this.#modalResult && this.state.checkpointConflict)
+        this.#set({ ...this.#modalResult, commits: this.state.commits }, false);
+      this.timerFinished?.(acknowledgeDisposal);
+    })();
+    this.#timerRetirement = retiring;
     this.#clearWake();
-    try {
-      await this.#run.retireConsoles();
-      await this.#timerWork;
-    } finally {
-      this.#finishTimerTurn();
-    }
-    this.#conflict = undefined;
-    if (this.#modalResult && this.state.checkpointConflict)
-      this.#set({ ...this.#modalResult, commits: this.state.commits }, false);
-    this.timerFinished?.(acknowledgeDisposal);
+    return retiring;
   }
 
   assertPresentation() {

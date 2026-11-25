@@ -827,15 +827,20 @@ export class RuleExecution {
   #ownerlessLogin = false;
   #loginStatus?: () => LoginScriptStatus;
 
-  #independent?: { admission: ReturnType<IndependentOperators>; notice?: (text: string) => void };
+  #independent?: {
+    admission: ReturnType<IndependentOperators>;
+    notice?: (text: string) => void;
+    admittedTurn?: () => boolean;
+  };
 
   bindIndependentOperators(
     admission: ReturnType<IndependentOperators>,
     notice?: (text: string) => void,
+    admittedTurn?: () => boolean,
   ) {
     if (this.vm || this.closed || this.#independent)
       throw new Error('Invalid independent operator binding.');
-    this.#independent = { admission, notice };
+    this.#independent = { admission, notice, admittedTurn };
     return this;
   }
 
@@ -1238,7 +1243,8 @@ export class RuleExecution {
               !this.ruleBodyTurns ||
               this.serializationTurns ||
               this.pendingHostControls ||
-              this.registeredProjection?.serializing
+              this.registeredProjection?.serializing ||
+              this.#independent?.admittedTurn?.() === false
             )
               throw new Error('Independent Session operator outside its rule turn.');
             this.countApi();
@@ -3746,6 +3752,8 @@ export type SyncReadOwner = Readonly<{
     bind: (view: DatabaseSync) => void;
     onReceipt: (receipt: WorkspaceCommitReceipt) => void;
     assertOffer: (rows: readonly { table: string; key: RecordValues }[]) => void;
+    independent?: IndependentOperators;
+    onNativeClose?: (returnCode: string) => void;
   }>;
 }>;
 export type SyncReadClosed = {
@@ -3798,7 +3806,7 @@ export type SyncReadEnding = Readonly<{
 type SyncActionEnding = SyncReadEnding &
   Readonly<{
     rewind: () => void;
-    close: () => void;
+    close: (origin?: 'statement-rollback') => void;
     log: (message: string) => void;
     hold: () => SyncOwnedLease;
   }>;
@@ -3980,6 +3988,8 @@ export function withOwnedReadRules<T, Prepared>(
       if (signal.origin === 'operator-constructor') log(signal.diagnostic);
       if (signal.origin === 'native-catch') log(signal.error.message);
     };
+    let realWriteTurn = false;
+    let statementRollbackClose = false;
     const main = new OwnerClose(
       fn.type,
       (signal) => {
@@ -3989,6 +3999,7 @@ export function withOwnedReadRules<T, Prepared>(
         if (fn.type === 'XF300') rewind();
         closing = closing || fn.type === 'XF200' || fn.type === 'XF310';
         closed = true;
+        if (fn.type === 'XF310') ownership.workspace?.onNativeClose?.('99');
       },
       binding,
     );
@@ -4067,11 +4078,23 @@ export function withOwnedReadRules<T, Prepared>(
         },
       },
     );
+    const independent = retainXf310 && ownership.workspace?.independent;
+    if (independent)
+      rules.bindIndependentOperators(
+        independent(
+          () => owner,
+          () => authorize(functionId),
+        ),
+        log,
+        () => realWriteTurn,
+      );
     rules.onGeneratedReadFailure = log;
     if (sublist) rules.setBatchEditing(true);
     const closedValue = (): SyncReadClosed => {
       const maps = rules!.snapshotMaps(true);
       validateReturnMap(maps.returnMap, functionId);
+      if (statementRollbackClose && maps.returnMap.RETURN_CODE === '99')
+        ownership.workspace?.onNativeClose?.('99');
       return {
         kind: 'closed',
         ...maps,
@@ -4119,7 +4142,14 @@ export function withOwnedReadRules<T, Prepared>(
           throw error;
         }
         try {
-          const decision = run(input);
+          const decision = (() => {
+            realWriteTurn = true;
+            try {
+              return run(input);
+            } finally {
+              realWriteTurn = false;
+            }
+          })();
           withView(() => {});
           const result =
             closed && !decision.step
@@ -4191,8 +4221,9 @@ export function withOwnedReadRules<T, Prepared>(
     });
     const ending: SyncActionEnding = {
       rewind,
-      close: () => {
+      close: (origin) => {
         closed = true;
+        statementRollbackClose = origin === 'statement-rollback';
       },
       log,
       hold: () => {

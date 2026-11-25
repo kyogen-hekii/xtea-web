@@ -3185,6 +3185,8 @@ export class ProjectStore {
           onReceipt: (receipt) => {
             if (receipt.changedRows) this.invalidateListingCache(project);
           },
+          onNativeClose: (returnCode) =>
+            registration.login?.lifecycle.observeFunctionClose({ functionId: fn, returnCode }),
           onDiagnostic: (message) => {
             authorize();
             try {
@@ -3564,6 +3566,9 @@ export class ProjectStore {
           authorize,
           authorizeApproval: authorize,
           workspace: {
+            independent: registration.independent,
+            onNativeClose: (returnCode) =>
+              registration.login?.lifecycle.observeFunctionClose({ functionId, returnCode }),
             bind: (view) => {
               bindSession(view, session, document, preparation);
               bindTransactionGuard(view, authorize);
@@ -4145,6 +4150,7 @@ export class ProjectStore {
         {
           coordinator,
           authorize,
+          independent: registration?.independent,
           onNativeClose: (returnCode) =>
             this.sessionWorkspaces
               .lookup(session.id)

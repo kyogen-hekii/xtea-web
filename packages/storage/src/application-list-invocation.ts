@@ -199,6 +199,7 @@ export type WorkspaceListControls = Readonly<{
   authorizeRetry: (conflict: WorkspaceMergeConflict) => void;
   onReceipt: (receipt: WorkspaceCommitReceipt) => void;
   onDiagnostic: (message: string) => void;
+  onNativeClose?: (returnCode: string) => void;
   history: (owner: TransactionOwner, values?: RecordValues) => RecordValues;
 }>;
 export type WorkspaceListConflict = Readonly<{ kind: 'checkpoint-conflict'; checkpointId: string }>;
@@ -612,6 +613,7 @@ export class OwnedListInvocation {
             if (signal.origin === 'native-catch') this.#log(signal.error.message);
             if (fn.type === 'XF100') rewind();
             this.#signal = true;
+            if (fn.type === 'XF110') this.workspace?.onNativeClose?.('99');
           },
           { coordinator: tx, owner },
         );

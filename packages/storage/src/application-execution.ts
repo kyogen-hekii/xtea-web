@@ -183,6 +183,7 @@ import {
   validateReturnMap,
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
+import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
 import {
   installIndependentOperators,
   type IndependentOperators,
@@ -832,7 +833,7 @@ export class BorrowedXf000Execution {
   #consoles = new Map<string, ParkedConsole>();
   readonly #consoleTasks = new Set<Promise<void>>();
   #retiringConsoles = false;
-  #retiredTimerCheckpoint?: TransactionOwner;
+  #retiredCheckpoint?: TransactionOwner;
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
     { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
@@ -953,10 +954,11 @@ export class BorrowedXf000Execution {
       else waiting.next.resolve(undefined);
     }
     this.#consoles.clear();
-    const parked = this.#parked;
-    if (parked && this.#rootFinished) this.#retireDetachedCheckpoint(parked.frame);
-    this.retireCheckpoint();
-    await Promise.all(this.#consoleTasks);
+    try {
+      this.retireCheckpoint();
+    } finally {
+      await Promise.all(this.#consoleTasks);
+    }
   }
 
   replyConsole(offer: BorrowedConsoleOffer, input: BorrowedTimerAction) {
@@ -1144,7 +1146,11 @@ export class BorrowedXf000Execution {
     const parked = this.#parked;
     if (!parked) return false;
     this.#parked = undefined;
-    parked.continuation.reject(retireBorrowedWait);
+    try {
+      this.#retireCheckpointFrame(parked.frame);
+    } finally {
+      parked.continuation.reject(retireBorrowedWait);
+    }
     return true;
   }
 
@@ -1316,8 +1322,8 @@ export class BorrowedXf000Execution {
                 ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
                 : this.#frame(frame, fn, input, transfer));
       const { RETURN_CODE: returnCode } = validateReturnMap(result.returnMap, fn.id);
-      // XF110 can return a Map without ever reaching its actual close boundary.
-      if (fn.type !== 'XF110' && typeof returnCode === 'string')
+      // XF110/XF200 can deliver a Map without taking the native error close.
+      if (fn.type !== 'XF110' && !record && typeof returnCode === 'string')
         this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
       return result;
@@ -1349,11 +1355,11 @@ export class BorrowedXf000Execution {
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
   }
 
-  #retireDetachedCheckpoint(frame: BorrowedFrame) {
-    // The host still has the parked owner token. Return it before rejecting
-    // Asyncify; an exception crossing QuickJS cannot carry this authority.
+  #retireCheckpointFrame(frame: BorrowedFrame) {
+    // Return the off-turn stack and its scopes without settling its SQL. Fence
+    // the VM even if disposal fails; QuickJS does not preserve error identity.
+    this.#retiredCheckpoint = frame.owner;
     this.#returnBorrow(frame);
-    this.#retiredTimerCheckpoint = frame.owner;
   }
 
   #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
@@ -1385,8 +1391,8 @@ export class BorrowedXf000Execution {
       this.#committed(outcome);
       return;
     }
-    if (this.#retiringConsoles && this.#rootFinished) {
-      this.#retireDetachedCheckpoint(frame);
+    if (this.#retiringConsoles) {
+      this.#retireCheckpointFrame(frame);
       throw retireBorrowedWait;
     }
     if (this.#listChild) {
@@ -2432,6 +2438,7 @@ export class BorrowedXf000Execution {
       'XF200',
       (signal) => {
         record!.signalRetainedClose();
+        this.#observeNativeClose(fn.id, '99');
         if (signal.origin === 'operator-constructor') append(this.#diagnostics, signal.diagnostic);
         if (signal.origin === 'native-catch') append(this.#diagnostics, signal.error.message);
       },
@@ -3959,7 +3966,9 @@ export class BorrowedXf000Execution {
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     let hostPending = false;
-    const checkpointRetired = () => this.#retiredTimerCheckpoint === frame.owner;
+    const checkpointRetired = () =>
+      this.#retiredCheckpoint !== undefined &&
+      (!this.#rootFinished || this.#retiredCheckpoint === frame.owner);
     vm.runtime.setInterruptHandler(
       () => !hostPending && (checkpointRetired() || Date.now() > deadline),
     );
@@ -3998,6 +4007,10 @@ export class BorrowedXf000Execution {
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
     let errorReader: QuickJSHandle | undefined;
     const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
+      if (checkpointRetired()) {
+        (result.error ?? result.value).dispose();
+        throw retireBorrowedWait;
+      }
       if (this.#failure) {
         (result.error ?? result.value).dispose();
         throw this.#failure;
@@ -4270,6 +4283,20 @@ export class BorrowedXf000Execution {
                 throw unportedBorrow('independent Session TableOperator');
               return wire(
                 this.#manual(frame, (view) => {
+                  const { request } = input;
+                  if (!request.renderSql && !request.resolveTable) {
+                    try {
+                      const result = executeWorkspaceOperator(view, {
+                        input: request,
+                        functionId: fn.id,
+                        statement: { notice: appendLog },
+                      });
+                      if (result !== undefined) return result;
+                    } catch (error) {
+                      if (error instanceof IndependentNativeException) throw error.error;
+                      throw error;
+                    }
+                  }
                   const turn = frame.statements?.turn;
                   if (!turn)
                     return executeTableOperator(view, document, input.request, fn.id, {

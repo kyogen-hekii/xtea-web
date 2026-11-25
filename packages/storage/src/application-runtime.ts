@@ -5434,6 +5434,7 @@ type DirectRecordOwner = SyncReadOwner & {
   bindView: (view: DatabaseSync) => () => void;
   reserve?: (attemptId: string) => () => void;
   onNativeClose?: (returnCode: string) => void;
+  independent?: import('./application-independent-operators').IndependentOperators;
   notice?: (message: string) => void;
   reserveNumbers?: () => RecordValues;
 };
@@ -5702,6 +5703,14 @@ async function runSyncRecordWrite(
       withView,
       ownership.notice ?? (() => {}),
     ));
+    if (ownership.independent)
+      vm.bindIndependentOperators(
+        ownership.independent(
+          () => owner,
+          () => ownership.authorize(functionId),
+        ),
+        ownership.notice,
+      );
     await vm.enableAsync(async ({ action, args }) => {
       withView(() => {});
       switch (action) {
@@ -8480,7 +8489,7 @@ export class AggregateFrame {
     ending: SyncReadEnding & {
       rewind: () => void;
       log: (message: string) => void;
-      close: () => void;
+      close: (origin?: 'statement-rollback') => void;
     },
     image: RetainedRemovalImage,
     removal?: RetainedRemovalCheck,
@@ -8496,7 +8505,7 @@ export class AggregateFrame {
       ending.rewind();
       ending.log(error.message);
       this.rules.mergeReturnMap({ RETURN_CODE: '99' });
-      ending.close();
+      ending.close('statement-rollback');
     };
     const writeTurn: RetainedAggregateWriteTurn = {
       onReferenceFault,
