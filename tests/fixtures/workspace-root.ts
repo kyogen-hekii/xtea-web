@@ -3,7 +3,10 @@ import { newFunction } from '@xtea/model';
 import { headerExecutionFixture, headerRule } from './header-execution';
 import { headerReadCountNativeXml } from './header-read-count';
 
-export function workspaceRootFixture(imported: boolean) {
+export function workspaceRootFixture(
+  imported: boolean,
+  configure?: (fixture: ReturnType<typeof headerExecutionFixture>) => void,
+) {
   const fixture = headerExecutionFixture('WorkspaceRoot');
   const { root, child, table, header } = fixture;
   const write = (title: string) => `
@@ -25,6 +28,7 @@ export function workspaceRootFixture(imported: boolean) {
     instance.returnMap.put('TITLE',String(op.getValueOf('TITLE')));
     if(mode==='commit') instance.commit();`;
   header.details[0]!.scripts = [headerRule(write('B'), 'BR')];
+  configure?.(fixture);
   let definition = fixture.definition;
   if (imported) {
     const { bundle, sources } = importLegacyFiles({

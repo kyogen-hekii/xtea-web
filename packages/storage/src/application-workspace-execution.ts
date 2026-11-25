@@ -10,6 +10,7 @@ import {
   type ExecutionFrameObserver,
 } from './application-execution';
 import { StorageError } from './errors';
+import type { WorkspaceMergeConflict } from './application-workspace-port';
 
 const unavailable = (..._args: unknown[]): never => {
   throw new StorageError('このワークスペース実行では使用できない操作です。', 422);
@@ -54,7 +55,12 @@ export class WorkspaceExecution {
   #next = response<ExecutionState>();
   #reply?: { reject: (error: unknown) => void; send: (input: ExecutionReply) => void };
   readonly #replies = new Map<string, { input: ExecutionReply; result: Promise<ExecutionState> }>();
-  #conflict = false;
+  #conflict?: WorkspaceMergeConflict;
+  #originalConflict?: ExecutionState;
+  readonly #retryAttempts = new Map<
+    string,
+    { checkpointId: string; result: Promise<ExecutionState> }
+  >();
   #cancelled?: string;
 
   constructor(
@@ -80,8 +86,13 @@ export class WorkspaceExecution {
         ...options,
         frameObserver: {
           enter: (frame) => {
-            this.observer?.enter(frame);
             this.#frames.push(frame);
+            try {
+              this.observer?.enter(frame);
+            } catch (error) {
+              this.#frames.pop();
+              throw error;
+            }
           },
           leave: (frame) => {
             this.#frames.pop();
@@ -90,7 +101,16 @@ export class WorkspaceExecution {
         },
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
-            if (!reply.cancel) unavailable(); // W1a only admits passive record exit.
+            if (
+              !reply.cancel &&
+              !(
+                dialog.kind === 'record' &&
+                dialog.mode === 'EDIT' &&
+                (reply.action ?? 'save') === 'save' &&
+                dialog.actions.includes('save')
+              )
+            )
+              unavailable();
             return reply;
           }),
         header: ({ stepId, dialog }) =>
@@ -147,7 +167,11 @@ export class WorkspaceExecution {
   start() {
     const initial = this.#next.promise;
     void this.#run.start().then(
-      (outcome) => this.#settle(outcome),
+      (outcome) => {
+        this.#settle(outcome);
+        if (outcome.kind === 'merge-conflict' && !this.#replies.size)
+          this.#originalConflict = this.snapshot();
+      },
       (error: unknown) => this.#fail(error),
     );
     return initial;
@@ -172,8 +196,16 @@ export class WorkspaceExecution {
       errorDiagnostics: [...outcome.diagnostics],
     };
     if (outcome.kind === 'merge-conflict' && !this.#cancelled) {
-      this.#conflict = true;
-      this.#set({ ...metadata, status: 'waiting', pending: undefined, error: outcome.message });
+      this.#conflict = outcome.conflict;
+      // Do not serialize the port's internal dependency reason, identity or epoch.
+      const message = 'Not committed; pending work retained.';
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        pending: undefined,
+        error: message,
+        checkpointConflict: { checkpointId: outcome.conflict.checkpoint.checkpointId, message },
+      });
       return;
     }
     if (outcome.kind === 'returned') {
@@ -195,7 +227,7 @@ export class WorkspaceExecution {
 
   #terminal(state: Partial<ExecutionState>) {
     this.#reply = undefined;
-    this.#set({ ...state, pending: undefined }, false);
+    this.#set({ ...state, pending: undefined, checkpointConflict: undefined }, false);
     try {
       this.finished(this.state);
     } finally {
@@ -222,12 +254,48 @@ export class WorkspaceExecution {
     return this.#next.promise;
   }
 
+  retryCheckpoint(checkpointId: string, retryId: string) {
+    this.assertPresentation();
+    const prior = this.#retryAttempts.get(retryId);
+    if (prior) {
+      if (prior.checkpointId !== checkpointId)
+        throw new StorageError('同じ再試行IDは使用できません。', 409);
+      return prior.result;
+    }
+    const conflict = this.#conflict;
+    if (
+      !conflict ||
+      conflict.checkpoint.checkpointId !== checkpointId ||
+      this.#retryAttempts.size >= 128
+    )
+      throw new StorageError('この確定要求は終了しています。', 409);
+    // Admission/authorization may refuse synchronously. Do not consume any local
+    // state or record a retry until the graph actually accepts it.
+    const delivery = this.#run.retryCheckpoint(retryId, conflict);
+    this.#conflict = undefined;
+    const next = (this.#next = response<ExecutionState>());
+    this.#set({ status: 'running', error: undefined, checkpointConflict: undefined }, false);
+    this.#retryAttempts.set(retryId, { checkpointId, result: next.promise });
+    void delivery.then(
+      (outcome) => this.#settle(outcome),
+      (error: unknown) => this.#fail(error),
+    );
+    return next.promise;
+  }
+
+  replayStart() {
+    this.assertPresentation();
+    return this.#originalConflict
+      ? Promise.resolve(structuredClone(this.#originalConflict))
+      : this.nextState();
+  }
+
   async cancel(message = '処理を中止しました。') {
     while (this.state.status === 'running') await this.nextState();
     if (this.state.status !== 'waiting') return this.snapshot();
     this.#cancelled = message;
     const conflict = this.#conflict;
-    this.#conflict = false;
+    this.#conflict = undefined;
     this.#next = response<ExecutionState>();
     this.#set({ status: 'running', pending: undefined }, false);
     if (conflict) {

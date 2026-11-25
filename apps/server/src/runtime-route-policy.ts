@@ -72,6 +72,7 @@ export function classifyRuntimeProjectRoute(
   path: string,
   project: string,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): RuntimeProjectRoute | undefined {
   const parts = path.split('/');
   if (parts[0] !== '' || parts[1] !== 'api' || parts[2] !== 'projects' || parts[4] !== 'execute')
@@ -107,7 +108,11 @@ export function classifyRuntimeProjectRoute(
     const runId = segment(tail[1]);
     if (runId && uuid(runId)) {
       const operation = tail.slice(2).join('/');
-      if (retained.has(method + ' ' + operation)) return { kind: 'retained', runId, operation };
+      if (
+        retained.has(method + ' ' + operation) ||
+        (privateCheckpointRetry && method === 'POST' && operation === 'checkpoint/retry')
+      )
+        return { kind: 'retained', runId, operation };
       if (
         method === 'GET' &&
         tail.length === 5 &&
@@ -141,6 +146,7 @@ export function classifyRuntimeProjectRoute(
  * one, and use Hono's decoded path only to mask retained-run denials as 404. */
 export function runtimeProjectAllowlist(
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
@@ -152,7 +158,13 @@ export function runtimeProjectAllowlist(
       (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password'));
     if (
       ownAccount ||
-      classifyRuntimeProjectRoute(method, path, principal.project, privateRecordPatch)
+      classifyRuntimeProjectRoute(
+        method,
+        path,
+        principal.project,
+        privateRecordPatch,
+        privateCheckpointRetry,
+      )
     )
       return next();
     const retained = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(c.req.path);

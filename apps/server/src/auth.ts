@@ -297,6 +297,7 @@ export function admission(
   origins: string[],
   runtime?: RuntimeSessions,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const path = c.req.path,
@@ -360,6 +361,7 @@ export function admission(
             new URL(c.req.url).pathname,
             principal.project,
             privateRecordPatch,
+            privateCheckpointRetry,
           )
         )
       )

@@ -5397,9 +5397,12 @@ export type SyncRecordOutcome =
     };
 
 type DirectRecordOwner = SyncReadOwner & {
-  authorizeRetry: (functionId: string) => void;
+  authorizeRetry: (functionId: string, conflict?: WorkspaceMergeConflict) => void;
   bindView: (view: DatabaseSync) => () => void;
+  reserve?: () => () => void;
 };
+
+const retireDirectRecord = terminalHostError(new Error('Direct XF200 retired.'));
 
 function recordDelivery<T>() {
   let resolve!: (value: T) => void;
@@ -5423,6 +5426,12 @@ export function openSyncRecordOwner(
     input: RecordWrite;
     delivery: ReturnType<typeof recordDelivery<SyncRecordOutcome>>;
     parked?: () => void;
+    cancel?: () => void;
+    closing?: boolean;
+    finished?: Promise<void>;
+    conflict?: WorkspaceMergeConflict;
+    original?: Promise<SyncRecordOutcome>;
+    retries?: Map<string, Promise<SyncRecordOutcome>>;
   };
   const turns = new Map<string, Turn>();
   let active: Turn | undefined;
@@ -5431,22 +5440,40 @@ export function openSyncRecordOwner(
     definitionId: ownership.coordinator.session.definitionId,
     definitionRevision: ownership.coordinator.session.definitionRevision,
     functionId,
+    async close() {
+      const running = active;
+      if (!running) return;
+      running.closing = true;
+      running.cancel?.();
+      await running.finished;
+    },
     run(
       operation: SyncRecordOperation,
       id: string,
       input: RecordWrite,
-      retry = false,
+      retry: boolean | string = false,
     ): Promise<SyncRecordOutcome> {
       ownership.authorize(functionId);
       const prior = turns.get(id);
       if (prior) {
         if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
           throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+        if (typeof retry === 'string') {
+          const retries = (prior.retries ??= new Map());
+          const repeated = retries.get(retry);
+          if (repeated) return repeated;
+          if (!prior.parked || !prior.conflict || retries.size >= 128)
+            throw new StorageError('単票の確定要求が見つかりません。', 409);
+          ownership.authorizeRetry(functionId, prior.conflict);
+          prior.parked();
+          retries.set(retry, prior.delivery.promise);
+          return prior.delivery.promise;
+        }
         if (retry) {
-          ownership.authorizeRetry(functionId);
+          ownership.authorizeRetry(functionId, prior.conflict);
           prior.parked?.();
         }
-        return prior.delivery.promise;
+        return !retry && prior.original ? prior.original : prior.delivery.promise;
       }
       if (retry || active || turns.size >= 128)
         throw new StorageError('単票の操作を続行できません。', 409);
@@ -5456,28 +5483,38 @@ export function openSyncRecordOwner(
         input: request,
         delivery: recordDelivery<SyncRecordOutcome>(),
       };
+      const release = ownership.reserve?.();
       turns.set(id, turn);
       active = turn;
       const settle = (result: SyncRecordOutcome | Error) => {
         active = undefined;
+        release?.();
         if (result instanceof Error) turn.delivery.reject(result);
         else turn.delivery.resolve(result);
       };
-      void runSyncRecordWrite(
+      turn.finished = runSyncRecordWrite(
         ownership,
         functionId,
         operation,
         request,
         onCommit,
         (conflict, retryCheckpoint) => {
+          if (turn.closing) return Promise.reject(retireDirectRecord);
+          turn.conflict = conflict;
+          if (ownership.reserve) turn.original ??= turn.delivery.promise;
           const continuation = recordDelivery<TransactionCheckpointOutcome>();
           turn.parked = () => {
             const outcome = retryCheckpoint();
             if (outcome.kind === 'refused')
               throw new StorageError('単票の確定を再開できません。', 409);
             turn.parked = undefined;
+            turn.cancel = undefined;
             turn.delivery = recordDelivery<SyncRecordOutcome>();
             continuation.resolve(outcome);
+          };
+          turn.cancel = () => {
+            turn.cancel = turn.parked = undefined;
+            continuation.reject(retireDirectRecord);
           };
           turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
           return continuation.promise;
@@ -5542,7 +5579,11 @@ async function runSyncRecordWrite(
   };
   const releaseView = () => {
     unbind?.();
-    if (coordinator.activeEpoch(owner) && coordinator.retire(owner).kind !== 'returned')
+    const returned = coordinator.retire(owner);
+    if (
+      returned.kind !== 'returned' &&
+      !(returned.kind === 'refused' && returned.reason === 'stale')
+    )
       throw terminalHostError(new Error('Direct XF200 could not return its borrow.'));
   };
   const checkpoint = async (explicit: boolean) => {
@@ -5588,9 +5629,10 @@ async function runSyncRecordWrite(
   let dispatched = false;
   let validationRefusal = false;
   try {
-    const { db, ctx } = withView((view) => {
-      assertTransactionCheckpointAllowed(view);
+    const { db, ctx } = coordinator.manual(owner, (view) => {
       unbind = ownership.bindView(view);
+      check(view);
+      assertTransactionCheckpointAllowed(view);
       pinned = view;
       const ctx = context(view, functionId);
       if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
@@ -5744,6 +5786,7 @@ async function runSyncRecordWrite(
     };
   } catch (error) {
     if (
+      error !== retireDirectRecord &&
       (isTerminalHostError(error) || (dispatched && !validationRefusal)) &&
       coordinator.activeEpoch(owner)
     ) {

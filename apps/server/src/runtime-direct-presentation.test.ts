@@ -25,6 +25,8 @@ import { ProjectStore, StorageError } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { syncRecordFixture } from '../../../tests/fixtures/sync-record-owner';
+import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
+import type { ExecutionState } from '@xtea/model';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
@@ -141,6 +143,335 @@ async function fixture() {
     },
   };
 }
+
+test.each([
+  ['explicit', false, false],
+  ['explicit', true, false],
+  ['automatic', false, false],
+  ['automatic', true, false],
+  ['create', false, false],
+  ['create', true, false],
+  ['update', false, false],
+  ['update', true, false],
+  ['delete', false, false],
+  ['delete', true, false],
+  ['explicit', false, true],
+] as const)(
+  'W1b real %s conflict (imported=%s, rebase fault=%s)',
+  async (kind, imported, failRebase) => {
+    const root = scratch();
+    let resolutionGranted = false;
+    const f = workspaceRootFixture(imported, ({ child }) => {
+      child.scripts[0]!.text = child.scripts[0]!.text.replace(
+        "if(mode==='commit') instance.commit();",
+        `if(mode==='commit') {
+        instance.setStatusMessage('before checkpoint');
+        try { instance.commit(); instance.setStatusMessage('after checkpoint'); }
+        catch(e) { instance.setStatusMessage('guest catch'); }
+        finally { instance.setStatusMessage('guest finally'); }
+      }`,
+      );
+    });
+    f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.writer, f.read, f.edit] }];
+    const seed = new ProjectStore(root);
+    const project = seed.create({ name: 'Retained merge' }).id;
+    seed.saveApplication(project, 0, f.definition);
+    seed.applyApplication(project, 1, f.document.id);
+    for (const CODE of ['A', 'X'])
+      seed.writeApplicationRecord(project, f.edit, 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, CODE, TITLE: 'seed ' + CODE },
+      });
+    await seed.closeExecutions();
+    const store = new ProjectStore(root);
+    store.enableSessionWorkspaceRoots(
+      ({ project: id, functionId }) =>
+        resolutionGranted &&
+        id === project &&
+        functionId === (kind === 'explicit' ? f.read : f.edit),
+    );
+    const origin = 'http://localhost';
+    const path = join(root, project, 'data.sqlite3');
+    try {
+      await setupOwner(root, 'owner', 'fixture secret password');
+      const users = new ProjectUsers(root);
+      users.create(project, profile('alice'), await createStrongCredential('fixture password'));
+      const app = createApp(store, [origin]);
+      const post = (body: object, headers: Record<string, string> = {}) => ({
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+      const owner = await app.request(
+        origin + '/api/auth/login',
+        post({ id: 'owner', password: 'fixture secret password' }),
+      );
+      expect(owner.status).toBe(200);
+      const ownerHeaders = {
+        cookie: owner.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+        'x-xtea-tab': randomUUID(),
+      };
+      const login = await app.request(
+        origin + '/api/auth/runtime/login',
+        post({ project, id: 'alice', password: 'fixture password' }),
+      );
+      expect(login.status).toBe(200);
+      const runtimeHeaders = {
+        cookie: login.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime as string,
+      };
+      const headers = imported ? runtimeHeaders : ownerHeaders;
+      const foreign = { ...headers, 'x-xtea-tab': randomUUID() };
+      const base = origin + '/api/projects/' + project + '/execute/';
+      const launch = (fn: string, parameters = {}, requestId = randomUUID()) =>
+        app.request(
+          base + fn + '/start',
+          post({ requestId, definitionRevision: 1, parameters }, headers),
+        );
+      const stateOf = async (result: Response): Promise<ExecutionState> => {
+        expect(result.status, await result.clone().text()).toBe(200);
+        return result.json();
+      };
+      using observer = new DatabaseSync(path);
+      const name = quoteIdentifier(physicalTable(observer, f.document.id, f.header.table));
+      const image = (db: DatabaseSync) => ({
+        rows: db.prepare(`SELECT rtrim(CODE) AS CODE,TITLE FROM ${name} ORDER BY CODE`).all(),
+        audit: db.prepare('SELECT id, operation FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+      });
+      const receipts = () =>
+        observer
+          .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+          .all()
+          .map(({ body }) => JSON.parse(String(body)));
+      const direct = kind !== 'explicit' && kind !== 'automatic';
+      const attempt = randomUUID();
+      let sendDirect:
+        | ((retry?: string, sender?: typeof headers) => Promise<Response> | Response)
+        | undefined;
+      let dispatch: () => Promise<Response> | Response;
+      if (direct) {
+        expect(await stateOf(await launch(f.read))).toMatchObject({ status: 'completed' });
+        const before = store.applicationRecord(project, f.edit, f.key, 'fixture-B');
+        const data: RecordWrite = {
+          definitionRevision: 1,
+          ...(kind === 'create'
+            ? { values: { ...f.key, CODE: 'C', TITLE: 'new' } }
+            : {
+                key: f.key,
+                revision: before.revision,
+                values: kind === 'update' ? { TITLE: 'A' } : {},
+              }),
+        };
+        sendDirect = (retry, sender = headers) =>
+          app.request(base + f.edit + '/records', {
+            ...post(data, {
+              ...sender,
+              'x-xtea-record-attempt': attempt,
+              ...(retry ? { 'x-xtea-record-retry': retry } : {}),
+            }),
+            method: kind === 'delete' ? 'DELETE' : kind === 'update' ? 'PUT' : 'POST',
+          });
+        dispatch = () => sendDirect!();
+      } else if (kind === 'explicit') {
+        const written = await stateOf(await launch(f.writer));
+        expect(written, JSON.stringify(written)).toMatchObject({
+          status: 'completed',
+          commits: 0,
+        });
+        const requestId = randomUUID();
+        dispatch = () => launch(f.read, { MODE: 'commit' }, requestId);
+      } else {
+        const wait = await stateOf(await launch(f.edit, { ...f.key, INSTANCE_MODE: 'EDIT' }));
+        expect(wait, JSON.stringify(wait)).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: 'record' } },
+        });
+        dispatch = () =>
+          app.request(
+            base + 'runs/' + wait.id + '/reply',
+            post(
+              {
+                stepId: wait.pending!.stepId,
+                action: 'save',
+                values: { [f.header.table + '.TITLE']: 'A' },
+              },
+              headers,
+            ),
+          );
+      }
+      const session = [
+        ...(store as unknown as { sessions: Map<string, { id: string }> }).sessions.values(),
+      ][0]!;
+      const registration = store.sessionWorkspaces.lookup(session.id)!;
+      const commit = registration.port.commit.bind(registration.port);
+      const privateImages: ReturnType<typeof image>[] = [];
+      const conflicts: string[] = [];
+      vi.spyOn(registration.port, 'commit').mockImplementation((request) => {
+        if (request.session.sessionId === session.id) privateImages.push(image(registration.view));
+        const result = commit(request);
+        if (result.kind === 'merge-conflict') conflicts.push(result.reason);
+        return result;
+      });
+      const rewind = vi.spyOn(registration.port, 'rewind');
+      const initial = image(observer);
+      // B commits after A captured its baseline. On the automatic path use a
+      // different key, so the draft's offered row itself has not changed.
+      const target = kind === 'explicit' ? 'A' : 'X';
+      const key = { ...f.key, CODE: target };
+      const rawBaseline = observer
+        .prepare(`SELECT * FROM ${name} WHERE rtrim(CODE)=?`)
+        .get(target)!;
+      const prior = store.applicationRecord(project, f.edit, key, 'fixture-B');
+      const b = await app.request(base + f.edit + '/records', {
+        ...post(
+          {
+            definitionRevision: 1,
+            key,
+            revision: prior.revision,
+            values: { TITLE: 'changed by B' },
+          },
+          {
+            ...foreign,
+            'x-xtea-record-attempt': randomUUID(),
+          },
+        ),
+        method: 'PUT',
+      });
+      expect(b.status, await b.clone().text()).toBe(200);
+      const outside = image(observer);
+      const bReceipts = receipts();
+      expect(bReceipts).toMatchObject([{ changedRows: 1, auditRows: 1 }]);
+      const first = await dispatch();
+      expect(first.status, await first.clone().text()).toBe(direct ? 409 : 200);
+      const conflict: ExecutionState = await first.json();
+      if (direct) {
+        expect(conflict).toMatchObject({ kind: 'checkpoint-conflict' });
+        expect(conflict).not.toHaveProperty('record');
+        expect(conflict).not.toHaveProperty('deleted');
+      } else
+        expect(conflict).toMatchObject({
+          status: 'waiting',
+          commits: 0,
+          checkpointConflict: { message: 'Not committed; pending work retained.' },
+        });
+      expect(conflict).not.toHaveProperty('result');
+      if (!direct) {
+        expect(conflict.logs).not.toContain('guest catch');
+        expect(conflict.logs).not.toContain('guest finally');
+        expect(conflict.logs).not.toContain('after checkpoint');
+      }
+      expect(image(observer)).toEqual(outside);
+      expect(receipts()).toEqual(bReceipts);
+      expect(privateImages).toHaveLength(1);
+      if (kind === 'create')
+        expect(privateImages[0]?.rows).toContainEqual({ CODE: 'C', TITLE: 'new' });
+      else if (kind === 'delete')
+        expect(privateImages[0]?.rows).toEqual([{ CODE: 'X', TITLE: 'seed X' }]);
+      else expect(privateImages[0]?.rows[0]).toEqual({ CODE: 'A', TITLE: 'A' });
+      expect(privateImages[0]?.audit).toHaveLength(initial.audit.length + 1);
+      expect(privateImages[0]?.versions).not.toEqual(initial.versions);
+      const input = {
+        checkpointId: conflict.checkpointConflict?.checkpointId,
+        retryId: randomUUID(),
+      };
+      const retry = (sender = headers, retryId = input.retryId) =>
+        sendDirect
+          ? sendDirect(retryId, sender)
+          : app.request(
+              base + 'runs/' + conflict.id + '/checkpoint/retry',
+              post({ ...input, retryId }, sender),
+            );
+      expect((await retry(foreign)).status).toBe(direct ? 409 : 404);
+      expect((await retry()).status).toBe(401);
+      expect(await (await dispatch()).json()).toEqual(conflict);
+      expect(privateImages).toHaveLength(1);
+      expect((await launch(f.writer)).status).toBe(409);
+      const peer = await stateOf(
+        await app.request(
+          base + f.read + '/start',
+          post({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }, foreign),
+        ),
+      );
+      expect(peer).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: { TITLE: target === 'A' ? 'changed by B' : 'seed A' },
+      });
+      resolutionGranted = true;
+      const stillBlocked = randomUUID();
+      const blockedResponse = await retry(headers, stillBlocked);
+      expect(blockedResponse.status).toBe(409);
+      const blockedBody = await blockedResponse.json();
+      expect(await (await retry(headers, stillBlocked)).json()).toEqual(blockedBody);
+      expect(receipts()).toEqual(bReceipts);
+      expect(privateImages).toEqual([privateImages[0], privateImages[0]]);
+      // Resolution fixture, not a product overwrite policy: restore the exact
+      // pre-B dependency, since raw-view reads conservatively validate history
+      // and key versions as well as business values.
+      observer.exec('BEGIN IMMEDIATE');
+      const restoreColumns = Object.keys(rawBaseline).filter(
+        (column) => !['CODE', 'TENANT'].includes(column),
+      );
+      observer
+        .prepare(
+          `UPDATE ${name} SET ${restoreColumns.map((column) => quoteIdentifier(column) + '=?').join(',')} WHERE rtrim(CODE)=?`,
+        )
+        .run(...restoreColumns.map((column) => rawBaseline[column]!), target);
+      observer.prepare('DELETE FROM xtea_app_history WHERE id=?').run(outside.audit.at(-1)!.id!);
+      for (const row of initial.versions)
+        observer
+          .prepare(
+            'UPDATE xtea_app_versions SET token=? WHERE document=? AND table_id=? AND record_key=?',
+          )
+          .run(row.token!, row.document!, row.table_id!, row.record_key!);
+      observer.exec('COMMIT');
+      expect(image(observer)).toEqual(initial);
+      if (failRebase)
+        vi.spyOn(registration.port, 'rebase').mockReturnValueOnce({
+          kind: 'failed',
+          cause: new Error('fixture: rebase failed after receipt'),
+        });
+      const resumed = await retry();
+      expect(resumed.status, conflicts.join('; ') + ' ' + (await resumed.clone().text())).toBe(
+        kind === 'create' ? 201 : 200,
+      );
+      const done = await resumed.json();
+      if (failRebase) {
+        expect(done).toMatchObject({
+          status: 'failed',
+          commits: 1,
+          error: 'fixture: rebase failed after receipt',
+        });
+        expect(done).not.toHaveProperty('result');
+        expect(done.logs).not.toContain('after checkpoint');
+      } else if (kind === 'delete') expect(done).toEqual({ deleted: true });
+      else if (direct)
+        expect(done).toMatchObject({
+          record: { key: { ...f.key, CODE: kind === 'create' ? 'C' : 'A' } },
+        });
+      else
+        expect(done).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: { RETURN_CODE: kind === 'automatic' ? '20' : '00' },
+        });
+      if (kind === 'explicit' && !failRebase)
+        expect(done.logs).toEqual(['before checkpoint', 'after checkpoint', 'guest finally']);
+      expect(await (await retry()).json()).toEqual(done);
+      expect(await (await dispatch()).json()).toEqual(conflict);
+      expect(await (await retry(headers, stillBlocked)).json()).toEqual(blockedBody);
+      expect(privateImages).toEqual([privateImages[0], privateImages[0], privateImages[0]]);
+      expect(rewind).not.toHaveBeenCalled();
+      expect(receipts()).toMatchObject([...bReceipts, { changedRows: 1, auditRows: 1 }]);
+      expect(image(observer)).toEqual(privateImages[0]);
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 for (const imported of [false, true]) {
   test(`5b public imported=${imported}: private headers are ignored without a resolver`, async () => {

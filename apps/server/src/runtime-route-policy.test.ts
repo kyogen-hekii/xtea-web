@@ -54,6 +54,21 @@ function paths() {
   ] as const;
 }
 
+test('checkpoint retry is private and remains an exact retained-run route', () => {
+  const path = `${base}/runs/${run}/checkpoint/retry`;
+  expect(classifyRuntimeProjectRoute('POST', path, project)).toBeUndefined();
+  expect(classifyRuntimeProjectRoute('POST', path, project, false, true)).toEqual({
+    kind: 'retained',
+    runId: run,
+    operation: 'checkpoint/retry',
+  });
+  expect(classifyRuntimeProjectRoute('POST', path, other, false, true)).toBeUndefined();
+  expect(classifyRuntimeProjectRoute('GET', path, project, false, true)).toBeUndefined();
+  expect(
+    classifyRuntimeProjectRoute('POST', path.replace('/retry', '/%72etry'), project, false, true),
+  ).toBeUndefined();
+});
+
 test('classifies every actual direct function method, and every proposed safe/retained operation', () => {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-route-policy-'));

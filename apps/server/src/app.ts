@@ -381,7 +381,7 @@ export function createApp(
     operation: 'create' | 'update' | 'delete',
     input: RecordWrite,
   ) => {
-    if (!options.directRecord) return; // Public handlers have never interpreted these headers.
+    if (!options.directRecord && !store.sessionWorkspaceRootsEnabled) return; // Public handlers ignore private headers.
     const project = c.req.param('id')!;
     const functionId = c.req.param('functionId')!;
     const client = c.get('runtimeClient');
@@ -392,7 +392,11 @@ export function createApp(
     };
     const attempt = c.req.header('x-xtea-record-attempt');
     const retry = c.req.header('x-xtea-record-retry');
-    const registered = options.directRecord(project, client, functionId, authorize);
+    if (store.sessionWorkspaceRootsEnabled && !z.uuid().safeParse(attempt).success)
+      throw new StorageError('単票の操作IDを確認してください。', 422);
+    const registered =
+      options.directRecord?.(project, client, functionId, authorize) ??
+      store.openWorkspaceDirectRecord(project, client, functionId, authorize);
     if (
       !registered ||
       registered.projectId !== project ||
@@ -411,9 +415,14 @@ export function createApp(
     )
       throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
     const id = z.uuid().safeParse(attempt);
-    if (!id.success || (retry !== undefined && retry !== '1'))
+    const real = store.sessionWorkspaceRootsEnabled;
+    if (
+      !id.success ||
+      (retry !== undefined && !(real ? z.uuid().safeParse(retry).success : retry === '1'))
+    )
       throw new StorageError('単票の操作IDを確認してください。', 422);
-    const run = () => registered.run(operation, id.data, input, retry === '1');
+    const run = () =>
+      registered.run(operation, id.data, input, real ? (retry ?? false) : retry === '1');
     const result = await (principal.role === 'runtime'
       ? runtimePresentation.writeRecordOnOwner(
           principal,
@@ -500,11 +509,20 @@ export function createApp(
   });
   // All API routes, including sub-apps and unknown paths, pass this boundary
   // before runtime cookies, request bodies or project stores are touched.
-  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions, !!options.directRecord);
+  const admit = admission(
+    ownerSessions,
+    allowedOrigins,
+    runtimeSessions,
+    !!options.directRecord,
+    store.sessionWorkspaceRootsEnabled,
+  );
   app.use('/api/*', admit);
   // Defense in depth: runtime admission and this independent middleware both
   // enforce the exact project-route allowlist before any allocation.
-  app.use('/api/*', runtimeProjectAllowlist(!!options.directRecord));
+  app.use(
+    '/api/*',
+    runtimeProjectAllowlist(!!options.directRecord, store.sessionWorkspaceRootsEnabled),
+  );
   // A supplied runtime label must never be accepted under an owner cookie on
   // any API path, including project creation or other control-plane routes.
   app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
@@ -1244,6 +1262,23 @@ export function createApp(
                 c.get('runtimeClient'),
               ),
         );
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/checkpoint/retry',
+      async (c, next) => (store.sessionWorkspaceRootsEnabled ? next() : c.notFound()),
+      retainedJsonBody(z.object({ checkpointId: z.uuid(), retryId: z.uuid() }).strict()),
+      async (c) => {
+        const principal = c.get('principal');
+        const project = c.req.param('id');
+        const run = c.req.param('executionId');
+        const client = c.get('runtimeClient');
+        const input = c.req.valid('json');
+        const state =
+          principal.role === 'runtime'
+            ? await runtimePresentation.retryCheckpoint(principal, project, client, run, input)
+            : await store.retryExecutionCheckpoint(project, run, input, client);
+        return c.json(state, state.checkpointConflict ? 409 : 200);
       },
     )
     .post(

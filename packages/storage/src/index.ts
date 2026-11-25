@@ -14,7 +14,16 @@ import {
 } from './application-table-operator';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
+import type { WorkspaceMergeConflict } from './application-workspace-port';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
+type WorkspaceRetryAuthority = (
+  request: Readonly<{
+    project: string;
+    client: string;
+    functionId: string;
+    conflict: WorkspaceMergeConflict;
+  }>,
+) => boolean;
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
 export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
 import { HostChooser, type HostChooserInput } from './host-chooser';
@@ -794,11 +803,16 @@ export class ProjectStore {
   private readonly workspaceTurns = new Map<string, string>();
   readonly sessionWorkspaces = new ApplicationSessionWorkspaces();
   #workspaceEnabled = false;
+  #authorizeWorkspaceRetry?: WorkspaceRetryAuthority;
+  get sessionWorkspaceRootsEnabled() {
+    return this.#workspaceEnabled;
+  }
   /** Trusted host opt-in, before opening any execution Session. No request can enable it. */
-  enableSessionWorkspaceRoots() {
+  enableSessionWorkspaceRoots(authorizeRetry?: WorkspaceRetryAuthority) {
     if (this.sessions.size || this.runningProjects.size)
       throw new Error('Enable workspace roots before serving runtime requests.');
     this.#workspaceEnabled = true;
+    this.#authorizeWorkspaceRetry = authorizeRetry;
   }
   private workspaceProjectBusy(project: string) {
     return [...this.workspaceTurns.values()].includes(project);
@@ -1409,7 +1423,13 @@ export class ProjectStore {
       );
       if (running) return structuredClone(running.design);
     }
-    return this.withApplication(id, (db, initial) => applicationState(db, initial));
+    return this.withApplication(
+      id,
+      (db, initial) => applicationState(db, initial),
+      false,
+      !this.workspaceProjectBusy(id),
+      this.#workspaceEnabled,
+    );
   }
   saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
     return this.withApplication(id, (db, initial) =>
@@ -1762,7 +1782,8 @@ export class ProjectStore {
     if (session) this.sessionWorkspaces.discard(session.id); // W5 owns explicit settlement.
     this.invalidateListingCache(id, client ?? this.localClient);
     this.closeAggregateFrames(id, client ?? this.localClient);
-    this.sessions.delete((client ?? this.localClient) + ':' + id);
+    this.sessions.delete(key);
+    this.workspaceDirectRecords.delete(key);
     this.hostFeedbackJournal.clearClient(id, client ?? this.localClient);
     this.checkLists.delete((client ?? this.localClient) + ':' + id);
   }
@@ -1792,8 +1813,9 @@ export class ProjectStore {
           throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
-        if (entry.execution instanceof WorkspaceExecution) entry.execution.assertPresentation();
-        return entry.execution.nextState();
+        return entry.execution instanceof WorkspaceExecution
+          ? entry.execution.replayStart()
+          : entry.execution.nextState();
       }
     }
     if (this.runningProjects.has(id) || this.workspaceTurns.has(client + ':' + id))
@@ -1851,7 +1873,16 @@ export class ProjectStore {
           document: active.document,
           coordinator,
           classifyOperator: classifyTableOperatorConstruction,
-          authorize: authorizeWorkspace,
+          authorize: (phase, functionId, conflict) => {
+            authorizeWorkspace();
+            if (
+              phase === 'retry' &&
+              (!conflict ||
+                this.#authorizeWorkspaceRetry?.({ project: id, client, functionId, conflict }) !==
+                  true)
+            )
+              throw new StorageError('確定の再試行は許可されていません。', 401);
+          },
           bindRoot: (view) => {
             bindSession(view, session, active.document, preparation);
             bindTransactionGuard(view, authorizeWorkspace);
@@ -2188,6 +2219,7 @@ export class ProjectStore {
     try {
       await Promise.all([
         consoleDrain,
+        this.closeWorkspaceDirectRecords(prefix),
         this.drainOwners(
           owned.map(([, entry]) => entry.execution),
           frames.map(([key]) => key),
@@ -2229,6 +2261,7 @@ export class ProjectStore {
     for (const job of consoles) job.controller.abort();
     const results = await Promise.allSettled([
       Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
+      this.closeWorkspaceDirectRecords(),
       ...ownedLists.map(async ([coordinator, entry]) => {
         await entry.inFlight?.catch(() => {});
         entry.reader.close();
@@ -2313,6 +2346,17 @@ export class ProjectStore {
       config.filter = result.filter;
     }
     return result;
+  }
+  retryExecutionCheckpoint(
+    id: string,
+    executionId: string,
+    input: { checkpointId: string; retryId: string },
+    client?: string,
+  ) {
+    const execution = this.execution(id, executionId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('確定要求が見つかりません。', 404);
+    return execution.retryCheckpoint(input.checkpointId, input.retryId);
   }
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);
@@ -2948,6 +2992,105 @@ export class ProjectStore {
       applicationDetail(db, functionId, detailId, key, query),
     );
   }
+  private readonly workspaceDirectRecords = new Map<
+    string,
+    {
+      client: string;
+      project: string;
+      sessionId: string;
+      functions: Map<string, ReturnType<typeof openSyncRecordOwner>>;
+    }
+  >();
+
+  /** Real direct records use the same lifetime and reservation as retained roots. */
+  openWorkspaceDirectRecord(
+    project: string,
+    client: string,
+    functionId: string,
+    authorizeFunction: () => void,
+  ) {
+    if (!this.#workspaceEnabled) return;
+    const key = client + ':' + project;
+    const identity = this.authenticatedContext(project, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    authorizeFunction();
+    let entry = this.workspaceDirectRecords.get(key);
+    const runtime = this.sessions.get(key);
+    if (entry?.sessionId === runtime?.id && entry?.functions.has(functionId))
+      return { ...entry.functions.get(functionId)!, client };
+    return this.withRuntime(project, client, (db, session, preparation) => {
+      const { document } = runtimeApplication(db);
+      const registration = this.sessionWorkspaces.lookup(session.id);
+      // withRuntime publishes (and registers) a new Session only on return.
+      const coordinator = (
+        registration ??
+        this.sessionWorkspaces.register(
+          join(this.directory(project), 'data.sqlite3'),
+          {
+            projectId: project,
+            sessionId: session.id,
+            definitionId: session.document,
+            definitionRevision: session.revision,
+          },
+          identity.runtime,
+        )
+      ).coordinator;
+      if (entry?.sessionId !== session.id) {
+        entry = { project, client, sessionId: session.id, functions: new Map() };
+        this.workspaceDirectRecords.set(key, entry);
+      }
+      const authorize = () => {
+        this.assertAcceptingWork();
+        if (
+          this.sessions.get(key)?.id !== session.id ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+        authorizeFunction();
+      };
+      const owner = openSyncRecordOwner(
+        {
+          coordinator,
+          authorize,
+          authorizeRetry: (id, conflict) => {
+            if (
+              !conflict ||
+              this.#authorizeWorkspaceRetry?.({ project, client, functionId: id, conflict }) !==
+                true
+            )
+              throw new StorageError('確定の再試行は許可されていません。', 401);
+          },
+          bindView: (view) => {
+            authorize();
+            bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindTransactionGuard(view, authorize);
+            return () => bindTransactionGuard(view, undefined);
+          },
+          reserve: () => {
+            if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
+              throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+            this.workspaceTurns.set(key, project);
+            return () => {
+              this.workspaceTurns.delete(key);
+            };
+          },
+        },
+        functionId,
+        () => this.invalidateListingCache(project),
+      );
+      entry.functions.set(functionId, owner);
+      return { ...owner, client };
+    });
+  }
+
+  private async closeWorkspaceDirectRecords(clientPrefix?: string) {
+    for (const [key, entry] of this.workspaceDirectRecords) {
+      if (clientPrefix !== undefined && !entry.client.startsWith(clientPrefix)) continue;
+      await Promise.all([...entry.functions.values()].map((owner) => owner.close()));
+      this.workspaceDirectRecords.delete(key);
+    }
+  }
+
   /** Private 5b registration. Refresh cached lists on a durable receipt, not
    * merely on a write attempt, diagnostic, merge conflict or native rewind. */
   private readonly recordOwnerClients = new WeakMap<

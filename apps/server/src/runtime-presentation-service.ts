@@ -726,6 +726,7 @@ export class RuntimePresentationService {
     runId: string,
     state: ExecutionState,
     before: ReturnType<RuntimePresentationService['retainedScope']>,
+    allowConflictReplay = false,
   ) {
     const after = this.retainedScope(principal, project, client, runId);
     if (
@@ -738,10 +739,18 @@ export class RuntimePresentationService {
       // A replayed reply can be a legitimate cached result for a prior step,
       // but it is not authority to present a screen after the run has advanced.
       // Compare with the owning server run after the awaited operation.
+      const historicalConflict =
+        allowConflictReplay &&
+        state.checkpointConflict &&
+        state.status === 'waiting' &&
+        !state.pending &&
+        !state.result &&
+        !state.outputs;
       if (
-        state.sequence !== after.run.sequence ||
-        state.status !== after.run.status ||
-        state.pending?.stepId !== after.run.pendingStep
+        !historicalConflict &&
+        (state.sequence !== after.run.sequence ||
+          state.status !== after.run.status ||
+          state.pending?.stepId !== after.run.pendingStep)
       )
         throw missing();
       if (state.pending?.dialog && 'functionId' in state.pending.dialog) {
@@ -792,7 +801,7 @@ export class RuntimePresentationService {
       before.grant !== scope.menuGrant
     )
       throw missing();
-    return this.projectRetained(principal, project, client, state.id, state, before);
+    return this.projectRetained(principal, project, client, state.id, state, before, true);
   }
 
   chooseHost(
@@ -819,7 +828,19 @@ export class RuntimePresentationService {
   ) {
     const before = this.retainedScope(principal, project, client, runId);
     const state = await this.store.replyExecution(project, runId, input, client);
-    return this.projectRetained(principal, project, client, runId, state, before);
+    return this.projectRetained(principal, project, client, runId, state, before, true);
+  }
+
+  async retryCheckpoint(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['retryExecutionCheckpoint']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.retryExecutionCheckpoint(project, runId, input, client);
+    return this.projectRetained(principal, project, client, runId, state, before, true);
   }
 
   async cancel(principal: AuthPrincipal, project: string, client: string, runId: string) {

@@ -865,6 +865,7 @@ function runtimeProjection(
           .optional(),
         suspendedTimers: z.array(z.object({ title: text, generation: num })).optional(),
         error: text.optional(),
+        checkpointConflict: z.object({ checkpointId: z.uuid(), message: text }).optional(),
         result: parameters
           .transform((result) => {
             // RETURN_MESSAGE is reserved display text, even if a parent authors

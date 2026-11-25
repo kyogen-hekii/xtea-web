@@ -29,7 +29,7 @@ export async function seedWorkspaceRoot(page: Page, origin: string, imported: bo
       data: { revision: 1, documentId: f.document.id },
     }),
     await page.request.post(base + '/execute/' + f.edit + '/records', {
-      headers,
+      headers: { ...headers, 'x-xtea-record-attempt': randomUUID() },
       data: { definitionRevision: 1, values: { ...f.key, TITLE: 'seed' } },
     }),
   ])
