@@ -25,7 +25,7 @@ const host = '.xtea-runtime-host.lock';
 test('an empty first-run lock file is acquirable without a schema-creation crash window', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-host-lock-'));
   try {
-    writeFileSync(join(root, host), '');
+    writeFileSync(join(root, host), '', { mode: 0o600 });
     const first = await RuntimeHostLock.acquire(root);
     expect(first.intact()).toBe(true);
     expect(first.readRecord()).toBeUndefined();
