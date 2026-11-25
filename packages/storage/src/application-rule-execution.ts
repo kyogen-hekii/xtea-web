@@ -388,6 +388,7 @@ export class RuleExecution {
   }
   private listRefers = new Map<string, ListReferEntry>();
   private scriptedReferenceListControls: RecordDialog['controls'] = {};
+  private scriptedReferenceListStaticEditable: Record<string, boolean> = {};
   private scriptedReferenceListVisible = false;
   private activeScriptScope?: RecordValues;
   private nextListReferSlot = 0;
@@ -398,8 +399,13 @@ export class RuleExecution {
     return this.borrowedList !== undefined;
   }
 
-  setScriptedReferenceListContext(controls: RecordDialog['controls'], visible: boolean) {
+  setScriptedReferenceListContext(
+    controls: RecordDialog['controls'],
+    visible: boolean,
+    staticEditable: Record<string, boolean> = {},
+  ) {
     this.scriptedReferenceListControls = controls;
+    this.scriptedReferenceListStaticEditable = staticEditable;
     this.scriptedReferenceListVisible = visible;
   }
 
@@ -1118,7 +1124,7 @@ export class RuleExecution {
               {
                 ...control,
                 editable:
-                  control.editable &&
+                  (this.scriptedReferenceListStaticEditable[source] ?? control.editable) &&
                   control.enabled &&
                   (live?.editable ?? true) &&
                   (live?.enabled ?? true),

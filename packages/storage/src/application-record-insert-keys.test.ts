@@ -3135,10 +3135,14 @@ test.each([
             event,
             `const previousAlias=OWNER_ALIAS.value;
 globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+if(globalThis.__u7VisibleRuns===1) OWNER_NAME.setEditable(false);
 if(globalThis.__u7VisibleRuns>1) {
+  OWNER_NAME.setEditable(true);
+  OWNER_NAME.value='Beta';
+  if(TASKS_OWNER_CODE.value!=='B') throw Error('Re-enabled owner list did not set its key synchronously');
   TASKS_OWNER_CODE.setEditable(false);
   OWNER_NAME.value='Alpha';
-  if(TASKS_OWNER_CODE.value!=='C' || OWNER_NAME.value!=='Beta') throw Error('Locked owner key was overwritten: '+JSON.stringify({key:TASKS_OWNER_CODE.value,name:OWNER_NAME.value}));
+  if(TASKS_OWNER_CODE.value!=='B' || OWNER_NAME.value!=='Beta') throw Error('Locked owner key was overwritten: '+JSON.stringify({key:TASKS_OWNER_CODE.value,name:OWNER_NAME.value}));
   TASKS_OWNER_CODE.setEditable(true);
 }
 OWNER_NAME.value='Beta';
@@ -3204,7 +3208,9 @@ if(globalThis.__u7VisibleRuns>1 && OWNER_ALIAS.value!==previousAlias) throw Erro
         },
       });
       expect(saved.status).toBe('completed');
-      expect(saved.result).toMatchObject({ RETURN_CODE: mode === 'EDIT' ? '20' : '10' });
+      expect(saved.result, JSON.stringify(saved)).toMatchObject({
+        RETURN_CODE: mode === 'EDIT' ? '20' : '10',
+      });
       const rows = h.rows('TASKS');
       expect(String(rows[rows.length - 1]?.OWNER_CODE).trimEnd()).toBe('B');
     } finally {
@@ -4076,6 +4082,91 @@ test.each([false, true])(
       const dialog = keyComboDialog(state);
       expect(dialog.choices['T.CODE']?.items.map((item) => item.value)).toEqual(['A', 'B']);
     } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'local PROMPT_LIST without fixed choices or a reference is visibly unavailable (imported=%s)',
+  async (imported) => {
+    const h = createHarness('UnconfiguredLocalPromptList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'NAME', 'PROMPT_LIST');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('FORM');
+      const dialog = keyComboDialog(state);
+      expect(dialog.controls['T.NAME']).toMatchObject({
+        editable: false,
+        selectable: false,
+        error: expect.stringContaining('PROMPT_LIST'),
+      });
+      expect(() =>
+        h.reply(state, {
+          action: 'save',
+          values: { ...dialog.values, 'T.ID': '1', 'T.NAME': 'arbitrary text' },
+        }),
+      ).toThrow('変更できない項目です: T.NAME');
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: DECIMAL VALUES exact-match preserves the prior item for result text 2.0 (imported=%s)',
+  async (imported) => {
+    const h = createHarness('DecimalResultSetExactChoice' + imported, imported, (doc) => {
+      const rates = newTable('RATES', 'Rates');
+      rates.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DECIMAL', 15, true, 1),
+      ];
+      rates.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      doc.tables.push(rates);
+      doc.functions.push(newFunction('FORM', rates, 'XF200'));
+    });
+    const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+    const rules = new RuleExecution(db, h.document, 'FORM');
+    try {
+      bindSession(db, newRuntimeSession(db, h.document, 1), h.document);
+      const table = h.document.tables.find((item) => item.id === 'RATES')!;
+      const scope = { 'RATES.ID': '1', 'RATES.AMOUNT': '1' };
+      rules.configureInsertKeyChoices(
+        {
+          'RATES.AMOUNT': {
+            kind: 'choice',
+            items: [
+              { value: '1', code: '1' },
+              { value: '2', code: '2' },
+            ],
+          },
+        },
+        [],
+      );
+      rules.initialize(table, { ID: '1', AMOUNT: '1' }, scope);
+      const assigned = rules.loadInsertKeyChoices(
+        table,
+        { ID: '1', AMOUNT: '2.0' },
+        scope,
+        new Set(['RATES.AMOUNT']),
+        'resultSet',
+      );
+      expect(assigned.AMOUNT).toBe('1');
+    } finally {
+      db.close();
       await h.close();
     }
   },
