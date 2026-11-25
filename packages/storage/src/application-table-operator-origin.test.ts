@@ -1526,10 +1526,10 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   } finally {
     f.db.close();
   }
-  // No production module references the new classifier. The roots are named by
-  // explicit checkout-relative literals (not URL-derived './' roots, which the
-  // gate's lexical reader detection cannot match), so any changed production
-  // source selects this scan; extensions follow the gate's source-module set.
+  // Only registered owner adapters may invoke the classifier (7a/7b/7c).
+  // Audit lexical regions too: the legacy ListInvocation and RuleExecution
+  // bridges share these files and must not become consumers. Keep explicit
+  // checkout-relative roots so a changed production module selects this scan.
   const sourceFiles = (directory: string): string[] =>
     readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name);
@@ -1545,15 +1545,40 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
     'apps/server/src',
     'apps/web/src',
   ];
-  const offenders = productionRoots
+  const classifier = /\bclassifyTableOperatorConstruction\b/g;
+  const references = (source: string) => source.match(classifier)?.length ?? 0;
+  const privateAdapters = new Map([
+    [
+      join(repo, 'packages/storage/src/application-list-invocation.ts'),
+      ['export class OwnedListInvocation', undefined, 2] as const,
+    ],
+    [
+      join(repo, 'packages/storage/src/application-rule-execution.ts'),
+      ['export function withOwnedReadRules', 'export function withRules', 1] as const,
+    ],
+  ]);
+  const uses = productionRoots
     .flatMap((root) => sourceFiles(join(repo, root)))
     .filter(
       (path) =>
         !/\.(test|spec)\.[cm]?[jt]sx?$/.test(path) &&
         path !== definition &&
-        readFileSync(path, 'utf8').includes('classifyTableOperatorConstruction'),
+        references(readFileSync(path, 'utf8')) > 0,
     );
-  expect(offenders).toEqual([]);
+  expect(uses.sort()).toEqual([...privateAdapters.keys()].sort());
+  for (const [path, [start, end, count]] of privateAdapters) {
+    const source = readFileSync(path, 'utf8');
+    const first = source.indexOf(start);
+    const last = end === undefined ? source.length : source.indexOf(end, first);
+    expect(first, path).toBeGreaterThanOrEqual(0);
+    expect(last, path).toBeGreaterThan(first);
+    expect(references(source.slice(first, last)), path).toBe(count);
+    const outside = source.slice(0, first) + source.slice(last);
+    expect(references(outside), path).toBe(1);
+    expect(outside, path).toMatch(
+      /import\s*\{[^}]*\bclassifyTableOperatorConstruction\b[^}]*\}\s*from '\.\/application-table-operator';/,
+    );
+  }
   // FIX-1124c selects the execution contract at the host connection, not
   // the construction classifier or an owner policy at a guest entry point.
   const self = readFileSync(definition, 'utf8');
@@ -1573,6 +1598,13 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   ] as const) {
     const source = readFileSync(fileURLToPath(new URL('./' + bridge, import.meta.url)), 'utf8');
     expect(source, bridge).toContain(entry);
-    expect(source, bridge).not.toContain('bindOperatorStatementTurn');
+    if (bridge === 'application-rule-execution.ts') {
+      // Stage 7c r1 binds the statement contract only for a borrowed view.
+      const first = source.indexOf('export function withOwnedReadRules');
+      const last = source.indexOf('export function withRules', first);
+      const binding = /\bbindOperatorStatementTurn\s*\(/g;
+      expect(source.slice(first, last).match(binding), bridge).toHaveLength(1);
+      expect(source.slice(0, first) + source.slice(last), bridge).not.toMatch(binding);
+    } else expect(source, bridge).not.toContain('bindOperatorStatementTurn');
   }
 });

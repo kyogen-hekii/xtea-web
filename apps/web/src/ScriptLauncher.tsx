@@ -1401,7 +1401,7 @@ export function ScriptLauncher({
               onClose={() => answer(false)}
             >
               {error && <Notice>{error}</Notice>}
-              <p>{dialog.message}</p>
+              <ExecutionMessage dialog={dialog} />
               <div className="dialog-actions" data-aggregate-removal-approval>
                 <button
                   type="button"

@@ -316,9 +316,9 @@ export class RegisteredOfferProjection {
       }
     };
     try {
-      const file = sqlitePath(join(directory, 'scratch.sqlite3'));
-      writeFileSync(file, snapshot.result, { flag: 'wx', mode: 0o600 });
-      db = new DatabaseSync(file);
+      const file = join(directory, 'scratch.sqlite3');
+      writeFileSync(sqlitePath(file), snapshot.result, { flag: 'wx', mode: 0o600 });
+      db = new DatabaseSync(sqlitePath(file));
       bindSqlNativeFunctions(db);
       if (credentials.length) {
         bindCredentialSqlPolicy(db, this.document, true);
