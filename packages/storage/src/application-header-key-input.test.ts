@@ -21,6 +21,7 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { BorrowedXf000Execution } from './application-execution';
+import { HeaderInvocation } from './application-runtime';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { bindSession, newRuntimeSession } from './application-session';
 import {
@@ -621,18 +622,45 @@ for (const mode of [
   'detail',
   'later-throw',
   'tree',
+  'tree-initial',
   'update',
+  'update-menu',
+  'header-update-menu',
+  'decimal',
+  'date',
+  'header',
+  'exit',
+  'menu',
+  'row',
 ] as const) {
   test(`8b private null ${mode}: catch, reached phases, and actual modal return`, async () => {
     const prefix = 'NULLKEY';
     const m = headerExecutionFixture(prefix);
     const note = m.document.tables[2]!.id;
     const qualified = m.table.id + '.TENANT';
-    const reread = mode === 'tree' || mode === 'update';
-    const hasTabs = reread || mode === 'detail' || mode === 'later-throw';
+    const headerUpdate = mode === 'header-update-menu';
+    const update = mode === 'update' || mode === 'update-menu' || headerUpdate;
+    const reread = mode === 'tree' || update;
+    const hasTree = mode === 'tree' || mode === 'tree-initial';
+    const hasTabs =
+      reread ||
+      ['detail', 'later-throw', 'decimal', 'date', 'header', 'exit', 'menu', 'row'].includes(mode);
+    const writesB = reread || ['detail', 'header', 'exit', 'menu', 'row', 'decimal'].includes(mode);
+    const publishedB = mode === 'tree' || mode === 'update-menu' || headerUpdate;
+    const specialKey = mode === 'decimal' || mode === 'date';
+    const tenant = mode === 'decimal' ? '2026.00' : mode === 'date' ? '2026-12-31' : '2026';
+    if (specialKey)
+      for (const field of [m.table.fields[0]!, m.rows.fields[0]!]) {
+        field.type = mode === 'decimal' ? 'DECIMAL' : 'DATE';
+        field.scale = mode === 'decimal' ? 2 : 0;
+        field.size = 10;
+      }
     const write = (day: string, text: string) =>
       `instance.createTableOperator("INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-12-${day}','A','${text}')").execute();`;
-    m.header.scripts = [headerRule("instance.setStatusMessage('HEADER_BR');", 'BR')];
+    m.header.scripts = [
+      headerRule("instance.setStatusMessage('HEADER_BR');", 'BR'),
+      { ...headerRule("instance.returnMap.put('AS_REACHED',true);", 'AR', 'AS()'), id: 'summary' },
+    ];
     m.root.scripts[0]!.text = `
       ${write('01', 'ancestor A')}
       ${mode === 'session' ? `var ret=session.executeFunction('${m.header.id}',instance.parmMap);` : `instance.callFunction('${m.header.id}'); var ret=instance.returnMap;`}
@@ -640,9 +668,14 @@ for (const mode of [
       instance.returnMap.put('CHILD_NULL',ret.get('${qualified}'));
       instance.returnMap.put('CALLER_AFTER','yes');
     `;
-    m.child.scripts[0]!.text =
-      mode === 'update'
-        ? `instance.parmMap.put('${qualified}',null);instance.returnMap.put('RETURN_CODE','10');`
+    if (mode === 'header' || headerUpdate) m.header.attributes.HeaderFunction = m.child.id;
+    m.child.scripts[0]!.text = update
+      ? `instance.returnMap.put('RETURN_CODE','${headerUpdate ? '20' : '10'}'); ${publishedB ? "instance.returnMap.put('RETURN_TO','MENU');" : ''}`
+      : mode === 'header'
+        ? `
+        var p=instance.parmMap;
+        instance.setStatusMessage('HEADER_ARGS '+p.containsKey('TENANT')+' '+p.get('TENANT')+' '+p.get('CODE')+' '+p.get('CONTEXT')+' '+p.containsKey('INSTANCE_MODE'));
+      `
         : "instance.setStatusMessage('PARAMETER_CHILD '+instance.parmMap.get('CONTEXT')+' '+instance.parmMap.get('TENANT'));";
     if (!hasTabs) {
       m.header.details = [];
@@ -655,11 +688,12 @@ for (const mode of [
         headerRule(
           `
           var n=Number(instance.getVariant('passes')||0)+1;instance.setVariant('passes',n);
-          ${mode === 'update' ? `if(n===1) instance.parmMap.put('${qualified}',null);` : ''}
+          ${update ? `if(n===1) instance.parmMap.put('${qualified}',null);` : ''}
           instance.returnMap.put('DETAIL_BR',${m.table.id}_TITLE.value);
+          ${specialKey ? `instance.returnMap.put('BR_KEY',String(${m.table.id}_TENANT.value));` : ''}
           if(n===${reread ? 2 : 1}) {
-            ${write('02', 'detail B')}
-            ${reread ? 'instance.commit();' : ''}
+            ${mode === 'date' ? '' : write('02', 'detail B')}
+            ${mode === 'tree' ? 'instance.commit();' : ''}
             ${mode === 'later-throw' ? "throw Error('later detail exception');" : ''}
           }
         `,
@@ -667,7 +701,8 @@ for (const mode of [
         ),
         {
           ...headerRule(
-            `instance.returnMap.put('DETAIL_AR',${m.table.id}_TITLE.value+':'+${m.rows.id}_LABEL.value);`,
+            `instance.returnMap.put('DETAIL_AR',${m.table.id}_TITLE.value+':'+${m.rows.id}_LABEL.value);
+            ${specialKey ? `instance.returnMap.put('AR_KEY',String(${m.table.id}_TENANT.value));` : ''}`,
             'AR',
             'AR()',
           ),
@@ -677,7 +712,7 @@ for (const mode of [
       second.scripts = [headerRule("instance.returnMap.put('SECOND_TAB',true);", 'BR')];
     }
     const structure = newTable(prefix + '_EDGE', 'Structure');
-    if (mode === 'tree') {
+    if (hasTree) {
       structure.fields = ['ID', 'UP_YEAR', 'DOWN_YEAR'].map((id) => ({
         ...newField(id, id),
         type: 'INTEGER',
@@ -701,22 +736,28 @@ for (const mode of [
       store.applyApplication(projectId, 1, m.document.id);
       store.writeApplicationRecord(projectId, prefix + '_PROJECT_EDIT', 'create', {
         definitionRevision: 1,
-        values: { TENANT: '2026', CODE: 'A', TITLE: 'loaded' },
+        values: { TENANT: tenant, CODE: 'A', TITLE: 'loaded' },
       });
+      if (hasTree)
+        store.writeApplicationRecord(projectId, prefix + '_PROJECT_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { TENANT: tenant, CODE: 'B', TITLE: 'real child' },
+        });
       store.writeApplicationRecord(projectId, prefix + '_TASK_EDIT', 'create', {
         definitionRevision: 1,
-        values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'loaded row' },
+        values: { YEAR: tenant, OWNER: 'A', SEQ: '1', LABEL: 'loaded row' },
       });
       const path = join(dir, projectId, 'data.sqlite3');
       using db = openDatabase(path);
       using observer = new DatabaseSync(path, { readOnly: true });
       const physical = (id: string) => quote(physicalTable(db, m.document.id, id));
-      db.prepare(
-        `INSERT INTO ${physical(m.rows.id)} (YEAR,OWNER,SEQ,LABEL) VALUES(0,?,1,'initial row')`,
-      ).run('        ');
-      if (mode === 'tree')
+      if (mode !== 'date')
         db.prepare(
-          `INSERT INTO ${physical(structure.id)} (ID,UP_YEAR,UP_CODE,DOWN_YEAR,DOWN_CODE) VALUES(1,2026,'A',NULL,'B')`,
+          `INSERT INTO ${physical(m.rows.id)} (YEAR,OWNER,SEQ,LABEL) VALUES(?,?,1,'initial row')`,
+        ).run(mode === 'decimal' ? '0.00' : 0, '        ');
+      if (hasTree)
+        db.prepare(
+          `INSERT INTO ${physical(structure.id)} (ID,UP_YEAR,UP_CODE,DOWN_YEAR,DOWN_CODE) VALUES(1,2026,'A',2026,'B'),(2,2026,'A',2026,'ORPHAN'),(3,2026,'A',NULL,'BAD')`,
         ).run();
       const session = newRuntimeSession(db, m.document, 1);
       bindSession(db, session, m.document);
@@ -741,7 +782,7 @@ for (const mode of [
           )
           .all(note),
       });
-      if (mode === 'detail' || reread) {
+      if (writesB) {
         const owner = coordinator.borrow('seed A');
         if (owner.kind !== 'owned') throw Error('seed borrow');
         coordinator.manual(owner.owner, (view) =>
@@ -775,6 +816,24 @@ for (const mode of [
         entered = resolve;
       });
       let finished = false;
+      const selectTreeNode = HeaderInvocation.prototype.selectTreeNode;
+      if (mode === 'tree')
+        vi.spyOn(HeaderInvocation.prototype, 'selectTreeNode').mockImplementationOnce(
+          async function (this: HeaderInvocation, id) {
+            const rebind = this.rules.rebindParameters.bind(this.rules);
+            const inject = vi
+              .spyOn(this.rules, 'rebindParameters')
+              .mockImplementationOnce((keys) => {
+                expect(keys).toEqual({ TENANT: '2026', CODE: 'B' });
+                rebind({ ...keys, TENANT: null });
+              });
+            try {
+              await selectTreeNode.call(this, id);
+            } finally {
+              inject.mockRestore();
+            }
+          },
+        );
       const launch = new BorrowedXf000Execution(
         {
           document: m.document,
@@ -787,9 +846,13 @@ for (const mode of [
               if (dialog.kind !== 'header') throw Error('Expected loaded header');
               expect(dialog.header.values[m.table.id + '.TITLE']).toBe('loaded');
               expect(dialog.tabs[1]!.enabled).toBe(false);
-              if (mode === 'tree')
+              if (mode === 'tree') {
+                expect(tree?.map(({ label }) => label)).toEqual(['2026 / B']);
                 return { stepId, cancel: false, treeNode: tree![0]!.id, values: {} };
-              const button = dialog.buttons.find(({ action }) => action.startsWith('CALL('))!;
+              }
+              const button = dialog.buttons.find(({ action }) =>
+                headerUpdate ? action === 'HEADER' : action.startsWith('CALL('),
+              )!;
               return {
                 stepId,
                 cancel: false,
@@ -801,7 +864,11 @@ for (const mode of [
             if (dialog.kind !== 'unloaded-after-catch')
               throw Error('Unexpected dialog: ' + dialog.kind);
             expect(dialog.headerValues).toHaveProperty([m.table.id + '.TITLE'], null);
-            expect(dialog.parameters.TENANT).toBe(mode === 'instance' ? 2026 : null);
+            expect(dialog.parameters.TENANT).toBe(
+              mode === 'instance' ? 2026 : mode === 'tree-initial' ? '2026' : null,
+            );
+            if (mode === 'tree-initial')
+              expect(tree?.map(({ label }) => label)).toEqual(['2026 / B']);
             expect(dialog).not.toHaveProperty('header');
             expect(dialog).not.toHaveProperty('page');
             expect(image(observer)).toEqual(empty);
@@ -809,8 +876,29 @@ for (const mode of [
             if (offers.length === 1) {
               entered();
               await hold;
-              if (mode === 'detail') {
-                const button = dialog.buttons.find(({ action }) => action.startsWith('CALL('))!;
+              if (mode === 'menu') return { stepId, cancel: false, menu: true, values: {} };
+              if (mode === 'exit') {
+                const exit = dialog.buttons.find(({ action }) => action === 'EXIT')!;
+                return {
+                  stepId,
+                  cancel: false,
+                  action: 'headerButton',
+                  source: exit.id,
+                  values: {},
+                };
+              }
+              if (mode === 'row')
+                return {
+                  stepId,
+                  cancel: false,
+                  action: 'headerRow',
+                  selection: { key: { YEAR: '0', OWNER: '', SEQ: '1' }, revision: 'not-offered' },
+                  values: {},
+                };
+              if (mode === 'detail' || mode === 'header') {
+                const button = dialog.buttons.find(({ action }) =>
+                  mode === 'header' ? action === 'HEADER' : action.startsWith('CALL('),
+                )!;
                 return {
                   stepId,
                   cancel: false,
@@ -820,15 +908,17 @@ for (const mode of [
                 };
               }
             }
+            if (mode === 'row') expect(dialog.message).toContain('読み込まれた見出し');
             return { stepId, cancel: true, values: {} };
           },
         },
         mode === 'instance' || mode === 'session' ? m.root.id : m.header.id,
         {
-          TENANT: reread ? '2026' : mode === 'instance' ? 2026 : null,
+          TENANT: reread || mode === 'tree-initial' ? '2026' : mode === 'instance' ? 2026 : null,
           CODE: 'A',
           CONTEXT: 'live',
-          ...(mode === 'instance' ? { [qualified]: null } : {}),
+          ...(mode === 'header' ? { INSTANCE_MODE: 'EDIT' } : {}),
+          ...(mode === 'instance' || mode === 'tree-initial' ? { [qualified]: null } : {}),
           ...(reread ? { DISABLED_TAB_LIST: '1' } : {}),
         },
       );
@@ -880,22 +970,51 @@ for (const mode of [
           RETURN_TO: '',
         });
         expect(returnMap).not.toHaveProperty('SECOND_TAB');
+      } else if (specialKey) {
+        expect(offers).toEqual(['unloaded-after-catch']);
+        expect(returnMap).toMatchObject({ DETAIL_BR: '', AS_REACHED: true });
+        if (mode === 'decimal')
+          expect(returnMap).toMatchObject({ BR_KEY: '0', AR_KEY: '0', DETAIL_AR: ':initial row' });
+        else expect(returnMap).not.toHaveProperty('DETAIL_AR');
+      } else if (mode === 'header') {
+        expect(offers).toEqual(['unloaded-after-catch', 'unloaded-after-catch']);
+        expect(outcome.logs).toContain('HEADER_ARGS true null A live false');
+        expect(returnMap.INSTANCE_MODE).toBe('EDIT');
+      } else if (mode === 'row') {
+        expect(offers).toEqual(['unloaded-after-catch', 'unloaded-after-catch']);
+        expect(outcome.logs).toEqual([]);
+        expect(returnMap).toEqual({
+          TENANT: null,
+          CODE: 'A',
+          CONTEXT: 'live',
+          DETAIL_BR: '',
+          DETAIL_AR: ':initial row',
+          AS_REACHED: true,
+          RETURN_CODE: '99',
+          RETURN_TO: '',
+        });
       } else {
         expect(offers).toEqual(['unloaded-after-catch']);
-        if (mode !== 'direct')
+        if (mode === 'instance' || mode === 'session')
           expect(returnMap).toMatchObject({
             CALLER_AFTER: 'yes',
             CHILD_CODE: '99',
             CHILD_NULL: null,
           });
       }
-      expect(returnMap.RETURN_CODE).toBe(mode === 'session' ? '00' : '99');
+      expect(returnMap.RETURN_CODE).toBe(
+        mode === 'session' ? '00' : headerUpdate ? '20' : update ? '10' : '99',
+      );
+      if (mode === 'menu' || mode === 'update-menu' || headerUpdate)
+        expect(returnMap.RETURN_TO).toBe('MENU');
+      if (mode === 'exit') expect(returnMap.RETURN_TO).toBe('');
+      if (mode === 'update') expect(returnMap).not.toHaveProperty('RETURN_TO');
       expect(await launch.start()).toEqual(outcome);
       const observerBefore = image(observer);
       const owner = coordinator.borrow('post-close probe');
       if (owner.kind !== 'owned') throw Error('borrow leaked');
       const local = coordinator.manual(owner.owner, image);
-      if (mode === 'detail' || reread) {
+      if (writesB) {
         expect(local.rows).toEqual([{ DAY: '2026-12-02', TEXT: 'detail B' }]);
         expect(local.audit).toEqual([
           {
@@ -911,23 +1030,27 @@ for (const mode of [
         expect(local.versions).toEqual([
           { record_key: '["2026-12-02"]', token: expect.any(String) },
         ]);
-        if (mode === 'detail') {
+        if (!publishedB) {
           expect(observerBefore).toEqual(empty);
           expect(outcome.receipts).toHaveLength(0);
           expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(2);
-          expect(
-            coordinator.checkpoint(owner.owner, randomUUID(), { kind: 'explicit', permitted: true })
-              .kind,
-          ).toBe('committed');
+          if (mode === 'exit')
+            expect(
+              coordinator.checkpoint(owner.owner, randomUUID(), {
+                kind: 'explicit',
+                permitted: true,
+              }).kind,
+            ).toBe('committed');
         } else {
           expect(observerBefore).toEqual(local);
           expect(outcome.receipts).toHaveLength(1);
         }
-        expect(image(observer)).toEqual(local);
+        expect(image(observer)).toEqual(publishedB || mode === 'exit' ? local : empty);
       } else expect(local).toEqual(empty);
       expect(coordinator.retire(owner.owner).kind).toBe('returned');
       expect(returnMap.CONTEXT).toBe('live');
     } finally {
+      if (mode === 'tree') vi.mocked(HeaderInvocation.prototype.selectTreeNode).mockRestore();
       await store.closeExecutions();
       rmSync(dir, { recursive: true, force: true });
     }

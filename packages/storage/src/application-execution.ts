@@ -2192,7 +2192,10 @@ export class BorrowedXf000Execution {
       if (waiting.kind !== 'waiting') throw this.#outcomeError('header wait', waiting);
       const step = { stepId, epoch: waiting.retained.epoch };
       let reply: Awaited<ReturnType<typeof present>>;
-      const tree = dialog.kind === 'header' ? header?.treeOffers() : undefined;
+      const tree =
+        dialog.kind === 'header' || dialog.kind === 'unloaded-after-catch'
+          ? header?.treeOffers()
+          : undefined;
       try {
         reply = await present({
           stepId,

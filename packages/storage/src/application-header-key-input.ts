@@ -58,9 +58,11 @@ export class NullHeaderKey extends StorageError {
   }
 }
 
-/** XF300's initialized key cells are independent of the supplied argument Map. */
-export function initializedHeaderKey(field: ModelField) {
-  return numeric(field) ? '0' : '';
+/** XF300:8396–8403 / XFUtility:919–945: form the search operand from an
+ * initialized header cell, not the supplied arguments or a write value. */
+export function initializedHeaderSearchValue(header: ModelField, detail: ModelField) {
+  if (header.type === 'DATE') return null;
+  return numeric(header) ? headerKeySqlValue(detail, '0') : '';
 }
 
 /** Qualified PRESENCE wins, including explicit NULL. Native XF300 dereferences

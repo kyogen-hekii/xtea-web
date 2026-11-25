@@ -189,7 +189,7 @@ import {
   HEADER_KEY_EMPTY,
   HEADER_KEY_GUIDE,
   HEADER_KEY_NOT_FOUND,
-  initializedHeaderKey,
+  initializedHeaderSearchValue,
   NullHeaderKey,
   suppliedHeaderKeys,
 } from './application-header-key-input';
@@ -3840,7 +3840,8 @@ export class HeaderInvocation {
   async open() {
     await this.read();
     this.skipInitialDisplay = this.closedAtEntry;
-    if (this.skipInitialDisplay || (this.native && !this.header && !this.unloadedAfterCatch)) return '';
+    if (this.skipInitialDisplay || (this.native && !this.header && !this.unloadedAfterCatch))
+      return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -3851,7 +3852,7 @@ export class HeaderInvocation {
     // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
-    if (this.native && this.header && !this.nullCatch) this.loadTreeOffers();
+    if (this.native) this.loadTreeOffers();
     return this.rules.consumeInitialMessage() ?? '';
   }
 
@@ -3875,26 +3876,57 @@ export class HeaderInvocation {
     const fields = [...new Set([...tree.upper, ...tree.child, ...order.map(({ field }) => field)])];
     if (fields.some((id) => !relation.fields.some((field) => field.id === id && !field.virtual)))
       fail('構成ツリーの項目定義を確認してください。');
-    const rows = this.rules.listReadView(this.db, (db) => {
+    const args = this.rules.parameterMap();
+    // Unlike fetchHeaderRecord, structure lookup prefers a present bare key.
+    const rootKey = keys.map((field) => {
+      const value = Object.hasOwn(args, field.id)
+        ? args[field.id]
+        : args[table.id + '.' + field.id];
+      return value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value);
+    });
+    if (rootKey.some((value) => value === null)) return;
+    const nodes = this.rules.listReadView(this.db, (db) => {
       assertRuntimeReadFields(db, document, relation, fields);
+      assertRuntimeReadFields(
+        db,
+        document,
+        table,
+        keys.map(({ id }) => id),
+      );
+      const header = db.prepare(
+        `SELECT ${keys.map(({ id }) => quote(id)).join(',')} FROM ${referenceTable(db, document, table)} WHERE ${keys.map(({ id }) => quote(id) + ' = ?').join(' AND ')} LIMIT 1`,
+      );
+      header.setReadBigInts(true);
+      const findHeader = (values: (string | null)[]) => {
+        if (values.some((value) => value === null)) return undefined;
+        return header.get(
+          ...keys.map((field, index) =>
+            boundValue(table, field.id, headerKeySqlValue(field, values[index]!)),
+          ),
+        );
+      };
+      if (!findHeader(rootKey)) return [];
       const select =
         db.prepare(`SELECT ${tree.child.map(quote).join(',')} FROM ${referenceTable(db, document, relation)}
         WHERE ${tree.upper.map((id) => quote(id) + ' = ?').join(' AND ')}${order.length ? ' ORDER BY ' + order.map(({ field, descending }) => quote(field) + (descending ? ' DESC' : ' ASC')).join(',') : ''} LIMIT 1001`);
       select.setReadBigInts(true);
-      return select.all(
-        ...tree.upper.map((id, index) =>
-          boundValue(relation, id, this.headerValues[table.id + '.' + keys[index]!.id] ?? null),
-        ),
+      const rows = select.all(
+        ...tree.upper.map((id, index) => boundNativeValue(relation, id, rootKey[index]!)),
       );
+      if (rows.length > 1000) fail('構成ツリーは1000件までです。');
+      return rows.flatMap((row) => {
+        const node = findHeader(tree.child.map((id) => wire(row[id], true)));
+        // Native setup only creates nodes when the corresponding header exists.
+        return node
+          ? [
+              Object.fromEntries(
+                keys.map((field) => [field.id, wire(node[field.id], field.type === 'CHAR')]),
+              ),
+            ]
+          : [];
+      });
     });
-    if (rows.length > 1000) fail('構成ツリーは1000件までです。');
-    for (const row of rows)
-      this.treeNodes.set(
-        randomUUID(),
-        Object.fromEntries(
-          keys.map((field, index) => [field.id, wire(row[tree.child[index]!], true)]),
-        ),
-      );
+    for (const keys of nodes) this.treeNodes.set(randomUUID(), keys);
   }
 
   async selectTreeNode(id: string) {
@@ -4672,8 +4704,8 @@ export class HeaderInvocation {
       }
       // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
       // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
-      if (!this.nullCatch) this.rules.mergeReturnMap({ RETURN_CODE: code });
-      if (this.native && action === 'HEADER' && !this.nullCatch) this.loadTreeOffers();
+      if (this.native && action === 'HEADER') this.loadTreeOffers();
+      this.rules.mergeReturnMap({ RETURN_CODE: code });
     } else if (action === 'ADD' && code === '10') {
       // Original ADD-10 refreshes only the selected tab, or clears it when deferred.
       if (this.shouldList(this.detailIndex(this.tab))) await this.listTab(this.tab);
@@ -4705,13 +4737,15 @@ function detailCondition(
   return {
     sql: mapping.map((pair) => quote(pair.detail) + ' = ?').join(' AND '),
     params: mapping.map((pair) => {
-      let value = values[headerTable.id + '.' + pair.header];
-      if (value == null) {
-        const field = initialized && headerTable.fields.find((field) => field.id === pair.header);
-        if (!field) fail('見出しと明細のキー対応を確認してください。');
-        value = initializedHeaderKey(field);
-      }
-      return boundValue(table, pair.detail, value);
+      const value = values[headerTable.id + '.' + pair.header];
+      if (value != null) return boundValue(table, pair.detail, value);
+      const field = initialized && headerTable.fields.find((field) => field.id === pair.header);
+      const child =
+        field && table.fields.find((field) => field.id === pair.detail && !field.virtual);
+      if (!field || !child) fail('見出しと明細のキー対応を確認してください。');
+      const operand = initializedHeaderSearchValue(field, child);
+      // An equality search against SQL NULL matches no rows, even on a NOT NULL key.
+      return operand === null ? null : boundValue(table, pair.detail, operand);
     }),
   };
 }
