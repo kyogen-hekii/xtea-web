@@ -57,7 +57,7 @@ function definition(imported: boolean, includeFunctionCompanion = true): ModelDo
 function scriptOnlyByteaDocument(imported: boolean): ModelDocument {
   if (imported) {
     const xml =
-      '<System Name="ScriptBytea"><Table ID="TASKS" Name="Tasks"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="EXT"/><Field ID="EXT" Name="Table extension" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="REF_ID" Name="Reference ID" Type="CHAR" Size="8" Nullable="T"/><Key Type="PK" Fields="ID"/><Refer Order="1" ToTable="FILE_TYPES" TableAlias="R" WithKeyFields="TASKS.REF_ID" ToKeyFields="ID" Fields="EXT"/><Script Name="Update" EventP="BU" EventR="BU()"><![CDATA[R_EXT.value = null;]]></Script></Table><Table ID="FILE_TYPES" Name="File types"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="EXT" Name="Reference extension" Type="VARCHAR" Size="20" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="TASKS"><Field DataSource="TASKS.ID"/><Field DataSource="TASKS.RAW"/><Field DataSource="TASKS.REF_ID"/></Function></System>';
+      '<System Name="ScriptBytea"><Table ID="TASKS" Name="Tasks"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="EXT"/><Field ID="EXT" Name="Table extension" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="REF_ID" Name="Reference ID" Type="CHAR" Size="8" Nullable="T"/><Key Type="PK" Fields="ID"/><Refer Order="1" ToTable="FILE_TYPES" TableAlias="R" WithKeyFields="TASKS.REF_ID" ToKeyFields="ID" Fields="EXT"/><Script Name="Update" EventP="BU" EventR="BU()"><![CDATA[.value = null; R_EXT.value = null;]]></Script></Table><Table ID="FILE_TYPES" Name="File types"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="EXT" Name="Reference extension" Type="VARCHAR" Size="20" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="TASKS"><Field DataSource="TASKS.ID"/><Field DataSource="TASKS.RAW"/><Field DataSource="TASKS.REF_ID"/></Function></System>';
     const { bundle, sources } = importLegacyFiles({
       name: 'script bytea',
       files: [{ name: 'script-bytea.xeaf', base64: Buffer.from(xml).toString('base64') }],
@@ -96,7 +96,7 @@ function scriptOnlyByteaDocument(imported: boolean): ModelDocument {
       name: 'Update',
       event: 'BU',
       phase: '',
-      text: 'R_EXT.value = null;',
+      text: '.value = null; R_EXT.value = null;',
       attributes: {},
     },
   ];
@@ -123,6 +123,19 @@ test.each([false, true])(
     expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
     expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
     expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('R.EXT');
+  },
+);
+
+test.each([false, true])(
+  'script references outside XF200 Refer Fields do not precede the primary BYTEA fallback (imported=%s; XF200.java:760–763,4404–4433)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported);
+    document.tables.find((item) => item.id === 'TASKS')!.references[0]!.displayFields = ['ID'];
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources).not.toContain('R.EXT');
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('TASKS.EXT');
   },
 );
 

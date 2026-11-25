@@ -3214,9 +3214,13 @@ export class RecordInvocation {
         const linkedItem = this.ctx.fn.fields.find((field) => field.source === linkedSource);
         const visible =
           !!linkedItem && recordFieldVisible(linkedItem) && control?.visible !== false;
+        const linkedQualifier = linkedSource.includes('.')
+          ? linkedSource.slice(0, linkedSource.indexOf('.'))
+          : this.ctx.table.id;
         const protectedKey =
           this.mode === 'EDIT' &&
           !!linked &&
+          linkedQualifier === this.ctx.table.id &&
           [
             ...primaryKey(this.ctx.table),
             ...functionKeyFields(this.ctx.fn, this.ctx.table),

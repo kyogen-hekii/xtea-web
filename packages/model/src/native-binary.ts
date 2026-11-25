@@ -111,10 +111,10 @@ function nativeScriptFieldSources(text: string, tableIds: readonly string[]): st
               dataSource = expression.slice(0, separator) + '.' + expression.slice(separator + 1);
           }
           if (dataSource && !result.includes(dataSource)) result.push(dataSource);
-          position = propertyStart + 6;
           break;
         }
       }
+      position = propertyStart + 6;
     }
   }
   return result;
@@ -154,18 +154,22 @@ export function nativeXf200FieldSources(
       continue;
     for (const source of nativeScriptFieldSources(script.text, tableIds)) {
       const [alias, fieldId, extra] = source.split('.');
-      if (extra) continue;
+      if (extra || !alias || !fieldId) continue;
       if (alias === table.id && table.fields.some((field) => field.id === fieldId)) add(source);
       else {
         const reference = table.references.find((item) => (item.alias || item.target) === alias);
         const target = document.tables.find((item) => item.id === reference?.target);
-        if (target?.fields.some((field) => field.id === fieldId)) add(source);
+        if (
+          reference?.displayFields.includes(fieldId) &&
+          target?.fields.some((field) => field.id === fieldId)
+        )
+          add(source);
       }
     }
   }
   for (let index = 0; index < sources.length; index++) {
     const [alias, fieldId, extra] = sources[index]!.split('.');
-    if (extra) continue;
+    if (extra || !alias || !fieldId) continue;
     const direct = document.tables.find((item) => item.id === alias);
     const reference = table.references.find((item) => (item.alias || item.target) === alias);
     const field =
