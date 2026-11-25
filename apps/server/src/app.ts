@@ -1412,8 +1412,7 @@ export function createApp(
       },
     )
     .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
-      store.endApplicationSession(c.req.param('id'), c.get('runtimeClient'));
-      return c.json({ ended: true as const });
+      return c.json(store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
     })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
       const registered = directAggregate(c);

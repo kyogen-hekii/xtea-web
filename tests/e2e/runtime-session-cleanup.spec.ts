@@ -10,9 +10,96 @@ import { executionFixture } from '../fixtures/execution';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
 import { readRecords } from './support/read-records';
-import { ownerStatePath } from './support/owner-auth';
+import { loginOwner, ownerStatePath } from './support/owner-auth';
+import { test as workspaceTest } from '@playwright/test';
+import { timerOwner, timerServer } from './support/timer-server';
+import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+
+workspaceTest(
+  'W5 browser explicitly ends only its workspace and stays authenticated',
+  async ({ page }) => {
+    const server = await timerServer({ workspaceRoots: true });
+    try {
+      const owner = timerOwner(server.origin)!;
+      await page.context().clearCookies();
+      await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+      await loginOwner(page.request, server.origin, owner.id, owner.password);
+      await page.goto(server.origin + '/api/health');
+      const f = workspaceSessionEndFixture();
+      const result = await page.evaluate(
+        async ({ definition, documentId, runId, editId, one, two }) => {
+          const request = async (path: string, method = 'GET', body?: unknown, tab = one) => {
+            const response = await fetch(path, {
+              method,
+              headers: { 'content-type': 'application/json', 'x-xtea-tab': tab },
+              body: body === undefined ? undefined : JSON.stringify(body),
+            });
+            if (!response.ok)
+              throw Error(path + ': ' + response.status + ' ' + (await response.text()));
+            return response.json();
+          };
+          const create = async (name: string) => {
+            const { project } = await request('/api/projects', 'POST', { name });
+            const projectPath = '/api/projects/' + project.id;
+            await request(projectPath + '/application', 'PUT', { revision: 0, definition });
+            await request(projectPath + '/application/apply', 'POST', { revision: 1, documentId });
+            return projectPath + '/execute';
+          };
+          const base = await create('W5 selected project'),
+            other = await create('W5 other project');
+          const active = await request(base),
+            peer = await request(base, 'GET', undefined, two),
+            otherBefore = await request(other);
+          const started = await request(base + '/' + runId + '/start', 'POST', {
+            requestId: crypto.randomUUID(),
+            definitionRevision: 1,
+            parameters: {},
+          });
+          const ended = await request(base + '/session', 'DELETE', {});
+          const duplicate = await request(base + '/session', 'DELETE', {});
+          const auth = await request('/api/auth/session');
+          const records = await request(base + '/' + editId + '/records', 'GET', undefined, two);
+          const peerAfter = await request(base, 'GET', undefined, two),
+            otherAfter = await request(other);
+          return {
+            active,
+            started,
+            ended,
+            duplicate,
+            auth,
+            records,
+            peer: peer.session.id,
+            peerAfter: peerAfter.session.id,
+            other: otherBefore.session.id,
+            otherAfter: otherAfter.session.id,
+          };
+        },
+        {
+          definition: f.definition,
+          documentId: f.document.id,
+          runId: f.root.id,
+          editId: f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+          one: randomUUID(),
+          two: randomUUID(),
+        },
+      );
+      expect(result.active.session.attributes).toMatchObject({ startup: 'ACT' });
+      expect(result.started).toMatchObject({ status: 'completed', commits: 0 });
+      expect(result.ended).toEqual({ ended: true });
+      expect(result.duplicate).toEqual({ ended: true });
+      expect(result.auth.authenticated).toBe(true);
+      expect(result.peerAfter).toBe(result.peer);
+      expect(result.otherAfter).toBe(result.other);
+      expect(result.records.total).toBe(2);
+      expect(JSON.stringify(result.records.records)).toContain(`END:A:${result.active.session.id}`);
+    } finally {
+      await page.context().close();
+      await server.close();
+    }
+  },
+);
 
 type Previous = {
   base: string;

@@ -4,6 +4,13 @@ import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { workspaceSessionEndFixture } from '../../../tests/fixtures/workspace-session-end';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as q,
+} from '../../../packages/storage/src/application-store';
+import type { ExecutionState } from '@xtea/model';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { ProjectUsers } from './project-users';
@@ -19,11 +26,15 @@ const json = (data: unknown, cookie = '') => ({
   headers: { origin, cookie, 'content-type': 'application/json' },
   body: JSON.stringify(data),
 });
-async function fixture() {
+async function fixture(
+  workspace?: ReturnType<typeof workspaceSessionEndFixture>,
+  workspaceEnabled = !!workspace,
+) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-evidence-'));
   const store = new ProjectStore(root);
-  const f = executionFixture('AuthEvidence');
+  const f = workspace ?? executionFixture('AuthEvidence');
+  if (workspaceEnabled) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: 'Authentication evidence' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
@@ -194,6 +205,178 @@ test('C4.2 forged isolation cookies, headers, parameters and project IDs never a
       expect(response.headers.get('set-cookie')).toBeNull();
     }
     expect(before.size).toBe(0);
+  } finally {
+    await h.close();
+  }
+}, 30000);
+
+test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
+  'W5 real authenticated explicit Session end: %s',
+  async (mode) => {
+    const f = workspaceSessionEndFixture('W5', mode === 'failed');
+    const h = await fixture(f);
+    try {
+      const auth = await h.login();
+      const makeClient = () => {
+        const headers = {
+          ...json({}, auth.cookie).headers,
+          'x-xtea-tab': randomUUID(),
+          'x-xtea-runtime-lifetime': auth.body.runtimeLifetime,
+        };
+        const request = async (tail: string, method = 'GET', body: unknown = {}) => {
+          const response = await h.app.request(`${origin}/api/projects/${h.id}/execute${tail}`, {
+            method,
+            headers,
+            ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+          });
+          const cookie = response.headers.get('set-cookie')?.split(';')[0];
+          if (cookie?.startsWith('xtea-runtime=') && !headers.cookie.includes('xtea-runtime='))
+            headers.cookie += '; ' + cookie;
+          return response;
+        };
+        const start = async (id: string, parameters: Record<string, string> = {}) => {
+          const res = await request('/' + id + '/start', 'POST', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters,
+          });
+          expect(res.status, await res.clone().text()).toBe(200);
+          return (await res.json()) as ExecutionState;
+        };
+        return {
+          request,
+          start,
+          boot: async () => {
+            const res = await request('/presentation');
+            expect(res.status, await res.clone().text()).toBe(200);
+          },
+        };
+      };
+      const client = makeClient(),
+        peer = makeClient();
+      const end = () => client.request('/session', 'DELETE');
+      expect(await (await end()).json()).toEqual({ ended: true });
+      const sessions = Reflect.get(h.store, 'sessions') as Map<
+        string,
+        { id: string; attributes: Record<string, string> }
+      >;
+      expect(sessions.size).toBe(0);
+      await client.boot();
+      const live = [...sessions.values()][0]!;
+      await peer.boot();
+      const other = [...sessions.values()][1]!;
+      expect(live.attributes).toMatchObject({ startup: 'ACT' });
+      expect(other.id).not.toBe(live.id);
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const table = q(physicalTable(db, f.document.id, f.table.id));
+      const rows = () => db.prepare(`SELECT ID,NOTE FROM ${table} ORDER BY ID`).all();
+      const receipts = () =>
+        db
+          .prepare('SELECT body FROM xtea_workspace_receipts WHERE lifetime=? ORDER BY rowid')
+          .all(JSON.stringify([h.id, live.id, f.document.id, 1]))
+          .map(({ body }) => JSON.parse(String(body)));
+      expect(rows()).toEqual([]);
+      expect(receipts()).toEqual([]);
+      if (mode === 'ERR') {
+        // The list needs a row in its view; the BR() error hide is followed by
+        // child00 before initial display, then a normal (not 99) passive return.
+        expect((await client.start(f.root.id)).status).toBe('completed');
+        const waiting = await client.start(f.list.id);
+        expect(waiting, JSON.stringify(waiting)).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: 'selection' } },
+        });
+        expect((await end()).status).toBe(409);
+        expect(rows()).toEqual([]);
+        const reply = await client.request(`/runs/${waiting.id}/reply`, 'POST', {
+          stepId: waiting.pending!.stepId,
+          cancel: true,
+          values: {},
+        });
+        expect(reply.status, await reply.clone().text()).toBe(200);
+        expect(await reply.json()).toMatchObject({
+          status: 'completed',
+          result: { RETURN_CODE: '00', CHILD_OK: 'yes' },
+        });
+        expect((await client.start(f.child.id)).result).toMatchObject({ RETURN_CODE: '00' });
+      } else if (mode !== 'empty') expect((await client.start(f.root.id)).status).toBe('completed');
+      expect(rows()).toEqual([]);
+      if (mode === 'conflict') {
+        expect((await peer.start(f.root.id, { MODE: 'external' })).status).toBe('completed');
+        expect((await end()).status).toBe(409);
+        expect((await end()).status).toBe(409);
+        expect((await client.request('/presentation')).status).toBe(409);
+        expect(rows()).toEqual([{ ID: 1, NOTE: 'external' }]);
+        expect(receipts()).toEqual([]);
+        expect(h.store.sessionWorkspaces.lookup(live.id)?.login?.lifecycle.status).toBe('ACT');
+      } else {
+        const response = await end();
+        expect(response.status, await response.clone().text()).toBe(200);
+        expect(await response.json()).toEqual({
+          ended: true,
+          ...(mode === 'failed' ? { closingScriptFailed: true } : {}),
+        });
+        const phase = mode === 'ERR' ? 'ERR' : 'END';
+        const marker = mode === 'ERR' ? 99 : 100;
+        const image = [
+          ...(mode === 'empty' ? [] : [{ ID: 1, NOTE: 'A' }]),
+          { ID: marker, NOTE: `${phase}:${mode === 'empty' ? 'empty' : 'A'}:${live.id}` },
+        ];
+        expect(rows()).toEqual(image);
+        expect(receipts()).toMatchObject([
+          { reason: 'explicit-end', changedRows: mode === 'empty' ? 0 : 1 },
+          { changedRows: 1, auditRows: 1, statementId: expect.any(String) },
+        ]);
+        expect(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(
+          image.length,
+        );
+        expect(db.prepare('SELECT count(*) AS n FROM xtea_app_versions').get()?.n).toBe(
+          image.length,
+        );
+        expect(h.store.sessionWorkspaces.lookup(live.id)).toBeUndefined();
+        expect(await (await end()).json()).toEqual({ ended: true });
+        expect(rows()).toEqual(image);
+        expect(receipts()).toHaveLength(2);
+      }
+      await peer.boot();
+      expect([...sessions.values()].some(({ id }) => id === other.id)).toBe(true);
+      expect(await h.status(auth.cookie)).toBe(true);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test('W5 unswitched Session End never repeats the startup-only LoginScript', async () => {
+  const f = workspaceSessionEndFixture('LegacyEnd');
+  f.document.scripts[0]!.text = "session.setAttribute('startup','legacy');";
+  const h = await fixture(f, false);
+  try {
+    const auth = await h.login();
+    const headers = {
+      ...json({}, auth.cookie).headers,
+      'x-xtea-tab': randomUUID(),
+      'x-xtea-runtime-lifetime': auth.body.runtimeLifetime,
+    };
+    const base = `${origin}/api/projects/${h.id}/execute`;
+    const boot = await h.app.request(base + '/presentation', { headers });
+    expect(boot.status, await boot.clone().text()).toBe(200);
+    const cookie = boot.headers.get('set-cookie')?.split(';')[0];
+    if (cookie?.startsWith('xtea-runtime=')) headers.cookie += '; ' + cookie;
+    const sessions = Reflect.get(h.store, 'sessions') as Map<
+      string,
+      { id: string; attributes: Record<string, string> }
+    >;
+    const previous = [...sessions.values()][0]!;
+    expect(previous.attributes.startup).toBe('legacy');
+    expect(h.store.sessionWorkspaces.lookup(previous.id)).toBeUndefined();
+    previous.attributes.startup = 'unchanged at end';
+    const ended = await h.app.request(base + '/session', { method: 'DELETE', headers, body: '{}' });
+    expect(await ended.json()).toEqual({ ended: true });
+    expect(previous.attributes.startup).toBe('unchanged at end');
+    expect(sessions.size).toBe(0);
+    expect(await h.status(auth.cookie)).toBe(true);
   } finally {
     await h.close();
   }

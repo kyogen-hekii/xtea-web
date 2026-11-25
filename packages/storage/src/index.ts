@@ -142,7 +142,9 @@ import {
   runtimeSession,
   type RuntimeSession,
 } from './application-session';
-import { evaluateLoginScript } from './application-rules';
+import { evaluateLoginScript, loginScriptSources } from './application-rules';
+import { SessionLoginScriptLifecycle } from './application-session-login-script';
+import type { TransactionOwner } from './application-transaction-coordinator';
 import type { WorkspaceIndependentReceipt } from './application-workspace-port';
 
 import type { SyncReadOwner } from './application-rule-execution';
@@ -1618,6 +1620,12 @@ export class ProjectStore {
     this.assertRuntimeClient(client ?? this.localClient);
     if (this.workspaceTurns.has(sessionKey))
       throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+    const current = this.sessions.get(sessionKey);
+    if (current && this.sessionWorkspaces.lookup(current.id)?.endConflict)
+      throw new StorageError(
+        'セッション終了の競合を解決してください。変更は確定していません。',
+        409,
+      );
     return this.withApplication(
       id,
       (db) => {
@@ -1675,16 +1683,47 @@ export class ProjectStore {
                   },
                 )
               : undefined;
-            const independent = registration?.independent(
-              () => 'startup',
-              () => authorize?.(),
-            );
-            evaluateLoginScript(
-              db,
-              active.document,
-              !!registration || this.ownerlessLoginProjects.has(id),
-              independent,
-            );
+            if (!registration) {
+              evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
+            } else if (loginScriptSources(active.document).length) {
+              // The request DB closes on return. This idle connection carries only
+              // the retained LoginScript's Session context, not a workspace writer.
+              const loginDb = this.openProjectDatabase(id);
+              const loginState = structuredClone(session);
+              let origin: TransactionOwner | 'startup' = 'startup';
+              const check = () => {
+                this.assertAcceptingWork();
+                authorize?.();
+              };
+              try {
+                bindSession(loginDb, loginState, active.document, preparation);
+                bindTransactionGuard(loginDb, check);
+                this.bindStandaloneHostFeedback(loginDb, id, owner);
+                const lifecycle = new SessionLoginScriptLifecycle(
+                  loginDb,
+                  active.document,
+                  registration.independent(() => origin, check),
+                );
+                registration.login = {
+                  lifecycle,
+                  prepareEnd: (latest, ending) => {
+                    Object.assign(loginState, structuredClone(latest));
+                    origin = ending;
+                  },
+                  close: () => {
+                    try {
+                      lifecycle.discard();
+                    } finally {
+                      closeDatabase(loginDb);
+                    }
+                  },
+                };
+                session.attributes = { ...loginState.attributes };
+              } catch (error) {
+                if (!registration.login) closeDatabase(loginDb);
+                throw error;
+              }
+            }
           }
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
@@ -1777,20 +1816,121 @@ export class ProjectStore {
       },
     }));
   }
-  endApplicationSession(id: string, client?: string) {
-    this.assertRuntimeClient(client ?? this.localClient);
+  endApplicationSession(id: string, client: string = this.localClient) {
+    this.assertRuntimeClient(client);
     this.get(id);
-    const key = (client ?? this.localClient) + ':' + id;
+    const key = client + ':' + id;
+    const session = this.sessions.get(key);
+    const registration = session && this.sessionWorkspaces.lookup(session.id);
+    const conflict = () =>
+      new StorageError('セッションを終了できません。変更は確定していません。', 409);
+    if (registration?.endConflict) throw conflict();
     if (this.runningProjects.has(id) || this.workspaceTurns.has(key))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    let closingScriptFailed = false;
+    let cleanupFailed = false;
+    let durable = false;
+    let changed = false;
+    if (this.#workspaceEnabled && session) {
+      this.assertAcceptingWork();
+      if (!registration) throw new Error('Session workspace registration is missing.');
+      const identity = this.authenticatedContext(id, client);
+      if (
+        session.principalRole !== identity.principalRole ||
+        !isDeepStrictEqual(session.user, identity.user)
+      )
+        throw new StorageError('認証セッションが終了しました。', 401);
+      const { coordinator, login } = registration;
+      const ending = coordinator.beginEnd(randomUUID());
+      if (ending.kind === 'refused')
+        throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+      if (ending.kind !== 'owned')
+        throw new Error('Session end admission failed.', { cause: ending });
+      const result = coordinator.checkpoint(ending.owner, randomUUID(), { kind: 'explicit-end' });
+      if (result.kind === 'merge-conflict') {
+        registration.endConflict = true;
+        throw conflict();
+      }
+      if (result.kind === 'committed') {
+        durable = true;
+        changed = result.receipt.changedRows > 0;
+        try {
+          login?.prepareEnd(session, ending.owner);
+          if (login?.lifecycle.completeEnd(result.receipt).diagnostic) closingScriptFailed = true;
+        } catch {
+          closingScriptFailed = true;
+        } finally {
+          if (coordinator.finishEnd(ending.owner).kind !== 'ended') cleanupFailed = true;
+        }
+      } else if (result.kind === 'terminal' && result.receipt) {
+        // Commit succeeded but rebase did not: never start the closing script
+        // on an unadmitted view or report acknowledged writes as rolled back.
+        durable = true;
+        changed = result.receipt.changedRows > 0;
+        cleanupFailed = true;
+      } else {
+        // A failed ending turn may have been disposed by the port. Retire its
+        // VM and metadata, but do not report a committed Session end.
+        this.retireApplicationSession(id, client);
+        throw new Error('Session end checkpoint failed.', { cause: result });
+      }
+    }
+    try {
+      this.retireApplicationSession(id, client);
+    } catch (error) {
+      if (!durable) throw error;
+      cleanupFailed = true;
+    }
+    if (changed) {
+      try {
+        this.invalidateListingCache(id);
+      } catch {
+        cleanupFailed = true;
+      }
+    }
+    return {
+      ended: true as const,
+      ...(closingScriptFailed ? { closingScriptFailed: true as const } : {}),
+      ...(cleanupFailed ? { cleanupFailed: true as const } : {}),
+    };
+  }
+
+  private retireApplicationSession(id: string, client: string) {
+    const key = client + ':' + id;
     const session = this.sessions.get(key);
-    if (session) this.sessionWorkspaces.discard(session.id); // W5 owns explicit settlement.
-    this.invalidateListingCache(id, client ?? this.localClient);
-    this.closeAggregateFrames(id, client ?? this.localClient);
-    this.sessions.delete(key);
-    this.workspaceDirectRecords.delete(key);
-    this.hostFeedbackJournal.clearClient(id, client ?? this.localClient);
-    this.checkLists.delete((client ?? this.localClient) + ':' + id);
+    const registration = session && this.sessionWorkspaces.lookup(session.id);
+    if (registration) {
+      // An acknowledged end must never leave stale Session metadata available,
+      // even when disposing a cache or the engine fails.
+      const cache = this.ownedListingCache.get(registration.coordinator);
+      this.ownedListingCache.delete(registration.coordinator);
+      this.ownedListingSearches.delete(registration.coordinator);
+      const failures: unknown[] = [];
+      for (const dispose of [
+        () => cache?.reader.close(),
+        () => this.sessionWorkspaces.discard(session!.id),
+        () => this.invalidateListingCache(id, client),
+        () => this.closeAggregateFrames(id, client),
+      ]) {
+        try {
+          dispose();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      this.sessions.delete(key);
+      this.workspaceDirectRecords.delete(key);
+      this.hostFeedbackJournal.clearClient(id, client);
+      this.checkLists.delete(key);
+      if (failures.length) throw new AggregateError(failures, 'Session disposal failed.');
+    } else {
+      this.invalidateListingCache(id, client);
+      this.closeAggregateFrames(id, client);
+      this.sessions.delete(key);
+      this.workspaceDirectRecords.delete(key);
+      this.hostFeedbackJournal.clearClient(id, client);
+      this.checkLists.delete(key);
+    }
   }
   startExecution(
     id: string,
@@ -1875,7 +2015,12 @@ export class ProjectStore {
       };
       const execution = new WorkspaceExecution(
         {
-          ...{ independentOperators: registration.independent },
+          ...{
+            independentOperators: registration.independent,
+            nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
+              registration.login.lifecycle,
+            ),
+          },
           document: active.document,
           coordinator,
           classifyOperator: classifyTableOperatorConstruction,

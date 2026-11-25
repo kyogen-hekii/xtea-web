@@ -35,8 +35,10 @@ export class SessionLoginScriptLifecycle {
   constructor(
     db: DatabaseSync,
     private readonly document: ModelDocument,
+    independent?: Parameters<RuleExecution['bindIndependentOperators']>[0],
   ) {
     this.#rules = RuleExecution.forOwnerlessLogin(db, document, () => this.#status);
+    if (independent) this.#rules.bindIndependentOperators(independent);
     try {
       this.#evaluate('LoginScript startup');
     } catch (error) {
@@ -94,29 +96,7 @@ export class SessionLoginScriptLifecycle {
         return result;
       }
 
-      this.#status = this.#errorJudgment ? 'ERR' : 'END';
-      let diagnostic: string | undefined;
-      try {
-        this.#evaluate('LoginScript explicit end');
-      } catch (error) {
-        diagnostic = error instanceof Error ? error.message : String(error);
-      } finally {
-        try {
-          this.#rules.close();
-        } catch (error) {
-          const cleanup = error instanceof Error ? error.message : String(error);
-          diagnostic = diagnostic ? diagnostic + '; ' + cleanup : cleanup;
-        }
-        this.#lifecycle = 'ended';
-      }
-      const result: LoginScriptEndResult<Receipt> = {
-        kind: 'ended',
-        receipt: committed.receipt,
-        status: this.#status,
-        ...(diagnostic ? { diagnostic } : {}),
-      };
-      this.#endResult = result as LoginScriptEndResult<unknown>;
-      return result;
+      return this.#complete(committed.receipt);
     })();
     this.#ending = ending as Promise<LoginScriptEndResult<unknown>>;
     void ending
@@ -125,6 +105,39 @@ export class SessionLoginScriptLifecycle {
       })
       .catch(() => undefined);
     return ending;
+  }
+
+  /** Synchronous host lane: the coordinator has already committed and rebound the ending turn. */
+  completeEnd<Receipt>(receipt: Receipt) {
+    if (this.#lifecycle !== 'active') throw new Error('LoginScript Session is no longer active.');
+    this.#lifecycle = 'ending';
+    return this.#complete(receipt);
+  }
+
+  #complete<Receipt>(receipt: Receipt): Extract<LoginScriptEndResult<Receipt>, { kind: 'ended' }> {
+    this.#status = this.#errorJudgment ? 'ERR' : 'END';
+    let diagnostic: string | undefined;
+    try {
+      this.#evaluate('LoginScript explicit end');
+    } catch (error) {
+      diagnostic = error instanceof Error ? error.message : String(error);
+    } finally {
+      try {
+        this.#rules.close();
+      } catch (error) {
+        const cleanup = error instanceof Error ? error.message : String(error);
+        diagnostic = diagnostic ? diagnostic + '; ' + cleanup : cleanup;
+      }
+      this.#lifecycle = 'ended';
+    }
+    const result = {
+      kind: 'ended' as const,
+      receipt,
+      status: this.#status,
+      ...(diagnostic ? { diagnostic } : {}),
+    };
+    this.#endResult = result;
+    return result;
   }
 
   discard() {

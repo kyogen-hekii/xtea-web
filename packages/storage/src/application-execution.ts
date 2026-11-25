@@ -727,6 +727,7 @@ export type BorrowedXf000Options = Readonly<{
   consoleClock?: BorrowedConsoleClock;
   bindRoot?: (view: DatabaseSync) => void;
   frameObserver?: ExecutionFrameObserver;
+  nativeFunctionCloseObserver?: NativeFunctionCloseObserver;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
   authorize: (
     phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer' | 'approval',
@@ -1131,6 +1132,10 @@ export class BorrowedXf000Execution {
     }
   }
 
+  #observeNativeClose(functionId: string, returnCode: string) {
+    this.#options.nativeFunctionCloseObserver?.({ functionId, returnCode });
+  }
+
   #independentFor(frame: BorrowedFrame) {
     return this.#options.independentOperators?.(
       () => frame.owner,
@@ -1240,7 +1245,8 @@ export class BorrowedXf000Execution {
               : adapter
                 ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
                 : this.#frame(frame, fn, input, transfer));
-      validateReturnMap(result.returnMap, fn.id);
+      const { RETURN_CODE: returnCode } = validateReturnMap(result.returnMap, fn.id);
+      if (typeof returnCode === 'string') this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
       return result;
     } catch (cause) {
@@ -2870,6 +2876,7 @@ export class BorrowedXf000Execution {
         // XF300:1147–1182 hides and rewinds but leaves isClosing unchanged.
         this.#rewind(bound);
         closeSignals++;
+        this.#observeNativeClose(fn.id, '99');
       },
       { coordinator, owner: frame.owner },
     );
@@ -3184,6 +3191,9 @@ export class BorrowedXf000Execution {
           isClosing = true;
         }
         hidden = true;
+        // This is the actual main-list close/hide, after the bridge wrote 99.
+        // XF110 may subsequently adopt a child's 00 before first display.
+        this.#observeNativeClose(fn.id, '99');
       },
       { coordinator, owner: frame.owner },
     );
@@ -3907,6 +3917,7 @@ export class BorrowedXf000Execution {
         this.#rewind(frame);
       }
       closeMessage(maps.returnMap);
+      if (latch) this.#observeNativeClose(fn.id, '99');
     };
     const receiver = new OwnerClose(
       'XF000',
@@ -3924,6 +3935,7 @@ export class BorrowedXf000Execution {
           if (this.#diagnostics.length > 200) this.#diagnostics.shift();
         }
         closeMessage(snapshot().returnMap);
+        this.#observeNativeClose(fn.id, '99');
       },
       console ? undefined : { coordinator, owner: frame.owner },
     );

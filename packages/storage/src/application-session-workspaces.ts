@@ -13,6 +13,8 @@ import type {
   WorkspaceOperatorResult,
 } from './sqlite-workspace-image';
 import { createIndependentOperators } from './application-independent-operators';
+import type { SessionLoginScriptLifecycle } from './application-session-login-script';
+import type { RuntimeSession } from './application-session';
 
 type Registration = {
   port: SqliteSessionWorkspacePort;
@@ -24,6 +26,15 @@ type Registration = {
   independent: ReturnType<typeof createIndependentOperators>;
   view: DatabaseSync;
   runtime: boolean;
+  login?: {
+    lifecycle: SessionLoginScriptLifecycle;
+    prepareEnd: (
+      session: RuntimeSession,
+      owner: import('./application-transaction-coordinator').TransactionOwner,
+    ) => void;
+    close: () => void;
+  };
+  endConflict?: true;
   discard: () => ReturnType<SqliteSessionWorkspacePort['forceDiscard']>;
 };
 
@@ -138,6 +149,7 @@ export class ApplicationSessionWorkspaces {
     if (result.kind !== 'discarded')
       throw new Error('Could not discard Session workspace.', { cause: result });
     this.#sessions.delete(sessionId);
+    entry.login?.close();
   }
 
   close() {
