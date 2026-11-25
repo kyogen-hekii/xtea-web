@@ -2151,10 +2151,23 @@ test.each([
         'ATTACHMENTS.FILE': 'QVE9PQ==',
         'ATTACHMENTS.EXT': 'pdf',
       });
-      const cleared = await h.reply(attached, {
+      const replaced = await h.reply(attached, {
         action: 'check',
         values: {
           ...keyComboDialog(attached).values,
+          'ATTACHMENTS.FILE': 'QkI=',
+          'ATTACHMENTS.EXT': 'png',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(replaced).values).toMatchObject({
+        'ATTACHMENTS.FILE': 'QkI=',
+        'ATTACHMENTS.EXT': 'png',
+      });
+      const cleared = await h.reply(replaced, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(replaced).values,
           'ATTACHMENTS.FILE': null,
           'ATTACHMENTS.EXT': '',
         },
@@ -2162,7 +2175,7 @@ test.each([
       });
       expect(keyComboDialog(cleared).values).toMatchObject({
         'ATTACHMENTS.FILE': null,
-        'ATTACHMENTS.EXT': 'pdf',
+        'ATTACHMENTS.EXT': 'png',
       });
       // The normal browser SAVE echoes the whole draft, including a read-only EXT if present.
       const done = await h.reply(cleared, {
@@ -2170,8 +2183,8 @@ test.each([
         values: keyComboDialog(cleared).values,
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ ID: 1, EXT: 'pdf', AC_EXT: 'pdf' });
-      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'pdf'.padEnd(8) }]);
+      expect(done.result).toMatchObject({ ID: 1, EXT: 'png', AC_EXT: 'png' });
+      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'png'.padEnd(8) }]);
     } finally {
       await h.close();
     }
