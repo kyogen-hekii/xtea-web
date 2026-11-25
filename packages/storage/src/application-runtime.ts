@@ -128,7 +128,11 @@ import {
   RuleExecution,
   type RuleScriptError,
   isOrdinaryScriptFault,
+  withOwnedReadRules,
   withRules,
+  type SyncReadEnding,
+  type SyncReadOwner,
+  type SyncReadResult,
 } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
@@ -429,6 +433,12 @@ function generatedRelationRead<T>(
   }
 }
 
+class RecordReadMiss extends StorageError {
+  constructor() {
+    super('レコードが見つかりません。', 404);
+  }
+}
+
 function rawRecord(
   db: DatabaseSync,
   document: ModelDocument,
@@ -480,7 +490,7 @@ function rawRecord(
       ? statement.all(...condition.params, ...fixed.params)
       : [statement.get(...condition.params, ...fixed.params)];
   });
-  if (!rows?.[0]) throw new StorageError('レコードが見つかりません。', 404);
+  if (!rows?.[0]) throw new RecordReadMiss();
   if (rows.length > 1) fail('機能のキーでレコードを一意に選択できません。');
   return rows[0];
 }
@@ -964,21 +974,46 @@ export function applicationList(
  * REFLECT belongs to the main-list selection (XF110:1378–1400,3334–3374), not
  * this edit reread: never seed values from offers or reapply selection filters.
  * No write/check lifecycle is performed here; see applicationValidateBatchRows. */
-export async function applicationBatchRows(
+export function applicationBatchRows(
   db: DatabaseSync,
   functionId: string,
   offers: AppRecord[],
   rules: RuleExecution,
   retainedRows: AppRecord[] = [],
 ): Promise<AppRecord[]> {
-  const { document, table, fn } = context(db, functionId);
+  return runRuleStepsAsync(rules, batchReadSteps(db, functionId, offers, rules, retainedRows));
+}
+
+function* batchReadSteps(
+  db: DatabaseSync,
+  functionId: string,
+  offers: readonly Pick<AppRecord, 'key' | 'revision'>[],
+  rules: RuleExecution,
+  retainedRows: AppRecord[],
+  ending?: SyncReadEnding,
+): RuleSteps<AppRecord[]> {
+  const { document, table, fn } = rules.listReadView(db, (view) => context(view, functionId));
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
   // This transition runs BU read phases; reject remote write targets before any rule.
   assertMainWrite(db, document.id, table, 'XF110');
   assertBatchDetailPhases(table, fn, 'AR,BU');
   const rows: AppRecord[] = [];
   for (const offer of offers) {
-    const item = record(db, document, table, rawRecord(db, document, table, offer.key, fn));
+    let item: AppRecord;
+    try {
+      item = rules.listReadView(db, (view) =>
+        record(
+          view,
+          document,
+          table,
+          rawRecord(view, document, table, offer.key, fn, undefined, ending ? rules : undefined),
+        ),
+      );
+    } catch (error) {
+      if (!ending || !(error instanceof RecordReadMiss)) throw error;
+      ending.missing();
+      continue;
+    }
     if (item.revision !== offer.revision)
       throw new StorageError('対象レコードが変更されました。再検索してください。', 409);
     const scope: RecordValues = Object.fromEntries(
@@ -992,21 +1027,21 @@ export async function applicationBatchRows(
       primaryKey(table).every((field) => row.key[field] === item.key[field]),
     );
     if (retained) rules.transferScope(retained.values, scope);
-    const entry = function* (): RuleSteps<RecordValues> {
-      // SubList:1276–1280: BU BR(), the entire AR reference fetch, then BU AR().
-      // Initialize once: AR must preserve assignments and field state made by BU BR().
-      rules.initializeBatchRead(table, item.values, scope);
-      const prepared = yield [
-        table,
-        fn,
-        item.values,
-        'BU',
-        'BR()',
-        undefined,
-        scope,
-        undefined,
-        false,
-      ];
+    // SubList:1276–1280: BU BR(), the entire AR reference fetch, then BU AR().
+    // Initialize once: AR must preserve assignments and field state made by BU BR().
+    rules.initializeBatchRead(table, item.values, scope);
+    const prepared = yield [
+      table,
+      fn,
+      item.values,
+      'BU',
+      'BR()',
+      undefined,
+      scope,
+      undefined,
+      false,
+    ];
+    try {
       yield* referenceSteps(
         db,
         rules,
@@ -1026,15 +1061,18 @@ export async function applicationBatchRows(
         [],
         false,
       );
-      const current = Object.fromEntries(
-        table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
-      );
-      yield [table, fn, current, 'BU', 'AR()', undefined, scope, undefined, false];
-      rules.setupByteaTypes(scope);
-      return scope;
-    };
-    const values = await runRuleStepsAsync(rules, entry());
-    rows.push({ ...item, values, fieldStates: offeredStates(rules, scope) });
+    } catch (error) {
+      // This local SubList reference catch returns to the in-flight row.
+      if (!ending || !isOrdinaryScriptFault(error)) throw error;
+      ending.onFault(error);
+    }
+    const current = Object.fromEntries(
+      table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
+    );
+    yield [table, fn, current, 'BU', 'AR()', undefined, scope, undefined, false];
+    rules.setupByteaTypes(scope);
+    if (!ending?.isClosed())
+      rows.push({ ...item, values: scope, fieldStates: offeredStates(rules, scope) });
   }
   return rows;
 }
@@ -1616,10 +1654,10 @@ function* listRecordSteps(
     );
   if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
     fail('見出し選択での仮想項目の検索は未対応です。');
-  const statement = db && prepareBlock(db);
-  // Only the legacy read can retain a StatementSync. A borrowed list reads the
-  // current token using its active view, even after an in-row child checkpoint.
-  const tokenStatement = db?.prepare(
+  const statement = db && !rules.ownedSyncRead ? prepareBlock(db) : undefined;
+  // Only the legacy read can retain a StatementSync. Owner reads fetch the
+  // current token using their active view, even after an in-row rewind.
+  const tokenStatement = (rules.ownedSyncRead ? undefined : db)?.prepare(
     'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
   );
   const records: AppRecord[] = [];
@@ -1704,7 +1742,7 @@ function* listRecordSteps(
   }
   const sourceRows = source
     ? snapshotRows()
-    : borrowed
+    : borrowed || rules.ownedSyncRead
       ? borrowedBlock()
       : listReadRows(db!, statement!, blockParams, !!readRules && fn.type === 'XF310');
   let readCount = 0;
@@ -1970,31 +2008,72 @@ export function applicationRecord(db: DatabaseSync, functionId: string, key: Rec
   return withRules(db, document, fn, (rules) => {
     if (['XF300', 'XF310'].includes(fn.type))
       return loadHeader(db, rules, document, table, fn, key);
-    const scope: RecordValues = {};
-    const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
-    const item = record(
-      db,
-      document,
-      table,
-      rawRecord(
-        db,
+    return readApplicationRecord(db, rules, document, table, fn, key);
+  });
+}
+
+function readApplicationRecord(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+): AppRecord;
+function readApplicationRecord(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+  ending: SyncReadEnding,
+): AppRecord | undefined;
+function readApplicationRecord(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+  ending?: SyncReadEnding,
+): AppRecord | undefined {
+  const scope: RecordValues = {};
+  const lookup = ending ? functionKeyFields(fn, table) : primaryKey(table);
+  const prepared = rules.evaluate(table, fn, key, 'BR', '', undefined, scope);
+  let item: AppRecord;
+  try {
+    item = rules.listReadView(db, (view) =>
+      record(
+        view,
         document,
         table,
-        Object.fromEntries(primaryKey(table).map((id) => [id, prepared[id] ?? null])),
-        fn,
-        undefined,
-        fn.type === 'XF200' ? rules : undefined,
+        rawRecord(
+          view,
+          document,
+          table,
+          Object.fromEntries(lookup.map((id) => [id, prepared[id] ?? null])),
+          fn,
+          ending ? lookup : undefined,
+          fn.type === 'XF200' ? rules : undefined,
+        ),
       ),
     );
-    for (const field of table.fields.filter((field) => field.virtual))
-      item.values[field.id] = prepared[field.id] ?? null;
-    return {
-      ...item,
-      values: readValues(db, rules, document, table, fn, item.values, undefined, scope),
-      fieldStates: offeredStates(rules, scope),
-      fieldChoices: screenChoices(db, document, table, fn),
-    };
-  });
+  } catch (error) {
+    if (!ending || !(error instanceof RecordReadMiss)) throw error;
+    ending.missing();
+    return;
+  }
+  for (const field of table.fields.filter((field) => field.virtual))
+    item.values[field.id] = prepared[field.id] ?? null;
+  const values = readValues(db, rules, document, table, fn, item.values, undefined, scope);
+  if (ending?.isClosed()) return;
+  return {
+    ...item,
+    values,
+    fieldStates: offeredStates(rules, scope),
+    fieldChoices: rules.listReadView(db, (view) => screenChoices(view, document, table, fn)),
+  };
 }
 
 /** A server-owned single-record invocation. Its VM survives every browser input wait. */
@@ -3313,7 +3392,7 @@ function loadHeader(...args: HeaderLoadArgs): AppRecord {
 }
 function loadHeaderSteps(...args: HeaderLoadArgs): RuleSteps<AppRecord>;
 function loadHeaderSteps(
-  ...args: [...Required<HeaderLoadArgs>, native: NativeAggregateLoad | undefined]
+  ...args: [...Required<HeaderLoadArgs>, native: Pick<NativeAggregateLoad, 'isClosing'> | undefined]
 ): RuleSteps<AppRecord | typeof NO_HEADER_ROW>;
 function* loadHeaderSteps(
   db: DatabaseSync,
@@ -3324,7 +3403,7 @@ function* loadHeaderSteps(
   key: RecordValues,
   readEvents = 'AR',
   scope: RecordValues = {},
-  native?: NativeAggregateLoad,
+  native?: Pick<NativeAggregateLoad, 'isClosing'>,
 ): RuleSteps<AppRecord | typeof NO_HEADER_ROW> {
   const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
   if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
@@ -4394,45 +4473,66 @@ export function applicationDetail(
     const { document, fn, headerTable, table, detail } = detailContext(db, functionId, detailId);
     return withRules(db, document, fn, (rules) => {
       const header = loadHeader(db, rules, document, headerTable, fn, key);
-      // Native XF300 switches from header bindings to the current detail tab before
-      // query/row rules, then returns to uncached header evaluation after the list.
-      if (fn.type === 'XF300') rules.setDynamicTab(detail.id);
-      const scoped = detailFunction(fn, detail);
-      const prequeryBr = detailPrequeryBr(table, scoped, detail);
-      if (prequeryBr)
-        rules.evaluate(
-          table,
-          scoped,
-          {},
-          'BR',
-          '',
-          undefined,
-          { ...header.values },
-          undefined,
-          true,
-          'QUERY',
-        );
-      const page = listRecords(
+      return readApplicationDetailPage(
         db,
         rules,
-        document,
-        table,
-        scoped,
+        { document, fn, headerTable, table, detail },
+        header,
         query,
-        detailCondition(headerTable, table, detail, header.values),
-        header.values,
-        false,
-        50,
-        false,
       );
-      if (fn.type === 'XF300') {
-        rules.setDynamicTab(null);
-        runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR', 'AS()');
-      }
-      return page;
     });
   });
 }
+function readApplicationDetailPage(
+  db: DatabaseSync,
+  rules: RuleExecution,
+  {
+    document,
+    fn,
+    headerTable,
+    table,
+    detail,
+  }: Pick<ReturnType<typeof detailContext>, 'document' | 'fn' | 'headerTable' | 'table' | 'detail'>,
+  header: AppRecord,
+  query: RuntimeQuery,
+) {
+  // Native XF300 switches to the current tab before running its rules, then
+  // returns to uncached header evaluation after the list.
+  if (fn.type === 'XF300') rules.setDynamicTab(detail.id);
+  const scoped = detailFunction(fn, detail);
+  if (detailPrequeryBr(table, scoped, detail))
+    rules.evaluate(
+      table,
+      scoped,
+      {},
+      'BR',
+      '',
+      undefined,
+      { ...header.values },
+      undefined,
+      true,
+      'QUERY',
+    );
+  const page = listRecords(
+    db,
+    rules,
+    document,
+    table,
+    scoped,
+    query,
+    detailCondition(headerTable, table, detail, header.values),
+    header.values,
+    false,
+    50,
+    false,
+  );
+  if (fn.type === 'XF300') {
+    rules.setDynamicTab(null);
+    runScopedRule(db, rules, document, headerTable, fn, header.values, 'AR', 'AS()');
+  }
+  return page;
+}
+
 export function writeApplicationRecord(
   db: DatabaseSync,
   functionId: string,
@@ -5531,6 +5631,98 @@ export function applicationAggregate(db: DatabaseSync, functionId: string, key: 
     return withRules(db, document, fn, (rules) => loadAggregate(db, rules, functionId, key));
   });
 }
+type SyncReadQuery = Omit<RuntimeQuery, 'pagedRead' | 'readSnapshot' | 'more' | 'remember'>;
+export type ApplicationSyncRead =
+  | { kind: 'picker'; functionId: string; query: SyncReadQuery }
+  | { kind: 'record' | 'aggregate'; functionId: string; key: RecordValues }
+  | {
+      kind: 'detail';
+      functionId: string;
+      detailId: string;
+      key: RecordValues;
+      query: SyncReadQuery;
+    }
+  | { kind: 'batch'; functionId: string; offers: readonly Pick<AppRecord, 'key' | 'revision'>[] };
+type SyncReadValues = {
+  picker: AppPage;
+  detail: AppPage;
+  record: AppRecord;
+  aggregate: AppAggregate;
+  batch: AppRecord[];
+};
+export type ApplicationSyncReadValue<R extends ApplicationSyncRead> = SyncReadValues[R['kind']];
+
+/** The private sync entry checks closed/missing at the actual reader. Do not
+ * wrap the public transaction(), or publish a partial row as ordinary data. */
+export function applicationSyncRead<R extends ApplicationSyncRead>(
+  ownership: SyncReadOwner,
+  request: R,
+): SyncReadResult<ApplicationSyncReadValue<R>>;
+export function applicationSyncRead(
+  ownership: SyncReadOwner,
+  request: ApplicationSyncRead,
+): SyncReadResult<AppPage | AppRecord | AppAggregate | AppRecord[]> {
+  return withOwnedReadRules(
+    ownership,
+    request.functionId,
+    request.kind === 'batch',
+    () => ('key' in request ? request.key : {}),
+    (db, rules, ending) => {
+      const { document, fn, table } = rules.listReadView(db, (view) =>
+        context(view, request.functionId),
+      );
+      const readHeader = (key: RecordValues) => {
+        const item = runRuleSteps(
+          rules,
+          loadHeaderSteps(db, rules, document, table, fn, key, 'AR', {}, ending),
+        );
+        if (item === NO_HEADER_ROW) {
+          ending.missing();
+          return;
+        }
+        if (!ending.isClosing()) return item;
+      };
+      const query = 'query' in request ? request.query : {};
+      if ('readSnapshot' in query || 'pagedRead' in query || 'more' in query || 'remember' in query)
+        throw new StorageError('同期読取に保持済み一覧の操作は指定できません。', 422);
+      switch (request.kind) {
+        case 'picker':
+          if (!['XF200', 'XF300', 'XF310'].includes(fn.type))
+            fail('単票・見出しの選択機能を指定してください。');
+          return runRuleSteps(
+            rules,
+            applicationListSteps(db, fn.id, request.query, rules, false, true),
+          );
+        case 'record':
+          if (fn.type === 'XF300' || fn.type === 'XF310') return readHeader(request.key);
+          if (fn.type !== 'XF200') fail('単票または見出しの機能を指定してください。');
+          return readApplicationRecord(db, rules, document, table, fn, request.key, ending);
+        case 'detail': {
+          const detail = rules.listReadView(db, (view) =>
+            detailContext(view, fn.id, request.detailId),
+          );
+          const header = readHeader(request.key);
+          if (header) return readApplicationDetailPage(db, rules, detail, header, request.query);
+          return;
+        }
+        case 'aggregate': {
+          const result = runRuleSteps(
+            rules,
+            loadAggregateSteps(db, rules, fn.id, request.key, undefined, undefined, ending),
+          );
+          if (result === NO_HEADER_ROW) {
+            ending.missing();
+            return;
+          }
+          return result;
+        }
+        case 'batch':
+          return runRuleSteps(rules, batchReadSteps(db, fn.id, request.offers, rules, [], ending));
+      }
+    },
+  );
+}
+
 type RemovalTurn = {
   checkpointChanges?: () => number | undefined;
   onWrite?: (invalidate: () => void) => void;

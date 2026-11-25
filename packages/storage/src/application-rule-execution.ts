@@ -13,6 +13,7 @@ import {
 import { matchesRuleEvent } from './application-rule-events';
 import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import {
   sourceField,
   driverPromptTrim,
@@ -43,13 +44,20 @@ import {
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   OwnerCloseBridge,
-  type OwnerClose,
+  OwnerClose,
   type OwnerCloseReceivers,
   type OwnerCloseSignal,
 } from './application-owner-close';
-import { sessionApi } from './application-session';
+import { runtimeApplication, runtimeSession, sessionApi } from './application-session';
+import { authorizeConnection } from './connection-authorization';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionOwner,
+} from './application-transaction-coordinator';
+import { validateReturnMap } from './application-argument-contracts';
 import { wire } from './application-record-values';
 import {
+  classifyTableOperatorConstruction,
   dispatchTableOperator,
   executeTableOperator,
   operatorStatementTurn,
@@ -74,15 +82,20 @@ import { scriptDialogEnvironment } from './application-script-dialogs';
 import {
   assertTransactionCheckpointAllowed,
   beginCheckpointProhibition,
+  isTransactionCheckpointProhibited,
 } from './application-transaction-preview';
-import type { MapTransfer, MapTransferRoots } from './application-map-transfer';
+import {
+  readCallWireParameters,
+  type MapTransfer,
+  type MapTransferRoots,
+} from './application-map-transfer';
 import { installSqlReplay } from './application-sql-replay';
 import {
   isOfferProjection,
   primitiveGuestString,
   projectOffer,
   readGuestError,
-  type RegisteredOfferProjection,
+  RegisteredOfferProjection,
 } from './application-offer-projection';
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
@@ -160,14 +173,27 @@ export class ListReferReadError extends Error {}
 
 /** The private main-list graph supplies access to the current borrowed view.
  * No DatabaseSync or SQL statement is retained by the rule VM across a turn. */
-type BorrowedListBinding = Readonly<{
+type BorrowedRuleBinding = Readonly<{
   withView: <T>(read: (view: DatabaseSync) => T) => T;
   classify: (
     view: DatabaseSync,
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
-  takeDispatchError: () => Error | undefined;
 }>;
+type BorrowedListBinding = BorrowedRuleBinding &
+  Readonly<{ takeDispatchError: () => Error | undefined }>;
+type SyncReadBinding = BorrowedRuleBinding &
+  Readonly<{
+    control: (input: { action: string; args: unknown[] }) => unknown;
+  }>;
+
+// The real synchronous owner has no dialog/child driver. Empty cancellation is
+// synchronous and writes the current registered Map, not a guest put override.
+const syncReadEnvironment = `
+      instance.cancelWithMessage=function(message) {
+        const code=__xteaControl('cancel',String(message));
+        if(code!==null) __putHostMapKey(__borrowedMaps().returnMap,'RETURN_CODE',code);
+      };`;
 
 type ListReferRow = Record<string, SQLOutputValue>;
 type ListReferWireRow = Record<
@@ -293,6 +319,12 @@ export class RuleExecution {
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
   private readonly borrowedList?: BorrowedListBinding;
+  private get borrowedRules() {
+    return this.borrowedList ?? this.syncRead;
+  }
+  get ownedSyncRead() {
+    return this.syncRead !== undefined;
+  }
   private listRefers = new Map<string, ListReferEntry>();
   private nextListReferSlot = 0;
   private listReferHasNull = false;
@@ -303,7 +335,9 @@ export class RuleExecution {
   }
 
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
-    if (legacy && !this.borrowedList) return read(legacy);
+    if (this.syncRead && legacy === this.db && !this.closed && !this.terminalHostFailure)
+      return this.syncRead.withView(read);
+    if (legacy && !this.borrowedRules) return read(legacy);
     if (!legacy && this.borrowedList && !this.closed && !this.terminalHostFailure)
       return this.borrowedList.withView(read);
     throw (
@@ -328,14 +362,21 @@ export class RuleExecution {
   }
 
   private listConstruct(request: TableOperatorConstructionRequest) {
-    const binding = this.borrowedList!;
+    const binding = this.borrowedRules!;
     const result = binding.withView((view) => binding.classify(view, request));
     if (result.outcome === 'refusal') throw result.error;
     if (result.outcome === 'constructor-failure') {
-      this.signalOwnerClose(this.ownerClose!.main!, {
-        origin: 'operator-constructor',
-        diagnostic: result.diagnostic,
-      });
+      const signal = { origin: 'operator-constructor', diagnostic: result.diagnostic } as const;
+      // XF110 SubList delegates both factories to its main. Temporarily select
+      // that specific host receiver, never the guest setter on the SubList.
+      if (this.syncRead && this.batchEditing) {
+        this.#syncMainSignal = true;
+        try {
+          this.signalOwnerClose(this.ownerClose!.main!, signal);
+        } finally {
+          this.#syncMainSignal = false;
+        }
+      } else this.signalOwnerClose(this.ownerClose!.main!, signal);
       return null;
     }
     return result;
@@ -611,6 +652,7 @@ export class RuleExecution {
   }
   private onWrite?: () => void;
   private batchEditing = false;
+  #syncMainSignal = false;
   private classifyBatchHostFailure = false;
   private recoverBatchEvaluatorInsert?: (message: string) => boolean;
 
@@ -668,7 +710,10 @@ export class RuleExecution {
     ownerClose?: OwnerCloseReceivers,
     private readonly registeredProjection?: RegisteredOfferProjection,
     borrowedList?: BorrowedListBinding,
+    private readonly syncRead?: SyncReadBinding,
   ) {
+    if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
+      throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {
       if (
         db ||
@@ -682,6 +727,8 @@ export class RuleExecution {
     } else if (!db) throw terminalHostError(new Error('Missing rule connection.'));
     registeredProjection?.assertReceiver(ownerClose?.main, db);
     this.statementTurn = db && operatorStatementTurn(db);
+    if (syncRead && this.statementTurn)
+      throw terminalHostError(new Error('Mixed synchronous read statement policy.'));
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -716,7 +763,8 @@ export class RuleExecution {
     offerLog?: (text: string) => void,
     aggregateLoadCancel?: () => void,
   ) {
-    if (this.vm || this.closed) throw new Error('ルール開始前に対話実行を設定してください。');
+    if (this.vm || this.closed || this.syncRead)
+      throw new Error('ルール開始前に対話実行を設定してください。');
     if (
       aggregateLoadCancel &&
       (!this.registeredProjection || this.ownerClose?.main?.kind !== 'XF310')
@@ -766,12 +814,13 @@ export class RuleExecution {
       this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
       return true;
     });
-    const db = this.db!; // legacy-only bridges below are never installed or dispatched on a borrowed list
+    const db = this.db!; // Legacy bridges requiring a fixed connection aren't used by owner reads.
     const borrowedList = this.borrowedList;
+    const borrowed = this.borrowedRules;
     const noteWrite = () => {
       if (!isOfferProjection(db)) TableEvaluators.noteWrite(db, () => this.onWrite?.());
     };
-    const methods = borrowedList ? undefined : sessionApi(db, this.document, undefined, noteWrite);
+    const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
         ? vm.true
@@ -779,7 +828,7 @@ export class RuleExecution {
     );
     const bridgeHandles = new Map<string, QuickJSHandle>();
     bridgeHandles.set('__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
-    const evaluators = borrowedList
+    const evaluators = borrowed
       ? undefined
       : new TableEvaluators(
           db,
@@ -796,8 +845,11 @@ export class RuleExecution {
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
-        ...(borrowedList ? { withConnection: borrowedList.withView } : { db }),
-        receiver: () => (this.batchEditing ? this.ownerClose!.sublist : this.ownerClose!.main),
+        ...(borrowed ? { withConnection: borrowed.withView } : { db }),
+        receiver: () =>
+          this.batchEditing && !this.#syncMainSignal
+            ? this.ownerClose!.sublist
+            : this.ownerClose!.main,
         serialization: () => this.serializationTurns > 0,
         failure: () => this.terminalHostFailure ?? this.registeredProjection?.failure,
         guard: (signal) => {
@@ -805,10 +857,10 @@ export class RuleExecution {
             throw new Error('Owner close: the rule VM is not on its guest turn.');
           if (this.vmFailure || Date.now() > this.deadline)
             throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
-          if (this.ruleBodyTurns && signal.origin !== 'setter' && !borrowedList)
+          if (this.ruleBodyTurns && signal.origin !== 'setter' && !borrowed)
             throw new Error('Owner close: a host signal requires an idle rule VM.');
           evaluators?.assertActive();
-          if (!borrowedList) this.registeredProjection?.authorize();
+          if (!borrowed) this.registeredProjection?.authorize();
           this.countApi();
         },
         rememberFailure: (error) => this.rememberHostFailure(error),
@@ -847,9 +899,15 @@ export class RuleExecution {
     };
     const guardControl = (action: string) => {
       guardProjected(action);
-      if (borrowedList) {
+      if (borrowed) {
         if (this.serializationTurns || !this.ruleBodyTurns || this.pendingHostControls) {
-          const error = terminalHostError(new Error('Borrowed list control outside a rule turn.'));
+          const error = terminalHostError(
+            new Error(
+              borrowedList
+                ? 'Borrowed list control outside a rule turn.'
+                : 'Sync read control outside a rule turn.',
+            ),
+          );
           this.rememberHostFailure(error);
           throw error;
         }
@@ -934,14 +992,20 @@ export class RuleExecution {
     });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       guardProjected(input.name);
-      if (borrowedList) {
+      if (borrowed) {
         if (
           !this.ruleBodyTurns ||
           this.serializationTurns ||
           !listSessionMethods.includes(input.name)
         )
-          throw terminalHostError(new Error('Owner close: unported borrowed list Session API.'));
-        return borrowedList.withView((view) =>
+          throw terminalHostError(
+            new Error(
+              borrowedList
+                ? 'Owner close: unported borrowed list Session API.'
+                : 'Owner close: unported sync read Session API.',
+            ),
+          );
+        return borrowed.withView((view) =>
           sessionApi(view, this.document)[input.name]!(...input.args),
         );
       }
@@ -966,7 +1030,7 @@ export class RuleExecution {
         this.deadline += Date.now() - began;
       return result;
     });
-    if (!borrowedList)
+    if (!borrowed)
       installSqlReplay(
         vm,
         db,
@@ -1000,9 +1064,9 @@ export class RuleExecution {
         this.statementTurn,
       );
     });
-    if (borrowedList) {
+    if (borrowed) {
       const execute = (input: OperatorRequest) =>
-        borrowedList.withView((view) => {
+        borrowed.withView((view) => {
           try {
             return executeTableOperator(view, this.document, input, this.functionId, {
               throwWriteFailure: true,
@@ -1039,6 +1103,7 @@ export class RuleExecution {
               operatorInputLimit('setOrderBy', input.length);
               return null;
             case 'refer': {
+              if (!borrowedList) break;
               guardProjected('getReferOperator');
               borrowedList.withView(() => {});
               const key = rawReferKey(input.text);
@@ -1064,6 +1129,7 @@ export class RuleExecution {
             }
             case 'referExecute':
             case 'referFound': {
+              if (!borrowedList) break;
               guardProjected('getReferOperator');
               const entry = this.listRefers.get(rawReferKey(input.text));
               if (!entry || !entry.lent || entry.slot !== input.slot) break;
@@ -1085,7 +1151,7 @@ export class RuleExecution {
               return rows;
             }
             case 'dispatchCatch': {
-              const error = borrowedList.takeDispatchError();
+              const error = borrowedList?.takeDispatchError();
               if (!error) break;
               this.signalOwnerClose(this.ownerClose!.main!, { origin: 'native-catch', error });
               return null;
@@ -1187,6 +1253,23 @@ export class RuleExecution {
         })();
       });
       bridgeHandles.set('__control', handle);
+    } else if (this.syncRead) {
+      bridgeHandles.set(
+        '__control',
+        vm.newFunction('__control', (kind, request) => {
+          if (this.terminalHostFailure) throw this.terminalHostFailure;
+          this.countApi();
+          try {
+            const input = this.controlInput(vm, kind, request);
+            guardControl(input.action);
+            return vm.newString(JSON.stringify(this.syncRead!.control(input) ?? null));
+          } catch (error) {
+            const failure = terminalHostError(error);
+            this.rememberHostFailure(failure);
+            throw failure;
+          }
+        }),
+      );
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
         guardControl(input.action);
@@ -1276,8 +1359,8 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowedList ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowedList, !!cancelAggregateLoad)}
-      ${borrowedList ? borrowedListEnvironment : ''}
+      ${scriptHostEnvironment(this.functionId, borrowed ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad)}
+      ${borrowedList ? borrowedListEnvironment : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
@@ -1389,7 +1472,7 @@ export class RuleExecution {
   }
 
   private controlInput(vm: QuickJSContext, request: QuickJSHandle, args: QuickJSHandle) {
-    if (!this.borrowedList)
+    if (!this.borrowedRules)
       return this.bridgeInput<{ action: string; args: unknown[] }>(vm, request);
     try {
       return {
@@ -1452,7 +1535,11 @@ export class RuleExecution {
 
   /** Reject checkpoints before Asyncify can suspend a synchronous VM turn. */
   private withSynchronousBudget<T>(work: () => T): T {
-    const endCheckpoints = this.db && beginCheckpointProhibition(this.db);
+    // The registered sync-read bridge blocks controls before dispatch, as in
+    // 6a. Its classifier may still inspect the manual view before getter SQL
+    // executes on the disposable projection, never on this connection.
+    const endCheckpoints =
+      this.syncRead || !this.db ? undefined : beginCheckpointProhibition(this.db);
     this.synchronousTurns++;
     try {
       return work();
@@ -2724,7 +2811,7 @@ export class RuleExecution {
       const raw=__nativeParse(${JSON.stringify(JSON.stringify(values))});
       const roots=__graphRoots(__nativeParse(${JSON.stringify(JSON.stringify(roots ?? null))}));
       const pairs=__wireEntries(__restoreMap(raw,roots));
-      for(let i=0;i<pairs.length;i++) __putHostMapKey(instance.returnMap,pairs[i][0],pairs[i][1]);
+      for(let i=0;i<pairs.length;i++) __putHostMapKey(${this.syncRead ? '__borrowedMaps().returnMap' : 'instance.returnMap'},pairs[i][0],pairs[i][1]);
     }`).dispose();
   }
 
@@ -2748,8 +2835,15 @@ export class RuleExecution {
     graph: MapTransfer;
   } {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    if (this.borrowedList) {
-      if (returnEdits) throw terminalHostError(new Error('Mixed legacy list return editing.'));
+    if (this.borrowedRules) {
+      if (returnEdits)
+        throw terminalHostError(
+          new Error(
+            this.borrowedList
+              ? 'Mixed legacy list return editing.'
+              : 'Mixed legacy sync read return editing.',
+          ),
+        );
       return JSON.parse(this.stringResult(() => this.serialize('__hostRuntimeSnapshot()')));
     }
     return JSON.parse(
@@ -3051,7 +3145,10 @@ export class RuleExecution {
       this.ruleBodyTurns++;
       try {
         const ruleBody = () => this.evalOwner(source.text, source.label, ruleBodyTurn);
-        (this.syncControl ? ruleBody() : this.withSynchronousBudget(ruleBody)).dispose();
+        (this.syncControl || this.syncRead
+          ? ruleBody()
+          : this.withSynchronousBudget(ruleBody)
+        ).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
         markRuleBodyError(error);
@@ -3112,6 +3209,271 @@ export class RuleExecution {
       this.trustedErrorReader = undefined;
       (this.vm ?? this.asyncVm)?.dispose();
     }
+  }
+}
+
+export type SyncReadOwner = Readonly<{
+  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  parent?: TransactionOwner;
+  authorize: (functionId: string) => void;
+}>;
+export type SyncReadResult<T> =
+  | { kind: 'read'; value: T; diagnostics: string[] }
+  | {
+      kind: 'closed';
+      parameters: ScriptParameters;
+      returnMap: ScriptParameters;
+      graph: MapTransfer;
+      diagnostics: string[];
+      sublistReply?: 'ERROR' | 'EXIT';
+    };
+export type SyncReadEnding = Readonly<{
+  isClosed: () => boolean;
+  isClosing: () => boolean;
+  onFault: (error: RuleScriptError) => void;
+  missing: () => void;
+}>;
+
+/** 7c's one-shot withRules driver. Borrow an existing Session as a root or a
+ * child; returning a result (including a native close) never settles it. The
+ * synchronous readers hold the test port's stable view only for this call. */
+export function withOwnedReadRules<T>(
+  ownership: SyncReadOwner,
+  functionId: string,
+  batch: boolean,
+  parameters: () => ScriptParameters,
+  run: (db: DatabaseSync, rules: RuleExecution, ending: SyncReadEnding) => T | undefined,
+): SyncReadResult<T> {
+  const { coordinator, parent, authorize } = ownership;
+  authorize(functionId);
+  const failure = (
+    action: string,
+    outcome: {
+      kind: string;
+      reason?: string;
+      fault?: { kind: string; cause?: unknown };
+      cleanup?: unknown;
+    },
+  ) => {
+    const error =
+      outcome.fault?.cause ??
+      new Error(
+        'Sync read ' + action + ': ' + (outcome.reason ?? outcome.fault?.kind ?? outcome.kind),
+      );
+    return terminalHostError(
+      outcome.cleanup === undefined
+        ? error
+        : new AggregateError([error, outcome.cleanup], 'Sync read fault cleanup failed.'),
+    );
+  };
+  const loan = coordinator.borrow(randomUUID(), parent);
+  if (loan.kind !== 'owned') throw failure('admission', loan);
+  const owner = loan.owner;
+  const session = coordinator.session;
+  const binding = { coordinator, owner };
+  let pinned: DatabaseSync | undefined;
+  let rules: RuleExecution | undefined;
+  let closed = false;
+  let closing = false;
+  let sublistReply: 'ERROR' | 'EXIT' | undefined;
+  const diagnostics: string[] = [];
+  const log = (message: string) => {
+    if (message) diagnostics.push(message.slice(0, 16_384));
+    if (diagnostics.length > 200) diagnostics.shift();
+  };
+  const withView = <T>(read: (db: DatabaseSync) => T) => {
+    try {
+      authorize(functionId);
+      if (!coordinator.activeEpoch(owner)) throw new Error('Sync read has no active owner.');
+    } catch (cause) {
+      throw terminalHostError(cause);
+    }
+    return coordinator.manual(owner, (db) => {
+      try {
+        authorizeConnection(db);
+        const live = runtimeSession(db);
+        if (
+          !db.isOpen ||
+          !db.isTransaction ||
+          (pinned && db !== pinned) ||
+          live.id !== session.sessionId ||
+          live.document !== session.definitionId ||
+          live.revision !== session.definitionRevision ||
+          TableEvaluators.inOperation(db) ||
+          isTransactionCheckpointProhibited(db) ||
+          isOfferProjection(db) ||
+          operatorStatementTurn(db)
+        )
+          throw new Error('Sync read has an invalid transaction or Session view.');
+      } catch (cause) {
+        throw terminalHostError(cause);
+      }
+      return read(db);
+    });
+  };
+  const rewind = () => {
+    withView(assertTransactionCheckpointAllowed);
+    const result = coordinator.rewind(owner);
+    if (result.kind !== 'rewound') throw failure('rewind', result);
+    withView(() => {}); // Never resume this one-shot reader on a stale connection.
+  };
+  const dispose = () => {
+    const vm = rules;
+    rules = undefined;
+    vm?.close();
+  };
+  const retire = () => {
+    dispose();
+    const result = coordinator.retire(owner);
+    if (result.kind !== 'returned') throw failure('return', result);
+  };
+  try {
+    const { db, document, fn } = withView((db) => {
+      const { document } = runtimeApplication(db);
+      const fn = document.functions.find((item) => item.id === functionId);
+      if (!fn) throw new StorageError('機能が見つかりません。', 404);
+      if (!(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type)))
+        throw new StorageError('この機能タイプの同期読取は未対応です。', 422);
+      return { db, document, fn };
+    });
+    pinned = db;
+    const noteSignal = (signal: OwnerCloseSignal) => {
+      if (signal.origin === 'operator-constructor') log(signal.diagnostic);
+      if (signal.origin === 'native-catch') log(signal.error.message);
+    };
+    const main = new OwnerClose(
+      fn.type,
+      (signal) => {
+        noteSignal(signal);
+        // XF300 rewinds at the setter. XF200/XF310 latch the native closing
+        // flag instead; XF110 main (the factory receiver) only hides.
+        if (fn.type === 'XF300') rewind();
+        closing = closing || fn.type === 'XF200' || fn.type === 'XF310';
+        closed = true;
+      },
+      binding,
+    );
+    const sublist = batch
+      ? new OwnerClose(
+          'XF110_SubList',
+          (signal) => {
+            noteSignal(signal);
+            sublistReply = 'ERROR';
+            closed = true;
+          },
+          binding,
+        )
+      : undefined;
+    const input = readCallWireParameters(parameters());
+    const projection = new RegisteredOfferProjection(coordinator, owner, document);
+    rules = new RuleExecution(
+      db,
+      document,
+      fn.id,
+      input,
+      undefined,
+      fn.type === 'XF110' || fn.type === 'XF310'
+        ? { put: { RETURN_CODE: '21' }, remove: [] }
+        : undefined,
+      { main, sublist },
+      projection,
+      undefined,
+      {
+        withView,
+        classify: (view, request) => {
+          try {
+            return classifyTableOperatorConstruction(view, document, request);
+          } catch (error) {
+            throw terminalHostError(error);
+          }
+        },
+        control: ({ action, args }) => {
+          withView(() => {});
+          switch (action) {
+            case 'rollback':
+              rewind();
+              return null;
+            case 'cancel':
+              if (args[0] !== '') break; // requires a dialog/retained turn
+              closed = true;
+              if (batch) {
+                sublistReply = 'EXIT';
+                return null;
+              }
+              closing = true;
+              return fn.type === 'XF310' ? '21' : '01';
+            case 'status':
+            case 'log':
+              log(String(args[0] ?? ''));
+              return null;
+          }
+          // In particular, never start a merge from a sync JS frame that
+          // cannot suspend on conflict. W1 admits a retained checkpoint lane.
+          throw new Error('Owner close: unported synchronous read control: ' + action);
+        },
+      },
+    );
+    rules.onGeneratedReadFailure = log;
+    if (sublist) rules.setBatchEditing(true);
+    const ending: SyncReadEnding = {
+      isClosed: () => closed,
+      isClosing: () => closing,
+      onFault: (error) => {
+        if (!isOrdinaryScriptFault(error)) throw error;
+        rewind();
+        rules!.signalOwnerClose(sublist ?? main, { origin: 'native-catch', error });
+      },
+      missing: () => {
+        closed = true;
+        if (sublist) sublistReply = 'ERROR';
+        else {
+          closing = true;
+          rules!.mergeReturnMap({ RETURN_CODE: '01' });
+        }
+      },
+    };
+    let value: T | undefined;
+    try {
+      value = run(db, rules, ending);
+    } catch (error) {
+      if (!isOrdinaryScriptFault(error)) throw error;
+      ending.onFault(error);
+    }
+    if (value instanceof Promise)
+      throw terminalHostError(new Error('Asynchronous sync read entry.'));
+    withView(() => {});
+    let result: SyncReadResult<T>;
+    if (closed) {
+      const maps = rules.snapshotMaps(true);
+      result = { kind: 'closed', ...maps, diagnostics, ...(sublistReply && { sublistReply }) };
+      validateReturnMap(result.returnMap, functionId);
+    } else {
+      if (value === undefined)
+        throw terminalHostError(new Error('Sync read finished without an outcome.'));
+      result = { kind: 'read', value, diagnostics };
+    }
+    retire();
+    return result;
+  } catch (cause) {
+    if (
+      !isTerminalHostError(cause) &&
+      cause instanceof StorageError &&
+      !(cause instanceof RuleScriptError) &&
+      (cause.status === 404 || cause.status === 409 || cause.status === 422) &&
+      coordinator.activeEpoch(owner)
+    ) {
+      // Definition/key/revision refusal, not a native close or terminal fault.
+      retire();
+      throw cause;
+    }
+    if (coordinator.activeEpoch(owner)) {
+      const failed = coordinator.failOwner(owner, { kind: 'failed', cause });
+      if (failed.kind === 'terminal' && failed.cleanup !== undefined)
+        throw failure('discard', failed);
+    }
+    throw cause;
+  } finally {
+    dispose();
   }
 }
 

@@ -93,6 +93,8 @@ import {
   applicationFieldOptions,
   applicationRecord,
   applicationDetail,
+  applicationSyncRead,
+  type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
   referenceOptions,
@@ -123,6 +125,7 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import type { SyncReadOwner } from './application-rule-execution';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import {
   legacyRuntimeAccount,
@@ -2253,6 +2256,18 @@ export class ProjectStore {
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
+  }
+  /** Host-only 7c admission. The caller supplies an already registered Session
+   * workspace, never a connection opened by a public read/write wrapper. */
+  applicationReadOnOwner<R extends ApplicationSyncRead>(
+    id: string,
+    ownership: SyncReadOwner,
+    request: R,
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
+    return applicationSyncRead(ownership, request);
   }
   applicationFieldOptions(id: string, functionId: string, client?: string, parameters = '') {
     return this.withRuntime(id, client, (db) =>
