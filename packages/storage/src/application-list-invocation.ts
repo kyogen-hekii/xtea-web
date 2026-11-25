@@ -179,6 +179,8 @@ export class ListInvocation {
 export type CachedListOwner = Readonly<{
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   authorize: (functionId: string) => void;
+  /** Trusted Session binding lookup, not a SQL borrow. It must not open a DB or execute SQL. */
+  currentView: () => DatabaseSync;
 }>;
 export type CachedListRequest = Readonly<{
   functionId: string;
@@ -258,6 +260,25 @@ export class OwnedListInvocation {
     });
   }
 
+  #assertCachedDelivery(currentView: CachedListOwner['currentView']) {
+    const db = currentView();
+    if (!db.isOpen) throw staleList();
+    const live = runtimeSession(db);
+    const { session } = this.coordinator;
+    if (
+      live.id !== session.sessionId ||
+      live.document !== session.definitionId ||
+      live.revision !== session.definitionRevision ||
+      runtimeApplication(db).document !== this.#document
+    )
+      throw staleList();
+    authorizeConnection(db);
+  }
+
+  get needsReturn() {
+    return !!this.#owner;
+  }
+
   #log(text: string) {
     if (text) this.#diagnostics.push(text.slice(0, 16_384));
     if (this.#diagnostics.length > 200) this.#diagnostics.shift();
@@ -266,7 +287,7 @@ export class OwnedListInvocation {
   async query(
     input: CachedListRequest['query'],
     operationId: string,
-    authorize: CachedListOwner['authorize'],
+    { authorize, currentView }: CachedListOwner,
   ): Promise<CachedListReply> {
     authorize(this.functionId);
     if (this.#busy || this.failed) throw staleList();
@@ -280,6 +301,7 @@ export class OwnedListInvocation {
     if (!isDeepStrictEqual(position.conditions, this.#conditions)) throw staleList();
     if (this.#last?.id === operationId) {
       if (!isDeepStrictEqual(this.#last.input, input)) throw staleList();
+      this.#assertCachedDelivery(currentView);
       return structuredClone(this.#last.result);
     }
     if (this.#closed || this.#operations.has(operationId)) throw staleList();
@@ -304,10 +326,13 @@ export class OwnedListInvocation {
     const cursor = previous?.readCount ?? 0;
     if (!previous && (more !== undefined || offset !== 0)) throw staleList();
     if (more !== undefined && (!previous?.hasMore || offset !== cursor)) throw staleList();
-    if (more === false)
+    if (more === false) {
+      this.#assertCachedDelivery(currentView);
       return save(page(this.#last?.result.kind === 'page' ? this.#last.result.page.offset : 0));
+    }
     if (previous && ((more !== true && !readAll) || (!previous.hasMore && readAll))) {
       if (previous.hasMore && offset > 0 && offset >= previous.records.length) throw staleList();
+      this.#assertCachedDelivery(currentView);
       return save(page(readAll ? 0 : offset));
     }
     this.#busy = true;
@@ -421,6 +446,23 @@ export class OwnedListInvocation {
           rules,
           this.#cursor,
         );
+        if (this.#receiver?.kind === 'XF100' && this.#signal && next.hasMore) {
+          // A close from inside a row does not stop the native count-zero
+          // scan. Drain the existing frozen relation, without another offer
+          // or a new query of the replacement epoch's primary rows.
+          await applicationBorrowedListAsync(
+            this.functionId,
+            {
+              ...input,
+              offset: cursor + (next.readCount ?? 0),
+              more: true,
+              readAll: true,
+              pagedRead: true,
+            },
+            rules,
+            this.#cursor,
+          );
+        }
       } catch (error) {
         if (
           isTerminalHostError(error) ||
@@ -518,16 +560,22 @@ export class OwnedListInvocation {
   }
 
   close() {
+    try {
+      // A busy return (including its internal resume) has not relinquished
+      // ownership. Keep the existing VM and frozen image intact until release.
+      this.#returnBorrow();
+    } finally {
+      if (!this.#owner) this.#disposeReader();
+    }
+  }
+
+  #disposeReader() {
     const rules = this.#rules;
     this.#rules = undefined;
     this.#receiver = undefined;
     this.#cursor.image.clear();
     this.#cursor.fields = undefined;
-    try {
-      rules?.close();
-    } finally {
-      this.#returnBorrow();
-    }
+    rules?.close();
   }
 }
 

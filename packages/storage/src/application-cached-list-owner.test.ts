@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,8 @@ import {
 } from '@xtea/legacy-import';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ProjectStore } from './index';
+import { bindTransactionGuard } from './connection-authorization';
+import { ScriptExecution } from './application-execution';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { listReadScanClock } from './application-list-scan-clock';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -18,12 +21,24 @@ import { physicalTable, quoteIdentifier } from './application-store';
 import { executeTableOperator } from './application-table-operator';
 import { openDatabase } from './sqlite';
 
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 const fnId = 'CachedList';
 const update = `const u=instance.createTableOperator('Update','EFFECTS');u.addKeyValue('ID',1);u.setValueOf('NOTE','A');if(u.execute()!==1)throw Error('update count');`;
 const remove = `const d=instance.createTableOperator('Delete','EFFECTS');d.addKeyValue('ID',2);if(d.execute()!==1)throw Error('delete count');`;
 const observe = `const r=instance.createTableOperator('Select','EFFECTS');r.addKeyValue('ID',1);if(!r.next())throw Error('missing seed');`;
 const insert = `const i=instance.createTableOperator('Insert','EFFECTS');i.setValueOf('ID',4);i.setValueOf('NOTE','B');if(i.execute()!==1)throw Error('insert count');`;
-function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty') {
+function fixture(
+  imported: boolean,
+  mode: 'null' | 'commit' | 'evict' | 'empty' | 'tail',
+  detached = false,
+) {
   const document = newDocument('runtime', 'CACHED', 'Cached list');
   const table = newTable('ROWS', 'Rows');
   table.fields = [
@@ -45,12 +60,21 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
     const count=Number(session.getAttribute('count')||0)+1;
     session.setAttribute('count',String(count));
     if(count===1) { ${update} ${remove} ${observe} session.setAttribute('first',r.getValueOf('NOTE')); }
-    ${mode === 'commit' ? 'if(count===50) instance.commit();' : ''}
+    ${mode === 'commit' ? "if(count===50) { instance.commit(); session.setAttribute('afterCommit','yes'); }" : ''}
     if(count===51) {
-      ${mode === 'null' || mode === 'commit' ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');" : ''}
-      ${observe} session.setAttribute('second',r.getValueOf('NOTE')); ${insert}
+      ${['null', 'commit', 'tail'].includes(mode) ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');" : ''}
+      ${observe} session.setAttribute('second',r.getValueOf('NOTE'));
       instance.returnMap.put('AFTER_FACTORY',true);
-    }`,
+    }
+    if(count===${mode === 'tail' ? 101 : 51}) { ${insert} instance.returnMap.put('TAIL',count); }`,
+    },
+    {
+      id: 'ar',
+      name: 'AR',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: detached ? "ROWS_NOTE.setValue(session.getAttribute('lane') || 'public');" : '',
     },
   ];
   document.tables = [table, effects];
@@ -88,16 +112,24 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
       values: { ID: ID!, NOTE: NOTE! },
     });
   const path = join(dir, id, 'data.sqlite3');
-  const db = openDatabase(path);
-  const physical = (id: string) => quoteIdentifier(physicalTable(db, applied.id, id));
+  const seed = openDatabase(path);
+  const physical = (id: string) => quoteIdentifier(physicalTable(seed, applied.id, id));
   if (mode !== 'empty')
-    db.exec(
-      `WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<51) INSERT INTO ${physical('ROWS')}(ID,NOTE) SELECT id,'row '||id FROM n`,
+    seed.exec(
+      `WITH RECURSIVE n(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM n WHERE id<${mode === 'tail' ? 101 : 51}) INSERT INTO ${physical('ROWS')}(ID,NOTE) SELECT id,'row '||id FROM n`,
     );
-  const observer = new DatabaseSync(path, { readOnly: true });
+  const target = physical('EFFECTS');
+  // The SQL test port holds a real writer lock. Isolate its image for the
+  // cache routing test so the public connection can commit between windows.
+  const manualPath = detached ? join(dir, 'manual.sqlite3') : path;
+  if (detached) seed.prepare('VACUUM INTO ?').run(manualPath);
+  const db = detached ? openDatabase(manualPath) : seed;
+  if (detached) seed.close();
+  const observer = new DatabaseSync(manualPath, { readOnly: true });
+  const publicObserver = detached ? new DatabaseSync(path, { readOnly: true }) : observer;
   const session = newRuntimeSession(db, applied, 1);
   bindSession(db, session, applied);
-  const target = physical('EFFECTS');
+  if (detached) session.attributes.lane = 'private';
   const snapshot = (view: DatabaseSync) => ({
     rows: view
       .prepare(`SELECT ID,NOTE FROM ${target} ORDER BY ID`)
@@ -127,7 +159,29 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
   };
   const attach = () => {
     const port = testApplicationWorkspacePort(db, identity);
-    const coordinator = new ApplicationTransactionCoordinator(port.port, identity);
+    let refuseResume = false;
+    let returnFailure: Error | undefined;
+    const coordinator = new ApplicationTransactionCoordinator(
+      {
+        ...port.port,
+        resume(input) {
+          if (refuseResume) {
+            refuseResume = false;
+            return { kind: 'refused', reason: 'busy' } as const;
+          }
+          return port.port.resume(input);
+        },
+        returnBorrow(use) {
+          if (returnFailure) {
+            const cause = returnFailure;
+            returnFailure = undefined;
+            return { kind: 'failed', cause } as const;
+          }
+          return port.port.returnBorrow(use);
+        },
+      },
+      identity,
+    );
     const prefix = coordinator.borrow('prefix');
     if (prefix.kind !== 'owned') throw Error('prefix not admitted');
     coordinator.manual(prefix.owner, (view) =>
@@ -154,6 +208,7 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
     coordinator.retire(prefix.owner);
     const authority = {
       coordinator,
+      currentView: () => db,
       authorize: (fn: string) => {
         if (fn !== fnId) throw Error('Unexpected function');
       },
@@ -165,7 +220,19 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
         operationId,
         query,
       });
-    return { coordinator, port, authority, request, prefix: committed.receipt };
+    return {
+      coordinator,
+      port,
+      authority,
+      request,
+      prefix: committed.receipt,
+      refuseNextResume: () => {
+        refuseResume = true;
+      },
+      failNextReturn: (error: Error) => {
+        returnFailure = error;
+      },
+    };
   };
   return {
     store,
@@ -174,10 +241,13 @@ function fixture(imported: boolean, mode: 'null' | 'commit' | 'evict' | 'empty')
     attach,
     pending,
     durable,
+    publicDurable: () => snapshot(publicObserver),
+    db,
     async close() {
       try {
         await store.closeExecutions();
       } finally {
+        if (detached) publicObserver.close();
         observer.close();
         db.close();
         rmSync(dir, { recursive: true, force: true });
@@ -288,7 +358,7 @@ for (const imported of [false, true]) {
       const f = fixture(imported, 'evict');
       const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
       try {
-        const { request, coordinator, port, authority, prefix } = f.attach();
+        const { request, coordinator, port, authority, prefix, refuseNextResume } = f.attach();
         const p = f.durable();
         expect(await request('first')).toMatchObject({ kind: 'page', page: { hasMore: true } });
         expect(port.turns.slice(-2)).toEqual(['borrow', 'wait']);
@@ -296,22 +366,36 @@ for (const imported of [false, true]) {
         expect(a.audit.slice(p.audit.length)).toEqual(changes);
         aVersions(p, a);
         expect(f.durable()).toEqual(p);
+        refuseNextResume();
+        expect(() => f.store.evictCachedListOnOwner(f.id, authority, 'current')).toThrow(/busy/);
+        expect(port.turns.slice(-2)).toEqual(['borrow', 'wait']);
+        expect(f.pending()).toEqual(a);
+        expect(f.durable()).toEqual(p);
+        // The same frozen cursor can still run, not just replay a cached DTO.
+        expect(await request('next', { offset: 50, more: true })).toMatchObject({
+          kind: 'page',
+          page: { hasMore: false, readCount: 51 },
+        });
+        expect(f.session.attributes).toMatchObject({ count: '51', second: 'A' });
+        const ab = f.pending();
+        expect(ab.audit.slice(a.audit.length)).toEqual([journal('insert', 4, undefined, 'B')]);
+        expect(ab.versions).toEqual({ ...a.versions, '["4"]': expect.any(String) });
         f.store.evictCachedListOnOwner(f.id, authority, 'current');
         expect(port.turns.slice(-2)).toEqual(['resume', 'return']);
         expect(port.receipts).toEqual([prefix]);
-        expect(f.pending()).toEqual(a);
+        expect(f.pending()).toEqual(ab);
         expect(f.durable()).toEqual(p);
         await expect(request('first')).rejects.toThrow(expect.objectContaining({ status: 409 }));
         await expect(request('next', { offset: 50, more: true })).rejects.toThrow(
           expect.objectContaining({ status: 409 }),
         );
-        expect(f.session.attributes.count).toBe('50');
+        expect(f.session.attributes.count).toBe('51');
         const next = coordinator.borrow('new root');
         if (next.kind !== 'owned') throw Error('Eviction did not return its borrow');
         expect(
           coordinator.checkpoint(next.owner, 'A', { kind: 'explicit', permitted: true }),
-        ).toMatchObject({ kind: 'committed', receipt: { auditRows: 2 } });
-        expect(f.durable()).toEqual(a);
+        ).toMatchObject({ kind: 'committed', receipt: { auditRows: 3 } });
+        expect(f.durable()).toEqual(ab);
         coordinator.retire(next.owner);
       } finally {
         clock.mockRestore();
@@ -353,6 +437,241 @@ for (const imported of [false, true]) {
         if (next.kind !== 'owned') throw Error('Completion retained its borrow');
         coordinator.retire(next.owner);
       } finally {
+        clock.mockRestore();
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    'RV-01 constructor null drains rows 52–101 without another page imported=' + imported,
+    async () => {
+      const f = fixture(imported, 'tail');
+      const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
+      try {
+        const { request, port, prefix } = f.attach();
+        const p = f.durable();
+        expect(await request('first')).toMatchObject({
+          kind: 'page',
+          page: { readCount: 50, total: 101 },
+        });
+        expect(f.pending().audit.slice(p.audit.length)).toEqual(changes);
+        aVersions(p, f.pending());
+        expect(f.durable()).toEqual(p);
+        const result = await request('next', { offset: 50, more: true });
+        expect(result).toMatchObject({
+          kind: 'closed',
+          returnMap: { RETURN_CODE: '99', AFTER_FACTORY: true, TAIL: 101 },
+        });
+        expect(result).not.toHaveProperty('page');
+        expect(f.session.attributes).toMatchObject({ count: '101', second: 'one' });
+        expect(port.turns.slice(-4)).toEqual(['borrow', 'wait', 'resume', 'return']);
+        expect(port.receipts).toEqual([prefix]);
+        const pending = f.pending();
+        expect(pending.rows).toEqual(['one', 'two', 'P', 'B']);
+        expect(pending.audit.slice(p.audit.length)).toEqual([journal('insert', 4, undefined, 'B')]);
+        expect(pending.versions).toEqual({ ...p.versions, '["4"]': expect.any(String) });
+        expect(f.durable()).toEqual(p);
+        expect(await request('next', { offset: 50, more: true })).toEqual(result);
+        expect(f.pending()).toEqual(pending);
+      } finally {
+        clock.mockRestore();
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    'RV-03 replay and redraw consult the live guard without using a borrow imported=' + imported,
+    async () => {
+      const f = fixture(imported, 'evict');
+      const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
+      try {
+        const { request, port } = f.attach();
+        const first = await request('first');
+        const turns = [...port.turns];
+        const calls = [...port.calls];
+        const a = f.pending();
+        let denied = false;
+        const guard = vi.fn(() => {
+          if (denied) throw Error('revoked connection');
+        });
+        bindTransactionGuard(f.db, guard);
+        expect(await request('first')).toEqual(first);
+        expect(await request('redraw')).toEqual(first);
+        denied = true;
+        await expect(request('redraw')).rejects.toThrow('revoked connection');
+        await expect(request('new redraw')).rejects.toThrow('revoked connection');
+        expect(guard).toHaveBeenCalledTimes(4);
+        expect(port.turns).toEqual(turns);
+        expect(port.calls).toEqual(calls);
+        expect(f.pending()).toEqual(a);
+        expect(f.session.attributes.count).toBe('50');
+      } finally {
+        clock.mockRestore();
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    'RV-05 explicit checkpoint conflict leaves A pending without replay or another BR imported=' +
+      imported,
+    async () => {
+      const f = fixture(imported, 'commit');
+      const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
+      try {
+        const { request, port, prefix } = f.attach();
+        const p = f.durable();
+        port.conflicts.remaining = 1;
+        await expect(request('first')).rejects.toThrow('fixture dependency conflict');
+        const a = f.pending();
+        expect(a.rows).toEqual(['A', 'P']);
+        expect(a.audit.slice(p.audit.length)).toEqual(changes);
+        aVersions(p, a);
+        expect(f.durable()).toEqual(p);
+        expect(f.session.attributes).toMatchObject({ count: '50' });
+        expect(f.session.attributes.afterCommit).toBeUndefined();
+        expect(f.session.attributes.second).toBeUndefined();
+        expect(port.receipts).toEqual([prefix]);
+        expect(port.commits).toHaveLength(2); // prefix + one refused commit
+        expect(port.calls).not.toContain('discard');
+        const turns = [...port.turns];
+        await expect(request('first')).rejects.toMatchObject({ status: 409 });
+        await expect(request('next', { offset: 50, more: true })).rejects.toMatchObject({
+          status: 409,
+        });
+        expect(port.commits).toHaveLength(2);
+        expect(port.turns).toEqual(turns);
+        expect(f.pending()).toEqual(a);
+      } finally {
+        clock.mockRestore();
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    'RV-05 same-store public TTL/re-search and private eviction keep separate caches imported=' +
+      imported,
+    async () => {
+      const f = fixture(imported, 'evict', true);
+      const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const { request, port, prefix, authority } = f.attach();
+        const p = f.durable();
+        const publicBefore = f.publicDurable();
+        const publicRead = (refresh: string, query = {}) =>
+          f.store.applicationList(f.id, fnId, { refresh, ...query });
+        const first = await request('first');
+        const publicFirst = publicRead('current');
+        expect(first.kind === 'page' && first.page.records[0]?.values['ROWS.NOTE']).toBe('private');
+        expect(publicFirst.records[0]?.values['ROWS.NOTE']).toBe('public');
+        expect(publicFirst).not.toHaveProperty('kind');
+        expect(f.publicDurable().audit.slice(publicBefore.audit.length)).toEqual(changes);
+        const privateA = f.pending();
+        expect(privateA.audit.slice(p.audit.length)).toEqual(changes);
+        expect(f.durable()).toEqual(p);
+        const publicEnd = publicRead('current', { more: true, offset: 50 });
+        expect(publicEnd.records[0]?.values['ROWS.NOTE']).toBe('public');
+        const publicAB = f.publicDurable();
+        expect(publicAB.audit.slice(publicBefore.audit.length)).toEqual([
+          ...changes,
+          journal('insert', 4, undefined, 'B'),
+        ]);
+        aVersions(publicBefore, publicAB);
+        vi.advanceTimersByTime(300_001);
+        expect(() => publicRead('current', { more: true, offset: 50 })).toThrow(
+          expect.objectContaining({ status: 409 }),
+        );
+        expect(await request('first')).toEqual(first);
+        const publicNew = publicRead('replacement');
+        expect(publicNew).toMatchObject({ hasMore: true, readCount: 50 });
+        const privateEnd = await request('next', { more: true, offset: 50 });
+        expect(privateEnd).toMatchObject({
+          kind: 'page',
+          page: {
+            hasMore: false,
+            records: [{ key: { ID: '51' }, values: { 'ROWS.NOTE': 'private' } }],
+          },
+        });
+        const privateAB = f.pending();
+        expect(privateAB.audit.slice(privateA.audit.length)).toEqual([
+          journal('insert', 4, undefined, 'B'),
+        ]);
+        aVersions(p, privateAB);
+        f.store.evictCachedListOnOwner(f.id, authority, 'current');
+        await expect(request('first')).rejects.toMatchObject({ status: 409 });
+        expect(publicRead('replacement')).toEqual(publicNew);
+        const fresh = await request('first', {}, 'replacement');
+        expect(fresh).toMatchObject({ kind: 'page', page: { hasMore: true, readCount: 50 } });
+        f.store.evictCachedListOnOwner(f.id, authority, 'replacement');
+        expect(publicRead('replacement', { more: true, offset: 50 })).toMatchObject({
+          hasMore: false,
+          readCount: 51,
+        });
+        expect(f.publicDurable()).toEqual(publicAB);
+        expect(f.pending()).toEqual(privateAB);
+        expect(f.durable()).toEqual(p);
+        expect(port.receipts).toEqual([prefix]);
+      } finally {
+        vi.useRealTimers();
+        clock.mockRestore();
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    'RV-04 shutdown awaits an existing drain despite a private return failure imported=' + imported,
+    async () => {
+      const f = fixture(imported, 'evict', true);
+      const clock = vi.spyOn(listReadScanClock, 'now').mockReturnValue(0);
+      const realCancel = ScriptExecution.prototype.cancel;
+      const started = latch();
+      const delayed = latch();
+      const privateFault = new Error('private return failed');
+      const publicFault = new Error('existing drain failed');
+      let close: Promise<unknown> | undefined;
+      const cancel = vi.spyOn(ScriptExecution.prototype, 'cancel');
+      try {
+        const { request, failNextReturn } = f.attach();
+        await request('first');
+        const live = await f.store.startExecution(f.id, fnId, {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+        expect(live.status).toBe('waiting');
+        cancel.mockImplementation(async function (this: ScriptExecution, message) {
+          started.resolve();
+          await delayed.promise;
+          await realCancel.call(this, message);
+          throw publicFault;
+        });
+        failNextReturn(privateFault);
+        let settled = false;
+        close = f.store
+          .closeExecutions()
+          .catch((error: unknown) => error)
+          .finally(() => {
+            settled = true;
+          });
+        await started.promise;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(settled).toBe(false);
+        delayed.resolve();
+        expect(await close).toMatchObject({
+          errors: [
+            privateFault,
+            expect.objectContaining({ errors: expect.arrayContaining([publicFault]) }),
+          ],
+        });
+      } finally {
+        delayed.resolve();
+        await close;
+        cancel.mockRestore();
         clock.mockRestore();
         await f.close();
       }

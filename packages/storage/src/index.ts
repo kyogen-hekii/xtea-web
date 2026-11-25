@@ -2068,15 +2068,13 @@ export class ProjectStore {
     this.hostFeedbackJournal.clear();
     const consoles = [...this.consoleJobs.values()];
     for (const job of consoles) job.controller.abort();
-    await Promise.all([
-      Promise.allSettled(consoles.map((job) => job.work)),
-      Promise.all(
-        ownedLists.map(async ([coordinator, entry]) => {
-          await entry.inFlight?.catch(() => {});
-          this.ownedListingCache.delete(coordinator);
-          entry.reader.close();
-        }),
-      ),
+    const results = await Promise.allSettled([
+      Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
+      ...ownedLists.map(async ([coordinator, entry]) => {
+        await entry.inFlight?.catch(() => {});
+        entry.reader.close();
+        this.ownedListingCache.delete(coordinator);
+      }),
       this.drainOwners(
         [...this.executions.values()].map((entry) => entry.execution),
         [...this.aggregateFrames.keys()],
@@ -2084,6 +2082,10 @@ export class ProjectStore {
         'shutdown',
       ),
     ]);
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length) throw new AggregateError(failures, 'Runtime shutdown drains failed.');
   }
   executionOutput(
     id: string,
@@ -2316,13 +2318,14 @@ export class ProjectStore {
     }
     if (entry.reader.functionId !== functionId)
       throw new StorageError('一覧の機能が一致しません。', 409);
-    const flight = entry.reader.query(query, operationId, authorize);
+    const flight = entry.reader.query(query, operationId, ownership);
     entry.inFlight = flight;
     try {
       return await flight;
     } finally {
       entry.inFlight = undefined;
-      if (entry.reader.failed) this.ownedListingCache.delete(coordinator);
+      if (entry.reader.failed && !entry.reader.needsReturn)
+        this.ownedListingCache.delete(coordinator);
     }
   }
   evictCachedListOnOwner(id: string, ownership: CachedListOwner, searchId: string) {
