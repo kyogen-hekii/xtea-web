@@ -2096,7 +2096,8 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
-    if (failures.length) throw new AggregateError(failures, 'Runtime shutdown drains failed.');
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Runtime connection disposal failed.');
   }
   executionOutput(
     id: string,

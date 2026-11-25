@@ -523,6 +523,7 @@ export function createApp(
     'aggregate/row',
     'aggregate/add',
     'aggregate/check',
+    ...(options.directAggregate ? ['aggregate/check/approval'] : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -893,7 +894,34 @@ export function createApp(
   );
   // The merged value exposes both small sub-apps on the main web client.
   const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);
+  // Keep private method/path pairs out of the production router. Their RPC
+  // shape is still available to the trusted, host-injected editor.
+  const approvalRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/check/approval',
+    async (c, next) => {
+      if (!directAggregate(c)) return c.notFound();
+      return next();
+    },
+    jsonBody(ownedAggregateApprovalReplySchema),
+    (c) => {
+      const registered = directAggregate(c);
+      if (!registered) return c.notFound();
+      const result = ownedAggregateWritePresentation(
+        registered.owner.resume(c.req.valid('json')),
+        registered.document,
+        registered.fn,
+      );
+      return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+    },
+  );
+  const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
+    '/api/projects/:id/execute/:functionId/records',
+    jsonBody(recordWriteSchema),
+    (c) => ownedRecord(c, 'update', c.req.valid('json')) ?? c.notFound(),
+  );
   return appWithSyntax
+    .route('/', options.directAggregate ? approvalRoutes : new Hono<ApplicationEnvironment>())
+    .route('/', options.directRecord ? recordPatchRoutes : new Hono<ApplicationEnvironment>())
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
     .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>
@@ -1504,24 +1532,6 @@ export function createApp(
         );
       },
     )
-    .post(
-      '/api/projects/:id/execute/:functionId/aggregate/check/approval',
-      async (c, next) => {
-        if (!directAggregate(c)) return c.notFound();
-        return next();
-      },
-      jsonBody(ownedAggregateApprovalReplySchema),
-      (c) => {
-        const registered = directAggregate(c);
-        if (!registered) return c.notFound();
-        const result = ownedAggregateWritePresentation(
-          registered.owner.resume(c.req.valid('json')),
-          registered.document,
-          registered.fn,
-        );
-        return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
-      },
-    )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
       const owned = ownedWrite(c, 'save', c.req.valid('json'));
       if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
@@ -1753,12 +1763,6 @@ export function createApp(
             );
       return c.json({ record });
     })
-    .patch(
-      '/api/projects/:id/execute/:functionId/records',
-      (c, next) => (options.directRecord ? next() : c.notFound()),
-      jsonBody(recordWriteSchema),
-      (c) => ownedRecord(c, 'update', c.req.valid('json')) ?? c.notFound(),
-    )
     .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
       const owned = ownedRecord(c, 'delete', c.req.valid('json'));
       if (owned) return owned;
