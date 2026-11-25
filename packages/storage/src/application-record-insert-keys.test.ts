@@ -3005,7 +3005,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 2: visible BYTEA uses the first function-field companion, including a hidden reference field (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
+  'U7 row 2: visible BYTEA uses the first matching function-field companion before table fallback (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
   async (imported) => {
     const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
       const table = newTable('ATTACHMENTS', 'Attachments');
@@ -3039,7 +3039,7 @@ test.each([false, true])(
       const form = newFunction('ATTACH', table, 'XF200');
       form.attributes.KeyFields = 'ID';
       form.fields = [
-        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: true },
         { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
         { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
         { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
@@ -3536,7 +3536,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'review: decimal result-set fixed choices use native scale normalization (imported=%s)',
+  'review: primary numeric result-set choices keep the prior item on a scale mismatch (imported=%s; XF200.java:2868–2878,3499–3505,3534–3537)',
   async (imported) => {
     const h = createHarness('DecimalResultSetChoiceScale' + imported, imported, (document) => {
       const rates = newTable('RATES', 'Rates');
@@ -3574,8 +3574,8 @@ test.each([false, true])(
         new Set(['RATES.AMOUNT']),
         'resultSet',
       );
-      expect(assigned.AMOUNT).toBe('1.2');
-      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('1.2');
+      expect(assigned.AMOUNT).toBe('0.4');
+      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('0.4');
     } finally {
       rules.close();
       db.close();
