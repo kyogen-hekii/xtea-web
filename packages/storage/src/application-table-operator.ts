@@ -967,7 +967,11 @@ export function executeTableOperator(
         }
       };
       const writeRows = () => collect(returned(), '更新結果');
-      const rows = attempt ? withOperatorBusinessWrite(db, writeRows) : writeRows();
+      // Keep preparing even for an empty UPDATE/DELETE to validate the actual
+      // target and columns under the installed authorizer. With no rowid to
+      // step, a row trigger cannot run; don't apply the trigger write guard.
+      const canStep = operation === 'insert' || rowids.length > 0;
+      const rows = attempt && canStep ? withOperatorBusinessWrite(db, writeRows) : writeRows();
       if (changeCount && changeCount.get()!.n !== initialChanges! + BigInt(rows.length))
         throw terminalHostError(new Error('TableOperator SQL: 更新対象外の変更を記録できません。'));
       const auditBefore = attempt ? changedBefore : before;

@@ -395,6 +395,7 @@ function privateStatementFixture(
     diagnostics,
     record,
     effects,
+    observer,
     snapshot,
     run,
     close,
@@ -1125,6 +1126,109 @@ test.each(['all skipped', 'partly skipped', 'side effect'] as const)(
         expect(after).toEqual(before);
         expect(f.effects).toEqual([]);
       }
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test('RV-OC1C-07: empty writes cannot fire retained row triggers or discard an earlier write', async () => {
+  const f = privateStatementFixture('EmptyTrigger', withOther);
+  const id = f.table.id;
+  const other = quote(physicalTable(f.db, f.document.id, 'Other'));
+  try {
+    transaction(f.db, () => {
+      expect(
+        executeTableOperator(f.db, f.document, {
+          operation: 'insert',
+          table: id,
+          keys: [],
+          fields: '',
+          order: '',
+          distinct: false,
+          values: { ID: 1, NOTE: 'kept' },
+        }),
+      ).toBe(1);
+    });
+    f.db.exec(`CREATE TABLE trigger_log(ID INTEGER);
+      CREATE TRIGGER retained_delete AFTER DELETE ON ${f.physical} BEGIN
+        INSERT INTO trigger_log VALUES (OLD.ID);
+      END;
+      CREATE TRIGGER retained_update AFTER UPDATE OF NOTE ON ${f.physical} BEGIN
+        INSERT INTO trigger_log VALUES (NEW.ID);
+      END;`);
+    const before = f.snapshot();
+    const done = await f
+      .run(`
+      const write=instance.createTableOperator("INSERT INTO Other (ID,NOTE) VALUES (7,'prior')").execute();
+      const raw=instance.createTableOperator('DELETE FROM ${id} WHERE ID=99').execute();
+      const named=session.createTableOperator('Delete','${id}'); named.addKeyValue('ID',99);
+      const generated=named.execute();
+      named.setSqlText(named.getSqlText()); const replay=named.execute();
+      const update=instance.createTableOperator("UPDATE ${id} SET NOTE='unused' WHERE ID=99").execute();
+      instance.returnMap.put('COUNTS',[write,raw,generated,replay,update]);
+      instance.commit();
+    `)
+      .start();
+    expect(done, done.error).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { COUNTS: [1, 0, 0, 0, 0] },
+    });
+    const after = f.snapshot();
+    expect(after.rows).toEqual(before.rows);
+    expect(f.observer.prepare(`SELECT ID,NOTE FROM ${other}`).all()).toEqual([
+      { ID: 7, NOTE: 'prior' },
+    ]);
+    expect(f.observer.prepare('SELECT ID FROM trigger_log').all()).toEqual([]);
+    expect(after.audit).toHaveLength(before.audit.length + 1);
+    expect(after.audit.slice(0, -1)).toEqual(before.audit);
+    const audit = after.audit.at(-1)!;
+    expect(audit.operation).toBe('operator-insert');
+    expect(JSON.parse(String(audit.before_json))).toEqual({ table: 'Other', rows: [] });
+    expect(JSON.parse(String(audit.after_json))).toMatchObject({
+      table: 'Other',
+      rows: [{ ID: '7', NOTE: 'prior' }],
+    });
+    expect(after.versions).toEqual([
+      ...before.versions,
+      { table_id: 'Other', record_key: '["7"]', token: expect.any(String) },
+    ]);
+    expect(f.effects).toEqual([{ operation: 'insert', count: 1, tables: ['Other'], lane: f.db }]);
+    expect(f.diagnostics.read(f.record.id)).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test.each(['generated target', 'replay column'] as const)(
+  'RV-OC1C-07: empty writes still require authorization of the %s',
+  async (denial) => {
+    const f = privateStatementFixture('EmptyWriteDenied', (table) => {
+      table.fields.push({ ...newField('TXPASSWORD', 'Password'), size: 100 });
+    });
+    const id = f.table.id;
+    try {
+      f.db.exec(`INSERT INTO ${f.physical}(ID,NOTE,TXPASSWORD) VALUES (1,'keep','protected')`);
+      f.document.attributes.UserTable = id;
+      const before = f.snapshot();
+      const run = f.run(`
+        try {
+          const w=instance.createTableOperator('${denial === 'generated target' ? 'Delete' : 'Update'}','${id}');
+          w.addKeyValue('ID',99);
+          ${denial === 'replay column' ? "w.setValueOf('TXPASSWORD','unused'); w.setSqlText(w.getSqlText());" : ''}
+          w.execute();
+        } catch(e) {}
+        try { instance.commit(); } catch(e) {}
+      `);
+      // ScriptExecution binds the fixture's owner Session at construction.
+      bindCredentialSqlPolicy(f.db, f.document, true);
+      const done = await run.start();
+      expect(done, done.error).toMatchObject({ status: 'failed', commits: 0 });
+      expect(done.error).toMatch(/not authorized|TXPASSWORD.*prohibited/);
+      expect(f.snapshot()).toEqual(before);
+      expect(f.effects).toEqual([]);
       expect(f.diagnostics.read(f.record.id)).toEqual([]);
     } finally {
       f.close();
