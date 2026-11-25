@@ -9566,13 +9566,20 @@ export class ScriptExecution {
         transfer,
         capture,
       );
-      observeClose(result.returnMap.RETURN_CODE);
       const ownerType = this.document.functions.find((fn) => fn.id === functionId)?.type;
       // Read screen closures with an ordinary 99 merely skip the checkpoint.
       // A caught read exception rolls back at the owning screen, not here.
       const pendingRead =
         depth > 0 && ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(ownerType ?? '');
-      this.endBoundary(boundary, result.returnMap.RETURN_CODE === '99' && !pendingRead);
+      const rollback = result.returnMap.RETURN_CODE === '99' && !pendingRead;
+      try {
+        validateReturnMap(result.returnMap, functionId);
+      } catch (error) {
+        this.endBoundary(boundary, rollback);
+        throw error;
+      }
+      observeClose(result.returnMap.RETURN_CODE);
+      this.endBoundary(boundary, rollback);
       if (renderedReport) {
         // XF290:138–145,418–425 renders even for an ordinary 99. Outside a
         // preview, retain the bytes separately from the child-99 SQL rollback.
