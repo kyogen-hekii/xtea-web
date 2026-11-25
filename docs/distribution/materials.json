@@ -7967,6 +7967,14 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-session-login-script.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "XeadDriver/src/xeadDriver/Session.java",
+        "XeadDriver/src/xeadDriver/XFScriptable.java"
+      ],
+      "change": "S11 host-only per-Session LoginScript lifecycle and native function-close status observation; no production routing or Java bodies copied."
+    },
     "packages/storage/src/application-sql.ts": {
       "classification": "ported",
       "originals": [
