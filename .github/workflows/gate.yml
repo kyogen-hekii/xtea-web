@@ -1,13 +1,12 @@
 name: Gate
 
 # Integration gate on the self-hosted Hyper-V Linux runner (separate PC).
-# The coordinator pushes integration candidates (integrate/**) or dispatches
-# manually. The verdict JSON and logs are uploaded as an artifact. Until Linux
-# runs are proven equivalent, the Windows full gate stays the authoritative
-# integration evidence (docs/gate.md).
+# Runs for integration and Devin branches, or on manual dispatch. The verdict
+# JSON and logs are uploaded as an artifact. The Windows full gate stays the
+# authoritative integration evidence (docs/gate.md).
 on:
   push:
-    branches: ['integrate/**']
+    branches: ['integrate/**', 'devin/**']
   workflow_dispatch:
     inputs:
       tier:
@@ -34,7 +33,7 @@ jobs:
       CI: 'true'
       # Match the Windows gate machine's local time zone (JST).
       TZ: Asia/Tokyo
-      XTEA_BROWSER_CHANNEL: ''
+      XTEA_BROWSER_CHANNEL: chromium
       GATE_TIER: ${{ github.event.inputs.tier || '--full' }}
     steps:
       - name: Check out the requested commit
