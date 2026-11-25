@@ -3532,6 +3532,7 @@ export class RuleExecution {
   }
 
   run(scripts: ModelScript[], label: string) {
+    if (this.#ownerlessLogin) this.operations = 0;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
     for (const source of this.sources(scripts, label)) {
