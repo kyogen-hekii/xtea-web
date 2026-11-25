@@ -2339,7 +2339,7 @@ export class RecordInvocation {
           kind,
           items: Array.from({ length: 13 }, (_, i) => ({ value: String(i), code: String(i) })),
         };
-      } else if (keys.has(field.id) && kind === 'ymonth' && ['CHAR', 'TEXT'].includes(field.type)) {
+      } else if (keys.has(field.id) && kind === 'ymonth') {
         keyChoices[source] = { kind, items: [blank] };
       } else {
         // An XFTextField used as a list still owns a separate backing text.
@@ -3490,6 +3490,16 @@ export class RecordInvocation {
     return `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
   }
 
+  private nativeYearMonthComponentValue(value: string): string {
+    const text = driverPromptTrim(value);
+    if (text.length !== 6 || !/^(?:0[1-9]|1[0-2])$/.test(text.slice(4))) return '';
+    const yearText = sqlTemporalDigits(text.slice(0, 4));
+    if (!/^[-+]?\d+$/.test(yearText)) return '';
+    const year = BigInt(yearText);
+    if (year < -2147483648n || year > 2147483647n) return '';
+    return ('000' + String(Number(year)) + text.slice(4)).slice(-6);
+  }
+
   private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
     const { document, fn, table } = this.ctx;
     const insert = purpose === 'INSERT';
@@ -3557,20 +3567,25 @@ export class RecordInvocation {
           if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
         }
       } else if (kind === 'ymonth') {
-        internal = numeric
-          ? unavailable('year-month component requires text input')
-          : /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed)
-            ? trimmed
-            : '';
+        if (insert) {
+          internal = this.nativeYearMonthComponentValue(state ? String(state.value ?? '') : text);
+        } else
+          internal = numeric
+            ? unavailable('year-month component requires text input')
+            : /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed)
+              ? trimmed
+              : '';
       } else if (kind === 'mseq') {
-        const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
-        const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
-        internal =
-          raw === null && !numeric
-            ? unavailable('unsupported null month sequence')
-            : index < 0 || index > 12
-              ? unavailable('month sequence outside 0–12')
-              : String(index);
+        const value = state ? String(state.value ?? '') : text;
+        const digits = sqlTemporalDigits(value);
+        const parsed = /^[-+]?\d+$/.test(digits) ? BigInt(digits) : 0n;
+        const index = parsed < -2147483648n || parsed > 2147483647n ? 0 : Number(parsed);
+        if (raw === null && !numeric) internal = unavailable('unsupported null month sequence');
+        else if (index < 0 || index > 12) {
+          if (insert)
+            throw new StorageError('MSEQ component selection index is out of range.', 422, source);
+          internal = unavailable('month sequence outside 0–12');
+        } else internal = String(index);
       } else if (kind === 'fyear')
         internal = unavailable('native fiscal-year selection is not retained');
       else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))

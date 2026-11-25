@@ -2544,6 +2544,94 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'U7 row 10: YMONTH misses and MSEQ parse failures use native component values (imported=%s; XFUtility.java:179–209,5773–5922,6148–6262,1056–1072; XF200.java:3136–3144)',
+  async (imported) => {
+    const h = createHarness('U7CalendarComponents' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const yearMonth = makeField('YM', 'Year/month', 'CHAR', 6, true);
+      yearMonth.attributes.TypeOptions = 'YMONTH';
+      const numericYearMonth = makeField('YM_NUM', 'Numeric year/month', 'INTEGER', 6, true);
+      numericYearMonth.attributes.TypeOptions = 'YMONTH';
+      const seqBad = makeField('SEQ_BAD', 'Bad month sequence', 'INTEGER', 4, true);
+      seqBad.attributes.TypeOptions = 'MSEQ';
+      const seqEmpty = makeField('SEQ_EMPTY', 'Empty month sequence', 'INTEGER', 4, true);
+      seqEmpty.attributes.TypeOptions = 'MSEQ';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        yearMonth,
+        numericYearMonth,
+        seqBad,
+        seqEmpty,
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `if(T_ID.getValue()===1){T_YM.setValue('202613');T_SEQ_BAD.setValue('abc');}`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_YM',instance.returnMap.get('YM'));instance.returnMap.put('AC_YM_NUM',instance.returnMap.get('YM_NUM'));instance.returnMap.put('AC_SEQ_BAD',instance.returnMap.get('SEQ_BAD'));instance.returnMap.put('AC_SEQ_EMPTY',instance.returnMap.get('SEQ_EMPTY'));`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;YM;YM_NUM;SEQ_BAD;SEQ_EMPTY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.YM_NUM': '202613', 'T.SEQ_EMPTY': '' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        YM: '',
+        YM_NUM: 0,
+        SEQ_BAD: 0,
+        SEQ_EMPTY: 0,
+        AC_YM: '',
+        AC_YM_NUM: 0,
+        AC_SEQ_BAD: 0,
+        AC_SEQ_EMPTY: 0,
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 10: out-of-range MSEQ index does not publish the raw carrier (imported=%s; XFUtility.java:6148–6262)',
+  async (imported) => {
+    const h = createHarness('U7MseqOutOfRange' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Month sequence', 'INTEGER', 4, true);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), seq];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;SEQ';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.SEQ': '13' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).not.toBe('completed');
+      expect(done.result).toBeUndefined();
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([
   { visible: false, imported: false },
   { visible: true, imported: false },

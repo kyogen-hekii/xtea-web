@@ -320,8 +320,8 @@ export const fieldEnvironment = `
   const __selectInsertKeyCombo=(cell,combo,value,index)=> {
     const item=index>=0 ? combo.items[index+__recordChoiceOffset(combo)]
       : combo.kind==='mseq' && value===null ? combo.items[0]
-      : combo.kind==='ymonth' && typeof value==='string' && __validYearMonth(value)
-        ? __comboCode(value)
+      : combo.kind==='ymonth'
+        ? typeof value==='string' && __validYearMonth(value) ? __comboCode(value) : combo.items[0]
         : combo.kind==='fyear' ? __mapGet(combo.byValue,value) ?? combo.items[0]
         : __mapGet(combo.byValue,value);
     combo.selected=item ?? undefined;
