@@ -102,6 +102,7 @@ import {
   referenceOptions,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, openDatabase, transaction } from './sqlite';
+import { extendTransactionGuard } from './connection-authorization';
 import {
   bindPersistentDataScope,
   persistentDataChange,
@@ -2797,15 +2798,71 @@ export class ProjectStore {
   }
   /** Private 5b registration. Refresh cached lists on a durable receipt, not
    * merely on a write attempt, diagnostic, merge conflict or native rewind. */
+  private readonly recordOwnerClients = new WeakMap<
+    Parameters<typeof openSyncRecordOwner>[0]['coordinator'],
+    string
+  >();
+  private readonly recordOwnerViews = new WeakMap<DatabaseSync, string>();
+
   openApplicationRecordOnOwner(
     id: string,
-    ownership: Parameters<typeof openSyncRecordOwner>[0],
+    ownership: Omit<Parameters<typeof openSyncRecordOwner>[0], 'bindView'>,
     functionId: string,
+    client: string,
   ) {
     this.assertAcceptingWork();
-    if (ownership.coordinator.session.projectId !== id || ownership.parent)
+    const { coordinator } = ownership;
+    if (
+      coordinator.session.projectId !== id ||
+      ownership.parent ||
+      !/^xtea-auth:[0-9a-f]{64}:(?:xtea-tab:[0-9a-f-]{36}:)?[0-9a-f-]{36}$/i.test(client) ||
+      (this.recordOwnerClients.has(coordinator) &&
+        this.recordOwnerClients.get(coordinator) !== client)
+    )
       throw new StorageError('単票の実行登録が一致しません。', 409);
-    return openSyncRecordOwner(ownership, functionId, () => this.invalidateListingCache(id));
+    const identity = this.authenticatedContext(id, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    const authorizeSession = this.executionAuthorization(id, client, identity);
+    const authorize = () => {
+      this.assertAcceptingWork();
+      const current = this.authenticatedContext(id, client);
+      if (!isDeepStrictEqual(identity, current))
+        throw new StorageError('認証セッションが終了しました。', 401);
+      ownership.authorize(functionId);
+    };
+    authorize();
+    this.recordOwnerClients.set(coordinator, client);
+    return Object.freeze({
+      client,
+      ...openSyncRecordOwner(
+        {
+          ...ownership,
+          authorize,
+          bindView: (db) => {
+            const binding = this.recordOwnerViews.get(db);
+            if (binding !== undefined && binding !== client)
+              throw new StorageError('単票の接続登録が一致しません。', 409);
+            const active = activeApplication(db);
+            if (
+              active.document.id !== coordinator.session.definitionId ||
+              active.revision !== coordinator.session.definitionRevision
+            )
+              throw new StorageError('実行中の定義が変更されています。', 409);
+            bindCredentialSqlPolicy(db, active.document, identity.runtime);
+            this.recordOwnerViews.set(db, client);
+            const session = runtimeSession(db);
+            session.user = identity.user;
+            session.principalRole = identity.principalRole;
+            return extendTransactionGuard(db, () => {
+              authorizeSession?.();
+              ownership.authorize(functionId);
+            });
+          },
+        },
+        functionId,
+        () => this.invalidateListingCache(id),
+      ),
+    });
   }
 
   writeApplicationRecord(

@@ -288,6 +288,7 @@ export function createApp(
       project: string,
       client: string,
       functionId: string,
+      authorize: () => void,
     ) => ReturnType<ProjectStore['openApplicationRecordOnOwner']> | undefined;
     /** Private host registration keyed by exact project, authenticated client (including tab),
      * and function. No shipped server installs a resolver. */
@@ -375,19 +376,29 @@ export function createApp(
     );
     return ownedAggregateWritePresentation(result, registered.document, registered.fn);
   };
-  const recordBindings = new WeakMap<object, string>();
-  const ownedRecord = (
+  const ownedRecord = async (
     c: Context<ApplicationEnvironment>,
     operation: 'create' | 'update' | 'delete',
     input: RecordWrite,
   ) => {
+    if (!options.directRecord) return; // Public handlers have never interpreted these headers.
     const project = c.req.param('id')!;
     const functionId = c.req.param('functionId')!;
     const client = c.get('runtimeClient');
+    const principal = c.get('principal');
+    const authorize = () => {
+      if (!functions.authorize(principal, project, functionId, client))
+        throw new StorageError('この機能の実行は許可されていません。', 401);
+    };
     const attempt = c.req.header('x-xtea-record-attempt');
     const retry = c.req.header('x-xtea-record-retry');
-    const registered = options.directRecord?.(project, client, functionId);
-    if (!registered || registered.projectId !== project || registered.functionId !== functionId) {
+    const registered = options.directRecord(project, client, functionId, authorize);
+    if (
+      !registered ||
+      registered.projectId !== project ||
+      registered.functionId !== functionId ||
+      registered.client !== client
+    ) {
       if (attempt !== undefined || retry !== undefined)
         throw new StorageError('同期単票の登録は終了しています。', 409);
       return;
@@ -402,26 +413,17 @@ export function createApp(
     const id = z.uuid().safeParse(attempt);
     if (!id.success || (retry !== undefined && retry !== '1'))
       throw new StorageError('単票の操作IDを確認してください。', 422);
-    const principal = c.get('principal');
-    const binding = JSON.stringify([project, client, functionId]);
-    const run = () => {
-      const prior = recordBindings.get(registered);
-      if (prior !== undefined && prior !== binding)
-        throw new StorageError('同期単票の登録は終了しています。', 409);
-      recordBindings.set(registered, binding);
-      return registered.run(operation, id.data, input, retry === '1');
-    };
-    const result =
-      principal.role === 'runtime'
-        ? runtimePresentation.writeRecordOnOwner(
-            principal,
-            project,
-            client,
-            functionId,
-            registered.definitionRevision,
-            run,
-          )
-        : run();
+    const run = () => registered.run(operation, id.data, input, retry === '1');
+    const result = await (principal.role === 'runtime'
+      ? runtimePresentation.writeRecordOnOwner(
+          principal,
+          project,
+          client,
+          functionId,
+          registered.definitionRevision,
+          run,
+        )
+      : run());
     if (result.kind === 'checkpoint-conflict')
       return c.json(
         {
@@ -441,7 +443,6 @@ export function createApp(
         409,
       );
     }
-    if (result.value.kind === 'invalid') throw result.value.error;
     if (!result.receipt) throw new Error('Missing direct record write receipt.');
     return operation === 'delete'
       ? c.json({ deleted: true as const })
@@ -917,7 +918,7 @@ export function createApp(
   const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
     '/api/projects/:id/execute/:functionId/records',
     jsonBody(recordWriteSchema),
-    (c) => ownedRecord(c, 'update', c.req.valid('json')) ?? c.notFound(),
+    async (c) => (await ownedRecord(c, 'update', c.req.valid('json'))) ?? c.notFound(),
   );
   return appWithSyntax
     .route('/', options.directAggregate ? approvalRoutes : new Hono<ApplicationEnvironment>())
@@ -1717,75 +1718,87 @@ export function createApp(
         );
       },
     )
-    .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const owned = ownedRecord(c, 'create', c.req.valid('json'));
-      if (owned) return owned;
-      const principal = c.get('principal');
-      const record =
-        principal.role === 'runtime'
-          ? runtimePresentation.writeRecord(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              'create',
-              c.req.valid('json'),
-            )
-          : store.writeApplicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              'create',
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            );
-      return c.json({ record }, 201);
-    })
-    .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const owned = ownedRecord(c, 'update', c.req.valid('json'));
-      if (owned) return owned;
-      const principal = c.get('principal');
-      const record =
-        principal.role === 'runtime'
-          ? runtimePresentation.writeRecord(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              'update',
-              c.req.valid('json'),
-            )
-          : store.writeApplicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              'update',
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            );
-      return c.json({ record });
-    })
-    .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const owned = ownedRecord(c, 'delete', c.req.valid('json'));
-      if (owned) return owned;
-      const principal = c.get('principal');
-      if (principal.role === 'runtime')
-        runtimePresentation.writeRecord(
-          principal,
-          c.req.param('id'),
-          c.get('runtimeClient'),
-          c.req.param('functionId'),
-          'delete',
-          c.req.valid('json'),
-        );
-      else
-        store.writeApplicationRecord(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          'delete',
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-        );
-      return c.json({ deleted: true as const });
-    })
+    .post(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'create', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        const record =
+          principal.role === 'runtime'
+            ? runtimePresentation.writeRecord(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                'create',
+                c.req.valid('json'),
+              )
+            : store.writeApplicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                'create',
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              );
+        return c.json({ record }, 201);
+      },
+    )
+    .put(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'update', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        const record =
+          principal.role === 'runtime'
+            ? runtimePresentation.writeRecord(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                'update',
+                c.req.valid('json'),
+              )
+            : store.writeApplicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                'update',
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              );
+        return c.json({ record });
+      },
+    )
+    .delete(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'delete', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        if (principal.role === 'runtime')
+          runtimePresentation.writeRecord(
+            principal,
+            c.req.param('id'),
+            c.get('runtimeClient'),
+            c.req.param('functionId'),
+            'delete',
+            c.req.valid('json'),
+          );
+        else
+          store.writeApplicationRecord(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            'delete',
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          );
+        return c.json({ deleted: true as const });
+      },
+    )
     .get(
       '/api/projects/:id/execute/:functionId/references/:referenceId',
       zValidator('query', executeQuerySchema, (result, c) => {

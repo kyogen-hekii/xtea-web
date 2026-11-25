@@ -25,8 +25,8 @@ for (const [method, mode] of [
     const origin = new URL(baseURL!).origin;
     const app = createApp(store, [origin], {
       devSkipLogin: true,
-      directRecord: (project, _client, fn) =>
-        project === f.project && fn === f.fn ? f.owner : undefined,
+      directRecord: (project, client, fn, authorize) =>
+        project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
     });
     const path = `/api/projects/${f.project}/execute/${f.fn}/records`;
     const attempt = randomUUID();

@@ -407,15 +407,15 @@ export class RuntimePresentationService {
     return result ? this.directRecord(result, before, before.fn.table) : null;
   }
 
-  writeRecordOnOwner(
+  async writeRecordOnOwner(
     principal: AuthPrincipal,
     project: string,
     client: string,
     functionId: string,
     revision: number,
-    action: () => SyncRecordOutcome,
+    action: () => Promise<SyncRecordOutcome>,
   ) {
-    const { result, before } = this.directOperation(
+    const { result, before } = await this.directOperationAsync(
       principal,
       project,
       client,

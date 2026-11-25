@@ -518,20 +518,6 @@ export class ApplicationTransactionCoordinator<
     return fault;
   }
 
-  /** A non-resumable synchronous guest stack cannot retry an explicit commit.
-   * Reacquire only its own retained epoch to discard, never to execute or merge. */
-  abandonCheckpoint(owner: TransactionOwner, conflict: WorkspaceMergeConflict, cause: Error) {
-    const turn = this.#parked.get(owner);
-    if (!turn?.blocked || turn.blocked.conflict !== conflict || this.#fenced)
-      return refuse('stale');
-    if (this.#active) return refuse('busy');
-    return this.#run(turn, () => {
-      const resumed = this.#resume(turn, turn.retained!);
-      if (resumed.kind !== 'resumed') return resumed;
-      return this.#fail(turn, { kind: 'failed', cause });
-    });
-  }
-
   /** Called only after host resolution/revalidation. Normal replies and original
    * actions cannot use the conflict. A host connection guard is checked on the
    * reacquired view, within this serialized operation and before any merge. */

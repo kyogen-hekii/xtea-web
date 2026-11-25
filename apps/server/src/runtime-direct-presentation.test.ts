@@ -8,6 +8,7 @@ import {
   executeQuerySchema,
   newFunction,
   type ApplicationDefinition,
+  type RecordWrite,
 } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -142,7 +143,86 @@ async function fixture() {
 }
 
 for (const imported of [false, true]) {
+  test(`5b public imported=${imported}: private headers are ignored without a resolver`, async () => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const f = syncRecordFixture(store, imported);
+    f.close(); // Release the private test port; these are the unchanged public handlers.
+    const origin = 'http://localhost';
+    const app = createApp(store, [origin], { devSkipLogin: true });
+    const path = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
+    const send = (method: string, input: RecordWrite) =>
+      app.request(path, {
+        method,
+        body: JSON.stringify(input),
+        headers: {
+          origin,
+          'content-type': 'application/json',
+          'x-xtea-record-attempt': 'ignored',
+          'x-xtea-record-retry': 'ignored',
+        },
+      });
+    try {
+      const created = await send('POST', {
+        definitionRevision: 1,
+        values: { ID: '7', COUNT: '2', NOTE: 'created' },
+      });
+      expect(created.status).toBe(201);
+      const createdBody = await created.json();
+      expect(createdBody).toEqual({ record: expect.objectContaining({ key: { ID: '7' } }) });
+      const row = createdBody.record;
+      // The validation prefix's business marker is deliberately a duplicate
+      // on each subsequent turn; clear it before testing a fresh action.
+      const clearMarks = () => {
+        const db = openDatabase(join(root, f.project, 'data.sqlite3'));
+        try {
+          db.exec(
+            `DELETE FROM ${quoteIdentifier(physicalTable(db, f.document.id, 'DirectMarkers'))}`,
+          );
+        } finally {
+          db.close();
+        }
+      };
+      const refused = await send('PUT', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: 'stale',
+        values: {},
+      });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: expect.any(String), fields: {} });
+      clearMarks();
+      const saved = await send('PUT', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: row.revision,
+        values: { NOTE: 'updated' },
+      });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const updated = await saved.json();
+      expect(updated).toEqual({ record: expect.objectContaining({ key: { ID: '7' } }) });
+      clearMarks();
+      const removed = await send('DELETE', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: updated.record.revision,
+        values: {},
+      });
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toEqual({ deleted: true });
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   test.each([
+    ['POST', 'normal', false, false],
+    ['PATCH', 'normal', false, false],
+    ['DELETE', 'normal', false, false],
+    ['PATCH', 'erase', false, false],
+    ['PATCH', 'invalid', false, false],
+    ['PATCH', 'protected', true, false],
+    ['PATCH', 'grant', true, false],
     ['POST', 'normal', false, true],
     ['PATCH', 'normal', false, true],
     ['DELETE', 'normal', false, true],
@@ -165,28 +245,38 @@ for (const imported of [false, true]) {
       const origin = 'http://localhost';
       const tab = randomUUID(),
         client = randomUUID();
-      let exactClient: string | undefined;
+      let registered: ReturnType<typeof f.resolve>;
+      const users = new ProjectUsers(root);
+      let userRevision: number | undefined;
+      let revoked = false;
       const app = createApp(store, [origin], {
         devSkipLogin: !runtime,
-        directRecord: (project, current, fn) =>
-          project === f.project &&
-          fn === f.fn &&
-          current.endsWith(`:xtea-tab:${tab}:${client}`) &&
-          (exactClient ??= current) === current
-            ? f.owner
-            : undefined,
+        directRecord: (project, current, fn, authorize) => {
+          if (project === f.project && fn === f.fn && registered) return registered;
+          return project === f.project &&
+            fn === f.fn &&
+            current.endsWith(`:xtea-tab:${tab}:${client}`)
+            ? (registered = f.resolve(current, () => {
+                if (mode === 'grant' && f.session.attributes.REVOKE && !revoked) {
+                  revoked = true;
+                  users.edit(f.project, profile('alice', 'OTHER'), userRevision!);
+                }
+                authorize();
+              }))
+            : undefined;
+        },
       });
       let cookie = `xtea-runtime=${client}`;
       let lifetime: string | undefined;
       const base = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
-      const data = {
+      const data: RecordWrite = {
         definitionRevision: 1,
         ...(method === 'POST' ? {} : { key: f.existing.key, revision: f.existing.revision }),
         values:
           method === 'POST'
             ? { ID: '7', COUNT: '2', NOTE: 'created' }
             : method === 'PATCH'
-              ? { NOTE: 'submitted' }
+              ? { NOTE: mode === 'invalid' ? 'reject' : 'submitted' }
               : {},
       };
       const id = randomUUID();
@@ -206,11 +296,11 @@ for (const imported of [false, true]) {
         });
       try {
         if (runtime) {
-          new ProjectUsers(root).create(
+          userRevision = users.create(
             f.project,
             profile('alice'),
             await createStrongCredential('fixture password'),
-          );
+          ).revision;
           const login = await app.request(origin + '/api/auth/runtime/login', {
             method: 'POST',
             headers: { origin, 'content-type': 'application/json' },
@@ -228,20 +318,114 @@ for (const imported of [false, true]) {
           store as unknown as { invalidateListingCache: (id: string) => void },
           'invalidateListingCache',
         );
+        if (mode === 'prefix' && conflict) f.stagePending();
         f.workspace.conflicts.remaining = Number(conflict);
         const response = await send();
         const first = await response.json();
+        if (mode === 'protected' || mode === 'grant') {
+          expect(response.ok, JSON.stringify(first)).toBe(false);
+          expect(first).not.toHaveProperty('record');
+          expect(JSON.stringify(first)).not.toContain('fixture protected value');
+          expect(f.session.attributes.AU).toBe('1');
+          if (mode === 'grant') expect(revoked).toBe(true);
+          expect(f.workspace.commits).toEqual([]);
+          expect(f.pending()).toEqual(durable);
+          expect(f.durable()).toEqual(durable);
+          expect(invalidate).not.toHaveBeenCalled();
+          return;
+        }
+        if (mode === 'invalid') {
+          expect(response.status).toBe(422);
+          expect(first).toMatchObject({ error: expect.stringContaining('action refused') });
+          const prefix = f.durable();
+          expect(prefix.marks).toEqual([{ ID: 1 }]);
+          expect(prefix.rows).toEqual(durable.rows);
+          expect(f.pending()).toEqual(prefix);
+          const suffix = f.images.find(({ kind }) => kind === 'rewind')!.pending;
+          expect(suffix.marks).toEqual([{ ID: 1 }, { ID: 6 }]);
+          expect(suffix.audit.slice(prefix.audit.length)).toMatchObject([
+            { operation: 'operator-insert' },
+          ]);
+          expect(suffix.versions.some(({ record_key }) => record_key === '["6"]')).toBe(true);
+          const next = await send(false, randomUUID(), tab, {
+            ...data,
+            values: { NOTE: 'corrected' },
+          });
+          expect(next.status, await next.clone().text()).toBe(200);
+          expect(f.durable().marks).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 4 }]);
+          expect(f.durable().versions.some(({ record_key }) => record_key === '["6"]')).toBe(false);
+          expect(
+            f.durable().audit.some(({ after_json }) => String(after_json).includes('"ID":"6"')),
+          ).toBe(false);
+          return;
+        }
+        if (!conflict && (mode === 'normal' || mode === 'erase')) {
+          expect(response.status, JSON.stringify(first)).toBe(method === 'POST' ? 201 : 200);
+          if (mode === 'erase') {
+            expect(first).toEqual({ record: null });
+            expect(f.durable().rows).toEqual([]);
+            expect(
+              f
+                .durable()
+                .audit.slice(durable.audit.length)
+                .map(({ operation }) => operation),
+            ).toEqual(['operator-insert', 'update', 'operator-insert', 'operator-delete']);
+          } else if (method === 'DELETE') expect(first).toEqual({ deleted: true });
+          else
+            expect(first.record.revision).toBe(
+              store.applicationRecord(
+                f.project,
+                f.fn,
+                method === 'POST' ? { ID: '7' } : { ID: '1' },
+              ).revision,
+            );
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(invalidate).toHaveBeenCalledTimes(1);
+          expect(await (await send()).json()).toEqual(first);
+          return;
+        }
         if (mode === 'prefix' && conflict) {
           expect(response.status).toBe(409);
-          expect(first).toMatchObject({ error: expect.stringContaining('ルールの確定が競合') });
+          expect(first).toMatchObject({ kind: 'checkpoint-conflict' });
+          const pending = f.pending();
+          expect(pending.rows).toEqual([{ ID: 1, NOTE: 'submitted' }]);
+          expect(pending.marks).toEqual([{ ID: 2 }, { ID: 9 }]);
+          expect(
+            pending.audit.slice(durable.audit.length).map(({ operation }) => operation),
+          ).toEqual(['operator-insert', 'operator-insert', 'update']);
+          expect(
+            pending.versions.find(
+              ({ table_id, record_key }) => table_id === 'DirectMarkers' && record_key === '["9"]',
+            )?.token,
+          ).toMatch(/^[a-f0-9-]{36}$/);
           expect(await (await send()).json()).toEqual(first);
-          expect(f.workspace.calls).toContain('discard');
-          expect(f.workspace.calls).not.toContain('rewind');
+          expect((await send(true)).status).toBe(409);
           expect(f.workspace.commits).toHaveLength(1);
           expect(f.workspace.receipts).toEqual([]);
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_RETURNED');
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_CATCH');
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_FINALLY');
           expect(f.durable()).toEqual(durable);
-          expect(f.pending()).toEqual(durable);
+          expect(f.pending()).toEqual(pending);
           expect(invalidate).not.toHaveBeenCalled();
+          f.permitRetry();
+          expect(await (await send(true)).json()).toMatchObject({
+            kind: 'closed',
+            returnCode: '99',
+          });
+          expect(f.workspace.receipts.map(({ reason }) => reason)).toEqual(['explicit']);
+          expect(f.workspace.commits).toHaveLength(2);
+          expect(f.workspace.calls).not.toContain('discard');
+          expect(f.durable()).toEqual(pending);
+          expect(f.pending()).toEqual(pending);
+          expect(f.session.attributes).toMatchObject({
+            BU: '1',
+            AU: '1',
+            COMMIT_RETURNED: 'yes',
+            COMMIT_FINALLY: 'yes',
+          });
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_CATCH');
           return;
         }
         const suffix = method === 'POST' ? 'C' : method === 'PATCH' ? 'U' : 'D';
@@ -298,6 +482,19 @@ for (const imported of [false, true]) {
             });
           }
           expect(await (await send()).json()).toEqual(body);
+          expect(
+            await registered!.run(
+              method === 'POST' ? 'create' : method === 'PATCH' ? 'update' : 'delete',
+              id,
+              data,
+            ),
+          ).toMatchObject({
+            value: {
+              returnMap: {
+                RETURN_CODE: method === 'POST' ? '10' : method === 'PATCH' ? '20' : '30',
+              },
+            },
+          });
           expect(f.durable()).toEqual(pending);
           expect(f.workspace.commits).toHaveLength(2);
           expect(f.workspace.receipts).toHaveLength(1);
@@ -318,12 +515,77 @@ for (const imported of [false, true]) {
           if (prefix) {
             expect(f.durable().rows).toEqual([{ ID: 1, NOTE: 'submitted' }]);
             expect(f.durable().marks).toEqual(
-              mode === 'explicit' ? [{ ID: 2 }, { ID: 3 }] : [{ ID: 2 }],
+              mode === 'explicit' ? [{ ID: 1 }, { ID: 2 }, { ID: 3 }] : [{ ID: 2 }],
             );
             expect(f.durable().audit).toHaveLength(
-              durable.audit.length + (mode === 'explicit' ? 3 : 2),
+              durable.audit.length + (mode === 'explicit' ? 4 : 2),
             );
           } else expect(f.durable()).toEqual(durable);
+          if (mode === 'explicit') {
+            expect(f.session.attributes.AFTER_SIGNAL).toBe('99');
+            const [beforeSignal, afterSignal, tail] = f.images;
+            expect(beforeSignal!.kind).toBe('commit');
+            expect(afterSignal!.kind).toBe('commit');
+            expect(tail!.kind).toBe('rewind');
+            expect(afterSignal!.durable).toEqual(beforeSignal!.pending);
+            expect(afterSignal!.durable.marks).toEqual([{ ID: 1 }]);
+            expect(afterSignal!.pending).toEqual(f.durable());
+            expect(tail!.durable).toEqual(afterSignal!.pending);
+            expect(tail!.pending.marks).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 3 }, { ID: 4 }]);
+            const changes = tail!.pending.audit.slice(beforeSignal!.pending.audit.length);
+            expect(changes.map(({ operation }) => operation)).toEqual([
+              'operator-insert',
+              'update',
+              'operator-insert',
+              'operator-insert',
+            ]);
+            const marker = (ID: string) => ({
+              table: 'DirectMarkers',
+              rows: [{ ID, COUNT: '0', NOTE: null, UPDCOUNTER: '0' }],
+            });
+            for (const [index, id] of [
+              [0, '2'],
+              [2, '3'],
+              [3, '4'],
+            ] as const) {
+              expect(JSON.parse(String(changes[index]!.before_json))).toEqual({
+                table: 'DirectMarkers',
+                rows: [],
+              });
+              expect(JSON.parse(String(changes[index]!.after_json))).toEqual(marker(id));
+            }
+            expect(JSON.parse(String(changes[1]!.before_json))).toEqual(f.existing);
+            const current = store.applicationRecord(f.project, f.fn, { ID: '1' });
+            expect(JSON.parse(String(changes[1]!.after_json))).toEqual({
+              key: { ID: '1' },
+              revision: current.revision,
+              values: { ID: '1', COUNT: '1', NOTE: 'submitted' },
+            });
+            const versions = (snapshot: typeof durable) =>
+              Object.fromEntries(
+                snapshot.versions.map(({ table_id, record_key, token }) => [
+                  String(table_id) + String(record_key),
+                  token,
+                ]),
+              );
+            const a = versions(afterSignal!.pending),
+              b = versions(tail!.pending);
+            const token = expect.stringMatching(/^[a-f0-9-]{36}$/);
+            expect(a).toEqual({
+              ...versions(beforeSignal!.pending),
+              'DirectRecord_Rows["1"]': token,
+              'DirectMarkers["2"]': token,
+              'DirectMarkers["3"]': token,
+            });
+            expect(a['DirectRecord_Rows["1"]']).not.toBe(
+              versions(durable)['DirectRecord_Rows["1"]'],
+            );
+            expect(b).toEqual({
+              ...a,
+              'DirectMarkers["4"]': expect.stringMatching(/^[a-f0-9-]{36}$/),
+            });
+            expect(versions(f.durable())).toEqual(a);
+          }
         }
         expect(f.session.attributes).toMatchObject({ ['B' + suffix]: '1', ['A' + suffix]: '1' });
       } finally {

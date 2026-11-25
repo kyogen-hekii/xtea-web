@@ -127,6 +127,7 @@ import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import {
   RuleExecution,
+  directRecordRules,
   type RuleScriptError,
   isOrdinaryScriptFault,
   withOwnedReadRules,
@@ -170,10 +171,21 @@ import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where'
 import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
-import { beginTransactionPreview, bindTransactionTrial } from './application-transaction-preview';
+import {
+  assertTransactionCheckpointAllowed,
+  beginTransactionPreview,
+  bindTransactionTrial,
+} from './application-transaction-preview';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { OwnerClose } from './application-owner-close';
+import { authorizeConnection } from './connection-authorization';
+import { operatorStatementTurn } from './application-table-operator';
+import { TableEvaluators } from './application-table-evaluator';
+import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
 import type {
   ApplicationTransactionCoordinator,
   TransactionOwner,
+  TransactionCheckpointOutcome,
 } from './application-transaction-coordinator';
 import type { MapTransfer } from './application-map-transfer';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
@@ -5028,30 +5040,45 @@ export function writeApplicationRecord(
   });
 }
 type SyncRecordOperation = 'create' | 'update' | 'delete';
-export type SyncRecordOutcome = SyncOwnedActionResult<
-  { kind: 'written'; record: AppRecord | null } | { kind: 'invalid'; error: StorageError }
->;
+export type SyncRecordOutcome =
+  | { kind: 'closed'; returnMap: ScriptParameters }
+  | { kind: 'checkpoint-conflict'; conflict: WorkspaceMergeConflict }
+  | {
+      kind: 'action';
+      value: { kind: 'written'; record: AppRecord | null; returnMap: ScriptParameters };
+      receipt: WorkspaceCommitReceipt;
+    };
 
-/** One-shot direct XF200 bindings. Keep an interrupted automatic checkpoint
+type DirectRecordOwner = SyncReadOwner & {
+  authorizeRetry: (functionId: string) => void;
+  bindView: (view: DatabaseSync) => () => void;
+};
+
+function recordDelivery<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+/** One-shot direct XF200 bindings. Keep an interrupted checkpoint
  * and its exact request behind the authenticated host registration. */
 export function openSyncRecordOwner(
-  ownership: SyncReadOwner & { authorizeRetry: (functionId: string) => void },
+  ownership: DirectRecordOwner,
   functionId: string,
   onCommit: () => void,
 ) {
   type Turn = {
     operation: SyncRecordOperation;
     input: RecordWrite;
-    result: SyncRecordOutcome | Error;
+    delivery: ReturnType<typeof recordDelivery<SyncRecordOutcome>>;
+    parked?: () => void;
   };
   const turns = new Map<string, Turn>();
-  let blocked: string | undefined;
-  let failed = false;
-  const finish = (id: string, result: SyncRecordOutcome) => {
-    turns.get(id)!.result = result;
-    blocked = result.kind === 'checkpoint-conflict' ? id : undefined;
-    return result;
-  };
+  let active: Turn | undefined;
   return Object.freeze({
     projectId: ownership.coordinator.session.projectId,
     definitionId: ownership.coordinator.session.definitionId,
@@ -5062,159 +5089,333 @@ export function openSyncRecordOwner(
       id: string,
       input: RecordWrite,
       retry = false,
-    ): SyncRecordOutcome {
+    ): Promise<SyncRecordOutcome> {
       ownership.authorize(functionId);
       const prior = turns.get(id);
       if (prior) {
         if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
           throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
-        if (retry) ownership.authorizeRetry(functionId);
-        if (prior.result instanceof Error) throw prior.result;
-        if (retry && prior.result.kind === 'checkpoint-conflict' && blocked === id) {
-          try {
-            return finish(id, prior.result.retry());
-          } catch (error) {
-            if (isTerminalHostError(error)) {
-              failed = true;
-              prior.result = error;
-            }
-            throw error;
-          }
+        if (retry) {
+          ownership.authorizeRetry(functionId);
+          prior.parked?.();
         }
-        return prior.result;
+        return prior.delivery.promise;
       }
-      if (retry || blocked || failed || turns.size >= 128)
+      if (retry || active || turns.size >= 128)
         throw new StorageError('単票の操作を続行できません。', 409);
       const request = structuredClone(input);
       const turn: Turn = {
         operation,
         input: request,
-        result: new Error('Record action is in progress.'),
+        delivery: recordDelivery<SyncRecordOutcome>(),
       };
       turns.set(id, turn);
-      try {
-        return finish(id, runSyncRecordWrite(ownership, functionId, operation, request, onCommit));
-      } catch (error) {
-        turn.result = error instanceof Error ? error : terminalHostError(error);
-        failed = isTerminalHostError(turn.result);
-        throw turn.result;
-      }
+      active = turn;
+      const settle = (result: SyncRecordOutcome | Error) => {
+        active = undefined;
+        if (result instanceof Error) turn.delivery.reject(result);
+        else turn.delivery.resolve(result);
+      };
+      void runSyncRecordWrite(
+        ownership,
+        functionId,
+        operation,
+        request,
+        onCommit,
+        (conflict, retryCheckpoint) => {
+          const continuation = recordDelivery<TransactionCheckpointOutcome>();
+          turn.parked = () => {
+            const outcome = retryCheckpoint();
+            if (outcome.kind === 'refused')
+              throw new StorageError('単票の確定を再開できません。', 409);
+            turn.parked = undefined;
+            turn.delivery = recordDelivery<SyncRecordOutcome>();
+            continuation.resolve(outcome);
+          };
+          turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
+          return continuation.promise;
+        },
+      ).then(settle, (error) => settle(error instanceof Error ? error : terminalHostError(error)));
+      return turn.delivery.promise;
     },
   });
 }
 
-function runSyncRecordWrite(
-  ownership: SyncReadOwner,
+async function runSyncRecordWrite(
+  ownership: DirectRecordOwner,
   functionId: string,
   operation: SyncRecordOperation,
   input: RecordWrite,
   onCommit: () => void,
-): SyncRecordOutcome {
-  const opened = withOwnedReadRules(
-    ownership,
-    functionId,
-    false,
-    () => ({
-      ...input.key,
-      INSTANCE_MODE: operation === 'create' ? 'ADD' : operation === 'update' ? 'EDIT' : 'INQ',
-    }),
-    (db) => {
-      const ctx = context(db, functionId);
-      assertMainWrite(db, ctx.document.id, ctx.table, 'XF200');
-      return ctx;
+  park: (
+    conflict: WorkspaceMergeConflict,
+    retry: () => TransactionCheckpointOutcome,
+  ) => Promise<TransactionCheckpointOutcome>,
+): Promise<SyncRecordOutcome> {
+  const { coordinator } = ownership;
+  const loan = coordinator.borrow(randomUUID());
+  if (loan.kind !== 'owned') throw new StorageError('単票の取引を開始できません。', 409);
+  const { owner } = loan;
+  let pinned: DatabaseSync | undefined;
+  let rules: RuleExecution | undefined;
+  let projection: RegisteredOfferProjection | undefined;
+  let unbind: (() => void) | undefined;
+  const check = (view: DatabaseSync) => {
+    ownership.authorize(functionId);
+    const session = runtimeSession(view);
+    const expected = coordinator.session;
+    if (
+      !view.isOpen ||
+      !view.isTransaction ||
+      (pinned && pinned !== view) ||
+      session.id !== expected.sessionId ||
+      session.document !== expected.definitionId ||
+      session.revision !== expected.definitionRevision ||
+      TableEvaluators.inOperation(view) ||
+      operatorStatementTurn(view)
+    )
+      throw terminalHostError(new Error('Direct XF200 has an invalid Session view.'));
+    authorizeConnection(view);
+  };
+  const withView = <T>(read: (view: DatabaseSync) => T) =>
+    coordinator.manual(owner, (view) => {
+      try {
+        check(view);
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+      return read(view);
+    });
+  const rewind = () => {
+    withView(assertTransactionCheckpointAllowed);
+    const outcome = coordinator.rewind(owner);
+    if (outcome.kind !== 'rewound')
+      throw terminalHostError(new Error('Direct XF200 rewind failed.'));
+    withView(() => {});
+  };
+  const releaseView = () => {
+    unbind?.();
+    if (coordinator.activeEpoch(owner) && coordinator.retire(owner).kind !== 'returned')
+      throw terminalHostError(new Error('Direct XF200 could not return its borrow.'));
+  };
+  const checkpoint = async (explicit: boolean) => {
+    withView(assertTransactionCheckpointAllowed);
+    let outcome = coordinator.checkpoint(
+      owner,
+      randomUUID(),
+      explicit
+        ? { kind: 'explicit', permitted: true }
+        : { kind: 'native-automatic', decision: 'commit' },
+    );
+    while (outcome.kind === 'merge-conflict') {
+      const conflict = outcome;
+      outcome = await park(conflict, () =>
+        coordinator.retryCheckpoint(owner, randomUUID(), conflict, (view) => {
+          check(view);
+          assertTransactionCheckpointAllowed(view);
+          return true;
+        }),
+      );
+    }
+    if (outcome.kind === 'terminal' && outcome.receipt) onCommit();
+    if (outcome.kind !== 'committed')
+      throw terminalHostError(
+        outcome.kind === 'terminal'
+          ? (('cause' in outcome.fault ? outcome.fault.cause : undefined) ??
+              new Error('Direct XF200 checkpoint failed.'))
+          : new Error('Direct XF200 checkpoint refused.'),
+      );
+    onCommit();
+    withView(() => {});
+    return outcome.receipt;
+  };
+  let closing = false;
+  const receiver = new OwnerClose(
+    'XF200',
+    () => {
+      closing = true;
     },
-    (db, rules, ending, ctx) => ({
-      lease: ending.hold(),
-      run: (): {
-        value?: Extract<SyncRecordOutcome, { kind: 'action' }>['value'];
-        checkpoint?: boolean;
-        retire: true;
-      } => {
-        let persisting = false;
-        try {
-          const prepared = prepareWrite(
-            db,
-            rules,
-            ctx,
-            operation,
-            input,
-            {},
-            {},
-            false,
-            false,
-            false,
-            undefined,
-            undefined,
-            undefined,
-            (error) => {
-              if (!isOrdinaryScriptFault(error)) throw error;
-              ending.onFault(error);
-            },
-          );
-          persisting = true;
-          let rejected = false;
-          const row = runRuleSteps(
-            rules,
-            persistWriteSteps(
-              db,
-              rules,
-              ctx.document,
-              prepared,
-              'unchecked',
-              undefined,
-              undefined,
-              operation === 'create'
-                ? (values) =>
-                    rules.mergeReturnMap(
-                      Object.fromEntries(
-                        functionKeyFields(ctx.fn, ctx.table).map((key) => [
-                          key,
-                          values[key] ?? null,
-                        ]),
-                      ),
-                    )
-                : undefined,
-              (error) => {
-                rejected = true;
-                ending.rewind();
-                ending.errorClose(error);
-              },
-            ),
-          );
-          if (ending.isClosing()) {
-            if (!rejected) ending.rewind();
-            return { retire: true };
-          }
-          // AU/AC can legitimately update the generated row/version. Capture
-          // the last physical image before requesting the native checkpoint.
-          const current =
-            row &&
-            record(db, ctx.document, ctx.table, rawRecord(db, ctx.document, ctx.table, row.key));
-          validateReturnMap(rules.snapshotMaps(true).returnMap, functionId);
-          return { value: { kind: 'written', record: current }, checkpoint: true, retire: true };
-        } catch (error) {
-          if (isOrdinaryScriptFault(error)) {
-            ending.onFault(error);
-            return { retire: true };
-          }
-          if (
-            !persisting &&
-            !isTerminalHostError(error) &&
-            error instanceof StorageError &&
-            [404, 409, 422].includes(error.status)
-          ) {
-            if (ending.isClosed()) return { retire: true };
-            return { value: { kind: 'invalid', error }, retire: true };
-          }
-          throw terminalHostError(error);
-        }
-      },
-    }),
-    { recordOperation: operation, onCommit },
+    { coordinator, owner },
   );
-  if (opened.kind !== 'read')
-    throw terminalHostError(new Error('Could not open direct XF200 write.'));
-  return opened.value.lease.act(() => undefined, opened.value.run);
+  const initialCode = operation === 'create' ? '11' : operation === 'update' ? '21' : '00';
+  let dispatched = false;
+  let validationRefusal = false;
+  try {
+    const { db, ctx } = withView((view) => {
+      assertTransactionCheckpointAllowed(view);
+      unbind = ownership.bindView(view);
+      pinned = view;
+      const ctx = context(view, functionId);
+      if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+      assertMainWrite(view, ctx.document.id, ctx.table, 'XF200');
+      return { db: view, ctx };
+    });
+    projection = new RegisteredOfferProjection(coordinator, owner, ctx.document);
+    const vm = (rules = directRecordRules(
+      db,
+      ctx.document,
+      functionId,
+      {
+        ...input.key,
+        INSTANCE_MODE: operation === 'create' ? 'ADD' : operation === 'update' ? 'EDIT' : 'INQ',
+      },
+      initialCode,
+      receiver,
+      projection,
+      withView,
+      () => {},
+    ));
+    await vm.enableAsync(async ({ action, args }) => {
+      withView(() => {});
+      switch (action) {
+        case 'commit':
+          vm.preflightDirectRecordReturn();
+          await checkpoint(true);
+          return null;
+        case 'rollback':
+          rewind();
+          return null;
+        case 'cancel':
+          if (args[0] !== '') break;
+          closing = true;
+          return initialCode === '00' ? '01' : initialCode;
+        case 'status':
+        case 'log':
+          return null;
+      }
+      throw terminalHostError(new Error('Unported direct XF200 control: ' + action));
+    });
+    withView(() => {});
+    const closeWithFault = (error: Error) => {
+      rewind();
+      vm.signalOwnerClose(receiver, { origin: 'native-catch', error });
+    };
+    const close = (): SyncRecordOutcome => {
+      const { returnMap } = vm.snapshotMaps(true);
+      validateReturnMap(returnMap, functionId);
+      return { kind: 'closed', returnMap };
+    };
+    let persisting = false;
+    let rejected = false;
+    let row: AppRecord | null;
+    try {
+      const prepared = await runRuleStepsAsync(
+        vm,
+        prepareWriteSteps(
+          db,
+          vm,
+          ctx,
+          operation,
+          input,
+          {},
+          {},
+          false,
+          false,
+          false,
+          () => {
+            dispatched = true;
+            return () => {};
+          },
+          undefined,
+          undefined,
+          (error) => {
+            if (!isOrdinaryScriptFault(error)) throw error;
+            closeWithFault(error);
+          },
+        ),
+      );
+      persisting = true;
+      row = await runRuleStepsAsync(
+        vm,
+        persistWriteSteps(
+          db,
+          vm,
+          ctx.document,
+          prepared,
+          'unchecked',
+          undefined,
+          undefined,
+          operation === 'create'
+            ? (values) =>
+                vm.mergeReturnMap(
+                  Object.fromEntries(
+                    functionKeyFields(ctx.fn, ctx.table).map((key) => [key, values[key] ?? null]),
+                  ),
+                )
+            : undefined,
+          (error) => {
+            rejected = true;
+            closeWithFault(error);
+          },
+        ),
+      );
+    } catch (error) {
+      if (isOrdinaryScriptFault(error)) {
+        closeWithFault(error);
+        return close();
+      }
+      if (
+        !persisting &&
+        !isTerminalHostError(error) &&
+        error instanceof StorageError &&
+        [404, 409, 422].includes(error.status)
+      ) {
+        if (dispatched) rewind();
+        if (closing) return close();
+        validationRefusal = true;
+        throw error;
+      }
+      throw terminalHostError(error);
+    }
+    if (closing) {
+      if (!rejected) rewind();
+      return close();
+    }
+    let current: AppRecord | null = null;
+    if (row) {
+      try {
+        current = record(
+          db,
+          ctx.document,
+          ctx.table,
+          rawRecord(db, ctx.document, ctx.table, row.key),
+        );
+      } catch (error) {
+        if (!(error instanceof RecordReadMiss)) throw terminalHostError(error);
+      }
+    }
+    const returnMap = vm.preflightDirectRecordReturn();
+    const receipt = await checkpoint(false);
+    // Do not run guest code or validate an obsolete success slot after settlement.
+    const code = operation === 'create' ? '10' : operation === 'update' ? '20' : '30';
+    return {
+      kind: 'action',
+      value: { kind: 'written', record: current, returnMap: { ...returnMap, RETURN_CODE: code } },
+      receipt,
+    };
+  } catch (error) {
+    if (
+      (isTerminalHostError(error) || (dispatched && !validationRefusal)) &&
+      coordinator.activeEpoch(owner)
+    ) {
+      const failure = coordinator.failOwner(owner, { kind: 'failed', cause: error });
+      if (failure.kind === 'terminal' && failure.cleanup !== undefined)
+        throw terminalHostError(
+          new AggregateError([error, failure.cleanup], 'Direct XF200 fault cleanup failed.'),
+        );
+    }
+    throw error;
+  } finally {
+    try {
+      rules?.close();
+    } finally {
+      try {
+        projection?.close();
+      } finally {
+        releaseView();
+      }
+    }
+  }
 }
 
 type WriteContext = ReturnType<typeof context>;

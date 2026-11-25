@@ -191,6 +191,7 @@ export type BorrowedInvocationBinding = BorrowedRuleBinding &
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
+    suspendRecordCommit?: true;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
 
@@ -840,7 +841,7 @@ export class RuleExecution {
     offerLog?: (text: string) => void,
     aggregateLoadCancel?: () => void,
   ) {
-    if (this.vm || this.closed || this.syncRead)
+    if (this.vm || this.closed || (this.syncRead && !this.syncRead.suspendRecordCommit))
       throw new Error('ルール開始前に対話実行を設定してください。');
     if (
       aggregateLoadCancel &&
@@ -3114,6 +3115,15 @@ export class RuleExecution {
     );
   }
 
+  /** Validate structural transfer before merge; RETURN_CODE may be absent
+   * because the native success tail writes it only after the receipt. */
+  preflightDirectRecordReturn() {
+    const maps = this.snapshotMaps(true);
+    if (Buffer.byteLength(JSON.stringify(maps), 'utf8') > 16 * 1024 * 1024)
+      throw webLimitRefusal('単票の戻り値が転送上限を超えました。');
+    return maps.returnMap;
+  }
+
   /** XF200.closeFunction changes only the live code 00, without replacing its Map. */
   normalizeRecordCloseCode(code: '11' | '21') {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -3447,6 +3457,64 @@ export class RuleExecution {
   }
 }
 
+/** A direct XF200 request has no dialog or child dispatch. Only checkpoint
+ * conflicts may suspend an authored rule. Reuse the 7c fixed-view operator lane. */
+export function directRecordRules(
+  db: DatabaseSync,
+  document: ModelDocument,
+  functionId: string,
+  input: ScriptParameters,
+  code: string,
+  receiver: OwnerClose,
+  projection: RegisteredOfferProjection,
+  withView: BorrowedRuleBinding['withView'],
+  log: (message: string) => void,
+) {
+  let attempt = 0;
+  const turn: OperatorStatementTurn = {
+    policy: privateOperatorStatementPolicy(db),
+    record: {
+      nextAttempt: () => ++attempt,
+      append: (ordinal, refusal) => ({
+        id: randomUUID(),
+        attempt: ordinal,
+        reason: refusal.reason,
+        position: refusal.offset + 1,
+        source: refusal.source,
+      }),
+    },
+    onDiagnostic: (entry) => log(formatStatementDiagnostic(entry)),
+  };
+  return new RuleExecution(
+    db,
+    document,
+    functionId,
+    input,
+    undefined,
+    { put: { RETURN_CODE: code }, remove: [] },
+    { main: receiver },
+    projection,
+    undefined,
+    {
+      suspendRecordCommit: true,
+      withView,
+      classify: (view, request) => classifyTableOperatorConstruction(view, document, request),
+      execute: (request) =>
+        withView((view) => {
+          const release = bindOperatorStatementTurn(view, turn);
+          try {
+            return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
+          } finally {
+            release();
+          }
+        }),
+      control: () => {
+        throw terminalHostError(new Error('Direct XF200 requires its checkpoint continuation.'));
+      },
+    },
+  );
+}
+
 export type SyncReadOwner = Readonly<{
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   parent?: TransactionOwner;
@@ -3503,7 +3571,6 @@ type SyncActionEnding = SyncReadEnding &
   Readonly<{
     rewind: () => void;
     close: () => void;
-    errorClose: (error: Error) => void;
     log: (message: string) => void;
     hold: () => SyncOwnedLease;
   }>;
@@ -3523,21 +3590,9 @@ export function withOwnedReadRules<T, Prepared>(
     ending: SyncActionEnding,
     prepared: Prepared,
   ) => T | undefined,
-  retain:
-    | boolean
-    | Readonly<{
-        recordOperation: 'create' | 'update' | 'delete';
-        onCommit: (receipt: WorkspaceCommitReceipt) => void;
-      }> = false,
+  retainXf310 = false,
 ): SyncReadResult<T> {
   const { coordinator, parent, authorize } = ownership;
-  const recordAction = typeof retain === 'object' ? retain : undefined;
-  const recordCode =
-    recordAction?.recordOperation === 'create'
-      ? '11'
-      : recordAction?.recordOperation === 'update'
-        ? '21'
-        : '00';
   authorize(functionId);
   const failure = (
     action: string,
@@ -3662,11 +3717,7 @@ export function withOwnedReadRules<T, Prepared>(
         const { document } = runtimeApplication(db);
         const fn = document.functions.find((item) => item.id === functionId);
         if (!fn) throw new StorageError('機能が見つかりません。', 404);
-        if (
-          recordAction
-            ? fn.type !== 'XF200'
-            : !(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type))
-        )
+        if (!(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type)))
           throw new StorageError('この機能タイプの同期読取は未対応です。', 422);
         return {
           db,
@@ -3730,11 +3781,9 @@ export function withOwnedReadRules<T, Prepared>(
       fn.id,
       input,
       undefined,
-      recordAction
-        ? { put: { RETURN_CODE: recordCode }, remove: [] }
-        : fn.type === 'XF110' || fn.type === 'XF310'
-          ? { put: { RETURN_CODE: '21' }, remove: [] }
-          : undefined,
+      fn.type === 'XF110' || fn.type === 'XF310'
+        ? { put: { RETURN_CODE: '21' }, remove: [] }
+        : undefined,
       { main, sublist },
       projection,
       undefined,
@@ -3766,32 +3815,6 @@ export function withOwnedReadRules<T, Prepared>(
         control: ({ action, args }) => {
           withView(() => {});
           switch (action) {
-            case 'commit': {
-              if (!recordAction) break;
-              withView(assertTransactionCheckpointAllowed);
-              const outcome = coordinator.checkpoint(owner, randomUUID(), {
-                kind: 'explicit',
-                permitted: true,
-              });
-              if (outcome.kind === 'merge-conflict') {
-                // Unlike an automatic action checkpoint, this JS stack cannot
-                // be resumed by a synchronous request. Fail closed, never replay it.
-                const error = terminalHostError(
-                  new StorageError('ルールの確定が競合したため操作を終了しました。', 409),
-                );
-                const discarded = coordinator.abandonCheckpoint(owner, outcome, error);
-                if (discarded.kind !== 'terminal' || discarded.cleanup !== undefined)
-                  throw failure('abandon explicit record checkpoint', discarded);
-                throw error;
-              }
-              if (outcome.kind === 'terminal' && outcome.receipt)
-                recordAction.onCommit(outcome.receipt);
-              if (outcome.kind !== 'committed')
-                throw failure('explicit record checkpoint', outcome);
-              recordAction.onCommit(outcome.receipt);
-              withView(() => {});
-              return null;
-            }
             case 'rollback':
               rewind();
               return null;
@@ -3803,11 +3826,7 @@ export function withOwnedReadRules<T, Prepared>(
                 return null;
               }
               closing = true;
-              return recordAction && recordCode !== '00'
-                ? recordCode
-                : fn.type === 'XF310'
-                  ? '21'
-                  : '01';
+              return fn.type === 'XF310' ? '21' : '01';
             case 'status':
             case 'log':
               log(String(args[0] ?? ''));
@@ -3904,8 +3923,6 @@ export function withOwnedReadRules<T, Prepared>(
                   );
                 },
               };
-            if (outcome.kind === 'terminal' && outcome.receipt)
-              recordAction?.onCommit(outcome.receipt);
             if (outcome.kind !== 'committed') {
               if (outcome.kind === 'refused')
                 throw new StorageError('一括編集の確定を再開できません。', 409);
@@ -3915,7 +3932,6 @@ export function withOwnedReadRules<T, Prepared>(
               return failAction(error);
             }
             try {
-              recordAction?.onCommit(outcome.receipt);
               withView(() => {});
               finish();
             } catch (error) {
@@ -3945,19 +3961,10 @@ export function withOwnedReadRules<T, Prepared>(
       close: () => {
         closed = true;
       },
-      errorClose: (error) => {
-        if (!recordAction) throw terminalHostError(new Error('Not a direct XF200 error close.'));
-        rules!.signalOwnerClose(main, { origin: 'native-catch', error });
-      },
       log,
       hold: () => {
-        if (
-          (recordAction ? fn.type !== 'XF200' : !retain || fn.type !== 'XF310') ||
-          parent ||
-          closed ||
-          held
-        )
-          throw terminalHostError(new Error('Invalid fixed-view sync action registration.'));
+        if (!retainXf310 || fn.type !== 'XF310' || parent || closed || held)
+          throw terminalHostError(new Error('Invalid sync XF310 registration.'));
         held = true;
         return lease;
       },
