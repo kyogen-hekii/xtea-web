@@ -26,6 +26,7 @@ export function recordListCandidates(
   source: string,
   scope: RecordValues,
   controls: RecordDialog['controls'],
+  includeReferenceValues = false,
 ) {
   const resolved = sourceField(document, table, source);
   const ref = table.references.find((ref) => (ref.alias || ref.target) === source.split('.')[0]);
@@ -44,7 +45,7 @@ export function recordListCandidates(
     const field = sourceField(document, table, name);
     if (!field) fail('PROMPT_LISTのキー項目がありません: ' + name);
     const item = fn.fields.find((item) => item.source === name);
-    const visible = !!item && recordFieldVisible(item);
+    const visible = !!item && recordFieldVisible(item) && controls[name]?.visible !== false;
     const controlledElsewhere = fn.fields.some(
       (item) =>
         item.source !== source &&
@@ -73,7 +74,14 @@ export function recordListCandidates(
   }
   const statement = db.prepare(
     'SELECT ' +
-      runtimeReadProjection(db, document, target, [resolved.field.id, ...keys]) +
+      runtimeReadProjection(
+        db,
+        document,
+        target,
+        includeReferenceValues
+          ? target.fields.filter((field) => !field.virtual).map((field) => field.id)
+          : [resolved.field.id, ...keys],
+      ) +
       ' FROM ' +
       referenceTable(db, document, target) +
       (where.length ? ' WHERE ' + where.join(' AND ') : '') +
@@ -83,8 +91,9 @@ export function recordListCandidates(
   const rows = statement.all(...params);
   if (rows.length === 1000)
     fail('PROMPT_LISTの候補は空行を含め1000件までです。キー条件で絞り込んでください。');
+  const alias = ref.alias || ref.target;
   return [
-    { label: '', key: blank },
+    { label: '', key: blank, ...(includeReferenceValues ? { referenceValues: null } : {}) },
     ...rows.map((row) => ({
       label:
         fn.type === 'XF200'
@@ -99,6 +108,18 @@ export function recordListCandidates(
           ),
         ]),
       ),
+      ...(includeReferenceValues
+        ? {
+            referenceValues: Object.fromEntries(
+              target.fields
+                .filter((field) => !field.virtual)
+                .map((field) => [
+                  alias + '.' + field.id,
+                  wire(row[field.id], field.type === 'CHAR'),
+                ]),
+            ),
+          }
+        : {}),
     })),
   ];
 }

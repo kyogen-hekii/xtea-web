@@ -665,16 +665,6 @@ function* referenceSteps(
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
     );
-    const traceRls =
-      process.env.XTEA_RLS_TRACE === '1' &&
-      fn.type === 'XF200' &&
-      ['BC', 'BU'].includes(event) &&
-      table.references.length > 0;
-    if (traceRls)
-      console.error(
-        'RLS-REFERENCE-BEFORE',
-        JSON.stringify({ event, phase, scope: result, states: rules.states(result) }),
-      );
     const output = yield [
       table,
       fn,
@@ -690,11 +680,6 @@ function* referenceSteps(
       observeRuleBody,
     ];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
-    if (traceRls)
-      console.error(
-        'RLS-REFERENCE-AFTER',
-        JSON.stringify({ event, phase, scope: result, states: rules.states(result) }),
-      );
     onValidationStage?.(result, phase);
   };
   // XF390 initializes references before BR, not here or after BR(alias).
@@ -2629,13 +2614,7 @@ export class RecordInvocation {
   }
 
   private currentRecordListControls(): RecordDialog['controls'] {
-    const states = this.rules.states(this.scope);
-    return Object.fromEntries(
-      this.ctx.fn.fields.map((item) => [
-        item.source,
-        { editable: states[item.source.replace('.', '_')]?.editable ?? true },
-      ]),
-    ) as RecordDialog['controls'];
+    return this.dialog().controls;
   }
 
   private async initializeInput(
@@ -2644,23 +2623,6 @@ export class RecordInvocation {
     visibleAction = false,
   ) {
     let listControls: RecordDialog['controls'] | undefined;
-    const traceRls = process.env.XTEA_RLS_TRACE === '1';
-    const traceScope = (stage: string) => {
-      if (!traceRls) return;
-      try {
-        console.error(
-          'RLS-INIT-' + stage,
-          JSON.stringify({
-            mode: this.mode,
-            scope: this.scope,
-            states: this.rules.states(this.scope),
-          }),
-        );
-      } catch (error) {
-        console.error('RLS-INIT-' + stage + '-ERROR', String(error));
-      }
-    };
-    traceScope('BEFORE');
     try {
       this.rules.states(this.scope, true);
       listControls = this.currentRecordListControls();
@@ -2674,21 +2636,11 @@ export class RecordInvocation {
     } finally {
       if (visibleAction && listControls)
         this.rules.setScriptedReferenceListContext(listControls, false);
-      traceScope('AFTER');
     }
   }
 
   private async initializeRecordInput(checkErrors: boolean, initialRecordReferences: boolean) {
     const { document, fn, table } = this.ctx;
-    if (process.env.XTEA_RLS_TRACE === '1')
-      console.error(
-        'RLS-RECORD-INPUT-BEFORE',
-        JSON.stringify({
-          mode: this.mode,
-          scope: this.scope,
-          states: this.rules.states(this.scope),
-        }),
-      );
     await runRuleStepsAsync(
       this.rules,
       referenceSteps(
@@ -2714,35 +2666,7 @@ export class RecordInvocation {
         false,
         initialRecordReferences,
       ),
-      (error, step) => {
-        if (process.env.XTEA_RLS_TRACE !== '1') return;
-        let states: unknown;
-        try {
-          states = this.rules.states(this.scope);
-        } catch (stateError) {
-          states = String(stateError);
-        }
-        console.error(
-          'RLS-RULE-ERROR',
-          JSON.stringify({
-            event: step[3],
-            phase: step[4],
-            error: String(error),
-            scope: this.scope,
-            states,
-          }),
-        );
-      },
     );
-    if (process.env.XTEA_RLS_TRACE === '1')
-      console.error(
-        'RLS-RECORD-INPUT-AFTER',
-        JSON.stringify({
-          mode: this.mode,
-          scope: this.scope,
-          states: this.rules.states(this.scope),
-        }),
-      );
   }
 
   dialog(
@@ -2787,7 +2711,9 @@ export class RecordInvocation {
       controls[item.source] = {
         editable:
           interactive &&
-          (local || (input.kind === 'list' && !!choices[item.source])) &&
+          (local ||
+            (input.kind === 'list' &&
+              (!!choices[item.source] || optionTokens(item.options).includes('PROMPT_LIST')))) &&
           !input.promptCodeText &&
           (input.kind !== 'binary' || nativeBinaryType(resolved.field.type)),
         selectable:
@@ -2822,11 +2748,14 @@ export class RecordInvocation {
         choices[item.source] = {
           kind: 'values',
           items: state.valueList.map((value) => ({
-            value: this.textChoiceKeys.has(item.source)
-              ? value
-              : resolved.field.type === 'CHAR'
-                ? unpadChar(value)
-                : (normalizeFieldValue(resolved.field, value) ?? ''),
+            value:
+              value === ''
+                ? ''
+                : this.textChoiceKeys.has(item.source)
+                  ? value
+                  : resolved.field.type === 'CHAR'
+                    ? unpadChar(value)
+                    : (normalizeFieldValue(resolved.field, value) ?? ''),
             label: value,
           })),
         };
@@ -2834,16 +2763,12 @@ export class RecordInvocation {
     this.lists = {};
     for (const item of fn.fields) {
       const resolved = sourceField(document, table, item.source);
-      if (resolved && recordInput(resolved.field, item).kind === 'list' && !choices[item.source])
-        this.lists[item.source] = recordListCandidates(
-          this.db,
-          document,
-          table,
-          fn,
-          item.source,
-          this.scope,
-          controls,
-        );
+      if (resolved && recordInput(resolved.field, item).kind === 'list' && !choices[item.source]) {
+        const refreshed = states[item.source.replace('.', '_')]?.recordListCandidates;
+        this.lists[item.source] =
+          refreshed ??
+          recordListCandidates(this.db, document, table, fn, item.source, this.scope, controls);
+      }
     }
     const writable =
       !table.attributes.DB &&

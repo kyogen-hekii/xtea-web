@@ -167,6 +167,7 @@ type FieldState = {
   visible?: boolean;
   color: string;
   valueList: string[] | null;
+  recordListCandidates?: { label: string; key: RecordValues }[] | null;
   promptCode?: string | null;
 };
 
@@ -1103,11 +1104,30 @@ export class RuleExecution {
         value: string;
         previous: string | null;
         scope: RecordValues;
+        controls: Record<string, { editable: boolean; enabled: boolean; visible: boolean }>;
         editable: boolean;
       }) => {
         const fn = this.document.functions.find((item) => item.id === this.functionId);
         const table = fn && this.document.tables.find((item) => item.id === fn.table);
         if (!this.db || !fn || fn.type !== 'XF200' || !table) return null;
+        const controls = Object.fromEntries(
+          Object.entries(this.scriptedReferenceListControls).map(([source, control]) => {
+            const live = input.controls[source];
+            return [
+              source,
+              {
+                ...control,
+                editable:
+                  control.editable &&
+                  control.enabled &&
+                  (live?.editable ?? true) &&
+                  (live?.enabled ?? true),
+                enabled: control.enabled && (live?.enabled ?? true),
+                visible: control.visible && (live?.visible ?? true),
+              },
+            ];
+          }),
+        ) as RecordDialog['controls'];
         const candidates = recordListCandidates(
           this.db,
           this.document,
@@ -1115,7 +1135,8 @@ export class RuleExecution {
           fn,
           input.source,
           input.scope,
-          this.scriptedReferenceListControls,
+          controls,
+          true,
         );
         const requested = driverPromptTrim(input.value);
         const previous = input.previous === null ? '' : driverPromptTrim(input.previous);
@@ -1125,26 +1146,17 @@ export class RuleExecution {
           candidates[0];
         const linkedValues =
           this.scriptedReferenceListVisible && input.editable ? (selected?.key ?? null) : null;
+        const referenceValues = linkedValues ? (selected?.referenceValues ?? null) : null;
         if (this.activeScriptScope && selected) {
           this.activeScriptScope[input.source] = selected.label;
           if (linkedValues) Object.assign(this.activeScriptScope, linkedValues);
+          if (referenceValues) Object.assign(this.activeScriptScope, referenceValues);
         }
-        if (process.env.XTEA_RLS_TRACE === '1')
-          console.error(
-            'RLS-SETTER',
-            JSON.stringify({
-              input,
-              labels: candidates.map((candidate) => candidate.label),
-              selected,
-              visible: this.scriptedReferenceListVisible,
-              linkedValues,
-              activeScope: this.activeScriptScope,
-            }),
-          );
         return {
-          labels: candidates.map((candidate) => candidate.label),
+          candidates: candidates.map(({ label, key }) => ({ label, key })),
           selectedLabel: selected?.label ?? '',
           linkedValues,
+          referenceValues,
         };
       },
     );
@@ -3618,10 +3630,7 @@ export class RuleExecution {
     scopeWrites: RecordValues | undefined,
     checkErrors: boolean,
   ) {
-    const traceRls = process.env.XTEA_RLS_TRACE === '1';
-    if (traceRls) console.error('RLS-COLLECT-BEFORE', JSON.stringify({ scope, checkErrors }));
     const final = this.states(scope);
-    if (traceRls) console.error('RLS-COLLECT-STATES', JSON.stringify(final));
     const headerFinal =
       this.headerScope && this.headerScope !== scope ? this.states(this.headerScope) : undefined;
     const sharedHeaders = headerFinal ? new Set(this.sharedHeaderSources(scope)) : undefined;
@@ -3661,7 +3670,6 @@ export class RuleExecution {
         if (cell) this.batchScope[source] = cell.value === null ? null : String(cell.value);
       }
     }
-    if (traceRls) console.error('RLS-COLLECT-AFTER', JSON.stringify({ scope, changed }));
     if (checkErrors) this.assertValid(scope, table);
     return changed;
   }

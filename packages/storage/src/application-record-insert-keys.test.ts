@@ -3014,9 +3014,9 @@ test.each([false, true])(
       document.functions.push(form);
     });
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta' });
       const state = await h.start('FORM');
       expect(keyComboDialog(state).values['TASKS.OWNER_CODE']).toBeNull();
       expect(keyComboDialog(state).values['OWNER.NAME']).toBe('Beta');
@@ -3072,9 +3072,9 @@ test.each([false, true])(
       document.functions.push(form);
     });
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta' });
       h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C' });
       const state = await h.start('FORM', { INSTANCE_MODE: 'EDIT', 'TASKS.ID': '1' });
       expect(String(keyComboDialog(state).values['TASKS.OWNER_CODE'] ?? '').trim()).toBe('C');
@@ -3117,10 +3117,25 @@ test.each([
           },
         ];
         tasks.scripts = [
+          ...(event === 'BC'
+            ? [
+                script(
+                  'initial-owner',
+                  'BC',
+                  "if(!globalThis.__u7VisibleRuns) TASKS_OWNER_CODE.value='C';",
+                ),
+              ]
+            : []),
           script(
             'select-owner',
             event,
             `globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+if(globalThis.__u7VisibleRuns>1) {
+  TASKS_OWNER_CODE.setEditable(false);
+  OWNER_NAME.value='Alpha';
+  if(TASKS_OWNER_CODE.value!=='C' || OWNER_NAME.value!=='Beta') throw Error('Locked owner key was overwritten: '+JSON.stringify({key:TASKS_OWNER_CODE.value,name:OWNER_NAME.value}));
+  TASKS_OWNER_CODE.setEditable(true);
+}
 OWNER_NAME.value='Beta';
 if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Beta key was not set synchronously');
 OWNER_NAME.value='Alpha';
@@ -3149,25 +3164,24 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
       },
     );
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
-      if (mode === 'EDIT') h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta' });
+      if (mode === 'EDIT') h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C       ' });
       const state = await h.start(
         'FORM',
-        mode === 'EDIT' ? { INSTANCE_MODE: 'EDIT', 'TASKS.ID': '1' } : { 'TASKS.OWNER_CODE': 'C' },
+        mode === 'EDIT' ? { INSTANCE_MODE: 'EDIT', 'TASKS.ID': '1' } : {},
       );
-      if (state.status !== 'waiting')
-        console.error(
-          'RLS-START-STATE',
-          JSON.stringify({
-            status: state.status,
-            error: state.error,
-            pending: state.pending?.dialog,
-          }),
-        );
       const dialog = keyComboDialog(state);
       expect(dialog.values['OWNER.NAME']).toBe('Beta');
+      expect(
+        new Set(
+          dialog.recordLists?.['OWNER.NAME']
+            ?.filter((candidate) => candidate.label === 'Beta')
+            .map((candidate) => candidate.key['TASKS.OWNER_CODE']),
+        ),
+      ).toEqual(new Set(['B', 'C']));
+      expect(dialog.choices['OWNER.NAME']).toBeUndefined();
       if (mode === 'ADD') expect(dialog.values['TASKS.OWNER_CODE']).toBe('C');
       const saved = await h.reply(state, {
         action: 'save',
@@ -3177,8 +3191,9 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
         },
       });
       expect(saved.status).toBe('completed');
+      expect(saved.result).toMatchObject({ RETURN_CODE: mode === 'EDIT' ? '20' : '10' });
       const rows = h.rows('TASKS');
-      expect(String(rows[rows.length - 1]?.OWNER_CODE)).toBe('B');
+      expect(String(rows[rows.length - 1]?.OWNER_CODE).trimEnd()).toBe('B');
     } finally {
       await h.close();
     }
