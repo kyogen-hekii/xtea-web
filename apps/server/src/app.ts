@@ -26,6 +26,7 @@ import {
   aggregateWriteSchema,
   ownedAggregateApprovalReplySchema,
   type AggregateWrite,
+  type RecordWrite,
   type ModelDocument,
   type ModelFunction,
   aggregateAdditionSchema,
@@ -122,10 +123,14 @@ function retainedJsonBody<T extends z.ZodType>(schema: T) {
 /** Pre-cookie ownership guard for an authenticated runtime principal. */
 export function runtimeRetainedGuard(
   service: RuntimePresentationService,
+  privateRecordPatch = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
-    if (principal.role === 'runtime' && !isRuntimeDirectRoute(principal, c.req.method, c.req.url)) {
+    if (
+      principal.role === 'runtime' &&
+      !isRuntimeDirectRoute(principal, c.req.method, c.req.url, privateRecordPatch)
+    ) {
       const cookie = getCookie(c, 'xtea-runtime');
       const tab = c.req.header('X-Xtea-Tab');
       if (
@@ -278,6 +283,12 @@ export function createApp(
       functionId: string,
       searchId: string,
     ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
+    /** Host injection only. No shipped resolver or client header grants an owner. */
+    directRecord?: (
+      project: string,
+      client: string,
+      functionId: string,
+    ) => ReturnType<ProjectStore['openApplicationRecordOnOwner']> | undefined;
     /** Private host registration keyed by exact project, authenticated client (including tab),
      * and function. No shipped server installs a resolver. */
     directAggregate?: (
@@ -364,6 +375,78 @@ export function createApp(
     );
     return ownedAggregateWritePresentation(result, registered.document, registered.fn);
   };
+  const recordBindings = new WeakMap<object, string>();
+  const ownedRecord = (
+    c: Context<ApplicationEnvironment>,
+    operation: 'create' | 'update' | 'delete',
+    input: RecordWrite,
+  ) => {
+    const project = c.req.param('id')!;
+    const functionId = c.req.param('functionId')!;
+    const client = c.get('runtimeClient');
+    const attempt = c.req.header('x-xtea-record-attempt');
+    const retry = c.req.header('x-xtea-record-retry');
+    const registered = options.directRecord?.(project, client, functionId);
+    if (!registered || registered.projectId !== project || registered.functionId !== functionId) {
+      if (attempt !== undefined || retry !== undefined)
+        throw new StorageError('同期単票の登録は終了しています。', 409);
+      return;
+    }
+    const registration = store.authorizationDefinition(project);
+    if (
+      registration?.revision !== registered.definitionRevision ||
+      registration.document.id !== registered.definitionId ||
+      input.definitionRevision !== registered.definitionRevision
+    )
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const id = z.uuid().safeParse(attempt);
+    if (!id.success || (retry !== undefined && retry !== '1'))
+      throw new StorageError('単票の操作IDを確認してください。', 422);
+    const principal = c.get('principal');
+    const binding = JSON.stringify([project, client, functionId]);
+    const run = () => {
+      const prior = recordBindings.get(registered);
+      if (prior !== undefined && prior !== binding)
+        throw new StorageError('同期単票の登録は終了しています。', 409);
+      recordBindings.set(registered, binding);
+      return registered.run(operation, id.data, input, retry === '1');
+    };
+    const result =
+      principal.role === 'runtime'
+        ? runtimePresentation.writeRecordOnOwner(
+            principal,
+            project,
+            client,
+            functionId,
+            registered.definitionRevision,
+            run,
+          )
+        : run();
+    if (result.kind === 'checkpoint-conflict')
+      return c.json(
+        {
+          kind: 'checkpoint-conflict' as const,
+          error: '確定できませんでした。未確定の変更は保持されています。',
+        },
+        409,
+      );
+    if (result.kind === 'closed') {
+      const code = result.returnMap.RETURN_CODE;
+      return c.json(
+        {
+          kind: 'closed' as const,
+          error: '単票の処理を終了しました。保存完了としては扱いません。',
+          ...(['01', '11', '21', '99'].some((known) => known === code) ? { returnCode: code } : {}),
+        },
+        409,
+      );
+    }
+    if (result.value.kind === 'invalid') throw result.value.error;
+    if (!result.receipt) throw new Error('Missing direct record write receipt.');
+    return operation === 'delete'
+      ? c.json({ deleted: true as const })
+      : c.json({ record: result.value.record }, operation === 'create' ? 201 : 200);
+  };
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
     if (runtime) return { role: 'runtime', ...runtime };
@@ -416,11 +499,11 @@ export function createApp(
   });
   // All API routes, including sub-apps and unknown paths, pass this boundary
   // before runtime cookies, request bodies or project stores are touched.
-  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
+  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions, !!options.directRecord);
   app.use('/api/*', admit);
   // Defense in depth: runtime admission and this independent middleware both
   // enforce the exact project-route allowlist before any allocation.
-  app.use('/api/*', runtimeProjectAllowlist());
+  app.use('/api/*', runtimeProjectAllowlist(!!options.directRecord));
   // A supplied runtime label must never be accepted under an owner cookie on
   // any API path, including project creation or other control-plane routes.
   app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
@@ -480,7 +563,7 @@ export function createApp(
     });
   // The runtime cookie is not an identity. Prove exact tab ownership before
   // allocating/replacing it.
-  const retainedGuard = runtimeRetainedGuard(runtimePresentation);
+  const retainedGuard = runtimeRetainedGuard(runtimePresentation, !!options.directRecord);
   app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
   app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
   const standardLimit = bodyLimit({
@@ -578,7 +661,10 @@ export function createApp(
             : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/(?:aggregate(?:\/check)?|records)$/.test(
                   c.req.path,
                 ) &&
-                  ['PUT', 'POST'].includes(c.req.method)) ||
+                  (['PUT', 'POST'].includes(c.req.method) ||
+                    (!!options.directRecord &&
+                      c.req.method === 'PATCH' &&
+                      c.req.path.endsWith('/records')))) ||
                 (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/(?:reply|output\/excel)$/.test(
                   c.req.path,
                 ) &&
@@ -1622,6 +1708,8 @@ export function createApp(
       },
     )
     .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const owned = ownedRecord(c, 'create', c.req.valid('json'));
+      if (owned) return owned;
       const principal = c.get('principal');
       const record =
         principal.role === 'runtime'
@@ -1643,6 +1731,8 @@ export function createApp(
       return c.json({ record }, 201);
     })
     .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const owned = ownedRecord(c, 'update', c.req.valid('json'));
+      if (owned) return owned;
       const principal = c.get('principal');
       const record =
         principal.role === 'runtime'
@@ -1663,7 +1753,15 @@ export function createApp(
             );
       return c.json({ record });
     })
+    .patch(
+      '/api/projects/:id/execute/:functionId/records',
+      (c, next) => (options.directRecord ? next() : c.notFound()),
+      jsonBody(recordWriteSchema),
+      (c) => ownedRecord(c, 'update', c.req.valid('json')) ?? c.notFound(),
+    )
     .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
+      const owned = ownedRecord(c, 'delete', c.req.valid('json'));
+      if (owned) return owned;
       const principal = c.get('principal');
       if (principal.role === 'runtime')
         runtimePresentation.writeRecord(

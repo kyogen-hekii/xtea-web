@@ -4941,6 +4941,196 @@ export function writeApplicationRecord(
     );
   });
 }
+type SyncRecordOperation = 'create' | 'update' | 'delete';
+export type SyncRecordOutcome = SyncOwnedActionResult<
+  { kind: 'written'; record: AppRecord | null } | { kind: 'invalid'; error: StorageError }
+>;
+
+/** One-shot direct XF200 bindings. Keep an interrupted automatic checkpoint
+ * and its exact request behind the authenticated host registration. */
+export function openSyncRecordOwner(
+  ownership: SyncReadOwner & { authorizeRetry: (functionId: string) => void },
+  functionId: string,
+  onCommit: () => void,
+) {
+  type Turn = {
+    operation: SyncRecordOperation;
+    input: RecordWrite;
+    result: SyncRecordOutcome | Error;
+  };
+  const turns = new Map<string, Turn>();
+  let blocked: string | undefined;
+  let failed = false;
+  const finish = (id: string, result: SyncRecordOutcome) => {
+    turns.get(id)!.result = result;
+    blocked = result.kind === 'checkpoint-conflict' ? id : undefined;
+    return result;
+  };
+  return Object.freeze({
+    projectId: ownership.coordinator.session.projectId,
+    definitionId: ownership.coordinator.session.definitionId,
+    definitionRevision: ownership.coordinator.session.definitionRevision,
+    functionId,
+    run(
+      operation: SyncRecordOperation,
+      id: string,
+      input: RecordWrite,
+      retry = false,
+    ): SyncRecordOutcome {
+      ownership.authorize(functionId);
+      const prior = turns.get(id);
+      if (prior) {
+        if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
+          throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+        if (retry) ownership.authorizeRetry(functionId);
+        if (prior.result instanceof Error) throw prior.result;
+        if (retry && prior.result.kind === 'checkpoint-conflict' && blocked === id) {
+          try {
+            return finish(id, prior.result.retry());
+          } catch (error) {
+            if (isTerminalHostError(error)) {
+              failed = true;
+              prior.result = error;
+            }
+            throw error;
+          }
+        }
+        return prior.result;
+      }
+      if (retry || blocked || failed || turns.size >= 128)
+        throw new StorageError('単票の操作を続行できません。', 409);
+      const request = structuredClone(input);
+      const turn: Turn = {
+        operation,
+        input: request,
+        result: new Error('Record action is in progress.'),
+      };
+      turns.set(id, turn);
+      try {
+        return finish(id, runSyncRecordWrite(ownership, functionId, operation, request, onCommit));
+      } catch (error) {
+        turn.result = error instanceof Error ? error : terminalHostError(error);
+        failed = isTerminalHostError(turn.result);
+        throw turn.result;
+      }
+    },
+  });
+}
+
+function runSyncRecordWrite(
+  ownership: SyncReadOwner,
+  functionId: string,
+  operation: SyncRecordOperation,
+  input: RecordWrite,
+  onCommit: () => void,
+): SyncRecordOutcome {
+  const opened = withOwnedReadRules(
+    ownership,
+    functionId,
+    false,
+    () => ({
+      ...input.key,
+      INSTANCE_MODE: operation === 'create' ? 'ADD' : operation === 'update' ? 'EDIT' : 'INQ',
+    }),
+    (db) => {
+      const ctx = context(db, functionId);
+      assertMainWrite(db, ctx.document.id, ctx.table, 'XF200');
+      return ctx;
+    },
+    (db, rules, ending, ctx) => ({
+      lease: ending.hold(),
+      run: (): {
+        value?: Extract<SyncRecordOutcome, { kind: 'action' }>['value'];
+        checkpoint?: boolean;
+        retire: true;
+      } => {
+        let persisting = false;
+        try {
+          const prepared = prepareWrite(
+            db,
+            rules,
+            ctx,
+            operation,
+            input,
+            {},
+            {},
+            false,
+            false,
+            false,
+            undefined,
+            undefined,
+            undefined,
+            (error) => {
+              if (!isOrdinaryScriptFault(error)) throw error;
+              ending.onFault(error);
+            },
+          );
+          persisting = true;
+          let rejected = false;
+          const row = runRuleSteps(
+            rules,
+            persistWriteSteps(
+              db,
+              rules,
+              ctx.document,
+              prepared,
+              'unchecked',
+              undefined,
+              undefined,
+              operation === 'create'
+                ? (values) =>
+                    rules.mergeReturnMap(
+                      Object.fromEntries(
+                        functionKeyFields(ctx.fn, ctx.table).map((key) => [
+                          key,
+                          values[key] ?? null,
+                        ]),
+                      ),
+                    )
+                : undefined,
+              (error) => {
+                rejected = true;
+                ending.rewind();
+                ending.errorClose(error);
+              },
+            ),
+          );
+          if (ending.isClosing()) {
+            if (!rejected) ending.rewind();
+            return { retire: true };
+          }
+          // AU/AC can legitimately update the generated row/version. Capture
+          // the last physical image before requesting the native checkpoint.
+          const current =
+            row &&
+            record(db, ctx.document, ctx.table, rawRecord(db, ctx.document, ctx.table, row.key));
+          validateReturnMap(rules.snapshotMaps(true).returnMap, functionId);
+          return { value: { kind: 'written', record: current }, checkpoint: true, retire: true };
+        } catch (error) {
+          if (isOrdinaryScriptFault(error)) {
+            ending.onFault(error);
+            return { retire: true };
+          }
+          if (
+            !persisting &&
+            !isTerminalHostError(error) &&
+            error instanceof StorageError &&
+            [404, 409, 422].includes(error.status)
+          ) {
+            if (ending.isClosed()) return { retire: true };
+            return { value: { kind: 'invalid', error }, retire: true };
+          }
+          throw terminalHostError(error);
+        }
+      },
+    }),
+    { recordOperation: operation, onCommit },
+  );
+  if (opened.kind !== 'read')
+    throw terminalHostError(new Error('Could not open direct XF200 write.'));
+  return opened.value.lease.act(() => undefined, opened.value.run);
+}
+
 type WriteContext = ReturnType<typeof context>;
 export type PreparedWrite = {
   table: ModelTable;

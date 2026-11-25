@@ -3486,6 +3486,7 @@ type SyncActionEnding = SyncReadEnding &
   Readonly<{
     rewind: () => void;
     close: () => void;
+    errorClose: (error: Error) => void;
     log: (message: string) => void;
     hold: () => SyncOwnedLease;
   }>;
@@ -3505,9 +3506,21 @@ export function withOwnedReadRules<T, Prepared>(
     ending: SyncActionEnding,
     prepared: Prepared,
   ) => T | undefined,
-  retainXf310 = false,
+  retain:
+    | boolean
+    | Readonly<{
+        recordOperation: 'create' | 'update' | 'delete';
+        onCommit: (receipt: WorkspaceCommitReceipt) => void;
+      }> = false,
 ): SyncReadResult<T> {
   const { coordinator, parent, authorize } = ownership;
+  const recordAction = typeof retain === 'object' ? retain : undefined;
+  const recordCode =
+    recordAction?.recordOperation === 'create'
+      ? '11'
+      : recordAction?.recordOperation === 'update'
+        ? '21'
+        : '00';
   authorize(functionId);
   const failure = (
     action: string,
@@ -3632,7 +3645,11 @@ export function withOwnedReadRules<T, Prepared>(
         const { document } = runtimeApplication(db);
         const fn = document.functions.find((item) => item.id === functionId);
         if (!fn) throw new StorageError('機能が見つかりません。', 404);
-        if (!(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type)))
+        if (
+          recordAction
+            ? fn.type !== 'XF200'
+            : !(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type))
+        )
           throw new StorageError('この機能タイプの同期読取は未対応です。', 422);
         return {
           db,
@@ -3696,9 +3713,11 @@ export function withOwnedReadRules<T, Prepared>(
       fn.id,
       input,
       undefined,
-      fn.type === 'XF110' || fn.type === 'XF310'
-        ? { put: { RETURN_CODE: '21' }, remove: [] }
-        : undefined,
+      recordAction
+        ? { put: { RETURN_CODE: recordCode }, remove: [] }
+        : fn.type === 'XF110' || fn.type === 'XF310'
+          ? { put: { RETURN_CODE: '21' }, remove: [] }
+          : undefined,
       { main, sublist },
       projection,
       undefined,
@@ -3730,6 +3749,32 @@ export function withOwnedReadRules<T, Prepared>(
         control: ({ action, args }) => {
           withView(() => {});
           switch (action) {
+            case 'commit': {
+              if (!recordAction) break;
+              withView(assertTransactionCheckpointAllowed);
+              const outcome = coordinator.checkpoint(owner, randomUUID(), {
+                kind: 'explicit',
+                permitted: true,
+              });
+              if (outcome.kind === 'merge-conflict') {
+                // Unlike an automatic action checkpoint, this JS stack cannot
+                // be resumed by a synchronous request. Fail closed, never replay it.
+                const error = terminalHostError(
+                  new StorageError('ルールの確定が競合したため操作を終了しました。', 409),
+                );
+                const discarded = coordinator.abandonCheckpoint(owner, outcome, error);
+                if (discarded.kind !== 'terminal' || discarded.cleanup !== undefined)
+                  throw failure('abandon explicit record checkpoint', discarded);
+                throw error;
+              }
+              if (outcome.kind === 'terminal' && outcome.receipt)
+                recordAction.onCommit(outcome.receipt);
+              if (outcome.kind !== 'committed')
+                throw failure('explicit record checkpoint', outcome);
+              recordAction.onCommit(outcome.receipt);
+              withView(() => {});
+              return null;
+            }
             case 'rollback':
               rewind();
               return null;
@@ -3741,7 +3786,11 @@ export function withOwnedReadRules<T, Prepared>(
                 return null;
               }
               closing = true;
-              return fn.type === 'XF310' ? '21' : '01';
+              return recordAction && recordCode !== '00'
+                ? recordCode
+                : fn.type === 'XF310'
+                  ? '21'
+                  : '01';
             case 'status':
             case 'log':
               log(String(args[0] ?? ''));
@@ -3838,6 +3887,8 @@ export function withOwnedReadRules<T, Prepared>(
                   );
                 },
               };
+            if (outcome.kind === 'terminal' && outcome.receipt)
+              recordAction?.onCommit(outcome.receipt);
             if (outcome.kind !== 'committed') {
               if (outcome.kind === 'refused')
                 throw new StorageError('一括編集の確定を再開できません。', 409);
@@ -3847,6 +3898,7 @@ export function withOwnedReadRules<T, Prepared>(
               return failAction(error);
             }
             try {
+              recordAction?.onCommit(outcome.receipt);
               withView(() => {});
               finish();
             } catch (error) {
@@ -3876,10 +3928,19 @@ export function withOwnedReadRules<T, Prepared>(
       close: () => {
         closed = true;
       },
+      errorClose: (error) => {
+        if (!recordAction) throw terminalHostError(new Error('Not a direct XF200 error close.'));
+        rules!.signalOwnerClose(main, { origin: 'native-catch', error });
+      },
       log,
       hold: () => {
-        if (!retainXf310 || fn.type !== 'XF310' || parent || closed || held)
-          throw terminalHostError(new Error('Invalid sync XF310 registration.'));
+        if (
+          (recordAction ? fn.type !== 'XF200' : !retain || fn.type !== 'XF310') ||
+          parent ||
+          closed ||
+          held
+        )
+          throw terminalHostError(new Error('Invalid fixed-view sync action registration.'));
         held = true;
         return lease;
       },

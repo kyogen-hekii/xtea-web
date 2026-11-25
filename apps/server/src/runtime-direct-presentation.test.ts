@@ -23,6 +23,7 @@ import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/ap
 import { ProjectStore, StorageError } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { syncRecordFixture } from '../../../tests/fixtures/sync-record-owner';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
 import { createStrongCredential, setupOwner } from './owner-credentials';
@@ -138,6 +139,200 @@ async function fixture() {
       onResolve = hook;
     },
   };
+}
+
+for (const imported of [false, true]) {
+  test.each([
+    ['POST', 'normal', false, true],
+    ['PATCH', 'normal', false, true],
+    ['DELETE', 'normal', false, true],
+    ['POST', 'close', false, false],
+    ['PATCH', 'close', false, false],
+    ['DELETE', 'close', false, false],
+    ['PATCH', 'explicit', false, false],
+    ['PATCH', 'prefix', false, false],
+    ['PATCH', 'prefix', false, true],
+    ['DELETE', 'fault', false, false],
+    ['POST', 'normal', true, true],
+    ['PATCH', 'normal', true, true],
+    ['DELETE', 'normal', true, true],
+  ] as const)(
+    '5b imported=' + imported + ' %s %s runtime=%s conflict=%s',
+    async (method, mode, runtime, conflict) => {
+      const root = scratch();
+      const store = new ProjectStore(root);
+      const f = syncRecordFixture(store, imported, mode);
+      const origin = 'http://localhost';
+      const tab = randomUUID(),
+        client = randomUUID();
+      let exactClient: string | undefined;
+      const app = createApp(store, [origin], {
+        devSkipLogin: !runtime,
+        directRecord: (project, current, fn) =>
+          project === f.project &&
+          fn === f.fn &&
+          current.endsWith(`:xtea-tab:${tab}:${client}`) &&
+          (exactClient ??= current) === current
+            ? f.owner
+            : undefined,
+      });
+      let cookie = `xtea-runtime=${client}`;
+      let lifetime: string | undefined;
+      const base = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
+      const data = {
+        definitionRevision: 1,
+        ...(method === 'POST' ? {} : { key: f.existing.key, revision: f.existing.revision }),
+        values:
+          method === 'POST'
+            ? { ID: '7', COUNT: '2', NOTE: 'created' }
+            : method === 'PATCH'
+              ? { NOTE: 'submitted' }
+              : {},
+      };
+      const id = randomUUID();
+      const send = (retry = false, attempt = id, targetTab = tab, input = data) =>
+        app.request(base, {
+          method,
+          body: JSON.stringify(input),
+          headers: {
+            origin,
+            cookie,
+            'content-type': 'application/json',
+            'x-xtea-tab': targetTab,
+            'x-xtea-record-attempt': attempt,
+            ...(retry ? { 'x-xtea-record-retry': '1' } : {}),
+            ...(lifetime ? { 'x-xtea-runtime-lifetime': lifetime } : {}),
+          },
+        });
+      try {
+        if (runtime) {
+          new ProjectUsers(root).create(
+            f.project,
+            profile('alice'),
+            await createStrongCredential('fixture password'),
+          );
+          const login = await app.request(origin + '/api/auth/runtime/login', {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ project: f.project, id: 'alice', password: 'fixture password' }),
+          });
+          expect(login.status).toBe(200);
+          cookie += '; ' + login.headers.get('set-cookie')!.split(';')[0];
+          lifetime = (await login.json()).runtimeLifetime;
+        }
+        const durable = f.durable();
+        const query = executeQuerySchema.parse({ refresh: randomUUID() });
+        const cache = () => store.applicationList(f.project, f.list, query);
+        const initialPage = cache();
+        const invalidate = vi.spyOn(
+          store as unknown as { invalidateListingCache: (id: string) => void },
+          'invalidateListingCache',
+        );
+        f.workspace.conflicts.remaining = Number(conflict);
+        const response = await send();
+        const first = await response.json();
+        if (mode === 'prefix' && conflict) {
+          expect(response.status).toBe(409);
+          expect(first).toMatchObject({ error: expect.stringContaining('ルールの確定が競合') });
+          expect(await (await send()).json()).toEqual(first);
+          expect(f.workspace.calls).toContain('discard');
+          expect(f.workspace.calls).not.toContain('rewind');
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toEqual([]);
+          expect(f.durable()).toEqual(durable);
+          expect(f.pending()).toEqual(durable);
+          expect(invalidate).not.toHaveBeenCalled();
+          return;
+        }
+        const suffix = method === 'POST' ? 'C' : method === 'PATCH' ? 'U' : 'D';
+        expect(f.session.attributes, JSON.stringify(first)).toMatchObject({
+          ['B' + suffix]: '1',
+          ['A' + suffix]: '1',
+        });
+        if (conflict) {
+          expect(first).toEqual({
+            kind: 'checkpoint-conflict',
+            error: expect.stringContaining('保持'),
+          });
+          expect(response.status).toBe(409);
+          expect(f.durable()).toEqual(durable);
+          const pending = f.pending();
+          expect(pending.rows).toEqual(
+            method === 'POST'
+              ? [
+                  { ID: 1, NOTE: 'seed' },
+                  { ID: 7, NOTE: 'created' },
+                ]
+              : method === 'PATCH'
+                ? [{ ID: 1, NOTE: 'after rule' }]
+                : [],
+          );
+          expect(pending.marks).toEqual([{ ID: 2 }, { ID: 4 }]);
+          expect(pending.audit).toHaveLength(durable.audit.length + (method === 'PATCH' ? 4 : 3));
+          expect(pending.versions).not.toEqual(durable.versions);
+          expect(cache()).toEqual(initialPage);
+          expect(invalidate).not.toHaveBeenCalled();
+          expect(await (await send()).json()).toEqual(first);
+          const denied = await send(true);
+          expect(denied.status).toBe(409);
+          expect(await denied.json()).toMatchObject({ error: 'Retry denied.' });
+          expect((await send(true, id, randomUUID())).status).toBe(409);
+          expect((await send(false, id, tab, { ...data, definitionRevision: 2 })).status).toBe(409);
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toHaveLength(0);
+          f.permitRetry();
+          const success = await send(true);
+          const body = await success.json();
+          expect(success.status, JSON.stringify(body)).toBe(method === 'POST' ? 201 : 200);
+          if (method === 'DELETE') expect(body).toEqual({ deleted: true });
+          else {
+            const key = { ID: method === 'POST' ? '7' : '1' };
+            const current = store.applicationRecord(f.project, f.fn, key);
+            expect(body).toEqual({
+              record: expect.objectContaining({
+                revision: current.revision,
+                values: expect.objectContaining({
+                  NOTE: method === 'POST' ? 'created' : 'after rule',
+                }),
+              }),
+            });
+          }
+          expect(await (await send()).json()).toEqual(body);
+          expect(f.durable()).toEqual(pending);
+          expect(f.workspace.commits).toHaveLength(2);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(f.workspace.calls).not.toContain('rewind');
+          expect(invalidate).toHaveBeenCalledTimes(1);
+          expect(cache()).not.toEqual(initialPage);
+        } else {
+          expect(response.status, JSON.stringify(first)).toBe(409);
+          expect(first).toEqual({ kind: 'closed', returnCode: '99', error: expect.any(String) });
+          expect(await (await send()).json()).toEqual(first);
+          const prefix = mode === 'explicit' || mode === 'prefix';
+          expect(f.workspace.calls.filter((call) => call === 'rewind')).toHaveLength(1);
+          expect(f.workspace.receipts.map(({ reason }) => reason)).toEqual(
+            mode === 'explicit' ? ['explicit', 'explicit'] : prefix ? ['explicit'] : [],
+          );
+          expect(invalidate).toHaveBeenCalledTimes(mode === 'explicit' ? 2 : prefix ? 1 : 0);
+          expect(f.pending()).toEqual(f.durable());
+          if (prefix) {
+            expect(f.durable().rows).toEqual([{ ID: 1, NOTE: 'submitted' }]);
+            expect(f.durable().marks).toEqual(
+              mode === 'explicit' ? [{ ID: 2 }, { ID: 3 }] : [{ ID: 2 }],
+            );
+            expect(f.durable().audit).toHaveLength(
+              durable.audit.length + (mode === 'explicit' ? 3 : 2),
+            );
+          } else expect(f.durable()).toEqual(durable);
+        }
+        expect(f.session.attributes).toMatchObject({ ['B' + suffix]: '1', ['A' + suffix]: '1' });
+      } finally {
+        f.close();
+        await store.closeExecutions();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 }
 
 for (const imported of [false, true])

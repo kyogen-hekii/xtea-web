@@ -71,6 +71,7 @@ export function classifyRuntimeProjectRoute(
   method: string,
   path: string,
   project: string,
+  privateRecordPatch = false,
 ): RuntimeProjectRoute | undefined {
   const parts = path.split('/');
   if (parts[0] !== '' || parts[1] !== 'api' || parts[2] !== 'projects' || parts[4] !== 'execute')
@@ -121,7 +122,11 @@ export function classifyRuntimeProjectRoute(
   const functionId = segment(tail[0]);
   if (!functionId || tail.length < 2) return undefined;
   const operation = tail.slice(1).join('/');
-  if (direct.has(method + ' ' + operation)) return { kind: 'function', functionId, operation };
+  if (
+    direct.has(method + ' ' + operation) ||
+    (privateRecordPatch && method === 'PATCH' && operation === 'records')
+  )
+    return { kind: 'function', functionId, operation };
   if (
     tail.length === 3 &&
     segment(tail[2]) &&
@@ -134,7 +139,9 @@ export function classifyRuntimeProjectRoute(
 /** Hono decodes static route words before matching. Use the raw pathname for
  * policy so encoded static words cannot turn an unknown operation into a safe
  * one, and use Hono's decoded path only to mask retained-run denials as 404. */
-export function runtimeProjectAllowlist(): MiddlewareHandler<AuthEnvironment> {
+export function runtimeProjectAllowlist(
+  privateRecordPatch = false,
+): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
     if (!principal || principal.role !== 'runtime') return next();
@@ -143,7 +150,11 @@ export function runtimeProjectAllowlist(): MiddlewareHandler<AuthEnvironment> {
     const ownAccount =
       (method === 'GET' && path === '/api/auth/session') ||
       (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password'));
-    if (ownAccount || classifyRuntimeProjectRoute(method, path, principal.project)) return next();
+    if (
+      ownAccount ||
+      classifyRuntimeProjectRoute(method, path, principal.project, privateRecordPatch)
+    )
+      return next();
     const retained = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(c.req.path);
     return c.json({ error: 'この操作は許可されていません。' }, retained ? 404 : 403);
   };
@@ -156,10 +167,15 @@ export function isRuntimeDirectRoute(
   principal: AuthPrincipal,
   method: string,
   url: string,
+  privateRecordPatch = false,
 ): boolean {
   return (
     principal.role === 'runtime' &&
-    classifyRuntimeProjectRoute(method, new URL(url).pathname, principal.project)?.kind ===
-      'function'
+    classifyRuntimeProjectRoute(
+      method,
+      new URL(url).pathname,
+      principal.project,
+      privateRecordPatch,
+    )?.kind === 'function'
   );
 }

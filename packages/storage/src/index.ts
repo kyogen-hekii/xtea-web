@@ -95,6 +95,7 @@ import {
   applicationDetail,
   applicationSyncRead,
   openSyncAggregateOwner,
+  openSyncRecordOwner,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -190,7 +191,7 @@ export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
-export type { SyncAggregateOutcome } from './application-runtime';
+export type { SyncAggregateOutcome, SyncRecordOutcome } from './application-runtime';
 
 export {
   checkScriptSyntax,
@@ -2793,6 +2794,19 @@ export class ProjectStore {
       applicationDetail(db, functionId, detailId, key, query),
     );
   }
+  /** Private 5b registration. Refresh cached lists on a durable receipt, not
+   * merely on a write attempt, diagnostic, merge conflict or native rewind. */
+  openApplicationRecordOnOwner(
+    id: string,
+    ownership: Parameters<typeof openSyncRecordOwner>[0],
+    functionId: string,
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id || ownership.parent)
+      throw new StorageError('単票の実行登録が一致しません。', 409);
+    return openSyncRecordOwner(ownership, functionId, () => this.invalidateListingCache(id));
+  }
+
   writeApplicationRecord(
     id: string,
     functionId: string,
