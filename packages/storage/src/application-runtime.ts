@@ -29,6 +29,7 @@ import {
   unpadChar,
   referenceProblems,
   referenceFetchedFields,
+  referenceDependencyFields,
   nativeReferenceOrder,
   scriptIdentifiers,
   autoNumberId,
@@ -56,6 +57,7 @@ import {
   recordZipPredecessor,
   recordInternalValue,
   driverPromptTrim,
+  javaDoubleString,
   nativeTextFieldInternalValue,
   javaNumericInput,
   isSqlDate,
@@ -506,6 +508,54 @@ function initializeReferenceFields(
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
+/** XF100:6016–6075 / XF110:5688–5747. Use native SQL solely as a cache
+ * identity when the authorized bound predicate has that source spelling.
+ * Web-only predicates and conversions without an equivalent literal use a
+ * separate bound identity; no rendered data is ever sent to SQLite. */
+function nativeListReferText(
+  target: ModelTable,
+  columns: string[],
+  keys: string[],
+  sourceFields: ModelField[],
+  values: (string | null)[],
+  params: SQLInputValue[],
+) {
+  const simpleId = /^[A-Za-z_][A-Za-z_0-9]*$/;
+  if (
+    target.id !== target.id.toUpperCase() ||
+    ![target.id, ...columns, ...keys].every((id) => simpleId.test(id))
+  )
+    return;
+  const terms: string[] = [];
+  for (const [index, key] of keys.entries()) {
+    const value = values[index],
+      param = params[index],
+      type = sourceFields[index]?.type;
+    // An empty component in a composite key may bind differently from Java's
+    // default zero / empty date. Do not alias those different statements.
+    if (value == null || value === '' || param == null) return;
+    let literal: string | undefined;
+    if (type && ['INTEGER', 'SMALLINT', 'BIGINT'].includes(type)) {
+      if (typeof param === 'bigint' || Number.isSafeInteger(param)) literal = String(param);
+    } else if (type && ['FLOAT', 'DOUBLE', 'DOUBLE PRECISION', 'REAL'].includes(type)) {
+      const number = Number(value);
+      if (typeof param === 'number' && Number.isFinite(number) && number === param)
+        literal = javaDoubleString(number);
+    } else if (
+      type &&
+      ['CHAR', 'VARCHAR', 'TEXT', 'LONG VARCHAR', 'DATE', 'TIMESTAMP', 'DATETIME'].includes(type)
+    ) {
+      // Native passes through already-doubled quotes. Such input is not
+      // equivalent to binding the string verbatim, so don't share it.
+      if (typeof param === 'string' && !value.includes("''") && !value.includes('\0'))
+        literal = "'" + value.replaceAll("'", "''") + "'";
+    }
+    if (literal === undefined) return;
+    terms.push(key + '=' + literal);
+  }
+  return `select ${columns.join(',')} from ${target.id} where ${terms.join(' and ')}`;
+}
+
 function* referenceSteps(
   db: DatabaseSync | undefined,
   rules: RuleExecution,
@@ -728,42 +778,81 @@ function* referenceSteps(
         : undefined;
     const filter =
       predicate ?? view((db) => compileReferencePredicate(db, target, reference, document));
+    const projected = rules.borrowedMainList
+      ? reference.displayFields.filter((id) =>
+          target.fields.some((field) => field.id === id && !field.virtual),
+        )
+      : [];
+    const nativeColumns = projected.length ? projected : keys;
+    const nativeSql =
+      rules.borrowedMainList &&
+      !filter.sql &&
+      referenceDependencyFields(table, reference).every((id) => nativeColumns.includes(id))
+        ? nativeListReferText(
+            target,
+            nativeColumns,
+            keys,
+            referenceSources.map((source) => sourceField(document, table, source)!.field),
+            referenceValues,
+            params,
+          )
+        : undefined;
     const read = () =>
       view((db) => {
         const projection = runtimeReadProjection(db, document, target, fetched);
         const from = referenceTable(db, document, target);
-        return generatedRelationRead(
-          readRules,
-          target,
-          target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
-          () => {
-            const statement = db.prepare(
-              'SELECT ' +
-                projection +
-                ' FROM ' +
-                from +
-                ' AS ' +
-                quote(FIXED_WHERE_ALIAS) +
-                ' WHERE ' +
-                keys.map((id) => quote(id) + ' = ?').join(' AND ') +
-                (filter.sql ? ' AND ' + filter.sql : ''),
-            );
-            statement.setReadBigInts(true);
-            return statement.get(...params, ...filter.params);
-          },
+        return (
+          generatedRelationRead(
+            readRules,
+            target,
+            target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
+            () => {
+              const statement = db.prepare(
+                'SELECT ' +
+                  (nativeSql === undefined ? projection : nativeColumns.map(quote).join(',')) +
+                  ' FROM ' +
+                  from +
+                  ' AS ' +
+                  quote(FIXED_WHERE_ALIAS) +
+                  ' WHERE ' +
+                  keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+                  (filter.sql ? ' AND ' + filter.sql : ''),
+              );
+              statement.setReadBigInts(true);
+              if (nativeSql !== undefined) {
+                // A later authored next() must see the whole shared relation,
+                // including non-unique refer keys, under the normal image budget.
+                const image = new ListReadSnapshot();
+                try {
+                  const fields = captureBorrowedListRows(image, db, statement, params);
+                  return image.state!.keys.map((tuple) =>
+                    Object.fromEntries(fields.map((field, index) => [field, tuple[index]!])),
+                  );
+                } finally {
+                  image.clear();
+                }
+              }
+              const first = statement.get(...params, ...filter.params);
+              return first ? [first] : [];
+            },
+          ) ?? []
         );
       });
     const row = rules.borrowedMainList
       ? rules.listReferRow(
-          // Same logical query, including the evaluated FixedWhere bindings after BR(alias).
-          JSON.stringify(
-            [target.id, keys, [...fetched], filter.sql, params, filter.params],
-            (_, value: unknown) => (typeof value === 'bigint' ? { integer: String(value) } : value),
-          ),
-          target.id,
+          // Keep Web-only bound queries distinct, including dynamic bindings after BR(alias).
+          nativeSql === undefined
+            ? JSON.stringify(
+                [target.id, keys, [...fetched], filter.sql, params, filter.params],
+                (_, value: unknown) =>
+                  typeof value === 'bigint' ? { integer: String(value) } : value,
+              )
+            : '',
+          nativeSql,
+          target,
           read,
         )
-      : read();
+      : read()[0];
     if (
       !row &&
       fn &&
@@ -783,6 +872,7 @@ function* referenceSteps(
         (field) =>
           !field.virtual &&
           fetched.has(field.id) &&
+          (nativeSql === undefined || nativeColumns.includes(field.id)) &&
           (fn?.type !== 'XF390' ||
             Object.hasOwn(result, (reference.alias || reference.target) + '.' + field.id)),
       ))
@@ -1269,6 +1359,22 @@ export function applicationListAsync(
 }
 
 export type BorrowedListCursor = { image: ListReadSnapshot; fields?: string[] };
+
+function captureBorrowedListRows(
+  image: ListReadSnapshot,
+  db: DatabaseSync,
+  statement: StatementSync,
+  params: SQLInputValue[],
+) {
+  try {
+    return image.captureRows(db, statement, params);
+  } catch (error) {
+    // At this boundary inputs are already compiled. Retention refusal or an
+    // invalid image is a host read failure, never an editable search error.
+    throw terminalHostError(error);
+  }
+}
+
 type ListReaderQuery = RuntimeQuery & { borrowedCursor?: BorrowedListCursor };
 
 /** 6a private adapter. The same list phases run, but SQL is scoped to each
@@ -1453,7 +1559,11 @@ function* listRecordSteps(
           if (cursor) {
             // Native next() iterates a Relation, including values from the old epoch
             // when an in-flight BR/AR rewinds. Keep the bounded full image.
-            cursor.fields = snapshot.captureRows(db, prepareBlock(db), [...params, -1, 0]);
+            cursor.fields = captureBorrowedListRows(snapshot, db, prepareBlock(db), [
+              ...params,
+              -1,
+              0,
+            ]);
           } else {
             // Public D13 freezes membership/order, not the row payloads.
             snapshot.capture(db, physical, where, params, ordering, keyFields);
@@ -1584,7 +1694,9 @@ function* listRecordSteps(
     const image = new ListReadSnapshot();
     try {
       // Quiesce before the first BR/AR; no cursor survives the guest turn.
-      const fields = view((db) => image.captureRows(db, prepareBlock(db), blockParams));
+      const fields = view((db) =>
+        captureBorrowedListRows(image, db, prepareBlock(db), blockParams),
+      );
       for (const values of image.state!.keys) yield imageRow(fields, values);
     } finally {
       image.clear();

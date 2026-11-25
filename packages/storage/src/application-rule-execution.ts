@@ -15,6 +15,8 @@ import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-re
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   sourceField,
+  driverPromptTrim,
+  nativeBinaryType,
   batchColumnEditable,
   batchFields,
   batchFieldEditable,
@@ -46,6 +48,7 @@ import {
   type OwnerCloseSignal,
 } from './application-owner-close';
 import { sessionApi } from './application-session';
+import { wire } from './application-record-values';
 import {
   dispatchTableOperator,
   executeTableOperator,
@@ -166,7 +169,31 @@ type BorrowedListBinding = Readonly<{
   takeDispatchError: () => Error | undefined;
 }>;
 
+type ListReferRow = Record<string, SQLOutputValue>;
+type ListReferWireRow = Record<
+  string,
+  | string
+  | null
+  | {
+      $xteaDecimal?: string;
+      $xteaNativeClob?: string;
+      $xteaNativeBytes?: string;
+      kind?: string;
+    }
+>;
+type ListReferEntry = {
+  slot: number;
+  binding: Extract<TableOperatorConstruction, { outcome: 'constructed' }>;
+  lent: boolean;
+  found: boolean;
+  bytes: number;
+  rows?: ListReferWireRow[];
+  /** Keep the physical values when the authorized generated query read them. */
+  physicalFirst?: ListReferRow;
+};
+
 const listSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const rawReferKey = (sql: string) => 'native:' + sql;
 
 // Reuse the registered operator transport and strict Map wire. List callFunction
 // only adopts the child Map (XF100:870 / XF110:802), without XF000 routing/latch.
@@ -187,8 +214,39 @@ const borrowedListEnvironment = `
         });
       };
       let __listReferObjects=new Map();
-      const __newReferMap=Map, __resetReferCursor=__method(TableOperator.prototype.resetCursor);
+      const __newReferMap=Map, __referTickets=new WeakMap();
       const __clearListReferObjects=()=>{__listReferObjects=new __newReferMap();};
+      const __setReferSlot=(operator,key,value)=>__wireDefine(operator,key,{__proto__:null,value});
+      const __syncReferCursor=(slot,index,rows,found)=>{
+        const operator=__mapGet(__listReferObjects,slot);
+        if(!operator) return;
+        if(rows!==null) __setReferSlot(operator,'rows',__operatorRows(rows));
+        __setReferSlot(operator,'index',index);
+        __setReferSlot(operator,'found',found);
+      };
+      const __listBaseExecute=__method(TableOperator.prototype.execute);
+      const __listBaseNext=__method(TableOperator.prototype.next);
+      const __liveRefer=operator=>{
+        const ticket=__weakMapGet(__referTickets,operator);
+        return ticket && __mapGet(__listReferObjects,ticket.slot)===operator ? ticket : null;
+      };
+      class __ListReferOperator extends TableOperator {
+        execute() {
+          const ticket=__liveRefer(this);
+          if(!ticket) return __listBaseExecute(this);
+          if(this.sqlText!==ticket.text) __transportRefusal('Replacement of a cached reference SQL is not supported');
+          const rows=__borrowedRequest({action:'referExecute',...ticket});
+          if(!__wireIsArray(rows)) return rows;
+          __setReferSlot(this,'rows',__adapterWire(()=>__operatorRows(rows)));
+          __setReferSlot(this,'index',-1);
+          return rows.length;
+        }
+        next() {
+          const found=__listBaseNext(this), ticket=__liveRefer(this);
+          if(found && ticket) __borrowedRequest({action:'referFound',...ticket});
+          return found;
+        }
+      }
       instance.getReferOperator=function(sql) {
         if(this!==instance) __transportRefusal('Incorrect list refer receiver');
         const text=String(sql);
@@ -197,11 +255,13 @@ const borrowedListEnvironment = `
         if(found.slot!==undefined) {
           operator=__mapGet(__listReferObjects,found.slot);
           if(found.binding) {
-            operator=new TableOperator(__operatorToken,{...found.binding,form:{kind:'sql',text}});
+            operator=new __ListReferOperator(__operatorToken,{...found.binding,form:{kind:'sql',text}});
+            __weakMapSet(__referTickets,operator,{slot:found.slot,text});
             __mapSet(__listReferObjects,found.slot,operator);
+            if(found.rows) __syncReferCursor(found.slot,-1,found.rows,found.found);
           } else {
-            if(operator.rows===null) throw Error('getReferOperator: no cached relation to reset');
-            __resetReferCursor(operator);
+            if(found.noRelation) throw Error('getReferOperator: no cached relation to reset');
+            __syncReferCursor(found.slot,-1,null,found.found);
           }
         }
         // The scan calls getSqlText even on an earlier null. This is a new
@@ -233,8 +293,8 @@ export class RuleExecution {
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
   private readonly borrowedList?: BorrowedListBinding;
-  private listReferSlots = new Map<string, number>();
-  private listReferRows = new Map<string, Record<string, SQLOutputValue> | undefined>();
+  private listRefers = new Map<string, ListReferEntry>();
+  private nextListReferSlot = 0;
   private listReferHasNull = false;
   private listReferBytes = 0;
 
@@ -254,8 +314,7 @@ export class RuleExecution {
 
   resetListReferOperators() {
     if (!this.borrowedList) throw new Error('Missing borrowed list binding.');
-    this.listReferSlots.clear();
-    this.listReferRows.clear();
+    this.listRefers.clear();
     this.listReferHasNull = false;
     this.listReferBytes = 0;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -263,7 +322,7 @@ export class RuleExecution {
   }
 
   private chargeListRefer(bytes: number) {
-    this.listReferBytes += bytes + 128;
+    this.listReferBytes += bytes;
     if (this.listReferBytes > 32 * 1024 * 1024)
       throw webLimitRefusal('一覧の参照結果の保持上限（32 MiB）を超えました。');
   }
@@ -282,51 +341,151 @@ export class RuleExecution {
     return result;
   }
 
-  /** Generated reference SQL uses a proved definition target and bound values,
-   * not a guest string or physical-name constructor. A cache hit reads the first
-   * row again, never the replacement epoch. Null poisons the shared scan. */
-  listReferRow(
-    key: string,
-    tableId: string,
-    read: () => Record<string, SQLOutputValue> | undefined,
-  ) {
-    if (!this.borrowedList) return read();
-    if (this.listReferHasNull)
-      throw new ListReferReadError('getReferOperator: null cached operator');
-    const cached = this.listReferRows.get(key);
-    if (cached) return cached;
-    if (!this.listReferRows.has(key)) {
-      if (
-        !this.listConstruct({
-          receiver: 'owner',
-          form: { kind: 'named', operation: 'Select', tableId },
-        })
-      ) {
-        this.listReferHasNull = true;
-        throw new ListReferReadError('Reference TableOperator is null at next().');
-      }
-      this.chargeListRefer(2 * key.length);
-      this.listReferRows.set(key, undefined);
+  private createListRefer(key: string, form: TableOperatorConstructionRequest['form']) {
+    const binding = this.listConstruct({ receiver: 'owner', form });
+    if (!binding) {
+      this.listReferHasNull = true; // Java appends null to the same cache scan.
+      return undefined;
     }
-    // The registered native cursor runs execute() again while it has never found a row.
-    const row = read();
-    if (row) {
-      this.chargeListRefer(
+    this.chargeListRefer(128 + 2 * key.length);
+    const entry: ListReferEntry = {
+      slot: ++this.nextListReferSlot,
+      binding,
+      lent: false,
+      found: false,
+      bytes: 0,
+    };
+    this.listRefers.set(key, entry);
+    return entry;
+  }
+
+  private saveListReferRows(
+    entry: ListReferEntry,
+    rows: ListReferWireRow[],
+    physicalFirst?: ListReferRow,
+  ) {
+    let bytes = rows.reduce(
+      (bytes, row) =>
+        bytes +
+        128 +
         Object.entries(row).reduce(
-          (bytes, [field, value]) =>
-            bytes +
+          (charge, [field, value]) =>
+            charge +
             2 * field.length +
             (typeof value === 'string'
               ? 2 * value.length
-              : value instanceof Uint8Array
-                ? value.byteLength
-                : 8),
+              : value === null
+                ? 8
+                : 128 +
+                  2 *
+                    (value.$xteaDecimal ?? value.$xteaNativeClob ?? value.$xteaNativeBytes ?? '')
+                      .length),
           0,
         ),
+      0,
+    );
+    // A generated relation also retains its first physical row (including NULL/bytes).
+    if (physicalFirst)
+      bytes += Object.entries(physicalFirst).reduce(
+        (bytes, [field, value]) =>
+          bytes +
+          2 * field.length +
+          (typeof value === 'string'
+            ? 2 * value.length
+            : value instanceof Uint8Array
+              ? value.byteLength
+              : 8),
+        128,
       );
-      this.listReferRows.set(key, row);
+    this.chargeListRefer(bytes - entry.bytes);
+    entry.bytes = bytes;
+    entry.rows = rows;
+    entry.physicalFirst = physicalFirst;
+  }
+
+  private syncListRefer(entry: ListReferEntry, index: number, reload = false) {
+    if (!entry.lent) return;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    try {
+      this
+        .trustedExpression`__syncReferCursor(${entry.slot},${index},__nativeParse(${reload ? JSON.stringify(entry.rows!) : 'null'}),${entry.found})`.dispose();
+    } catch (error) {
+      throw terminalHostError(error);
     }
-    return row;
+  }
+
+  /** Both call sites index the same native SQL when the bound query proves it.
+   * The exact text is an identity only: generated misses/retries stay on the
+   * authorized bound plan and never interpret display text as SQL. */
+  listReferRow(
+    key: string,
+    nativeSql: string | undefined,
+    table: ModelTable,
+    read: () => ListReferRow[],
+  ): ListReferRow | undefined {
+    if (!this.borrowedList) throw new Error('Missing borrowed list binding.');
+    if (nativeSql !== undefined) operatorInputLimit('SQL', nativeSql.length);
+    const identity = nativeSql === undefined ? 'bound:' + key : rawReferKey(nativeSql);
+    let entry = this.listRefers.get(identity);
+    if (entry) {
+      if (!entry.rows)
+        throw new ListReferReadError('getReferOperator: no cached relation to reset');
+      this.syncListRefer(entry, -1);
+    }
+    if (this.listReferHasNull)
+      throw new ListReferReadError('getReferOperator: null cached operator');
+    entry ??= this.createListRefer(
+      identity,
+      nativeSql === undefined
+        ? { kind: 'named', operation: 'Select', tableId: table.id }
+        : { kind: 'sql', text: nativeSql },
+    );
+    if (!entry) throw new ListReferReadError('Reference TableOperator is null at next().');
+    const reload = !entry.found || !entry.rows;
+    if (reload) {
+      const physical = read();
+      this.saveListReferRows(
+        entry,
+        physical.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([id, value]) => {
+              const text = wire(value),
+                type = table.fields.find((field) => field.id === id)?.type ?? '';
+              return [
+                id,
+                text === null
+                  ? ''
+                  : type === 'DECIMAL' || type === 'NUMERIC'
+                    ? { $xteaDecimal: driverPromptTrim(text) }
+                    : type === 'CLOB'
+                      ? { $xteaNativeClob: text }
+                      : nativeBinaryType(type)
+                        ? { $xteaNativeBytes: text, kind: type === 'BLOB' ? 'blob' : 'bytes' }
+                        : driverPromptTrim(text),
+              ];
+            }),
+          ),
+        ),
+        physical[0],
+      );
+    }
+    const first = entry.rows![0];
+    if (first) entry.found = true;
+    this.syncListRefer(entry, 0, reload);
+    // A guest-loaded operator already has native getValueOf carriers. Java's
+    // getValueOf trims strings and exposes SQL NULL to the caller as empty.
+    return (
+      entry.physicalFirst ??
+      (first &&
+        Object.fromEntries(
+          Object.entries(first).map(([id, value]) => [
+            id,
+            typeof value === 'object' && value !== null
+              ? (value.$xteaDecimal ?? value.$xteaNativeClob ?? value.$xteaNativeBytes ?? null)
+              : value,
+          ]),
+        ))
+    );
   }
   projectOffer<T>(work: () => T): T {
     if (!this.registeredProjection)
@@ -841,7 +1000,19 @@ export class RuleExecution {
         this.statementTurn,
       );
     });
-    if (borrowedList)
+    if (borrowedList) {
+      const execute = (input: OperatorRequest) =>
+        borrowedList.withView((view) => {
+          try {
+            return executeTableOperator(view, this.document, input, this.functionId, {
+              throwWriteFailure: true,
+            });
+          } catch (error) {
+            // The separate statement-outcome harness isn't bound to this list
+            // graph. An unclassified SQL/metadata failure must poison commit.
+            throw terminalHostError(error);
+          }
+        });
       bridge(
         '__borrowedXf000',
         (
@@ -849,6 +1020,7 @@ export class RuleExecution {
             | { action: 'construct'; request: TableOperatorConstructionRequest }
             | { action: 'execute'; receiver: string; request: OperatorRequest }
             | { action: 'refer'; text: string }
+            | { action: 'referExecute' | 'referFound'; text: string; slot: number }
             | { action: 'order'; length: number }
             | { action: 'dispatchCatch' },
         ) => {
@@ -862,37 +1034,55 @@ export class RuleExecution {
               if (input.receiver !== 'owner') break;
               if (this.serializationTurns)
                 return this.registeredProjection!.table(input.request, this.functionId);
-              return borrowedList.withView((view) => {
-                try {
-                  return executeTableOperator(view, this.document, input.request, this.functionId, {
-                    throwWriteFailure: true,
-                  });
-                } catch (error) {
-                  // Until statement outcomes are ported, do not let an unclassified
-                  // SQL/metadata failure be swallowed and followed by a commit.
-                  throw terminalHostError(error);
-                }
-              });
+              return execute(input.request);
             case 'order':
               operatorInputLimit('setOrderBy', input.length);
               return null;
             case 'refer': {
               guardProjected('getReferOperator');
-              const slot = this.listReferSlots.get(input.text);
-              if (this.listReferHasNull || slot !== undefined)
-                return { slot, scanFailed: this.listReferHasNull };
-              const binding = this.listConstruct({
-                receiver: 'owner',
-                form: { kind: 'sql', text: input.text },
-              });
-              if (!binding) {
-                this.listReferHasNull = true;
-                return {};
+              borrowedList.withView(() => {});
+              const key = rawReferKey(input.text);
+              const hit = this.listRefers.get(key);
+              if (hit?.lent)
+                return {
+                  slot: hit.slot,
+                  found: hit.found,
+                  noRelation: !hit.rows,
+                  scanFailed: this.listReferHasNull,
+                };
+              if (!hit && this.listReferHasNull) return { scanFailed: true };
+              const entry = hit ?? this.createListRefer(key, { kind: 'sql', text: input.text });
+              if (!entry) return {};
+              entry.lent = true;
+              return {
+                slot: entry.slot,
+                binding: entry.binding,
+                found: entry.found,
+                rows: entry.rows,
+                scanFailed: this.listReferHasNull,
+              };
+            }
+            case 'referExecute':
+            case 'referFound': {
+              guardProjected('getReferOperator');
+              const entry = this.listRefers.get(rawReferKey(input.text));
+              if (!entry || !entry.lent || entry.slot !== input.slot) break;
+              if (input.action === 'referFound') {
+                if (entry.rows?.length) entry.found = true;
+                return null;
               }
-              this.chargeListRefer(2 * input.text.length);
-              const next = this.listReferSlots.size;
-              this.listReferSlots.set(input.text, next);
-              return { slot: next, binding };
+              const rows = execute({
+                operation: entry.binding.operation,
+                table: entry.binding.tableId,
+                sqlConstructor: true,
+                sqlText: input.text,
+                keys: [],
+                order: '',
+                fields: '',
+                distinct: false,
+              });
+              if (Array.isArray(rows)) this.saveListReferRows(entry, rows);
+              return rows;
             }
             case 'dispatchCatch': {
               const error = borrowedList.takeDispatchError();
@@ -906,6 +1096,7 @@ export class RuleExecution {
           );
         },
       );
+    }
     if (this.offerLog)
       bridge('__processLog', (text: string) => {
         guardProjected('log');
@@ -927,13 +1118,13 @@ export class RuleExecution {
               this.serializationTurns ||
               !this.ruleBodyTurns ||
               this.pendingHostControls ||
-              isOfferProjection(this.db)
+              isOfferProjection(db)
             )
               throw new Error('Invalid XF310 load cancellation turn.');
             if (this.vmFailure || Date.now() > this.deadline)
               throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
             this.countApi();
-            evaluators.assertActive();
+            evaluators!.assertActive();
             cancelAggregateLoad();
           } catch (error) {
             const refusal = terminalHostError(error);
@@ -2903,8 +3094,7 @@ export class RuleExecution {
     if (this.closed) return;
     this.closed = true;
     this.retiredListReads = new WeakMap();
-    this.listReferSlots.clear();
-    this.listReferRows.clear();
+    this.listRefers.clear();
     try {
       this.evaluators?.close();
     } finally {

@@ -14,7 +14,7 @@ import { classifyTableOperatorConstruction } from './application-table-operator'
 import { bindSession, newRuntimeSession } from './application-session';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { openDatabase } from './sqlite';
-import { listSnapshotRetention } from './application-list-read-snapshot';
+import { LIST_SNAPSHOT_MAX_BYTES, listSnapshotRetention } from './application-list-read-snapshot';
 
 const root = 'SIX_Start',
   list = 'SIX_List',
@@ -56,6 +56,8 @@ type Selection = NonNullable<ConstructorParameters<typeof BorrowedXf000Execution
 type Options = {
   rootScript?: string;
   br?: string;
+  queryBr?: string;
+  overflow?: boolean;
   ar?: string;
   refer?: string;
   childScript?: string;
@@ -64,6 +66,7 @@ type Options = {
   two?: boolean;
   autoSingle?: boolean;
   reference?: boolean;
+  referenceWhere?: string;
 };
 function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
   const document = newDocument('runtime', 'SIX', 'Borrowed main list');
@@ -86,7 +89,7 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
         targetFields: ['ID'],
         displayFields: ['NOTE'],
         enforce: false,
-        attributes: {},
+        attributes: options.referenceWhere ? { FixedWhere: options.referenceWhere } : {},
       },
     ];
   }
@@ -113,6 +116,11 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
   if (options.deferred)
     main.filters = [{ source: rows + '.NOTE', caption: 'Search', visible: true, options: 'SCAN' }];
   if (options.br) main.scripts.push(make('Before', 'BR', '', options.br));
+  if (options.queryBr)
+    main.scripts.push({
+      ...make('Before Query', 'BR', '', options.queryBr),
+      attributes: { ReadScope: 'QUERY' },
+    });
   if (options.ar) main.scripts.push(make('After', 'AR', 'AR()', options.ar));
   if (options.refer) main.scripts.push(make('Refer', 'AR', 'AR(D)', options.refer));
   document.functions = [
@@ -127,7 +135,7 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
     const fields =
       '<Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/>';
     const ref = options.reference
-      ? `<Field ID="REF_ID" Type="INTEGER" Size="8"/><Refer ToTable="${data}" TableAlias="D" WithKeyFields="${rows}.REF_ID" ToKeyFields="ID" Fields="NOTE"/>`
+      ? `<Field ID="REF_ID" Type="INTEGER" Size="8"/><Refer ToTable="${data}" TableAlias="D" WithKeyFields="${rows}.REF_ID" ToKeyFields="ID" Fields="NOTE"${options.referenceWhere ? ` FixedWhere="${xmlText(options.referenceWhere)}"` : ''}/>`
       : '';
     const filter = options.deferred
       ? `<Filter DataSource="${rows}.NOTE" FieldOptions="SCAN"/>`
@@ -135,7 +143,7 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
     const xml = `<System ID="SIX" Name="Borrowed main list"><Table ID="${rows}">${fields}${ref}</Table><Table ID="${data}">${fields}</Table>
       <Function ID="${list}" Type="${kind}" PrimaryTable="${rows}" InitialReadCount="${options.count ?? 0}" ProcessRowIfOnlyOne="${options.autoSingle ? 'T' : 'F'}">
         <Column DataSource="${rows}.ID"/><Column DataSource="${rows}.NOTE"/>${options.reference ? '<Column DataSource="D.NOTE"/>' : ''}${filter}
-        ${main.scripts.map((s) => `<Script Name="${s.name}" EventP="${s.event}" EventR="${s.phase}" Text="${xmlText(s.text)}"/>`).join('')}
+        ${main.scripts.map((s) => `<Script Name="${s.name}" EventP="${s.event}" EventR="${s.phase}" ${s.attributes.ReadScope ? `ReadScope="${s.attributes.ReadScope}"` : ''} Text="${xmlText(s.text)}"/>`).join('')}
       </Function>
       ${document.functions
         .filter((f) => f.type === 'XF000')
@@ -174,6 +182,11 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
       });
   const filename = join(dir, id, 'data.sqlite3');
   const db = openDatabase(filename);
+  if (options.overflow) {
+    const physicalRows = quoteIdentifier(physicalTable(db, applied.id, rows));
+    db.exec(`ALTER TABLE ${physicalRows} ADD COLUMN HUGE TEXT;
+      UPDATE ${physicalRows} SET HUGE=CAST(zeroblob(${LIST_SNAPSHOT_MAX_BYTES / 2}) AS TEXT);`);
+  }
   const observer = new DatabaseSync(filename, { readOnly: true });
   const session = newRuntimeSession(db, applied, 1);
   bindSession(db, session, applied);
@@ -202,7 +215,14 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
   const pending = () => snapshot(db);
   const committed = () => snapshot(observer);
   const seed = committed();
+  const identity = {
+    sessionId: session.id,
+    projectId: id,
+    definitionId: applied.id,
+    definitionRevision: 1,
+  };
   let workspace: ReturnType<typeof testApplicationWorkspacePort> | undefined;
+  let tx: ApplicationTransactionCoordinator<DatabaseSync> | undefined;
   const images: {
     kind: string;
     before: ReturnType<typeof snapshot>;
@@ -210,13 +230,8 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
     durable: ReturnType<typeof snapshot>;
   }[] = [];
   const constructs: string[] = [];
-  const run = (selection: Selection, functionId = root) => {
-    const identity = {
-      sessionId: session.id,
-      projectId: id,
-      definitionId: applied.id,
-      definitionRevision: 1,
-    };
+  const getCoordinator = () => {
+    if (tx) return tx;
     workspace = testApplicationWorkspacePort(db, identity);
     const port = workspace.port;
     const image = <T>(kind: string, work: () => T): T => {
@@ -225,21 +240,29 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
       images.push({ kind, before, after: pending(), durable: committed() });
       return result;
     };
-    const coordinator = new ApplicationTransactionCoordinator(
+    return (tx = new ApplicationTransactionCoordinator(
       {
         ...port,
         rewind: (use) => image('rewind', () => port.rewind(use)),
         commit: (request) => image('commit', () => port.commit(request)),
         returnBorrow: (use) => image('return', () => port.returnBorrow(use)),
+        forceDiscard: (session, discard) =>
+          image('discard', () => port.forceDiscard(session, discard)),
       },
       identity,
-    );
-    return new BorrowedXf000Execution(
+    ));
+  };
+  const run = (
+    selection: Selection,
+    functionId = root,
+    authorize: ConstructorParameters<typeof BorrowedXf000Execution>[0]['authorize'] = () => {},
+  ) =>
+    new BorrowedXf000Execution(
       {
         document: applied,
-        coordinator,
+        coordinator: getCoordinator(),
         selection,
-        authorize: () => {},
+        authorize,
         classifyOperator: (view, doc, request) => {
           const form = request.form;
           if (form.kind === 'replay') throw Error('Unexpected replay constructor');
@@ -249,7 +272,6 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
       },
       functionId,
     );
-  };
   return {
     store,
     id,
@@ -260,6 +282,9 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
     images,
     constructs,
     run,
+    get coordinator() {
+      return getCoordinator();
+    },
     get workspace() {
       return workspace!;
     },
@@ -273,7 +298,9 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
 }
 const returned = (outcome: Awaited<ReturnType<BorrowedXf000Execution['start']>>) => {
   if (outcome.kind !== 'returned')
-    throw new Error(outcome.kind === 'failed' ? outcome.error.stack : outcome.message);
+    throw new Error(
+      outcome.kind === 'failed' ? outcome.error.stack : `Unexpected: ${outcome.kind}`,
+    );
   return outcome.result.returnMap;
 };
 const auditChange = (
@@ -294,6 +321,29 @@ const auditChange = (
     before_json: image(before),
     after_json: image(after),
   };
+};
+const assertDiscardedA = (f: ReturnType<typeof fixture>) => {
+  const [committed] = f.images.filter(({ kind }) => kind === 'commit');
+  const [fault] = f.images.filter(({ kind }) => kind === 'discard');
+  const durable = committed!.durable;
+  expect(durable.rows).toEqual({ 1: 'seed 1', 2: 'seed 2', 3: 'P' });
+  expect(durable.audit.slice(f.seed.audit.length)).toEqual([auditChange('insert', 3, null, 'P')]);
+  expect(fault!.before.rows).toEqual({ 1: 'A', 3: 'P' });
+  expect(fault!.before.audit.slice(durable.audit.length)).toEqual([
+    auditChange('update', 1, 'seed 1', 'A', list),
+    auditChange('delete', 2, 'seed 2', null, list),
+  ]);
+  expect(fault!.before.versions).toEqual({
+    ...durable.versions,
+    '["1"]': expect.any(String),
+    '["2"]': expect.any(String),
+  });
+  expect(fault!.before.versions['["1"]']).not.toBe(durable.versions['["1"]']);
+  expect(fault!.before.versions['["2"]']).not.toBe(durable.versions['["2"]']);
+  expect(fault!.after).toEqual(durable);
+  expect(f.committed()).toEqual(durable);
+  expect(f.pending()).toEqual(durable);
+  expect(listSnapshotRetention()).toEqual({ keys: 0, bytes: 0 });
 };
 const routes = [false, true];
 for (const imported of routes) {
@@ -327,7 +377,7 @@ for (const imported of routes) {
               expect(turn.page).toBeUndefined();
               expect(f.pending().rows).toEqual({ 1: 'A', 3: 'P' });
               expect(f.committed().rows).toEqual({ 1: 'seed 1', 2: 'seed 2', 3: 'P' });
-              return { action: 'search', query: { refresh: 'search' } };
+              return { action: 'search', operationId: 'search', query: { offset: 0 } };
             }
             expect(kind).toBe('XF110');
             expect(turn.page?.records.map((r) => r.key.ID)).toEqual(['1']);
@@ -405,6 +455,59 @@ for (const imported of routes) {
       },
     );
 
+    test.each(['guest', 'generated'] as const)(
+      `RV-04 ${kind}: %s-first refer relation is the same instance and result imported=${imported}`,
+      async (first) => {
+        // Exact native getSelectSQL() text, not a lowered SQLite query.
+        const sql = `select NOTE from ${data} where ID=1`;
+        const lookup = `instance.getReferOperator(${JSON.stringify(sql)})`;
+        const f = fixture(imported, kind, {
+          reference: true,
+          rootScript: `${prefix}${hold}${capture}`,
+          br:
+            first === 'guest'
+              ? `const original=${lookup}; instance.setVariant('op',original);
+          if(!original.next() || original.next()) throw Error('Expected exactly one refer row');
+          ${update(1, 'A')}`
+              : undefined,
+          refer: `if(D_NOTE.value!=='seed 1') throw Error('The shared relation was reread');
+          ${
+            first === 'guest'
+              ? `const original=instance.getVariant('op');
+            if(original.getValueOf('NOTE')!=='seed 1') throw Error('Generated next did not reset and advance');`
+              : update(1, 'A')
+          }
+          const cached=${lookup};
+          ${first === 'guest' ? "if(cached!==original) throw Error('Lost operator identity');" : ''}
+          if(!cached.next() || cached.getValueOf('NOTE')!=='seed 1') throw Error('Authored cache hit lost relation');
+          const fresh=instance.createTableOperator(${JSON.stringify(sql)});
+          if(fresh===cached || !fresh.next() || fresh.getValueOf('NOTE')!=='A') throw Error('Independent operator reused the cache');
+          instance.returnMap.put('CACHED','seed 1');`,
+          ar: trace('AR;'),
+        });
+        try {
+          const outcome = await f
+            .run(async ({ page }) => {
+              expect(page?.records[0]?.values['D.NOTE']).toBe('seed 1');
+              expect(f.pending().rows[1]).toBe('A');
+              expect(f.committed().rows[1]).toBe('seed 1');
+              return { action: 'close' };
+            })
+            .start();
+          expect(returned(outcome)).toMatchObject({ LIST: { CACHED: 'seed 1' }, CONTINUED: true });
+          expect(f.session.attributes.trace).toBe('AR;');
+          expect(f.constructs.filter((entry) => entry === sql)).toEqual([sql, sql]);
+          expect(f.pending().audit.slice(f.seed.audit.length)).toEqual([
+            auditChange('insert', 3, null, 'P'),
+            auditChange('update', 1, 'seed 1', 'A', list),
+          ]);
+          expect(f.workspace.commits).toHaveLength(kind === 'XF100' ? 2 : 1);
+        } finally {
+          await f.close();
+        }
+      },
+    );
+
     test(`${kind}: null is cached, later generated reference scan is a native catch imported=${imported}`, async () => {
       const sql = `SELECT NOTE FROM ${data} WHERE ID=1`;
       const miss = 'SELECT ID FROM GONE';
@@ -456,6 +559,182 @@ for (const imported of routes) {
     });
   }
 
+  test(`RV-04 a different bound reference predicate cannot borrow a raw cache entry imported=${imported}`, async () => {
+    const raw = `select NOTE from ${data} where ID=1`;
+    const f = fixture(imported, 'XF110', {
+      reference: true,
+      referenceWhere: "NOTE = 'seed 1'",
+      br: `const op=instance.getReferOperator(${JSON.stringify(raw)}); if(!op.next()) throw Error('Expected raw hit');
+        ${update(1, 'A')}`,
+      refer: `throw Error('A different bound query consumed a raw cache entry');`,
+    });
+    try {
+      const result = await f
+        .run(async ({ page }) => {
+          expect(page?.records[0]?.values['D.NOTE']).toBeNull();
+          return { action: 'close' };
+        })
+        .start();
+      expect(returned(result)).toMatchObject({ LIST: { RETURN_CODE: '21' }, CONTINUED: true });
+      expect(f.constructs).toEqual([raw, 'Update:' + data, 'Select:' + data]);
+      expect(f.pending().audit.slice(f.seed.audit.length)).toEqual([
+        auditChange('update', 1, 'seed 1', 'A', list),
+      ]);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`RV-01 XF110: read-more while hidden, child00 in block two permits first show imported=${imported}`, async () => {
+    const f = fixture(imported, 'XF110', {
+      two: true,
+      count: 1,
+      rootScript: `${prefix}${pendingA}${hold}${capture}`,
+      ar: `if(String(${rows}_ID.value)==='1') {
+        ${trace('hide;')} instance.setErrorAndCloseFunction();
+        if(instance.returnMap.get('RETURN_CODE')!=='99') throw Error('Map99 not installed');
+      } else {
+        ${trace('child;')}
+        if(instance.returnMap.get('RETURN_CODE')!=='99') throw Error('Map changed between blocks');
+        instance.callFunction('${child}'); ${update(1, 'B')}
+        instance.returnMap.put('TAIL',true);
+      }`,
+    });
+    try {
+      let visits = 0;
+      const outcome = await f
+        .run(async (turn) => {
+          expect(turn.selectable).toEqual([]);
+          if (++visits === 1) {
+            expect(turn.phase).toBe('initial-read-more');
+            expect(turn.page).toMatchObject({ hasMore: true, readCount: 1 });
+            expect(f.session.attributes.trace).toBe('hide;');
+            expect(f.pending().rows).toEqual({ 1: 'A', 3: 'P' });
+            expect(f.committed()).toEqual(f.images[0]!.durable);
+            return { action: 'search', operationId: 'next', query: { offset: 1, more: true } };
+          }
+          expect(turn.phase).toBe('main');
+          expect(turn.page?.records.map((row) => row.key.ID)).toEqual(['1', '2']);
+          expect(f.session.attributes.trace).toBe('hide;child;');
+          return { action: 'close' };
+        })
+        .start();
+      expect(visits).toBe(2);
+      expect(returned(outcome)).toMatchObject({
+        LIST: { RETURN_CODE: '00', FROM_CHILD: true, TAIL: true },
+        CONTINUED: true,
+      });
+      const durable = f.images[0]!.durable;
+      expect(f.committed()).toEqual(durable);
+      expect(f.pending().rows).toEqual({ 1: 'B', 3: 'P' });
+      expect(f.pending().audit.slice(durable.audit.length)).toEqual([
+        auditChange('update', 1, 'seed 1', 'A'),
+        auditChange('delete', 2, 'seed 2', null),
+        auditChange('update', 1, 'A', 'B', list),
+      ]);
+      expect(f.pending().versions['["2"]']).not.toBe(durable.versions['["2"]']);
+      expect(f.workspace.calls).not.toContain('rewind');
+      expect(outcome.receipts).toHaveLength(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test.each(['presentation', 'authorization', 'expired'] as const)(
+    `RV-02 XF100: %s fault discards only the live parked turn imported=${imported}`,
+    async (failure) => {
+      const f = fixture(imported, 'XF100', {
+        rootScript: `${prefix}${hold}${capture}`,
+        childScript: `${read} instance.returnMap.put('AFTER_FAULT',note(1)+'/'+note(2)); instance.commit();`,
+        br: `${pendingA}${trace('before-wait;')}`,
+      });
+      try {
+        let revoked = false;
+        const run = f.run(
+          async ({ page }) => {
+            expect(page?.records).toHaveLength(1);
+            expect(f.pending().rows).toEqual({ 1: 'A', 3: 'P' });
+            expect(f.committed()).toEqual(f.images[0]!.durable);
+            if (failure === 'expired')
+              expect(f.coordinator.forceDiscard('expiry').kind).toBe('discarded');
+            if (failure !== 'authorization') throw Error('Presentation failed');
+            revoked = true;
+            return { action: 'close' };
+          },
+          root,
+          (phase, id) => {
+            if (revoked && phase === 'dispatch' && id === list)
+              throw Error('List permission revoked');
+          },
+        );
+        const result = await run.start();
+        expect(result.kind).toBe('failed');
+        if (result.kind !== 'failed') throw Error('Expected failed wait');
+        expect(result.error.message).toBe(
+          failure === 'authorization' ? 'List permission revoked' : 'Presentation failed',
+        );
+        expect(result.receipts).toHaveLength(1);
+        expect(f.workspace.calls).toEqual(
+          failure === 'expired'
+            ? ['commit', 'rebase', 'wait', 'discard']
+            : ['commit', 'rebase', 'wait', 'resume', 'discard'],
+        );
+        expect(f.session.attributes).toMatchObject({ A: 'live', trace: 'before-wait;' });
+        assertDiscardedA(f);
+        if (failure !== 'expired') {
+          const next = await f
+            .run(async () => {
+              throw Error('Unexpected new list');
+            }, child)
+            .start();
+          expect(returned(next)).toHaveProperty('AFTER_FAULT', 'seed 1/seed 2');
+          expect(next.receipts[0]?.auditRows).toBe(0);
+          expect(f.committed()).toEqual(f.images[0]!.durable);
+        }
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test.each([0, 1])(
+    `RV-05 XF100: a full image or block limit is terminal (count=%s) imported=${imported}`,
+    async (count) => {
+      const f = fixture(imported, 'XF100', {
+        deferred: true,
+        count,
+        overflow: true,
+        rootScript: `${prefix}${hold}${capture}`,
+        queryBr: `${pendingA}${trace('query;')}`,
+      });
+      try {
+        let visits = 0;
+        const run = f.run(async ({ page }) => {
+          if (++visits === 1) {
+            expect(page).toBeUndefined();
+            return { action: 'search', operationId: 'overflow', query: { offset: 0 } };
+          }
+          return { action: 'close' }; // would publish A if the refusal were a correctable 422
+        });
+        const result = await run.start();
+        expect(visits).toBe(1);
+        expect(result.kind).toBe('failed');
+        if (result.kind !== 'failed') throw Error('Expected terminal read image refusal');
+        expect(result.error.message).toContain('一覧の読取行の保持上限');
+        expect(result.receipts).toHaveLength(1);
+        expect(f.session.attributes.trace).toBe('query;');
+        assertDiscardedA(f);
+        const calls = [...f.workspace.calls];
+        expect(await run.start()).toBe(result);
+        expect(f.workspace.calls).toEqual(calls);
+        expect(calls).toEqual(['commit', 'rebase', 'wait', 'resume', 'discard']);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
   test(`healthy idle/read-more and generated reference cache; stale block cannot be reused imported=${imported}`, async () => {
     const f = fixture(imported, 'XF110', {
       count: 1,
@@ -473,12 +752,12 @@ for (const imported of routes) {
           expect(page?.records[0]?.values['D.NOTE']).toBe('seed 1');
           expect(f.pending().rows[1]).toBe('A');
           expect(f.committed()).toEqual(f.seed);
-          return { action: 'search', query: { offset: 0, more: true } };
+          return { action: 'search', operationId: 'stale', query: { offset: 0, more: true } };
         }
         if (index === 2) {
           expect(diagnostic).toContain('再検索');
           expect(f.session.attributes.trace).toBe('BR;REF;');
-          return { action: 'search', query: { offset: 1, more: true } };
+          return { action: 'search', operationId: 'read-more', query: { offset: 1, more: true } };
         }
         if (index === 3) {
           expect(phase).toBe('main');
@@ -486,7 +765,7 @@ for (const imported of routes) {
           expect(page?.records.map((r) => r.values['D.NOTE'])).toEqual(['seed 1', 'seed 1']);
           expect(page?.hasMore).toBe(false);
           expect(f.session.attributes.trace).toBe('BR;REF;BR;REF;');
-          return { action: 'search', query: { offset: 1, more: true } };
+          return { action: 'search', operationId: 'read-more', query: { offset: 1, more: true } };
         }
         expect(index).toBe(4);
         expect(f.session.attributes.trace).toBe('BR;REF;BR;REF;');
@@ -499,7 +778,8 @@ for (const imported of routes) {
         auditChange('update', 1, 'seed 1', 'A', list),
         auditChange('update', 1, 'A', 'A', list),
       ]);
-      expect(f.constructs.filter((item) => item === 'Select:' + data)).toEqual(['Select:' + data]);
+      const native = `select NOTE from ${data} where ID=1`;
+      expect(f.constructs.filter((item) => item === native)).toEqual([native]);
       expect(f.committed()).toEqual(f.seed);
     } finally {
       await f.close();
@@ -657,7 +937,7 @@ for (const imported of routes) {
       let visits = 0;
       const native = f.run(async () => {
         expect(++visits).toBe(1);
-        return { action: 'search', query: { offset: 0 } };
+        return { action: 'search', operationId: 'search', query: { offset: 0 } };
       }, list);
       expect(returned(await native.start())).toMatchObject({ RETURN_CODE: '99', NULL: true });
       expect(visits).toBe(1); // in-flight one-row page never publishes or triggers the auto reply
@@ -667,10 +947,12 @@ for (const imported of routes) {
     }
   });
 
-  test(`stale revision from the same row's rule suppresses automatic selection imported=${imported}`, async () => {
+  test(`RV-03 same-condition new search replaces the stale selection and may auto-select imported=${imported}`, async () => {
     const f = fixture(imported, 'XF100', {
       autoSingle: true,
-      ar: `${update(1, 'changed', rows)} ${trace('AR;')}`,
+      ar: `if(instance.getVariant('wrote')!=='yes') {
+        ${update(1, 'changed', rows)} instance.setVariant('wrote','yes');
+      } ${trace('AR;')}`,
     });
     try {
       let visits = 0;
@@ -682,13 +964,17 @@ for (const imported of routes) {
           const row = page!.records[0]!;
           return { action: 'select', key: row.key, revision: row.revision };
         }
+        expect(visits).toBe(2);
         expect(diagnostic).toContain('再検索');
-        return { action: 'close' };
+        expect(f.session.attributes.trace).toBe('AR;');
+        return { action: 'search', operationId: 'requery', query: { offset: 0 } };
       }, list);
-      expect(returned(await native.start())).not.toHaveProperty('ID');
+      const outcome = await native.start();
+      expect(returned(outcome)).toHaveProperty('ID', '1');
+      expect(await native.start()).toBe(outcome);
       expect(visits).toBe(2);
-      expect(f.workspace.commits).toHaveLength(1); // ordinary XF100 close, not a query checkpoint
-      expect(f.session.attributes.trace).toBe('AR;');
+      expect(f.workspace.commits).toHaveLength(1); // actual native XF100 row close
+      expect(f.session.attributes.trace).toBe('AR;AR;');
     } finally {
       await f.close();
     }

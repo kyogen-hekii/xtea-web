@@ -603,7 +603,7 @@ type SelectionQuery = Omit<
   'readSnapshot' | 'initialFilters' | 'parameters' | 'pagedRead'
 >;
 type BorrowedSelectionReply =
-  | { action: 'search'; query: SelectionQuery }
+  | { action: 'search'; operationId: string; query: SelectionQuery }
   | { action: 'select'; key: RecordValues; revision: string }
   | { action: 'close' };
 
@@ -1709,6 +1709,7 @@ export class BorrowedXf000Execution {
             isTransactionCheckpointProhibited(db)
           )
             throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
+          if (operatorStatementTurn(db)) throw unportedBorrow('mixed list statement policy');
         } catch (error) {
           throw this.#terminal(error);
         }
@@ -1780,6 +1781,7 @@ export class BorrowedXf000Execution {
     type Page = ReturnType<typeof applicationList>;
     let page: Page | undefined;
     let lastQuery: SelectionQuery | undefined;
+    const searchOperations = new Set<string>();
     let nextOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
@@ -1902,7 +1904,6 @@ export class BorrowedXf000Execution {
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
       const search = async (query: SelectionQuery) => {
         const requested = query;
-        if (lastQuery && isDeepStrictEqual(requested, lastQuery)) return;
         const readAll = query.readAll === true || query.readAll === 'true';
         if (
           pagedRead &&
@@ -1960,8 +1961,7 @@ export class BorrowedXf000Execution {
               rules.removeMapKeys('returnMap', ['INITIAL_MESSAGE']);
             }
           }
-          // Check the actual receiver at the presentation boundary, before offers.
-          if (!canPresent(maps)) return;
+          // Keep the unfinished reader state independently of main visibility.
           nextOffset += read.readCount ?? read.records.length;
           const rows = query.more ? [...(page?.records ?? []), ...read.records] : read.records;
           const records = query.more
@@ -1979,8 +1979,6 @@ export class BorrowedXf000Execution {
                 ),
               )
             : rows;
-          offers.clear();
-          for (const row of records) if (liveOffer(row)) offers.set(rowKey(row.key), row);
           page = {
             ...read,
             records,
@@ -1999,6 +1997,8 @@ export class BorrowedXf000Execution {
             withView(assertTransactionCheckpointAllowed);
             this.#rewind(frame);
             rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+            clearOffers();
+            page = lastQuery = undefined;
           } else if (error instanceof StorageError && error.status === 422 && !hidden) {
             clearOffers();
             page = lastQuery = undefined;
@@ -2010,27 +2010,34 @@ export class BorrowedXf000Execution {
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
       for (;;) {
-        const maps = snapshot();
-        if (!canPresent(maps)) return maps;
-        if (
-          mode === 'single' &&
-          fn.attributes.ProcessRowIfOnlyOne === 'T' &&
-          page?.records.length === 1 &&
-          !page.hasMore
-        ) {
-          const row = offers.get(rowKey(page.records[0]!.key));
-          if (row && liveOffer(row)) return await close(row);
-        }
-        // Native read-more can wait inside selectRowsAndList, before the
-        // first main show. A later search never acquires that privilege again.
-        const firstReadMore = !shown && initialListing && !!page?.hasMore;
-        if (!firstReadMore && !shown) {
-          hidden = false;
-          shown = true;
+        // XF110:1098–1118 waits for the next block within selectRowsAndList,
+        // even with Map99. Only the completed read reaches the first-show guard.
+        // An already-shown list never regains first admission after being hidden.
+        const firstReadMore = !shown && !isClosing && initialListing && !!page?.hasMore;
+        offers.clear();
+        if (!firstReadMore) {
+          const maps = snapshot();
+          if (!canPresent(maps)) return maps;
+          for (const row of page?.records ?? [])
+            if (liveOffer(row)) offers.set(rowKey(row.key), row);
+          if (
+            mode === 'single' &&
+            fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+            page?.records.length === 1 &&
+            !page.hasMore
+          ) {
+            const row = offers.get(rowKey(page.records[0]!.key));
+            if (row) return await close(row);
+          }
+          if (!shown) {
+            hidden = false;
+            shown = true;
+          }
         }
         const stepId = randomUUID();
         const wait = coordinator.wait(frame.owner, { stepId });
         if (wait.kind !== 'waiting') throw this.#outcomeError('list wait', wait);
+        const waiting = { stepId, epoch: wait.retained.epoch };
         let reply: BorrowedSelectionReply;
         try {
           reply = await present(
@@ -2049,18 +2056,29 @@ export class BorrowedXf000Execution {
             }),
           );
           this.#authorize('dispatch', frame.functionId);
-        } catch (error) {
-          const retired = coordinator.retire(frame.owner);
-          if (retired.kind !== 'returned')
-            throw this.#outcomeError('list wait retirement', retired);
+        } catch (cause) {
+          const error = this.#terminal(cause);
+          // Retirement is a normal return, not a fault discard. Reacquire only
+          // this exact parked right for cleanup; never touch a successor epoch.
+          const resumed = coordinator.resume(frame.owner, waiting);
+          if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+          else if (resumed.kind === 'terminal') this.#outcomeError('list wait failure', resumed);
           throw error;
         }
-        const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
+        const resumed = coordinator.resume(frame.owner, waiting);
         if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
-        diagnostic = undefined;
         if (reply.action === 'close') return await close();
-        if (reply.action === 'search') await search(reply.query);
-        else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
+        if (reply.action === 'search') {
+          const { operationId } = reply;
+          if (typeof operationId !== 'string' || !operationId || operationId.length > 256)
+            throw terminalHostError(new Error('Invalid borrowed list search operation ID.'));
+          if (searchOperations.has(operationId)) continue; // re-deliver the current turn without requerying
+          if (searchOperations.size >= 10_000)
+            throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
+          searchOperations.add(operationId);
+          diagnostic = undefined;
+          await search(reply.query);
+        } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
           const chosen = offers.get(rowKey(reply.key));
           if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
             return await close(chosen);
