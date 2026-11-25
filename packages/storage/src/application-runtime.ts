@@ -3254,11 +3254,18 @@ export class RecordInvocation {
     if (keys.some((id) => table.fields.find((field) => field.id === id)?.virtual)) return;
     const pk = primaryKey(table);
     if (keys.length === pk.length && keys.every((id) => pk.includes(id))) return;
+    const duplicateValues = { ...values };
+    const selectedCodes = this.rules.insertKeyChoiceCodes(this.scope);
+    for (const id of keys) {
+      const source = table.id + '.' + id;
+      if (this.insertChoiceFields.has(source) && selectedCodes[source] === '')
+        duplicateValues[id] = '';
+    }
     validateUniqueKeys(
       this.db,
       document,
       { ...table, keys: [{ type: 'PK', fields: keys }] },
-      values,
+      duplicateValues,
     );
   }
 

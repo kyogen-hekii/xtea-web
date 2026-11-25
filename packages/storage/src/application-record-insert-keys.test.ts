@@ -93,6 +93,23 @@ function createHarness(name: string, imported: boolean, build: (document: ModelD
       db.close();
     }
   };
+  const insertDatabaseRow = (tableId: string, values: Record<string, string | null>) => {
+    const db = openDatabase(join(rootPath, projectId, 'data.sqlite3'));
+    try {
+      const fields = Object.keys(values);
+      db.prepare(
+        'INSERT INTO ' +
+          quote(physicalTable(db, document.id, tableId)) +
+          ' (' +
+          fields.map(quote).join(', ') +
+          ') VALUES (' +
+          fields.map(() => '?').join(', ') +
+          ')',
+      ).run(...fields.map((field) => values[field]!));
+    } finally {
+      db.close();
+    }
+  };
   const close = async () => {
     await store.closeExecutions();
     rmSync(rootPath, { recursive: true, force: true });
@@ -108,7 +125,7 @@ function createHarness(name: string, imported: boolean, build: (document: ModelD
         FGWITHCD: 'F',
       },
     });
-  return { store, projectId, document, start, reply, rows, close, seedNumber };
+  return { store, projectId, document, start, reply, rows, insertDatabaseRow, close, seedNumber };
 }
 
 function addScreenField(fn: ModelFunction, table: ModelTable, fieldId: string, options = '') {
@@ -1692,6 +1709,46 @@ test('XF200 duplicate check reads the function-key combo, not the argument or ph
     await h.close();
   }
 });
+
+test.each([false, true])(
+  'RV-u4-10: blank function-key selection probes as a string without changing nullable writes (imported=%s; XF200.java:4196–4223, XFUtility.java:926–935)',
+  async (imported) => {
+    const h = createHarness('U7BlankSelectionDuplicate', imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'VARCHAR', 8, true);
+      code.attributes.TypeOptions = 'VALUES(A)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'CODE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const inserted = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.CODE': null },
+        recordChoiceItems: { 'T.CODE': -1 },
+      });
+      expect(inserted.status, inserted.error ?? inserted.pending?.dialog.message).toBe('completed');
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: null }]);
+
+      h.insertDatabaseRow('T', { ID: '2', CODE: '' });
+      const duplicate = await h.reply(await h.start('FORM'), {
+        action: 'check',
+        values: { 'T.ID': '3', 'T.CODE': null },
+        recordChoiceItems: { 'T.CODE': -1 },
+      });
+      expect(keyComboDialog(duplicate).message).toContain('重複');
+      expect(h.rows('T')).toMatchObject([
+        { ID: 1n, CODE: null },
+        { ID: 2n, CODE: '' },
+      ]);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test.each(['checkbox', 'text list'] as const)(
   'XF200 %s distinguishes the backing value from programmatic combo selection',
