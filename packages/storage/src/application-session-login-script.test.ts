@@ -21,13 +21,14 @@ function script(id: string, event: string, text: string): ModelScript {
   return { id, name: id, event, phase: '', text, attributes: {} };
 }
 
-function setup(prefix: string, failingClose = false) {
+function setup(prefix: string, failingClose = false, loginSource?: string) {
   const model = executionFixture(prefix);
   model.document.scripts = [
     script(
       prefix + '_Login',
       'LoginScript',
-      `
+      loginSource ??
+        `
       var status = session.getStatus();
       if (status === 'ACT') {
         var startupBinding = 'binding:' + session.getSessionID();
@@ -150,6 +151,33 @@ test('startup ACT state and ACT bindings survive per Session through committed E
   );
   expect(first.login.status).toBe('END');
   expect(second.login.status).toBe('END');
+});
+
+test('each retained LoginScript evaluation gets its own API call budget', async () => {
+  const f = setup(
+    'LoginApiBudget',
+    false,
+    `
+    var status = session.getStatus();
+    if (status === 'ACT') {
+      for (var i = 0; i < 600; i++) session.getToday();
+      session.setAttribute('S11_startApiBudget', 'ok');
+    } else {
+      for (var i = 0; i < 600; i++) session.getToday();
+      session.setAttribute('S11_closeApiBudget', 'ok');
+    }
+    `,
+  );
+
+  const result = await f.login.explicitEnd(() =>
+    committedReceipt(f.db, f.document, f.table.id, 'api-budget'),
+  );
+
+  expect(result).toMatchObject({ kind: 'ended', status: 'END' });
+  expect(f.session.attributes).toMatchObject({
+    S11_startApiBudget: 'ok',
+    S11_closeApiBudget: 'ok',
+  });
 });
 
 test('only a native 99 close sticks across child 00 and rollback; overwritten live Map code does not', async () => {
