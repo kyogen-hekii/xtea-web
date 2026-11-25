@@ -2227,6 +2227,38 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 5: SELECT parses Unicode MSEQ argument digits like Integer.parseInt (imported=%s; XF200.java:1185–1208; XFUtility.java:6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqUnicodeArgument' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'wrong'],
+        ['2', 'selected by Unicode argument'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '٢' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by Unicode argument' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 5: SELECT rejects an out-of-range MSEQ index instead of reading the draft value (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
   async (imported) => {
     const h = createHarness('U7MseqSelectRange' + imported, imported, (doc) => {
@@ -2291,7 +2323,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 5: SELECT reads MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  'U7 row 5: SELECT reads Unicode MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
   async (imported) => {
     const h = createHarness('U7MseqSelectBr' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -2299,7 +2331,7 @@ test.each([false, true])(
       seq.attributes.TypeOptions = 'MSEQ';
       table.fields = [seq, newField('LABEL', 'Label')];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
-      table.scripts = [script('br', 'BR', `T_SEQ.setValue('2');`)];
+      table.scripts = [script('br', 'BR', `T_SEQ.setValue('٢');`)];
       doc.tables.push(table);
       doc.functions.push(newFunction('FORM', table, 'XF200'));
     });
