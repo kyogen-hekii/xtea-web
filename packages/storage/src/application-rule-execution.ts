@@ -2835,7 +2835,8 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const ownerFunction = this.document.functions.find((fn) => fn.id === this.functionId);
     const owner = ownerFunction?.type ?? '';
-    const ownerTable = ownerFunction && this.document.tables.find((table) => table.id === ownerFunction.table);
+    const ownerTable =
+      ownerFunction && this.document.tables.find((table) => table.id === ownerFunction.table);
     const fieldSources =
       owner === 'XF200'
         ? [

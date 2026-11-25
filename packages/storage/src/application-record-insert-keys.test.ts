@@ -3057,14 +3057,15 @@ test.each([false, true])(
           ...keyComboDialog(state).values,
           'ATTACHMENTS.ID': '1',
           'ATTACHMENTS.FILE': 'QVE9PQ==',
-          'ATTACHMENTS.EXT': 'table-extension',
-          'R.EXT': 'reference-extension',
+          'ATTACHMENTS.EXT': 'table',
+          'R.EXT': 'ref',
         },
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
-      expect(submitted.error ?? submitted.pending?.dialog.message).toBeFalsy();
+      expect(submitted.error).toBeUndefined();
+      expect(submitted.pending?.dialog.message).toContain('まだ保存していません');
       expect(keyComboDialog(submitted).values).toMatchObject({
-        'ATTACHMENTS.EXT': 'table-extension',
+        'ATTACHMENTS.EXT': 'table',
       });
     } finally {
       await h.close();
