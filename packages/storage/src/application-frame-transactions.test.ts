@@ -977,11 +977,16 @@ for (const imported of [false, true])
   for (const ending of [
     'open',
     'closing',
+    'field error open',
+    'field error closing',
     'explicit child',
     'automatic conflict',
     'unported',
+    'input refusal',
     'recovery',
     'rule fault',
+    'rule fault + ordinary getter',
+    'rule fault + terminal getter',
     'terminal getter',
   ] as const)
     test(`4c retained XF310 CHECK ${ending}, imported=${imported}`, async () => {
@@ -996,6 +1001,12 @@ for (const imported of [false, true])
       const childId = prefix + '_Rewind';
       const commitId = prefix + '_Commit';
       const key = { TENANT: '2026', CODE: 'A' };
+      const fieldError = ending.startsWith('field error');
+      const inputRefusal = ending === 'input refusal';
+      const nativeClose = ending.endsWith('closing');
+      const bodyFault = ending.startsWith('rule fault');
+      const terminalGetter = ending.endsWith('terminal getter');
+      const recoveryGetter = ending.startsWith('rule fault +');
       const start = (id: string, text: string) => {
         const fn = newFunction(id, document.tables[0]!, 'XF000');
         fn.scripts = [script(text)];
@@ -1005,6 +1016,7 @@ for (const imported of [false, true])
         rootId,
         `const result=session.executeFunction('${fnId}',instance.getParmMap());
         instance.getReturnMap().put('CHECK_CODE',result.get('RETURN_CODE'));
+        if (result.containsKey('RECOVERY_SAW_B')) instance.getReturnMap().put('RECOVERY_SAW_B',result.get('RECOVERY_SAW_B'));
         session.setAttribute('caller','resumed');`,
       );
       start(
@@ -1018,7 +1030,7 @@ for (const imported of [false, true])
           `
         if (${headerId}_TITLE.getValue()==='checked') {
           instance.getReturnMap().put('RETURN_CODE',instance.setStatusMessage('child'));
-          ${ending === 'closing' ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
+          ${nativeClose ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
           instance.getReturnMap().put('HEADER_DONE',true);
         }`,
           'BU',
@@ -1029,14 +1041,21 @@ for (const imported of [false, true])
         if (${headerId}_TITLE.getValue()==='checked') {
           instance.setStatusMessage('summary');
           instance.getReturnMap().put('SUMMARY_DONE',true);
-          ${ending === 'rule fault' ? "throw Error('native CHECK rule fault');" : ''}
           ${
-            ending === 'terminal getter'
+            recoveryGetter || terminalGetter
               ? `Object.defineProperty(${headerId}_TITLE,'warning',{get(){
-            try { instance.commit(); } catch(e) {} return '';
+            ${
+              recoveryGetter
+                ? `const read=instance.createTableOperator('Select','${noteId}');
+              read.addKeyValue('DAY','2026-10-02');
+              instance.getReturnMap().put('RECOVERY_SAW_B',read.next());`
+                : ''
+            }
+            ${terminalGetter ? "try { instance.commit(); } catch(e) {} return '';" : "throw Error('ordinary CHECK recovery getter');"}
           }});`
               : ''
           }
+          ${bodyFault ? "throw Error('native CHECK rule fault');" : ''}
         }`,
           'BU',
           'AS()',
@@ -1045,7 +1064,10 @@ for (const imported of [false, true])
       document.tables[1]!.scripts = [
         script(
           `
-        if (${headerId}_TITLE.getValue()==='checked') instance.setStatusMessage('detail');`,
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.setStatusMessage('detail');
+          ${fieldError ? `${detailId}_LABEL.setError('native CHECK field error');` : ''}
+        }`,
           'BU',
           'AR()',
         ),
@@ -1118,6 +1140,7 @@ for (const imported of [false, true])
         const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
         const trace: string[] = [];
         let projected = 0;
+        let caughtBody: string | undefined;
         let pendingB: ReturnType<typeof snapshot> | undefined;
         const run = new BorrowedXf000Execution(
           {
@@ -1130,8 +1153,12 @@ for (const imported of [false, true])
                 let closing = false;
                 const receiver = new OwnerClose(
                   'XF310',
-                  () => {
+                  (signal) => {
                     closing = true;
+                    if (signal.origin === 'native-catch') {
+                      caughtBody = signal.error.message;
+                      expect(tx.manual(owner, snapshot)).toEqual(durable);
+                    }
                   },
                   { coordinator: tx, owner },
                 );
@@ -1157,6 +1184,11 @@ for (const imported of [false, true])
                       ),
                     ).toBe(1),
                   );
+                const writeB = () => {
+                  expect(live()).toEqual(durable);
+                  insert('02', 'B');
+                  pendingB = live();
+                };
                 let control: Parameters<Parameters<typeof check>[0]['validate']>[0] | undefined;
                 try {
                   // 4c registers the retained tail, not new table-rule VM dispatch.
@@ -1177,14 +1209,13 @@ for (const imported of [false, true])
                       expect(tx.activeEpoch(owner)).not.toBe(before);
                       expect(live()).toEqual(durable);
                       expect(snapshot(observer)).toEqual(durable);
+                      if (inputRefusal) writeB(); // Header BU ran before the missing-row preflight.
                       // 2c tests the actual adoption/alias wire. Leave its code in
                       // the parent CHECK's real Map without setting the parent's flag.
                       return child.returnMap.RETURN_CODE;
                     }
                     if (phase === 'detail') {
-                      expect(live()).toEqual(durable);
-                      insert('02', 'B');
-                      pendingB = live();
+                      writeB();
                       return null;
                     }
                     expect(phase).toBe('summary');
@@ -1203,18 +1234,20 @@ for (const imported of [false, true])
                     revision: loaded.revision,
                     key,
                     header: { TITLE: 'checked' },
-                    rows: loaded.rows.map((row) => ({
-                      operation: 'update',
-                      key: row.key,
-                      revision: row.revision,
-                      values: { LABEL: 'draft label' },
-                    })),
+                    rows: inputRefusal
+                      ? []
+                      : loaded.rows.map((row) => ({
+                          operation: 'update',
+                          key: row.key,
+                          revision: row.revision,
+                          values: { LABEL: 'draft label' },
+                        })),
                   };
                   const checked = await check({
                     isClosing: () => closing,
                     validate: async (controls) => {
                       control = controls;
-                      await retained.writeAsync(input, true);
+                      await controls.validateAggregate(retained, input);
                       if (ending !== 'open') return;
                       // Exercise the optional physical probe before the native tail,
                       // with detached edits against the post-rewind borrowed view.
@@ -1248,11 +1281,25 @@ for (const imported of [false, true])
                       return retained.restore();
                     },
                   });
+                  expect(checked.kind).toBe(
+                    nativeClose || bodyFault
+                      ? 'closed'
+                      : fieldError || inputRefusal || ending === 'recovery'
+                        ? 'refused'
+                        : 'checked',
+                  );
                   if (checked.kind === 'closed') return checked.result;
                   if (checked.kind === 'checked') {
                     expect(checked.offer.header.values[headerId + '.TITLE']).toBe('checked');
                     expect(checked.offer.rows[0]!.values[detailId + '.LABEL']).toBe('draft label');
-                  } else expect(checked.error.message).toBe('ordinary recovery refusal');
+                  } else
+                    expect(checked.error.message).toBe(
+                      fieldError
+                        ? 'native CHECK field error'
+                        : inputRefusal
+                          ? '読み込んだ明細が不足しています。削除する行は削除として指定してください。'
+                          : 'ordinary recovery refusal',
+                    );
                   return { ...rules.snapshotMaps(true), normalErrorReturn: true };
                 } finally {
                   close();
@@ -1273,25 +1320,40 @@ for (const imported of [false, true])
           expect(await run.start()).toBe(outcome);
           outcome = await run.retryCheckpoint('CHECK retry', outcome.conflict);
         }
-        const failed = ending === 'unported' || ending === 'terminal getter';
+        const failed = ending === 'unported' || terminalGetter;
+        const diagnostics = bodyFault ? [expect.stringContaining('native CHECK rule fault')] : [];
+        expect(outcome.diagnostics).toEqual(diagnostics);
+        if (bodyFault) expect(caughtBody).toContain('native CHECK rule fault');
+        else expect(caughtBody).toBeUndefined();
         if (failed) {
           expect(outcome.kind).toBe('failed');
           if (outcome.kind !== 'failed') throw Error('expected terminal CHECK');
           expect(isTerminalHostError(outcome.error)).toBe(true);
+          if (terminalGetter) expect(outcome.error.message).toContain('commit');
+          if (recoveryGetter)
+            expect(workspace.calls.slice(-3)).toEqual(['rewind', 'trial', 'discard']);
           expect(session.attributes.caller).toBeUndefined();
         } else {
           if (outcome.kind === 'failed') throw outcome.error;
           expect(outcome).toMatchObject({
             kind: 'returned',
-            diagnostics:
-              ending === 'rule fault' ? [expect.stringContaining('native CHECK rule fault')] : [],
-            result: { returnMap: { CHECK_CODE: ending === 'closing' ? '00' : '99' } },
+            result: { returnMap: { CHECK_CODE: nativeClose ? '00' : '99' } },
           });
+          if (recoveryGetter) {
+            expect(outcome.kind === 'returned' && outcome.result.returnMap.RECOVERY_SAW_B).toBe(
+              false,
+            );
+            expect(workspace.calls.slice(-2)).toEqual(['rewind', 'trial']);
+          }
           expect(session.attributes.caller).toBe('resumed');
         }
-        expect(trace).toEqual(['child', 'detail', 'summary']);
+        expect(trace).toEqual(inputRefusal ? ['child'] : ['child', 'detail', 'summary']);
         const commits =
-          ending === 'explicit child' ? 2 : ['open', 'automatic conflict'].includes(ending) ? 1 : 0;
+          ending === 'explicit child'
+            ? 2
+            : ['open', 'field error open', 'automatic conflict'].includes(ending)
+              ? 1
+              : 0;
         expect(outcome.receipts).toEqual(workspace.receipts);
         expect(outcome.receipts).toHaveLength(commits);
         expect(session.attributes.explicit).toBe(
@@ -1344,12 +1406,16 @@ for (const imported of [false, true])
           expect.objectContaining({ record_key: '["2026-10-02"]', token: expect.any(String) }),
         ]);
         expect(snapshot(observer)).toEqual(commits ? liveB : durable);
-        expect(snapshot(db)).toEqual(commits || ending === 'recovery' ? liveB : durable);
+        expect(snapshot(db)).toEqual(
+          commits || inputRefusal || ending === 'recovery' ? liveB : durable,
+        );
         expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(
-          ['closing', 'rule fault'].includes(ending) ? 3 : 2,
+          nativeClose || bodyFault ? 3 : 2,
         );
         expect(workspace.calls.filter((call) => call === 'discard')).toHaveLength(failed ? 1 : 0);
-        expect(projected).toBe(['closing', 'rule fault'].includes(ending) || failed ? 0 : 1);
+        expect(projected).toBe(
+          nativeClose || bodyFault || fieldError || inputRefusal || failed ? 0 : 1,
+        );
       } finally {
         cleanup?.();
         await store.closeExecutions();
@@ -1377,10 +1443,21 @@ test.each(['record', 'SubList error', 'main closing', 'field count'] as const)(
       NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['childAdapters']>['XF110']
     >;
     let pending: ReturnType<typeof f.pending> | undefined;
+    let offerCalls = 0;
+    let mainError = false;
     const adapter: Adapter = async (fn, { owner }, _parameters, _transfer, register) => {
       pending = f.tx.manual(owner, f.pending);
       const binding = { coordinator: f.tx, owner };
-      const main = new OwnerClose(fn.type, () => {}, binding);
+      const main = new OwnerClose(
+        fn.type,
+        (signal) => {
+          expect(signal.origin).toBe('sublist-error');
+          expect(f.committed()).toEqual(pending); // NEXT happens after the CHECK commit.
+          expect(f.workspace.receipts).toHaveLength(1);
+          mainError = true;
+        },
+        binding,
+      );
       let sublistError = false;
       const sublist = record
         ? undefined
@@ -1420,11 +1497,24 @@ test.each(['record', 'SubList error', 'main closing', 'field count'] as const)(
           expect(sublistError).toBe(scenario === 'SubList error');
           if (scenario === 'field count') throw new FieldValidationError('ordinary field error');
         },
-        offer: () => ({ checked: true }),
+        offer: () => {
+          offerCalls++;
+          return { checked: true };
+        },
       });
       expect(result.kind).toBe(
-        scenario === 'main closing' ? 'closed' : scenario === 'field count' ? 'refused' : 'checked',
+        scenario === 'main closing' || scenario === 'SubList error'
+          ? 'closed'
+          : scenario === 'field count'
+            ? 'refused'
+            : 'checked',
       );
+      if (scenario === 'SubList error')
+        expect(result).toMatchObject({
+          kind: 'closed',
+          result: { normalErrorReturn: true, returnMap: { RETURN_CODE: '99' } },
+        });
+      if (result.kind === 'closed') return result.result;
       if (result.kind === 'refused') expect(result.error.message).toBe('ordinary field error');
       rules.mergeReturnMap({ CHECK_TAIL: result.kind });
       return { ...rules.snapshotMaps(true), normalErrorReturn: false };
@@ -1443,6 +1533,8 @@ test.each(['record', 'SubList error', 'main closing', 'field count'] as const)(
       const outcome = await run.start();
       if (outcome.kind === 'failed') throw outcome.error;
       expect(outcome.kind).toBe('returned');
+      expect(offerCalls).toBe(record ? 1 : 0);
+      expect(mainError).toBe(scenario === 'SubList error');
       const committed = !record && scenario !== 'main closing';
       expect(f.workspace.calls).toEqual(
         record ? [] : committed ? ['commit', 'rebase'] : ['rewind'],

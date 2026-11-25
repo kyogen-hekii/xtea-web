@@ -47,6 +47,7 @@ import {
   sourceField,
   reportDefinition,
   type BatchDialog,
+  type AggregateWrite,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -126,6 +127,7 @@ import {
   HeaderInvocation,
   AggregateFrame,
   AggregateStorageWriteError,
+  isAggregateCheckDiagnostic,
   loadAggregateAsync,
   applicationFieldOptions,
   validateAggregateAdditionDraft,
@@ -483,6 +485,7 @@ type BorrowedFrame = Readonly<{
   checkView?: DatabaseSync;
 }>;
 type RetainedCheckControls = Readonly<{
+  validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
   callXf000: (
     functionId: string,
     parameters?: ScriptParameters,
@@ -917,7 +920,7 @@ export class BorrowedXf000Execution {
         if (closed || active) throw terminalHostError(new Error('Retained CHECK is not idle.'));
         active = true;
         try {
-          return await this.#retainedCheck(bound, db, rules, projection, sublist ?? main, program);
+          return await this.#retainedCheck(bound, db, rules, projection, main, sublist, program);
         } finally {
           active = false;
         }
@@ -942,9 +945,11 @@ export class BorrowedXf000Execution {
     db: DatabaseSync,
     rules: RuleExecution,
     projection: RegisteredOfferProjection,
-    receiver: OwnerClose,
+    main: OwnerClose,
+    sublist: OwnerClose | undefined,
     { isClosing, validate, offer }: RetainedCheckProgram<T>,
   ): Promise<RetainedCheckResult<T>> {
+    const receiver = sublist ?? main;
     const { functionId } = bound;
     const { document } = this.#options;
     const authorize = () => {
@@ -958,6 +963,33 @@ export class BorrowedXf000Execution {
       return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
     };
     let validating = true;
+    let recoverAggregate: (() => void) | undefined;
+    let validatedAggregate = false;
+    const reconcile = () => {
+      const recover = recoverAggregate;
+      recoverAggregate = undefined;
+      recover?.();
+    };
+    const isRecoverable = (error: unknown): error is StorageError =>
+      error instanceof StorageError && (error.status === 409 || error.status === 422);
+    const closed = (): RetainedCheckResult<T> => {
+      // An ordinary recovery getter cannot replace a native close. Still run
+      // recovery on the replacement epoch, where a terminal refusal stays fatal.
+      try {
+        if (recoverAggregate) projectRetainedCheck(db, projection, reconcile);
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        if (!isRecoverable(error)) throw error;
+      }
+      if (sublist?.lastSignal) {
+        // SubList CHECK does not overwrite ERROR with UPDATE. NEXT consumes
+        // ERROR on the main receiver only after the SubList's SQL tail.
+        rules.setBatchEditing(false);
+        rules.signalOwnerClose(main, { origin: 'sublist-error' });
+      }
+      return { kind: 'closed', result: projectRetainedCheck(db, projection, maps) };
+    };
     const guestTurn = () => {
       if (!validating) throw terminalHostError(new Error('Expired retained CHECK rule turn.'));
       try {
@@ -968,6 +1000,21 @@ export class BorrowedXf000Execution {
       }
     };
     const controls: RetainedCheckControls = Object.freeze({
+      validateAggregate: async (frame, input) => {
+        guestTurn();
+        if (
+          receiver.kind !== 'XF310' ||
+          validatedAggregate ||
+          frame.rules !== rules ||
+          frame.db !== db ||
+          frame.functionId !== functionId
+        )
+          throw this.#terminal(new Error('Invalid retained aggregate CHECK frame.'));
+        validatedAggregate = true;
+        await frame.validateRetainedCheck(input, (recover) => {
+          recoverAggregate = recover;
+        });
+      },
       callXf000: async (functionId, parameters = {}, transfer) => {
         guestTurn();
         try {
@@ -1011,36 +1058,50 @@ export class BorrowedXf000Execution {
       authorize();
       if ((receiver.kind === 'XF110_SubList') !== rules.inBatchEditing)
         throw new Error('Retained CHECK does not own the active rule receiver.');
+      let bodyFault: RuleScriptError | undefined;
       let diagnostic: StorageError | undefined;
+      let refusal: StorageError | undefined;
       try {
         await validate(controls);
       } catch (error) {
         if (this.#failure || projection.failure || isTerminalHostError(error))
           throw this.#failure ?? projection.failure ?? error;
-        authorize();
-        if (isRuleBodyError(error)) {
-          this.#rewind(bound);
-          authorize();
-          rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
-          this.#diagnostics.push(boundedConsoleText(error.message).text);
-          return { kind: 'closed', result: projectRetainedCheck(db, projection, maps) };
-        }
-        // A native field count still reaches the normal tail. A general
-        // input/serialization refusal does not authorize a checkpoint.
-        if (error instanceof FieldValidationError) diagnostic = error;
-        else if (error instanceof StorageError && [409, 422].includes(error.status))
-          return { kind: 'refused', error };
+        if (isRuleBodyError(error)) bodyFault = error;
+        // XF310 wraps genuine native validation exits. A general input or
+        // serializer refusal does not nominate a normal CHECK checkpoint.
+        else if (
+          (receiver.kind === 'XF310' && isAggregateCheckDiagnostic(error)) ||
+          (receiver.kind !== 'XF310' && error instanceof FieldValidationError)
+        )
+          diagnostic = error;
+        else if (isRecoverable(error)) refusal = error;
         else throw error;
       } finally {
         validating = false;
       }
       authorize();
-      const closing = isClosing();
-      let result: RetainedCheckResult<T>;
+      if (bodyFault) {
+        // XF310:1771–1776. Rewind before recovery (which may itself refuse).
+        this.#rewind(bound);
+        authorize();
+        rules.signalOwnerClose(receiver, { origin: 'native-catch', error: bodyFault });
+        this.#diagnostics.push(boundedConsoleText(bodyFault.message).text);
+        return closed();
+      }
+      if (!refusal && isClosing()) {
+        // XF200 CHECK is not the AC/AU tail (:1581,1684).
+        if (receiver.kind !== 'XF200') this.#rewind(bound);
+        authorize();
+        return closed();
+      }
+      const sublistError = !!sublist?.lastSignal;
+      let result: RetainedCheckResult<T> | { kind: 'sublist-error' };
       try {
         result = projectRetainedCheck(db, projection, () => {
-          const snapshot = maps();
-          if (closing) return { kind: 'closed', result: snapshot };
+          reconcile();
+          if (refusal) return { kind: 'refused', error: refusal };
+          maps(); // Validate live Maps before requesting a checkpoint.
+          if (sublistError) return { kind: 'sublist-error' };
           if (diagnostic) return { kind: 'refused', error: diagnostic };
           const ready = offer();
           if (ready instanceof Promise)
@@ -1050,22 +1111,20 @@ export class BorrowedXf000Execution {
       } catch (error) {
         if (this.#failure || projection.failure || isTerminalHostError(error))
           throw this.#failure ?? projection.failure ?? error;
-        if (error instanceof StorageError && [409, 422].includes(error.status)) {
+        if (isRecoverable(error)) {
           authorize();
           return { kind: 'refused', error };
         }
         throw error;
       }
       authorize();
-      // XF200 CHECK is not the AC/AU write tail (:1581,1684); it
-      // makes no automatic transaction decision, even on deferred close.
-      if (receiver.kind === 'XF200') return result;
-      // XF310:1764–1769; XF110_SubList:1449–1452. The source reached
-      // the action tail. A child99, rewind or dirty flag cannot veto it.
-      if (closing) this.#rewind(bound);
-      else await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
-      authorize();
-      return result;
+      if (!refusal && receiver.kind !== 'XF200') {
+        // XF310:1764–1769; XF110_SubList:1449–1452. Main's closing flag
+        // (not Map99 or SubList ERROR) decides the reached CHECK checkpoint.
+        await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        authorize();
+      }
+      return result.kind === 'sublist-error' ? closed() : result;
     } catch (cause) {
       throw this.#terminal(cause);
     } finally {

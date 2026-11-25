@@ -18,6 +18,7 @@ type OwnerCloseTransaction = Readonly<{
 
 export type OwnerCloseSignal =
   | Readonly<{ origin: 'setter' }>
+  | Readonly<{ origin: 'sublist-error' }>
   | Readonly<{ origin: 'operator-constructor'; diagnostic: string }>
   | Readonly<{ origin: 'native-catch' | 'evaluator-field'; error: Error }>;
 

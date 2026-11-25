@@ -5971,6 +5971,20 @@ export class AggregateFrame {
     }
   }
 
+  /** Private retained CHECK: hand reconciliation to the owner before any
+   * guest getter can run. The borrowed action settles a native body fault first. */
+  async validateRetainedCheck(input: AggregateWrite, deferRecovery: (recover: () => void) => void) {
+    if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
+    if (input.rows.some((row) => row.operation === 'delete'))
+      throw terminalHostError(new Error('Unported retained CHECK removal.'));
+    const accepted = structuredClone(this.accepted);
+    deferRecovery(() => this.retainWriteOffer(accepted, true, false));
+    await runRuleStepsAsync(
+      this.rules,
+      aggregateWriteSteps(this.db, this.functionId, input, this, accepted, true),
+    );
+  }
+
   private retainWriteOffer(accepted: AppAggregate, checkOnly: boolean, completed: boolean) {
     // Reconciliation getters are not part of the checked program. Keep their
     // speculative writes separate from the normal-end CHECK publication.
@@ -6768,6 +6782,11 @@ class AggregateAutomaticCheckDiagnostic extends StorageError {
   ) {
     super(error.message, error.status, error.field);
   }
+}
+
+/** A CHECK that reached its native diagnostic exit, not an arbitrary input 422. */
+export function isAggregateCheckDiagnostic(error: unknown): error is StorageError {
+  return error instanceof AggregateAutomaticCheckDiagnostic;
 }
 
 type AggregateWriteResult = {
