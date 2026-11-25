@@ -1579,10 +1579,12 @@
           "summary": "36条件の証拠と未解決差を見直し、機能台帳と実装状況を更新する。",
           "status": "in_progress",
           "evidence": [
-            "docs/milestones/m1-criteria-audit.md"
+            "docs/milestones/m1-criteria-audit.md",
+            "docs/tasks/W09-live-update-1126.md"
           ],
           "commits": [],
           "notes": [
+            "2026-11-26 W09: user-authorized live update. main fb22b29f served on 4317 from a copy of the 2026-10-05 migration bundle (the backup). The original project a76db0c8 was opened by the new version: 58 business tables / 744 rows, normalized business hash 900a7179…, 61 management rows and draft/active revision 2/2, unchanged before and after; data.sqlite3 byte-identical. Final reconciliation and the separate whole-platform estimate remain, and G08.4 completes last.",
             "Final integration b95f50a2: W09 remains in_progress. The recorded 4317 instance ran under another user profile, and neither it nor the 58-table / 744-row data are available on this machine. No update or new measurement. Obtain access and authorization, then take a recoverable snapshot and compare full normalized rows, definitions/assets and draft/active revisions before and after the update. Historical verificationHistory/R18-e839366 is not a current observation. Final ledger reconciliation and a separate whole-platform estimate remain coordinator work."
           ]
         }

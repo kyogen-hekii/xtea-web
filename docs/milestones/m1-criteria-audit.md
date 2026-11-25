@@ -16,7 +16,7 @@ Final-integration baseline: main `b95f50a20c049bb2db6b7f0ad6f779a66c66ce3f`. The
 | G02.2 | verified | W04 caught-99/cancel, W05 four-outcome R30 audit and the captured U4 typed INSERT keys evidenced. |
 | G08.2 | in_progress | Public U6 and W12 numerics resolved; public owner comparisons, U7 known differences and W20 crosswalk reconciliation remain. |
 | G08.3 | verified | Clean, fresh, integration-eligible full verdict at the exact tip; S01 branch resource work is after M1. |
-| G08.4 | in_progress | Authorized W09 update and before/after observation require the external 4317 instance and original data; final reconciliation/report not complete. |
+| G08.4 | in_progress | W09 live update and data invariance evidenced 2026-11-26 ([record](../tasks/W09-live-update-1126.md)); final reconciliation and the separate whole-platform estimate remain, and G08.4 completes last. |
 
 ## Classification and scope
 
@@ -1115,6 +1115,12 @@ For all three rows, [the owner-close design §4/§5 and real-workspace gates](..
 
 ### G08.4 — `in_progress`
 
-W09 still needs access to the running **4317** instance and the original **58-table / 744-row** data: the recorded instance ran under another user profile and neither is available on this machine. The old `progress.json#/verificationHistory/R18-e839366` counts, hash and draft/active revision 2 are historical, not current observations. With authorization and access, take a recoverable snapshot, record fresh full normalized data/definitions/assets and revisions before and after updating the accepted build, and record the result/recovery. The coordinator still owns final evidence/ledger reconciliation and the separate whole-platform estimate; 31/36 is a criterion count, not an estimate or milestone completion.
+**W09 update (2026-11-26):** the live-update and data-invariance part is evidenced in [W09-live-update-1126](../tasks/W09-live-update-1126.md).
+- The user authorized the update and supplied the 2026-10-05 migration bundle as the source data and backup.
+- Main `fb22b29f` was built and served on 4317 from a copy in the default data directory.
+- The original project `a76db0c8` ("受注生産（全データ・移植確認）") was opened by the new version. Before and after: 58 business tables / 744 rows, business hash `900a7179…`, management 61 rows, and draft/active revision 2/2, all identical; `data.sqlite3` is byte-identical.
+- The definition-only project `2f812568` gained the empty asset tables, with its existing rows unchanged. The other 19 databases are unchanged.
+
+The coordinator still owns the final evidence/ledger reconciliation and the separate whole-platform estimate. G08.4 completes last, after the other criteria. 31/36 is a criterion count, not an estimate or milestone completion.
 
 **Documentation checks:** `packages/model/src/o09-comparison.test.ts` (the catalog guard reads `progress.json`'s capability union), 83/83 passed. Parsed `progress.json` to confirm the 36 unchanged criterion IDs, 31 verified and the first remaining criterion (`G00.2`); matched the gate's exact SHA and scope against main. `npm run check` (12 existing lint warnings) and `git diff --check` passed.
