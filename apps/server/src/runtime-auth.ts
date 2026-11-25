@@ -1708,32 +1708,32 @@ export class RuntimeSessions {
     if (input.instance !== this.recoveryInstance) {
       // Only this host can admit runtime sessions; a different generation has
       // released the OS lock regardless of whether its PID has since been reused.
-      await this.waitForRevocations();
-      return this.sessionLifetime(principal) ? 'ended' : undefined;
-    }
-    const current = this.sessions.get(principal.sessionKey);
-    if (current?.lifetime === input.lifetime) return 'current';
-    const found = [...this.sessions].find(
-      ([, session]) =>
-        session.lifetime === input.lifetime &&
-        session.project === principal.project &&
-        session.snapshot.user.id === principal.id,
-    );
-    if (found) {
-      // Invalid/expired snapshots revoke synchronously here and still need a drain.
-      const active = this.resolveKey(found[0], false);
-      if (active && !end) return 'alive';
-      if (active) this.revoke(found[0]);
-    }
-    if (this.store.sessionWorkspaceRootsEnabled) {
-      // An expired old lifetime can already be absent from the auth map while
-      // its workspace is still draining. The intent names that exact lifetime.
-      const key =
-        found?.[0] ??
-        [...this.revocations].find(([, pending]) => pending.lifetime === input.lifetime)?.[0];
-      if (key) await this.waitForRequestRevocations(key);
       await this.waitForRequestRevocations(principal.sessionKey);
-    } else await this.waitForRevocations();
+    } else {
+      const current = this.sessions.get(principal.sessionKey);
+      if (current?.lifetime === input.lifetime) return 'current';
+      const found = [...this.sessions].find(
+        ([, session]) =>
+          session.lifetime === input.lifetime &&
+          session.project === principal.project &&
+          session.snapshot.user.id === principal.id,
+      );
+      if (found) {
+        // Invalid/expired snapshots revoke synchronously here and still need a drain.
+        const active = this.resolveKey(found[0], false);
+        if (active && !end) return 'alive';
+        if (active) this.revoke(found[0]);
+      }
+      if (this.store.sessionWorkspaceRootsEnabled) {
+        // An expired old lifetime can already be absent from the auth map while
+        // its workspace is still draining. The intent names that exact lifetime.
+        const key =
+          found?.[0] ??
+          [...this.revocations].find(([, pending]) => pending.lifetime === input.lifetime)?.[0];
+        if (key) await this.waitForRequestRevocations(key);
+      }
+      await this.waitForRequestRevocations(principal.sessionKey);
+    }
     // A caller revoked while the old session drained receives no evidence.
     if (!this.sessionLifetime(principal)) {
       await this.waitForRequestRevocations(principal.sessionKey);
