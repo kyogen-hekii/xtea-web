@@ -54,11 +54,19 @@ export function borrowedXf000Fixture(
   child = '',
   shared = '',
   childKind: 'XF000' | 'XF100' | 'XF110' = 'XF000',
+  timer?: {
+    root?: string;
+    child?: string;
+    clock: NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['consoleClock']>;
+  },
 ) {
   const authored = executionFixture(prefix);
   const { table } = borrowedIds;
   authored.root.scripts = [script(root)];
   authored.child.scripts = [script(child)];
+  if (timer?.root) authored.root.attributes.TimerOption = timer.root;
+  if (timer?.child) authored.child.attributes.TimerOption = timer.child;
+  const timerXml = (option?: string) => (option ? ` TimerOption="${xmlText(option)}"` : '');
   if (childKind !== 'XF000') {
     const fn = newFunction(borrowedIds.child, authored.table, childKind);
     fn.scripts = [{ ...script(child), event: 'BR', phase: 'BR()' }];
@@ -70,10 +78,10 @@ export function borrowedXf000Fixture(
     ];
   const xml = `<System Name="Borrowed XF000" ID="${prefix}"${shared ? ` ScriptFunctions="${xmlText(shared)}"` : ''}>
     <Table ID="${table}" Name="Rows"><Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="COUNT" Type="INTEGER" Size="8"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/></Table>
-    <Function ID="${borrowedIds.root}" Name="${borrowedIds.root}" Type="XF000" Script="${xmlText(root)}"/>
+    <Function ID="${borrowedIds.root}" Name="${borrowedIds.root}" Type="XF000"${timerXml(timer?.root)} Script="${xmlText(root)}"/>
     ${
       childKind === 'XF000'
-        ? `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="XF000" Script="${xmlText(child)}"/>`
+        ? `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="XF000"${timerXml(timer?.child)} Script="${xmlText(child)}"/>`
         : `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="${childKind}" PrimaryTable="${table}"><Column DataSource="${table}.ID"/><Script Name="Return" EventP="BR" EventR="BR()" Text="${xmlText(child)}"/></Function>`
     }
     <Function ID="${prefix}_Edit" Name="Edit" Type="XF200" PrimaryTable="${table}"><Field DataSource="${table}.ID"/><Field DataSource="${table}.COUNT"/><Field DataSource="${table}.NOTE"/></Function>
@@ -161,6 +169,7 @@ export function borrowedXf000Fixture(
         coordinator: tx,
         classifyOperator: classifyTableOperatorConstruction,
         authorize,
+        consoleClock: timer?.clock,
         childAdapters:
           childKind !== 'XF000'
             ? {

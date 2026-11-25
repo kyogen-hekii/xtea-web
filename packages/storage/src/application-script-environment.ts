@@ -154,8 +154,13 @@ export function xf000Environment(
           for(let i=0;i<names.length;i++) {
             const name=names[i]; if(!hasOwn(bindings,name)) bindings[name]=host[name];
           }
-          host.instance=instance;
-          host.session=session;
+          ${
+            borrowedXf000
+              ? `// Rebind the actual receiver before each entry, without dispatching a guest setter.
+          __wireDefine(host,'instance',{__proto__:null,value:instance,writable:true,configurable:true});
+          __wireDefine(host,'session',{__proto__:null,value:session,writable:true,configurable:true});`
+              : 'host.instance=instance; host.session=session;'
+          }
           if(hasOwn(bindings,'instance')) bindings.instance=instance;
           if(hasOwn(bindings,'session')) bindings.session=session;
           entering=true;
@@ -164,8 +169,9 @@ export function xf000Environment(
         },
         result:()=>__hostRuntimeSnapshot(),
         returnCode:${borrowedXf000 ? '__writeOwnerCloseCode' : "()=>__putHostMapKey(instance.returnMap,'RETURN_CODE','99')"},
-        removeMessage:()=>__deleteHostMapKey(instance.returnMap,'RETURN_MESSAGE'),
-        returnToMenu:()=>__putHostMapKey(instance.returnMap,'RETURN_TO','MENU'),
+        removeMessage:()=>__deleteHostMapKey(${borrowedXf000 ? '__borrowedMaps().returnMap' : 'instance.returnMap'},'RETURN_MESSAGE'),
+        returnToMenu:()=>__putHostMapKey(${borrowedXf000 ? '__borrowedMaps().returnMap' : 'instance.returnMap'},'RETURN_TO','MENU'),
+        ${borrowedXf000 ? "consoleBeforeStartExit:()=>__putHostMapKey(__borrowedMaps().returnMap,'RETURN_CODE','01')," : ''}
         errorReader:()=>__readGuestError,
       };
       return (method,...args)=>call(owner[method],owner,args);

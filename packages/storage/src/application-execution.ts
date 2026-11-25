@@ -71,7 +71,11 @@ import type {
   TransactionFault,
   TransactionOwner,
 } from './application-transaction-coordinator';
-import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
+import type {
+  WorkspaceCommitReceipt,
+  WorkspaceMergeConflict,
+  WorkspaceEpoch,
+} from './application-workspace-port';
 import { authorizeConnection } from './connection-authorization';
 import { operatorInputLimit } from './application-operator-input';
 import { xf000TimerProgram } from './application-script-syntax';
@@ -276,7 +280,9 @@ export function createXf000VmOwner(
   transfer: MapTransfer | undefined,
   bridges: readonly QuickJSHandle[],
   unwrap: (result: ReturnType<QuickJSContext['evalCode']>, label: string) => QuickJSHandle,
-  route?: OwnerCloseRoute & { projection?: RegisteredOfferProjection },
+  route?: OwnerCloseRoute & {
+    projection?: RegisteredOfferProjection | (() => RegisteredOfferProjection | undefined);
+  },
   replay?: Readonly<{
     db: DatabaseSync;
     document: ModelDocument;
@@ -287,17 +293,18 @@ export function createXf000VmOwner(
   borrowed?: BorrowedXf000Bridges,
 ) {
   const boundOwner = route?.receiver();
-  const projection = route?.projection;
+  const projection = () =>
+    typeof route?.projection === 'function' ? route.projection() : route?.projection;
   if (
     borrowed &&
     (boundOwner?.kind !== 'XF000' ||
       !boundOwner.transaction ||
       !route?.withConnection ||
-      !projection ||
+      !projection() ||
       replay)
   )
     throw terminalHostError(new Error('Invalid borrowed XF000 bridge registration.'));
-  if (projection) projection.assertReceiver(boundOwner, route?.db);
+  projection()?.assertReceiver(boundOwner, route?.db);
   const receiver = () => {
     const live = route?.receiver();
     if (live !== boundOwner || (live && live.kind !== 'XF000'))
@@ -305,7 +312,7 @@ export function createXf000VmOwner(
     return live;
   };
   const rememberFailure = (error: Error) => {
-    const failure = projection?.poison(error) ?? error;
+    const failure = projection()?.poison(error) ?? error;
     route?.rememberFailure(failure);
     return failure;
   };
@@ -313,14 +320,14 @@ export function createXf000VmOwner(
     route &&
     new OwnerCloseBridge(vm, {
       ...route,
-      serialization: () => projection?.serializing === true || route.serialization?.() === true,
-      failure: () => projection?.failure ?? route.failure?.(),
+      serialization: () => projection()?.serializing === true || route.serialization?.() === true,
+      failure: () => projection()?.failure ?? route.failure?.(),
       rememberFailure,
       guard: (signal) => {
         route.guard(signal);
         // The borrowed connection check is itself within coordinator.manual.
         // Do not try to open a second use of the same lease from inside it.
-        if (!route.withConnection) projection?.authorize();
+        if (!route.withConnection) projection()?.authorize();
       },
       receiver,
     });
@@ -329,11 +336,11 @@ export function createXf000VmOwner(
   try {
     const refuse = (operation: string): never => {
       const error =
-        projection?.failure ??
+        projection()?.failure ??
         route?.failure?.() ??
         terminalHostError(
           new Error(
-            (projection
+            (projection()
               ? 'Webの画面表示中・未登録の処理では実行できません: '
               : 'Owner close: unported bridge: ') + operation,
           ),
@@ -383,17 +390,18 @@ export function createXf000VmOwner(
       setters[1] = own(
         vm.newFunction('__table', (request) => {
           // 4b registers only this synchronous dispatch, on the scratch image.
-          if (!projection?.serializing) return refuse('TableOperator');
+          const registered = projection();
+          if (!registered?.serializing) return refuse('TableOperator');
           try {
-            projection.assertReceiver(receiver());
+            registered.assertReceiver(receiver());
             const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
-            return vm.newString(JSON.stringify(projection.table(input, functionId) ?? null));
+            return vm.newString(JSON.stringify(registered.table(input, functionId) ?? null));
           } catch (cause) {
             throw rememberFailure(terminalHostError(cause));
           }
         }),
       );
-      if (projection) {
+      if (projection()) {
         setters[6] = own(
           vm.newFunction('__refuseGuestTransport', (detail) => {
             return refuse('transport: ' + primitiveGuestString(vm, detail));
@@ -414,11 +422,12 @@ export function createXf000VmOwner(
     using refuseSessionTableOperator =
       close &&
       vm.newFunction('__refuseSessionTableOperator', () => {
-        const failure = projection?.failure ?? route?.failure?.();
+        const failure = projection()?.failure ?? route?.failure?.();
         if (failure) throw rememberFailure(failure);
         // 2c only ports construction classification on a running owner turn.
         // No private projection may use a Session factory, even to coerce its arguments.
-        if (borrowed && !projection?.serializing) return;
+        const registered = projection();
+        if (borrowed && registered && !registered.serializing) return;
         throw rememberFailure(
           terminalHostError(new Error('Owner close: unported Session TableOperator factory.')),
         );
@@ -436,12 +445,13 @@ export function createXf000VmOwner(
       close.bindMapWriter(unwrap(vm.callFunction(command, vm.undefined, action), 'environment'));
     }
     const snapshot =
-      projection &&
-      route &&
+      route?.projection &&
       ((...updates: string[]) => {
-        projection.assertReceiver(receiver());
+        const registered = projection();
+        if (!registered) return refuse('snapshot outside its turn');
+        registered.assertReceiver(receiver());
         const failure = route.failure?.();
-        if (failure) throw projection.poison(failure);
+        if (failure) throw registered.poison(failure);
         return readXf000Snapshot(
           route.db,
           vm,
@@ -450,15 +460,15 @@ export function createXf000VmOwner(
             const result = vm.callFunction(command!, vm.undefined, name);
             // Some transport callbacks report failures without throwing. Refuse
             // in this same snapshot, even if the getter caught the guest error.
-            const failure = projection.failure ?? route.failure?.();
+            const failure = registered.failure ?? route.failure?.();
             if (failure) {
               (result.error ?? result.value).dispose();
-              throw projection.poison(failure);
+              throw registered.poison(failure);
             }
             return unwrap(result, action);
           },
           updates,
-          projection,
+          registered,
         );
       });
     return { command, close, snapshot };
@@ -479,6 +489,7 @@ type BorrowedReturn = {
 };
 
 type BorrowedFrame = Readonly<{
+  id: string;
   owner: TransactionOwner;
   functionId: string;
   depth: number;
@@ -513,6 +524,51 @@ type RegisterRetainedCheck = (
   run: <T>(program: RetainedCheckProgram<T>) => Promise<RetainedCheckResult<T>>;
   close: () => void;
 }>;
+type BorrowedConsoleMode = 'console' | 'now' | 'schedule';
+type BorrowedConsoleClock = Readonly<{ now: () => number; timeZone: string }>;
+type BorrowedTimerAction =
+  | Readonly<{
+      kind: 'start';
+      time?: string;
+      repeat?: boolean;
+      runNow?: boolean;
+      runOnOffDays?: boolean;
+    }>
+  | Readonly<{ kind: 'due'; generation: number; target: number }>
+  | Readonly<{ kind: 'stop' | 'exit' | 'menu' | 'window' }>;
+
+/** Test-port presentation/transport, never a public execution reply. The
+ * offer object identifies an exact console and step, not a function ID. */
+export type BorrowedConsoleOffer = Readonly<{
+  id: string;
+  functionId: string;
+  stepId: string;
+  mode: BorrowedConsoleMode;
+  title: string;
+  visible: boolean;
+  executed: boolean;
+  canStart: boolean;
+  lines: readonly string[];
+  schedule?: Readonly<ConsoleSchedule>;
+}>;
+type BorrowedConsole = {
+  mode: BorrowedConsoleMode;
+  clock: BorrowedConsoleClock;
+  modal: ReturnType<typeof deferred<BorrowedReturn>>;
+  calendar: Pick<RuntimeSession, 'calendarConfigured' | 'offDates'>;
+  visible: boolean;
+  executed: boolean;
+  canStart: boolean;
+  lines: string[];
+  schedule?: ConsoleSchedule;
+};
+type TimerStep = Readonly<{ action: BorrowedTimerAction; schedule?: ConsoleSchedule }>;
+type ParkedConsole = Readonly<{
+  offer: BorrowedConsoleOffer;
+  prepare: (action: BorrowedTimerAction) => TimerStep;
+  admit: () => Error | undefined;
+  next: ReturnType<typeof deferred<TimerStep | undefined>>;
+}>;
 type BorrowedChildAdapter = (
   fn: ModelFunction,
   frame: BorrowedFrame,
@@ -539,9 +595,11 @@ type BorrowedXf000Options = Readonly<{
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
   >;
+  /** Host-only clock/due transport. A borrowed graph without it cannot open a timer. */
+  consoleClock?: BorrowedConsoleClock;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
   authorize: (
-    phase: 'dispatch' | 'commit' | 'retry' | 'replay',
+    phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer',
     functionId: string,
     conflict?: WorkspaceMergeConflict,
   ) => void;
@@ -549,6 +607,8 @@ type BorrowedXf000Options = Readonly<{
 
 type BorrowedTurnOutcome =
   | { kind: 'returned'; result: BorrowedReturn }
+  | { kind: 'console'; console: BorrowedConsoleOffer }
+  | { kind: 'timer-finished'; consoleId: string }
   | { kind: 'merge-conflict'; conflict: WorkspaceMergeConflict; message: string }
   | { kind: 'failed'; error: Error };
 
@@ -571,15 +631,23 @@ const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 
 const unportedBorrow = (api: string) =>
   terminalHostError(new Error('Owner close: unported borrowed XF000 bridge: ' + api));
 
-/** Private non-timer owner turn. Neither ScriptExecution nor any store/HTTP entry
+/** Private XF000 owner turns. Neither ScriptExecution nor any store/HTTP entry
  * constructs this graph. The coordinator owns rights/epochs; the live VM stack
- * owns the continuation. An owner return never ends the Session. */
+ * owns the continuation. A modal return may leave a dormant timer VM but
+ * never an active borrow, and does not end the Session. */
 export class BorrowedXf000Execution {
   readonly #options: BorrowedXf000Options;
   readonly #initial = deferred<BorrowedXf000Outcome>();
   #next = this.#initial;
   #started = false;
+  #rootFinished = false;
   #parked?: ParkedXf000Checkpoint;
+  #consoles = new Map<string, ParkedConsole>();
+  #consoleReplies = new Map<
+    BorrowedConsoleOffer,
+    { action: BorrowedTimerAction; result: Promise<BorrowedXf000Outcome> }
+  >();
+  #timerGeneration = 0;
   #retries = new Map<
     string,
     {
@@ -603,6 +671,7 @@ export class BorrowedXf000Execution {
   ) {
     this.#options = Object.freeze({
       ...options,
+      consoleClock: options.consoleClock && Object.freeze({ ...options.consoleClock }),
       childAdapters: Object.freeze({ ...options.childAdapters }),
     });
     this.#parameters = readCallWireParameters(parameters);
@@ -615,6 +684,44 @@ export class BorrowedXf000Execution {
       void this.#run();
     }
     return this.#initial.promise;
+  }
+
+  consoleOffers() {
+    return [...this.#consoles.values()].map(({ offer }) => {
+      this.#options.authorize('replay', offer.functionId);
+      return offer;
+    });
+  }
+
+  replyConsole(offer: BorrowedConsoleOffer, input: BorrowedTimerAction) {
+    const prior = this.#consoleReplies.get(offer);
+    const waiting = this.#consoles.get(offer.id);
+    if (!prior && waiting?.offer !== offer)
+      throw new StorageError('Stale XF000 console step.', 409);
+    this.#options.authorize(prior ? 'replay' : 'timer', offer.functionId);
+    if (prior) {
+      if (!isDeepStrictEqual(prior.action, input))
+        throw new StorageError('Reused XF000 console step.', 409);
+      return prior.result;
+    }
+    if (this.#failure) throw this.#failure;
+    if (!offer.visible && !this.#rootFinished)
+      throw new StorageError('XF000 console turn is busy.', 409);
+    const action = Object.freeze({ ...input });
+    const step = waiting!.prepare(action);
+    // Admission and authorization precede input and guest code. A competing
+    // Session turn cannot consume this offer, even if the clock is already due.
+    const failure = waiting!.admit();
+    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    this.#consoleReplies.set(offer, { action, result });
+    // An older reply can contain the next offer. A WeakMap would still keep
+    // the entire resulting chain alive through the initial, replayable reply.
+    if (this.#consoleReplies.size > 64)
+      this.#consoleReplies.delete(this.#consoleReplies.keys().next().value!);
+    this.#consoles.delete(offer.id);
+    if (failure) waiting!.next.reject(failure);
+    else waiting!.next.resolve(step);
+    return result;
   }
 
   retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
@@ -665,6 +772,15 @@ export class BorrowedXf000Execution {
   }
 
   #emit(outcome: BorrowedTurnOutcome) {
+    if (outcome.kind === 'failed') {
+      // A terminal graph cannot drive its detached timers again. Dispose the
+      // idle VMs without resuming a guest or asking the port to settle anything.
+      for (const [id, waiting] of this.#consoles) {
+        if (waiting.offer.visible) continue;
+        this.#consoles.delete(id);
+        waiting.next.resolve(undefined);
+      }
+    }
     this.#next.resolve(
       Object.freeze({
         ...outcome,
@@ -687,8 +803,10 @@ export class BorrowedXf000Execution {
   async #run() {
     try {
       const result = await this.#invoke(this.functionId, () => this.#parameters);
+      this.#rootFinished = true;
       this.#emit({ kind: 'returned', result });
     } catch (error) {
+      this.#rootFinished = true;
       this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? this.#terminal(error) });
     }
   }
@@ -774,8 +892,12 @@ export class BorrowedXf000Execution {
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
-    if (fn.type === 'XF000' ? !!fn.attributes.TimerOption : !parent || !adapter)
-      throw unportedBorrow(fn.type + ' child/console');
+    if (fn.type !== 'XF000' && (!parent || !adapter)) throw unportedBorrow(fn.type + ' child');
+    const timer =
+      fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
+    // 4c owns the live CHECK lane; it does not admit another modal owner.
+    if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
+      throw unportedBorrow('XF000 console');
     const issues = functionStartIssues(fn, document);
     if (issues.length)
       throw this.#terminal(
@@ -785,6 +907,7 @@ export class BorrowedXf000Execution {
     const admission = coordinator.borrow(id, parent?.owner);
     if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
     const frame = Object.freeze({
+      id,
       owner: admission.owner,
       functionId,
       depth,
@@ -797,23 +920,34 @@ export class BorrowedXf000Execution {
         authorizeConnection(view);
       });
       const input = parameters();
+      if (timer && timer.kind !== 'none')
+        return await this.#openConsole(frame, fn, timer.kind, input, transfer);
       const result = await (adapter
         ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
         : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
-      const returned = coordinator.retire(frame.owner);
-      if (returned.kind !== 'returned') throw this.#outcomeError('return', returned);
+      this.#returnBorrow(frame);
       return result;
     } catch (cause) {
       const error = this.#terminal(cause);
       // A coordinator fault may have retired this entire stack already.
-      if (coordinator.activeEpoch(frame.owner)) {
-        const failed = coordinator.failOwner(frame.owner, { kind: 'failed', cause: error });
-        if (failed.kind === 'terminal' && failed.cleanup !== undefined)
-          this.#recordCleanupFailure(error, failed.cleanup);
-      }
+      this.#failFrame(frame, error);
       throw error;
     }
+  }
+
+  #failFrame(frame: BorrowedFrame, error: Error) {
+    const { coordinator } = this.#options;
+    if (coordinator.activeEpoch(frame.owner)) {
+      const failed = coordinator.failOwner(frame.owner, { kind: 'failed', cause: error });
+      if (failed.kind === 'terminal' && failed.cleanup !== undefined)
+        this.#recordCleanupFailure(error, failed.cleanup);
+    }
+  }
+
+  #returnBorrow(frame: BorrowedFrame) {
+    const returned = this.#options.coordinator.retire(frame.owner);
+    if (returned.kind !== 'returned') throw this.#outcomeError('return', returned);
   }
 
   #rewind(frame: BorrowedFrame) {
@@ -1133,11 +1267,153 @@ export class BorrowedXf000Execution {
     }
   }
 
+  #openConsole(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    mode: BorrowedConsoleMode,
+    parameters: ScriptParameters,
+    transfer?: MapTransfer,
+  ) {
+    const clock = this.#options.consoleClock!;
+    const modal = deferred<BorrowedReturn>();
+    const calendar = this.#manual(frame, (view) => {
+      const { calendarConfigured, offDates } = runtimeSession(view);
+      return { calendarConfigured, offDates: [...offDates] };
+    });
+    const console: BorrowedConsole = {
+      mode,
+      clock,
+      modal,
+      calendar,
+      visible: true,
+      executed: false,
+      canStart: true,
+      lines: [
+        boundedConsoleText(
+          fn.attributes.TimerMessage ||
+            (mode === 'schedule'
+              ? '指定時刻に実行します。開始を押してください。'
+              : '開始を押すと処理を実行します。'),
+        ).text,
+      ],
+      schedule:
+        mode === 'schedule'
+          ? {
+              time: fn.attributes.TimerOption!,
+              repeat: true,
+              runNow: false,
+              runOnOffDays: false,
+              armed: false,
+              generation: ++this.#timerGeneration,
+              serverNow: clock.now(),
+            }
+          : undefined,
+    };
+    // A single task retains the VM. The ordinary call awaits only its modal
+    // result; the task may still park a future firing after releasing it.
+    void this.#frame(frame, fn, parameters, transfer, console).catch(modal.reject);
+    return modal.promise;
+  }
+
+  #waitConsole(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    console: BorrowedConsole,
+    emit: boolean,
+    target: (schedule: ConsoleSchedule) => number,
+    admit: (stepId: string, epoch?: WorkspaceEpoch) => Error | undefined,
+  ) {
+    const stepId = randomUUID();
+    const { schedule, clock } = console;
+    const offer: BorrowedConsoleOffer = Object.freeze({
+      id: frame.id,
+      functionId: fn.id,
+      stepId,
+      mode: console.mode,
+      title: fn.name,
+      visible: console.visible,
+      executed: console.executed,
+      canStart: console.visible && console.canStart,
+      lines: Object.freeze([...console.lines]),
+      schedule: schedule && Object.freeze({ ...schedule, serverNow: clock.now() }),
+    });
+    let epoch: WorkspaceEpoch | undefined;
+    if (console.visible) {
+      const waiting = this.#options.coordinator.wait(frame.owner, { stepId });
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('console wait', waiting);
+      epoch = waiting.retained.epoch;
+    }
+    const next = deferred<TimerStep | undefined>();
+    this.#consoles.set(frame.id, {
+      offer,
+      next,
+      admit: () => admit(stepId, epoch),
+      prepare: (action) => {
+        const invalid = (reason: string): never => {
+          throw new StorageError(reason, 409);
+        };
+        switch (action.kind) {
+          case 'start': {
+            if (!offer.canStart || schedule?.armed) invalid('XF000 console cannot start.');
+            if (!schedule) return { action };
+            const {
+              time = schedule.time,
+              repeat = schedule.repeat,
+              runNow = schedule.runNow,
+              runOnOffDays = schedule.runOnOffDays,
+            } = action;
+            if (
+              typeof time !== 'string' ||
+              typeof repeat !== 'boolean' ||
+              typeof runNow !== 'boolean' ||
+              typeof runOnOffDays !== 'boolean'
+            )
+              invalid('Invalid XF000 timer settings.');
+            const configured = {
+              ...schedule,
+              time,
+              repeat: !runNow && repeat,
+              runNow,
+              runOnOffDays,
+              armed: !runNow,
+              target: undefined,
+            };
+            return {
+              action,
+              schedule: { ...configured, target: runNow ? undefined : target(configured) },
+            };
+          }
+          case 'due':
+            if (
+              !schedule?.armed ||
+              schedule.generation !== action.generation ||
+              schedule.target !== action.target ||
+              !(clock.now() >= action.target)
+            )
+              invalid('XF000 timer target is early or stale.');
+            return { action };
+          case 'stop':
+            if (!schedule?.armed) invalid('XF000 timer is already stopped.');
+            return { action };
+          case 'exit':
+          case 'menu':
+          case 'window':
+            return { action };
+          default:
+            return invalid('Unknown XF000 console action.');
+        }
+      },
+    });
+    if (emit) this.#emit({ kind: 'console', console: offer });
+    return next.promise;
+  }
+
   async #frame(
     frame: BorrowedFrame,
     fn: ModelFunction,
     parameters: ScriptParameters,
     transfer?: MapTransfer,
+    console?: BorrowedConsole,
   ): Promise<BorrowedReturn> {
     const { document, coordinator } = this.#options;
     const shared = scriptFunctionsText(document.scripts);
@@ -1147,7 +1423,13 @@ export class BorrowedXf000Execution {
     );
     // The coordinator finishes this exact receiver's scope on return and
     // rebinds it on rewind/commit. It has no guest or SQL effects of its own.
-    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    let projection: RegisteredOfferProjection | undefined = new RegisteredOfferProjection(
+      coordinator,
+      frame.owner,
+      document,
+    );
+    const repeatedScript =
+      console?.mode === 'schedule' && source !== undefined ? xf000TimerProgram(source) : undefined;
     const vm = await newAsyncContext();
     vm.runtime.setMemoryLimit(16 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
@@ -1155,7 +1437,7 @@ export class BorrowedXf000Execution {
     let hostPending = false;
     vm.runtime.setInterruptHandler(() => !hostPending && Date.now() > deadline);
     const onGuestTurn = () => {
-      if (hostPending || projection.serializing)
+      if (hostPending || !projection || projection.serializing)
         throw new Error('Borrowed XF000 is not on its guest turn.');
       if (Date.now() > deadline) throw new RuleVMError('スクリプトエンジンを中断しました。');
       if (++this.#operations > 10000)
@@ -1180,6 +1462,9 @@ export class BorrowedXf000Execution {
       }
     };
     let latch = false;
+    let cancelMessage = '';
+    let modalReturned = false;
+    let consoleResult: BorrowedReturn | undefined;
     let dispatchError: NativeFunctionDispatchError | undefined;
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
     let errorReader: QuickJSHandle | undefined;
@@ -1199,11 +1484,11 @@ export class BorrowedXf000Execution {
       using action = vm.newString(name);
       return unwrap(vm.callFunction(boot!.command, vm.undefined, action), name);
     };
-    const snapshot = (): BorrowedReturn => {
+    const snapshot = (...updates: string[]): BorrowedReturn => {
       try {
         // The transfer snapshot is still descriptor-only. Its preflight must
         // stay on the registered lane, rather than the legacy savepoint.
-        const raw = boot!.snapshot!();
+        const raw = boot!.snapshot!(...updates);
         const returnMap = validateReturnMap(readCallWireParameters(raw.returnMap), fn.id);
         return {
           parameters: readCallWireParameters(raw.parameters),
@@ -1217,6 +1502,7 @@ export class BorrowedXf000Execution {
     };
     const closeMessage = (map: ScriptParameters) => {
       if (map.RETURN_MESSAGE != null && map.RETURN_MESSAGE !== '') appendLog(listChildMessage(map));
+      if (console) console.visible = false;
     };
     const nativeClose = (maps: BorrowedReturn) => {
       if (latch) {
@@ -1245,8 +1531,16 @@ export class BorrowedXf000Execution {
         }
         closeMessage(snapshot().returnMap);
       },
-      { coordinator, owner: frame.owner },
+      console ? undefined : { coordinator, owner: frame.owner },
     );
+    if (console) {
+      // The guest setter stays bound to one exact receiver across modal hide.
+      // Only its host-only transaction binding follows an admitted tick borrow.
+      Object.defineProperty(receiver, 'transaction', {
+        get: () => projection && Object.freeze({ coordinator, owner: frame.owner }),
+        configurable: false,
+      });
+    }
     const wire = (value: unknown) => vm.newString(JSON.stringify(value ?? null));
     const unavailable = (name: string) =>
       vm.newFunction(name, () =>
@@ -1257,6 +1551,62 @@ export class BorrowedXf000Execution {
     const appendLog = (text: string) => {
       if (text) this.#logs.push(boundedConsoleText(text).text);
       if (this.#logs.length > 200) this.#logs.shift();
+    };
+    const consoleLine = (text: string, replace = false) => {
+      if (!console || !text) return;
+      if (replace) console.lines.pop();
+      console.lines.push(boundedConsoleText(text).text);
+      if (console.lines.length > 200) console.lines.shift();
+    };
+    const target = (schedule: ConsoleSchedule) => {
+      const parsed = parseTimerOption(schedule.time);
+      if (parsed.kind !== 'schedule') throw new Error('TimerOption: 時刻を指定してください。');
+      const next = nextTimerTarget(parsed.schedule, {
+        timeZone: console!.clock.timeZone,
+        now: console!.clock.now(),
+        repeat: schedule.repeat,
+        alreadyRun: false,
+        runOnOffDays: schedule.runOnOffDays,
+        calendar: {
+          configured: console!.calendar.calendarConfigured,
+          offDates: console!.calendar.offDates,
+        },
+      });
+      if (next === undefined) throw new Error('次のタイマー時刻がありません。');
+      return next;
+    };
+    const stop = () => {
+      if (!console?.schedule?.armed) return;
+      console.schedule = {
+        ...console.schedule,
+        armed: false,
+        generation: ++this.#timerGeneration,
+        target: undefined,
+      };
+      console.canStart = true;
+      consoleLine('タイマーを停止しました。');
+    };
+    const admit = (stepId: string, epoch?: WorkspaceEpoch) => {
+      // A hidden repeat has no parked use-right and does not borrow from the
+      // caller that already returned. Every accepted step serializes with other turns.
+      const outcome =
+        epoch !== undefined
+          ? coordinator.resume(frame.owner, { stepId, epoch })
+          : coordinator.borrow(frame.id);
+      if (outcome.kind === 'refused')
+        throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
+      if (outcome.kind !== 'owned' && outcome.kind !== 'resumed')
+        return this.#outcomeError('console admission', outcome);
+      try {
+        if (outcome.kind === 'owned') {
+          frame = Object.freeze({ ...frame, owner: outcome.owner, depth: 0 });
+          projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+        }
+        this.#authorize('dispatch', frame.functionId);
+        this.#manual(frame, checkConnection);
+      } catch (error) {
+        return this.#terminal(error);
+      }
     };
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
@@ -1370,10 +1720,15 @@ export class BorrowedXf000Execution {
                 break;
               case 'cancel':
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)
+                if (input.args[0]) cancelMessage = String(input.args[0]);
                 appendLog(String(input.args[0] ?? ''));
                 break;
-              case 'log':
               case 'status':
+                if (console?.visible)
+                  consoleLine(String(input.args[0] ?? ''), input.args[1] === true);
+                else appendLog(String(input.args[0] ?? ''));
+                break;
+              case 'log':
                 appendLog(String(input.args[0] ?? ''));
                 break;
               default:
@@ -1418,7 +1773,7 @@ export class BorrowedXf000Execution {
         {
           receiver: () => receiver,
           withConnection: (check) => this.#manual(frame, check),
-          projection,
+          projection: console ? () => projection : projection,
           guard: onGuestTurn,
           failure: () => this.#failure,
           rememberFailure: (error) => {
@@ -1429,6 +1784,125 @@ export class BorrowedXf000Execution {
         { session: sessionBridge, dynamic, control, dispatch: borrowed },
       );
       errorReader = command('errorReader');
+      if (console) {
+        for (;;) {
+          const releasing = !console.visible && !modalReturned;
+          const handoff = () => {
+            modalReturned = true;
+            console.modal.resolve(consoleResult!);
+          };
+          if (!console.visible) {
+            // Handoff is only retirement + wire capture at the safe turn tail.
+            // The close site already applied the old latch (if any).
+            if (projection) {
+              this.#returnBorrow(frame);
+              projection = undefined;
+            }
+            if (!console.schedule?.armed) {
+              if (releasing) handoff();
+              else this.#emit({ kind: 'timer-finished', consoleId: frame.id });
+              return consoleResult!;
+            }
+          }
+          // Register a hidden offer before the parent continues, but do not
+          // deliver it instead of the parent's eventual action/return reply.
+          const waiting = this.#waitConsole(frame, fn, console, !releasing, target, admit);
+          if (releasing) handoff();
+          const step = await waiting;
+          if (!step) return consoleResult!; // A dormant task was retired on terminal failure.
+          const { action, schedule } = step;
+          if (action.kind === 'stop') {
+            stop();
+            continue;
+          }
+          deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+          this.#operations = 0;
+          if (action.kind === 'exit' || action.kind === 'menu' || action.kind === 'window') {
+            stop(); // A real user close first fences the schedule.
+            const updates = [
+              ...(action.kind === 'menu' ? ['returnToMenu'] : []),
+              ...(action.kind === 'exit' && console.mode === 'console' && !console.executed
+                ? ['consoleBeforeStartExit']
+                : []),
+            ];
+            // Do not repair a malformed Map on Exit, any more than on a tick.
+            const maps = snapshot();
+            const closed = updates.length ? snapshot(...updates) : maps;
+            nativeClose(closed);
+            consoleResult = latch ? snapshot() : closed;
+            continue;
+          }
+          if (action.kind === 'start') {
+            console.executed = true;
+            console.canStart = false;
+            if (schedule) {
+              console.schedule = { ...schedule, generation: ++this.#timerGeneration };
+              if (schedule.armed) {
+                consoleLine('次回の実行予定: ' + new Date(schedule.target!).toISOString());
+                continue;
+              }
+            }
+          }
+          const firedGeneration = action.kind === 'due' ? action.generation : undefined;
+          consoleLine('処理を開始しました。');
+          try {
+            if (repeatedScript) {
+              unwrap(
+                await callGuestAsync(
+                  vm,
+                  boot.command,
+                  ['timer', repeatedScript.text, repeatedScript.names],
+                  'timer script',
+                ),
+                'timer script',
+              ).dispose();
+            } else if (source !== undefined) {
+              unwrap(await vm.evalCodeAsync(source, 'console script'), 'console script').dispose();
+            }
+          } catch (error) {
+            if (this.#failure || isTerminalHostError(error) || error instanceof RuleVMError)
+              throw this.#failure ?? error;
+            guard();
+            snapshot();
+            // TimerTaskScript's exception helper rolls back and closes; it
+            // does not get to the successful Stop/rearm branch (1166–1187).
+            this.#rewind(frame);
+            boot.close!.signal(receiver, {
+              origin: 'native-catch',
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+            stop();
+            consoleResult = snapshot();
+            continue;
+          }
+          guard();
+          consoleResult = snapshot();
+          if (source !== undefined) {
+            const { returnMap } = consoleResult;
+            if (returnMap.RETURN_CODE === '99') latch = true;
+            if (console.visible) {
+              if (returnMap.RETURN_MESSAGE != null && returnMap.RETURN_MESSAGE !== '') {
+                consoleLine(listChildMessage(returnMap));
+                consoleResult = snapshot('removeMessage');
+              } else {
+                consoleLine(
+                  latch
+                    ? ['処理は異常終了しました。', cancelMessage].filter(Boolean).join(' ')
+                    : '処理は正常に完了しました。',
+                );
+              }
+            }
+          }
+          const current = console.schedule;
+          if (current?.armed && current.generation === firedGeneration) {
+            if (current.repeat) {
+              const next = target(current);
+              console.schedule = { ...current, target: next };
+              consoleLine('次回の実行予定: ' + new Date(next).toISOString());
+            } else stop();
+          }
+        }
+      }
       try {
         if (source !== undefined)
           unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
@@ -1452,6 +1926,12 @@ export class BorrowedXf000Execution {
       if (source !== undefined && maps.returnMap.RETURN_CODE === '99') latch = true;
       nativeClose(maps);
       return latch ? snapshot() : maps;
+    } catch (cause) {
+      if (!modalReturned) throw cause;
+      const error = this.#terminal(cause);
+      this.#failFrame(frame, error);
+      this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? error });
+      return consoleResult!;
     } finally {
       errorReader?.dispose();
       boot?.close?.dispose();
