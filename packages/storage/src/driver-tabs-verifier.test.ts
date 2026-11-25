@@ -64,11 +64,10 @@ test('the gate-only command exits nonzero on unequal tab results and leaves both
     writeFileSync(candidatePath, JSON.stringify(candidate(tabs, changed), null, 2));
     const beforeCandidate = hash(candidatePath);
     const beforeHistorical = hash(historicalPath);
-    const tsx = fileURLToPath(new URL('../../../node_modules/tsx/dist/cli.mjs', import.meta.url));
     const tool = fileURLToPath(new URL('../../../tools/verify-driver-tabs.ts', import.meta.url));
     const result = spawnSync(
       process.execPath,
-      [tsx, tool, '--gate-only', candidatePath, historicalPath],
+      ['--import', 'tsx', tool, '--gate-only', candidatePath, historicalPath],
       { encoding: 'utf8', windowsHide: true },
     );
     expect(result.status).not.toBe(0);
