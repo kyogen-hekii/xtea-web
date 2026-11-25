@@ -316,15 +316,21 @@ test('S02 XF390 empty blocks dispatch no BR/AR and leave completed header output
   ).toContain('H / Reference party / Second party');
 });
 
-for (const [failedIndex, mode] of [
-  [0, 'throw'],
-  [1, 'throw'],
-  [0, 'null'],
-  [1, 'null'],
-  [1, 'policy'],
-  [1, 'render'],
+for (const [failedIndex, mode, imported] of [
+  [0, 'throw', false],
+  [1, 'throw', false],
+  [0, 'null', false],
+  [1, 'null', false],
+  [0, 'throw', true],
+  [1, 'throw', true],
+  [0, 'null', true],
+  [1, 'null', true],
+  [1, 'commit', true],
+  [1, 'footer', false],
+  [1, 'policy', false],
+  [1, 'render', false],
 ] as const) {
-  test(`9b private XF390 block ${failedIndex + 1}/${mode}: caption, rows, next block and footer`, async () => {
+  test(`9b private XF390 block ${failedIndex + 1}/${mode}/${imported ? 'XML' : 'Web'}: caption, rows, next block and footer`, async () => {
     const f = headerDetailReportFixture('BLOCKREPORT', false, 3);
     const middle = structuredClone(f.first);
     middle.id = 'middle';
@@ -334,8 +340,13 @@ for (const [failedIndex, mode] of [
     const insert = (value: string) =>
       `var write=${op('INSERT')};write.setValueOf('CODE','${value}');write.setValueOf('LABEL','${value}');write.execute();`;
     const header = `${f.table.id}_TITLE`;
+    const headerKey = `${f.table.id}_KEY`;
+    const updateDelete = `
+      var u=${op('UPDATE')}; u.addKeyValue('CODE','U'); u.setValueOf('LABEL','updated'); u.execute();
+      var d=${op('DELETE')}; d.addKeyValue('CODE','D'); d.execute();`;
     f.table.scripts = [reportRule('prefix', 'AR', 'AR()', `${insert('P')} instance.commit();`)];
-    f.report.phrases!.at(-1)!.attributes.Value = `&Text(Footer )&DataSource(${f.table.id}.TITLE)`;
+    f.report.phrases!.at(-1)!.attributes.Value =
+      `&Text(Footer )&DataSource(${f.table.id}.TITLE)&Text( key )&DataSource(${f.table.id}.KEY)`;
     for (const [i, block] of [f.first, middle].entries()) {
       const label = i === 0 ? 'Alpha' : 'Beta';
       block.name = label + ' caption';
@@ -344,17 +355,20 @@ for (const [failedIndex, mode] of [
         { ...block.columns[0]!, caption: label + ' heading', attributes: { Width: '90' } },
       ];
       block.scripts = [
+        reportRule('before', 'BR', '', `instance.setStatusMessage('${label} BR');`),
         reportRule(
           'read',
           'AR',
           'BR()',
           `
           var row=String(${f.lines.id}_SEQ.value);
-          instance.setStatusMessage('${label} '+row);
+          instance.setStatusMessage('${label} BR() '+row);
           ${f.lines.id}_TEXT.value='${label} row '+row;
           if(row==='2' && ${i === failedIndex}) {
+            ${updateDelete}
             ${insert('A')}
             ${header}.value='changed header';
+            ${headerKey}.value='moved';
             instance.returnMap.put('AT_FAULT','${label}');
             session.setAttribute('FILE_AT_FAULT', instance.returnMap.get('FILE_NAME'));
             ${
@@ -374,23 +388,29 @@ for (const [failedIndex, mode] of [
           'after',
           'AR',
           'AR()',
-          `instance.returnMap.put('${label}_TAIL',String(${f.lines.id}_SEQ.value));`,
+          `var row=String(${f.lines.id}_SEQ.value);
+           instance.setStatusMessage('${label} AR() '+row);
+           instance.returnMap.put('${label}_TAIL',row);`,
         ),
       ];
     }
     f.second.name = 'Notes caption';
+    f.second.columns[0]!.caption = 'Notes heading';
     f.second.scripts = [
       reportRule(
         'notes',
         'AR',
         'AR()',
         `
-      instance.setStatusMessage('Notes reached');
+      instance.setStatusMessage('Notes AR() '+${f.notes.id}_PARENT.value+' '+${f.notes.id}_N.value);
+      instance.returnMap.put('NEXT_PARENT',${f.notes.id}_PARENT.value);
       instance.returnMap.put('NEXT_VALUE',${header}.value);
       var readA=${op('SELECT')};readA.addKeyValue('CODE','A');
       instance.returnMap.put('A_COUNT',readA.execute());
       ${insert('B')}
-      ${f.notes.id}_MEMO.value='${mode === 'render' ? '漢' : 'Notes row'}';
+      instance.createTableOperator('SELECT','${f.table.id}'); // Observe right after B, before any commit.
+      ${mode === 'commit' ? `instance.commit();${insert('C')}` : ''}
+      ${mode === 'render' ? `${f.notes.id}_MEMO.value='漢';` : ''}
     `,
       ),
     ];
@@ -398,21 +418,47 @@ for (const [failedIndex, mode] of [
     const store = new ProjectStore(dir);
     try {
       const projectId = store.create({ name: 'Block report' }).id;
-      store.saveApplication(projectId, 0, f.definition);
-      store.applyApplication(projectId, 1, f.document.id);
+      let definition: ApplicationDefinition = f.definition;
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: 'Block report',
+          files: [
+            {
+              name: 'blocks.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+            },
+          ],
+        });
+        definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+        );
+        definition.documents[0]!.editorSystem = structuredClone(f.document.editorSystem);
+      }
+      const document = definition.documents[0]!;
+      store.saveApplication(projectId, 0, definition);
+      store.applyApplication(projectId, 1, document.id);
       const file = join(dir, projectId, 'data.sqlite3');
       using db = openDatabase(file);
       using observer = new DatabaseSync(file, { readOnly: true });
-      const table = (id: string) => quote(physicalTable(db, f.document.id, id));
+      const table = (id: string) => quote(physicalTable(db, document.id, id));
       db.prepare(
         `INSERT INTO ${table(f.table.id)} (KEY,TITLE) VALUES('one','initial title')`,
       ).run();
       db.prepare(
-        `INSERT INTO ${table(f.lines.id)} (OWNER,SEQ,TEXT,ACTIVE) VALUES('one',1,'first',1),('one',2,'second',1),('one',3,'third',1)`,
+        `INSERT INTO ${table(f.lines.id)} (OWNER,SEQ,TEXT,ACTIVE) VALUES('one',1,'first',1),('one',2,'second',1),('one',3,'third',1),('moved',4,'new fourth',1),('moved',5,'new fifth',1)`,
       ).run();
+      const note = db.prepare(`INSERT INTO ${table(f.notes.id)} (PARENT,N,MEMO) VALUES(?,?,?)`);
+      note.run('one', 1, 'Old note must not render');
+      if (mode !== 'footer') note.run('moved', 2, 'New note only');
       db.prepare(
-        `INSERT INTO ${table(f.notes.id)} (PARENT,N,MEMO) VALUES('one',1,'input note')`,
+        `INSERT INTO ${table(f.lookup.id)} (CODE,LABEL) VALUES('D','original delete'),('U','original update')`,
       ).run();
+      const seedToken = db.prepare(
+        'INSERT INTO xtea_app_versions(document,table_id,record_key,token) VALUES(?,?,?,?)',
+      );
+      for (const id of ['D', 'U'])
+        seedToken.run(document.id, f.lookup.id, JSON.stringify([id]), `seed-${id}`);
       const image = (view: DatabaseSync) => ({
         rows: view.prepare(`SELECT CODE,LABEL FROM ${table(f.lookup.id)} ORDER BY CODE`).all(),
         audit: view
@@ -426,22 +472,48 @@ for (const [failedIndex, mode] of [
           )
           .all(f.lookup.id),
       });
-      const session = newRuntimeSession(db, f.document, 1);
-      bindSession(db, session, f.document);
+      const baseline = image(observer);
+      const session = newRuntimeSession(db, document, 1);
+      bindSession(db, session, document);
       const identity = {
         projectId,
         sessionId: session.id,
-        definitionId: f.document.id,
+        definitionId: document.id,
         definitionRevision: 1,
       };
       const workspace = testApplicationWorkspacePort(db, identity);
-      const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
+      const capture = () => ({ local: image(db), durable: image(observer) });
+      const rewinds: { before: ReturnType<typeof capture>; after: ReturnType<typeof capture> }[] =
+        [];
+      const checkpoints: ReturnType<typeof capture>[] = [];
+      const afterWrites: ReturnType<typeof capture>[] = [];
+      const coordinator = new ApplicationTransactionCoordinator(
+        {
+          ...workspace.port,
+          rewind(use) {
+            const before = capture();
+            const result = workspace.port.rewind(use);
+            rewinds.push({ before, after: capture() });
+            return result;
+          },
+          commit(request) {
+            const result = workspace.port.commit(request);
+            checkpoints.push(capture());
+            return result;
+          },
+        },
+        identity,
+      );
       const run = new BorrowedXf000Execution(
         {
-          document: f.document,
+          document,
           coordinator,
           reports: true,
-          classifyOperator: classifyTableOperatorConstruction,
+          classifyOperator(view, doc, request) {
+            if (request.form.kind === 'named' && request.form.tableId === f.table.id)
+              afterWrites.push(capture());
+            return classifyTableOperatorConstruction(view, doc, request);
+          },
           authorize: () => {},
         },
         f.report.id,
@@ -451,17 +523,53 @@ for (const [failedIndex, mode] of [
       expect(
         outcome.receipts,
         outcome.kind === 'failed' ? outcome.error.message : outcome.diagnostics.join('\n'),
-      ).toHaveLength(1);
-      expect(outcome.receipts[0]).toMatchObject({ reason: 'explicit', outputIds: [] });
+      ).toHaveLength(mode === 'commit' ? 2 : 1);
+      for (const receipt of outcome.receipts)
+        expect(receipt).toMatchObject({ reason: 'explicit', outputIds: [], auditRows: 1 });
       const filename = String(session.attributes.FILE_AT_FAULT);
       expect(filename).toMatch(/^report-.+\.pdf$/);
       const outputId = filename.slice(7, -4);
       const failed = failedIndex === 0 ? 'Alpha' : 'Beta';
+      const phaseRows = (label: string) =>
+        label === 'Beta' && failedIndex === 0 ? [4, 5] : [1, 2, 3];
       const expectedLogs = ['Alpha', 'Beta'].flatMap((label) => {
-        return (label !== failed || mode === 'null' ? [1, 2, 3] : [1, 2]).map(
-          (row) => `${label} ${row}`,
-        );
+        const interrupted = label === failed && mode !== 'null';
+        return (interrupted ? [1, 2] : phaseRows(label)).flatMap((row) => [
+          `${label} BR`,
+          `${label} BR() ${row}`,
+          ...(interrupted && row === 2 ? [] : [`${label} AR() ${row}`]),
+        ]);
       });
+      const row = (CODE: string, LABEL = CODE) => ({ CODE, LABEL });
+      const entry = (
+        operation: string,
+        before: ReturnType<typeof row>[],
+        after: ReturnType<typeof row>[],
+      ) => {
+        const payload = (rows: ReturnType<typeof row>[]) =>
+          JSON.stringify({
+            table: f.lookup.id,
+            rows: rows.map((r) => ({ ...r, UPDCOUNTER: '0' })),
+          });
+        return {
+          function_id: f.report.id,
+          operation: 'operator-' + operation,
+          before_json: payload(before),
+          after_json: payload(after),
+        };
+      };
+      const added = (from: ReturnType<typeof image>, code: string) => ({
+        rows: [...from.rows, row(code)].sort((a, b) =>
+          String(a.CODE).localeCompare(String(b.CODE)),
+        ),
+        audit: [...from.audit, entry('insert', [], [row(code)])],
+        versions: [
+          ...from.versions,
+          { record_key: JSON.stringify([code]), token: expect.any(String) },
+        ].sort((a, b) => String(a.record_key).localeCompare(String(b.record_key))),
+      });
+      const prefix = checkpoints[0]!.durable;
+      expect(checkpoints[0]).toEqual({ local: prefix, durable: added(baseline, 'P') });
       if (mode === 'policy') {
         expect(outcome).toMatchObject({
           kind: 'failed',
@@ -470,20 +578,61 @@ for (const [failedIndex, mode] of [
         expect(outcome.logs.filter((line) => line !== 'guest caught policy')).toEqual(expectedLogs);
         expect(outcome.diagnostics).toEqual([]);
         expect(run.reportOutput(outputId)).toBeUndefined();
-        expect(image(db)).toEqual(image(observer));
+        expect(rewinds).toEqual([]);
+        expect(afterWrites).toEqual([]);
+        expect(capture()).toEqual({ local: prefix, durable: prefix });
       } else {
         if (outcome.kind !== 'returned')
           throw outcome.kind === 'failed' ? outcome.error : Error('Unexpected report outcome');
-        expect(outcome.logs).toEqual([...expectedLogs, 'Notes reached']);
+        expect(outcome.logs).toEqual(
+          mode === 'footer' ? expectedLogs : [...expectedLogs, 'Notes AR() moved 2'],
+        );
         expect(outcome.result.returnMap).toMatchObject({
           RETURN_CODE: '99',
           AT_FAULT: failed,
           FILE_NAME: filename,
-          A_COUNT: 0,
-          NEXT_VALUE: 'changed header',
           Alpha_TAIL: failedIndex === 0 && mode !== 'null' ? '1' : '3',
-          Beta_TAIL: failedIndex === 1 && mode !== 'null' ? '1' : '3',
+          Beta_TAIL: failedIndex === 0 ? '5' : mode === 'null' ? '3' : '1',
         });
+        if (mode === 'footer') {
+          expect(outcome.result.returnMap).not.toHaveProperty('NEXT_PARENT');
+          expect(outcome.result.returnMap).not.toHaveProperty('NEXT_VALUE');
+        } else
+          expect(outcome.result.returnMap).toMatchObject({
+            NEXT_PARENT: 'moved',
+            NEXT_VALUE: 'changed header',
+            A_COUNT: 0,
+          });
+        const fault = rewinds[0]!;
+        expect(fault.before.durable).toEqual(prefix);
+        expect(fault.before.local).toEqual({
+          rows: [row('A'), row('P'), row('U', 'updated')],
+          audit: [
+            ...prefix.audit,
+            entry('update', [row('U', 'original update')], [row('U', 'updated')]),
+            entry('delete', [row('D', 'original delete')], []),
+            entry('insert', [], [row('A')]),
+          ],
+          versions: [
+            { record_key: '["A"]', token: expect.any(String) },
+            ...prefix.versions.map((v) =>
+              v.record_key === '["P"]' ? v : { ...v, token: expect.any(String) },
+            ),
+          ],
+        });
+        for (const key of ['D', 'U']) {
+          const before = prefix.versions.find((v) => v.record_key === JSON.stringify([key]))!;
+          const changed = fault.before.local.versions.find(
+            (v) => v.record_key === before.record_key,
+          )!;
+          expect(changed.token).not.toBe(before.token);
+        }
+        expect(fault.after).toEqual({ local: prefix, durable: prefix });
+        if (mode !== 'null')
+          expect(rewinds[1]).toEqual({ before: fault.after, after: fault.after });
+        expect(afterWrites).toEqual(
+          mode === 'footer' ? [] : [{ local: added(prefix, 'B'), durable: prefix }],
+        );
         expect(outcome.result.returnMap.FACTORY_NULL).toBe(mode === 'null' ? true : undefined);
         expect(outcome.result.returnMap.CODE_IN_ROW).toBe(mode === 'null' ? '99' : undefined);
         expect(workspace.calls.filter((operation) => operation === 'rewind')).toHaveLength(
@@ -502,27 +651,27 @@ for (const [failedIndex, mode] of [
           const pdf = run.reportOutput(outputId)!;
           expect(pdf.name).toBe(filename);
           const text = spacedPdfText(await inspectPdf(pdf.bytes));
-          const inOrder = [
-            'Alpha caption',
-            'Beta caption',
+          const inOrder = ['Alpha', 'Beta'].flatMap((label) => {
+            const caption = [`${label} caption`];
+            const rows = label === failed && mode !== 'null' ? [] : phaseRows(label);
+            if (!rows.length) expect(text).not.toContain(`${label} heading`);
+            for (const index of [1, 2, 3, 4, 5])
+              if (!rows.includes(index)) expect(text).not.toContain(`${label} row ${index}`);
+            return rows.length
+              ? [...caption, `${label} heading`, ...rows.map((n) => `${label} row ${n}`)]
+              : caption;
+          });
+          expect(text).not.toContain('Old note must not render');
+          if (mode === 'footer') expect(text).not.toContain('New note only');
+          inOrder.push(
             'Notes caption',
-            'Notes row',
-            'Footer changed header',
-          ];
+            'Notes heading',
+            ...(mode === 'footer' ? [] : ['New note only']),
+            'Footer changed header key moved',
+          );
+          for (const mark of inOrder) expect(text).toContain(mark);
           const positions = inOrder.map((mark) => text.indexOf(mark));
           expect(positions).toEqual(positions.toSorted((a, b) => a - b));
-          for (const mark of inOrder) expect(text).toContain(mark);
-          for (const label of ['Alpha', 'Beta']) {
-            for (const mark of [
-              `${label} heading`,
-              `${label} row 1`,
-              `${label} row 2`,
-              `${label} row 3`,
-            ]) {
-              if (label === failed && mode === 'throw') expect(text).not.toContain(mark);
-              else expect(text).toContain(mark);
-            }
-          }
           expect(await run.start()).toEqual(outcome);
           expect(run.reportOutput(outputId)?.bytes).toEqual(pdf.bytes);
         }
@@ -530,36 +679,19 @@ for (const [failedIndex, mode] of [
         if (probe.kind !== 'owned') throw Error('Report did not retire its borrow');
         const pending = coordinator.manual(probe.owner, image);
         const durable = image(observer);
-        const pendingB = mode !== 'render';
-        expect(pending.rows).toEqual(
-          pendingB ? [{ CODE: 'B', LABEL: 'B' }, ...durable.rows] : durable.rows,
-        );
-        expect(pending.audit).toEqual(
-          pendingB
-            ? [
-                ...durable.audit,
-                {
-                  function_id: f.report.id,
-                  operation: 'operator-insert',
-                  before_json: JSON.stringify({ table: f.lookup.id, rows: [] }),
-                  after_json: JSON.stringify({
-                    table: f.lookup.id,
-                    rows: [{ CODE: 'B', LABEL: 'B', UPDCOUNTER: '0' }],
-                  }),
-                },
-              ]
-            : durable.audit,
-        );
-        expect(pending.versions).toEqual(
-          pendingB
-            ? [{ record_key: '["B"]', token: expect.any(String) }, ...durable.versions]
-            : durable.versions,
-        );
+        if (mode === 'commit') {
+          const b = afterWrites[0]!.local;
+          expect(checkpoints[1]).toEqual({ local: b, durable: b });
+          expect(durable).toEqual(b);
+          expect(pending).toEqual(added(b, 'C'));
+        } else {
+          expect(durable).toEqual(prefix);
+          expect(pending).toEqual(
+            mode === 'render' || mode === 'footer' ? prefix : afterWrites[0]!.local,
+          );
+        }
         expect(coordinator.retire(probe.owner).kind).toBe('returned');
       }
-      expect(image(observer).rows).toEqual([{ CODE: 'P', LABEL: 'P' }]);
-      expect(image(observer).audit).toHaveLength(1);
-      expect(image(observer).versions).toHaveLength(1);
     } finally {
       await store.closeExecutions();
       rmSync(dir, { recursive: true, force: true });
