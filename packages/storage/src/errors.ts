@@ -1,3 +1,13 @@
+import { channel } from 'node:diagnostics_channel';
+
+const unportedOwnerClose = channel('xtea.owner-close.unported');
+
+/** Stage 12 trace point. The public host installs no recorder. */
+export function observeUnportedOwnerClose<T extends Error>(error: T, operation?: string): T {
+  if (unportedOwnerClose.hasSubscribers) unportedOwnerClose.publish({ error, operation });
+  return error;
+}
+
 export class StorageError extends Error {
   constructor(
     message: string,

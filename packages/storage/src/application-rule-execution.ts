@@ -1,3 +1,4 @@
+import { observeUnportedOwnerClose } from './errors';
 import {
   assembleScript,
   retainedOwnerProgram,
@@ -765,7 +766,9 @@ export class RuleExecution {
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
     if (editing && this.borrowedList && !this.borrowedList.sublist)
-      throw terminalHostError(new Error('Owner close: unported borrowed XF110 SubList.'));
+      throw terminalHostError(
+        observeUnportedOwnerClose(new Error('Owner close: unported borrowed XF110 SubList.')),
+      );
     this.batchEditing = editing;
     if (this.vm) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -1051,7 +1054,9 @@ export class RuleExecution {
         '__refuseSessionTableOperator',
         vm.newFunction('__refuseSessionTableOperator', () => {
           const error = terminalHostError(
-            new Error('Owner close: unported Session TableOperator factory.'),
+            observeUnportedOwnerClose(
+              new Error('Owner close: unported Session TableOperator factory.'),
+            ),
           );
           this.rememberHostFailure(error);
           throw this.terminalHostFailure;
@@ -1062,7 +1067,9 @@ export class RuleExecution {
     // private-to-legacy dispatch must stop before child input or SQL (2c/3a).
     const legacyOnly = (operation: string) => {
       if (this.ownerClose) {
-        const error = terminalHostError(new Error('Owner close: unported bridge: ' + operation));
+        const error = terminalHostError(
+          observeUnportedOwnerClose(new Error('Owner close: unported bridge: ' + operation)),
+        );
         this.rememberHostFailure(error);
         throw error;
       }
@@ -1195,10 +1202,13 @@ export class RuleExecution {
       if (borrowed) {
         if (!this.ruleBodyTurns || this.serializationTurns || !sessionMethods.includes(input.name))
           throw terminalHostError(
-            new Error(
-              borrowedList
-                ? 'Owner close: unported borrowed list Session API.'
-                : 'Owner close: unported sync read Session API.',
+            observeUnportedOwnerClose(
+              new Error(
+                borrowedList
+                  ? 'Owner close: unported borrowed list Session API.'
+                  : 'Owner close: unported sync read Session API.',
+              ),
+              input.name,
             ),
           );
         return borrowed.withView((view) =>
@@ -1432,7 +1442,9 @@ export class RuleExecution {
             }
           }
           throw terminalHostError(
-            new Error('Owner close: unported borrowed list operator operation.'),
+            observeUnportedOwnerClose(
+              new Error('Owner close: unported borrowed list operator operation.'),
+            ),
           );
         },
       );
@@ -4082,7 +4094,9 @@ export function withOwnedReadRules<T, Prepared>(
           }
           // In particular, never start a merge from a sync JS frame that
           // cannot suspend on conflict. W1 admits a retained checkpoint lane.
-          throw new Error('Owner close: unported synchronous read control: ' + action);
+          throw observeUnportedOwnerClose(
+            new Error('Owner close: unported synchronous read control: ' + action),
+          );
         },
       },
     );

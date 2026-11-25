@@ -372,15 +372,17 @@ export function createXf000VmOwner(
   const privateBridges: QuickJSHandle[] = [];
   try {
     const refuse = (operation: string): never => {
+      const existing = projection()?.failure ?? route?.failure?.();
+      const projected = !existing && projection();
       const error =
-        projection()?.failure ??
-        route?.failure?.() ??
+        existing ??
         terminalHostError(
-          new Error(
-            (projection()
-              ? 'Webの画面表示中・未登録の処理では実行できません: '
-              : 'Owner close: unported bridge: ') + operation,
-          ),
+          projected
+            ? new Error('Webの画面表示中・未登録の処理では実行できません: ' + operation)
+            : observeUnportedOwnerClose(
+                new Error('Owner close: unported bridge: ' + operation),
+                operation,
+              ),
         );
       throw rememberFailure(error);
     };
@@ -481,7 +483,11 @@ export function createXf000VmOwner(
         const registered = projection();
         if (borrowed && registered && !registered.serializing) return;
         throw rememberFailure(
-          terminalHostError(new Error('Owner close: unported Session TableOperator factory.')),
+          terminalHostError(
+            observeUnportedOwnerClose(
+              new Error('Owner close: unported Session TableOperator factory.'),
+            ),
+          ),
         );
       });
     command = unwrap(
@@ -822,8 +828,15 @@ type ParkedXf000Checkpoint = {
 export class NativeFunctionDispatchError extends Error {}
 
 const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+import { observeUnportedOwnerClose } from './errors';
+
 const unportedBorrow = (api: string) =>
-  terminalHostError(new Error('Owner close: unported borrowed XF000 bridge: ' + api));
+  terminalHostError(
+    observeUnportedOwnerClose(
+      new Error('Owner close: unported borrowed XF000 bridge: ' + api),
+      api,
+    ),
+  );
 
 /** Private XF000 owner turns. Neither ScriptExecution nor any store/HTTP entry
  * constructs this graph. The coordinator owns rights/epochs; the live VM stack
