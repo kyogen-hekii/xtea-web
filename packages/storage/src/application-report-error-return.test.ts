@@ -1,10 +1,11 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { PDFDocument } from 'pdf-lib';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { newFunction, type ExecutionState } from '@xtea/model';
+import { newField, newFunction, type ExecutionState } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
@@ -732,6 +733,336 @@ for (const kind of transactionReportKinds)
           expect(outcome.receipts).toEqual([]);
         }
       } finally {
+        await store.closeExecutions();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+for (const [kind, imported] of [
+  ['XF290', false],
+  ['XF390-modern', true],
+  ['XF290', true],
+  ['XF390-modern', false],
+] as const)
+  for (const mode of [
+    'primary SQL',
+    'reference SQL',
+    'conflict',
+    'pre-commit fault',
+    'rebase fault',
+  ] as const)
+    test(`9a r1 ${kind}/${imported ? 'XML' : 'Web'}/${mode}`, async () => {
+      const f = reportTransactionFixture('ReportReview', imported, kind);
+      const { table, lookup, report } = f;
+      const primary = mode === 'primary SQL';
+      const reference = mode === 'reference SQL';
+      const sqlFault = primary || reference;
+      const faultTable = primary ? table : lookup;
+      if (reference) faultTable.fields.push(newField('PROBE', 'Physical probe'));
+      table.fields.push(
+        {
+          ...newField('DATA', 'Bytes'),
+          type: 'BYTEA',
+          size: 0,
+          attributes: { ByteaTypeField: 'EXT' },
+        },
+        { ...newField('EXT', 'Type'), size: 24 },
+      );
+      report.phrases![0]!.attributes.Value = `&DataSource(${table.id}.TITLE)&Text( / )&DataSource(${table.id}.DATA)&Text( / )&DataSource(party.LABEL)&Text( / )&DataSource(later.LABEL)`;
+      table.references.push({
+        ...structuredClone(table.references[0]!),
+        id: 'later',
+        alias: 'later',
+      });
+      if (primary) report.attributes.FixedWhere = "TITLE='loaded'";
+      if (reference) table.references[0]!.attributes.FixedWhere = "PROBE='yes'";
+      const mutate = `
+        var u=instance.createTableOperator('UPDATE','${lookup.id}');
+        u.addKeyValue('CODE','U');u.setValueOf('LABEL','pending');u.execute();
+        var d=instance.createTableOperator('DELETE','${lookup.id}');d.addKeyValue('CODE','D');d.execute();
+      `;
+      const continuation = `${f.note('P')}instance.commit();${mutate}instance.rollback();${f.note('B')}`;
+      table.scripts = [
+        reportRule(
+          'primary',
+          'BR',
+          '',
+          primary
+            ? `${mutate}${table.id}_TITLE.value='primary cells';${table.id}_EXT.value='skip-setup';`
+            : '',
+        ),
+        reportRule('primary loaded', 'AR', 'BR()', "instance.returnMap.put('LOADED',true);"),
+        reportRule(
+          'reference',
+          'AR',
+          'BR(party)',
+          reference
+            ? `${mutate}${table.id}_TITLE.value='reference cells';${table.id}_EXT.value='kept-type';later_LABEL.value='retained alias';`
+            : '',
+        ),
+        reportRule('later reference', 'AR', 'BR(later)', "instance.returnMap.put('LATER',true);"),
+        reportRule(
+          'tail',
+          'AR',
+          'AR()',
+          sqlFault
+            ? "instance.returnMap.put('TAIL',true);"
+            : continuation +
+                "instance.returnMap.put('TAIL',true);instance.setStatusMessage('ran once');",
+        ),
+      ];
+      const dir = mkdtempSync(join(tmpdir(), 'report-r1-'));
+      const store = new ProjectStore(dir);
+      const save = PDFDocument.prototype.save;
+      const rendered: Uint8Array[] = [];
+      const render = vi.spyOn(PDFDocument.prototype, 'save').mockImplementation(async function (
+        this: PDFDocument,
+        options,
+      ) {
+        const bytes = await save.call(this, options);
+        rendered.push(bytes.slice());
+        return bytes;
+      });
+      try {
+        const projectId = store.create({ name: 'Report review' }).id;
+        store.saveApplication(projectId, 0, f.definition);
+        store.applyApplication(projectId, 1, f.document.id);
+        const file = join(dir, projectId, 'data.sqlite3');
+        using db = openDatabase(file);
+        using observer = new DatabaseSync(file, { readOnly: true });
+        const physical = (id: string) => quote(physicalTable(db, f.document.id, id));
+        db.prepare(
+          `INSERT INTO ${physical(table.id)} (TENANT,KEY,TITLE,LOOKUP,DATA,EXT) VALUES('2026','one','loaded','REF',?,'stored-type')`,
+        ).run(new Uint8Array([1, 2]));
+        db.prepare(
+          `INSERT INTO ${physical(lookup.id)} (CODE,LABEL) VALUES('REF','party'),('U','original update'),('D','original delete')`,
+        ).run();
+        // Seed real version tokens for the rows later updated and deleted.
+        const seed = db.prepare(
+          'INSERT INTO xtea_app_versions(document,table_id,record_key,token) VALUES(?,?,?,?)',
+        );
+        for (const id of ['U', 'D'])
+          seed.run(f.document.id, lookup.id, JSON.stringify([id]), 'seed-' + id);
+        if (sqlFault)
+          db.exec(
+            `ALTER TABLE ${physical(faultTable.id)} RENAME COLUMN ${primary ? 'TITLE' : 'PROBE'} TO GONE`,
+          );
+        const image = (view: DatabaseSync) => ({
+          rows: view.prepare(`SELECT CODE,LABEL FROM ${physical(lookup.id)} ORDER BY CODE`).all(),
+          audit: view
+            .prepare(
+              'SELECT function_id,operation,before_json,after_json FROM xtea_app_history ORDER BY rowid',
+            )
+            .all(),
+          versions: view
+            .prepare(
+              'SELECT record_key,token FROM xtea_app_versions WHERE table_id=? ORDER BY record_key',
+            )
+            .all(lookup.id),
+        });
+        const baseline = image(observer);
+        const session = newRuntimeSession(db, f.document, 1);
+        bindSession(db, session, f.document);
+        const identity = {
+          projectId,
+          sessionId: session.id,
+          definitionId: f.document.id,
+          definitionRevision: 1,
+        };
+        const workspace = testApplicationWorkspacePort(db, identity);
+        const capture = () => ({ local: image(db), durable: image(observer) });
+        const rewinds: { before: ReturnType<typeof capture>; after: ReturnType<typeof capture> }[] =
+          [];
+        const merges: { before: ReturnType<typeof capture>; after: ReturnType<typeof capture> }[] =
+          [];
+        const failure = new Error(mode);
+        let attempts = 0;
+        let attemptedOutputId: string | undefined;
+        let beforeAttempt: ReturnType<typeof capture> | undefined;
+        const coordinator = new ApplicationTransactionCoordinator(
+          {
+            ...workspace.port,
+            rewind(use) {
+              const before = capture();
+              const result = workspace.port.rewind(use);
+              rewinds.push({ before, after: capture() });
+              return result;
+            },
+            commit(request) {
+              if (request.reason === 'native-automatic') {
+                attempts++;
+                attemptedOutputId = request.outputIds[0];
+                beforeAttempt = capture();
+                if (mode === 'conflict' && attempts === 1) workspace.conflicts.remaining = 1;
+                if (mode === 'pre-commit fault') return { kind: 'failed', cause: failure };
+                if (mode === 'rebase fault') workspace.failNextRebase(failure);
+              }
+              const before = capture();
+              const result = workspace.port.commit(request);
+              merges.push({ before, after: capture() });
+              return result;
+            },
+          },
+          identity,
+        );
+        let permit = false;
+        const run = new BorrowedXf000Execution(
+          {
+            document: f.document,
+            coordinator,
+            reports: true,
+            classifyOperator: classifyTableOperatorConstruction,
+            authorize(phase) {
+              if (phase === 'retry' && !permit) throw Error('retry denied');
+            },
+          },
+          report.id,
+          { TENANT: '2026', KEY: 'one' },
+        );
+        let result = await run.start();
+        expect(
+          rewinds,
+          result.kind === 'failed' ? result.error.message : result.diagnostics.join('\n'),
+        ).toHaveLength(sqlFault ? 2 : 1);
+        const prefix = sqlFault ? baseline : merges[0]!.after.durable;
+        const pending = rewinds[0]!.before.local;
+        expect(rewinds[0]!.before.durable).toEqual(prefix);
+        expect(rewinds[0]!.after).toEqual({ local: prefix, durable: prefix });
+        expect(pending.rows).toEqual(
+          prefix.rows
+            .filter(({ CODE }) => CODE !== 'D')
+            .map((row) => (row.CODE === 'U' ? { CODE: 'U', LABEL: 'pending' } : row)),
+        );
+        const audit = (operation: string, before: object[], after: object[]) => ({
+          operation: 'operator-' + operation,
+          function_id: report.id,
+          before_json: JSON.stringify({ table: lookup.id, rows: before }),
+          after_json: JSON.stringify({ table: lookup.id, rows: after }),
+        });
+        const row = (CODE: string, LABEL = CODE) => ({
+          CODE,
+          LABEL,
+          ...(reference ? { GONE: null } : {}),
+          UPDCOUNTER: '0',
+        });
+        expect(pending.audit).toEqual([
+          ...prefix.audit,
+          audit('update', [row('U', 'original update')], [row('U', 'pending')]),
+          audit('delete', [row('D', 'original delete')], []),
+        ]);
+        for (const entry of pending.versions.filter(({ record_key }) => record_key !== '["P"]')) {
+          expect(entry.token).toEqual(expect.any(String));
+          expect(entry.token).not.toBe(
+            prefix.versions.find(({ record_key }) => record_key === entry.record_key)!.token,
+          );
+        }
+        expect(pending.versions.map(({ record_key }) => record_key)).toEqual(
+          prefix.versions.map(({ record_key }) => record_key),
+        );
+        if (sqlFault) {
+          if (result.kind !== 'returned')
+            throw result.kind === 'failed' ? result.error : Error('Unexpected read result');
+          expect(result.diagnostics).toEqual([expect.stringContaining('no such column')]);
+          expect(result.result.returnMap).toMatchObject({ RETURN_CODE: '99' });
+          expect(result.result.returnMap.LOADED).toBe(primary ? undefined : true);
+          expect(result.result.returnMap).not.toHaveProperty('LATER');
+          expect(result.result.returnMap).not.toHaveProperty('TAIL');
+          const pdf = run.reportOutput(String(result.result.returnMap.OUTPUT_ID))!;
+          const { text } = await inspectPdf(pdf.bytes);
+          if (primary) {
+            expect(text).toContain('primary cells');
+            expect(text).not.toContain('<skip-setup>');
+          } else {
+            expect(text).toContain('reference cells');
+            expect(text).toContain('<kept-type>');
+            expect(text).toContain('retained alias');
+          }
+          expect(result.receipts).toEqual([]);
+          expect(capture()).toEqual({ local: baseline, durable: baseline });
+        } else {
+          expect(prefix.audit).toEqual([...baseline.audit, audit('insert', [], [row('P')])]);
+          expect(prefix.versions).toEqual([
+            baseline.versions[0],
+            { record_key: '["P"]', token: expect.any(String) },
+            baseline.versions[1],
+          ]);
+          expect(rendered).toHaveLength(1);
+          if (mode === 'conflict') {
+            if (result.kind !== 'merge-conflict')
+              throw result.kind === 'failed' ? result.error : Error('Expected report conflict');
+            const { conflict } = result;
+            const staged = workspace.commits.at(-1)!;
+            const id = staged.outputIds[0]!;
+            expect(staged.outputIds).toHaveLength(1);
+            expect(result).not.toHaveProperty('result');
+            expect(result.receipts).toEqual([workspace.receipts[0]]);
+            expect(run.reportOutput(id)).toBeUndefined();
+            expect(await run.start()).toBe(result);
+            expect(() => run.retryCheckpoint('denied', conflict)).toThrow('retry denied');
+            expect(attempts).toBe(1);
+            expect(image(observer)).toEqual(prefix);
+            permit = true;
+            result = await run.retryCheckpoint('retry report', conflict);
+            expect(await run.retryCheckpoint('retry report', conflict)).toBe(result);
+            expect(attempts).toBe(2);
+            expect(workspace.commits.at(-1)!.outputIds).toEqual([id]);
+            if (result.kind !== 'returned')
+              throw result.kind === 'failed' ? result.error : Error('Expected resumed report');
+            expect(result.result.returnMap).toMatchObject({
+              TAIL: true,
+              RETURN_CODE: '00',
+              OUTPUT_ID: id,
+              FILE_NAME: `report-${id}.pdf`,
+            });
+            expect(run.reportOutput(id)).toMatchObject({
+              id,
+              name: result.result.returnMap.FILE_NAME,
+              bytes: rendered[0],
+            });
+            expect(result.logs).toEqual(['ran once']);
+            expect(rendered).toHaveLength(1);
+          } else {
+            expect(result).toMatchObject({ kind: 'failed', error: failure });
+            expect(result).not.toHaveProperty('result');
+            expect(attempts).toBe(1);
+          }
+          if (mode === 'pre-commit fault') {
+            expect(result.receipts).toEqual([workspace.receipts[0]]);
+            expect(attemptedOutputId).toEqual(expect.any(String));
+            expect(run.reportOutput(attemptedOutputId!)).toBeUndefined();
+            expect(beforeAttempt?.durable).toEqual(prefix);
+            expect(beforeAttempt?.local.rows).toEqual([{ CODE: 'B', LABEL: 'B' }, ...prefix.rows]);
+            expect(capture()).toEqual({ local: prefix, durable: prefix });
+          } else {
+            const receipt = result.receipts[1]!;
+            const id = receipt.outputIds[0]!;
+            expect(result.receipts).toEqual(workspace.receipts);
+            expect(receipt).toMatchObject({
+              reason: 'native-automatic',
+              outputIds: [id],
+              auditRows: 1,
+            });
+            expect(run.reportOutput(id)).toMatchObject({
+              id,
+              name: `report-${id}.pdf`,
+              bytes: rendered[0],
+            });
+            const last = merges.at(-1)!;
+            expect(last.before.durable).toEqual(prefix);
+            const committed = image(observer);
+            expect(last.before.local).toEqual(committed);
+            expect(last.after).toEqual({ local: committed, durable: committed });
+            expect(capture()).toEqual(last.after);
+            expect(committed.rows).toEqual([{ CODE: 'B', LABEL: 'B' }, ...prefix.rows]);
+            expect(committed.audit).toEqual([...prefix.audit, audit('insert', [], [row('B')])]);
+            expect(committed.versions).toEqual([
+              { record_key: '["B"]', token: expect.any(String) },
+              ...prefix.versions,
+            ]);
+          }
+        }
+      } finally {
+        render.mockRestore();
         await store.closeExecutions();
         rmSync(dir, { recursive: true, force: true });
       }

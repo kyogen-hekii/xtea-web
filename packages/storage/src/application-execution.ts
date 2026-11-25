@@ -138,6 +138,7 @@ import {
   referenceOptions,
   RecordInvocation,
   HeaderInvocation,
+  ReportStatementReadError,
   type UnloadedHeaderDialog,
   type HeaderTreeOffer,
   AggregateFrame,
@@ -2532,6 +2533,7 @@ export class BorrowedXf000Execution {
           return read(view);
         });
       } catch (error) {
+        if (error instanceof ReportStatementReadError && !isTerminalHostError(error)) throw error;
         throw this.#terminal(error);
       }
     };

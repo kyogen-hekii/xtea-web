@@ -444,6 +444,29 @@ function generatedRelationRead<T>(
   }
 }
 
+/** Provenance is recorded at the generated statement boundary, not inferred
+ * from guest errors or metadata, authorization and ownership checks. */
+export class ReportStatementReadError extends Error {}
+
+function reportStatementRead<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    // SQLITE_ERROR is the ordinary statement error. Do not absorb interrupted,
+    // busy, authorization, connection, resource or previously marked faults.
+    if (isTerminalHostError(error)) throw error;
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_SQLITE_ERROR' &&
+      'errcode' in error &&
+      error.errcode === 1
+    )
+      throw new ReportStatementReadError(error.message, { cause: error });
+    throw error;
+  }
+}
+
 class RecordReadMiss extends StorageError {
   constructor() {
     super('レコードが見つかりません。', 404);
@@ -458,6 +481,7 @@ function rawRecord(
   fn?: ModelFunction,
   lookupKeys?: string[],
   readRules?: RuleExecution,
+  reportRead = false,
 ) {
   if (lookupKeys && Object.keys(key).length !== lookupKeys.length)
     fail('レコードのキーを確認してください。');
@@ -482,7 +506,7 @@ function rawRecord(
   const physical = routed ? '' : physicalTable(db, document.id, table.id);
   const from = routed ? referenceTable(db, document, table) : quote(physical);
   const projection = runtimeReadProjection(db, document, table);
-  const rows = generatedRelationRead(readRules, table, physical, () => {
+  const select = () => {
     const statement = db.prepare(
       'SELECT ' +
         projection +
@@ -500,7 +524,10 @@ function rawRecord(
     return lookupKeys
       ? statement.all(...condition.params, ...fixed.params)
       : [statement.get(...condition.params, ...fixed.params)];
-  });
+  };
+  const rows = reportRead
+    ? reportStatementRead(select)
+    : generatedRelationRead(readRules, table, physical, select);
   if (!rows?.[0]) throw new RecordReadMiss();
   if (rows.length > 1) fail('機能のキーでレコードを一意に選択できません。');
   return rows[0];
@@ -600,6 +627,7 @@ function* referenceSteps(
   validateReferenceStages = false,
   initialRecordReferences = false,
   observeRuleBody?: () => () => void,
+  reportRead = false,
 ): RuleSteps<RecordValues> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const detailOwner =
@@ -822,40 +850,42 @@ function* referenceSteps(
       view((db) => {
         const projection = runtimeReadProjection(db, document, target, fetched);
         const from = referenceTable(db, document, target);
+        const select = () => {
+          const statement = db.prepare(
+            'SELECT ' +
+              (nativeSql === undefined ? projection : nativeColumns.map(quote).join(',')) +
+              ' FROM ' +
+              from +
+              ' AS ' +
+              quote(FIXED_WHERE_ALIAS) +
+              ' WHERE ' +
+              keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+              (filter.sql ? ' AND ' + filter.sql : ''),
+          );
+          statement.setReadBigInts(true);
+          if (nativeSql !== undefined) {
+            // A later authored next() must see the whole shared relation,
+            // including non-unique refer keys, under the normal image budget.
+            const image = new ListReadSnapshot();
+            try {
+              const fields = captureBorrowedListRows(image, db, statement, params);
+              return image.state!.keys.map((tuple) =>
+                Object.fromEntries(fields.map((field, index) => [field, tuple[index]!])),
+              );
+            } finally {
+              image.clear();
+            }
+          }
+          const first = statement.get(...params, ...filter.params);
+          return first ? [first] : [];
+        };
+        if (reportRead) return reportStatementRead(select);
         return (
           generatedRelationRead(
             readRules,
             target,
             target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
-            () => {
-              const statement = db.prepare(
-                'SELECT ' +
-                  (nativeSql === undefined ? projection : nativeColumns.map(quote).join(',')) +
-                  ' FROM ' +
-                  from +
-                  ' AS ' +
-                  quote(FIXED_WHERE_ALIAS) +
-                  ' WHERE ' +
-                  keys.map((id) => quote(id) + ' = ?').join(' AND ') +
-                  (filter.sql ? ' AND ' + filter.sql : ''),
-              );
-              statement.setReadBigInts(true);
-              if (nativeSql !== undefined) {
-                // A later authored next() must see the whole shared relation,
-                // including non-unique refer keys, under the normal image budget.
-                const image = new ListReadSnapshot();
-                try {
-                  const fields = captureBorrowedListRows(image, db, statement, params);
-                  return image.state!.keys.map((tuple) =>
-                    Object.fromEntries(fields.map((field, index) => [field, tuple[index]!])),
-                  );
-                } finally {
-                  image.clear();
-                }
-              }
-              const first = statement.get(...params, ...filter.params);
-              return first ? [first] : [];
-            },
+            select,
           ) ?? []
         );
       });
@@ -3190,7 +3220,10 @@ export async function readReportRecord(
   definition: ReportDefinition,
   parameters: ScriptParameters,
   scope: RecordValues,
-  nativeCatch?: (stage: 'primary' | 'reference', error: RuleScriptError) => void,
+  nativeCatch?: (
+    stage: 'primary' | 'reference',
+    error: RuleScriptError | ReportStatementReadError,
+  ) => void,
 ): Promise<RecordValues | undefined> {
   context(db, fn.id);
   const table = reportReadTable(document, fn, definition);
@@ -3279,17 +3312,30 @@ export async function readReportRecord(
     )
   )
     fail('PDFの処理キーを入力してください。');
-  let row: ReturnType<typeof rawRecord>;
+  let row: ReturnType<typeof rawRecord> | undefined;
   try {
     // Bypass editable-record CHAR trimEnd: XF290 uses Java ASCII trim, not
     // JavaScript's Unicode whitespace removal, and DATE NULL leaves its component.
-    row = rawRecord(db, document, table, key, fn, keys);
+    row = nativeCatch
+      ? rules.listReadView(db, (view) => {
+          try {
+            return rawRecord(view, document, table, key, fn, keys, undefined, true);
+          } catch (error) {
+            if (error instanceof RecordReadMiss) return undefined;
+            throw error;
+          }
+        })
+      : rawRecord(db, document, table, key, fn, keys);
   } catch (error) {
-    // XF290:663–666: no primary row is ordinary close/01, not error-close/99.
-    // Keep this signal local to the lookup: BR/reference/script 404s are errors.
-    if (error instanceof StorageError && error.status === 404) return undefined;
+    // A missing row, unlike a failed statement, is the ordinary 01 exit.
+    if (nativeCatch && error instanceof ReportStatementReadError) {
+      nativeCatch('primary', error);
+      return scope;
+    }
+    if (!nativeCatch && error instanceof StorageError && error.status === 404) return undefined;
     throw error;
   }
+  if (!row) return undefined;
   const values = Object.fromEntries(
     table.fields.map((field) => [
       field.id,
@@ -3323,10 +3369,20 @@ export async function readReportRecord(
         undefined,
         [],
         false,
+        undefined,
+        [],
+        false,
+        false,
+        undefined,
+        !!nativeCatch,
       ),
     );
   } catch (error) {
-    if (!nativeCatch || !isOrdinaryScriptFault(error)) throw error;
+    if (
+      !nativeCatch ||
+      !(isOrdinaryScriptFault(error) || error instanceof ReportStatementReadError)
+    )
+      throw error;
     nativeCatch('reference', error);
     rules.collectAfterScriptError(table, values, scope);
     // A caught reference fault exits that helper, not the outer header fetch.
