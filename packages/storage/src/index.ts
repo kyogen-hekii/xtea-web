@@ -2202,6 +2202,7 @@ export class ProjectStore {
       const registration = this.sessionWorkspaces.lookup(session.id);
       if (!registration) throw new Error('Authenticated Session has no workspace registration.');
       const { coordinator } = registration;
+      const appliedGeneration = this.hostFeedbackGenerations.get(id);
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
         this.assertRuntimeClient(client);
@@ -2211,6 +2212,16 @@ export class ProjectStore {
           !isDeepStrictEqual(identity, this.authenticatedContext(id, client))
         )
           throw new StorageError('認証セッションが終了しました。', 401);
+      };
+      const authorizeTimer = () => {
+        authorizeWorkspace();
+        const current = this.authorizationDefinition(id);
+        if (
+          this.hostFeedbackGenerations.get(id) !== appliedGeneration ||
+          current.revision !== active.revision ||
+          current.document.id !== active.document.id
+        )
+          throw new StorageError('実行定義が変更されています。', 409);
       };
       const execution = new WorkspaceExecution(
         {
@@ -2233,7 +2244,8 @@ export class ProjectStore {
           },
           classifyOperator: classifyTableOperatorConstruction,
           authorize: (phase, functionId, conflict) => {
-            authorizeWorkspace();
+            if (phase === 'timer') authorizeTimer();
+            else authorizeWorkspace();
             if (
               phase === 'retry' &&
               (!conflict ||
@@ -2261,6 +2273,17 @@ export class ProjectStore {
           if (this.workspaceTurns.has(sessionKey) || this.runningProjects.has(id)) return;
           this.workspaceTurns.set(sessionKey, id);
           return () => this.workspaceTurns.delete(sessionKey);
+        },
+        (acknowledgeDisposal) => {
+          const executionId = execution.state.id;
+          const entry = this.executions.get(executionId);
+          if (!entry?.finishedAt || Date.now() - entry.finishedAt <= 600000) return;
+          if (acknowledgeDisposal) {
+            // Keep the final acknowledgement available to the HTTP projector.
+            // Old start/reply history remains expired.
+            entry.finishedAt = Date.now();
+            setTimeout(() => this.expireExecution(executionId), 600001).unref();
+          } else this.expireExecution(executionId);
         },
       );
       execution.observer = this.executionFrameObserver(
@@ -2408,11 +2431,12 @@ export class ProjectStore {
   }
   private expireExecution(executionId: string) {
     const entry = this.executions.get(executionId);
+    if (!entry?.finishedAt || Date.now() - entry.finishedAt <= 600000) return;
+    if (entry.execution instanceof WorkspaceExecution && entry.execution.hasDetachedTimer) {
+      entry.execution.expireReplayHistory();
+      return;
+    }
     this.executions.delete(executionId);
-    if (entry?.execution instanceof WorkspaceExecution)
-      void entry.execution.retireTimers().catch((error: unknown) => {
-        this.recordDisposalFailure('execution:' + executionId, error);
-      });
   }
   private execution(id: string, executionId: string, client: string = this.localClient) {
     this.assertRuntimeClient(client);
@@ -2429,10 +2453,11 @@ export class ProjectStore {
       throw new StorageError('実行中の処理が見つかりません。', 404);
     if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) {
       this.expireExecution(executionId);
-      throw new StorageError(
-        '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
-        404,
-      );
+      if (!this.executions.has(executionId))
+        throw new StorageError(
+          '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
+          404,
+        );
     }
     if (entry.execution instanceof WorkspaceExecution) entry.execution.assertPresentation();
     return entry.execution;
@@ -2677,7 +2702,7 @@ export class ProjectStore {
       this.sessions.get(client + ':' + id)?.id !== entry.active.session.id
     ) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000)
-        this.executions.delete(executionId);
+        this.expireExecution(executionId);
       throw new StorageError('出力ファイルが見つかりません。', 404);
     }
     return execution.output(outputId);
@@ -3443,7 +3468,7 @@ export class ProjectStore {
     if (this.runningProjects.has(id))
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     for (const [runId, run] of this.executions)
-      if (run.finishedAt && Date.now() - run.finishedAt > 600000) this.executions.delete(runId);
+      if (run.finishedAt && Date.now() - run.finishedAt > 600000) this.expireExecution(runId);
     if (
       [...this.executions.values()].filter((run) => run.project === id && run.client === owner)
         .length >= 100

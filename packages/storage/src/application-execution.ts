@@ -832,6 +832,7 @@ export class BorrowedXf000Execution {
   #consoles = new Map<string, ParkedConsole>();
   readonly #consoleTasks = new Set<Promise<void>>();
   #retiringConsoles = false;
+  #retiredTimerCheckpoint?: TransactionOwner;
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
     { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
@@ -939,6 +940,11 @@ export class BorrowedXf000Execution {
     return offers.map(({ offer }) => offer);
   }
 
+  expireConsoleReplay() {
+    this.#consoleReplies.clear();
+    this.#retries.clear();
+  }
+
   /** Disposal is not a guest Exit and does not settle the Session. */
   async retireConsoles() {
     this.#retiringConsoles = true;
@@ -947,6 +953,8 @@ export class BorrowedXf000Execution {
       else waiting.next.resolve(undefined);
     }
     this.#consoles.clear();
+    const parked = this.#parked;
+    if (parked && this.#rootFinished) this.#retireDetachedCheckpoint(parked.frame);
     this.retireCheckpoint();
     await Promise.all(this.#consoleTasks);
   }
@@ -1196,11 +1204,12 @@ export class BorrowedXf000Execution {
     this.#options.nativeFunctionCloseObserver?.({ functionId, returnCode });
   }
 
-  #independentFor(frame: BorrowedFrame) {
+  #independentFor(frame: BorrowedFrame | (() => BorrowedFrame)) {
+    const current = typeof frame === 'function' ? frame : () => frame;
     return this.#options.independentOperators?.(
-      () => frame.owner,
-      () => this.#authorize('dispatch', frame.functionId),
-      () => this.#authorize('commit', frame.functionId),
+      () => current().owner,
+      () => this.#authorize('dispatch', current().functionId),
+      () => this.#authorize('commit', current().functionId),
     );
   }
 
@@ -1340,6 +1349,13 @@ export class BorrowedXf000Execution {
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
   }
 
+  #retireDetachedCheckpoint(frame: BorrowedFrame) {
+    // The host still has the parked owner token. Return it before rejecting
+    // Asyncify; an exception crossing QuickJS cannot carry this authority.
+    this.#returnBorrow(frame);
+    this.#retiredTimerCheckpoint = frame.owner;
+  }
+
   #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
     const error = this.#outcomeError('return', result);
     this.#cleanupFailure ??= error;
@@ -1369,7 +1385,10 @@ export class BorrowedXf000Execution {
       this.#committed(outcome);
       return;
     }
-    if (this.#retiringConsoles) throw retireBorrowedWait;
+    if (this.#retiringConsoles && this.#rootFinished) {
+      this.#retireDetachedCheckpoint(frame);
+      throw retireBorrowedWait;
+    }
     if (this.#listChild) {
       // No retry transport in this lane. Return the parked stack without
       // settling its pending effects or delivering success to either rule.
@@ -3940,8 +3959,12 @@ export class BorrowedXf000Execution {
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     let hostPending = false;
-    vm.runtime.setInterruptHandler(() => !hostPending && Date.now() > deadline);
+    const checkpointRetired = () => this.#retiredTimerCheckpoint === frame.owner;
+    vm.runtime.setInterruptHandler(
+      () => !hostPending && (checkpointRetired() || Date.now() > deadline),
+    );
     const onGuestTurn = () => {
+      if (checkpointRetired()) throw retireBorrowedWait;
       if (hostPending || !projection || projection.serializing)
         throw new Error('Borrowed XF000 is not on its guest turn.');
       if (Date.now() > deadline) throw new RuleVMError('スクリプトエンジンを中断しました。');
@@ -4358,7 +4381,7 @@ export class BorrowedXf000Execution {
           }
         })();
       });
-      const independent = this.#independentFor(frame);
+      const independent = this.#independentFor(() => frame);
       if (independent)
         installIndependentOperators(
           vm,
@@ -4573,8 +4596,8 @@ export class BorrowedXf000Execution {
       return latch ? snapshot() : maps;
     } catch (cause) {
       if (!modalReturned) throw cause;
-      if (cause === retireBorrowedWait) {
-        if (projection) this.#returnBorrow(frame);
+      if (checkpointRetired() || cause === retireBorrowedWait) {
+        if (projection && !checkpointRetired()) this.#returnBorrow(frame);
         this.#emit({ kind: 'timer-finished', consoleId: frame.id });
         return consoleResult!;
       }

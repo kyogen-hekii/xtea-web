@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { ExecutionState, ScriptParameters } from '@xtea/model';
+import { ProjectUsers } from '../../apps/server/src/project-users';
+import { createStrongCredential } from '../../apps/server/src/owner-credentials';
 import { workspaceTimerFixture } from '../fixtures/workspace-timer';
 import { executionFixture } from '../fixtures/execution';
 import { loginOwner } from './support/owner-auth';
@@ -123,6 +125,137 @@ test('W3 modal child returns its real Session, then hidden Repeat runs without a
     await server.close();
   }
 });
+
+for (const role of ['owner', 'runtime'] as const) {
+  test(`W3 real ${role} HTTP: heartbeat and Stop fence stale generations and replay the arm`, async ({
+    page,
+  }) => {
+    const server = await timerServer({ workspaceRoots: true });
+    const f = workspaceTimerFixture();
+    try {
+      const owner = timerOwner(server.origin)!;
+      await page.context().clearCookies();
+      await loginOwner(page.request, server.origin, owner.id, owner.password);
+      const headers: Record<string, string> = { Origin: server.origin, 'X-Xtea-Tab': randomUUID() };
+      const post = (path: string, data: unknown) =>
+        page.request.post(server.origin + path, { headers, data });
+      const json = async (r: Awaited<ReturnType<typeof post>>) => {
+        expect(r.ok(), await r.text()).toBe(true);
+        return r.json();
+      };
+      const { project } = await json(await post('/api/projects', { name: 'W3 timer controls' }));
+      const base = '/api/projects/' + project.id;
+      await json(
+        await page.request.put(server.origin + base + '/application', {
+          headers,
+          data: { revision: 0, definition: f.definition },
+        }),
+      );
+      await json(
+        await post(base + '/application/apply', { revision: 1, documentId: f.document.id }),
+      );
+      if (role === 'runtime') {
+        const password = 'Timer controls test secret';
+        new ProjectUsers(server.root).create(
+          project.id,
+          {
+            id: 'alice',
+            name: 'Alice',
+            employeeNumber: '',
+            email: '',
+            validFrom: '2020-01-01T00:00:00.000Z',
+            validUntil: null,
+            enabled: true,
+            menuGrant: 'MAIN',
+          },
+          await createStrongCredential(password),
+        );
+        await page.context().clearCookies();
+        const login = await json(
+          await post('/api/auth/runtime/login', { project: project.id, id: 'alice', password }),
+        );
+        headers['X-Xtea-Runtime-Lifetime'] = login.runtimeLifetime;
+      }
+      const opened: ExecutionState = await json(
+        await post(base + '/execute/' + f.root.id + '/start', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        }),
+      );
+      const run = base + '/execute/runs/' + opened.id;
+      const arm = {
+        stepId: opened.pending!.stepId,
+        cancel: false,
+        choice: 0,
+        values: { repeat: true, runOnOffDays: true },
+      };
+      const armed: ExecutionState = await json(await post(run + '/reply', arm));
+      expect(armed).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'timerConsole' } },
+        console: { title: f.child.name, executed: true, schedule: { armed: true } },
+      });
+      expect(armed.pending!.stepId).not.toBe(arm.stepId);
+      expect(await json(await post(run + '/reply', arm))).toEqual(armed);
+      const generation = armed.console!.schedule!.generation;
+      for (const operation of ['heartbeat', 'stop'])
+        expect(
+          (
+            await post(run + '/timer/' + operation, {
+              generation: opened.console!.schedule!.generation,
+            })
+          ).status(),
+        ).toBe(409);
+      const heartbeat = await json(await post(run + '/timer/heartbeat', { generation }));
+      expect(heartbeat).toEqual(armed);
+      const stopped: ExecutionState = await json(await post(run + '/timer/stop', { generation }));
+      expect(stopped).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'timerConsole' } },
+        console: { title: f.child.name, schedule: { armed: false } },
+      });
+      expect(stopped.pending!.stepId).not.toBe(armed.pending!.stepId);
+      expect(stopped.console!.schedule!.generation).toBeGreaterThan(generation);
+      expect(stopped.console!.schedule!.target).toBeUndefined();
+      server.setNow(armed.console!.schedule!.target! + 180_000);
+      for (const token of [generation, stopped.console!.schedule!.generation]) {
+        for (const operation of ['heartbeat', 'stop'])
+          expect((await post(run + '/timer/' + operation, { generation: token })).status()).toBe(
+            409,
+          );
+      }
+      expect(
+        (
+          await post(run + '/reply', {
+            stepId: armed.pending!.stepId,
+            cancel: false,
+            choice: 2,
+            values: { generation, target: armed.console!.schedule!.target },
+          })
+        ).status(),
+      ).toBe(409);
+      const view = await json(
+        await page.request.get(server.origin + run + (role === 'runtime' ? '/presentation' : ''), {
+          headers,
+        }),
+      );
+      expect(role === 'runtime' ? view.execution : view).toMatchObject({
+        sequence: stopped.sequence,
+        commits: 0,
+        pending: { stepId: stopped.pending!.stepId },
+        console: stopped.console,
+      });
+      expect(
+        await json(await page.request.delete(server.origin + run, { headers, data: {} })),
+      ).toMatchObject({ status: 'cancelled', commits: 0, logs: [] });
+    } finally {
+      await server.close();
+    }
+  });
+}
 
 test('R02 C3.9: a Stop overtaking a delayed parent tick adopts the immediate child, then reload and Exit restore the stopped parent', async ({
   page,

@@ -40,7 +40,16 @@ export function workspaceTimerFixture(imported = false) {
       session.setAttribute('HIDDEN',note(1));
       session.setAttribute('SEEN_ROOT',session.getAttribute('NEXT'));
       session.setAttribute('TIMER_SESSION',session.getSessionID());
-      ${put(1, 'Repeat')}
+      const mode=instance.parmMap.get('TIMER_MODE');
+      if(mode==='independent') {
+        const outside=session.createTableOperator('Select','${f.table.id}');outside.addKeyValue('ID',1);
+        if(!outside.next()) throw Error('independent row missing');
+        session.setAttribute('INDEPENDENT',String(outside.getValueOf('NOTE')));
+        const write=session.createTableOperator('Update','${f.table.id}');write.addKeyValue('ID',2);write.setValueOf('NOTE','Independent');
+        if(write.execute()!==1) throw Error('independent count');
+      }
+      if(mode!=='independent') ${put(1, 'Repeat')}
+      if(mode==='commit') {instance.commit();session.setAttribute('RECEIPT','yes');}
     }
     ${read}`;
   probe.scripts = [
@@ -51,6 +60,7 @@ export function workspaceTimerFixture(imported = false) {
     const mode=instance.parmMap.get('MODE');
     if(mode==='rewind') instance.rollback();
     if(mode==='peer') { ${put(2, 'Peer')} instance.commit(); }
+    if(mode==='conflict') { ${put(1, 'Peer')} instance.commit(); }
     if(mode==='next') session.setAttribute('NEXT','root');
     for(const k of ['TICKS','HIDDEN','SEEN_ROOT','SIGNAL','TIMER_SESSION']) instance.returnMap.put(k,session.getAttribute(k));
     instance.returnMap.put('NOTE',note(1));

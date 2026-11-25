@@ -56,6 +56,20 @@ export class WorkspaceExecution {
   #releaseTimer?: () => void;
   #modalResult?: ExecutionState;
   #retiringTimers = false;
+  #historyExpired = false;
+
+  get hasDetachedTimer() {
+    return this.#wake !== undefined || this.#releaseTimer !== undefined;
+  }
+
+  expireReplayHistory() {
+    if (this.#historyExpired) return;
+    this.#historyExpired = true;
+    this.#replies.clear();
+    this.#retryAttempts.clear();
+    this.#originalConflict = undefined;
+    this.#run.expireConsoleReplay();
+  }
   readonly hostActor = '';
   observer?: ExecutionFrameObserver;
   readonly #frames: ExecutionFrame[] = [];
@@ -90,6 +104,7 @@ export class WorkspaceExecution {
     private readonly finished: (state: ExecutionState) => void,
     receiptAccepted: (receipt: WorkspaceCommitReceipt) => void,
     private readonly claimTimer?: () => (() => void) | undefined,
+    private readonly timerFinished?: (acknowledgeDisposal?: boolean) => void,
   ) {
     this.#clock = options.consoleClock;
     this.#authorize = options.authorize;
@@ -294,8 +309,13 @@ export class WorkspaceExecution {
       );
   }
 
-  #scheduleHidden() {
+  #clearWake() {
     clearTimeout(this.#wake);
+    this.#wake = undefined;
+  }
+
+  #scheduleHidden() {
+    this.#clearWake();
     const clock = this.#clock;
     if (
       !clock ||
@@ -317,16 +337,24 @@ export class WorkspaceExecution {
       this.#failTimer(error);
       return;
     }
-    if (!offer) return;
+    if (!offer) {
+      this.timerFinished?.();
+      return;
+    }
     const { generation, target } = offer.schedule!;
     // Poll the host clock with an unref'ed wake, not a browser lease. A busy
     // Session does not consume the offer or create a second workspace.
     this.#wake = setTimeout(
       () => {
+        this.#wake = undefined;
         if (this.#retiringTimers) return;
         try {
+          if (clock.now() < target!) {
+            this.#scheduleHidden();
+            return;
+          }
           this.#authorize('timer', offer.functionId);
-          const release = clock.now() >= target! ? this.claimTimer?.() : undefined;
+          const release = this.claimTimer?.();
           if (!release) {
             this.#scheduleHidden();
             return;
@@ -370,9 +398,12 @@ export class WorkspaceExecution {
       error: error instanceof Error ? error.message : String(error),
     });
     // Do not await the task from its own delivery callback.
-    void this.#run.retireConsoles().catch((cause: unknown) => {
-      this.#deliveryFailure ??= terminalHostError(cause);
-    });
+    void this.#run.retireConsoles().then(
+      () => this.timerFinished?.(),
+      (cause: unknown) => {
+        this.#deliveryFailure ??= terminalHostError(cause);
+      },
+    );
   }
 
   #settleHidden(outcome: BorrowedXf000Outcome) {
@@ -397,7 +428,8 @@ export class WorkspaceExecution {
       false,
     );
     this.#next.resolve(this.snapshot());
-    if (outcome.kind !== 'failed') this.#scheduleHidden();
+    if (!this.#retiringTimers && outcome.kind !== 'failed') this.#scheduleHidden();
+    else if (!this.#retiringTimers) this.timerFinished?.();
   }
 
   #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
@@ -536,6 +568,7 @@ export class WorkspaceExecution {
 
   replayStart() {
     this.assertPresentation();
+    if (this.#historyExpired) throw new StorageError('処理の有効時間が終了しました。', 404);
     return this.#originalConflict
       ? Promise.resolve(structuredClone(this.#originalConflict))
       : this.nextState();
@@ -544,7 +577,7 @@ export class WorkspaceExecution {
   async cancel(message = '処理を中止しました。') {
     while (this.state.status === 'running') await this.nextState();
     if (this.#modalResult) {
-      await this.retireTimers();
+      await this.retireTimers(true);
       return this.snapshot();
     }
     if (this.state.status !== 'waiting') return this.snapshot();
@@ -558,14 +591,17 @@ export class WorkspaceExecution {
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       this.#run.retireCheckpoint();
     } else if (this.#console) {
+      // The visible offer has already resolved the previous graph delivery.
+      // Owner disposal produces a final outcome, not another console reply.
+      void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       await this.retireTimers();
     } else this.#reply?.reject(retireBorrowedWait);
     return this.#next.promise;
   }
 
-  async retireTimers() {
+  async retireTimers(acknowledgeDisposal = false) {
     this.#retiringTimers = true;
-    clearTimeout(this.#wake);
+    this.#clearWake();
     try {
       await this.#run.retireConsoles();
       await this.#timerWork;
@@ -575,6 +611,7 @@ export class WorkspaceExecution {
     this.#conflict = undefined;
     if (this.#modalResult && this.state.checkpointConflict)
       this.#set({ ...this.#modalResult, commits: this.state.commits }, false);
+    this.timerFinished?.(acknowledgeDisposal);
   }
 
   assertPresentation() {
