@@ -80,6 +80,7 @@ export function testApplicationWorkspacePort(
   let parked: { owners: string[]; step: WorkspaceStep; retained: WorkspaceWait } | undefined;
   let discarded = false;
   let resumeFailure: Error | undefined;
+  let rebaseFailure: Error | undefined;
   let fenced = false;
   const auditCount = () =>
     Number(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n);
@@ -211,6 +212,13 @@ export function testApplicationWorkspacePort(
     rebase({ use, receipt }) {
       calls.push('rebase');
       if (!owned(use) || active?.receipt !== receipt) return lost;
+      if (rebaseFailure) {
+        const cause = rebaseFailure;
+        rebaseFailure = undefined;
+        // COMMIT was acknowledged. Only the replacement view failed; leave
+        // the committed use for the coordinator's conditional fault cleanup.
+        return { kind: 'failed', cause };
+      }
       return replace(active.owners);
     },
     trial(use, probe) {
@@ -257,6 +265,12 @@ export function testApplicationWorkspacePort(
     conflicts,
     failNextResume(cause: Error) {
       resumeFailure = cause;
+    },
+    failNextRebase(cause: Error) {
+      rebaseFailure = cause;
+    },
+    borrowers() {
+      return { active: [...(active?.owners ?? [])], parked: [...(parked?.owners ?? [])] };
     },
   };
 }

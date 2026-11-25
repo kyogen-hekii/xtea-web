@@ -16,6 +16,13 @@ import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import type { BorrowedXf000Outcome } from './application-execution';
+import { bindTransactionGuard } from './sqlite';
+import { isTerminalHostError } from './errors';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
+import {
+  bindOperatorStatementTurn,
+  privateOperatorStatementPolicy,
+} from './application-table-operator';
 import {
   borrowedAuditDelta,
   borrowedAuditEntry,
@@ -466,8 +473,19 @@ for (const route of borrowedXf000Routes) {
         ${updateBorrowed(1, 'B')} ${deleteBorrowed(2)}
         held=map; priorTick='retained';
         instance.parmMap.put('ARG','same'); map.put('TAIL','continued');
-        Object.defineProperty(globalThis,'instance',{configurable:true,get(){throw Error('guest binding getter');}});
+        Object.defineProperty(globalThis,'instance',{
+          value:null, writable:true, configurable:false, enumerable:true,
+        });
+        const liveSession=session;
+        Object.defineProperty(globalThis,'session',{
+          configurable:true, enumerable:true,
+          get(){throw Error('guest binding getter');},
+          set(){liveSession.setAttribute('HOOK','called'); throw Error('guest binding setter');},
+        });
       } else {
+        const d=Object.getOwnPropertyDescriptor(globalThis,'instance');
+        if(d.value!==instance || !d.writable || d.configurable || !d.enumerable)
+          throw Error('legal timer binding attributes changed');
         session.setAttribute('AT_NEXT',note(1)+':'+note(2)+':'+map.get('RETURN_CODE'));
         if(lexical!==2 || priorTick!=='retained' || held!==map || instance.parmMap.get('ARG')!=='same')
           throw Error('timer VM or native binding not retained');
@@ -556,6 +574,7 @@ for (const route of borrowedXf000Routes) {
           expect(due(rearmed).target).toBe(Date.parse('2028-01-15T12:04:00Z'));
           expect(await run.retryCheckpoint('repeat-b', conflict.conflict)).toBe(again);
           expect(f.session.attributes.AFTER_COMMIT).toBe('once');
+          expect(f.session.attributes).not.toHaveProperty('HOOK');
           expect(again.receipts[1]).toBe(f.workspace.receipts[1]);
           expect(again.receipts[1]).toMatchObject({ auditRows: 2, reason: 'explicit' });
           expect(f.committed()).toEqual(b);
@@ -586,6 +605,438 @@ for (const route of borrowedXf000Routes) {
         }
         expect(() => run.replyConsole({ ...hidden! }, second)).toThrow('Stale');
         expect(run.consoleOffers()).toEqual([]);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(`9c r1 ${route}: first delivery and replay check the request owner and the result's contributors`, async () => {
+    const f = borrowedXf000Fixture(
+      route,
+      `
+      const child=session.executeFunction('${borrowedIds.child}',null);
+      instance.returnMap.put('PARENT_SECRET','parent');
+      instance.returnMap.put('CHILD_SECRET',child.get('SECRET'));
+    `,
+      `
+      instance.setProcessLog('child log');
+      instance.returnMap.put('SECRET','child');
+      ${updateBorrowed(1, 'P')} instance.commit();
+    `,
+      '',
+      'XF000',
+      { child: 'NOW', clock: clock() },
+    );
+    const revoked = new Set<string>();
+    const denial = (id: string) => 'read revoked: ' + id;
+    const run = f.run((phase, id) => {
+      if (phase === 'replay' && revoked.has(id)) throw Error(denial(id));
+    });
+    try {
+      const first = run.start();
+      const joined = run.start();
+      revoked.add(borrowedIds.child); // After request admission, before the child offer is delivered.
+      await Promise.all([
+        expect(first).rejects.toThrow(denial(borrowedIds.child)),
+        expect(joined).rejects.toThrow(denial(borrowedIds.child)),
+      ]);
+      await expect(run.start()).rejects.toThrow(denial(borrowedIds.child));
+      expect(() => run.consoleOffers()).toThrow(denial(borrowedIds.child));
+      expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'wait']);
+      expect(f.pending()).toEqual(f.seed);
+      revoked.clear();
+      const initial = await run.start();
+      const childOffer = consoleOffer(initial);
+      expect(childOffer.functionId).toBe(borrowedIds.child);
+      expect(await run.start()).toBe(initial);
+      const tick = await run.replyConsole(childOffer, { kind: 'start' });
+      const closing = consoleOffer(tick);
+      const operation = run.replyConsole(closing, exit);
+      revoked.add(borrowedIds.root); // Child Exit actually resolves to the parent's Map.
+      await expect(operation).rejects.toThrow(denial(borrowedIds.root));
+      await expect(run.replyConsole(closing, exit)).rejects.toThrow(denial(borrowedIds.root));
+      await expect(run.replyConsole(childOffer, { kind: 'start' })).rejects.toThrow(
+        denial(borrowedIds.root),
+      );
+      revoked.clear();
+      const done = await run.replyConsole(closing, exit);
+      expect(done).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: {
+            PARENT_SECRET: 'parent',
+            CHILD_SECRET: 'child',
+            RETURN_CODE: '00',
+          },
+        },
+        logs: ['child log'],
+      });
+      expect(done.receipts).toEqual(f.workspace.receipts);
+      expect(done.receipts).toHaveLength(1);
+      const committed = prefix(f, borrowedIds.child);
+      expect(f.pending()).toEqual(committed);
+      const turns = [...f.workspace.turns];
+      revoked.add(borrowedIds.child);
+      expect(() => run.replyConsole(closing, exit)).toThrow(denial(borrowedIds.child));
+      revoked.clear();
+      expect(await run.replyConsole(closing, exit)).toBe(done);
+      expect(await run.replyConsole(childOffer, { kind: 'start' })).toBe(tick);
+      expect(f.workspace.turns).toEqual(turns);
+      expect(f.committed()).toEqual(committed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`9c r1 ${route}: hidden Repeat borrows the idle parent's turn and uses 1c before explicit commit`, async () => {
+    const time = clock();
+    const f = borrowedXf000Fixture(
+      route,
+      `
+      const n=Number(instance.getVariant('n'))+1;
+      instance.setVariant('n',n);
+      session.setAttribute('PARENT_TICKS',String(n));
+      if(n===1) {
+        ${updateBorrowed(1, 'P')} instance.commit();
+        const child=session.executeFunction('${borrowedIds.child}',null);
+        instance.returnMap.put('CHILD',child.get('RETURN_CODE'));
+      }
+      session.setAttribute('PARENT_READ',note(1)+':'+note(2));
+      instance.returnMap.put('PARENT_TICKS',n);
+      ${borrowedRead}
+    `,
+      `
+      const n=Number(instance.getVariant('n'))+1;
+      instance.setVariant('n',n);
+      if(n===1) {
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        if(instance.createTableOperator('Select','MISSING')!==null) throw Error('expected factory null');
+        session.setAttribute('AT_SIGNAL',note(1)+':'+note(2));
+        ${updateBorrowed(1, 'B')} ${deleteBorrowed(2)}
+      } else {
+        session.setAttribute('CHILD_READ',note(1)+':'+note(2));
+        const dup=instance.createTableOperator('Insert','${borrowedIds.table}');
+        dup.setValueOf('ID',1); dup.setValueOf('COUNT',1); dup.setValueOf('NOTE','wrong');
+        const count=dup.execute();
+        session.setAttribute('REJECTED_COUNT',String(count));
+        if(count!==-1) throw Error('wrong statement policy');
+        instance.commit();
+        session.setAttribute('AFTER_COMMIT',String(n));
+      }
+      ${borrowedRead}
+    `,
+      '',
+      'XF000',
+      { root: 'LIST(12:00,12:06)', child: 'LIST(12:01,12:02,12:04)', clock: time },
+    );
+    const sidecar = new StatementDiagnosticStore(
+      String(f.db.prepare('PRAGMA database_list').get()!.file) + '.9c',
+    );
+    const record = sidecar.createRecord();
+    const effects: string[] = [];
+    const unbind = bindOperatorStatementTurn(f.db, {
+      policy: privateOperatorStatementPolicy(f.db),
+      record,
+      onEffect: ({ operation, count }) => effects.push(operation + ':' + count),
+    });
+    try {
+      const run = f.run();
+      const offer = consoleOffer(await run.start());
+      const armed = consoleOffer(await run.replyConsole(offer, scheduleStart));
+      const parentDue = due(armed);
+      time.advance(parentDue.target + 1);
+      const child = consoleOffer(await run.replyConsole(armed, parentDue));
+      const childArmed = consoleOffer(await run.replyConsole(child, scheduleStart));
+      const childDue = due(childArmed);
+      time.advance(childDue.target + 1);
+      const parent = consoleOffer(await run.replyConsole(childArmed, childDue));
+      expect(parent).toMatchObject({
+        id: offer.id,
+        visible: true,
+        executed: true,
+        schedule: { armed: true },
+      });
+      const [hidden] = run.consoleOffers().filter(({ visible }) => !visible);
+      expect(hidden!.id).toBe(child.id);
+      expect(f.workspace.borrowers()).toEqual({ active: [], parked: [parent.id] });
+      const p = prefix(f),
+        b = f.pending();
+      const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+      edits(p, rewind.before, 'A', borrowedIds.child);
+      expect(rewind.after).toEqual(p);
+      edits(p, b, 'B', borrowedIds.child);
+      expect(f.committed()).toEqual(p);
+      expect(f.session.attributes).toEqual({
+        PARENT_TICKS: '1',
+        AT_SIGNAL: 'P:seed 2',
+        PARENT_READ: 'B:missing',
+      });
+      const nextChildDue = due(hidden!);
+      expect(nextChildDue.target).toBeLessThan(due(parent).target);
+      time.advance(nextChildDue.target + 1);
+      f.workspace.conflicts.remaining = 1;
+      const firing = run.replyConsole(hidden!, nextChildDue);
+      expect(f.workspace.borrowers()).toEqual({ active: [parent.id, child.id], parked: [] });
+      expect(() => run.replyConsole(parent, stop)).toThrow('busy');
+      const conflict = await firing;
+      if (conflict.kind !== 'merge-conflict') throw Error('Expected the hidden checkpoint to park');
+      expect(f.workspace.borrowers()).toEqual({ active: [], parked: [parent.id, child.id] });
+      expect(() => run.replyConsole(parent, stop)).toThrow('busy');
+      expect(f.session.attributes).toMatchObject({
+        CHILD_READ: 'B:missing',
+        REJECTED_COUNT: '-1',
+        PARENT_TICKS: '1',
+      });
+      expect(f.session.attributes).not.toHaveProperty('AFTER_COMMIT');
+      expect(f.pending()).toEqual(b);
+      expect(f.committed()).toEqual(p);
+      expect(await run.replyConsole(hidden!, nextChildDue)).toBe(conflict);
+      const checkpoint = await run.retryCheckpoint('hidden child', conflict.conflict);
+      const rearmed = consoleOffer(checkpoint);
+      expect(rearmed).toMatchObject({ id: hidden!.id, visible: false });
+      expect(run.consoleOffers().find(({ visible }) => visible)).toBe(parent);
+      expect(f.workspace.borrowers()).toEqual({ active: [], parked: [parent.id] });
+      expect(f.session.attributes).toMatchObject({ PARENT_TICKS: '1', AFTER_COMMIT: '2' });
+      expect(f.committed()).toEqual(b);
+      expect(f.pending()).toEqual(b);
+      expect(checkpoint.receipts[1]).toBe(f.workspace.receipts[1]);
+      expect(checkpoint.receipts[1]).toMatchObject({
+        ownerId: hidden!.id,
+        auditRows: 2,
+        reason: 'explicit',
+      });
+      expect(await run.retryCheckpoint('hidden child', conflict.conflict)).toBe(checkpoint);
+      const entries = sidecar.read(record.id);
+      expect(entries).toEqual([
+        {
+          id: expect.any(String),
+          attempt: expect.any(Number),
+          reason: 'primary-key',
+          position: expect.any(Number),
+          source: 'generated-sql',
+        },
+      ]);
+      expect(checkpoint.logs).toEqual([expect.stringContaining(entries[0]!.id)]);
+      expect(effects).toEqual(['update:1', 'update:1', 'delete:1', 'update:1', 'delete:1']);
+      // Stopping the hidden task must not close, run or replace the parent's wait.
+      expect(await run.replyConsole(rearmed, stop)).toMatchObject({ kind: 'timer-finished' });
+      const nextParentDue = due(parent);
+      time.advance(nextParentDue.target + 1);
+      const parentAgain = consoleOffer(await run.replyConsole(parent, nextParentDue));
+      expect(f.session.attributes).toMatchObject({ PARENT_TICKS: '2', PARENT_READ: 'B:missing' });
+      expect(await run.replyConsole(parentAgain, windowClose)).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { CHILD: '99', PARENT_TICKS: 2, RETURN_CODE: '00' } },
+      });
+      expect(run.consoleOffers()).toEqual([]);
+      expect(f.workspace.borrowers()).toEqual({ active: [], parked: [] });
+      expect(f.pending()).toEqual(b);
+      expect(f.committed()).toEqual(b);
+      expect(settlements(f)).toEqual(['commit', 'rebase', 'rewind', 'commit', 'commit', 'rebase']);
+      expect(sidecar.read(record.id)).toEqual(entries);
+    } finally {
+      unbind();
+      sidecar.close();
+      await f.close();
+    }
+  });
+
+  test.each(['connection fault', 'rebase fault', 'statement policy drift'] as const)(
+    `9c r1 ${route}: %s on a reborrowed hidden tick resolves once and releases the whole turn`,
+    async (mode) => {
+      const time = clock();
+      const failure = Error('injected ' + mode);
+      const f = borrowedXf000Fixture(
+        route,
+        `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      session.executeFunction('${borrowedIds.child}',null);
+      session.setAttribute('PARENT_AFTER','once');
+    `,
+        `
+      const n=Number(instance.getVariant('n'))+1;
+      instance.setVariant('n',n);
+      if(n===1) {
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        if(instance.createTableOperator('Select','MISSING')!==null) throw Error('expected factory null');
+        session.setAttribute('AT_SIGNAL',note(1)+':'+note(2));
+        ${updateBorrowed(1, 'B')} ${deleteBorrowed(2)}
+      } else {
+        session.setAttribute('AT_NEXT',String(n)+':'+note(1)+':'+note(2));
+        instance.commit();
+        session.setAttribute('AFTER_COMMIT','should not run');
+      }
+      ${borrowedRead}
+    `,
+        '',
+        'XF000',
+        { root: 'NOW', child: timerOption, clock: time },
+      );
+      let unbind: (() => void) | undefined;
+      try {
+        const run = f.run();
+        const root = consoleOffer(await run.start());
+        const child = consoleOffer(await run.replyConsole(root, { kind: 'start' }));
+        const armed = consoleOffer(await run.replyConsole(child, scheduleStart));
+        const first = due(armed);
+        time.advance(first.target + 1);
+        const parent = consoleOffer(await run.replyConsole(armed, first));
+        const [hidden] = run.consoleOffers().filter(({ visible }) => !visible);
+        const p = prefix(f),
+          b = f.pending();
+        const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+        edits(p, rewind.before, 'A', borrowedIds.child);
+        expect(rewind.after).toEqual(p);
+        edits(p, b, 'B', borrowedIds.child);
+        expect(f.committed()).toEqual(p);
+        expect(f.workspace.borrowers()).toEqual({ active: [], parked: [parent.id] });
+        if (mode === 'connection fault') {
+          bindTransactionGuard(f.db, () => {
+            // Refuse only after the reborrowed script has read B through the real lane.
+            if (f.session.attributes.AT_NEXT) throw failure;
+          });
+        } else if (mode === 'rebase fault') f.workspace.failNextRebase(failure);
+        else {
+          unbind = bindOperatorStatementTurn(f.db, {
+            policy: privateOperatorStatementPolicy(f.db),
+            record: {
+              nextAttempt: () => {
+                throw Error('policy drift reached SQL');
+              },
+              append: () => {
+                throw Error('policy drift wrote a diagnostic');
+              },
+            },
+          });
+        }
+        const tick = due(hidden!);
+        time.advance(tick.target + 1);
+        const resultPromise = run.replyConsole(hidden!, tick);
+        expect(f.workspace.borrowers()).toEqual({ active: [parent.id, child.id], parked: [] });
+        const failed = await resultPromise;
+        expect(failed).toMatchObject({
+          kind: 'failed',
+          diagnostics: [expect.stringContaining('MISSING')],
+        });
+        if (failed.kind !== 'failed') throw Error('Expected a terminal turn, not a native Map99');
+        const drift = mode === 'statement policy drift';
+        if (drift) expect(failed.error.message).toContain('changed XF000 statement policy');
+        else expect(failed.error).toBe(failure);
+        expect(isTerminalHostError(failed.error)).toBe(true);
+        expect(f.session.attributes).toEqual({
+          AT_SIGNAL: 'P:seed 2',
+          PARENT_AFTER: 'once',
+          ...(!drift && { AT_NEXT: '2:B:missing' }),
+        });
+        expect(run.consoleOffers()).toEqual([]);
+        expect(f.workspace.borrowers()).toEqual({ active: [], parked: [] });
+        const rebase = mode === 'rebase fault';
+        expect(settlements(f)).toEqual([
+          'commit',
+          'rebase',
+          'rewind',
+          ...(rebase ? ['commit', 'rebase'] : []),
+          'discard',
+        ]);
+        expect(failed.receipts).toHaveLength(rebase ? 2 : 1);
+        expect(failed.receipts[0]).toBe(f.workspace.receipts[0]);
+        if (rebase) {
+          expect(failed.receipts[1]).toBe(f.workspace.receipts[1]);
+          expect(failed.receipts[1]).toMatchObject({
+            ownerId: hidden!.id,
+            auditRows: 2,
+            reason: 'explicit',
+          });
+          expect(f.images.filter(({ kind }) => kind === 'commit').at(-1)?.durable).toEqual(b);
+        }
+        const durable = rebase ? b : p;
+        expect(f.pending()).toEqual(durable);
+        expect(f.committed()).toEqual(durable);
+        const calls = [...f.workspace.calls];
+        time.advance(tick.target + 180_000);
+        expect(await run.replyConsole(hidden!, tick)).toBe(failed);
+        expect(() => run.replyConsole(hidden!, stop)).toThrow('Reused');
+        expect(() => run.replyConsole(parent, exit)).toThrow('Stale');
+        expect(f.workspace.calls).toEqual(calls);
+        bindTransactionGuard(f.db);
+        const next = f.tx.borrow('independent verification of clean use-right');
+        if (next.kind !== 'owned')
+          throw Error('Fault leaked a borrow or left the coordinator fenced');
+        expect(f.tx.retire(next.owner)).toMatchObject({ kind: 'returned' });
+        expect(f.pending()).toEqual(durable);
+        expect(f.committed()).toEqual(durable);
+      } finally {
+        unbind?.();
+        bindTransactionGuard(f.db);
+        await f.close();
+      }
+    },
+  );
+
+  test.each([
+    [
+      'locked data',
+      "Object.defineProperty(globalThis,'instance',{value:null,writable:false,configurable:false});",
+    ],
+    [
+      'locked accessor',
+      "Object.defineProperty(globalThis,'instance',{configurable:false,set(){session.setAttribute('HOOK','called');}});",
+    ],
+    ['nonextensible global', 'Object.preventExtensions(globalThis);'],
+  ])(
+    `9c r1 ${route}: %s is a terminal D16 refusal before guest tick, and stays editable`,
+    async (_label, binding) => {
+      const time = clock();
+      const script = `
+      const n=Number(instance.getVariant('n'))+1;
+      instance.setVariant('n',n);
+      session.setAttribute('COUNT',String(n));
+      if(n===1) {
+        ${updateBorrowed(1, 'P')} instance.commit();
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        ${binding}
+      } else { instance.commit(); }
+    `;
+      const f = borrowedXf000Fixture(route, script, '', '', 'XF000', {
+        root: timerOption,
+        clock: time,
+      });
+      try {
+        const run = f.run();
+        const offer = consoleOffer(await run.start());
+        const armed = consoleOffer(await run.replyConsole(offer, scheduleStart));
+        const first = due(armed);
+        time.advance(first.target + 1);
+        const next = consoleOffer(await run.replyConsole(armed, first));
+        const p = prefix(f);
+        edits(p, f.pending(), 'A');
+        expect(f.committed()).toEqual(p);
+        const input = due(next);
+        time.advance(input.target + 1);
+        const outcome = await run.replyConsole(next, input);
+        expect(outcome).toMatchObject({
+          kind: 'failed',
+          error: { message: expect.stringContaining('D16(a)') },
+          diagnostics: [],
+        });
+        if (outcome.kind === 'failed') expect(isTerminalHostError(outcome.error)).toBe(true);
+        expect(f.session.attributes).toEqual({ COUNT: '1' });
+        expect(run.consoleOffers()).toEqual([]);
+        expect(f.workspace.borrowers()).toEqual({ active: [], parked: [] });
+        expect(f.pending()).toEqual(p);
+        expect(f.committed()).toEqual(p);
+        expect(settlements(f)).toEqual(['commit', 'rebase', 'discard']);
+        expect(outcome.receipts).toEqual(f.workspace.receipts);
+        expect(await run.replyConsole(next, input)).toBe(outcome);
+        const draft = f.store.application(f.id);
+        const authored = draft.definition.documents[0]!.functions.find(
+          ({ id }) => id === borrowedIds.root,
+        )!.scripts[0]!;
+        expect(authored.text).toContain(binding);
+        authored.text += '\n// This runtime refusal does not block saving an edit.';
+        const saved = f.store.saveApplication(f.id, draft.revision, draft.definition);
+        expect(saved.revision).toBe(draft.revision + 1);
       } finally {
         await f.close();
       }

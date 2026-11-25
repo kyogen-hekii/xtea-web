@@ -92,6 +92,7 @@ import {
   executeTableOperator,
   operatorStatementTurn,
   type OperatorRequest,
+  type OperatorStatementTurn,
   type TableOperatorConstruction,
   type TableOperatorConstructionRequest,
   type TableOperatorConstructionReceiver,
@@ -501,6 +502,8 @@ type BorrowedFrame = Readonly<{
   depth: number;
   /** A retained CHECK cannot rebind its live field VM to another SQLite connection yet. */
   checkView?: DatabaseSync;
+  /** XF000 admission pins the view's statement policy, including its absence. */
+  statements?: Readonly<{ turn?: OperatorStatementTurn }>;
 }>;
 type RetainedCheckControls = Readonly<{
   validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
@@ -584,10 +587,14 @@ type BorrowedConsole = {
   schedule?: ConsoleSchedule;
 };
 type TimerStep = Readonly<{ action: BorrowedTimerAction; schedule?: ConsoleSchedule }>;
+/** Host-only wait registration. The offer stays stable when an idle console
+ * lends its turn; the port's retained epoch does not. */
+type ConsoleWait = { frame: BorrowedFrame; stepId: string; epoch?: WorkspaceEpoch };
 type ParkedConsole = Readonly<{
   offer: BorrowedConsoleOffer;
+  wait?: ConsoleWait;
   prepare: (action: BorrowedTimerAction) => TimerStep;
-  admit: () => Error | undefined;
+  admit: (lender?: ConsoleWait) => Error | undefined;
   next: ReturnType<typeof deferred<TimerStep | undefined>>;
 }>;
 type BorrowedChildAdapter = (
@@ -660,6 +667,12 @@ export type BorrowedXf000Outcome = Readonly<BorrowedTurnOutcome> & {
   readonly receipts: readonly WorkspaceCommitReceipt[];
 };
 
+type BorrowedDelivery = Readonly<{
+  outcome: BorrowedXf000Outcome;
+  functions: readonly string[];
+  conflictFunction?: string;
+}>;
+
 type ParkedXf000Checkpoint = {
   frame: BorrowedFrame;
   conflict: WorkspaceMergeConflict;
@@ -679,7 +692,7 @@ const unportedBorrow = (api: string) =>
  * never an active borrow, and does not end the Session. */
 export class BorrowedXf000Execution {
   readonly #options: BorrowedXf000Options;
-  readonly #initial = deferred<BorrowedXf000Outcome>();
+  readonly #initial = deferred<BorrowedDelivery>();
   #next = this.#initial;
   #started = false;
   #rootFinished = false;
@@ -687,15 +700,19 @@ export class BorrowedXf000Execution {
   #consoles = new Map<string, ParkedConsole>();
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
-    { action: BorrowedTimerAction; result: Promise<BorrowedXf000Outcome> }
+    { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
   >();
+  // A returned Map can incorporate an adopted child Map, and the common
+  // logs/receipts can include earlier owners. Snapshot the contributor set at
+  // emission, not at replay (when more children may have run).
+  readonly #contentFunctions = new Set<string>();
   #timerGeneration = 0;
   #retries = new Map<
     string,
     {
       frame: BorrowedFrame;
       conflict: WorkspaceMergeConflict;
-      result: Promise<BorrowedXf000Outcome>;
+      result: Promise<BorrowedDelivery>;
     }
   >();
   #failure?: Error;
@@ -726,14 +743,40 @@ export class BorrowedXf000Execution {
       this.#started = true;
       void this.#run();
     }
-    return this.#initial.promise;
+    return this.#deliver(this.#initial.promise, this.functionId);
+  }
+
+  #deliver(
+    pending: Promise<BorrowedDelivery>,
+    functionId: string,
+    requestConflict?: WorkspaceMergeConflict,
+  ) {
+    return pending.then(({ outcome, functions, conflictFunction }) => {
+      const { authorize } = this.#options;
+      // Delivery is separately authorized, even when the request was admitted
+      // before a revoke. Denying the reader does not poison or resume the VM.
+      if (requestConflict) authorize('replay', functionId, requestConflict);
+      const ids = new Set([functionId, ...functions]);
+      for (const id of ids)
+        authorize(
+          'replay',
+          id,
+          outcome.kind === 'merge-conflict' && id === conflictFunction
+            ? outcome.conflict
+            : undefined,
+        );
+      return outcome;
+    });
   }
 
   consoleOffers() {
-    return [...this.#consoles.values()].map(({ offer }) => {
-      this.#options.authorize('replay', offer.functionId);
-      return offer;
-    });
+    const offers = [...this.#consoles.values()].filter(({ wait }) => !wait || wait.epoch);
+    if (offers.length) {
+      this.#options.authorize('replay', this.functionId);
+      for (const id of this.#contentFunctions)
+        if (id !== this.functionId) this.#options.authorize('replay', id);
+    }
+    return offers.map(({ offer }) => offer);
   }
 
   replyConsole(offer: BorrowedConsoleOffer, input: BorrowedTimerAction) {
@@ -745,17 +788,21 @@ export class BorrowedXf000Execution {
     if (prior) {
       if (!isDeepStrictEqual(prior.action, input))
         throw new StorageError('Reused XF000 console step.', 409);
-      return prior.result;
+      return this.#deliver(prior.result, offer.functionId);
     }
     if (this.#failure) throw this.#failure;
-    if (!offer.visible && !this.#rootFinished)
+    const lender = !offer.visible
+      ? [...this.#consoles.values()].find(({ wait }) => wait?.epoch)?.wait
+      : undefined;
+    if (!offer.visible && !lender && !this.#rootFinished)
       throw new StorageError('XF000 console turn is busy.', 409);
+    if (lender) this.#options.authorize('dispatch', lender.frame.functionId);
     const action = Object.freeze({ ...input });
     const step = waiting!.prepare(action);
     // Admission and authorization precede input and guest code. A competing
     // Session turn cannot consume this offer, even if the clock is already due.
-    const failure = waiting!.admit();
-    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    const failure = waiting!.admit(lender);
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
     this.#consoleReplies.set(offer, { action, result });
     // An older reply can contain the next offer. A WeakMap would still keep
     // the entire resulting chain alive through the initial, replayable reply.
@@ -764,7 +811,7 @@ export class BorrowedXf000Execution {
     this.#consoles.delete(offer.id);
     if (failure) waiting!.next.reject(failure);
     else waiting!.next.resolve(step);
-    return result;
+    return this.#deliver(result, offer.functionId);
   }
 
   retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
@@ -775,7 +822,7 @@ export class BorrowedXf000Execution {
     if (prior) {
       if (prior.conflict !== conflict) throw new StorageError('Reused XF000 retry ID.', 409);
       this.#options.authorize('replay', prior.frame.functionId, conflict);
-      return prior.result;
+      return this.#deliver(prior.result, prior.frame.functionId, conflict);
     }
     if (!parked || parked.conflict !== conflict)
       throw new StorageError('Stale XF000 checkpoint retry.', 409);
@@ -788,8 +835,7 @@ export class BorrowedXf000Execution {
         // Resolution authority isn't commit authority and the port may have
         // reacquired a different view. Don't enter a guest turn on denial.
         this.#options.authorize('commit', parked.frame.functionId);
-        this.#assertWorkspaceView(view);
-        this.#assertRetainedCheckView(parked.frame, view);
+        this.#assertFrameView(parked.frame, view);
         this.#assertCommitView(view);
         return true;
       },
@@ -799,7 +845,7 @@ export class BorrowedXf000Execution {
         'XF000 checkpoint retry refused: ' + outcome.reason,
         outcome.reason === 'unauthorized' ? 401 : 409,
       );
-    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
     this.#retries.set(retryId, { frame: parked.frame, conflict, result });
     if (outcome.kind === 'merge-conflict') this.#park({ ...parked, conflict: outcome });
     else {
@@ -811,36 +857,41 @@ export class BorrowedXf000Execution {
         parked.continuation.reject(this.#terminal(error));
       }
     }
-    return result;
+    return this.#deliver(result, parked.frame.functionId, conflict);
   }
 
-  #emit(outcome: BorrowedTurnOutcome) {
+  #emit(outcome: BorrowedTurnOutcome, conflictFunction?: string) {
     if (outcome.kind === 'failed') {
-      // A terminal graph cannot drive its detached timers again. Dispose the
-      // idle VMs without resuming a guest or asking the port to settle anything.
-      for (const [id, waiting] of this.#consoles) {
-        if (waiting.offer.visible) continue;
-        this.#consoles.delete(id);
-        waiting.next.resolve(undefined);
+      // The failed use-right (including a lent console stack) has been
+      // retired by the coordinator. End the waiters, not their guest rules.
+      for (const waiting of this.#consoles.values()) {
+        if (waiting.wait) waiting.next.reject(outcome.error);
+        else waiting.next.resolve(undefined);
       }
+      this.#consoles.clear();
     }
-    this.#next.resolve(
-      Object.freeze({
+    this.#next.resolve({
+      outcome: Object.freeze({
         ...outcome,
         diagnostics: Object.freeze([...this.#diagnostics]),
         logs: Object.freeze([...this.#logs]),
         receipts: Object.freeze([...this.#receipts]),
       }),
-    );
+      functions: [this.functionId, ...this.#contentFunctions],
+      conflictFunction,
+    });
   }
 
   #park(parked: ParkedXf000Checkpoint) {
     this.#parked = parked;
-    this.#emit({
-      kind: 'merge-conflict',
-      conflict: parked.conflict,
-      message: 'Not committed; pending work retained. ' + parked.conflict.reason,
-    });
+    this.#emit(
+      {
+        kind: 'merge-conflict',
+        conflict: parked.conflict,
+        message: 'Not committed; pending work retained. ' + parked.conflict.reason,
+      },
+      parked.frame.functionId,
+    );
   }
 
   async #run() {
@@ -908,15 +959,17 @@ export class BorrowedXf000Execution {
 
   #manual<T>(frame: BorrowedFrame, operation: (view: DatabaseSync) => T) {
     return this.#options.coordinator.manual(frame.owner, (view) => {
-      this.#assertWorkspaceView(view);
-      this.#assertRetainedCheckView(frame, view);
+      this.#assertFrameView(frame, view);
       return operation(view);
     });
   }
 
-  #assertRetainedCheckView(frame: BorrowedFrame, view: DatabaseSync) {
+  #assertFrameView(frame: BorrowedFrame, view: DatabaseSync) {
+    this.#assertWorkspaceView(view);
     if (frame.checkView && (frame.checkView !== view || !view.isOpen || !view.isTransaction))
       throw terminalHostError(new Error('Retained CHECK lost its bound view.'));
+    if (frame.statements && operatorStatementTurn(view) !== frame.statements.turn)
+      throw unportedBorrow('changed XF000 statement policy');
   }
 
   async #invoke(
@@ -933,6 +986,7 @@ export class BorrowedXf000Execution {
     if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
+    this.#contentFunctions.add(fn.id);
     if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
@@ -951,7 +1005,7 @@ export class BorrowedXf000Execution {
     const id = randomUUID();
     const admission = coordinator.borrow(id, parent?.owner);
     if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
-    const frame = Object.freeze({
+    let frame: BorrowedFrame = Object.freeze({
       id,
       owner: admission.owner,
       functionId,
@@ -959,11 +1013,13 @@ export class BorrowedXf000Execution {
       checkView: parent?.checkView,
     });
     try {
-      this.#manual(frame, (view) => {
+      const turn = this.#manual(frame, (view) => {
         if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
           throw unportedBorrow('legacy transaction scope');
         authorizeConnection(view);
+        return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
       });
+      if (fn.type === 'XF000') frame = Object.freeze({ ...frame, statements: { turn } });
       const input = parameters();
       if (timer && timer.kind !== 'none')
         return await this.#openConsole(frame, fn, timer.kind, input, transfer);
@@ -1625,7 +1681,7 @@ export class BorrowedXf000Execution {
     console: BorrowedConsole,
     emit: boolean,
     target: (schedule: ConsoleSchedule) => number,
-    admit: (stepId: string, epoch?: WorkspaceEpoch) => Error | undefined,
+    admit: (wait?: ConsoleWait, lender?: ConsoleWait) => Error | undefined,
   ) {
     const stepId = randomUUID();
     const { schedule, clock } = console;
@@ -1641,17 +1697,14 @@ export class BorrowedXf000Execution {
       lines: Object.freeze([...console.lines]),
       schedule: schedule && Object.freeze({ ...schedule, serverNow: clock.now() }),
     });
-    let epoch: WorkspaceEpoch | undefined;
-    if (console.visible) {
-      const waiting = this.#options.coordinator.wait(frame.owner, { stepId });
-      if (waiting.kind !== 'waiting') throw this.#outcomeError('console wait', waiting);
-      epoch = waiting.retained.epoch;
-    }
+    const wait = console.visible ? { frame, stepId } : undefined;
+    if (wait) this.#parkConsole(wait);
     const next = deferred<TimerStep | undefined>();
     this.#consoles.set(frame.id, {
       offer,
+      wait,
       next,
-      admit: () => admit(stepId, epoch),
+      admit: (lender) => admit(wait, lender),
       prepare: (action) => {
         const invalid = (reason: string): never => {
           throw new StorageError(reason, 409);
@@ -1710,6 +1763,22 @@ export class BorrowedXf000Execution {
     });
     if (emit) this.#emit({ kind: 'console', console: offer });
     return next.promise;
+  }
+
+  #parkConsole(wait: ConsoleWait) {
+    const waiting = this.#options.coordinator.wait(wait.frame.owner, { stepId: wait.stepId });
+    if (waiting.kind !== 'waiting') throw this.#outcomeError('console wait', waiting);
+    wait.epoch = waiting.retained.epoch;
+  }
+
+  #resumeConsole(wait: ConsoleWait) {
+    const { frame, stepId, epoch } = wait;
+    if (!epoch) throw new StorageError('XF000 console turn is busy.', 409);
+    const outcome = this.#options.coordinator.resume(frame.owner, { stepId, epoch });
+    if (outcome.kind === 'refused')
+      throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
+    wait.epoch = undefined;
+    if (outcome.kind !== 'resumed') return this.#outcomeError('console admission', outcome);
   }
 
   async #selection(
@@ -2177,6 +2246,7 @@ export class BorrowedXf000Execution {
     let latch = false;
     let cancelMessage = '';
     let modalReturned = false;
+    let borrowedUnder: ConsoleWait | undefined;
     let consoleResult: BorrowedReturn | undefined;
     let dispatchError: NativeFunctionDispatchError | undefined;
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
@@ -2303,24 +2373,41 @@ export class BorrowedXf000Execution {
       console.canStart = true;
       consoleLine('タイマーを停止しました。');
     };
-    const admit = (stepId: string, epoch?: WorkspaceEpoch) => {
-      // A hidden repeat has no parked use-right and does not borrow from the
-      // caller that already returned. Every accepted step serializes with other turns.
-      const outcome =
-        epoch !== undefined
-          ? coordinator.resume(frame.owner, { stepId, epoch })
-          : coordinator.borrow(frame.id);
-      if (outcome.kind === 'refused')
-        throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
-      if (outcome.kind !== 'owned' && outcome.kind !== 'resumed')
-        return this.#outcomeError('console admission', outcome);
-      try {
-        if (outcome.kind === 'owned') {
-          frame = Object.freeze({ ...frame, owner: outcome.owner, depth: 0 });
-          projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const admit = (wait?: ConsoleWait, lender?: ConsoleWait) => {
+      if (wait) {
+        const failure = this.#resumeConsole(wait);
+        if (failure) return failure;
+      } else {
+        // A hidden task has no right of its own while idle. At a visible
+        // console wait, reclaim that exact turn without resuming its guest,
+        // then borrow as its leaf. Checkpoint rebase now covers both scopes.
+        const depth = lender ? lender.frame.depth + 1 : 0;
+        if (depth >= 16) throw new StorageError('XF000 console turn is busy.', 409);
+        if (lender) {
+          const failure = this.#resumeConsole(lender);
+          if (failure) return failure;
         }
+        const outcome = coordinator.borrow(frame.id, lender?.frame.owner);
+        if (outcome.kind === 'refused') {
+          if (lender) {
+            try {
+              this.#parkConsole(lender);
+            } catch (cause) {
+              const error = this.#terminal(cause);
+              this.#failFrame(lender.frame, error);
+              return error;
+            }
+          }
+          throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
+        }
+        if (outcome.kind !== 'owned') return this.#outcomeError('console admission', outcome);
+        frame = Object.freeze({ ...frame, owner: outcome.owner, depth });
+        borrowedUnder = lender;
+      }
+      try {
         this.#authorize('dispatch', frame.functionId);
         this.#manual(frame, checkConnection);
+        if (!wait) projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
       } catch (error) {
         return this.#terminal(error);
       }
@@ -2380,13 +2467,32 @@ export class BorrowedXf000Execution {
               if (input.receiver !== 'owner')
                 throw unportedBorrow('independent Session TableOperator');
               return wire(
-                this.#manual(frame, (view) =>
-                  // Stage 1c owns statement rejection provenance. Until then,
-                  // do not let the legacy constraint catch mask metadata faults.
-                  executeTableOperator(view, document, input.request, fn.id, {
-                    throwWriteFailure: true,
-                  }),
-                ),
+                this.#manual(frame, (view) => {
+                  const turn = frame.statements?.turn;
+                  if (!turn)
+                    return executeTableOperator(view, document, input.request, fn.id, {
+                      throwWriteFailure: true,
+                    });
+                  // Bind diagnostics only during this lexical statement, not
+                  // across a wait or when the connection is lent to a child.
+                  const release = bindOperatorStatementLog(turn, (entry) =>
+                    appendLog(formatStatementDiagnostic(entry)),
+                  );
+                  try {
+                    // The workspace owns row/audit/version effects; the shared
+                    // bridge still reports the actual statement effect to turn.
+                    return dispatchTableOperator(
+                      view,
+                      document,
+                      input.request,
+                      fn.id,
+                      () => {},
+                      turn,
+                    );
+                  } finally {
+                    release();
+                  }
+                }),
               );
             case 'routeClose':
               nativeClose(snapshot());
@@ -2514,6 +2620,12 @@ export class BorrowedXf000Execution {
             if (projection) {
               this.#returnBorrow(frame);
               projection = undefined;
+              if (borrowedUnder) {
+                // Keep the same logical offer. Park the parent under the
+                // current epoch, without applying input or dispatching it.
+                this.#parkConsole(borrowedUnder);
+                borrowedUnder = undefined;
+              }
             }
             if (!console.schedule?.armed) {
               if (releasing) handoff();
@@ -2561,6 +2673,8 @@ export class BorrowedXf000Execution {
             }
           }
           const firedGeneration = action.kind === 'due' ? action.generation : undefined;
+          // Adapter preflight is not part of the authored task's native catch.
+          if (repeatedScript) command('timerBindings').dispose();
           consoleLine('処理を開始しました。');
           try {
             if (repeatedScript) {
@@ -2647,6 +2761,7 @@ export class BorrowedXf000Execution {
       if (!modalReturned) throw cause;
       const error = this.#terminal(cause);
       this.#failFrame(frame, error);
+      if (borrowedUnder) this.#failFrame(borrowedUnder.frame, error);
       this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? error });
       return consoleResult!;
     } finally {

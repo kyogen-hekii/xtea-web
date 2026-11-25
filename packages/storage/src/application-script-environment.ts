@@ -150,17 +150,34 @@ export function xf000Environment(
       const owner = {
         protectedRead:()=>protectedRead,
         ${privateOwnerClose ? 'ownerCloseMapWriter:()=>__writeOwnerCloseCode,' : ''}
+        ${
+          borrowedXf000
+            ? `timerBindings() {
+          const refuse=()=>__transportRefusal('D16(a): XF000 timer requires an extensible global and rebindable instance/session slots.');
+          // Asyncify needs a temporary turn entry on the global. Check now,
+          // before applying either descriptor or entering authored code.
+          if(!Object.isExtensible(host)) return refuse();
+          const plan=(key,value)=>{
+            const slot=__wireDescriptor(host,key);
+            if(!slot) return {__proto__:null,value,writable:true,configurable:true};
+            if(hasOwn(slot,'value')) {
+              if(!slot.writable && !slot.configurable && slot.value!==value) return refuse();
+              return {__proto__:null,value}; // leave every existing data attribute intact
+            }
+            if(!slot.configurable) return refuse();
+            return {__proto__:null,value,writable:true}; // preserve enumerable/configurable, never call setter
+          };
+          const receiver=plan('instance',instance), sessionSlot=plan('session',session);
+          __wireDefine(host,'instance',receiver);
+          __wireDefine(host,'session',sessionSlot);
+        },`
+            : ''
+        }
         timer(text,names) {
           for(let i=0;i<names.length;i++) {
             const name=names[i]; if(!hasOwn(bindings,name)) bindings[name]=host[name];
           }
-          ${
-            borrowedXf000
-              ? `// Rebind the actual receiver before each entry, without dispatching a guest setter.
-          __wireDefine(host,'instance',{__proto__:null,value:instance,writable:true,configurable:true});
-          __wireDefine(host,'session',{__proto__:null,value:session,writable:true,configurable:true});`
-              : 'host.instance=instance; host.session=session;'
-          }
+          ${borrowedXf000 ? '' : 'host.instance=instance; host.session=session;'}
           if(hasOwn(bindings,'instance')) bindings.instance=instance;
           if(hasOwn(bindings,'session')) bindings.session=session;
           entering=true;
