@@ -1526,7 +1526,7 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   } finally {
     f.db.close();
   }
-  // Only registered private adapters may invoke the classifier (7a–7d).
+  // Only the explicitly registered private adapters may invoke the classifier.
   // Audit lexical regions too: the legacy ListInvocation and RuleExecution
   // bridges share these files and must not become consumers. Keep explicit
   // checkout-relative roots so a changed production module selects this scan.
@@ -1555,7 +1555,14 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
     [
       join(repo, 'packages/storage/src/application-rule-execution.ts'),
       [
-        ['if (this.#ownerlessLogin)\n      bridge(', "bridge('__table'", 1],
+        // docs/tasks/FIX-1124b-7d.md; Session.java:801–807,3759–3774.
+        [
+          "if (this.#ownerlessLogin)\n      bridge(\n        '__constructLoginOperator',",
+          "bridge('__table'",
+          1,
+        ],
+        // docs/tasks/FIX-1124b-5b.md: the private direct XF200 adapter reuses 7c's operator lane.
+        ['export function directRecordRules', 'export type SyncReadOwner', 1],
         ['export function withOwnedReadRules', 'export function withRules', 1],
       ] as const,
     ],
@@ -1604,12 +1611,22 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
     const source = readFileSync(fileURLToPath(new URL('./' + bridge, import.meta.url)), 'utf8');
     expect(source, bridge).toContain(entry);
     if (bridge === 'application-rule-execution.ts') {
-      // Stage 7c r1 binds the statement contract only for a borrowed view.
-      const first = source.indexOf('export function withOwnedReadRules');
-      const last = source.indexOf('export function withRules', first);
+      // Both registered fixed-view adapters bind the statement contract;
+      // the ordinary RuleExecution and withRules paths still cannot bind it.
       const binding = /\bbindOperatorStatementTurn\s*\(/g;
-      expect(source.slice(first, last).match(binding), bridge).toHaveLength(1);
-      expect(source.slice(0, first) + source.slice(last), bridge).not.toMatch(binding);
+      let outside = source;
+      for (const [start, end] of [
+        ['export function directRecordRules', 'export type SyncReadOwner'],
+        ['export function withOwnedReadRules', 'export function withRules'],
+      ] as const) {
+        const first = outside.indexOf(start);
+        const last = outside.indexOf(end, first);
+        expect(first, bridge).toBeGreaterThanOrEqual(0);
+        expect(last, bridge).toBeGreaterThan(first);
+        expect(outside.slice(first, last).match(binding), bridge).toHaveLength(1);
+        outside = outside.slice(0, first) + outside.slice(last);
+      }
+      expect(outside, bridge).not.toMatch(binding);
     } else expect(source, bridge).not.toContain('bindOperatorStatementTurn');
   }
 });

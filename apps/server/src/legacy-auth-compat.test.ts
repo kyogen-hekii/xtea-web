@@ -14,6 +14,7 @@ import { legacyReferenceFixture } from '../../../tests/fixtures/legacy-auth-comp
 import { legacyRuntimeReadFixture } from '../../../tests/fixtures/legacy-auth-runtime-reads';
 import { inspectPdf } from '../../../tests/fixtures/pdf-inspection';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
+import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { createApp } from './app';
@@ -94,7 +95,14 @@ async function fixture(
     db.close();
   }
   const users = new ProjectUsers(root);
-  users.setLegacyCharset(id, 'UTF-8');
+  if (loginScript) {
+    // 7d tests cold runtime startup, not first-login migration. Seed a fresh
+    // strong credential in this fixture's own project, still linked to the
+    // legacy profile so the real auth and grant checks run on every request.
+    const legacy = store.legacyAccount(id, 'alice');
+    if (!legacy) throw new Error('Expected a legacy profile for the LoginScript fixture');
+    users.create(id, legacy.profile, await createStrongCredential('password'), legacy.source);
+  } else users.setLegacyCharset(id, 'UTF-8');
   const sessions = new RuntimeSessions(store);
   const app = createApp(store, [origin], { runtimeSessions: sessions });
   const login = await app.request(origin + '/api/auth/runtime/login', {
