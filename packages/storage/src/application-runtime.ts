@@ -1963,7 +1963,9 @@ export class RecordInvocation {
         if (this.insertChoiceFields.has(source)) {
           // Start with the component's default selection before any supplied
           // value is passed through XF200_Field.setValue.
-          if (this.supplied.has(source)) assigned[source] = input[field.id] ?? null;
+          if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
+            assigned[source] = '*AUTO';
+          else if (this.supplied.has(source)) assigned[source] = input[field.id] ?? null;
           input[field.id] = null;
           continue;
         }
@@ -2020,6 +2022,14 @@ export class RecordInvocation {
 
   private async fetch(input: RecordValues) {
     const { document, fn, table } = this.ctx;
+    if (this.insertChoiceFields.size)
+      input = this.rules.loadInsertKeyChoices(
+        table,
+        input,
+        this.scope,
+        this.insertChoiceFields,
+        'parameters',
+      );
     const prepared = await this.rules.evaluateAsync(
       table,
       fn,
@@ -2054,9 +2064,17 @@ export class RecordInvocation {
       });
       return;
     }
-    const values = { ...this.before.values };
+    let values = { ...this.before.values };
     for (const field of table.fields.filter((field) => field.virtual))
       values[field.id] = prepared[field.id] ?? null;
+    if (this.insertChoiceFields.size)
+      values = this.rules.loadInsertKeyChoices(
+        table,
+        values,
+        this.scope,
+        this.insertChoiceFields,
+        'resultSet',
+      );
     this.scope = await runRuleStepsAsync(
       this.rules,
       readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
@@ -2522,7 +2540,6 @@ export class RecordInvocation {
 
   async transition(action: 'edit' | 'copy') {
     if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
-    const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'edit')
       // XF200.doButtonActionSetEditMode initializes 21 before BU; later child maps still replace it.
@@ -2537,9 +2554,7 @@ export class RecordInvocation {
     await this.initializeInput(action === 'edit');
     if (action === 'copy') {
       // Source COPY runs BC on the source values, then resets generated fields.
-      for (const field of table.fields)
-        if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
-          this.scope[table.id + '.' + field.id] = null;
+      this.resetGeneratedInputs();
       this.rules.clearErrors(this.scope);
     }
   }
@@ -2619,9 +2634,21 @@ export class RecordInvocation {
         undefined,
         operation === 'create'
           ? (generated) => {
-              // XF200.java:1597–1611: AC sees the already-published INSERT keys and
-              // can replace or remove them independently of the field values.
-              const published = this.functionKeys(generated);
+              // Only generation is a native setter here. Neither SQL parameter
+              // normalization nor the after-event bind can select another item.
+              if (this.insertChoiceFields.size)
+                this.rules.applyInsertKeyChoices(
+                  this.scope,
+                  Object.fromEntries(
+                    Object.entries(generated).flatMap(([id, value]) => {
+                      const source = table.id + '.' + id;
+                      return this.insertChoiceFields.has(source) ? [[source, value]] : [];
+                    }),
+                  ),
+                  'assignment',
+                );
+              // XF200.java:1597–1611: AC can replace or remove the published keys.
+              const published = this.functionKeys();
               this.rules.mergeReturnMap(published.values, published.roots);
             }
           : undefined,
@@ -2633,13 +2660,10 @@ export class RecordInvocation {
     return { RETURN_CODE: operation === 'create' ? '10' : operation === 'update' ? '20' : '30' };
   }
 
-  private functionKeys(generated: RecordValues): {
-    values: ScriptParameters;
-    roots?: MapTransfer['returned'];
-  } {
+  private functionKeys(): { values: ScriptParameters; roots?: MapTransfer['returned'] } {
     const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
-    for (const { field, internal, numeric } of this.keyComponents('INSERT', generated)) {
+    for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
       const id = field.id;
       // XF200_Field.getValue() parses the component's internal text, not the
       // SQL parameter. Only NumberFormatException substitutes zero.
@@ -2689,17 +2713,13 @@ export class RecordInvocation {
     );
   }
 
-  private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert', generated: RecordValues = {}) {
-    const {
-      db,
-      ctx: { document, fn, table },
-    } = this;
+  private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
+    const { fn, table } = this.ctx;
     const insert = purpose === 'INSERT';
     const states = this.rules.states(this.scope);
-    const choiceCodes =
-      insert && this.insertChoiceFields.size
-        ? this.rules.insertKeyChoiceCodes(this.scope, generated)
-        : {};
+    const choiceCodes = this.insertChoiceFields.size
+      ? this.rules.insertKeyChoiceCodes(this.scope)
+      : {};
     return functionKeyFields(fn, table).map((id) => {
       const field = table.fields.find((f) => f.id === id)!;
       const source = table.id + '.' + id;
@@ -2728,19 +2748,11 @@ export class RecordInvocation {
         refuse('unsupported binary key component');
       else if (states[source.replace('.', '_')]?.valueList)
         refuse('native list selection is not retained');
-      else if (insert && this.insertChoiceFields.has(source))
+      else if (this.insertChoiceFields.has(source))
         internal = choiceCodes[source] ?? refuse('native combo selection cannot be reconstructed');
-      else if (kind === 'list') refuse('native list selection is not retained');
-      else if (kind === 'choice') {
-        const choices = fieldChoices(db, document, field);
-        const value =
-          numeric && raw !== null && raw !== ''
-            ? javaNumericInput.numberText(integer ? BigInt(raw) : Number(raw))
-            : trimmed;
-        internal =
-          choices?.items.find((choice) => choice.value === value)?.value ??
-          refuse('native choice selection is not retained');
-      } else if (kind === 'date') {
+      else if (kind === 'list' || kind === 'choice')
+        refuse('native list selection is not retained');
+      else if (kind === 'date') {
         const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
         internal = !text
           ? null
@@ -2836,13 +2848,22 @@ export class RecordInvocation {
     });
   }
 
+  private resetGeneratedInputs() {
+    const { table } = this.ctx;
+    const combos: RecordValues = {};
+    for (const field of table.fields) {
+      if (!autoNumberId(field) && recordAutoDetailField(table) !== field.id) continue;
+      const source = table.id + '.' + field.id;
+      if (this.insertChoiceFields.has(source)) combos[source] = '*AUTO';
+      else this.scope[source] = null;
+    }
+    this.rules.applyInsertKeyChoices(this.scope, combos, 'assignment');
+  }
+
   continueAdding() {
-    const { table, fn } = this.ctx;
     // Keep the inputs and live return Map; only generated numbers are reset.
-    for (const field of table.fields)
-      if (autoNumberId(field) || recordAutoDetailField(table) === field.id)
-        this.scope[table.id + '.' + field.id] = null;
-    return fn.attributes.InitialMsg || '登録しました。次の内容を入力してください。';
+    this.resetGeneratedInputs();
+    return this.ctx.fn.attributes.InitialMsg || '登録しました。次の内容を入力してください。';
   }
 
   promptReturnTo(target: string) {

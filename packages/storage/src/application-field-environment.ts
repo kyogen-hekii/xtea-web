@@ -244,7 +244,18 @@ export const fieldEnvironment = `
   // separate from raw wire values and out of ScriptField's transferable slots.
   const __insertKeyCombos=new WeakMap();
   let __insertKeyChoices=Object.create(null), __insertKeyEditing=false;
-  const __initInsertKeyCombo=(cell,items)=>__weakMapSet(__insertKeyCombos,cell,{__proto__:null,items,selected:items[0]});
+  const __initInsertKeyCombo=(cell,items)=> {
+    // Use the wire value only as an identifier for an actual reply. Ambiguous
+    // values have no such identifier, even if the same text was offered before.
+    const byValue=new Map();
+    for(let i=0;i<items.length;i++) {
+      const item=items[i], prior=__mapGet(byValue,item.value);
+      if(prior===undefined) __mapSet(byValue,item.value,item);
+      else if(prior && prior.code!==item.code) __mapSet(byValue,item.value,null);
+    }
+    __weakMapSet(__insertKeyCombos,cell,{__proto__:null,items,byValue,selected:items[0]});
+    if(__insertKeyEditing)cell.raw=items[0]?.value ?? null;
+  };
   // XF200_ComboBox.setValue finds the first exact item after Java trim;
   // a failed search does not deselect the previous item (XF200:3499–3516).
   const __matchInsertKeyCombo=(combo,text)=>__arrayFind(combo.items,item=>item.code===text) ?? combo.selected;
@@ -265,20 +276,15 @@ export const fieldEnvironment = `
     if(exact<-9223372036854775808n || exact>9223372036854775807n)throw Error('数値範囲を確認してください: '+String(value));
     return String(exact);
   };
-  const __assignInsertKeyCombo=(cell,combo,value)=> {
-    const text=__insertKeySetterText(cell,value);
+  const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
+    // A real XF200_Field.setValueOfResultSet passes the primary row text
+    // straight to the combo (XF200:2868–2912), unlike a field assignment.
+    const text=resultSet ? cell.detailTrim(value ?? '') : __insertKeySetterText(cell,value);
     combo.selected=text===undefined ? undefined : __matchInsertKeyCombo(combo,text);
     if(__insertKeyEditing && combo.selected)cell.raw=combo.selected.value;
   };
   const __selectInsertKeyCombo=(cell,combo,value)=> {
-    let choice;
-    for(let i=0;i<combo.items.length;i++) {
-      const item=combo.items[i];
-      if(item.value!==value)continue;
-      if(choice && choice.code!==item.code) {choice=undefined;break;}
-      choice=item;
-    }
-    combo.selected=choice;
+    combo.selected=__mapGet(combo.byValue,value) ?? undefined;
     cell.raw=value;
   };
   class ScriptField {
@@ -803,6 +809,10 @@ export const fieldEnvironment = `
       }
     }
     load(value,fromRead=true) {
+      // Rule activation may pass a normalized SQL value (e.g. CHAR padding)
+      // for this same component. That is not a native setter: keep the item
+      // and its draft, even when the incoming string is different.
+      if(__insertKeyEditing && !this.valueList && __weakMapGet(__insertKeyCombos,this)) return;
       // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
       // branch. These text components stay empty; their setters are no-ops too.
       if(this.report && __arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return;
@@ -876,11 +886,6 @@ export const fieldEnvironment = `
         }
       }
       this.raw=value===undefined ? null : value;
-      const combo=!this.valueList && __weakMapGet(__insertKeyCombos,this);
-      if(combo) {
-        combo.selected=__matchInsertKeyCombo(combo,this.detailTrim(this.raw ?? ''));
-        if(__insertKeyEditing && combo.selected)this.raw=combo.selected.value;
-      }
     }
     toJSON() {
       if(this.isClob() && (this.ruleAssigned || this.kind==='evaluator')) this.raw=this.evaluatorTransfer();

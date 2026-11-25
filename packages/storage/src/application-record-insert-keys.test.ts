@@ -10,6 +10,7 @@ import {
   newFunction,
   newTable,
   type ExecutionReply,
+  type ExecutionState,
   type ModelDocument,
   type ModelField,
   type ModelFunction,
@@ -1150,6 +1151,316 @@ test.each([
     }
   },
 );
+
+function keyComboDialog(state: ExecutionState): RecordDialog {
+  const dialog = state.pending?.dialog;
+  if (dialog?.kind !== 'record') throw new Error(state.error ?? 'Expected record dialog');
+  return dialog;
+}
+
+const comboDraft = { 'T.ID': '1', 'T.CODE': ' A' };
+
+test.each([
+  'INSERT and AC',
+  'BC reference phases',
+  'BC assignment',
+  'CHECK and retained reply/resume',
+  'AC suspension and map restore',
+  'ContinueAdd snapshots and next SAVE',
+  'FunctionAfterInsert',
+  'BR/result-set load and COPY',
+  'CALL 00 without a reread',
+  'CALL 10 with a reread',
+  'BU/AU in EDIT',
+] as const)('RV-u4-07: %s respects the CHAR combo selection boundary', async (point) => {
+  const h = createHarness('U4ComboLifetime', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    const copy = point === 'BR/result-set load and COPY' || point.startsWith('CALL ');
+    code.attributes.TypeOptions = copy ? 'VALUES(A; A;B)' : 'VALUES(A; A)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('NOTE', 'Note')];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'ac',
+        'AC',
+        `
+        instance.returnMap.put('PRE_AC', instance.returnMap.get('CODE'));
+        ${point === 'AC suspension and map restore' ? "session.executeFunction('WAIT', new ScriptMap());" : ''}
+        instance.returnMap.put('AC_FIELD', T_CODE.getValue());
+        instance.returnMap.put('CODE', T_CODE.getValue());
+      `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;CODE';
+    const caller = newFunction('CALLER', table, 'XF000');
+    caller.table = '';
+    caller.scripts = [
+      script(
+        'call',
+        'execute',
+        `
+      instance.callFunction('FORM');
+      instance.returnMap.put('CALLER_CODE', instance.returnMap.get('CODE'));
+    `,
+      ),
+    ];
+    doc.tables.push(table);
+    doc.functions.push(form, caller);
+    if (point === 'BC reference phases' || point === 'BC assignment') {
+      const ref = newTable('LOOKUP', 'Lookup');
+      ref.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), newField('LABEL', 'Label')];
+      ref.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'ref',
+          alias: 'R',
+          target: ref.id,
+          fields: ['ID'],
+          targetFields: ['ID'],
+          displayFields: ['LABEL'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      form.fields.push({ source: 'R.LABEL', caption: '', options: '', visible: true });
+      doc.tables.push(ref);
+      doc.functions.push(newFunction('REF_SEED', ref, 'XF200'));
+      for (const [i, phase] of ['BR()', 'BR(R)', 'AR(R)', 'AR()', ''].entries())
+        table.scripts.push(
+          script(
+            'bc' + i,
+            'BC',
+            `
+          if(T_ID.getValue()===1) {
+            instance.returnMap.put('BC${i}', T_CODE.getValue());
+            ${phase === 'AR(R)' && point === 'BC assignment' ? "T_CODE.setValue(' A');" : ''}
+          }
+        `,
+            phase,
+          ),
+        );
+    } else if (point === 'CHECK and retained reply/resume') {
+      form.tabs = [{ id: 'OTHER', caption: 'Other', attributes: {} }];
+    } else if (point === 'ContinueAdd snapshots and next SAVE') {
+      form.attributes.ContinueAdd = 'T';
+    } else if (point === 'AC suspension and map restore' || point === 'FunctionAfterInsert') {
+      const successor = newFunction('WAIT', table, 'XF000');
+      successor.table = '';
+      successor.scripts = [
+        script(
+          'wait',
+          'execute',
+          point === 'FunctionAfterInsert'
+            ? `
+        instance.setProcessLog(JSON.stringify(['successor', instance.parmMap.get('CODE')]));
+      `
+            : `
+        var options=session.getOptionDialog();options.addOption('continue');options.request('AC wait');
+      `,
+        ),
+      ];
+      if (point === 'FunctionAfterInsert') form.attributes.FunctionAfterInsert = successor.id;
+      doc.functions.push(successor);
+    } else if (copy) {
+      // Loading B must not leave the constructor's default (A) in the combo.
+      table.scripts.push(
+        script(
+          'br',
+          'BR',
+          `
+        var held=instance.getVariant('combo');
+        if(held && held!==T_CODE) throw Error('reread replaced the component');
+        instance.setVariant('combo', T_CODE);
+        instance.returnMap.put('BR_ID', T_ID.getValue());
+      `,
+        ),
+      );
+      table.scripts.push(
+        script('ar', 'AR', `instance.returnMap.put('AR_CODE', T_CODE.getValue());`, 'AR()'),
+      );
+      if (point.startsWith('CALL ')) {
+        const child = newFunction('CHILD', table, 'XF000');
+        child.table = '';
+        child.scripts = [
+          script(
+            'child',
+            'execute',
+            `instance.returnMap.put('RETURN_CODE', '${point === 'CALL 10 with a reread' ? '10' : '00'}');`,
+          ),
+        ];
+        form.buttons = [
+          { action: 'COPY', caption: 'Copy' },
+          { action: 'EDIT', caption: 'Save' },
+          { action: 'CALL(CHILD)', caption: 'Call' },
+        ];
+        // A real reread supplies/locks the lookup keys again. Let BC assign
+        // the new physical ID on SAVE, without assigning the combo under test.
+        if (point === 'CALL 10 with a reread')
+          table.scripts.push(
+            script(
+              'copy-id',
+              'BC',
+              `if(instance.returnMap.get('RETURN_CODE')==='10') T_ID.setValue(1);`,
+            ),
+          );
+        doc.functions.push(child);
+      }
+    } else if (point === 'BU/AU in EDIT') {
+      table.scripts.push(
+        script('au', 'AU', `instance.returnMap.put('AU_NOTE', T_NOTE.getValue());`),
+      );
+    }
+  });
+  try {
+    const seed = (functionId: string, values: Record<string, string>) =>
+      h.store.writeApplicationRecord(h.projectId, functionId, 'create', {
+        definitionRevision: 1,
+        values,
+      });
+    if (point === 'BC reference phases' || point === 'BC assignment')
+      seed('REF_SEED', { ID: '1', LABEL: 'read during BC' });
+    if (point === 'BU/AU in EDIT') {
+      seed('FORM', { ID: '2', CODE: ' A' });
+      let state = await h.start('CALLER', { ID: 2, CODE: ' A' });
+      state = await h.reply(state, { action: 'edit' });
+      expect(keyComboDialog(state).controls['T.CODE']?.editable).toBe(false);
+      const done = await h.reply(state, { action: 'save', values: { 'T.NOTE': 'updated' } });
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '20',
+        CODE: ' A',
+        CALLER_CODE: ' A',
+        AU_NOTE: 'updated',
+      });
+      expect(done.result).not.toHaveProperty('AC_FIELD');
+      return;
+    }
+    let state;
+    let values: Record<string, string | null> = comboDraft;
+    let expected = point === 'BC assignment' ? 'A' : ' A';
+    if (point === 'BR/result-set load and COPY' || point.startsWith('CALL ')) {
+      seed('FORM', { ID: '2', CODE: 'B' });
+      state = await h.start('CALLER', { ID: 2, CODE: 'B' });
+      state = await h.reply(state, { action: 'copy' });
+      expect(keyComboDialog(state).values['T.CODE']).toBe('B');
+      expected = point === 'CALL 00 without a reread' ? ' A' : 'B';
+      if (point.startsWith('CALL ')) {
+        state = await h.reply(state, {
+          action: 'recordButton',
+          source: 'definition-2',
+          values: { 'T.CODE': ' A' },
+        });
+        expect(keyComboDialog(state).values['T.CODE']).toBe(expected);
+      }
+      values = point === 'CALL 10 with a reread' ? {} : { 'T.ID': '1' };
+    } else {
+      state = await h.start('CALLER');
+      expect(keyComboDialog(state).choices['T.CODE']?.items.map(({ value }) => value)).toEqual([
+        'A',
+        ' A',
+      ]);
+    }
+    if (point === 'CHECK and retained reply/resume') {
+      state = await h.reply(state, { action: 'recordTab', source: 'OTHER', values });
+      const checkInput = { action: 'check' as const, values: {} };
+      const checked = await h.reply(state, checkInput);
+      expect(keyComboDialog(checked).messageKind).toBe('success');
+      expect(await h.reply(state, checkInput)).toEqual(checked);
+      expect(h.rows('T')).toEqual([]);
+      const resumed = JSON.parse(
+        JSON.stringify(h.store.executionState(h.projectId, checked.id, 'owner')),
+      ) as ExecutionState;
+      expect(resumed.pending?.stepId).toBe(checked.pending?.stepId);
+      expect(keyComboDialog(resumed).values['T.CODE']).toBe(' A');
+      state = resumed;
+      // The Web sends the unchanged draft again after GET resume.
+      values = keyComboDialog(resumed).values;
+    }
+    let done = await h.reply(state, { action: 'save', values });
+    if (point === 'AC suspension and map restore') {
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      expect(done.commits).toBe(0);
+      done = await h.reply(done, { choice: 0 });
+    }
+    if (point === 'ContinueAdd snapshots and next SAVE') {
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      expect(done.commits).toBe(1);
+      state = await h.reply(done, { choice: 1 });
+      expect(keyComboDialog(state).values['T.CODE']).toBe(' A');
+      done = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      done = await h.reply(done, { choice: 0 });
+      expect(done.commits).toBe(2);
+    }
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '10',
+      CODE: expected,
+      PRE_AC: expected,
+      AC_FIELD: expected,
+      CALLER_CODE: expected,
+    });
+    expect(h.rows('T').find(({ ID }) => ID === 1n)?.CODE).toBe(expected.padEnd(8));
+    if (point === 'BC reference phases' || point === 'BC assignment')
+      expect([0, 1, 2, 3, 4].map((i) => done.result?.['BC' + i])).toEqual([
+        ' A',
+        ' A',
+        ' A',
+        expected,
+        expected,
+      ]);
+    if (point === 'BR/result-set load and COPY')
+      expect(done.result).toMatchObject({ BR_ID: 2, AR_CODE: 'B' });
+    if (point === 'FunctionAfterInsert') expect(done.logs).toContain('["successor"," A"]');
+  } finally {
+    await h.close();
+  }
+});
+
+test('RV-u4-07: generated keys assign their combo before INSERT and reset explicitly on ContinueAdd', async () => {
+  const h = createHarness('U4GeneratedCombo', true, (doc) => {
+    addNumberTable(doc, 'NUMS');
+    const table = newTable('T', 'Generated record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    code.attributes.TypeOptions = 'AUTO_NUMBER(SEQ_INT),VALUES(*AUTO;9;10)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'ac',
+        'AC',
+        `
+      instance.returnMap.put('AC_CODE', T_CODE.getValue());
+      if(T_CODE.getValue()!==instance.returnMap.get('CODE')) throw Error('AC changed generated selection');
+    `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;CODE';
+    form.attributes.ContinueAdd = 'T';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    h.seedNumber();
+    let state = await h.start('FORM');
+    expect(keyComboDialog(state).values['T.CODE']).toBe('*AUTO');
+    state = await h.reply(state, { action: 'save', values: { 'T.ID': '1' } });
+    expect(state.pending?.dialog.kind, state.error).toBe('option');
+    state = await h.reply(state, { choice: 1 });
+    expect(keyComboDialog(state).values['T.CODE']).toBe('*AUTO');
+    state = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+    expect(state.pending?.dialog.kind, state.error).toBe('option');
+    const done = await h.reply(state, { choice: 0 });
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '10', CODE: '10', AC_CODE: '10' });
+    expect(h.rows('T').map((row) => row.CODE)).toEqual(['9'.padEnd(8), '10'.padEnd(8)]);
+  } finally {
+    await h.close();
+  }
+});
 
 test('an indistinguishable combo choice is refused before INSERT and AC and rolls back caller writes', async () => {
   const h = createHarness('U4UnrestorableCombo', false, (doc) => {
