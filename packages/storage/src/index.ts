@@ -2302,14 +2302,24 @@ export class ProjectStore {
     let busy = false;
     return Object.freeze({
       functionId,
-      query: async (query: CachedListRequest['query'], operationId: string) => {
+      query: async (
+        query: CachedListRequest['query'],
+        operationId: string,
+        authorizeDelivery?: () => void,
+      ) => {
         this.assertAcceptingWork();
         if (closed || busy) throw new StorageError('一覧の読取状態が変更されました。', 409);
         if (!operationId || operationId.length > 256)
           throw new StorageError('一覧の操作IDを確認してください。', 422);
         busy = true;
         try {
-          return await reader.query(structuredClone(query), operationId, ownership);
+          authorizeDelivery?.();
+          return await reader.query(
+            structuredClone(query),
+            operationId,
+            ownership,
+            authorizeDelivery,
+          );
         } finally {
           busy = false;
         }

@@ -287,6 +287,20 @@ export function FunctionPrompt({
   const [error, setError] = useState('');
   const [selectedRows, setSelectedRows] = useState(selected);
   const delivery = useRef(0);
+  const continuation = useRef<number | undefined>(undefined);
+  const [continuing, setContinuing] = useState(false);
+  const beginContinuation = () => {
+    if (continuation.current !== undefined) return;
+    const generation = delivery.current;
+    continuation.current = generation;
+    setContinuing(true);
+    return generation;
+  };
+  const endContinuation = (generation: number) => {
+    if (continuation.current !== generation) return;
+    continuation.current = undefined;
+    setContinuing(false);
+  };
   const listError = (cause: unknown, generation: number) => {
     if (generation !== delivery.current) return;
     if (cause instanceof ListClosedError) {
@@ -320,6 +334,8 @@ export function FunctionPrompt({
     setDeclinedMore(false);
     setError('');
     const generation = ++delivery.current;
+    continuation.current = undefined;
+    setContinuing(false);
     const cancel = activityTimeout(() => {
       const query = {
         search,
@@ -386,7 +402,7 @@ export function FunctionPrompt({
   // A retained query advances the server step. Its debounce interval is already
   // pending work: an enabled close can otherwise lose its click as the query
   // starts and disables/replaces the control. Keep search typing available.
-  const actionsBusy = busy || (!!loadPage && searched && !page && !error);
+  const actionsBusy = busy || continuing || (!!loadPage && searched && !page && !error);
   const actions = buttons ?? listButtons(document, fn);
   const buttonKeys = listButtonKeys(document, fn);
   const actionDisabled = (button: HeaderDialog['buttons'][number]) =>
@@ -397,7 +413,7 @@ export function FunctionPrompt({
       (!onSelectRows || !page || !selectedRows.length || selectedRows.length > 200)) ||
     (!onButton && !['EXIT', 'NULL', 'RETURN_ROWS'].includes(button.action));
   const activate = (button: HeaderDialog['buttons'][number]) => {
-    if (actionDisabled(button)) return;
+    if (continuation.current !== undefined || actionDisabled(button)) return;
     // Keep R06/R07's NULL/RETURN_ROWS wire actions; availability is still server-validated.
     if (button.action === 'RETURN_ROWS') void onSelectRows?.(selectedRows);
     else if (button.action === 'NULL') {
@@ -616,7 +632,7 @@ export function FunctionPrompt({
                                   ' ' +
                                   Object.values(record.key).join(' / ')
                                 }
-                                disabled={busy || !onLink || !!linked(column.options).error}
+                                disabled={actionsBusy || !onLink || !!linked(column.options).error}
                                 title={linked(column.options).error || undefined}
                                 onClick={() =>
                                   onLink?.(
@@ -658,7 +674,7 @@ export function FunctionPrompt({
                               type="checkbox"
                               data-row-control
                               aria-label={'行を選択 ' + Object.values(record.key).join(' / ')}
-                              disabled={busy || !onSelectRows}
+                              disabled={actionsBusy || !onSelectRows}
                               checked={selectedRows.some(
                                 (row) => rowKey(row.key) === rowKey(record.key),
                               )}
@@ -684,9 +700,12 @@ export function FunctionPrompt({
                               aria-label="この行を選択"
                               className="button secondary small"
                               disabled={
-                                busy || rowMode === 'none' || (rowMode === 'detail' && !onSelect)
+                                actionsBusy ||
+                                rowMode === 'none' ||
+                                (rowMode === 'detail' && !onSelect)
                               }
                               onClick={async () => {
+                                if (continuation.current !== undefined) return;
                                 try {
                                   if (onSelect) await onSelect(record);
                                   else
@@ -725,9 +744,10 @@ export function FunctionPrompt({
               <button
                 type="button"
                 className="button secondary"
-                disabled={busy}
+                disabled={actionsBusy}
                 onClick={async () => {
-                  const generation = delivery.current;
+                  const generation = beginContinuation();
+                  if (generation === undefined) return;
                   try {
                     const query = {
                       search,
@@ -759,6 +779,8 @@ export function FunctionPrompt({
                     setOffset(next.offset);
                   } catch (error) {
                     listError(error, generation);
+                  } finally {
+                    endContinuation(generation);
                   }
                 }}
               >
@@ -770,15 +792,17 @@ export function FunctionPrompt({
                 ref={moreButton}
                 type="button"
                 className="button secondary"
-                disabled={busy}
+                disabled={actionsBusy}
                 onClick={async () => {
+                  if (continuation.current !== undefined) return;
                   const more =
                     page.pagedRead || window.confirm('続きを読む（現在の行を保持）しますか？');
                   if (!more) {
                     setDeclinedMore(true);
                     if (!loadPage) return;
                   }
-                  const generation = delivery.current;
+                  const generation = beginContinuation();
+                  if (generation === undefined) return;
                   try {
                     const query = {
                       search,
@@ -829,6 +853,8 @@ export function FunctionPrompt({
                     );
                   } catch (error) {
                     listError(error, generation);
+                  } finally {
+                    endContinuation(generation);
                   }
                 }}
               >

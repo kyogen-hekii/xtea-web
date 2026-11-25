@@ -613,6 +613,20 @@ export function FunctionRunner({
   const [declinedMore, setDeclinedMore] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
   const delivery = useRef(0);
+  const continuation = useRef<number | undefined>(undefined);
+  const [continuing, setContinuing] = useState(false);
+  const beginContinuation = () => {
+    if (continuation.current !== undefined) return;
+    const generation = delivery.current;
+    continuation.current = generation;
+    setContinuing(true);
+    return generation;
+  };
+  const endContinuation = (generation: number) => {
+    if (continuation.current !== generation) return;
+    continuation.current = undefined;
+    setContinuing(false);
+  };
   const listError = (cause: unknown, generation: number) => {
     if (generation !== delivery.current) return;
     if (cause instanceof ListClosedError) {
@@ -643,6 +657,8 @@ export function FunctionRunner({
     setPage(undefined);
     setDeclinedMore(false);
     const generation = ++delivery.current;
+    continuation.current = undefined;
+    setContinuing(false);
     const cancel = activityTimeout(() => {
       const endpoint = api.api.projects[':id'].execute[':functionId'];
       void (fn.type === 'XF200' ? endpoint.picker : endpoint.records)
@@ -873,6 +889,7 @@ export function FunctionRunner({
                         {detailTarget && (
                           <button
                             className="text-button"
+                            disabled={continuing}
                             onClick={() => onNavigate(detailTarget.id, record.key)}
                           >
                             詳細を開く
@@ -882,6 +899,7 @@ export function FunctionRunner({
                           <>
                             <button
                               className="text-button"
+                              disabled={continuing}
                               onClick={() =>
                                 setEditing({ fn: form, key: record.key, inspect: true })
                               }
@@ -890,12 +908,14 @@ export function FunctionRunner({
                             </button>
                             <button
                               className="text-button"
+                              disabled={continuing}
                               onClick={() => setEditing({ fn: form, key: record.key })}
                             >
                               編集
                             </button>
                             <button
                               className="text-button"
+                              disabled={continuing}
                               onClick={() => setEditing({ fn: form, key: record.key, copy: true })}
                             >
                               複写
@@ -924,8 +944,10 @@ export function FunctionRunner({
             <button
               type="button"
               className="button secondary"
+              disabled={continuing}
               onClick={async () => {
-                const generation = delivery.current;
+                const generation = beginContinuation();
+                if (generation === undefined) return;
                 try {
                   const next = await api.api.projects[':id'].execute[':functionId'].records
                     .$get({
@@ -950,6 +972,8 @@ export function FunctionRunner({
                   else setOffset(next.offset);
                 } catch (error) {
                   listError(error, generation);
+                } finally {
+                  endContinuation(generation);
                 }
               }}
             >
@@ -961,12 +985,15 @@ export function FunctionRunner({
               ref={moreButton}
               type="button"
               className="button secondary"
+              disabled={continuing}
               onClick={async () => {
+                if (continuation.current !== undefined) return;
                 if (!page.pagedRead && !window.confirm('続きを読む（現在の行を保持）しますか？')) {
                   setDeclinedMore(true);
                   return;
                 }
-                const generation = delivery.current;
+                const generation = beginContinuation();
+                if (generation === undefined) return;
                 try {
                   const next = await api.api.projects[':id'].execute[':functionId'].records
                     .$get({
@@ -996,6 +1023,8 @@ export function FunctionRunner({
                     });
                 } catch (error) {
                   listError(error, generation);
+                } finally {
+                  endContinuation(generation);
                 }
               }}
             >

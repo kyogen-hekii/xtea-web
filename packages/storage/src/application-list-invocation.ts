@@ -45,7 +45,7 @@ import {
   operatorStatementTurn,
 } from './application-table-operator';
 import { validateReturnMap } from './application-argument-contracts';
-import { BorrowedXf000Execution } from './application-execution';
+import { BorrowedXf000Execution, NativeFunctionDispatchError } from './application-execution';
 import type { MapTransfer } from './application-map-transfer';
 import { functionStartIssues } from './application-script-source';
 
@@ -227,6 +227,10 @@ export class OwnedListInvocation {
   #all?: AppPage;
   #closed?: CachedListReply & { kind: 'closed' };
   #signal = false;
+  #closing = false;
+  #shown = false;
+  #dispatchError?: NativeFunctionDispatchError;
+  #authorizeDelivery?: () => void;
   #operations = new Set<string>();
   #last?: { id: string; input: CachedListRequest['query']; result: CachedListReply };
   #diagnostics: string[] = [];
@@ -309,6 +313,7 @@ export class OwnedListInvocation {
     input: CachedListRequest['query'],
     operationId: string,
     { authorize, currentView }: CachedListOwner,
+    authorizeDelivery?: () => void,
   ): Promise<CachedListReply> {
     authorize(this.functionId);
     if (this.#busy || this.failed) throw staleList();
@@ -345,6 +350,7 @@ export class OwnedListInvocation {
     const previous = this.#all;
     const { more, readAll, offset } = position;
     const cursor = previous?.readCount ?? 0;
+    if (this.bypass && (previous ? more !== true || readAll : readAll)) throw staleList();
     if (!previous && (more !== undefined || offset !== 0)) throw staleList();
     if (more !== undefined && (!previous?.hasMore || offset !== cursor)) throw staleList();
     if (more === false) {
@@ -360,6 +366,13 @@ export class OwnedListInvocation {
     }
     this.#busy = true;
     this.#authorize = authorize;
+    this.#authorizeDelivery = this.bypass
+      ? () => {
+          authorizeDelivery?.();
+          authorize(this.functionId);
+          this.#assertCachedDelivery(currentView);
+        }
+      : undefined;
     const view = <T>(read: (db: DatabaseSync) => T) => this.#view(this.#authorize!, read);
     const tx = this.coordinator;
     let busyRefusal = false;
@@ -434,7 +447,11 @@ export class OwnedListInvocation {
           {
             withView: (read) => this.#view(this.#authorize!, read),
             classify: (db, request) => classifyTableOperatorConstruction(db, document, request),
-            takeDispatchError: () => undefined,
+            takeDispatchError: () => {
+              const error = this.#dispatchError;
+              this.#dispatchError = undefined;
+              return error;
+            },
           },
         );
         this.#rules.onGeneratedReadFailure = (text) => this.#log(text);
@@ -452,6 +469,8 @@ export class OwnedListInvocation {
             // conflict cannot deliver guest success or retry the window.
             if (outcome.kind === 'merge-conflict') this.#returnBorrow();
             if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
+          } else if (action === 'cancel' && this.bypass && args[0] === '') {
+            if (fn.type === 'XF110') this.#closing = true;
           } else if (action === 'log' || action === 'status') this.#log(String(args[0] ?? ''));
           else if ((action === 'call' || action === 'sessionCall') && this.bypass?.authorizeChild) {
             const authorizeChild = this.bypass.authorizeChild;
@@ -459,40 +478,40 @@ export class OwnedListInvocation {
               {
                 coordinator: tx,
                 document,
-                authorize: (phase, id) => {
-                  this.#authorize!(fn.id);
+                authorize: (_, id) => {
+                  this.#authorizeDelivery!();
                   authorizeChild(id);
-                  // This handoff does not register a child checkpoint-retry transport.
-                  if (phase === 'commit')
-                    throw terminalHostError(
-                      new Error('Unported standalone list child checkpoint.'),
-                    );
                 },
                 classifyOperator: classifyTableOperatorConstruction,
               },
               String(args[0]),
               args[1] as ScriptParameters,
             );
-            const result = await child.startFromList(owner, fn.id, args[2] as MapTransfer);
-            view(() => {});
-            return result;
+            try {
+              const result = await child.startFromList(owner, fn.id, args[2] as MapTransfer);
+              view(() => {});
+              return result;
+            } catch (error) {
+              if (
+                action !== 'call' ||
+                !(error instanceof NativeFunctionDispatchError) ||
+                isTerminalHostError(error)
+              )
+                throw error;
+              this.#dispatchError = error;
+              return null;
+            }
           } else if (action === 'dialog' && this.bypass?.dialog) {
             const stepId = randomUUID();
             const waiting = tx.wait(owner, { stepId });
             if (waiting.kind !== 'waiting') throw listOutcome('dialog wait', waiting);
             const step = { stepId, epoch: waiting.retained.epoch };
-            const resume = () => {
-              const resumed = tx.resume(owner, step);
-              if (resumed.kind !== 'resumed') throw listOutcome('dialog resume', resumed);
-            };
-            let reply: unknown;
-            try {
-              reply = await this.bypass.dialog({ stepId, dialog: structuredClone(args[0]) });
-            } finally {
-              resume();
-            }
-            view(() => {});
-            return reply;
+            return this.#resumeDialog(owner, step, () =>
+              this.bypass!.dialog!({
+                stepId,
+                dialog: structuredClone(args[0]),
+              }),
+            );
           } else
             throw terminalHostError(
               new Error(
@@ -546,7 +565,13 @@ export class OwnedListInvocation {
       }
       view(() => {});
       const snapshot = maps();
-      if (this.#signal || snapshot.returnMap.RETURN_CODE === '99') {
+      this.#authorizeDelivery?.();
+      const closed = !this.bypass
+        ? this.#signal || snapshot.returnMap.RETURN_CODE === '99'
+        : this.#receiver?.kind === 'XF100'
+          ? this.#signal
+          : this.#closing || (this.#shown ? this.#signal : snapshot.returnMap.RETURN_CODE === '99');
+      if (closed) {
         this.#closed = { kind: 'closed', ...snapshot, diagnostics: [...this.#diagnostics] };
         this.#all = undefined;
         this.close();
@@ -580,8 +605,11 @@ export class OwnedListInvocation {
         if (wait.kind !== 'waiting') throw listOutcome('wait', wait);
         this.#wait = { stepId, epoch: wait.retained.epoch };
       } else this.close();
-      if (this.bypass)
+      if (this.bypass) {
+        if (!this.#shown) this.#signal = false; // XF110 may recover before its first display
+        this.#shown = true;
         return save({ kind: 'page', page: next, diagnostics: [...this.#diagnostics] });
+      }
       return save(
         page(
           previous && !readAll
@@ -615,7 +643,57 @@ export class OwnedListInvocation {
       throw error;
     } finally {
       this.#authorize = undefined;
+      this.#authorizeDelivery = undefined;
       this.#busy = false;
+    }
+  }
+
+  async #resumeDialog(
+    owner: TransactionOwner,
+    step: { stepId: string; epoch: WorkspaceEpoch },
+    present: () => Promise<unknown>,
+  ) {
+    // During a native wait, revocation must cut off the VM even if the host
+    // dialog never answers. This check inspects registration/guard, not SQL.
+    const check = this.#authorizeDelivery!;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let result: { reply: unknown } | { fault: Error };
+    try {
+      check();
+      const revoked = new Promise<never>((_, reject) => {
+        poll = setInterval(() => {
+          try {
+            check();
+          } catch (error) {
+            reject(error);
+          }
+        }, 25);
+      });
+      result = { reply: await Promise.race([present(), revoked]) };
+    } catch (cause) {
+      result = { fault: terminalHostError(cause) };
+    } finally {
+      clearInterval(poll);
+    }
+    for (;;) {
+      if ('reply' in result) {
+        try {
+          check();
+        } catch (cause) {
+          result = { fault: terminalHostError(cause) };
+        }
+      }
+      const resumed = this.coordinator.resume(owner, step);
+      if (resumed.kind === 'refused' && resumed.reason === 'busy') {
+        // Retain the exact step/epoch and reply, without another presentation.
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+        continue;
+      }
+      if (resumed.kind === 'refused' && resumed.reason === 'stale')
+        throw terminalHostError(staleList());
+      if (resumed.kind !== 'resumed') throw listOutcome('dialog resume', resumed);
+      if ('fault' in result) throw result.fault; // discard only this admitted epoch
+      return result.reply;
     }
   }
 

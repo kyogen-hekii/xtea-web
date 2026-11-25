@@ -25,7 +25,7 @@ import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
-import { createStrongCredential } from './owner-credentials';
+import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
@@ -141,13 +141,34 @@ async function fixture() {
 }
 
 for (const imported of [false, true])
-  for (const scenario of ['two-window', 'first-close', 'handoff'] as const) {
+  for (const scenario of [
+    'two-window',
+    'first-close',
+    'handoff',
+    'child-commit',
+    'conflict',
+    'dispatch',
+    'denied',
+    'map99',
+    'restore00',
+    'xf110-null',
+    'revoked',
+    'expired',
+  ] as const) {
     test(`7b real records bypass: ${scenario}, imported=${imported}`, async () => {
       const root = scratch();
       const store = new ProjectStore(root);
       const f = executionFixture('OwnedBypass');
       const effects = { ...structuredClone(f.table), id: 'BYPASS_EFFECT' };
-      const list = newFunction('BYPASS_LIST', f.table, 'XF100');
+      const list = newFunction(
+        'BYPASS_LIST',
+        f.table,
+        scenario === 'restore00' || scenario === 'xf110-null' ? 'XF110' : 'XF100',
+      );
+      const handoff = ['handoff', 'child-commit', 'conflict', 'revoked', 'expired'].includes(
+        scenario,
+      );
+      const firstPage = !['first-close', 'dispatch', 'denied'].includes(scenario);
       list.attributes.InitialReadCount = '2';
       const write = (statement: string) =>
         `if(instance.createTableOperator(${JSON.stringify(statement)}).execute()!==1) throw Error('effect');`;
@@ -157,7 +178,13 @@ for (const imported of [false, true])
       const b = write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (4, 4, \'B\')');
       const observe = `const op=instance.createTableOperator('SELECT NOTE FROM BYPASS_EFFECT WHERE ID=1');if(!op.next())throw Error('read');`;
       const failAt = scenario === 'first-close' ? 1 : 3;
-      f.root.scripts[0]!.text = `instance.returnMap.put('CHILD','done'); ${write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (5, 5, \'child\')')}`;
+      f.root.scripts[0]!.text =
+        scenario === 'map99'
+          ? "instance.returnMap.put('RETURN_CODE','99');"
+          : scenario === 'restore00'
+            ? "instance.returnMap.put('RETURN_CODE','00');"
+            : `instance.returnMap.put('CHILD','done'); ${write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (5, 5, \'child\')')}
+          ${scenario === 'child-commit' || scenario === 'conflict' ? "instance.commit(); session.setAttribute('childCommitted','yes');" : ''}`;
       list.scripts = [
         {
           id: 'BR',
@@ -171,7 +198,7 @@ for (const imported of [false, true])
         session.setAttribute('steps',String(n));
         if(n===1){ ${a} ${observe} session.setAttribute('before',op.getValueOf('NOTE')); }
         ${
-          scenario === 'handoff'
+          handoff
             ? `if(n===3){
           instance.callFunction('${f.root.id}');
           if(instance.returnMap.get('CHILD')!=='done')throw Error('missing child Map');
@@ -179,8 +206,14 @@ for (const imported of [false, true])
           if(d.request('Owned list continued')!==0) throw Error('unexpected reply');
           ${b}
         }`
-            : `if(n===${failAt}){
-          if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');
+            : scenario === 'map99' || scenario === 'restore00'
+              ? `if(n===1){
+              ${scenario === 'restore00' ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');" : ''}
+              instance.callFunction('${f.root.id}');
+              session.setAttribute('code',instance.returnMap.get('RETURN_CODE'));
+            } if(n===3){${b}}`
+              : `if(n===${firstPage ? failAt : 1}){
+          ${scenario === 'dispatch' || scenario === 'denied' ? "instance.callFunction('MissingChild');session.setAttribute('code',instance.returnMap.get('RETURN_CODE'));" : "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');"}
           ${observe} session.setAttribute('after',op.getValueOf('NOTE')); ${b}
         }`
         }
@@ -190,6 +223,7 @@ for (const imported of [false, true])
       ];
       f.document.tables.push(effects);
       f.document.functions.push(list);
+      f.document.menus[0]!.functions.push(list.id);
       let definition: ApplicationDefinition = f.definition;
       if (imported) {
         const { bundle, sources } = importLegacyFiles({
@@ -241,8 +275,33 @@ for (const imported of [false, true])
         definitionId: document.id,
         definitionRevision: 1,
       };
+      const separatePath = join(root, 'other-list.sqlite3');
+      const otherDb =
+        scenario === 'two-window'
+          ? (() => {
+              db.prepare('VACUUM INTO ?').run(separatePath);
+              return openDatabase(separatePath);
+            })()
+          : undefined;
       const port = testApplicationWorkspacePort(db, identity);
-      const coordinator = new ApplicationTransactionCoordinator(port.port, identity);
+      let busyCount = 0;
+      const dialogResumes: unknown[] = [];
+      let busyReturns = 0;
+      const coordinator = new ApplicationTransactionCoordinator(
+        {
+          ...port.port,
+          resume(step) {
+            if (dialogResumes.length || busyCount > 0) dialogResumes.push(step);
+            if (busyCount > 0) {
+              busyCount--;
+              busyReturns++;
+              return { kind: 'refused', reason: 'busy' } as const;
+            }
+            return port.port.resume(step);
+          },
+        },
+        identity,
+      );
       const fresh = () => {
         let done!: (value: unknown) => void;
         const promise = new Promise<unknown>((resolve) => {
@@ -265,44 +324,110 @@ for (const imported of [false, true])
         list.id,
         executeQuerySchema.parse({}),
         {
-          authorizeChild: (fn) => expect(fn).toBe(f.root.id),
+          authorizeChild: (fn) => {
+            if (scenario === 'denied') throw new StorageError('child denied', 401);
+            expect(fn).toBe(scenario === 'dispatch' ? 'MissingChild' : f.root.id);
+          },
           dialog: async (offer) => {
             dialog.done(offer);
             return reply.promise;
           },
         },
       );
+      const otherSearch = randomUUID();
+      const other =
+        otherDb &&
+        (() => {
+          const otherSession = newRuntimeSession(otherDb, document, 1);
+          bindSession(otherDb, otherSession, document);
+          const otherIdentity = { ...identity, sessionId: otherSession.id };
+          const port = testApplicationWorkspacePort(otherDb, otherIdentity);
+          const lease = store.openApplicationListBypassOnOwner(
+            id,
+            {
+              coordinator: new ApplicationTransactionCoordinator(port.port, otherIdentity),
+              currentView: () => otherDb,
+              authorize: () => {},
+            },
+            list.id,
+            executeQuerySchema.parse({}),
+          );
+          return { port, lease };
+        })();
       const origin = 'http://localhost';
       const uid = randomUUID(),
         tab = randomUUID();
+      let registered = true;
+      const logout = scenario === 'revoked' && imported;
+      const realOwner = logout || scenario === 'two-window';
+      if (realOwner) await setupOwner(root, 'owner', 'fixture secret password');
+      const sessions = new RuntimeSessions(store);
       const app = createApp(store, [origin], {
-        devSkipLogin: true,
+        devSkipLogin: !realOwner,
+        runtimeSessions: sessions,
         directListBypass: (project, client, fn, search) =>
+          registered &&
           project === id &&
           fn === list.id &&
-          search === searchId &&
           client.endsWith(`:xtea-tab:${tab}:${uid}`)
-            ? lease
+            ? search === searchId
+              ? lease
+              : search === otherSearch
+                ? other?.lease
+                : undefined
             : undefined,
       });
+      const post = (body: object, cookie = '') => ({
+        method: 'POST',
+        headers: { origin, cookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const login = realOwner
+        ? await app.request(
+            origin + '/api/auth/login',
+            post({ id: 'owner', password: 'fixture secret password' }),
+          )
+        : undefined;
+      if (login) expect(login.status).toBe(200);
+      const ownerCookie = login?.headers.get('set-cookie')?.split(';')[0];
+      const cookie = (ownerCookie ? ownerCookie + '; ' : '') + `xtea-runtime=${uid}`;
       const base = `${origin}/api/projects/${id}/execute/${list.id}/records`;
-      const get = async (operation: string, more = false, search = searchId) =>
-        app.request(`${base}?refresh=${search}${more ? '&more=true&offset=2&sort=' : ''}`, {
+      const get = async (
+        operation: string,
+        more = false,
+        search = searchId,
+        extra = '',
+        targetTab = tab,
+      ) =>
+        app.request(`${base}?refresh=${search}${more ? '&more=true&offset=2&sort=' : ''}${extra}`, {
           headers: {
             origin,
-            cookie: `xtea-runtime=${uid}`,
-            'x-xtea-tab': tab,
-            'x-xtea-list-operation': operation,
+            cookie,
+            'x-xtea-tab': targetTab,
+            ...(search === searchId || search === otherSearch
+              ? { 'x-xtea-list-operation': operation }
+              : {}),
           },
         });
       try {
         const first = await get('first');
-        if (scenario === 'first-close') {
+        if (scenario === 'denied') {
+          expect(first.status).toBe(401);
+          expect(session.attributes.code).toBeUndefined();
+          expect(session.attributes.after).toBeUndefined();
+          expect(snapshot(db)).toEqual(durable);
+          expect(port.calls).toContain('discard');
+          expect(port.calls).not.toContain('rewind');
+          return;
+        }
+        if (!firstPage) {
           expect(first.status).toBe(409);
           const closed = await first.json();
           expect(closed).toEqual({ kind: 'closed', error: expect.any(String) });
           expect(await (await get('first')).json()).toEqual(closed);
           expect(session.attributes).toMatchObject({ before: 'A', after: 'first', steps: '2' });
+          if (scenario === 'dispatch') expect(session.attributes.code).toBe('99');
+          expect(port.calls.filter((kind) => kind === 'rewind')).toHaveLength(1);
         } else {
           expect(first.status).toBe(200);
           const page = await first.json();
@@ -312,21 +437,76 @@ for (const imported of [false, true])
             readCount: 2,
           });
           const pending = snapshot(db);
-          expect(pending.rows).toEqual(['A', 'P']);
-          expect(pending.audit.map((row) => row.operation)).toEqual([
-            'operator-update',
-            'operator-delete',
-          ]);
-          expect(pending.versions).toEqual([
-            { record_key: '["1"]', token: expect.any(String) },
-            { record_key: '["2"]', token: expect.any(String) },
-          ]);
+          if (scenario === 'map99') expect(pending).toEqual(durable); // XF000's own 99 rewinds; XF100 still shows
+          else {
+            expect(pending.rows).toEqual(['A', 'P']);
+            expect(pending.audit.map((row) => row.operation)).toEqual([
+              'operator-update',
+              'operator-delete',
+            ]);
+            expect(pending.versions).toEqual([
+              { record_key: '["1"]', token: expect.any(String) },
+              { record_key: '["2"]', token: expect.any(String) },
+            ]);
+          }
           expect(snapshot(observer)).toEqual(durable);
           const turns = [...port.turns];
           expect(await (await get('first')).json()).toEqual(page);
           expect(port.turns).toEqual(turns);
+          if (scenario === 'conflict') port.conflicts.remaining = 1;
+          if (scenario === 'map99' || scenario === 'restore00')
+            expect(session.attributes.code).toBe(scenario === 'map99' ? '99' : '00');
+          if (scenario === 'two-window') {
+            const otherPage = await get('other-first', false, otherSearch);
+            expect(otherPage.status).toBe(200);
+            const otherBody = await otherPage.json();
+            const otherTurns = [...other!.port.turns];
+            const otherBorrowers = other!.port.borrowers();
+            expect(otherBorrowers.parked).toHaveLength(1);
+            const calls = [...port.calls];
+            for (const [op, suffix] of [
+              ['bad', '&readAll=true'],
+              ['bad', '&more=true&offset=1'],
+              ['first', '&more=true&offset=2'],
+            ]) {
+              expect((await get(op!, false, searchId, suffix)).status).toBe(409);
+            }
+            expect((await get('first', false, searchId, '', randomUUID())).status).toBe(404);
+            // Runtime admission must never resolve the injected owner lease, even
+            // with the same tab, search and operation ID.
+            new ProjectUsers(root).create(
+              id,
+              profile('alice'),
+              await createStrongCredential('fixture password'),
+            );
+            const runtime = await app.request(
+              origin + '/api/auth/runtime/login',
+              post({ project: id, id: 'alice', password: 'fixture password' }),
+            );
+            expect(runtime.status).toBe(200);
+            const runtimeCookie = runtime.headers.get('set-cookie')!.split(';')[0]!;
+            const { runtimeLifetime } = await runtime.json();
+            const runtimeRead = await app.request(base + '?refresh=' + searchId, {
+              headers: {
+                origin,
+                cookie: runtimeCookie + `; xtea-runtime=${uid}`,
+                'x-xtea-runtime-lifetime': runtimeLifetime,
+                'x-xtea-tab': tab,
+                'x-xtea-list-operation': 'first',
+              },
+            });
+            expect(runtimeRead.status).toBe(imported ? 403 : 404);
+            const replay = await get('other-first', false, otherSearch);
+            expect(replay.status).toBe(200);
+            expect(await replay.json()).toEqual(otherBody);
+            expect(other!.port.turns).toEqual(otherTurns);
+            expect(other!.port.borrowers()).toEqual(otherBorrowers);
+            expect(port.calls).toEqual(calls);
+            expect(port.turns).toEqual(turns);
+            expect(snapshot(db)).toEqual(pending);
+          }
           const continuation = get('next', true);
-          if (scenario === 'handoff') {
+          if (handoff && scenario !== 'conflict') {
             // If no dialog is reached, surface the real HTTP failure rather than timing out.
             const delivered = await Promise.race([
               dialog.promise,
@@ -341,14 +521,60 @@ for (const imported of [false, true])
             });
             expect(port.borrowers().parked).toHaveLength(1);
             expect(snapshot(db).rows).toEqual(['A', 'P', 'child']);
-            expect(snapshot(observer)).toEqual(durable);
+            if (scenario === 'child-commit') {
+              expect(snapshot(observer)).toEqual(snapshot(db));
+              expect(port.receipts).toEqual([
+                expect.objectContaining({ reason: 'explicit', auditRows: 3 }),
+              ]);
+            } else expect(snapshot(observer)).toEqual(durable);
             expect((await get('next', true)).status).toBe(409);
-            reply.done({ cancel: false, choice: 0 });
+            if (scenario === 'handoff') busyCount = 2;
+            if (scenario === 'revoked') {
+              if (logout)
+                expect(
+                  (await app.request(origin + '/api/auth/logout', post({}, cookie))).status,
+                ).toBe(200);
+              else registered = false;
+            } else {
+              if (scenario === 'expired') {
+                // The workspace expires the old epoch (including A), then
+                // admits different pending work before the old reply arrives.
+                port.expireWait({ discard: true });
+                const nextCoordinator = new ApplicationTransactionCoordinator(port.port, identity);
+                const successor = nextCoordinator.borrow('successor');
+                if (successor.kind !== 'owned') throw Error('expected successor right');
+                db.exec(`UPDATE ${effectTable} SET NOTE='successor' WHERE ID=3`);
+                expect(nextCoordinator.retire(successor.owner).kind).toBe('returned');
+              }
+              reply.done({ cancel: false, choice: 0 });
+            }
           }
           const end = await continuation;
-          expect(end.status).toBe(scenario === 'handoff' ? 200 : 409);
+          if (scenario === 'revoked' || scenario === 'expired' || scenario === 'conflict') {
+            expect(end.status).toBe(scenario === 'revoked' ? 404 : 409);
+            expect(await end.json()).not.toHaveProperty('records');
+            expect(snapshot(observer)).toEqual(durable);
+            expect(snapshot(db).rows).toEqual(
+              scenario === 'revoked'
+                ? durable.rows
+                : scenario === 'expired'
+                  ? ['first', 'second', 'successor']
+                  : ['A', 'P', 'child'],
+            );
+            expect(port.receipts).toEqual([]);
+            expect(session.attributes.childCommitted).toBeUndefined();
+            expect(port.borrowers()).toEqual({ active: [], parked: [] });
+            return;
+          }
+          if (scenario === 'handoff') {
+            expect(busyReturns).toBe(2);
+            expect(dialogResumes).toHaveLength(3);
+            expect(dialogResumes).toEqual(Array(3).fill(dialogResumes[0]));
+          }
+          const pageEnd = handoff || scenario === 'map99' || scenario === 'restore00';
+          expect(end.status).toBe(pageEnd ? 200 : 409);
           const body = await end.json();
-          if (scenario === 'handoff')
+          if (pageEnd)
             expect(body).toMatchObject({
               records: [{ key: { ID: '3' } }],
               hasMore: false,
@@ -361,19 +587,44 @@ for (const imported of [false, true])
           expect(session.attributes.steps).toBe('3');
         }
         const tail = snapshot(db);
+        const retainedA = handoff || ['xf110-null', 'restore00'].includes(scenario);
         expect(tail.rows).toEqual(
-          scenario === 'handoff' ? ['A', 'P', 'B', 'child'] : ['first', 'second', 'P', 'B'],
+          handoff
+            ? ['A', 'P', 'B', 'child']
+            : retainedA
+              ? ['A', 'P', 'B']
+              : ['first', 'second', 'P', 'B'],
         );
+        if (scenario === 'xf110-null') {
+          expect(session.attributes.after).toBe('A');
+          expect(port.calls).not.toContain('rewind');
+        }
         expect(tail.audit.map((row) => row.operation)).toEqual(
-          scenario === 'handoff'
+          handoff
             ? ['operator-update', 'operator-delete', 'operator-insert', 'operator-insert']
-            : ['operator-insert'],
+            : retainedA
+              ? ['operator-update', 'operator-delete', 'operator-insert']
+              : ['operator-insert'],
         );
         expect(tail.versions.map((row) => row.record_key)).toEqual(
-          scenario === 'handoff' ? ['["1"]', '["2"]', '["4"]', '["5"]'] : ['["4"]'],
+          handoff
+            ? ['["1"]', '["2"]', '["4"]', '["5"]']
+            : retainedA
+              ? ['["1"]', '["2"]', '["4"]']
+              : ['["4"]'],
         );
-        expect(snapshot(observer)).toEqual(durable);
-        expect(port.receipts).toEqual([]);
+        if (scenario === 'child-commit') {
+          const committed = snapshot(observer);
+          expect(committed.rows).toEqual(['A', 'P', 'child']);
+          expect(committed.audit).toEqual(tail.audit.slice(0, 3));
+          expect(committed.versions).toEqual(
+            tail.versions.filter(({ record_key }) => record_key !== '["4"]'),
+          );
+          expect(port.receipts).toHaveLength(1);
+        } else {
+          expect(snapshot(observer)).toEqual(durable);
+          expect(port.receipts).toEqual([]);
+        }
         expect(port.borrowers()).toEqual({ active: [], parked: [] });
         const turns = [...port.turns];
         const publicSearch = randomUUID();
@@ -397,7 +648,10 @@ for (const imported of [false, true])
       } finally {
         reply.done({ cancel: true });
         lease.close();
+        other?.lease.close();
+        otherDb?.close();
         await store.closeExecutions();
+        sessions.closeRecovery();
         observer.close();
         db.close();
         rmSync(root, { recursive: true, force: true });

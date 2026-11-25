@@ -738,7 +738,7 @@ type ParkedXf000Checkpoint = {
 };
 
 /** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
-class NativeFunctionDispatchError extends Error {}
+export class NativeFunctionDispatchError extends Error {}
 
 const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
 const unportedBorrow = (api: string) =>
@@ -753,6 +753,7 @@ export class BorrowedXf000Execution {
   readonly #initial = deferred<BorrowedDelivery>();
   #next = this.#initial;
   #started = false;
+  #listChild = false;
   #rootFinished = false;
   #parked?: ParkedXf000Checkpoint;
   #removalApproval?: Readonly<{
@@ -818,6 +819,7 @@ export class BorrowedXf000Execution {
     if (this.#started || !this.#options.coordinator.activeEpoch(parent))
       throw terminalHostError(new Error('Invalid list child handoff.'));
     this.#started = true;
+    this.#listChild = true;
     const result = await this.#invoke(
       this.functionId,
       () => this.#parameters,
@@ -1212,6 +1214,23 @@ export class BorrowedXf000Execution {
     if (outcome.kind !== 'merge-conflict') {
       this.#committed(outcome);
       return;
+    }
+    if (this.#listChild) {
+      // No retry transport in this lane. Return the parked stack without
+      // settling its pending effects or delivering success to either rule.
+      for (;;) {
+        const returned = this.#options.coordinator.retire(frame.owner);
+        if (returned.kind === 'refused' && returned.reason === 'busy') {
+          await new Promise<void>((resolve) => setTimeout(resolve, 20));
+          continue;
+        }
+        if (
+          returned.kind !== 'returned' &&
+          !(returned.kind === 'refused' && returned.reason === 'stale')
+        )
+          throw this.#outcomeError('list child conflict return', returned);
+        throw this.#terminal(new StorageError('子処理の確定が競合しました。', 409));
+      }
     }
     const continuation = deferred<void>();
     this.#park({ frame, conflict: outcome, continuation });

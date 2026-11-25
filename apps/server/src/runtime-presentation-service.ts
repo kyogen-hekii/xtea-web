@@ -199,8 +199,10 @@ export async function ownedListBypassPresentation(
     ...query
   }: Parameters<ProjectStore['applicationList']>[2],
   operationId: string,
+  authorizeDelivery: () => void,
 ) {
-  const result = await lease.query(query, operationId);
+  const result = await lease.query(query, operationId, authorizeDelivery);
+  authorizeDelivery();
   return result.kind === 'page'
     ? result.page
     : {

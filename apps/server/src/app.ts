@@ -319,6 +319,9 @@ export function createApp(
     prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
   });
   const runtimePresentation = new RuntimePresentationService(store, functions);
+  // A lease cannot migrate to another tab, owner, or search. Keep the first
+  // trusted binding with the lease, without retaining dead lease objects.
+  const bypassBindings = new WeakMap<object, string>();
   const directAggregate = (c: Context<ApplicationEnvironment>) => {
     if (c.get('principal').role !== 'owner') return;
     const project = c.req.param('id')!;
@@ -1495,13 +1498,42 @@ export function createApp(
           c.req.method === 'GET' && principal.role === 'owner' && query.refresh
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
+        const operation = c.req.header('x-xtea-list-operation');
         if (lease) {
           if (lease.functionId !== functionId)
             throw new StorageError('一覧の機能が一致しません。', 409);
-          const operation = c.req.header('x-xtea-list-operation') ?? randomUUID();
-          const result = await ownedListBypassPresentation(lease, query, operation);
+          const binding = JSON.stringify([
+            principal.sessionKey,
+            project,
+            client,
+            functionId,
+            query.refresh,
+          ]);
+          const previous = bypassBindings.get(lease);
+          if (previous === undefined) bypassBindings.set(lease, binding);
+          let revoked = false;
+          const authorizeDelivery = () => {
+            if (
+              revoked ||
+              bypassBindings.get(lease) !== binding ||
+              !ownerSessions.isCurrent(principal) ||
+              c.req.raw.signal.aborted ||
+              options.directListBypass?.(project, client, functionId, query.refresh!) !== lease
+            ) {
+              revoked = true;
+              throw new StorageError('一覧の読取権限が終了しました。', 404);
+            }
+          };
+          const result = await ownedListBypassPresentation(
+            lease,
+            query,
+            operation ?? randomUUID(),
+            authorizeDelivery,
+          );
           return 'kind' in result ? c.json(result, 409) : c.json(result);
         }
+        if (options.directListBypass && operation !== undefined)
+          throw new StorageError('一覧の読取が登録されていません。', 404);
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.list(
