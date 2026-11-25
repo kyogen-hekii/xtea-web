@@ -3594,7 +3594,8 @@ export class RecordInvocation {
         internal = insert || !float || !text ? text : javaNumericInput.numberText(Number(text));
       else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
       else if (kind === 'prompt') {
-        if (!text && optionArgument(typeOptions, 'KUBUN'))
+        if (state?.promptKubunValue !== undefined) internal = state.promptKubunValue;
+        else if (!text && optionArgument(typeOptions, 'KUBUN'))
           internal = unavailable('native prompt code is not retained');
         else if (options.includes('DIAL') || options.includes('ZIPNO'))
           internal = javaNumericInput.getStringNumber(text);

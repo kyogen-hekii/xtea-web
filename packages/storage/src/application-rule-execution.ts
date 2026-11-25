@@ -12,6 +12,7 @@ import {
 } from 'quickjs-emscripten';
 import { matchesRuleEvent } from './application-rule-events';
 import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
+import { fieldChoices } from './application-field-options';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
@@ -155,6 +156,7 @@ type FieldState = {
   replyValue?: string | number | boolean | null;
   columnOrigin?: 'read' | 'set' | 'initialize';
   value: string | number | boolean | null;
+  promptKubunValue?: string;
   oldValue: string | number | boolean | null;
   error: string;
   invalid: boolean;
@@ -1590,6 +1592,7 @@ export class RuleExecution {
             // and the current object have been initialized, not from wire text.
             if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
           }
+          if(spec.promptKubun)cell.promptKubun=true;
           if (spec.report && (!spec.header || spec.headerOwner)) { cell.report=true; cell.primary=spec.reportPrimary; cell.key=spec.reportKey; }
           if (spec.reportColumn) { cell.reportColumn=true; cell.key=spec.reportKey; }
           cell.binaryVisible=!!spec.binaryVisible;
@@ -2371,6 +2374,33 @@ export class RuleExecution {
               // (XFTextField), even when the declared field is merely HIDDEN.
               blobComponent:
                 owner?.type === 'XF200' && owner.fields.some((field) => field.source === source),
+              promptKubun: (() => {
+                const fieldOptions =
+                  owner?.type === 'XF200'
+                    ? (owner.fields.find((field) => field.source === source)?.options ?? '')
+                    : '';
+                const typeOptions = definition.attributes.TypeOptions ?? '';
+                const db = this.db;
+                return (
+                  !!db &&
+                  !!fieldOptions &&
+                  /(?:^|,)\s*PROMPT_CALL\(/.test(fieldOptions) &&
+                  /(?:^|,)\s*KUBUN(?:\(|,|$)/.test(typeOptions) &&
+                  !/(?:^|,)\s*(?:DIAL|ZIPNO)(?:\(|,|$)/.test(typeOptions) &&
+                  ![
+                    'SMALLINT',
+                    'INTEGER',
+                    'BIGINT',
+                    'DECIMAL',
+                    'NUMERIC',
+                    'REAL',
+                    'FLOAT',
+                    'DOUBLE',
+                    'DOUBLE PRECISION',
+                  ].includes(definition.type) &&
+                  (fieldChoices(db, this.document, definition, true)?.items.length ?? 0) > 0
+                );
+              })(),
               implicitTextComponent:
                 owner?.type === 'XF200' && !owner.fields.some((field) => field.source === source),
               binaryVisible: (() => {

@@ -3230,3 +3230,60 @@ test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double s
     await h.close();
   }
 });
+
+test.each([false, true])(
+  'U7 row 11: PROMPT_CALL KUBUN retains its code after a null setter (imported=%s; XF200.java:3681,3875–3891,3909–3923)',
+  async (imported) => {
+    const h = createHarness('U7PromptKubun' + imported, imported, (doc) => {
+      const variants = newTable('VARIANTS', 'Variants');
+      variants.fields = [
+        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
+        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
+        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
+        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
+      ];
+      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+      doc.attributes.UserVariantsTable = variants.id;
+      const seed = newFunction('SEED_VARIANTS', variants, 'XF200');
+
+      const table = newTable('T', 'Record');
+      const code = makeField('KU', 'Variant', 'CHAR', 8, true);
+      code.attributes.TypeOptions = 'KUBUN(CATEGORY)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'clear-kubun-text',
+          'BC',
+          `T_KU.setValue('B');T_KU.setValue(null);instance.returnMap.put('KU_AFTER_NULL',T_KU.getValue());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;KU';
+      form.fields.find((field) => field.source === 'T.KU')!.options = 'PROMPT_CALL(ANSWER)';
+      const answer = newFunction('ANSWER', table, 'XF000');
+      answer.table = '';
+      answer.scripts = [script('answer', 'execute', `instance.returnMap.put('CODE','B');`)];
+      doc.tables.push(variants, table);
+      doc.functions.push(seed, form, answer);
+    });
+    try {
+      for (const [code, label, order] of [
+        ['A', 'First', '1'],
+        ['B', 'Second', '2'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
+          definitionRevision: 1,
+          values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
+        });
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ KU: 'B', KU_AFTER_NULL: 'B' });
+    } finally {
+      await h.close();
+    }
+  },
+);
