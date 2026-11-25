@@ -4584,25 +4584,26 @@ function dispatchGeneratedWrite(
 ) {
   if (operation === 'create') {
     const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
-    db.prepare(
-      'INSERT INTO ' +
-        physical +
-        ' (' +
-        [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
-        ') VALUES (' +
-        [...fields, ...extra].map(() => '?').join(', ') +
-        ')',
-    ).run(
-      ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
-      ...extra.map(() => 0),
-    );
-    return;
+    return db
+      .prepare(
+        'INSERT INTO ' +
+          physical +
+          ' (' +
+          [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
+          ') VALUES (' +
+          [...fields, ...extra].map(() => '?').join(', ') +
+          ')',
+      )
+      .run(
+        ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
+        ...extra.map(() => 0),
+      ).changes;
   }
   const condition = keyCondition(table, before!.key);
-  if (operation === 'delete') {
-    db.prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql).run(...condition.params);
-    return;
-  }
+  if (operation === 'delete')
+    return db
+      .prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql)
+      .run(...condition.params).changes;
   if (counterExists) {
     const raw = rawRecord(db, document, table, before!.key);
     if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
@@ -4614,12 +4615,13 @@ function dispatchGeneratedWrite(
   const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
   if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
   if (assignments.length)
-    db.prepare(
-      'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
-    ).run(
-      ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
-      ...condition.params,
-    );
+    return db
+      .prepare('UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql)
+      .run(
+        ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
+        ...condition.params,
+      ).changes;
+  return 0;
 }
 
 function isGeneratedConstraint(error: unknown): error is Error {
@@ -4640,20 +4642,28 @@ function* persistWriteSteps(
   onConstraint?: (error: Error) => void,
   rewound?: { current: AppRecord | undefined },
   beforeInsert?: (values: RecordValues) => void,
+  onRetainedRejection?: (error: Error) => void,
 ): RuleSteps<AppRecord | null> {
   const { table, fn, operation, before, event, scope } = prepared;
   assertMainWrite(db, document.id, table, fn.type);
   const live = before
-    ? rewound
+    ? rewound || onRetainedRejection
       ? persistedAggregateRow(db, document, table, before.key)
       : record(db, document, table, rawRecord(db, document, table, before.key))
     : undefined;
   const expected = rewound ? rewound.current : before;
-  if (live?.revision !== expected?.revision)
+  if (live?.revision !== expected?.revision) {
+    // A phase can rewind an offered row or change its version. Treat it as
+    // a generated count mismatch, never reopen the newer row for this write.
+    if (onRetainedRejection) {
+      onRetainedRejection(new Error('更新または削除する行が変更されています。'));
+      return null;
+    }
     throw new StorageError(
       '子の処理でレコードが変更されています。最新の内容を開き直してください。',
       409,
     );
+  }
   if (before && !live && onConstraint) {
     onConstraint(new Error('更新対象が取引の取消で失われました。'));
     return null;
@@ -4692,14 +4702,26 @@ function* persistWriteSteps(
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
   const target = generatedWriteTarget(db, document, table);
   if (operation === 'create') beforeInsert?.(values);
+  let changes: number | bigint;
   try {
-    dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target);
+    changes = dispatchGeneratedWrite(
+      db,
+      document,
+      { table, operation, before },
+      values,
+      fields,
+      target,
+    );
   } catch (error) {
     // Match SQLite's constraint result class, not guest/trigger message text.
-    if (onConstraint && isGeneratedConstraint(error)) {
-      onConstraint(error);
+    if (onRetainedRejection && (isTerminalHostError(error) || !db.isTransaction))
+      throw terminalHostError(error);
+    const reject = onRetainedRejection ?? onConstraint;
+    if (reject && isGeneratedConstraint(error)) {
+      reject(error);
       return null;
     }
+    if (onRetainedRejection) throw terminalHostError(error);
     if (
       error instanceof Error &&
       'code' in error &&
@@ -4710,6 +4732,10 @@ function* persistWriteSteps(
     if (error instanceof Error && /constraint/i.test(error.message))
       fail('キーの重複、必須項目、参照制約を確認してください。');
     throw error;
+  }
+  if (onRetainedRejection && Number(changes) !== 1) {
+    onRetainedRejection(new Error('処理された件数が1件ではありません。'));
+    return null;
   }
   const keyText = JSON.stringify(
     primaryKey(table).map((id) =>
@@ -6090,6 +6116,45 @@ export class AggregateFrame {
     );
   }
 
+  /** Private retained write handoff. No implicit recovery or transaction wrapper:
+   * the bound owner decides the native tail before any recovery getter runs. */
+  async writeRetained(
+    action: 'save' | 'delete',
+    input: AggregateWrite,
+    turn: RetainedAggregateWriteTurn,
+    deferRecovery: (recover: () => void) => void,
+  ): Promise<'updated' | 'deleted' | 'head-rejected'> {
+    if (!this.db.isTransaction)
+      throw terminalHostError(new Error('Missing retained write transaction.'));
+    const accepted = structuredClone(this.accepted);
+    deferRecovery(() => this.retainWriteOffer(accepted, false, false));
+    if (action === 'delete') {
+      const deleted = await runRuleStepsAsync(
+        this.rules,
+        aggregateDeleteSteps(this.db, input, this, accepted, turn),
+      );
+      return deleted ? 'deleted' : 'head-rejected';
+    }
+    const result = await runRuleStepsAsync(
+      this.rules,
+      aggregateWriteSteps(
+        this.db,
+        this.functionId,
+        input,
+        this,
+        accepted,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        turn,
+      ),
+    );
+    // 1752 follows the header AU even after a caught detail statement rejection.
+    return result.rejectionCode === '99' ? 'head-rejected' : 'updated';
+  }
+
   private retainWriteOffer(accepted: AppAggregate, checkOnly: boolean, completed: boolean) {
     // Reconciliation getters are not part of the checked program. Keep their
     // speculative writes separate from the normal-end CHECK publication.
@@ -6733,6 +6798,12 @@ function aggregateCheckNumbering(db: DatabaseSync) {
   };
 }
 
+type RetainedAggregateWriteTurn = Readonly<{
+  onBeforeUpdateFault: (error: unknown) => void;
+  onStatementRejected: (error: Error) => void;
+  beforePersistence: () => void;
+}>;
+
 function* aggregateWriteSteps(
   db: DatabaseSync,
   functionId: string,
@@ -6744,6 +6815,7 @@ function* aggregateWriteSteps(
   onBeforeUpdateFault?: (error: unknown) => void,
   onCheckHeaderFault?: (error: unknown, restoreNumbers: () => void) => void,
   turn?: RemovalTurn,
+  nativeWrite?: RetainedAggregateWriteTurn,
 ): ReturnType<typeof aggregateWritePass> {
   function* ordinaryPass() {
     let numbering = checkOnly ? aggregateCheckNumbering(db) : undefined;
@@ -6765,6 +6837,7 @@ function* aggregateWriteSteps(
           }),
         checkOnly ? restoreNumbers : undefined,
         rollbackConstraint,
+        nativeWrite,
       );
     } catch (error) {
       throw numbering?.preferRestoreFailure(error) ?? error;
@@ -6913,6 +6986,7 @@ function* aggregateWritePass(
   onCheckHeaderFault?: (error: unknown) => void,
   restoreCheckNumbers?: () => void,
   rollbackConstraint?: (error: Error) => void,
+  nativeWrite?: RetainedAggregateWriteTurn,
 ): RuleSteps<AggregateWriteResult> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
@@ -6932,7 +7006,8 @@ function* aggregateWritePass(
     );
   // A caller's pending detail edits (or inserts) can be part of the verified
   // offer. The closing CHECK validates those retained rows even after rollback.
-  const checkedRows = checkOnly && onCheckHeaderFault ? new Map<string, AppRecord>() : undefined;
+  const checkedRows =
+    (checkOnly && onCheckHeaderFault) || nativeWrite ? new Map<string, AppRecord>() : undefined;
   assertAggregateFresh(db, frame, checkedRows && ((row) => checkedRows.set(keyText(row.key), row)));
   rules.transferScope(frame.snapshot.header.values, current.header.values);
   for (let index = 0; index < current.rows.length; index++)
@@ -6983,6 +7058,13 @@ function* aggregateWritePass(
   };
   let headerPrepared = false;
   let checkHeaderFailed = false;
+  let writeReferenceRewound = false;
+  const onWriteReferenceFault =
+    nativeWrite &&
+    ((error: unknown) => {
+      nativeWrite.onBeforeUpdateFault(error);
+      writeReferenceRewound = true;
+    });
   function* prepareHeader(): RuleSteps<void> {
     if (headerPrepared) return;
     headerPrepared = true;
@@ -7009,7 +7091,7 @@ function* aggregateWritePass(
               onCheckHeaderFault(error);
               checkHeaderFailed = true;
             })
-        : onBeforeUpdateFault,
+        : (onWriteReferenceFault ?? onBeforeUpdateFault),
     );
     for (const [source, refusal] of removalRefusals)
       rules.setFieldError(refusal.scope, source, refusal.message);
@@ -7048,7 +7130,8 @@ function* aggregateWritePass(
     if (isTerminalHostError(error)) throw error;
     const admitted = finishRemoval !== undefined;
     finishAutomaticCheck();
-    if (checkOnly) throw new AggregateAutomaticCheckDiagnostic(error, admitted && !removalRefused);
+    if (checkOnly || nativeWrite)
+      throw new AggregateAutomaticCheckDiagnostic(error, admitted && !removalRefused);
     throw error;
   };
   const removalRefusals = new Map<string, { scope: RecordValues; message: string }>();
@@ -7246,6 +7329,9 @@ function* aggregateWritePass(
         : '';
     const queued = row.operation === 'delete' ? frame.removedRows.get(removalKey) : undefined;
     const reuseRemoval = queued?.signature === signature;
+    // Admission of a fresh or changed removal is the separate 11a–11b turn.
+    if (nativeWrite && row.operation === 'delete' && !reuseRemoval)
+      fail('明細削除には現在の行の承認が必要です。');
     const errorsBeforeRemoval = diagnostics.length;
     const beforeRemoval =
       row.operation === 'delete' && !reuseRemoval ? aggregateSqlChanges(db) : undefined;
@@ -7281,8 +7367,8 @@ function* aggregateWritePass(
             !!retainedRow || !!preview,
             true,
             row.operation === 'delete' ? observeRemovalRules : undefined,
-            onBeforeUpdateFault,
-            checkHeaderFailed && retainedRow
+            onWriteReferenceFault ?? onBeforeUpdateFault,
+            (checkHeaderFailed || writeReferenceRewound) && retainedRow
               ? checkedRows!.get(keyText(retainedRow.key))
               : undefined,
           );
@@ -7441,7 +7527,7 @@ function* aggregateWritePass(
   restoreCheckNumbers?.();
   // The fault's shared rollback may have rewound the offer. The closing
   // CHECK still validates keys, but will neither re-offer nor persist it.
-  if (!checkHeaderFailed) assertAggregateFresh(db, frame);
+  if (!checkHeaderFailed && !writeReferenceRewound) assertAggregateFresh(db, frame);
   try {
     validateAggregateKeys(db, document, header, prepared, rules);
   } catch (error) {
@@ -7450,6 +7536,7 @@ function* aggregateWritePass(
   }
   finishAutomaticCheck();
   if (checkOnly) return { key: current.header.key, updated: true, wroteSummary };
+  nativeWrite?.beforePersistence();
   let detailRejected = false;
   const dataVersion = () => db.prepare('PRAGMA main.data_version').get()!.data_version;
   const versionBeforeWrites = rollbackConstraint && dataVersion();
@@ -7482,10 +7569,23 @@ function* aggregateWritePass(
     header,
     'deferred',
     rollbackConstraint,
+    undefined,
+    undefined,
+    nativeWrite?.onStatementRejected,
   );
   if (!savedHeader) return { key: current.header.key, updated: false, rejectionCode: '99' };
   for (const entry of prepared.filter((item) => item.operation === 'delete'))
-    yield* persistWriteSteps(db, rules, document, entry);
+    yield* persistWriteSteps(
+      db,
+      rules,
+      document,
+      entry,
+      nativeWrite ? 'unchecked' : 'checked',
+      undefined,
+      undefined,
+      undefined,
+      nativeWrite?.onStatementRejected,
+    );
   const rewound = new Map<PreparedWrite, { current: AppRecord | undefined }>();
   for (const [index, entry] of remaining.entries()) {
     yield* persistWriteSteps(
@@ -7493,7 +7593,7 @@ function* aggregateWritePass(
       rules,
       document,
       entry,
-      'checked',
+      nativeWrite ? 'unchecked' : 'checked',
       rollbackConstraint &&
         ((error) => {
           detailRejected = true;
@@ -7518,6 +7618,8 @@ function* aggregateWritePass(
           }
         }),
       rewound.get(entry),
+      undefined,
+      nativeWrite?.onStatementRejected,
     );
   }
   // Row after-events can change shared header cells. Do not reload stale header
@@ -7527,7 +7629,17 @@ function* aggregateWritePass(
     prepared.at(-1) ??
     headerContext;
   header.values = localValues(headerTable, afterContext.scope);
-  yield [headerTable, fn, header.values, 'AU', '', header.before?.values, afterContext.scope];
+  yield [
+    headerTable,
+    fn,
+    header.values,
+    'AU',
+    '',
+    header.before?.values,
+    afterContext.scope,
+    undefined,
+    !nativeWrite,
+  ];
   return detailRejected
     ? { key: savedHeader.key, updated: false, rejectionCode: '20' }
     : { key: savedHeader.key, updated: true };
@@ -7547,7 +7659,8 @@ function* aggregateDeleteSteps(
   input: AggregateWrite,
   frame: AggregateFrame,
   accepted: AppAggregate,
-): RuleSteps<void> {
+  nativeWrite?: RetainedAggregateWriteTurn,
+): RuleSteps<boolean> {
   const ctx = aggregateContext(db, frame.functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
   assertMainWrite(db, document.id, headerTable, fn.type);
@@ -7637,6 +7750,7 @@ function* aggregateDeleteSteps(
       prepared.push(queued.entry);
       continue;
     }
+    if (nativeWrite) throw new StorageError('明細削除には現在の行の承認が必要です。', 422);
     const scope = { ...previous.values, ...nonlocalValues(document, table, headerScope) };
     // Offers are serialized clones, not VM owners. Keep the snapshot row's field identity
     // so recovery/refresh publishes these edited values rather than the original read cells.
@@ -7683,7 +7797,19 @@ function* aggregateDeleteSteps(
   }
   assertAggregateFresh(db, frame);
   // XF310:1906 runs queued detail AD but discards its field-error count.
-  for (const entry of prepared) yield* persistWriteSteps(db, rules, document, entry, 'unchecked');
+  nativeWrite?.beforePersistence();
+  for (const entry of prepared)
+    yield* persistWriteSteps(
+      db,
+      rules,
+      document,
+      entry,
+      'unchecked',
+      undefined,
+      undefined,
+      undefined,
+      nativeWrite?.onStatementRejected,
+    );
   const scope =
     prepared.at(-1)?.scope ??
     aggregateHeaderScope(
@@ -7742,7 +7868,23 @@ function* aggregateDeleteSteps(
   assertWriteKeys(header);
   // Confirmed header DELETE checks BD, not isClosing or the AD error count
   // (XF310:1070–1091,1919–1935). AD still runs and can throw before commit.
-  yield* persistWriteSteps(db, rules, document, header, 'unchecked');
+  let deleted = true;
+  yield* persistWriteSteps(
+    db,
+    rules,
+    document,
+    header,
+    'unchecked',
+    undefined,
+    undefined,
+    undefined,
+    nativeWrite &&
+      ((error) => {
+        deleted = false;
+        nativeWrite.onStatementRejected(error);
+      }),
+  );
+  return deleted;
 }
 function pendingGeneratedFields({ table, operation }: PreparedWrite) {
   if (operation !== 'create') return [];

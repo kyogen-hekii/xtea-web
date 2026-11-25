@@ -47,6 +47,7 @@ import {
   sourceField,
   reportDefinition,
   type BatchDialog,
+  type AppAggregate,
   type AggregateWrite,
   type AppRecord,
   type ExecutionState,
@@ -130,6 +131,7 @@ import {
   RecordInvocation,
   HeaderInvocation,
   AggregateFrame,
+  AggregateDeleteVeto,
   AggregateStorageWriteError,
   isAggregateCheckDiagnostic,
   loadAggregateAsync,
@@ -516,12 +518,27 @@ type RetainedCheckResult<T> =
   | { kind: 'checked'; offer: T }
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'refused'; error: StorageError };
+type RetainedAggregateAction =
+  | { kind: 'save'; input: () => AggregateWrite }
+  | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
+  | { kind: 'exit' }
+  | { kind: 'menu' };
+type RetainedAggregateActionResult =
+  | { kind: 'closed'; result: BorrowedReturn }
+  | { kind: 'declined' }
+  | { kind: 'refused'; error: StorageError }
+  | { kind: 'vetoed'; error: AggregateDeleteVeto; closeOnly: boolean; offer: AppAggregate };
+
 type RegisterRetainedCheck = (
   main: OwnerClose,
   sublist?: OwnerClose,
 ) => Readonly<{
   rules: RuleExecution;
   run: <T>(program: RetainedCheckProgram<T>) => Promise<RetainedCheckResult<T>>;
+  retainAggregate: (
+    frame: AggregateFrame,
+    isClosing: () => boolean,
+  ) => (action: RetainedAggregateAction) => Promise<RetainedAggregateActionResult>;
   close: () => void;
 }>;
 type BorrowedConsoleMode = 'console' | 'now' | 'schedule';
@@ -1049,16 +1066,82 @@ export class BorrowedXf000Execution {
     );
     let active = false;
     let closed = false;
+    let aggregateRetained = false;
+    let aggregateEnded = false;
+    let closeOnly = false;
+    const idle = () => {
+      if (closed || active || aggregateEnded) {
+        const error = new Error('Retained owner is not idle.');
+        throw aggregateRetained ? this.#terminal(error) : terminalHostError(error);
+      }
+    };
+    const assertNotVetoed = (action: string) => {
+      if (closeOnly)
+        throw this.#terminal(
+          new StorageError(
+            `Web では XF310 の見出し削除が拒否された後の終了待ち状態で ${action} は実行できません。未確定の変更を取り消します。`,
+            422,
+          ),
+        );
+    };
     return Object.freeze({
       rules,
       run: async <T>(program: RetainedCheckProgram<T>) => {
-        if (closed || active) throw terminalHostError(new Error('Retained CHECK is not idle.'));
+        idle();
+        assertNotVetoed('CHECK');
         active = true;
         try {
-          return await this.#retainedCheck(bound, db, rules, projection, main, sublist, program);
+          const result = await this.#retainedCheck(
+            bound,
+            db,
+            rules,
+            projection,
+            main,
+            sublist,
+            program,
+          );
+          if (aggregateRetained && result.kind === 'closed') aggregateEnded = true;
+          return result;
         } finally {
           active = false;
         }
+      },
+      retainAggregate: (aggregate, isClosing) => {
+        idle();
+        if (
+          aggregateRetained ||
+          main.kind !== 'XF310' ||
+          aggregate.rules !== rules ||
+          aggregate.db !== db ||
+          aggregate.functionId !== fn.id ||
+          isClosing()
+        )
+          throw this.#terminal(new Error('Invalid retained XF310 action frame.'));
+        this.#manual(bound, authorizeConnection);
+        aggregateRetained = true;
+        return async (action) => {
+          idle();
+          if (action.kind !== 'exit' && action.kind !== 'menu')
+            assertNotVetoed(action.kind === 'save' ? 'UPDATE' : 'DELETE');
+          active = true;
+          try {
+            const result = await this.#retainedAggregateAction(
+              bound,
+              aggregate,
+              projection,
+              main,
+              isClosing,
+              action,
+            );
+            if (result.kind === 'closed') aggregateEnded = true;
+            else if (result.kind === 'vetoed') closeOnly = result.closeOnly;
+            return result;
+          } catch (error) {
+            throw this.#terminal(error);
+          } finally {
+            active = false;
+          }
+        };
       },
       close: () => {
         if (closed) return;
@@ -1071,6 +1154,169 @@ export class BorrowedXf000Execution {
         }
       },
     });
+  }
+
+  /** XF310 action tail. The registered frame, not the return code, supplies the
+   * native closing flag. Returning a closed Map never itself settles the SQL. */
+  async #retainedAggregateAction(
+    bound: BorrowedFrame,
+    frame: AggregateFrame,
+    projection: RegisteredOfferProjection,
+    receiver: OwnerClose,
+    isClosing: () => boolean,
+    action: RetainedAggregateAction,
+  ): Promise<RetainedAggregateActionResult> {
+    const { db, rules, functionId } = frame;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+    };
+    const rewind = () => {
+      this.#rewind(bound);
+      authorize();
+    };
+    const commit = async () => {
+      await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+      authorize();
+    };
+    const onFault = (error: Error) => {
+      rewind();
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+      this.#diagnostics.push(boundedConsoleText(error.message).text);
+    };
+    const close = (ending?: 'updated' | 'deleted' | 'menu'): RetainedAggregateActionResult => {
+      const maps = projectRetainedCheck(db, projection, () => {
+        const snapshot =
+          ending === 'deleted'
+            ? rules.finalizeDeleteReturn()
+            : rules.snapshotMaps(
+                true,
+                ending === 'updated'
+                  ? { RETURN_CODE: '20' }
+                  : ending === 'menu'
+                    ? { RETURN_TO: 'MENU' }
+                    : undefined,
+              );
+        validateReturnMap(snapshot.returnMap, functionId);
+        return snapshot;
+      });
+      return {
+        kind: 'closed',
+        result: { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' },
+      };
+    };
+    authorize();
+    if (action.kind === 'exit' || action.kind === 'menu')
+      return close(action.kind === 'menu' ? 'menu' : undefined);
+    if (action.kind === 'delete') {
+      const confirmed = await action.confirm();
+      authorize();
+      if (!confirmed) return { kind: 'declined' };
+    }
+    let recover: (() => void) | undefined;
+    let reachedWrite = false;
+    let statementRejected = false;
+    let ending: Awaited<ReturnType<AggregateFrame['writeRetained']>>;
+    try {
+      const input = action.input();
+      authorize();
+      ending = await frame.writeRetained(
+        action.kind,
+        input,
+        {
+          beforePersistence: () => {
+            reachedWrite = true;
+          },
+          onBeforeUpdateFault: (error) => {
+            if (!isRuleBodyError(error) || isTerminalHostError(error) || projection.failure)
+              throw error;
+            onFault(error);
+          },
+          onStatementRejected: (error) => {
+            statementRejected = true;
+            onFault(error);
+          },
+        },
+        (work) => {
+          recover = work;
+        },
+      );
+    } catch (error) {
+      if (this.#failure || projection.failure || isTerminalHostError(error))
+        throw this.#failure ?? projection.failure ?? error;
+      authorize();
+      if (error instanceof AggregateDeleteVeto && action.kind === 'delete') {
+        // XF310:1942–1946: the veto discards detail AD and prior pending
+        // caller SQL but is not an owner return. Only new actions are gated.
+        rewind();
+        const offer = projectRetainedCheck(db, projection, () => {
+          recover?.();
+          return frame.restore();
+        });
+        return { kind: 'vetoed', error, closeOnly: isClosing() || statementRejected, offer };
+      }
+      if (isRuleBodyError(error)) {
+        // No offer reconciliation is run for an ended owner.
+        onFault(error);
+        return close();
+      }
+      if (reachedWrite || !(error instanceof StorageError) || ![409, 422].includes(error.status))
+        throw error;
+      const diagnostic = isAggregateCheckDiagnostic(error);
+      if (isClosing()) {
+        if (!diagnostic) throw error; // A Web admission refusal is not a native action tail.
+        rewind();
+        return close();
+      }
+      projectRetainedCheck(db, projection, () => recover?.());
+      if (diagnostic) {
+        projectRetainedCheck(db, projection, () =>
+          validateReturnMap(rules.snapshotMaps(true).returnMap, functionId),
+        );
+        await commit(); // Native update validation can reach the tail without any generated write.
+      }
+      return { kind: 'refused', error };
+    }
+    authorize();
+    if (ending === 'head-rejected') {
+      // UPDATE's count branch rewound and set closing; its enclosing tail
+      // also rolls back. DELETE ends at its count branch (1756/1764 vs 1942).
+      if (action.kind === 'save') rewind();
+      return close();
+    }
+    if (ending === 'deleted') {
+      // Refuse unportable Maps before merge, without materializing a getter,
+      // projecting a result, or applying the close-time code. :1934 commits
+      // before closeFunction, even with an AD field error or close signal.
+      projectRetainedCheck(db, projection, () => {
+        rules.trustedExpression`(() => {
+          const mapSlot = (key) => {
+            const slot = __wireDescriptor(instance, key);
+            if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
+              __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
+            return slot.value;
+          };
+          const returned = mapSlot('returnMap');
+          __validateCallWire(mapSlot('parmMap'), returned);
+          const code = __wireDescriptor(__mapBacking(returned), 'RETURN_CODE')?.value;
+          if (code == null || (typeof code === 'number' && !__wireFinite(code)) ||
+              (!__arrayIncludes(['string', 'number', 'boolean'], typeof code) && !__isLongBox(code)))
+            __transportRefusal('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
+        })()`.dispose();
+      });
+      await commit();
+      return close('deleted');
+    }
+    // :1752 is unconditional once header AU returns. The native flag, not
+    // that 20 or the preexisting Map code, controls the :1764 SQL tail.
+    if (isClosing() || statementRejected) {
+      rewind();
+      return close('updated');
+    }
+    const result = close('updated');
+    await commit();
+    return result;
   }
 
   /** Retained record, SubList and aggregate CHECK share the transaction seam,

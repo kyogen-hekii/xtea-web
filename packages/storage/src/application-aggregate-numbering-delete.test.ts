@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,11 @@ import {
   type ExecutionState,
   type ModelScript,
 } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
@@ -26,12 +31,18 @@ import { physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   AggregateFrame,
   currentApplicationRevision,
+  loadBorrowedAggregateAsync,
   planApplicationAggregateTrial,
   stageAggregateAddition,
   type PreparedWrite,
 } from './application-runtime';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
-import { executeTableOperator } from './application-table-operator';
+import {
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+} from './application-table-operator';
+import { BorrowedXf000Execution } from './application-execution';
+import { OwnerClose } from './application-owner-close';
 import { bindSession, newRuntimeSession } from './application-session';
 import { isTerminalHostError } from './errors';
 import { numberingJournalPath } from './numbering-journal';
@@ -125,6 +136,577 @@ function draftFromSnapshot(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+
+for (const imported of [false, true])
+  test.each([
+    'save open',
+    'save closing',
+    'save BU catch',
+    'save AU throw',
+    'save header count',
+    'save detail update count',
+    'save detail insert count',
+    'save transaction lost',
+    'delete AD close',
+    'delete AD throw',
+    'delete conflict',
+    'delete invalid wire',
+    'veto open',
+    'veto EXIT',
+    'veto MENU',
+    'veto DELETE',
+    'veto UPDATE',
+    'veto CHECK',
+  ] as const)('10b retained XF310 %s, imported=' + imported, async (scenario) => {
+    const f = aggregateNumberingDeleteFixture();
+    const deleting = !scenario.startsWith('save');
+    const veto = scenario.startsWith('veto');
+    const closeOnly = veto && scenario !== 'veto open';
+    const rejectDetailUpdate = scenario === 'save detail update count';
+    const rejectDetailInsert = scenario === 'save detail insert count';
+    const rejectHeader = scenario === 'save header count';
+    const localBU = scenario === 'save BU catch';
+    const loseTransaction = scenario === 'save transaction lost';
+    const invalidWire = scenario === 'delete invalid wire';
+    const tail = newTable('WRITE_TAIL', 'Borrowed write marks');
+    tail.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 6, nullable: false }];
+    tail.keys = [{ type: 'PK', fields: ['ID'] }];
+    const root = newFunction('WriteParent', f.header, 'XF000');
+    root.scripts = [
+      script(
+        'call',
+        'execute',
+        '',
+        `
+      instance.createTableOperator('INSERT INTO WRITE_TAIL (ID) VALUES (1)').execute(); instance.commit();
+      instance.createTableOperator('INSERT INTO WRITE_TAIL (ID) VALUES (2)').execute();
+      session.setAttribute('write turn','entered');
+      const returned=session.executeFunction('Aggregate',instance.getParmMap());
+      instance.getReturnMap().put('CODE',returned.get('RETURN_CODE'));
+      instance.getReturnMap().put('END',returned.get('END'));
+      instance.getReturnMap().put('ROUTE',returned.get('RETURN_TO'));`,
+      ),
+    ];
+    f.document.tables.push(tail);
+    f.document.functions.push(root);
+    f.header.scripts = [
+      script(
+        'before-update',
+        'BU',
+        'BR()',
+        `if(Documents_TITLE.value==='draft') {
+        instance.setStatusMessage('H/BU');
+        ${scenario === 'save closing' ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
+        ${scenario === 'save BU catch' ? "throw Error('local BU fault');" : ''}
+      }`,
+      ),
+      script(
+        'after-update',
+        'AU',
+        '',
+        `
+        instance.setStatusMessage('H/AU'); instance.getReturnMap().put('END','after AU');
+        Documents_TITLE.setError('AU count ignored');
+        ${scenario === 'save AU throw' ? "throw Error('outer AU fault');" : "instance.getReturnMap().put('RETURN_CODE','99');"}`,
+      ),
+      script(
+        'before-delete',
+        'BD',
+        '',
+        `
+        instance.setStatusMessage('H/BD'); instance.getReturnMap().put('END','header BD');
+        ${veto ? "Documents_TITLE.setError('header veto');" : ''}`,
+      ),
+      script(
+        'after-delete',
+        'AD',
+        '',
+        `
+        instance.setStatusMessage('H/AD'); instance.getReturnMap().put('END','after AD');
+        Documents_TITLE.setError('AD count ignored');
+        ${scenario === 'delete AD close' ? 'instance.setErrorAndCloseFunction();' : ''}
+        ${scenario === 'delete AD throw' ? "throw Error('outer AD fault');" : ''}
+        ${
+          invalidWire
+            ? `Object.defineProperty(instance.getReturnMap().data, 'ILLEGAL', {
+          enumerable:true, configurable:true,
+          get() { session.setAttribute('illegal getter', 'ran'); return 'unsupported'; },
+        });`
+            : ''
+        }`,
+      ),
+    ];
+    f.line.scripts = [
+      script(
+        'detail-update',
+        'AU',
+        '',
+        `
+        instance.setStatusMessage('D/AU'+String(Entries_POS.value));
+        Entries_TEXT.setError('AU count ignored');`,
+      ),
+      script(
+        'detail-create',
+        'AC',
+        '',
+        "if(Entries_TEXT.value==='new detail') instance.setStatusMessage('D/AC');",
+      ),
+      script('queued-only', 'BD', 'BR()', "throw Error('replayed removal admission');"),
+      script(
+        'detail-delete',
+        'AD',
+        '',
+        `
+        instance.setStatusMessage('D/AD'+String(Entries_POS.value)); Entries_TEXT.setError('AD count ignored');
+        ${closeOnly ? "instance.cancelWithMessage('');" : ''}`,
+      ),
+    ];
+    const definition = (() => {
+      if (!imported) return f.definition;
+      const { bundle, sources } = importLegacyFiles({
+        name: 'Retained write',
+        files: [
+          {
+            name: 'write.xeaf',
+            base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+          },
+        ],
+      });
+      return applicationFromLegacy(
+        bundle,
+        Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+      );
+    })();
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-borrowed-write-')));
+    try {
+      const document = definition.documents[0]!;
+      const id = store.create({ name: 'Borrowed write' }).id;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, document.id);
+      for (const key of [f.key, f.otherKey]) {
+        store.writeApplicationRecord(id, 'HeaderEdit', 'create', {
+          definitionRevision: 1,
+          values: { ...key, TITLE: 'before' },
+        });
+        for (const POS of ['1', '2'])
+          store.writeApplicationRecord(id, 'LineEdit', 'create', {
+            definitionRevision: 1,
+            values: { ...f.rowLinks(key), POS, TEXT: 'before ' + POS },
+          });
+      }
+      const path = join(store.root, id, 'data.sqlite3');
+      using db = openDatabase(path);
+      using observer = new DatabaseSync(path, { readOnly: true });
+      const session = newRuntimeSession(db, document, 1);
+      bindSession(db, session, document);
+      const table = (name: string) => quote(physicalTable(db, document.id, name));
+      if (rejectHeader || loseTransaction)
+        db.exec(`CREATE TRIGGER skip_h BEFORE UPDATE ON ${table('Documents')}
+        WHEN NEW.TITLE='draft' BEGIN SELECT RAISE(${loseTransaction ? "ROLLBACK,'write lost its transaction'" : 'IGNORE'}); END;`);
+      if (rejectDetailUpdate || rejectDetailInsert)
+        db.exec(`CREATE TRIGGER skip_d BEFORE ${rejectDetailUpdate ? 'UPDATE' : 'INSERT'} ON ${table('Entries')}
+        WHEN NEW.TEXT='${rejectDetailUpdate ? 'draft 1' : 'new detail'}' BEGIN SELECT RAISE(ABORT,'native count rejection'); END;`);
+      const read = (view: DatabaseSync) => ({
+        rows: ['Documents', 'Entries', 'WRITE_TAIL'].map((name) =>
+          view.prepare(`SELECT * FROM ${table(name)} ORDER BY 1,2`).all(),
+        ),
+        audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: view
+          .prepare(
+            'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+          )
+          .all(),
+      });
+      const initial = read(observer);
+      const identity = {
+        sessionId: session.id,
+        projectId: id,
+        definitionId: document.id,
+        definitionRevision: 1,
+      };
+      const workspace = testApplicationWorkspacePort(db, identity);
+      const rewinds: ReturnType<typeof read>[] = [];
+      const replacements: ReturnType<typeof read>[] = [];
+      const tx = new ApplicationTransactionCoordinator(
+        {
+          ...workspace.port,
+          rewind: (use) => {
+            rewinds.push(read(db));
+            const outcome = workspace.port.rewind(use);
+            if (outcome.kind === 'borrowed') replacements.push(read(db));
+            return outcome;
+          },
+        },
+        identity,
+      );
+      const phases: string[] = [];
+      let durable!: ReturnType<typeof read>;
+      let confirmation = 0;
+      let refusedInput = 0;
+      let actionDelivered = false;
+      let deleteExports = 0;
+      const run = new BorrowedXf000Execution(
+        {
+          document,
+          coordinator: tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          childAdapters: {
+            XF310: async (fn, { owner }, _parameters, _transfer, register) => {
+              let closing = false;
+              const receiver = new OwnerClose(
+                'XF310',
+                () => {
+                  closing = true;
+                },
+                { coordinator: tx, owner },
+              );
+              const { rules, run: check, retainAggregate } = register(receiver);
+              const live = () => tx.manual(owner, read);
+              durable = read(observer);
+              const exportDelete = rules.finalizeDeleteReturn.bind(rules);
+              vi.spyOn(rules, 'finalizeDeleteReturn').mockImplementation(() => {
+                deleteExports++;
+                expect(workspace.receipts).toHaveLength(2);
+                expect(live()).toEqual(read(observer));
+                return exportDelete();
+              });
+              expect(durable.rows[2]).toEqual([{ ID: 1, UPDCOUNTER: 0 }]);
+              expect(live().rows[2]!.map((row) => row.ID)).toEqual([1, 2]);
+              await rules.enableAsync(
+                async ({ action, args }) => {
+                  if (action !== 'status') throw Error('Unexpected retained write control');
+                  const phase = String(args[0]);
+                  phases.push(phase);
+                  if (phase === 'H/AD' && scenario === 'delete conflict')
+                    workspace.conflicts.remaining = 1;
+                  if (phase === 'H/BD' || phase === 'H/AU') {
+                    expect(read(observer)).toEqual(durable);
+                    expect(
+                      tx.manual(owner, (view) =>
+                        executeTableOperator(
+                          view,
+                          document,
+                          {
+                            operation: 'insert',
+                            table: '',
+                            keys: [],
+                            fields: '',
+                            order: '',
+                            distinct: false,
+                            sqlConstructor: true,
+                            sqlText: 'INSERT INTO WRITE_TAIL(ID) VALUES (3)',
+                          },
+                          fn.id,
+                        ),
+                      ),
+                    ).toBe(1);
+                  }
+                  return null;
+                },
+                undefined,
+                undefined,
+                () => {
+                  closing = true;
+                },
+              );
+              rules.mergeReturnMap({ RETURN_CODE: '21' });
+              const loaded = await loadBorrowedAggregateAsync(db, rules, fn.id, f.key, {
+                isClosing: () => closing,
+                onFault: (error) => {
+                  throw error;
+                },
+              });
+              if (loaded.kind !== 'loaded') throw Error('expected editable aggregate');
+              const frame = new AggregateFrame(db, fn.id, f.key, {
+                rules,
+                snapshot: loaded.snapshot,
+              });
+              const act = retainAggregate(frame, () => closing);
+              const draft = draftFromSnapshot(frame.restore());
+              if (deleting)
+                for (const [index, row] of frame.snapshot.rows.entries()) {
+                  // Trusted existing CURRENT queue: stage 11 owns its admission.
+                  // DELETE must consume it without rerunning its BD references/AS.
+                  const table = document.tables.find(({ id }) => id === 'Entries')!;
+                  const values = Object.fromEntries(
+                    table.fields.map(({ id }) => [id, row.values['Entries.' + id] ?? null]),
+                  );
+                  const key = JSON.stringify([row.key.AREA, row.key.BOOK, row.key.POS]);
+                  frame.removedRows.set(key, {
+                    signature: JSON.stringify([row.revision, values]),
+                    entry: {
+                      table,
+                      fn,
+                      operation: 'delete',
+                      event: 'D',
+                      before: row,
+                      values,
+                      scope: row.values,
+                      scopeWrites: {},
+                    },
+                  });
+                  draft.rows[index]!.operation = 'delete';
+                }
+              else {
+                draft.header.TITLE = 'draft';
+                for (const [index, row] of draft.rows.entries())
+                  row.values.TEXT = 'draft ' + (index + 1);
+                if (rejectDetailInsert)
+                  draft.rows.unshift({ operation: 'create', values: { TEXT: 'new detail' } });
+              }
+              const result = await act(
+                deleting
+                  ? {
+                      kind: 'delete',
+                      input: () => draft,
+                      confirm: async () => {
+                        confirmation++;
+                        const step = { stepId: 'confirm-delete', revision: draft.revision };
+                        const parked = tx.wait(owner, step);
+                        if (parked.kind !== 'waiting') throw Error('could not park DELETE');
+                        expect(read(observer)).toEqual(durable);
+                        expect(
+                          tx.resume(owner, { ...step, epoch: parked.retained.epoch }).kind,
+                        ).toBe('resumed');
+                        return true;
+                      },
+                    }
+                  : { kind: 'save', input: () => draft },
+              );
+              actionDelivered = true;
+              if (veto) {
+                expect(result).toMatchObject({
+                  kind: 'vetoed',
+                  error: { message: 'header veto' },
+                  closeOnly,
+                });
+                expect(live()).toEqual(durable);
+                expect(read(observer)).toEqual(durable);
+                if (scenario === 'veto DELETE') {
+                  await act({
+                    kind: 'delete',
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto draft inspected');
+                    },
+                    get confirm(): never {
+                      refusedInput++;
+                      throw Error('post-veto confirmation requested');
+                    },
+                  });
+                }
+                if (scenario === 'veto UPDATE')
+                  await act({
+                    kind: 'save',
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto UPDATE inspected');
+                    },
+                  });
+                if (scenario === 'veto CHECK')
+                  await check({
+                    isClosing: () => closing,
+                    validate: async () => {
+                      refusedInput++;
+                    },
+                    offer: () => {
+                      throw Error('post-veto offer');
+                    },
+                  });
+                const exit = await act({ kind: scenario === 'veto MENU' ? 'menu' : 'exit' });
+                if (exit.kind !== 'closed') throw Error('expected passive exit');
+                return exit.result;
+              }
+              if (result.kind !== 'closed')
+                throw Error('expected closed write, got ' + result.kind);
+              return result.result;
+            },
+          },
+        },
+        root.id,
+        f.key,
+      );
+      let result = await run.start();
+      if (scenario === 'delete conflict') {
+        if (result.kind !== 'merge-conflict')
+          throw Error('Expected DELETE conflict, got ' + result.kind);
+        expect(actionDelivered).toBe(false);
+        expect(deleteExports).toBe(0);
+        expect(workspace.receipts).toHaveLength(1);
+        expect(read(observer)).toEqual(durable);
+        expect(read(db).rows[0]!.map(({ REGION }) => REGION)).toEqual(['south']);
+        expect(await run.start()).toBe(result);
+        const conflict = result.conflict;
+        result = await run.retryCheckpoint('retry DELETE', conflict);
+        expect(await run.retryCheckpoint('retry DELETE', conflict)).toBe(result);
+      }
+      const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK'].includes(scenario);
+      if (refused || loseTransaction || invalidWire) {
+        expect(result.kind).toBe('failed');
+        if (result.kind !== 'failed') throw Error('expected refusal');
+        expect(isTerminalHostError(result.error)).toBe(true);
+        expect(result.error.message).toContain(
+          refused
+            ? '終了待ち状態'
+            : loseTransaction
+              ? 'write lost its transaction'
+              : 'property ILLEGAL',
+        );
+      } else {
+        if (result.kind === 'failed') throw result.error;
+        const code = veto
+          ? '21'
+          : ['save header count', 'save AU throw', 'delete AD close', 'delete AD throw'].includes(
+                scenario,
+              )
+            ? '99'
+            : deleting
+              ? '30'
+              : '20';
+        expect(result, JSON.stringify(result.diagnostics)).toMatchObject({
+          kind: 'returned',
+          result: {
+            returnMap: {
+              CODE: code,
+              ...(scenario === 'veto MENU' ? { ROUTE: 'MENU' } : {}),
+              ...(scenario === 'save header count'
+                ? {}
+                : { END: veto ? 'header BD' : deleting ? 'after AD' : 'after AU' }),
+            },
+          },
+        });
+      }
+      expect(refusedInput).toBe(0);
+      expect(session.attributes['write turn']).toBe('entered');
+      expect(session.attributes).not.toHaveProperty('illegal getter');
+      expect(confirmation).toBe(deleting ? 1 : 0);
+      expect(phases).toEqual(
+        deleting
+          ? ['D/AD1', 'D/AD2', 'H/BD', ...(veto ? [] : ['H/AD'])]
+          : [
+              'H/BU',
+              ...(rejectHeader || loseTransaction
+                ? []
+                : [...(rejectDetailUpdate ? [] : ['D/AU1']), 'D/AU2', 'H/AU']),
+            ],
+      );
+      const committed = ['save open', 'delete AD close', 'delete conflict'].includes(scenario);
+      const actual = read(observer);
+      expect(read(db)).toEqual(actual);
+      expect(deleteExports).toBe(deleting && committed ? 1 : 0);
+      expect(result.receipts).toEqual(workspace.receipts);
+      expect(result.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+        ['explicit', 1],
+        ...(committed ? [['native-automatic', 5]] : []),
+      ]);
+      expect(durable.audit.slice(0, initial.audit.length)).toEqual(initial.audit);
+      expect(durable.audit.at(-1)).toMatchObject({
+        operation: 'operator-insert',
+        after_json: '{"table":"WRITE_TAIL","rows":[{"ID":"1","UPDCOUNTER":"0"}]}',
+      });
+      if (!committed) expect(actual).toEqual(durable);
+      const assertTail = (
+        written: ReturnType<typeof read>,
+        marks: number[],
+        header: boolean,
+        detail: number[],
+      ) => {
+        const operation = deleting ? 'delete' : 'update';
+        expect(written.rows).toEqual([
+          durable.rows[0]!.flatMap((row) => {
+            if (!header || row.REGION !== 'north') return [row];
+            return deleting
+              ? []
+              : [{ ...row, TITLE: 'draft', UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
+          }),
+          durable.rows[1]!.flatMap((row) => {
+            if (row.AREA !== 'north' || !detail.includes(Number(row.POS))) return [row];
+            return deleting
+              ? []
+              : [{ ...row, TEXT: 'draft ' + row.POS, UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
+          }),
+          [...durable.rows[2]!, ...marks.map((ID) => ({ ID, UPDCOUNTER: 0 }))],
+        ]);
+        const mark = (ID: number) => [
+          'operator-insert',
+          { table: tail.id, rows: [] },
+          {
+            table: tail.id,
+            rows: [{ ID: String(ID), UPDCOUNTER: '0' }],
+          },
+        ];
+        const title = [
+          operation,
+          f.key,
+          deleting ? null : expect.objectContaining({ ...f.key, TITLE: 'draft' }),
+        ];
+        const rows = detail.map((pos) => {
+          const key = { ...f.rowLinks(f.key), POS: String(pos) };
+          return [
+            operation,
+            key,
+            deleting ? null : expect.objectContaining({ ...key, TEXT: 'draft ' + pos }),
+          ];
+        });
+        expect(written.audit.slice(0, durable.audit.length)).toEqual(durable.audit);
+        expect(
+          written.audit
+            .slice(durable.audit.length)
+            .map(({ operation, before_json, after_json }) => {
+              const before = before_json === null ? null : JSON.parse(String(before_json));
+              const after = after_json === null ? null : JSON.parse(String(after_json));
+              return operation === 'operator-insert'
+                ? [operation, before, after]
+                : [operation, before?.key, after?.values ?? null];
+            }),
+        ).toEqual([
+          ...(marks.includes(2) ? [mark(2)] : []),
+          ...(!deleting && header ? [title] : []),
+          ...rows,
+          ...(marks.includes(3) ? [mark(3)] : []),
+          ...(deleting && header ? [title] : []),
+        ]);
+        expect(written.versions).toHaveLength(durable.versions.length + marks.length);
+        for (const ID of marks)
+          expect(written.versions).toContainEqual({
+            table_id: tail.id,
+            record_key: JSON.stringify([String(ID)]),
+            token: expect.any(String),
+          });
+        for (const previous of durable.versions) {
+          const current = written.versions.find(
+            ({ table_id, record_key }) =>
+              table_id === previous.table_id && record_key === previous.record_key,
+          );
+          const key = JSON.parse(String(previous.record_key));
+          const changed =
+            key[0] === 'north' &&
+            (previous.table_id === f.header.id ? header : detail.includes(Number(key[2])));
+          if (changed) {
+            expect(current?.token).toEqual(expect.any(String));
+            expect(current?.token).not.toBe(previous.token);
+          } else expect(current).toEqual(previous);
+        }
+      };
+      const twoRewinds = localBU || rejectHeader || rejectDetailUpdate || rejectDetailInsert;
+      expect(rewinds).toHaveLength(
+        committed || invalidWire || loseTransaction ? 0 : twoRewinds ? 2 : 1,
+      );
+      expect(replacements).toEqual(rewinds.map(() => durable));
+      if (twoRewinds) assertTail(rewinds[0]!, [2], rejectDetailUpdate || rejectDetailInsert, []);
+      if (!invalidWire && !loseTransaction)
+        assertTail(
+          committed ? actual : rewinds.at(-1)!,
+          rejectHeader ? [] : twoRewinds ? [3] : [2, 3],
+          !veto && !rejectHeader && !rejectDetailUpdate && !rejectDetailInsert,
+          rejectHeader ? [] : rejectDetailUpdate ? [2] : [1, 2],
+        );
+    } finally {
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    }
+  });
 
 test.each([false, true])(
   'RV-11 explicit CHECK publishes with an already queued removal (sync=%s)',
