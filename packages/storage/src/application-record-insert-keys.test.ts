@@ -2115,34 +2115,134 @@ test.each([false, true])(
   },
 );
 
-test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
-  const h = createHarness('U4FallbackLookup', false, (doc) => {
-    const table = newTable('T', 'Record');
-    const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
-    seq.attributes.TypeOptions = 'MSEQ';
-    table.fields = [seq, newField('LABEL', 'Label')];
-    table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
-    doc.tables.push(table);
-    doc.functions.push(newFunction('FORM', table, 'XF200'));
-  });
-  try {
-    for (const [SEQ, LABEL] of [
-      ['1', 'wrong'],
-      ['42', 'legacy row'],
-    ] as const)
-      h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
-        definitionRevision: 1,
-        values: { SEQ, LABEL },
-      });
-    const waiting = await h.start('FORM', { SEQ: '42' });
-    expect(keyComboDialog(waiting)).toMatchObject({
-      mode: 'DISPLAY',
-      values: { 'T.SEQ': '42', 'T.LABEL': 'legacy row' },
+test.each([false, true])(
+  'U7 row 5: SELECT uses the MSEQ argument component code (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqArgument' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
     });
-  } finally {
-    await h.close();
-  }
-});
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'selected by argument'],
+        ['2', 'wrong'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '1' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '1', 'T.LABEL': 'selected by argument' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: SELECT rejects an out-of-range MSEQ index instead of reading the draft value (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqSelectRange' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'first'],
+        ['42', 'out of range'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const failed = await h.start('FORM', { SEQ: '42' });
+      expect(failed.status).toBe('failed');
+      expect(failed.pending).toBeUndefined();
+      expect(failed.error).toContain('out of range');
+      expect(h.rows('T')).toHaveLength(2);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: an out-of-range MSEQ BR setter aborts before SELECT (imported=%s; XF200.java:1185–1212; XFUtility.java:6234–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqBrRange' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      table.scripts = [script('br', 'BR', `T_SEQ.setValue('42');`)];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'first'],
+        ['42', 'out of range'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const failed = await h.start('FORM', { SEQ: '1' });
+      expect(failed.status).toBe('failed');
+      expect(failed.pending).toBeUndefined();
+      expect(h.rows('T')).toHaveLength(2);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: SELECT reads MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqSelectBr' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      table.scripts = [script('br', 'BR', `T_SEQ.setValue('2');`)];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'first'],
+        ['2', 'selected by BR'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '1' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by BR' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
