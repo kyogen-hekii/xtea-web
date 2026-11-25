@@ -16,7 +16,7 @@
     "browserCasesPassed": 15
   },
   "status": "in_progress",
-  "nextCriterion": "G00.1",
+  "nextCriterion": "G00.2",
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
     "pending": "未着手",
@@ -187,6 +187,7 @@
             "2026-11-13: W02 first owner slice (original XF100/XF110 row, reference and Hold loops) integrated in 8780a06c; full gate 8780a06c582c: units passed; browser stopped at a load timeout in an unrelated spec, which passes alone; no product or browser code changed. Later owner slices remain.",
             "2026-11-18: W19 timer/console event outcomes compared in 983756b3; W02's XF300/XF310 owner slices remain.",
             "2026-11-18: original XF300 reentry and XF310 owner event loops compared in b5477643; findings -35 (BD/AS order) and -50 (closing cancel skips AS) remain. integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone.",
+            "Final integration b95f50a2: U1/U2/U3 are complete on the private borrowed-owner path only (ab7d39a6). U1 detail-reference catch/AS: stage 10a 3dd60c0d, application-aggregate-load-owner.test.ts. U3 BD/AS approval/CHECK: stages 11a–11c 6b9d3323/34ac6b47/44db1846, application-o09-mixed-write-endings.test.ts. The following 1125 note is historical. Remaining: the real FIX-1124d Session workspace, W1–W7 and stage 12 public activation per docs/tasks/FIX-1124b-owner-close-design.md; public expected-fail oracles are not acceptance.",
             "2026-11-25: held at in_progress (1125 audit refresh; report .orchestration/glm-g002-reverify-1125.md). Finding -50 is now fixed on main in c5cde684 (application-runtime.ts:5100-5103 isClosing check before detail read/header AS; ordinary O09-1113B-50 TRACE readers in application-o09-automatic-owner-endings.test.ts:163, application-o09-later-owner-endings.test.ts:171 and application-o09-reference-phase-endings.test.ts:285). Missing item: finding -35 (removal BD/AS order, U3) - still an inverted alarm at application-o09-mixed-write-endings.test.ts:926; being matched to the original in the owner-close work (task/owner-close-stack, FIX-1124b stage 2a 394ca4df; user decision 2026-11-24: match, not a spec difference). U1's detail-reference-catch family (reference-phase-endings:221) is pending in the same owner-close stage; uncaptured phase/closing variants are after-M1 by D21(a)."
           ]
         },
@@ -251,7 +252,8 @@
             "原版16ケースでXF000/200のRETURN_TO・後続スクリプトとXF100 NULLボタン/共有確定を比較。3段呼出、MENU復帰、数値0/文字空値、再送・改ざん拒否、親取消後の子確定保持を追加。単体196件、Edge29ケースを検証。390pxでボタンはみ出しを発見し、内部幅検査と折返しで修正。他型/ボタンCALL/多段プロンプト・通常単一選択の取引差等は残る。",
             "XF100単一選択/通常終了12ケースを原版2版で比較し、KEYS読取値/COLUMNSルール値、00と共有確定、再送/親rollbackを実装。保持する単票PROMPT_CALLも同じ呼出へ統一。202単体・29Edgeケースを全体実行と失敗箇所の再実行で確認。原本58表744件・版2・SHA256不変。全型/全イベント/予約引数は未完了。",
             "2026-09-20 XF300仕上げ: closeFunctionの99非commitをWebへ反映。子例外時は共有commit済みと未確定を分けて回復する試験を追加。全型の原版取引契約は残る。",
-            "2026-11-13: XF000 caught exception/cancel return and caller continuation match the original captures (O09-1111A-01a/01b/02/04/05/06) in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run)."
+            "2026-11-13: XF000 caught exception/cancel return and caller continuation match the original captures (O09-1111A-01a/01b/02/04/05/06) in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run).",
+            "Final integration b95f50a2: U1/U2/U3 are complete on the private borrowed-owner path only (ab7d39a6); stages 10a and 8b (3dd60c0d/5fbc8ce0) prove the local rewind and caller Map99 including the AS trace or retained explicit NULL. See application-aggregate-load-owner.test.ts, application-header-key-input.test.ts and application-o09-header-key-endings.test.ts. Public lifecycle alarms remain. Remaining: real FIX-1124d Session workspace, W1–W7 and stage 12 public activation. FIX-1124c public statement −1 is separate."
           ]
         },
         {
@@ -478,7 +480,7 @@
             "0a291a81",
             "b981fe9c"
           ],
-          "notes": "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。,区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。,一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。,XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。,前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。,通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。,保持するXF200を非同期QuickJSへ接続。参照/検査/書込のイベント列は同期経路と共通のジェネレーターで実行し、項目/旧値/variant/変数を子呼出/対話待ちで維持する。他型の保持と全イベント比較は未完了。 2026-11-12: the remaining S14 part (setSystemVariant commits independently, Session.java:2152–2174) is integrated in 92c96266 (docs/review/reports/FIX-0b54748d.md); full gate 92c9626679c5 PASS. 2026-11-13: reopened. O09's checkpoint 2 found residual differences inside this criterion (O09-1113A-09/10 system variants, -11 candidate oldValue/list, -12 setError overload), assigned to FIX-1113b; by the plan's rule a criterion with residual differences is not passed. Re-verify after FIX-1113b; full gate 546ba98a0552 PASS. 2026-11-18: the residual differences that reopened this criterion (O09-1113A-09/10 system variants, -11 candidate oldValue/list, -12 setError overload) are fixed in b981fe9c; integration full gate 42f42ae7dbf5 passed units (18,472); the coordinator browser run passed 1,562 + 5, and its 5 load failures pass alone. Ready for re-verification."
+          "notes": "Hold=Tを表/機能ルールの実行と未対応phase検査から除外。共有/ログインのWeb定義もXF000と統一。解除時の再実行と失敗時の行不変を検証。残りのイベント/画面制御は未完了。,区分制御表/項目TypeOptionsのUI編集、VALUES/KUBUN/BOOLEAN、コードと表示名、空文字の偽とNULLの分離、20桁小数、画面/Evaluatorの候補検査を実装。通常ルールの動的入力制御・状態保持・先頭候補初期化・6型イベント等は残る。,一回の読込/保存の各段階で同じVM・variant・項目・Evaluatorを保持。BR/参照読込前の仮想値、参照/物理/明示仮想旧値、警告/エラーと解除を検証。保存後ルールからの関連表更新と例外時の両表/監査rollbackを確認。HTTP入力待ち/親子画面の寿命、動的UI/保存検査は残る。,XF000から呼ぶXF200と直接起動APIにサーバー保持の単票を接続。入力待ち/検査失敗/再読込で同じ項目・variant・旧値を保ち、動的編集制御/色/候補/警告と保存検査を反映。照会/追加/編集/複写/削除、共有確定、子取消、再送/所有者を検証。通常RecordForm・PROMPT_CALL・単票ルールからの子呼出/対話・他型・全予約引数/連続追加/後続機能は残る。,前段の「参照読込前の仮想値保持」を修正。XF200参照項目は原版のBR(alias)直後に初期化し、参照先仮想値も消す。主表のBR仮想値は保持する。PROMPT_LIST除外等の全比較は残る。,通常一覧/見出し明細からの単票を保持する実行へ統合し、従来RecordFormの独立読取/保存を撤去。単票のPROMPT_CALL/参照選択は同じ取引で未確定候補を検索し、サーバー提示行だけを返す。取消時の入力/項目/variant保持、検索副作用のrollback、再読込、候補改ざん/古いページ/保護キー、KEYS引数返却/NULL非上書き、参照表示からの選択を検証。単票ルールの非同期API・他型/多段プロンプト/全予約引数は残る。,保持するXF200を非同期QuickJSへ接続。参照/検査/書込のイベント列は同期経路と共通のジェネレーターで実行し、項目/旧値/variant/変数を子呼出/対話待ちで維持する。他型の保持と全イベント比較は未完了。 2026-11-12: the remaining S14 part (setSystemVariant commits independently, Session.java:2152–2174) is integrated in 92c96266 (docs/review/reports/FIX-0b54748d.md); full gate 92c9626679c5 PASS. 2026-11-13: reopened. O09's checkpoint 2 found residual differences inside this criterion (O09-1113A-09/10 system variants, -11 candidate oldValue/list, -12 setError overload), assigned to FIX-1113b; by the plan's rule a criterion with residual differences is not passed. Re-verify after FIX-1113b; full gate 546ba98a0552 PASS. 2026-11-18: the residual differences that reopened this criterion (O09-1113A-09/10 system variants, -11 candidate oldValue/list, -12 setError overload) are fixed in b981fe9c; integration full gate 42f42ae7dbf5 passed units (18,472); the coordinator browser run passed 1,562 + 5, and its 5 load failures pass alone. Ready for re-verification. Final integration b95f50a2: U1/U2/U3 are complete on the private path only (ab7d39a6); stages 11a–11c (6b9d3323/34ac6b47/44db1846) establish U3 removal BD/AS → approval → CHECK without replay in application-o09-mixed-write-endings.test.ts and apps/server/src/aggregate-review.test.ts. Remaining: real FIX-1124d Session workspace, W1–W7 and stage 12 public activation. The private assertions do not replace the public oracle."
         }
       ]
     },
@@ -606,7 +608,7 @@
         {
           "id": "G02.2",
           "summary": "型別の予約引数と戻り値をG00で確定した範囲で実装する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "docs/inventory/r17-tabs-verification.json",
@@ -690,6 +692,7 @@
             "XF200番号付きボタン35ケースを原版2版で比較。Number/Position/未知属性を取込・Editor・保持する単票へ接続し、無効操作の返信も拒否。旧投影の210ボタンは保存済み元XMLから読取時に復元し、原本版2を不変に保つ。原版の初回初期化順差はADR 0005に残す。全214単体・30Edge成功。他型の予約引数、CALL/OUTPUT、全イベントは未完了。",
             "2026-09-20 XF300仕上げ: タブ/ボタン指定の消費とINITIAL_MESSAGE、HEADER/CALL/ADDのMapと終了コードを実装。全型・全予約引数は未了。",
             "2026-11-13: native XF000 Map 99 returns to callers and terminal refusals integrated in b492352f; units and browser passed apart from load timeouts that pass alone (gate b492352f035a plus a coordinator browser run). R30's audit waits on S01.",
+            "Final integration b95f50a2: verified for the G00-defined scope. RTF W04 caught-99/cancel/continuation vs terminal refusal (b492352f; application-o09-native-core.test.ts and application-report-error-return.test.ts RV06); W05 R30 normal/failure/cancel/conflict authored/imported on main (d95b4dc4/99617a31; application-o09-r30-outcomes.test.ts, eight ordinary passes; D22 moves S01 after M1); U4 captured numeric XF200 INSERT return keys (cc0b6667/99a81fa7/b95f50a2; ordinary whole Map in application-o09-record-insert-lifecycle.test.ts and typed transfer in application-record-insert-keys.test.ts and prompt.spec.ts). Final gate runs argument-contracts.spec.ts and concurrency-recovery.spec.ts. X1 remains after M1; U7 selection fidelity is tracked under G08.2, not counted as native parity. The following 1125 note is historical.",
             "2026-11-25: held at in_progress (1125 audit refresh; report .orchestration/glm-g022-reverify-1125.md). All 1118 pending items except one are closed on main: FIX-1113c's screen-99/numeric-DELETE readers (a1b5f1bd), findings 37-41 physical/NULL readers, the R30 four-outcome audit on main's runtime (d95b4dc4; the S01 wait was removed by D22(a)), and B-48..B-54 (c5cde684); argument-contracts.spec.ts 282/282 in gate 69cf2702. Missing item: U4 (O09-1113B-28) - the inserted numeric key in the return Map is a JSON number in the original and a string in Web; still inverted at application-o09-record-insert-lifecycle.test.ts:242 plus record-delete siblings; being fixed in the separate u4-fix task (task/u4-fix 96fdf489). X1 stays after-M1/held."
           ]
         },
@@ -1461,13 +1464,14 @@
             "2026-11-18: W02 remainder, W12 physical columns and W14 NULL maps captured and compared in b5477643; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. Findings O09-1113B-34..41 in FIX-1118b.",
             "2026-11-18: O09-1113B-30/-32 fixed and -31/-33 recorded under ADR 0009 in 597673a6; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. -29 waits on D20.",
             "2026-11-18: W12 numeric full contracts (197: 170 match, 27 differ) and six owner-ending/lifecycle captures compared in 47b5a0a4; integration full gate 47b5a0a4040c passed units (19,210); the coordinator browser run passed 1,595 + 5 with no failures. Findings O09-1113B-42..54 in FIX-1118c.",
+            "Final integration b95f50a2: W04 and W05 Web audit complete; W08 exact-tip gate passed; W12 findings 43–47 dispositioned in c5cde684 (43/47 ADR 0007, 45 ADR 0009, 44/46 ordinary matches); W13 U6 public (91ee9ded/6fdd5546 with FIX-1124c, application-table-operator-write.test.ts and application-operator-layout.test.ts). Remaining: public U1/U2/U3 comparisons (FIX-1124d/W1–W7/stage 12), W14's 13 known U7 selection-fidelity differences (docs/tasks/U7.md), and W20 per-pointer frozen crosswalk reconciliation/public oracle re-registration; integrated catalog registrations do not certify historical argv. Uncaptured original GUI procedures and original-app execution stay after M1 (D21(a); X3/D17 for the app). The following 1125 note is historical.",
             "2026-11-25: held at in_progress (1125 audit refresh; report .orchestration/glm-g082-reverify-1125.md). D20(a) released the finding-29 hold (recorded spec difference, alarm kept visible at application-o09-external-outcomes.test.ts:177); D23(a) keeps the U5 Map.put hook alarm visible post-M1; X3 remains after-M1 - none of these block. Missing items: U6 (S30-F1 plain VARCHAR MIN/MAX padded order and S30-F2 plain binary MIN/MAX refusal, still inverted at application-table-operator-write.test.ts:1020,1050; fixed in the separate fix-u6 task, task/fix-u6 design r6 76d40c43), the W12 numeric dispositions 43-47 (43/47 ADR 0007 applications proposed, not coordinator-dispositioned), the W14 GUI-only parts, and re-registration of the 1118b/c/d readers against the frozen W20 crosswalk after the owner-close/u4/u6 integrations."
           ]
         },
         {
           "id": "G08.3",
           "summary": "TypeScript/lint/format、既存と追加のVitest・本番ビルド・Edge E2Eをすべて通す。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "packages/storage/src/application-record-execution.test.ts",
@@ -1548,7 +1552,8 @@
             "e93dd07",
             "53d37be",
             "e839366",
-            "cb3f1ec2"
+            "cb3f1ec2",
+            "b95f50a20c049bb2db6b7f0ad6f779a66c66ce3f"
           ],
           "notes": [
             "単票呼出追加の時点で全Vitest128件/Edge18件、型/lint/format/ビルド成功。追加した未対応引数ガードは関連4件で再確認。M1全範囲の統合受入ではない。",
@@ -1565,7 +1570,8 @@
             "2026-09-20 XF300仕上げ: 今回の対象版で全単体・型/lint/format・隔離ビルド・Edgeを実行し、最終結果をM1台帳に記録する。M1全条件が対象版で完成したという合格にはしない。",
             "53d37be: 全233単体/31ファイル成功。Edge全体31成功+旧import応答待ち1失敗、該当2件を変更せず再実行して成功（32ケースすべて確認）。型/lint/format/隔離build/台帳検査成功。4317へ同じbuildを反映、専用例の子保存・復元・390pxと15プロジェクトidleを確認。",
             "e839366: 全250単体/31ファイル成功。Edge E2E全体33件成功(旧importフレーク再発なし)。型/lint/format/隔離build/台帳検査成功。独立レビュー計11回でRV-01〜10/RV-12解消、RV-13表記訂正済み。RV-11は2026-09-21ユーザー承認によりADR 0006/U16の承認済み仕様差。",
-            "2026-11-18: structural fix of the input-dialog load-timeout cases integrated in cb3f1ec2 (FLAKE-1118); the O01 journey cases remain near their limit."
+            "2026-11-18: structural fix of the input-dialog load-timeout cases integrated in cb3f1ec2 (FLAKE-1118); the O01 journey cases remain near their limit.",
+            "Final integration b95f50a2: verified by coordinator integrate-m1/.scratch/gate/b95f50a20c04.json (clean exact SHA; full, integrationEligible, coverage all). Check/build/preflight passed; fresh units 23,127 passed, 28 expected failures and 8 skips (not acceptance); fresh all Edge 1,647 parallel + 5 exclusive with no retries/skips, including desktop/390px, keyboard, retained errors/recovery and PDF/XLSX specs. Heavy units ran separately; the exact-tip log includes quickjs-exhaustion.test.ts (2) and application-evaluator-callers.test.ts (34). The S01-branch resource work is after M1 by D22, not a prerequisite on this runtime; attended screen-reader output stays after M1 (X4)."
           ]
         },
         {
@@ -1576,7 +1582,9 @@
             "docs/milestones/m1-criteria-audit.md"
           ],
           "commits": [],
-          "notes": []
+          "notes": [
+            "Final integration b95f50a2: W09 remains in_progress. The recorded 4317 instance ran under another user profile, and neither it nor the 58-table / 744-row data are available on this machine. No update or new measurement. Obtain access and authorization, then take a recoverable snapshot and compare full normalized rows, definitions/assets and draft/active revisions before and after the update. Historical verificationHistory/R18-e839366 is not a current observation. Final ledger reconciliation and a separate whole-platform estimate remain coordinator work."
+          ]
         }
       ]
     }
