@@ -776,9 +776,9 @@ export class RuleExecution {
         borrowedList ||
         syncRead ||
         !registeredProjection ||
-        ownerClose?.main?.kind !== 'XF300')
+        (ownerClose?.main?.kind !== 'XF300' && ownerClose?.main?.kind !== 'XF200'))
     )
-      throw terminalHostError(new Error('Invalid borrowed header binding.'));
+      throw terminalHostError(new Error('Invalid fixed-view borrowed form binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
       throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {

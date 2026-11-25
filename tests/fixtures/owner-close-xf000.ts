@@ -60,12 +60,18 @@ export function borrowedXf000Fixture(
     clock: NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['consoleClock']>;
   },
   tableScripts: readonly ModelScript[] = [],
+  recordOptions?: { afterInsert?: boolean; keyPrompt?: boolean },
 ) {
   const authored = executionFixture(prefix);
   const { table } = borrowedIds;
   authored.root.scripts = [script(root)];
   authored.child.scripts = [script(child)];
   authored.table.scripts = [...tableScripts];
+  const edit = authored.document.functions.find((fn) => fn.id === prefix + '_Edit')!;
+  if (recordOptions?.afterInsert) edit.attributes.FunctionAfterInsert = borrowedIds.child;
+  const keyPrompt = `PROMPT_CALL(${borrowedIds.child}),PROMPT_CALL_TO_GET(PICK),PROMPT_CALL_TO_GET_TO(${table}.ID)`;
+  if (recordOptions?.keyPrompt)
+    edit.fields.find(({ source }) => source === table + '.ID')!.options = keyPrompt;
   if (timer?.root) authored.root.attributes.TimerOption = timer.root;
   if (timer?.child) authored.child.attributes.TimerOption = timer.child;
   const timerXml = (option?: string) => (option ? ` TimerOption="${xmlText(option)}"` : '');
@@ -86,7 +92,7 @@ export function borrowedXf000Fixture(
         ? `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="XF000"${timerXml(timer?.child)} Script="${xmlText(child)}"/>`
         : `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="${childKind}" PrimaryTable="${table}"><Column DataSource="${table}.ID"/><Script Name="Return" EventP="BR" EventR="BR()" Text="${xmlText(child)}"/></Function>`
     }
-    <Function ID="${prefix}_Edit" Name="Edit" Type="XF200" PrimaryTable="${table}"><Field DataSource="${table}.ID"/><Field DataSource="${table}.COUNT"/><Field DataSource="${table}.NOTE"/></Function>
+    <Function ID="${prefix}_Edit" Name="Edit" Type="XF200" PrimaryTable="${table}"${recordOptions?.afterInsert ? ` FunctionAfterInsert="${borrowedIds.child}"` : ''}><Field DataSource="${table}.ID"${recordOptions?.keyPrompt ? ` FieldOptions="${keyPrompt}"` : ''}/><Field DataSource="${table}.COUNT"/><Field DataSource="${table}.NOTE"/></Function>
   </System>`;
   const definition = (() => {
     if (route === 'authored') return authored.definition;

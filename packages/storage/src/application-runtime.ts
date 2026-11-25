@@ -2165,6 +2165,12 @@ export class RecordInvocation {
     functionId: string,
     private parameters: ScriptParameters,
     transfer?: MapTransfer,
+    private readonly retained?: Readonly<{
+      rules: (document: ModelDocument) => RuleExecution;
+      onFault: (error: unknown) => void;
+      onStatementRejected: (error: Error) => void;
+      project: <T>(work: () => T) => T;
+    }>,
   ) {
     this.ctx = context(db, functionId);
     this.ctx = {
@@ -2173,7 +2179,8 @@ export class RecordInvocation {
     };
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
-    this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
+    this.rules =
+      retained?.rules(document) ?? new RuleExecution(db, document, fn.id, parameters, transfer);
     const completeKey = functionKeyFields(fn, table).every(
       (id) => parameters[table.id + '.' + id] != null || parameters[id] != null,
     );
@@ -2214,6 +2221,13 @@ export class RecordInvocation {
     }
   }
 
+  // The receiver's guarded Map writer has already set 99. Unlike the
+  // exception helpers and the write tail, the setter itself never rewinds.
+  signalRetainedClose() {
+    if (!this.retained) throw terminalHostError(new Error('No retained XF200 receiver.'));
+    this.closing = true;
+  }
+
   async open() {
     const { document, fn, table } = this.ctx;
     // XF200 sets the initial return code from its panel mode before opening the record.
@@ -2242,10 +2256,12 @@ export class RecordInvocation {
       this.rules.initialize(table, input, this.scope);
       this.rules.initializeOldForCreate(this.scope, table);
     }
-    if (this.closing) return;
+    // A local fetch close does not return from the explicit EDIT/ADD setup.
+    if (this.closing && !this.retained) return;
     if (this.mode !== 'DISPLAY') await this.initializeInput(false, true);
+    if (this.closing && this.retained) return;
     this.rules.clearErrors(this.scope);
-    this.buttonParameters = this.rules.parameterMap();
+    this.buttonParameters = this.retainedRead(() => this.rules.parameterMap());
     if (
       document.sourceTree &&
       disabledButtonNumbers(this.buttonParameters.DISABLED_BUTTON_LIST).size &&
@@ -2276,7 +2292,20 @@ export class RecordInvocation {
     return input;
   }
 
+  private retainedRead<T>(work: () => T): T {
+    return this.retained ? this.retained.project(work) : work();
+  }
+
   private async fetch(input: RecordValues) {
+    try {
+      await this.fetchRecord(input);
+    } catch (error) {
+      if (!this.retained) throw error;
+      this.retained.onFault(error);
+    }
+  }
+
+  private async fetchRecord(input: RecordValues) {
     const { document, fn, table } = this.ctx;
     const prepared = await this.rules.evaluateAsync(
       table,
@@ -2287,7 +2316,7 @@ export class RecordInvocation {
       undefined,
       this.scope,
     );
-    if (this.closing) return;
+    if (this.closing && !this.retained) return;
     try {
       this.before = record(
         this.db,
@@ -2305,6 +2334,7 @@ export class RecordInvocation {
       );
     } catch (error) {
       if (!(error instanceof StorageError) || error.status !== 404) throw error;
+      if (this.retained && !(error instanceof RecordReadMiss)) throw error;
       this.closing = true;
       this.rules.mergeReturnMap({
         RETURN_CODE: '01',
@@ -2344,14 +2374,25 @@ export class RecordInvocation {
       RETURN_CODE: String(result.RETURN_CODE ?? '00'),
     });
     if (['10', '20'].includes(String(result.RETURN_CODE)))
-      await this.fetch(this.parameterInput(this.rules.parameterMap()));
+      await this.fetch(this.parameterInput(this.retainedRead(() => this.rules.parameterMap())));
     return {
       close: routedClose || this.closing,
-      returnMap: routedClose ? this.rules.returnMap() : this.closed(),
+      returnMap: this.retainedRead(() => (routedClose ? this.rules.returnMap() : this.closed())),
     };
   }
 
   private async initializeInput(checkErrors = false, initialRecordReferences = false) {
+    try {
+      await this.initializeRecordInput(checkErrors, initialRecordReferences);
+    } catch (error) {
+      if (!this.retained) throw error;
+      this.retained.onFault(error);
+      const { table } = this.ctx;
+      this.rules.collectAfterScriptError(table, localValues(table, this.scope), this.scope);
+    }
+  }
+
+  private async initializeRecordInput(checkErrors: boolean, initialRecordReferences: boolean) {
     const { document, fn, table } = this.ctx;
     await runRuleStepsAsync(
       this.rules,
@@ -2764,7 +2805,8 @@ export class RecordInvocation {
   }
 
   async transition(action: 'edit' | 'copy') {
-    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    if (!this.retainedRead(() => this.dialog().actions.includes(action)))
+      fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'edit')
@@ -2787,7 +2829,8 @@ export class RecordInvocation {
   }
 
   async write(action: 'save' | 'check' | 'delete', confirmDelete?: () => Promise<boolean>) {
-    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    if (!this.retainedRead(() => this.dialog().actions.includes(action)))
+      fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.rules.clearErrors(this.scope);
     const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
@@ -2811,11 +2854,18 @@ export class RecordInvocation {
         {},
         false,
         true,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        this.retained?.onFault,
+        false,
+        this.retained?.project,
       ),
     );
     this.scope = prepared.scope;
-    if (this.closing) return null;
-    const offered = this.dialog();
+    if (this.closing && !this.retained) return null;
+    const offered = this.retainedRead(() => this.dialog());
     if (operation !== 'delete')
       for (const field of table.fields) {
         const item = this.ctx.fn.fields.find((item) => item.source === table.id + '.' + field.id);
@@ -2836,8 +2886,10 @@ export class RecordInvocation {
       }
     if (operation !== 'delete')
       for (const field of table.fields.filter((field) => !field.virtual)) {
-        const state = this.rules.states(this.scope)[table.id + '_' + field.id];
         const choice = offered.choices[table.id + '.' + field.id];
+        const state = this.retainedRead(
+          () => this.rules.states(this.scope)[table.id + '_' + field.id],
+        );
         if (!state?.valueList?.length || !choice) continue;
         const value = normalizeNativeFieldValue(field, prepared.values[field.id] ?? null);
         if (
@@ -2856,7 +2908,7 @@ export class RecordInvocation {
         this.rules,
         this.ctx.document,
         prepared,
-        'checked',
+        this.retained ? 'unchecked' : 'checked',
         undefined,
         undefined,
         operation === 'create'
@@ -2866,6 +2918,7 @@ export class RecordInvocation {
               this.rules.mergeReturnMap(this.functionKeys(values));
             }
           : undefined,
+        this.retained?.onStatementRejected,
       ),
     );
     // UPDATE/DELETE close the existing Map; their physical SQL keys do not
@@ -3040,11 +3093,12 @@ export class RecordInvocation {
   // a different operation and deliberately overwrites the code (including DISPLAY).
   closed() {
     const returned = this.rules.returnMap();
-    if (returned.RETURN_CODE === '00') {
-      if (this.mode === 'EDIT') returned.RETURN_CODE = '21';
-      else if (this.mode === 'ADD' || this.mode === 'COPY') returned.RETURN_CODE = '11';
-    }
+    if (returned.RETURN_CODE === '00') returned.RETURN_CODE = this.passiveCloseCode();
     return returned;
+  }
+
+  passiveCloseCode() {
+    return this.mode === 'EDIT' ? '21' : this.mode === 'DISPLAY' ? '00' : '11';
   }
 
   cancelled() {
@@ -4955,6 +5009,7 @@ function* prepareWriteSteps(
   checkBeforeRollback?: AppRecord,
   onRetainedReferenceFault?: (error: unknown) => void,
   deferWriteKeys = false,
+  projectRecordState?: <T>(work: () => T) => T,
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   assertMainWrite(db, document.id, table, fn.type);
@@ -5012,7 +5067,10 @@ function* prepareWriteSteps(
     // complete script group, not just after AR(). Same-phase clearing remains
     // valid; a later group cannot erase an earlier veto on this attempt.
     // Detail groups count their own columns, never the shared header cells.
-    for (const [source, state] of Object.entries(offeredStates(rules, current)))
+    const states = () => offeredStates(rules, current);
+    for (const [source, state] of Object.entries(
+      projectRecordState ? projectRecordState(states) : states(),
+    ))
       if (ownedAliases.has(source.split('.')[0]!) && state.invalid && !phaseFailures.has(source))
         phaseFailures.set(source, state.error || '入力を確認してください。');
   };
@@ -5066,7 +5124,11 @@ function* prepareWriteSteps(
   for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
   // Aggregate validation has a separate summary boundary. XF200 must refuse
   // before CHECK/persistence even if AR() cleared every current field error.
-  if (fn.type === 'XF200') rules.assertValid(scope, table);
+  if (fn.type === 'XF200') {
+    const validate = () => rules.assertValid(scope, table);
+    if (projectRecordState) projectRecordState(validate);
+    else validate();
+  }
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
@@ -5332,7 +5394,13 @@ function* persistWriteSteps(
     if (onRetainedRejection && (isTerminalHostError(error) || !db.isTransaction))
       throw terminalHostError(error);
     const reject = onRetainedRejection ?? onConstraint;
-    if (reject && isGeneratedConstraint(error)) {
+    if (
+      reject &&
+      (isGeneratedConstraint(error) ||
+        (fn.type === 'XF200' &&
+          onRetainedRejection &&
+          error instanceof GeneratedUpdateCounterError))
+    ) {
       reject(error);
       return null;
     }

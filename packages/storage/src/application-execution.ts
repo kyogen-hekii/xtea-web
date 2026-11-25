@@ -692,6 +692,10 @@ type BorrowedXf000Options = Readonly<{
       tree?: readonly HeaderTreeOffer[];
     }>,
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
+  /** 5a's private retained record transport. No ScriptExecution or route uses it. */
+  record?: (
+    turn: Readonly<{ stepId: string; dialog: ScriptDialog }>,
+  ) => Promise<ExecutionReply & { menu?: boolean }>;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
@@ -787,7 +791,7 @@ export class BorrowedXf000Execution {
   #diagnostics: string[] = [];
   #logs: string[] = [];
   #receipts: WorkspaceCommitReceipt[] = [];
-  #preparedAggregateReturns = new WeakMap<object, string>();
+  #preparedWriteReturns = new WeakMap<object, string>();
   readonly #parameters: ScriptParameters;
 
   constructor(
@@ -1124,9 +1128,10 @@ export class BorrowedXf000Execution {
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
     const header = fn.type === 'XF300' && this.#options.header;
+    const record = fn.type === 'XF200' && this.#options.record;
     if (
-      ((selection || header) && adapter) ||
-      (fn.type !== 'XF000' && !selection && !header && (!parent || !adapter))
+      ((selection || header || record) && adapter) ||
+      (fn.type !== 'XF000' && !selection && !header && !record && (!parent || !adapter))
     )
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
@@ -1164,9 +1169,11 @@ export class BorrowedXf000Execution {
         ? this.#selection(frame, fn, input, transfer, selection)
         : header
           ? this.#header(frame, fn, input, transfer, header)
-          : adapter
-            ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-            : this.#frame(frame, fn, input, transfer));
+          : record
+            ? this.#record(frame, fn, input, transfer, record)
+            : adapter
+              ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+              : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       this.#returnBorrow(frame);
       return result;
@@ -1560,7 +1567,25 @@ export class BorrowedXf000Execution {
     functionId: string,
     ending: 'updated' | 'deleted',
   ): BorrowedReturn {
-    using packet = rules.trustedExpression`((deleting) => {
+    return this.#prepareRetainedWriteReturn(
+      rules,
+      functionId,
+      ending === 'deleted' ? '30' : '20',
+      ending === 'deleted',
+      false,
+      '一括編集',
+    );
+  }
+
+  #prepareRetainedWriteReturn(
+    rules: RuleExecution,
+    functionId: string,
+    code: ScriptParameters[string],
+    preserve99 = false,
+    only00 = false,
+    screen = '単票',
+  ): BorrowedReturn {
+    using packet = rules.trustedExpression`((ending, preserve99, only00) => {
       const mapSlot = (key) => {
         const slot = __wireDescriptor(instance, key);
         if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
@@ -1576,15 +1601,16 @@ export class BorrowedXf000Execution {
         // Strict inspection runs before the finalizer. Only the capture sees
         // the temporary own-slot edit, including any aliases to this Map.
         const snapshot = __snapshotMaps(() => maps, () => {
-          if (deleting) {
-            const code = prior && __wireHasOwn(prior, 'value') ? prior.value : undefined;
+          const code = prior && __wireHasOwn(prior, 'value') ? prior.value : undefined;
+          if (only00 && code !== '00') return;
+          if (preserve99) {
             const long = __isLongBox(code);
             if (code == null || (typeof code === 'number' && !__wireFinite(code)) ||
                 (!__arrayIncludes(['string', 'number', 'boolean'], typeof code) && !long))
               __transportRefusal('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
             if (code === '99' || (long && __wireDescriptor(code, 'text').value === '99')) return;
           }
-          __putHostMapKey(map, key, deleting ? '30' : '20');
+          __putHostMapKey(map, key, ending);
           staged = true;
         }, true);
         return __hostWireJSON({__proto__:null, ...snapshot,
@@ -1598,17 +1624,17 @@ export class BorrowedXf000Execution {
           }
         }
       }
-    })(${ending === 'deleted'})`;
+    })(${code},${preserve99},${only00})`;
     const vm = packet.owner?.context;
     if (!vm) throw terminalHostError(new Error('Missing retained write transfer context.'));
     const text = primitiveGuestString(vm, packet);
     // The exact expanded packet, not just the deduplicated graph, must fit
     // within the VM's transfer budget before requesting the checkpoint.
     if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
-      throw webLimitRefusal('一括編集の戻り値が転送上限を超えました。');
+      throw webLimitRefusal(`${screen}の戻り値が転送上限を超えました。`);
     const result = JSON.parse(text) as BorrowedReturn;
     validateReturnMap(result.returnMap, functionId);
-    this.#preparedAggregateReturns.set(result, text);
+    this.#preparedWriteReturns.set(result, text);
     return result;
   }
 
@@ -2160,6 +2186,323 @@ export class BorrowedXf000Execution {
       throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
     wait.epoch = undefined;
     if (outcome.kind !== 'resumed') return this.#outcomeError('console admission', outcome);
+  }
+
+  /** Retained XF200 entry, distinct from the public ScriptExecution path. The
+   * automatic checkpoint owns the only suspension after generated DML/AC/AU/AD. */
+  async #record(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['record']>,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const db = this.#manual(frame, (view) => view);
+    const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
+    const withView = <T>(work: (view: DatabaseSync) => T) => {
+      this.#authorize('dispatch', fn.id);
+      return this.#manual(bound, (view) => {
+        authorizeConnection(view);
+        return work(view);
+      });
+    };
+    withView((view) => this.#assertCommitView(view));
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const project = <T>(work: () => T) => {
+      withView(() => {});
+      return projectRetainedCheck(db, projection, work);
+    };
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const rewind = () => {
+      this.#rewind(bound);
+      withView(() => {});
+    };
+    const wait = async (dialog: ScriptDialog) => {
+      withView(() => {});
+      const stepId = randomUUID();
+      const waiting = coordinator.wait(frame.owner, { stepId });
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('record wait', waiting);
+      const step = { stepId, epoch: waiting.retained.epoch };
+      let reply: Awaited<ReturnType<typeof present>>;
+      try {
+        reply = await present({ stepId, dialog: structuredClone(dialog) });
+        this.#authorize('dispatch', fn.id);
+      } catch (cause) {
+        const error = this.#terminal(cause);
+        const resumed = coordinator.resume(frame.owner, step);
+        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+        else if (resumed.kind === 'terminal') this.#outcomeError('record wait failure', resumed);
+        throw error;
+      }
+      const resumed = coordinator.resume(frame.owner, step);
+      if (resumed.kind !== 'resumed') throw this.#outcomeError('record resume', resumed);
+      withView(() => {});
+      if (reply.stepId !== stepId) throw terminalHostError(new Error('Stale XF200 record step.'));
+      return reply;
+    };
+    let record: RecordInvocation | undefined;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    let statementRejected = false;
+    const receiver = new OwnerClose(
+      'XF200',
+      (signal) => {
+        record!.signalRetainedClose();
+        if (signal.origin === 'operator-constructor') append(this.#diagnostics, signal.diagnostic);
+        if (signal.origin === 'native-catch') append(this.#diagnostics, signal.error.message);
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const closeWithFault = (error: Error) => {
+      rewind();
+      record!.rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+    };
+    const onFault = (error: unknown) => {
+      if (
+        this.#failure ||
+        projection.failure ||
+        !isRuleBodyError(error) ||
+        isTerminalHostError(error)
+      )
+        throw this.#failure ?? projection.failure ?? error;
+      closeWithFault(error);
+    };
+    const child = async (id: string, input: ScriptParameters, graph?: MapTransfer) => {
+      const result = await this.#invoke(id, () => input, frame, graph);
+      withView(() => {});
+      return result;
+    };
+    try {
+      const invocation = (record = new RecordInvocation(db, fn.id, parameters, transfer, {
+        rules: () =>
+          new RuleExecution(
+            db,
+            document,
+            fn.id,
+            parameters,
+            transfer,
+            undefined,
+            { main: receiver },
+            projection,
+            undefined,
+            undefined,
+            {
+              withView,
+              classify: (view, request) => classifyOperator(view, document, request),
+              takeDispatchError: () => {
+                const error = dispatchError;
+                dispatchError = undefined;
+                return error;
+              },
+            },
+          ),
+        onFault,
+        onStatementRejected: (error) => {
+          statementRejected = true;
+          closeWithFault(error);
+        },
+        project,
+      }));
+      const { rules } = invocation;
+      rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+      const maps = () => {
+        const result = rules.snapshotMaps(true);
+        validateReturnMap(result.returnMap, fn.id);
+        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+      };
+      const finish = (routed = false) =>
+        project(() => {
+          const code = invocation.passiveCloseCode();
+          return routed || code === '00'
+            ? maps()
+            : this.#prepareRetainedWriteReturn(rules, fn.id, code, false, true);
+        });
+      await rules.enableAsync(async ({ action, args }) => {
+        withView(() => {});
+        switch (action) {
+          case 'call':
+          case 'sessionCall':
+            try {
+              return await child(
+                String(args[0]),
+                readCallWireParameters(args[1]),
+                args[2] as MapTransfer,
+              );
+            } catch (error) {
+              if (action !== 'call' || !(error instanceof NativeFunctionDispatchError)) throw error;
+              dispatchError = error;
+              return null;
+            }
+          case 'commit':
+            project(maps);
+            await this.#commit(bound);
+            withView(() => {});
+            return null;
+          case 'rollback':
+            rewind();
+            return null;
+          case 'cancel':
+            invocation.requestClose();
+            if (args[0]) append(this.#logs, String(args[0]));
+            return null;
+          case 'log':
+          case 'status':
+            append(this.#logs, String(args[0] ?? ''));
+            return null;
+          default:
+            throw unportedBorrow('XF200 ' + action);
+        }
+      });
+      await invocation.open();
+      let message: string | undefined;
+      let checked = false;
+      while (!invocation.isClosing) {
+        const reply = await wait(
+          project(() => invocation.dialog(message, checked ? 'success' : 'error')),
+        );
+        if (reply.cancel || reply.menu) {
+          if (reply.menu) rules.routeReturnTo('MENU');
+          break;
+        }
+        const action = reply.action ?? 'save';
+        let ending: ScriptParameters | null;
+        try {
+          checked = false;
+          message = '';
+          if (action === 'recordTab') {
+            invocation.selectTab(reply.source ?? '');
+            continue;
+          }
+          if (action === 'recordList') {
+            project(() => invocation.chooseList(reply.source ?? '', reply.choice));
+            continue;
+          }
+          if (action === 'call' || action === 'recordButton') {
+            const target = project(() => invocation.callTarget(reply.source ?? ''));
+            const result = await child(target.functionId, target.parameters);
+            const called = await invocation.afterCall(result.returnMap);
+            if (called.close) return finish(true);
+            message = listChildMessage(result.returnMap);
+            continue;
+          }
+          if (action === 'prompt' || action === 'reference') {
+            const source = reply.source ?? '';
+            const target = project(() => invocation.selection(action, source));
+            if (action === 'prompt') {
+              const result = await child(target.functionId, target.parameters);
+              const { RETURN_TO, ...rest } = result.returnMap;
+              if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
+              project(() => invocation.applySelection(action, source, rest));
+            } else {
+              const selected = await wait({
+                kind: 'selection',
+                ...target,
+                message: '',
+                options: [],
+                fields: [],
+              });
+              if (!selected.cancel)
+                project(() =>
+                  invocation.applySelection(action, source, {
+                    ...target.parameters,
+                    RETURN_CODE: '00',
+                    ...selected.values,
+                  }),
+                );
+            }
+            continue;
+          }
+          if (action === 'edit' || action === 'copy') {
+            await invocation.transition(action);
+            continue;
+          }
+          if (action !== 'save' && action !== 'check' && action !== 'delete')
+            throw unportedBorrow('XF200 record action ' + action);
+          project(() => invocation.accept(reply.values, reply.binaryInputs));
+          ending = await invocation.write(action, async () => {
+            const approval = await wait({
+              kind: 'option',
+              title: '削除の確認',
+              message: 'このレコードを削除しますか？',
+              options: ['削除する', '削除しない'],
+              fields: [],
+            });
+            return !approval.cancel && approval.choice === 0;
+          });
+        } catch (error) {
+          if (this.#failure || projection.failure || isTerminalHostError(error))
+            throw this.#failure ?? projection.failure ?? error;
+          if (isRuleBodyError(error)) {
+            onFault(error);
+            break;
+          }
+          if (error instanceof NativeFunctionDispatchError) {
+            message = error.message;
+            continue;
+          }
+          if (!(error instanceof StorageError) || error.status !== 422) throw error;
+          if (invocation.isClosing) break; // No AC/AU/AD tail reached.
+          project(() => invocation.revealError(error.field));
+          message = error.message;
+          continue;
+        }
+        withView(() => {});
+        if (invocation.isClosing) {
+          if (ending && !statementRejected) rewind(); // after-event returned; no success stamp
+          break;
+        }
+        if (!ending) {
+          checked = action === 'check';
+          message = checked
+            ? '入力内容を確認しました。まだ保存していません。'
+            : '削除を取り消しました。';
+          continue;
+        }
+        const after = action === 'save' ? invocation.afterInsert() : undefined;
+        const successor = after?.functionId
+          ? project(() => invocation.afterInsertParameters())
+          : undefined;
+        const result = project(() =>
+          this.#prepareRetainedWriteReturn(rules, fn.id, ending.RETURN_CODE),
+        );
+        // No success notification, Map edit or successor before the receipt.
+        // A merge conflict parks here, outside the native action's catch.
+        await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        withView(() => {});
+        if (after?.functionId && successor) {
+          try {
+            await child(after.functionId, successor);
+          } catch (error) {
+            if (!(error instanceof NativeFunctionDispatchError)) throw error;
+            append(this.#diagnostics, error.message);
+          }
+        } else if (after?.continueAdd) {
+          const choice = await wait({
+            kind: 'option',
+            title: '続けて登録',
+            message: '登録しました。続けて入力しますか？',
+            options: ['終了する', '続けて登録'],
+            fields: [],
+          });
+          if (!choice.cancel && choice.choice === 1) {
+            message = invocation.continueAdding();
+            checked = true;
+            continue;
+          }
+        }
+        return result;
+      }
+      return finish();
+    } finally {
+      try {
+        projection.close();
+      } finally {
+        record?.close();
+      }
+    }
   }
 
   async #header(
@@ -3257,7 +3600,7 @@ export class BorrowedXf000Execution {
     }
     const wire = (value: unknown) => {
       const prepared =
-        value && typeof value === 'object' ? this.#preparedAggregateReturns.get(value) : undefined;
+        value && typeof value === 'object' ? this.#preparedWriteReturns.get(value) : undefined;
       return vm.newString(prepared ?? JSON.stringify(value ?? null));
     };
     const unavailable = (name: string) =>
