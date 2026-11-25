@@ -2505,9 +2505,22 @@ export class RecordInvocation {
       keys.map((id) => {
         const source = table.id + '.' + id;
         const code = codes[source];
-        // The bound draft is the item's SQL carrier. Use the pre-U4 lookup
-        // value if there's no retained component code (see U7).
-        return [id, code === '' ? code : (prepared[id] ?? code ?? null)];
+        const field = table.fields.find((field) => field.id === id)!;
+        const screenField = fn.fields.find((item) => item.source === source);
+        if (code == null && screenField && recordInput(field, screenField).kind === 'mseq') {
+          const text = prepared[id] == null ? '' : String(prepared[id]);
+          let index = 0;
+          if (/^[-+]?\d+$/.test(text)) {
+            const parsed = BigInt(text);
+            if (parsed >= -2147483648n && parsed <= 2147483647n) {
+              if (parsed < 0n || parsed > 12n)
+                fail('月次シーケンス項目の選択を確認してください。', source);
+              index = Number(parsed);
+            }
+          }
+          return [id, String(index)];
+        }
+        return [id, code === '' ? code : (code ?? prepared[id] ?? null)];
       }),
     );
     try {

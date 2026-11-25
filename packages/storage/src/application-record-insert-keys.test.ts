@@ -2163,34 +2163,32 @@ test.each([false, true])(
   },
 );
 
-test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
-  const h = createHarness('U4FallbackLookup', false, (doc) => {
-    const table = newTable('T', 'Record');
-    const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
-    seq.attributes.TypeOptions = 'MSEQ';
-    table.fields = [seq, newField('LABEL', 'Label')];
-    table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
-    doc.tables.push(table);
-    doc.functions.push(newFunction('FORM', table, 'XF200'));
-  });
-  try {
-    for (const [SEQ, LABEL] of [
-      ['1', 'wrong'],
-      ['42', 'legacy row'],
-    ] as const)
+test.each([false, true])(
+  'U7 row 5: SELECT rejects an out-of-range MSEQ component instead of binding its raw key (imported=%s; XF200.java:1185–1212,4072–4125; XFUtility.java:6234–6261)',
+  async (imported) => {
+    const h = createHarness('U7SelectMseqRange' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
       h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
         definitionRevision: 1,
-        values: { SEQ, LABEL },
+        values: { SEQ: '42', LABEL: 'legacy row' },
       });
-    const waiting = await h.start('FORM', { SEQ: '42' });
-    expect(keyComboDialog(waiting)).toMatchObject({
-      mode: 'DISPLAY',
-      values: { 'T.SEQ': '42', 'T.LABEL': 'legacy row' },
-    });
-  } finally {
-    await h.close();
-  }
-});
+      const state = await h.start('FORM', { SEQ: '42' });
+      expect(state.status, state.error ?? state.pending?.dialog.message).toBe('failed');
+      expect(state.error).toContain('月次シーケンス');
+      expect(h.rows('T')).toMatchObject([{ SEQ: 42n, LABEL: 'legacy row' }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
