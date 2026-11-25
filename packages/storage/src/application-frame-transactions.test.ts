@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -138,6 +138,84 @@ test.each([false, true])(
       ).toBe('A');
     } finally {
       await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(['none', 'return', 'list'] as const)(
+  'W1a receipt before child wait and drain: %s',
+  async (fault) => {
+    const f = workspaceRootFixture(false, ({ root, header }) => {
+      root.scripts[0]!.text += `instance.commit(); instance.parmMap.put('TENANT',2026); instance.parmMap.put('CODE','A'); instance.callFunction('${header.id}');`;
+    });
+    const dir = mkdtempSync(join(tmpdir(), 'xtea-workspace-drain-'));
+    const store = new ProjectStore(dir);
+    store.enableSessionWorkspaceRoots();
+    let drained = false;
+    try {
+      const project = store.create({ name: 'Receipt while waiting' }).id;
+      store.saveApplication(project, 0, f.definition);
+      store.applyApplication(project, 1, f.document.id);
+      store.writeApplicationRecord(project, f.edit, 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, TITLE: 'seed' },
+      });
+      const list = f.document.functions.find((fn) => fn.id === 'WorkspaceRoot_LIST')!;
+      const query = { refresh: randomUUID() };
+      const cached = store.applicationList(project, list.id, query, 'peer');
+      expect(cached.records[0]!.values[f.header.table + '.TITLE']).toBe('seed');
+      const entries = (
+        store as unknown as { listingCache: Map<string, { reader: { close(): void } }> }
+      ).listingCache;
+      const reader = [...entries.values()][0]!.reader;
+      const close = reader.close.bind(reader);
+      const disposal = vi.spyOn(reader, 'close');
+      if (fault === 'list')
+        disposal.mockImplementationOnce(() => {
+          close();
+          throw new Error('fixture list disposal');
+        });
+      const start = (fn: string) =>
+        store.startExecution(
+          project,
+          fn,
+          { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+          'first',
+        );
+      const state = await start(f.writer);
+      expect(state, state.error).toMatchObject({
+        status: fault === 'list' ? 'failed' : 'waiting',
+        commits: 1,
+      });
+      expect(disposal).toHaveBeenCalledTimes(1);
+      const visible = store.applicationList(project, list.id, query, 'peer');
+      expect(visible.records[0]!.values[f.header.table + '.TITLE']).toBe('A');
+      using observer = new DatabaseSync(join(dir, project, 'data.sqlite3'), { readOnly: true });
+      const receipts = () => observer.prepare('SELECT id FROM xtea_workspace_receipts').all();
+      const [receipt] = receipts();
+      expect(receipt).toBeDefined();
+      if (fault !== 'list') {
+        if (fault === 'return') {
+          const port = store.sessionWorkspaces.lookup(
+            store.activeApplication(project, 'first').session.id,
+          )!.port;
+          vi.spyOn(port, 'returnBorrow').mockReturnValueOnce({
+            kind: 'failed',
+            cause: new Error('fixture borrow return'),
+          });
+        }
+        const end = await store.cancelExecution(project, state.id, 'first');
+        expect(end).toMatchObject({ commits: 1 });
+      }
+      expect(receipts()).toEqual([receipt]);
+      expect(disposal).toHaveBeenCalledTimes(1);
+      drained = true;
+      if (fault === 'none') await store.closeExecutions();
+      else
+        await expect(store.closeExecutions()).rejects.toThrow('Runtime connection disposal failed');
+    } finally {
+      if (!drained) await store.closeExecutions();
       rmSync(dir, { recursive: true, force: true });
     }
   },

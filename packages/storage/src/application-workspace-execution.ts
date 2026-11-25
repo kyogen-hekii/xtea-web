@@ -9,7 +9,8 @@ import {
   type ExecutionFrame,
   type ExecutionFrameObserver,
 } from './application-execution';
-import { StorageError } from './errors';
+import { isTerminalHostError, StorageError, terminalHostError } from './errors';
+import type { WorkspaceCommitReceipt } from './application-workspace-port';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 
 const unavailable = (..._args: unknown[]): never => {
@@ -39,7 +40,10 @@ function headerPresentation(
 export class WorkspaceExecution {
   state: ExecutionState;
   readonly runtimeIdleAggregate = false;
-  readonly disposalFailure = undefined;
+  #deliveryFailure?: Error;
+  get disposalFailure() {
+    return this.#deliveryFailure ?? this.#run.disposalFailure;
+  }
   readonly outputExcel = unavailable;
   readonly output = unavailable;
   readonly query = unavailable; // synchronous read endpoint is W1b
@@ -71,6 +75,7 @@ export class WorkspaceExecution {
     functionId: string,
     input: ScriptParameters,
     private readonly finished: (state: ExecutionState) => void,
+    receiptAccepted: (receipt: WorkspaceCommitReceipt) => void,
   ) {
     this.#authorize = options.authorize;
     this.state = {
@@ -84,6 +89,14 @@ export class WorkspaceExecution {
     this.#run = new BorrowedXf000Execution(
       {
         ...options,
+        receiptAccepted: (receipt) => {
+          this.#set({ commits: this.state.commits + 1 }, false);
+          try {
+            receiptAccepted(receipt);
+          } catch (error) {
+            throw (this.#deliveryFailure = terminalHostError(error));
+          }
+        },
         frameObserver: {
           enter: (frame) => {
             this.#frames.push(frame);
@@ -113,19 +126,22 @@ export class WorkspaceExecution {
               unavailable();
             return reply;
           }),
-        header: ({ stepId, dialog }) =>
+        header: ({ stepId, dialog, admit }) =>
           this.#present(stepId, headerPresentation(dialog), (reply) => {
-            if (reply.cancel) return reply;
-            if (dialog.kind === 'input' && !reply.action) return reply;
-            if (dialog.kind === 'headerRead' && !reply.action) return reply;
+            if (
+              reply.cancel ||
+              ((dialog.kind === 'input' || dialog.kind === 'headerRead') && !reply.action)
+            )
+              return admit(reply);
             if (dialog.kind === 'header' || dialog.kind === 'unloaded-after-catch') {
               if (
                 reply.action === 'headerTab' &&
+                dialog.kind === 'header' &&
                 dialog.tabs.some((tab) => tab.id === reply.source && tab.enabled)
               )
-                return reply;
+                return admit(reply);
               if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
-                return reply;
+                return admit(reply);
               if (
                 reply.action === 'headerButton' &&
                 dialog.buttons.some(
@@ -133,9 +149,9 @@ export class WorkspaceExecution {
                     button.id === reply.source && button.enabled && button.action === 'EXIT',
                 )
               )
-                return reply;
+                return admit(reply);
             }
-            return unavailable(); // No row/approval transport before W1b.
+            return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
         selection: ({ stepId, functionId: id, metadata, page, diagnostic, message }) =>
           this.#present(
@@ -184,7 +200,22 @@ export class WorkspaceExecution {
 
   #present<T>(stepId: string, dialog: Pending['dialog'], validate: (reply: ExecutionReply) => T) {
     const pending = response<T>();
-    this.#reply = { reject: pending.reject, send: (input) => pending.resolve(validate(input)) };
+    this.#reply = {
+      reject: pending.reject,
+      send: (input) => {
+        try {
+          pending.resolve(validate(input));
+        } catch (error) {
+          if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
+          if (!isTerminalHostError(error))
+            throw new StorageError(
+              error instanceof Error ? error.message : '入力を確認してください。',
+              422,
+            );
+          pending.reject(error);
+        }
+      },
+    };
     this.#set({ status: 'waiting', pending: { stepId, dialog } });
     return pending.promise;
   }
@@ -230,6 +261,12 @@ export class WorkspaceExecution {
     this.#set({ ...state, pending: undefined, checkpointConflict: undefined }, false);
     try {
       this.finished(this.state);
+    } catch (error) {
+      this.#deliveryFailure ??= terminalHostError(error);
+      this.#set(
+        { status: 'failed', result: undefined, error: this.#deliveryFailure.message },
+        false,
+      );
     } finally {
       this.#next.resolve(this.snapshot());
     }

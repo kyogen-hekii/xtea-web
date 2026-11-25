@@ -1015,7 +1015,7 @@ export class ProjectStore {
     this.get(id);
     // Only live-execution asset reads use a committed, read-only snapshot. In
     // particular they must not recover durable numbers into a locked main DB.
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       return readCommittedAssetSnapshot(join(this.directory(id), 'data.sqlite3'));
     return this.withApplication(id, (db) => readAssets(db));
   }
@@ -2046,8 +2046,8 @@ export class ProjectStore {
           if (this.sessions.get(sessionKey)?.id === session.id && !this.shuttingDown)
             this.sessions.set(sessionKey, session);
           this.finishExecution(state.id);
-          if (state.commits) this.invalidateListingCache(id);
         },
+        () => this.invalidateListingCache(id),
       );
       execution.observer = this.executionFrameObserver(
         { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
@@ -2171,7 +2171,7 @@ export class ProjectStore {
       // A borrowed child and its retained parent share the same SQL owner. Do
       // not let the parent reuse a connection whose child failed to dispose.
       const owner = entry.execution.state.aggregateOwner;
-      if (owner) {
+      if (owner && entry.execution instanceof ScriptExecution) {
         const key = this.aggregateFrameKey(
           entry.project,
           entry.client,

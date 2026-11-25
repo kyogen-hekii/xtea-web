@@ -161,7 +161,7 @@ import { closeDatabase, endTransaction, onTransactionRollback, transaction } fro
 import { sqlitePath } from './sqlite-path';
 import { bindSqlNativeFunctions } from './sql-native-functions';
 import { bindCredentialSqlPolicy, credentialSqlRules } from './connection-sql-policy';
-import { compileQuery, type RuntimeQuery } from './application-query';
+import { compileQuery, validateOfferedFilterValue, type RuntimeQuery } from './application-query';
 import {
   LIST_READ_SCAN_LIMIT,
   LIST_READ_SCAN_BUDGET_MS,
@@ -4901,7 +4901,27 @@ export class HeaderInvocation {
     }
   }
 
-  private async readCurrentTab(query: ExecuteQuery): Promise<AppPage> {
+  /** Inspect only retained offer state: callable before reacquiring the SQL view. */
+  validateOfferedQuery(query: ExecuteQuery) {
+    this.validateFilterQuery(query);
+    this.#queryPosition(query);
+    const { document, fn } = this.ctx;
+    const detail = fn.details.find((item) => item.id === this.tab)!;
+    const table = document.tables.find(({ id }) => id === detail.table)!;
+    if (query.sort && !sourceField(document, table, query.sort))
+      fail('検索・並べ替えに使える項目がありません: ' + query.sort);
+    const promptLists = this.pages.get(this.tab)?.filterPromptLists;
+    for (const [index, value] of Object.entries(
+      JSON.parse(query.filters ?? '{}') as RecordValues,
+    )) {
+      const item = detail.filters[Number(index)]!;
+      const field = sourceField(document, table, item.source)?.field;
+      if (!field) fail('検索条件の項目を確認してください: ' + item.source);
+      validateOfferedFilterValue(field, item.options, value, promptLists?.[index]);
+    }
+  }
+
+  #queryPosition(query: ExecuteQuery) {
     query = {
       ...query,
       // Omitted identity is an existing owner/page request, not an implicit search.
@@ -4917,9 +4937,9 @@ export class HeaderInvocation {
         ),
       ),
     };
-    const { document, fn, headerTable, table, detail } = this.detailCtx();
     const previous = this.queries.get(this.tab);
     const all = this.allPages.get(this.tab);
+    const detail = this.ctx.fn.details.find((item) => item.id === this.tab)!;
     const pagedRead = headerInitialReadCount(detail) === 0;
     let continuation = pagedRead && (query.more === true || query.more === 'true');
     const sameQuery = (a: ExecuteQuery | undefined, b: ExecuteQuery) =>
@@ -4944,14 +4964,27 @@ export class HeaderInvocation {
       fail('続きの読取位置が変わりました。再検索してください。');
     if (
       pagedRead &&
+      all?.hasMore &&
+      !continuation &&
+      sameQuery(previous, query) &&
+      Number(query.offset) > 0 &&
+      Number(query.offset) >= all.records.length
+    )
+      fail('未読のページです。次のページまたは全件読取を選んでください。');
+    return { query, previous, all, pagedRead, continuation, sameQuery };
+  }
+
+  private async readCurrentTab(input: ExecuteQuery): Promise<AppPage> {
+    const { query, previous, all, pagedRead, continuation, sameQuery } = this.#queryPosition(input);
+    const { document, fn, headerTable, table, detail } = this.detailCtx();
+    if (
+      pagedRead &&
       all &&
       !continuation &&
       sameQuery(previous, query) &&
       !(all.hasMore && (query.readAll === true || query.readAll === 'true'))
     ) {
       const offset = Number(query.offset ?? 0);
-      if (all.hasMore && offset > 0 && offset >= all.records.length)
-        fail('未読のページです。次のページまたは全件読取を選んでください。');
       const page = {
         ...all,
         records: all.records.slice(offset, offset + DEFAULT_LIST_PAGE_SIZE),

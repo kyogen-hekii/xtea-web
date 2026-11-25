@@ -33,7 +33,19 @@ for (const imported of [false, true])
           values: {},
         } as const;
         expect((await f.reply(waiting.id, input, true)).status()).toBe(404);
-        const exited = await f.reply(waiting.id, input);
+        expect((await f.reply(waiting.id, { ...input, action: 'headerTab' })).status()).toBe(422);
+        expect(
+          (await f.reply(waiting.id, { ...input, stepId: crypto.randomUUID() })).status(),
+        ).toBe(409);
+        expect(await (await f.get(waiting.id)).json()).toEqual(waiting);
+        await page.goto(`${server.origin}/#/projects/${f.project}/run`);
+        await reloadSettled(page);
+        const modal = page.getByRole('dialog', { name: pending.dialog.title, exact: true });
+        await expect(modal).toBeVisible();
+        await expect(modal.getByRole('tab')).toHaveCount(0);
+        const response = page.waitForResponse((r) => r.url().endsWith(`/runs/${waiting.id}/reply`));
+        await modal.getByRole('button', { name: '終了する', exact: true }).click();
+        const exited = await response;
         expect(exited.ok(), await exited.text()).toBe(true);
         expect(await exited.json()).toMatchObject({
           status: 'completed',
@@ -45,6 +57,36 @@ for (const imported of [false, true])
           result: { TITLE: 'B' },
         });
         expect((await f.start(f.read, { MODE: 'rewind' }, true)).result?.TITLE).toBe('B');
+      } finally {
+        await page.context().close();
+        await server.close();
+      }
+    },
+  );
+
+for (const enabled of [false, true])
+  workspaceTest(
+    `W1a unloaded wait GET/cancel and peer commit (switch=${enabled})`,
+    async ({ page }) => {
+      const server = await timerServer({ workspaceRoots: enabled });
+      try {
+        const f = await seedWorkspaceRoot(page, server.origin, false);
+        await f.start(f.writer);
+        const state = await f.start(f.header.id, { TENANT: null, CODE: 'A' });
+        if (!enabled) {
+          expect(state).toMatchObject({ status: 'failed', commits: 0 });
+          expect((await f.start(f.read)).result?.TITLE).toBe('seed');
+          return;
+        }
+        expect(state.pending?.dialog.kind).toBe('unloaded-after-catch');
+        const peer = await f.peerInsert();
+        expect(peer.status(), await peer.text()).toBe(201);
+        expect(await (await f.get(state.id)).json()).toEqual(state);
+        const cancelled = await f.cancel(state.id);
+        expect(cancelled.ok(), await cancelled.text()).toBe(true);
+        expect(await cancelled.json()).toMatchObject({ status: 'cancelled', commits: 0 });
+        expect((await f.start(f.read)).result?.TITLE).toBe('B');
+        expect((await f.start(f.read, { MODE: 'rewind' })).result?.TITLE).toBe('seed');
       } finally {
         await page.context().close();
         await server.close();

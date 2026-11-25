@@ -690,6 +690,39 @@ type BorrowedRequest =
   | { action: 'order'; length: number }
   | { action: 'routeClose' | 'latch' | 'dispatchCatch' };
 
+function validateHeaderReadReply<T extends ExecutionReply>(
+  dialog: Extract<ScriptDialog, { kind: 'headerRead' }>,
+  input: T,
+): T {
+  if (
+    input.action ||
+    input.source ||
+    input.query ||
+    input.selection ||
+    input.selections ||
+    input.checked ||
+    Object.keys(input.values).some((key) => !['nextRow', 'countUnit'].includes(key))
+  )
+    throw new StorageError('追加読取の返信が不正です。', 422);
+  if (input.cancel) return input;
+  if (![0, 1, 2].includes(input.choice ?? -1))
+    throw new StorageError('追加読取の方法を選んでください。', 422);
+  const values = { ...input.values };
+  for (const key of ['nextRow', 'countUnit'] as const) {
+    const value = input.values[key] ?? dialog[key];
+    if (
+      !/^[+-]?\d+$/.test(String(value)) ||
+      Number(value) < -2147483648 ||
+      Number(value) > 2147483647
+    )
+      throw new StorageError('追加読取には整数を指定してください。', 422);
+    values[key] = String(value);
+  }
+  if (input.choice !== 1 && Number(values.nextRow) !== dialog.nextRow)
+    throw new StorageError('続きの読取位置は変更できません。', 409);
+  return { ...input, values };
+}
+
 export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner retired.'));
 
 export type BorrowedXf000Options = Readonly<{
@@ -711,6 +744,7 @@ export type BorrowedXf000Options = Readonly<{
       stepId: string;
       dialog: Exclude<ScriptDialog, { kind: 'unloaded-after-catch' }> | UnloadedHeaderDialog;
       tree?: readonly HeaderTreeOffer[];
+      admit: (reply: ExecutionReply) => ExecutionReply;
     }>,
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
   /** 5a's private retained record transport. No ScriptExecution or route uses it. */
@@ -726,6 +760,7 @@ export type BorrowedXf000Options = Readonly<{
   /** Host-only clock/due transport. A borrowed graph without it cannot open a timer. */
   consoleClock?: BorrowedConsoleClock;
   bindRoot?: (view: DatabaseSync) => void;
+  receiptAccepted?: (receipt: WorkspaceCommitReceipt) => void;
   frameObserver?: ExecutionFrameObserver;
   nativeFunctionCloseObserver?: NativeFunctionCloseObserver;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
@@ -1098,7 +1133,7 @@ export class BorrowedXf000Execution {
   #outcomeError(action: string, outcome: TransactionFault | { kind: string; reason?: string }) {
     if ('fault' in outcome) {
       const { fault, cleanup, receipt } = outcome;
-      if (receipt) this.#receipts.push(receipt);
+      if (receipt) this.#acceptReceipt(receipt);
       const error = this.#terminal(
         fault.kind === 'failed'
           ? fault.cause
@@ -1120,7 +1155,16 @@ export class BorrowedXf000Execution {
 
   #committed(outcome: TransactionCheckpointOutcome) {
     if (outcome.kind !== 'committed') throw this.#outcomeError('checkpoint', outcome);
-    this.#receipts.push(outcome.receipt);
+    this.#acceptReceipt(outcome.receipt);
+  }
+
+  #acceptReceipt(receipt: WorkspaceCommitReceipt) {
+    this.#receipts.push(receipt);
+    this.#options.receiptAccepted?.(receipt);
+  }
+
+  get disposalFailure() {
+    return this.#cleanupFailure;
   }
 
   #authorize(phase: 'dispatch' | 'commit', functionId: string) {
@@ -1208,20 +1252,21 @@ export class BorrowedXf000Execution {
         new Error(issues.map(({ target, message }) => `${target}: ${message}`).join('\n')),
       );
     const id = randomUUID();
-    const admission = coordinator.borrow(id, parent?.owner);
-    if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
-    let frame: BorrowedFrame = Object.freeze({
-      id,
-      owner: admission.owner,
-      functionId,
-      depth,
-      checkView: parent?.checkView,
-    });
     const observed = { frameId: id, functionId, depth };
-    let entered = false;
+    // Authority observers need the stack, not a SQL borrow. A refusal here
+    // cannot fault-discard the Session's pending image.
+    this.#options.frameObserver?.enter(observed);
+    let frame: BorrowedFrame | undefined;
     try {
-      this.#options.frameObserver?.enter(observed);
-      entered = true;
+      const admission = coordinator.borrow(id, parent?.owner);
+      if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
+      frame = Object.freeze({
+        id,
+        owner: admission.owner,
+        functionId,
+        depth,
+        checkView: parent?.checkView,
+      });
       if (!parent && this.#options.bindRoot)
         coordinator.manual(frame.owner, this.#options.bindRoot);
       const turn = this.#manual(frame, (view) => {
@@ -1252,14 +1297,14 @@ export class BorrowedXf000Execution {
     } catch (cause) {
       const error = this.#terminal(cause);
       // Retirement is not a native catch, a failed use-right, or a rewind.
-      if (cause === retireBorrowedWait) {
+      if (frame && cause === retireBorrowedWait) {
         const result = coordinator.retire(frame.owner);
-        if (result.kind !== 'returned' && result.kind !== 'refused')
-          throw this.#outcomeError('retirement', result);
-      } else this.#failFrame(frame, error);
+        if (result.kind !== 'returned' && !(result.kind === 'refused' && result.reason === 'stale'))
+          throw this.#retirementFailure(result);
+      } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
-      if (entered) this.#options.frameObserver?.leave(observed);
+      this.#options.frameObserver?.leave(observed);
     }
   }
 
@@ -1274,7 +1319,13 @@ export class BorrowedXf000Execution {
 
   #returnBorrow(frame: BorrowedFrame) {
     const returned = this.#options.coordinator.retire(frame.owner);
-    if (returned.kind !== 'returned') throw this.#outcomeError('return', returned);
+    if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
+  }
+
+  #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
+    const error = this.#outcomeError('return', result);
+    this.#cleanupFailure ??= error;
+    return error;
   }
 
   #rewind(frame: BorrowedFrame) {
@@ -2896,40 +2947,68 @@ export class BorrowedXf000Execution {
         dialog.kind === 'header' || dialog.kind === 'unloaded-after-catch'
           ? header?.treeOffers()
           : undefined;
+      const validate = (input: Awaited<ReturnType<typeof present>>) => {
+        if (input.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
+        if (input.treeNode !== undefined && !tree?.some(({ id }) => id === input.treeNode))
+          throw new StorageError('Stale XF300 tree node.', 409);
+        if (input.action === 'headerQuery' && input.query)
+          header!.validateOfferedQuery(input.query);
+        if (dialog.kind === 'headerRead') return validateHeaderReadReply(dialog, input);
+        if (!keys || dialog.kind !== 'input' || input.cancel) return input;
+        if (
+          Object.keys(input.values).some((key) => !dialog.fields.some((field) => field.key === key))
+        )
+          throw new StorageError('提示されていないキー項目です。', 422);
+        return {
+          ...input,
+          values: Object.fromEntries(
+            dialog.fields.map((field) => [
+              field.key,
+              validateHeaderKeyDialogValue(
+                field,
+                Object.hasOwn(input.values, field.key) ? input.values[field.key] : field.value,
+                keys.find((item) => item.id === field.key),
+              ),
+            ]),
+          ),
+        };
+      };
+      let admitted = false;
+      const resume = () => coordinator.resume(frame.owner, step);
       try {
         reply = await present({
           stepId,
+          admit: (input) => {
+            this.#options.authorize('dispatch', fn.id);
+            const normalized = validate(input);
+            const result = resume();
+            if (result.kind === 'refused')
+              throw new StorageError('この入力要求は終了しています。', 409);
+            admitted = true;
+            if (result.kind !== 'resumed') throw this.#outcomeError('header resume', result);
+            return normalized;
+          },
           dialog: structuredClone(dialog),
           ...(tree?.length ? { tree } : {}),
         });
-        this.#authorize('dispatch', fn.id);
+        if (!admitted) {
+          // Private presenters predate host reply admission (and may supply tree/menu).
+          this.#authorize('dispatch', fn.id);
+          reply = validate(reply);
+          const result = resume();
+          if (result.kind !== 'resumed') throw this.#outcomeError('header resume', result);
+        }
       } catch (cause) {
-        const error = this.#terminal(cause);
         if (cause === retireBorrowedWait) throw cause;
-        const resumed = coordinator.resume(frame.owner, step);
-        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
-        else if (resumed.kind === 'terminal') this.#outcomeError('header wait failure', resumed);
+        const error = this.#terminal(cause);
+        if (!admitted) {
+          const resumed = resume();
+          if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+          else if (resumed.kind === 'terminal') this.#outcomeError('header wait failure', resumed);
+        }
         throw error;
       }
-      const resumed = coordinator.resume(frame.owner, step);
-      if (resumed.kind !== 'resumed') throw this.#outcomeError('header resume', resumed);
       withView(() => {});
-      if (reply.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
-      if (reply.treeNode !== undefined && !tree?.some(({ id }) => id === reply.treeNode))
-        throw new StorageError('Stale XF300 tree node.', 409);
-      if (keys && dialog.kind === 'input' && !reply.cancel) {
-        const values = Object.fromEntries(
-          dialog.fields.map((field) => [
-            field.key,
-            validateHeaderKeyDialogValue(
-              field,
-              Object.hasOwn(reply.values, field.key) ? reply.values[field.key] : field.value,
-              keys.find((item) => item.id === field.key),
-            ),
-          ]),
-        );
-        return { ...reply, values };
-      }
       return reply;
     };
     try {

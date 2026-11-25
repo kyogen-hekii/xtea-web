@@ -27,7 +27,19 @@ export function workspaceRootFixture(
     if(!op.next()) throw Error('expected one row');
     instance.returnMap.put('TITLE',String(op.getValueOf('TITLE')));
     if(mode==='commit') instance.commit();`;
-  header.details[0]!.scripts = [headerRule(write('B'), 'BR')];
+  header.details[0]!.scripts = [
+    headerRule(
+      `
+    if(instance.parmMap.get('TENANT')===null) {
+      var before=instance.createTableOperator('Select','${table.id}');
+      before.addKeyValue('TENANT',2026);before.addKeyValue('CODE','A');
+      if(!before.next() || String(before.getValueOf('TITLE'))!=='seed') throw Error('U2 did not rewind A before detail BR');
+      instance.returnMap.put('REWIND_SEEN',true);
+    }
+    ${write('B')}`,
+      'BR',
+    ),
+  ];
   configure?.(fixture);
   let definition = fixture.definition;
   if (imported) {

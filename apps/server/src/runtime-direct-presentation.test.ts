@@ -26,6 +26,7 @@ import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { syncRecordFixture } from '../../../tests/fixtures/sync-record-owner';
 import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
+import { assetImageFixture } from '../../../tests/fixtures/project-assets';
 import type { ExecutionState } from '@xtea/model';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
@@ -51,6 +52,140 @@ const profile = (id: string, menuGrant = 'MAIN') => ({
   validUntil: null,
   menuGrant,
 });
+test('W1a authenticated runtime frame admission and committed asset reads during a wait', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  store.enableSessionWorkspaceRoots();
+  const f = workspaceRootFixture(false, ({ table }) => {
+    const field = table.fields.find(({ id }) => id === 'TITLE')!;
+    field.type = 'CHAR';
+    field.attributes.TypeOptions = 'IMAGE';
+  });
+  f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.writer, f.edit, f.read] }];
+  const id = store.create({ name: 'Image and runtime wait' }).id;
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.edit, 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'seed' },
+    });
+    const asset = {
+      path: 'images/sample.png',
+      name: 'sample.png',
+      kind: 'image',
+      mime: 'image/png',
+      base64: assetImageFixture.toString('base64'),
+      metadata: {},
+    } as const;
+    store.putAsset(id, store.assets(id).revision, asset);
+    await setupOwner(root, 'owner', 'fixture secret password');
+    new ProjectUsers(root).create(
+      id,
+      profile('alice'),
+      await createStrongCredential('fixture password'),
+    );
+    const origin = 'http://localhost';
+    const app = createApp(store, [origin]);
+    const request = (
+      path: string,
+      method: string,
+      headers: Record<string, string> = {},
+      data?: object,
+    ) =>
+      app.request(origin + path, {
+        method,
+        headers: { origin, 'content-type': 'application/json', ...headers },
+        ...(data && { body: JSON.stringify(data) }),
+      });
+    const login = await request(
+      '/api/auth/runtime/login',
+      'POST',
+      {},
+      { project: id, id: 'alice', password: 'fixture password' },
+    );
+    expect(login.status).toBe(200);
+    const headers = {
+      cookie: login.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+      'x-xtea-tab': randomUUID(),
+      'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime as string,
+    };
+    const owner = await request(
+      '/api/auth/login',
+      'POST',
+      {},
+      { id: 'owner', password: 'fixture secret password' },
+    );
+    expect(owner.status).toBe(200);
+    const ownerHeaders = { cookie: owner.headers.get('set-cookie')!.split(';')[0]! };
+    const base = '/api/projects/' + id;
+    const start = (fn: string, parameters = {}) =>
+      request(base + '/execute/' + fn + '/start', 'POST', headers, {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters,
+      });
+    expect(await (await start(f.writer)).json()).toMatchObject({ status: 'completed', commits: 0 });
+    expect((await start(f.header.id, { TENANT: null, CODE: 'A' })).status).toBe(403);
+    const observeFrames = FunctionAuthority.prototype.observeFrames;
+    const deny = vi
+      .spyOn(FunctionAuthority.prototype, 'observeFrames')
+      .mockImplementationOnce(function (this: FunctionAuthority, ...args) {
+        const observer = observeFrames.apply(this, args);
+        return {
+          ...observer,
+          enter: (frame) => {
+            observer.enter(frame);
+            observer.leave(frame);
+            throw new StorageError('fixture observer refused', 401);
+          },
+        };
+      });
+    try {
+      const refused = await start(f.edit, { ...f.key, INSTANCE_MODE: 'INQ' });
+      expect(await refused.json()).toMatchObject({
+        status: 'failed',
+        error: 'fixture observer refused',
+      });
+    } finally {
+      deny.mockRestore();
+    }
+    const launched = await start(f.edit, { ...f.key, INSTANCE_MODE: 'INQ' });
+    expect(launched.status, await launched.clone().text()).toBe(200);
+    const waiting: ExecutionState = await launched.json();
+    expect(waiting).toMatchObject({ status: 'waiting', pending: { dialog: { kind: 'record' } } });
+    const inventory = await request(base + '/assets', 'GET', ownerHeaders);
+    expect(inventory.status).toBe(200);
+    const { revision, assets } = await inventory.json();
+    expect(assets).toMatchObject([{ path: asset.path }]);
+    expect((await request(base + '/assets', 'PUT', ownerHeaders, { revision, asset })).status).toBe(
+      409,
+    );
+    const gallery = await request(
+      base + '/execute/presentation/images?run=' + waiting.id,
+      'GET',
+      headers,
+    );
+    expect(gallery.status, await gallery.clone().text()).toBe(200);
+    const { images } = await gallery.json();
+    expect(images).toMatchObject([{ name: expect.stringContaining('sample.png') }]);
+    const download = await request(images[0].preview, 'GET', headers);
+    expect(download.status).toBe(200);
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(assetImageFixture);
+    const done = await request(base + '/execute/runs/' + waiting.id + '/reply', 'POST', headers, {
+      stepId: waiting.pending!.stepId,
+      cancel: true,
+      values: {},
+    });
+    expect(done.status).toBe(200);
+    expect(await done.json()).toMatchObject({ status: 'completed', commits: 0 });
+    expect(await (await start(f.read)).json()).toMatchObject({ result: { TITLE: 'A' } });
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 const clientOf = (key: string) => `xtea-auth:${key}:xtea-tab:${randomUUID()}:${randomUUID()}`;
 async function fixture() {
   const root = scratch(),

@@ -1553,6 +1553,17 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
       [['export function createIndependentOperators', 'type Admission', 1]] as const,
     ],
     [
+      join(repo, 'packages/storage/src/index.ts'),
+      // W1: host-switched borrowed root only; Session.java:2943–2983.
+      [
+        [
+          '    if (this.#workspaceEnabled) {\n      const fn = active.document.functions.find',
+          '    let publishedBaseline',
+          1,
+        ],
+      ] as const,
+    ],
+    [
       join(repo, 'packages/storage/src/application-list-invocation.ts'),
       [['export class OwnedListInvocation', undefined, 2]] as const,
     ],
