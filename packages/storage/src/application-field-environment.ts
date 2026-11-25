@@ -292,7 +292,8 @@ export const fieldEnvironment = `
   const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
     // XF200:2868–2912 passes primary row text to the component, not through
     // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
-    const input=resultSet ? cell.detailNumeric() ? __insertKeySetterText(cell,value) ?? '' : cell.detailTrim(value ?? '')
+    const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
+      : combo.kind==='mseq' ? value==null ? '' : String(value)
       : __insertKeySetterText(cell,value);
     if(input===undefined) { combo.selected=undefined; return false; }
     let item;

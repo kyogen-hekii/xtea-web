@@ -2231,6 +2231,38 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 5: SELECT parses Unicode MSEQ argument digits like Integer.parseInt (imported=%s; XF200.java:1185–1208; XFUtility.java:6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqUnicodeArgument' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'wrong'],
+        ['2', 'selected by Unicode argument'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '٢' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by Unicode argument' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 5: SELECT rejects an out-of-range MSEQ index instead of reading the draft value (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
   async (imported) => {
     const h = createHarness('U7MseqSelectRange' + imported, imported, (doc) => {
@@ -2295,7 +2327,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 5: SELECT reads MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  'U7 row 5: SELECT reads Unicode MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
   async (imported) => {
     const h = createHarness('U7MseqSelectBr' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -2303,7 +2335,7 @@ test.each([false, true])(
       seq.attributes.TypeOptions = 'MSEQ';
       table.fields = [seq, newField('LABEL', 'Label')];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
-      table.scripts = [script('br', 'BR', `T_SEQ.setValue('2');`)];
+      table.scripts = [script('br', 'BR', `T_SEQ.setValue('٢');`)];
       doc.tables.push(table);
       doc.functions.push(newFunction('FORM', table, 'XF200'));
     });
@@ -2973,6 +3005,74 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 2: visible BYTEA uses the first matching function-field companion before table fallback (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
+  async (imported) => {
+    const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Table extension', 'VARCHAR', 8, true),
+        makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const reference = newTable('FILE_TYPES', 'File types');
+      reference.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 8, true),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'file-type',
+          alias: 'R',
+          target: reference.id,
+          fields: ['REF_ID'],
+          targetFields: ['ID'],
+          displayFields: ['EXT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.fields = [
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: true },
+        { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
+        { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
+        { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
+        { source: 'ATTACHMENTS.REF_ID', caption: 'Reference ID', options: '', visible: true },
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('ATTACH');
+      const submitted = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.REF_ID': '1',
+          'ATTACHMENTS.FILE': 'QVE9PQ==',
+          'ATTACHMENTS.EXT': 'table-extension',
+          'R.EXT': 'reference-extension',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(submitted).values).toMatchObject({
+        'R.EXT': 'reference-extension',
+        'ATTACHMENTS.EXT': 'table-extension',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'RV-u4-12: a hidden BC reference-list setter retains the prior linked key (imported=%s; XF200.java:431,466–467,3274–3276,3499–3529)',
   async (imported) => {
     const h = createHarness('U7ScriptedReferenceList' + imported, imported, (document) => {
@@ -3442,7 +3542,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'review: decimal result-set fixed choices use native scale normalization (imported=%s)',
+  'review: primary numeric result-set choices keep the prior item on a scale mismatch (imported=%s; XF200.java:2868–2878,3499–3505,3534–3537)',
   async (imported) => {
     const h = createHarness('DecimalResultSetChoiceScale' + imported, imported, (document) => {
       const rates = newTable('RATES', 'Rates');
@@ -3480,8 +3580,8 @@ test.each([false, true])(
         new Set(['RATES.AMOUNT']),
         'resultSet',
       );
-      expect(assigned.AMOUNT).toBe('1.2');
-      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('1.2');
+      expect(assigned.AMOUNT).toBe('0.4');
+      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('0.4');
     } finally {
       rules.close();
       db.close();

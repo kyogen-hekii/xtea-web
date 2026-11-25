@@ -2488,7 +2488,7 @@ export class RecordInvocation {
         const source = table.id + '.' + id;
         if (!field || !item || recordInput(field, item).kind !== 'mseq' || codes[source] != null)
           continue;
-        const text = values[id] == null ? '' : String(values[id]);
+        const text = sqlTemporalDigits(values[id] == null ? '' : String(values[id]));
         if (!/^[+-]?\d+$/.test(text)) continue;
         const index = Number(text);
         if (
@@ -2530,7 +2530,7 @@ export class RecordInvocation {
         const field = table.fields.find((field) => field.id === id)!;
         const screenField = fn.fields.find((item) => item.source === source);
         if (code == null && screenField && recordInput(field, screenField).kind === 'mseq') {
-          const text = prepared[id] == null ? '' : String(prepared[id]);
+          const text = sqlTemporalDigits(prepared[id] == null ? '' : String(prepared[id]));
           let index = 0;
           if (/^[-+]?\d+$/.test(text)) {
             const parsed = BigInt(text);
@@ -2928,7 +2928,10 @@ export class RecordInvocation {
       const companion =
         id &&
         byteaCompanionSource(
-          this.ctx.table.fields.map((field) => this.ctx.table.id + '.' + field.id),
+          [
+            ...this.ctx.fn.fields.map((item) => item.source),
+            ...this.ctx.table.fields.map((field) => this.ctx.table.id + '.' + field.id),
+          ],
           id,
         );
       if (companion && companion !== source && Object.hasOwn(values, companion)) {
