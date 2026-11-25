@@ -3796,7 +3796,11 @@ export type SyncOwnedLease = Readonly<{
     approval?: import('./application-workspace-port').WorkspaceStep,
     lane?: 'preview',
   ) => SyncOwnedActionResult<T>;
-  addition: <T>(prepare: () => void, run: (owner: TransactionOwner) => Promise<T>) => Promise<T>;
+  addition: <T>(
+    prepare: () => void,
+    run: (owner: TransactionOwner) => Promise<T>,
+    exits: (value: T) => boolean,
+  ) => Promise<T>;
   dispose: () => void;
 }>;
 export type SyncReadEnding = Readonly<{
@@ -3809,6 +3813,7 @@ type SyncActionEnding = SyncReadEnding &
   Readonly<{
     rewind: () => void;
     close: (origin?: 'statement-rollback') => void;
+    holdAfterDeleteVeto: () => boolean;
     log: (message: string) => void;
     hold: () => SyncOwnedLease;
   }>;
@@ -4220,7 +4225,7 @@ export function withOwnedReadRules<T, Prepared>(
           return failAction(error);
         }
       },
-      addition: async (prepare, run) => {
+      addition: async (prepare, run, exits) => {
         authorize(functionId);
         if (!wait || wait.approvalId || ended || !ownership.workspace)
           throw new StorageError('一括編集の操作は既に終了しています。', 409);
@@ -4241,7 +4246,8 @@ export function withOwnedReadRules<T, Prepared>(
             retire();
             throw new StorageError('一括編集の処理を終了しました。', 409);
           }
-          park();
+          if (exits(value)) retire();
+          else park();
           return value;
         } catch (error) {
           previewTurn = false;
@@ -4268,6 +4274,11 @@ export function withOwnedReadRules<T, Prepared>(
       close: (origin) => {
         closed = true;
         statementRollbackClose = origin === 'statement-rollback';
+      },
+      holdAfterDeleteVeto: () => {
+        const closeOnly = closing;
+        closed = false;
+        return closeOnly;
       },
       log,
       hold: () => {

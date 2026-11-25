@@ -412,7 +412,7 @@ export function createApp(
   };
   const ownedWrite = (
     c: Context<ApplicationEnvironment>,
-    action: 'check' | 'save',
+    action: 'check' | 'save' | 'delete',
     input: AggregateWrite,
   ) => {
     if (store.sessionWorkspaceRootsEnabled) {
@@ -687,6 +687,7 @@ export function createApp(
     ...(options.directAggregate || store.sessionWorkspaceRootsEnabled
       ? ['aggregate/check/approval']
       : []),
+    ...(store.sessionWorkspaceRootsEnabled ? ['aggregate/delete'] : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -1102,6 +1103,14 @@ export function createApp(
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
     },
   );
+  const aggregateDeleteRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/delete',
+    jsonBody(aggregateWriteSchema),
+    (c) => {
+      const result = ownedWrite(c, 'delete', c.req.valid('json'))!;
+      return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+    },
+  );
   const aggregateCloseRoutes = new Hono<ApplicationEnvironment>().post(
     '/api/projects/:id/execute/:functionId/aggregate/close',
     (c) => {
@@ -1127,6 +1136,12 @@ export function createApp(
       '/',
       store.sessionWorkspaceRootsEnabled
         ? aggregateCloseRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled
+        ? aggregateDeleteRoutes
         : new Hono<ApplicationEnvironment>(),
     )
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))

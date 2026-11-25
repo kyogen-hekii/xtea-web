@@ -426,19 +426,35 @@ export class AggregateRowAddition {
   detachUnstarted(execution: AdditionChild) {
     if (this.call?.execution === execution) this.call = undefined;
   }
-  async finish(executionId: string) {
+  async finish(executionId: string, routeWorkspaceExit = false) {
     this.idle(true);
     if (!this.call || this.call.consumed || this.call.execution.state.id !== executionId)
       throw new StorageError('この行追加返信は終了しています。', 409);
     const state = this.call.execution.state;
     try {
+      const target = state.status === 'completed' ? state.result?.RETURN_TO : undefined;
+      if (
+        routeWorkspaceExit &&
+        typeof target === 'string' &&
+        target &&
+        target !== this.frame.functionId
+      ) {
+        this.value.returnTo = target;
+        return this.stateWithoutChild();
+      }
       if (this.call.action === 'prompt')
         return state.status === 'completed' && state.result
           ? await this.completePrompt(state.result)
           : this.stateWithoutChild();
       const rows =
         state.status === 'completed' && state.result
-          ? externalAdditionRows(this.call.action, state.result, this.frame.functionId)
+          ? externalAdditionRows(
+              this.call.action,
+              routeWorkspaceExit && target === ''
+                ? { ...state.result, RETURN_TO: null }
+                : state.result,
+              this.frame.functionId,
+            )
           : [];
       return rows.length ? await this.stage(rows) : this.stateWithoutChild();
     } catch (error) {

@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
+import { newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+import { reportTransactionFixture } from '../../../tests/fixtures/report-transactions';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { setupOwner, createStrongCredential } from './owner-credentials';
@@ -27,6 +29,24 @@ test.each([
   ['conflict', 'runtime'],
   ['epoch', 'owner'],
   ['epoch', 'runtime'],
+  ['timer', 'owner'],
+  ['timer', 'runtime'],
+  ['picker', 'owner'],
+  ['picker', 'runtime'],
+  ['XF110', 'owner'],
+  ['XF110', 'runtime'],
+  ['XF200', 'owner'],
+  ['XF200', 'runtime'],
+  ['XF300', 'owner'],
+  ['XF300', 'runtime'],
+  ['XF310', 'owner'],
+  ['XF310', 'runtime'],
+  ['XF290', 'owner'],
+  ['XF290', 'runtime'],
+  ['XF390', 'owner'],
+  ['XF390', 'runtime'],
+  ['veto', 'owner'],
+  ['veto', 'runtime'],
 ] as const)(
   'W1f real aggregate add %s (%s)',
   async (action, role) => {
@@ -38,6 +58,35 @@ test.each([
     store.enableSessionWorkspaceRoots(() => permitRetry);
     try {
       const lookup = f.dictionary.id;
+      const report =
+        action === 'XF290' || action === 'XF390'
+          ? reportTransactionFixture(
+              'ADDREPORT',
+              false,
+              action === 'XF290' ? 'XF290' : 'XF390-modern',
+            )
+          : undefined;
+      if (report) {
+        f.document.tables.push(...report.document.tables);
+        f.document.functions.push(...report.document.functions);
+        f.document.editorSystem = report.document.editorSystem;
+        f.edit.buttons[0]!.action = `CALL_TO_ADD(${report.report.id}) PUT_FROM(${f.header.id}.YEAR;${f.header.id}.ACCOUNT) PUT_TO(TENANT;KEY)`;
+      }
+      const formChild =
+        action === 'XF110' || action === 'XF200' || action === 'XF300' || action === 'XF310';
+      if (formChild) {
+        const fn = newFunction('CHILD_FORM', f.header, action);
+        if (action === 'XF310') fn.details = structuredClone(f.edit.details);
+        f.document.functions.push(fn);
+        f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id}) PUT_FROM(${f.header.id}.YEAR;${f.header.id}.ACCOUNT) PUT_TO(YEAR;ACCOUNT)`;
+      }
+      if (action === 'timer') f.child.attributes.TimerOption = 'NOW';
+      if (action === 'picker') {
+        f.child.type = 'XF100';
+        f.child.table = f.header.id;
+        f.edit.buttons[0]!.action = `CALL_TO_ADD(${f.child.id}) GET_FROM(ACCOUNT;YEAR) GET_TO(${f.detail.id}.SKU;${f.detail.id}.EDITION)`;
+      }
+      if (action === 'veto') f.edit.buttons.push({ caption: 'Delete', action: 'DELETE' });
       f.child.scripts[0]!.text = `
       var op=instance.createTableOperator('Update','${lookup}');
       op.addKeyValue('STATE','Y'); op.setValueOf('DESCRIPTION','durable child');
@@ -59,6 +108,15 @@ test.each([
         if(op.execute()!==1)throw Error('trial UPDATE');
       }`,
       });
+      if (action === 'picker') f.child.scripts = [];
+      if (action === 'veto')
+        f.header.scripts.push({
+          ...f.child.scripts[0]!,
+          id: 'veto',
+          event: 'BD',
+          phase: '',
+          text: `instance.setErrorAndCloseFunction(); ${f.header.id}_TITLE.setError('veto marker');`,
+        });
       f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.edit.id] }];
       const project = store.create({ name: 'Workspace addition' }).id;
       store.saveApplication(project, 0, f.definition);
@@ -70,6 +128,15 @@ test.each([
         });
       seed(f.header.id, { ...f.key, TITLE: 'original' });
       seed(lookup, { STATE: 'Y', DESCRIPTION: 'seed' });
+      if (report) {
+        const edit = report.document.functions.find(
+          (fn) => fn.type === 'XF200' && fn.table === report.table.id,
+        )!;
+        store.writeApplicationRecord(project, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { TENANT: '2026', KEY: 'A', TITLE: 'Report' },
+        });
+      }
       for (const row of f.candidates) seed(f.source.id, row);
       const password = 'workspace add fixture';
       await setupOwner(root, 'owner', password);
@@ -134,6 +201,27 @@ test.each([
         db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
       const draft = { header: {}, rows: [] };
       const before = receipts();
+      if (action === 'veto') {
+        const deleted = await send(
+          path + '/delete',
+          { ...common, definitionRevision: 1, offerRevision: offer.offerRevision, ...draft },
+          { 'x-xtea-aggregate-owner': offer.frameId, 'x-xtea-aggregate-attempt': randomUUID() },
+        );
+        expect(deleted.status, await deleted.clone().text()).toBe(422);
+        expect(await deleted.json()).toMatchObject({
+          error: expect.stringContaining('veto marker'),
+        });
+        expect((await operation({ action: 'list', draft })).status).toBe(409);
+        expect((await operation({ action: 'finish', executionId: randomUUID() })).status).toBe(409);
+        expect(receipts()).toEqual(before);
+        expect(db.prepare(`SELECT TITLE FROM ${physical(f.header.id)}`).get()?.TITLE).toBe(
+          'original',
+        );
+        expect(
+          (await send(path + '/close', {}, { 'x-xtea-aggregate-owner': offer.frameId })).status,
+        ).toBe(200);
+        return;
+      }
       if (action === 'epoch') {
         const owner = [...(Reflect.get(store, 'sessions') as Map<string, { id: string }>)].find(
           ([key]) => key.includes(headers['x-xtea-tab']),
@@ -196,7 +284,7 @@ test.each([
         intent = await response.json();
       }
       const start =
-        action === 'call' || action === 'conflict'
+        action !== 'prompt'
           ? { action: 'call', button: 0, draft }
           : { action, source: f.header.id + '.TITLE', frameId: offer.frameId, draft };
       const startAttempt = randomUUID();
@@ -207,6 +295,106 @@ test.each([
         intent && { 'x-xtea-detached-request': intent.attemptId },
       );
       expect(request.status, await request.clone().text()).toBe(action === 'conflict' ? 409 : 200);
+      if (report) {
+        const { child } = await request.json();
+        expect(child, JSON.stringify(child)).toMatchObject({
+          status: 'completed',
+          commits: 1,
+          result: { RETURN_CODE: '00' },
+        });
+        if (intent)
+          expect(
+            (
+              await send('session-recovery/confirm', {
+                attemptId: intent.attemptId,
+                runId: child.id,
+              })
+            ).status,
+          ).toBe(200);
+        const finished = await operation({ action: 'finish', executionId: child.id });
+        expect(finished.status, await finished.clone().text()).toBe(200);
+        expect(receipts()).toHaveLength(before.length + 1);
+        return;
+      }
+      if (formChild) {
+        const { child } = await request.json();
+        const kind =
+          action === 'XF110'
+            ? 'selection'
+            : action === 'XF200'
+              ? 'record'
+              : action === 'XF300'
+                ? 'header'
+                : 'aggregate';
+        expect(child, JSON.stringify(child)).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind } },
+        });
+        if (intent)
+          expect(
+            (
+              await send('session-recovery/confirm', {
+                attemptId: intent.attemptId,
+                runId: child.id,
+              })
+            ).status,
+          ).toBe(200);
+        const closed = await send('runs/' + child.id + '/reply', {
+          stepId: child.pending.stepId,
+          values: {},
+          cancel: true,
+        });
+        expect(closed.status, await closed.clone().text()).toBe(200);
+        expect(await closed.json()).toMatchObject({ status: 'completed' });
+        const finished = await operation({ action: 'finish', executionId: child.id });
+        expect(finished.status, await finished.clone().text()).toBe(200);
+        expect(db.prepare(`SELECT COUNT(*) AS n FROM ${physical(f.detail.id)}`).get()?.n).toBe(0);
+        return;
+      }
+      if (action === 'timer' || action === 'picker') {
+        const { child } = await request.json();
+        expect(child).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: action === 'timer' ? 'timerConsole' : 'selection' } },
+        });
+        if (intent)
+          expect(
+            (
+              await send('session-recovery/confirm', {
+                attemptId: intent.attemptId,
+                runId: child.id,
+              })
+            ).status,
+          ).toBe(200);
+        let state = child;
+        if (action === 'timer') {
+          const triggered = await send('runs/' + child.id + '/reply', {
+            stepId: child.pending.stepId,
+            choice: 0,
+            values: {},
+            cancel: false,
+          });
+          expect(triggered.status, await triggered.clone().text()).toBe(200);
+          state = await triggered.json();
+          expect(state.commits).toBe(1);
+        }
+        const selected = state.pending.dialog.page?.records[0];
+        const closed = await send('runs/' + child.id + '/reply', {
+          stepId: state.pending.stepId,
+          ...(action === 'timer'
+            ? { choice: 1 }
+            : { selection: { key: selected.key, revision: selected.revision } }),
+          values: {},
+          cancel: false,
+        });
+        expect(closed.status, await closed.clone().text()).toBe(200);
+        expect(await closed.json()).toMatchObject({ status: 'completed' });
+        const finished = await operation({ action: 'finish', executionId: child.id });
+        expect(finished.status, await finished.clone().text()).toBe(200);
+        expect((await finished.json()).added).toHaveLength(action === 'timer' ? 2 : 1);
+        expect(receipts()).toHaveLength(before.length + 1);
+        return;
+      }
       if (action === 'conflict') {
         const blocked = await request.json();
         expect(blocked).toEqual({
@@ -269,6 +457,10 @@ test.each([
       expect(overlaps.status).toBe(409);
       const finish = { action: 'finish', executionId: child.id };
       const attempt = randomUUID();
+      db.exec(`UPDATE ${physical(f.header.id)} SET TITLE='peer header'`);
+      expect((await operation(finish)).status).toBe(409);
+      expect(receipts()).toHaveLength(before.length + 1);
+      db.exec(`UPDATE ${physical(f.header.id)} SET TITLE='original'`);
       const returned = await operation(finish, attempt);
       expect(returned.status, await returned.clone().text()).toBe(200);
       const state = await returned.json();
@@ -281,22 +473,46 @@ test.each([
       expect(receipts()).toHaveLength(before.length + 1);
       if (action === 'call') {
         const current = await (await send(path, f.key)).json();
-        const saved = await app.request(base + path, {
-          method: 'PUT',
-          headers: {
-            ...headers,
-            'x-xtea-aggregate-owner': offer.frameId,
-            'x-xtea-aggregate-attempt': randomUUID(),
-          },
-          body: JSON.stringify({
-            ...common,
-            ...state.draft,
-            revision: current.revision,
-            offerRevision: current.offerRevision,
-            definitionRevision: 1,
-          }),
+        const writeAttempt = randomUUID();
+        const save = (extra = {}) =>
+          app.request(base + path, {
+            method: 'PUT',
+            headers: {
+              ...headers,
+              'x-xtea-aggregate-owner': offer.frameId,
+              'x-xtea-aggregate-attempt': writeAttempt,
+              ...extra,
+            },
+            body: JSON.stringify({
+              ...common,
+              ...state.draft,
+              revision: current.revision,
+              offerRevision: current.offerRevision,
+              definitionRevision: 1,
+            }),
+          });
+        db.exec(`UPDATE ${physical(lookup)} SET DESCRIPTION='peer during SAVE'`);
+        const failed = await save();
+        expect(failed.status, await failed.clone().text()).toBe(409);
+        const conflict = await failed.json();
+        expect(conflict).toMatchObject({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
         });
+        expect(await (await save()).json()).toEqual(conflict);
+        expect(db.prepare(`SELECT SKU FROM ${physical(f.detail.id)}`).all()).toEqual([]);
+        expect(receipts()).toHaveLength(before.length + 1);
+        expect(rows()).toEqual([{ DESCRIPTION: 'peer during SAVE' }]);
+        db.exec(`UPDATE ${physical(lookup)} SET DESCRIPTION='durable child'`);
+        const retry = {
+          'x-xtea-aggregate-checkpoint': conflict.checkpointId,
+          'x-xtea-aggregate-retry': randomUUID(),
+        };
+        expect((await save(retry)).status).toBe(401);
+        permitRetry = true;
+        const saved = await save(retry);
         expect(saved.status, await saved.clone().text()).toBe(200);
+        expect(await (await save(retry)).json()).toEqual(await saved.clone().json());
         expect(await saved.json()).toMatchObject({ kind: 'updated' });
         expect(
           db.prepare(`SELECT SKU FROM ${physical(f.detail.id)} ORDER BY SKU`).all(),

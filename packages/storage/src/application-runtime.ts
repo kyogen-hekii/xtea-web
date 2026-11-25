@@ -7349,7 +7349,7 @@ export function openSyncAggregateOwner(
       const turns = new Map<
         string,
         {
-          action: 'check' | 'save';
+          action: 'check' | 'save' | 'delete';
           input: AggregateWrite;
           result: SyncAggregateOutcome;
           original?: SyncAggregateOutcome;
@@ -7367,6 +7367,7 @@ export function openSyncAggregateOwner(
       let removal: ReturnType<typeof directRemovalContinuation> | undefined;
       let removalAttempt: string | undefined;
       let ended = false;
+      let vetoed = false;
       let offer: AppAggregate = frame.restore();
       let staged: AppAggregate | undefined;
       const previews = new Map<
@@ -7391,7 +7392,8 @@ export function openSyncAggregateOwner(
             !isDeepStrictEqual(launchIdentity(entered), expectedLaunch))
         )
           throw new StorageError('表示された一括編集画面を読み直してください。', 409);
-        if (ended) throw new StorageError('表示された一括編集画面は終了しています。', 409);
+        if (ended || vetoed)
+          throw new StorageError('表示された一括編集画面は終了しています。', 409);
         const rowAddition = addition?.state();
         return {
           ...structuredClone(offer),
@@ -7446,6 +7448,7 @@ export function openSyncAggregateOwner(
           if (
             !ownership.workspace ||
             ended ||
+            vetoed ||
             blocked ||
             removal ||
             additionWork ||
@@ -7483,7 +7486,7 @@ export function openSyncAggregateOwner(
                   result = rows.cancel(request.offerId);
                   break;
                 case 'finish':
-                  result = await rows.finish(request.executionId);
+                  result = await rows.finish(request.executionId, true);
                   break;
                 case 'call':
                 case 'prompt': {
@@ -7507,9 +7510,10 @@ export function openSyncAggregateOwner(
                   return rows.state();
                 }
               }
-              offer = frame.restore();
+              if (!result.returnTo) offer = frame.restore();
               return result;
             },
+            (result) => !!result.returnTo,
           );
           additionWork = work;
           additions.set(attempt, { input: request, result: delivery.promise });
@@ -7530,6 +7534,7 @@ export function openSyncAggregateOwner(
           if (
             !ownership.workspace ||
             ended ||
+            vetoed ||
             blocked ||
             removal ||
             additionWork ||
@@ -7595,7 +7600,7 @@ export function openSyncAggregateOwner(
           return result;
         },
         run(
-          action: 'check' | 'save',
+          action: 'check' | 'save' | 'delete',
           requestId: string,
           input: AggregateWrite,
           recoverOnly = false,
@@ -7609,6 +7614,7 @@ export function openSyncAggregateOwner(
           }
           if (
             recoverOnly ||
+            vetoed ||
             blocked ||
             removal ||
             ended ||
@@ -7649,7 +7655,7 @@ export function openSyncAggregateOwner(
           }
           const result = lease.act(
             () => {
-              if (!operations[action])
+              if (!operations[action] || (action === 'delete' && !ownership.workspace))
                 throw new StorageError('この一括編集では実行できない操作です。', 422);
               if (
                 request.rows.some(
@@ -7664,7 +7670,12 @@ export function openSyncAggregateOwner(
             (image) => {
               const before =
                 ownership.workspace && action === 'check' ? aggregateSqlChanges(db) : undefined;
-              const result = frame.runDirectWrite(action, request, ending, image);
+              const result =
+                action === 'delete'
+                  ? frame.runDirectDelete(request, ending, () => {
+                      vetoed = ending.holdAfterDeleteVeto();
+                    })
+                  : frame.runDirectWrite(action, request, ending, image);
               if (before !== undefined && aggregateSqlChanges(db) === before)
                 result.checkpoint = false;
               if (!ending.isClosed() && !result.retire) staged = frame.restore();
@@ -7688,7 +7699,7 @@ export function openSyncAggregateOwner(
             retryId: string;
             authorize: (conflict: WorkspaceMergeConflict) => void;
           },
-          expected?: { action: 'check' | 'save'; input: AggregateWrite },
+          expected?: { action: 'check' | 'save' | 'delete'; input: AggregateWrite },
         ): SyncAggregateOutcome {
           lease.authorize();
           const prior = turns.get(requestId);
@@ -8805,6 +8816,44 @@ export class AggregateFrame {
     );
     // 1752 follows the header AU even after a caught detail statement rejection.
     return result.rejectionCode === '99' ? 'head-rejected' : 'updated';
+  }
+
+  runDirectDelete(
+    input: AggregateWrite,
+    ending: SyncReadEnding & { rewind: () => void },
+    onVeto: () => void,
+  ): { value?: SyncAggregateValue; checkpoint?: boolean; retire?: boolean } {
+    try {
+      const deleted = runRuleSteps(
+        this.rules,
+        aggregateDeleteSteps(this.db, input, this, structuredClone(this.accepted)),
+      );
+      if (!deleted && !ending.isClosed())
+        throw terminalHostError(new Error('Header DELETE did not finish.'));
+      if (ending.isClosed()) {
+        ending.rewind();
+        return {};
+      }
+      validateReturnMap(this.rules.snapshotMaps(true).returnMap, this.functionId);
+      return { value: { kind: 'updated', key: input.key }, checkpoint: true, retire: true };
+    } catch (error) {
+      if (error instanceof AggregateDeleteVeto) {
+        ending.rewind();
+        onVeto();
+        return {
+          value: {
+            kind: 'invalid',
+            message: error.message,
+            ...(error.field && { field: error.field }),
+          },
+        };
+      }
+      if (isOrdinaryScriptFault(error)) {
+        ending.onFault(error);
+        return {};
+      }
+      throw error;
+    }
   }
 
   /** Sync CHECK/SAVE uses the 10b rule/DML plan, not the legacy wrapper that

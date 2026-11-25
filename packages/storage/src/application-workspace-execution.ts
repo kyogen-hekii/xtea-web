@@ -121,6 +121,7 @@ export class WorkspaceExecution {
       | 'consoleClock'
       | 'bindDetachedTimer'
       | 'parent'
+      | 'reports'
       | 'assertAggregateOffer'
     >,
 

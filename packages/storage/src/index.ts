@@ -3797,15 +3797,20 @@ export class ProjectStore {
         authorize();
         if (
           !document.functions.some(
-            (fn) => fn.id === call.functionId && fn.type === 'XF000' && !fn.attributes.TimerOption,
+            (fn) =>
+              fn.id === call.functionId &&
+              ['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(
+                fn.type,
+              ),
           )
         )
           throw new StorageError('行追加の子機能はワークスペース実行に未対応です。', 422);
         const design = this.application(project);
         const active = { document, revision: session.revision, session };
-        const authorizeChild = () => {
+        let heldTimer = false;
+        const authorizeChild = (detached = false) => {
           authorize();
-          if (this.workspaceAggregates.get(key)?.frameId !== frameId)
+          if (!detached && !heldTimer && this.workspaceAggregates.get(key)?.frameId !== frameId)
             throw new StorageError('一括編集の取引が終了しています。', 409);
         };
         const execution = new WorkspaceExecution(
@@ -3814,9 +3819,19 @@ export class ProjectStore {
             document,
             coordinator: registration.coordinator,
             parent,
+            reports: true,
+            consoleClock: {
+              now: this.timerClock,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
             classifyOperator: classifyTableOperatorConstruction,
+            bindDetachedTimer: (view) => {
+              authorizeChild(true);
+              bindSession(view, session, document, preparation);
+              bindTransactionGuard(view, () => authorizeChild(true));
+            },
             authorize: (phase, fn, conflict) => {
-              authorizeChild();
+              authorizeChild(phase === 'timer' || phase === 'replay');
               if (
                 phase === 'retry' &&
                 (!conflict ||
@@ -3831,6 +3846,16 @@ export class ProjectStore {
           (state) => this.finishExecution(state.id),
           (receipt) => {
             if (receipt.changedRows) this.invalidateListingCache(project);
+          },
+          () => {
+            authorizeChild(true);
+            if (this.workspaceTurns.has(key) || this.runningProjects.has(project)) return;
+            heldTimer = true;
+            this.workspaceTurns.set(key, project);
+            return () => {
+              heldTimer = false;
+              this.workspaceTurns.delete(key);
+            };
           },
         );
         execution.state.aggregateOwner = { functionId, key: structuredClone(input) };

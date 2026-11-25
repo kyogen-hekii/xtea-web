@@ -132,7 +132,7 @@ export function classifyRuntimeProjectRoute(
     (privateRecordPatch && method === 'PATCH' && operation === 'records') ||
     (privateCheckpointRetry &&
       method === 'POST' &&
-      ['aggregate/check/approval', 'aggregate/close'].includes(operation))
+      ['aggregate/check/approval', 'aggregate/close', 'aggregate/delete'].includes(operation))
   )
     return { kind: 'function', functionId, operation };
   if (
