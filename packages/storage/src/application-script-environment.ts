@@ -886,6 +886,12 @@ export function scriptHostEnvironment(
     const session = new Proxy({ createTableOperator: ${
       ownerlessLogin
         ? `(operation,table)=>{
+          // Only a value in this VM's replay WeakMap can retain a plan. Keep
+          // the carrier itself so execute() uses the existing host replay.
+          if(table===undefined && __sqlReplay.has(operation))
+            return new TableOperator(__loginOperatorToken,{
+              operation:__sqlReplay.operation(operation),tableId:__sqlReplay.table(operation),form:{kind:'sql',text:operation},
+            });
           const form=table===undefined ? {kind:'sql',text:__wireString(operation)} : {kind:'named',operation:__wireString(operation),tableId:__wireString(table)};
           const binding=__adapterBridge(__constructLoginOperator,()=>__hostWireJSON(form),__nativeParse);
           return binding===null ? null : new TableOperator(__loginOperatorToken,{...binding,form});

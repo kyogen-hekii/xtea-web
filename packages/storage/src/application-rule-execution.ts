@@ -1217,7 +1217,13 @@ export class RuleExecution {
             receiver: 'session',
             form,
           });
-          if (result.outcome === 'refusal') throw result.error;
+          if (result.outcome === 'refusal') {
+            // Publish only the classifier's actionable diagnostic. The public
+            // runtime route redacts StorageErrors and hides unexpected failures.
+            const error = new StorageError(result.error.message, 422);
+            error.cause = result.error;
+            throw terminalHostError(error);
+          }
           // No owner to signal, no Map to update and no turn to rewind.
           return result.outcome === 'constructor-failure' ? null : result;
         },
