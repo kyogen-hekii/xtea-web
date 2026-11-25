@@ -2833,10 +2833,16 @@ export class RuleExecution {
   setupByteaTypes(scope: RecordValues) {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
     const ownerFunction = this.document.functions.find((fn) => fn.id === this.functionId);
+    const owner = ownerFunction?.type ?? '';
+    const ownerTable = ownerFunction && this.document.tables.find((table) => table.id === ownerFunction.table);
     const fieldSources =
-      owner === 'XF200' ? (ownerFunction?.fields.map((field) => field.source) ?? []) : [];
+      owner === 'XF200'
+        ? [
+            ...(ownerFunction?.fields.map((field) => field.source) ?? []),
+            ...(ownerTable ? ownerTable.fields.map((field) => ownerTable.id + '.' + field.id) : []),
+          ]
+        : [];
     const text = this.stringResult(
       () => this.trustedExpression`__hostWireJSON((()=>{
       const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={}, fieldSources=${fieldSources};

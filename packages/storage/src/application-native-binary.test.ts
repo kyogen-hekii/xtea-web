@@ -12,12 +12,15 @@ import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 
-function definition(imported: boolean): ModelDocument {
+function definition(imported: boolean, includeFunctionCompanion = true): ModelDocument {
   if (imported) {
     const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/><Tab Order="1" Caption="Main"><TabField Order="1" DataSource="RECORDS.RAW"/></Tab></Function></System>`;
+    const definitionXml = includeFunctionCompanion
+      ? xml
+      : xml.replace('<Field DataSource="RECORDS.KIND"/>', '');
     const { bundle, sources } = importLegacyFiles({
       name: 'native',
-      files: [{ name: 'native.xeaf', base64: Buffer.from(xml).toString('base64') }],
+      files: [{ name: 'native.xeaf', base64: Buffer.from(definitionXml).toString('base64') }],
     });
     return applicationFromLegacy(
       bundle,
@@ -36,7 +39,10 @@ function definition(imported: boolean): ModelDocument {
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
-  document.functions = [newFunction('EDIT', table, 'XF200')];
+  const edit = newFunction('EDIT', table, 'XF200');
+  if (!includeFunctionCompanion)
+    edit.fields = edit.fields.filter((field) => field.source !== 'RECORDS.KIND');
+  document.functions = [edit];
   return document;
 }
 
@@ -182,12 +188,11 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'RV-u7-2: a visible BYTEA links only a companion field in its function field list (imported=%s; XF200.java:436–439,2924–2930)',
+  'RV-u7-2: a visible BYTEA links a hidden primary-table companion omitted from function fields (imported=%s; XF200.java:565–570,773–777,2924–2930; XFUtility.java:4076–4095)',
   (imported) => {
-    const document = definition(imported);
+    const document = definition(imported, false);
     const table = document.tables[0]!;
     const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
-    screen.fields = screen.fields.filter((field) => field.source !== 'RECORDS.KIND');
     const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bytea-field-order-')));
     const id = store.create({ name: 'BYTEA companion field list' }).id;
     store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
@@ -230,7 +235,7 @@ test.each([false, true])(
         undefined,
         scope,
       );
-      expect(scope['RECORDS.KIND']).toBe('png');
+      expect(scope['RECORDS.KIND']).toBe('');
     } finally {
       rules.close();
       db.close();

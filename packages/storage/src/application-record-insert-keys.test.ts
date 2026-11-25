@@ -3056,7 +3056,6 @@ test.each([false, true])(
         values: {
           ...keyComboDialog(state).values,
           'ATTACHMENTS.ID': '1',
-          'ATTACHMENTS.REF_ID': '1',
           'ATTACHMENTS.FILE': 'QVE9PQ==',
           'ATTACHMENTS.EXT': 'table-extension',
           'R.EXT': 'reference-extension',
