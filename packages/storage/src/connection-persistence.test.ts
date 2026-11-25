@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -92,8 +93,14 @@ for (const replaceFolder of [false, true])
     open(path).close();
     registerPersistentDataScope(path, oldScope);
     const before = statSync(path, { bigint: true });
-    rmSync(replaceFolder ? dirname(path) : path, { recursive: replaceFolder });
-    if (replaceFolder) mkdirSync(dirname(path));
+    const original = replaceFolder ? dirname(path) : path;
+    const displaced = original + '.previous';
+    // Keep the old inode allocated until the replacement has a distinct identity.
+    renameSync(original, displaced);
+    if (replaceFolder) {
+      roots.push(displaced);
+      mkdirSync(dirname(path));
+    }
     const replacement = open(path);
     const after = statSync(path, { bigint: true });
     expect([after.dev, after.ino, after.birthtimeNs]).not.toEqual([
