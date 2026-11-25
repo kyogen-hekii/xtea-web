@@ -140,18 +140,30 @@ function draftFromSnapshot(snapshot: AppAggregate): AggregateWrite {
 for (const imported of [false, true])
   test.each([
     'save open',
+    'save conflict',
     'save closing',
     'save BU catch',
+    'save NEW BC catch',
+    'save validation open',
+    'save validation closing',
+    'save invalid queue',
     'save AU throw',
+    'save oversized wire',
     'save header count',
     'save detail update count',
     'save detail insert count',
+    'save generated duplicate',
+    'save insert metadata fault',
     'save transaction lost',
+    'delete No',
     'delete AD close',
+    'delete header count',
     'delete AD throw',
     'delete conflict',
     'delete invalid wire',
+    'delete oversized wire',
     'veto open',
+    'veto retry',
     'veto EXIT',
     'veto MENU',
     'veto DELETE',
@@ -161,7 +173,23 @@ for (const imported of [false, true])
     const f = aggregateNumberingDeleteFixture();
     const deleting = !scenario.startsWith('save');
     const veto = scenario.startsWith('veto');
-    const closeOnly = veto && scenario !== 'veto open';
+    const retryVeto = scenario === 'veto retry';
+    const closeOnly = veto && scenario !== 'veto open' && !retryVeto;
+    const localBC = scenario === 'save NEW BC catch';
+    const validation = scenario.startsWith('save validation');
+    const validationClosing = scenario === 'save validation closing';
+    const invalidQueue = scenario === 'save invalid queue';
+    const declined = scenario === 'delete No';
+    const rejectDelete = scenario === 'delete header count';
+    const duplicate = scenario === 'save generated duplicate';
+    const metadata = scenario === 'save insert metadata fault';
+    const oversized = scenario.endsWith('oversized wire');
+    const saveConflict = scenario === 'save conflict';
+    const reverseQueue = scenario === 'delete conflict';
+    const conflictExpected = saveConflict || reverseQueue;
+    const largeReturn = `var shared={text:'x'.repeat(512)};
+      for(var i=0;i<18;i++) shared={left:shared,right:shared};
+      instance.getReturnMap().put('HUGE',shared);`;
     const rejectDetailUpdate = scenario === 'save detail update count';
     const rejectDetailInsert = scenario === 'save detail insert count';
     const rejectHeader = scenario === 'save header count';
@@ -184,7 +212,14 @@ for (const imported of [false, true])
       const returned=session.executeFunction('Aggregate',instance.getParmMap());
       instance.getReturnMap().put('CODE',returned.get('RETURN_CODE'));
       instance.getReturnMap().put('END',returned.get('END'));
-      instance.getReturnMap().put('ROUTE',returned.get('RETURN_TO'));`,
+      instance.getReturnMap().put('ROUTE',returned.get('RETURN_TO'));
+      ${localBC ? "instance.getReturnMap().put('BC',returned.get('BC'));" : ''}
+      ${
+        scenario === 'delete conflict'
+          ? `var alias=instance.getParmMap().get('child alias');
+        instance.getReturnMap().put('ALIAS_OK',alias===returned && alias.get('RETURN_CODE')==='30');`
+          : ''
+      }`,
       ),
     ];
     f.document.tables.push(tail);
@@ -197,9 +232,23 @@ for (const imported of [false, true])
         `if(Documents_TITLE.value==='draft') {
         instance.setStatusMessage('H/BU');
         ${scenario === 'save closing' ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
-        ${scenario === 'save BU catch' ? "throw Error('local BU fault');" : ''}
+        ${localBU ? "throw Error('local BU fault');" : ''}
+        ${validation ? "Documents_TITLE.setError('validation veto');" : ''}
+        ${validationClosing ? 'instance.setErrorAndCloseFunction();' : ''}
       }`,
       ),
+      ...(validation
+        ? [
+            script(
+              'summary-validation',
+              'BU',
+              'AS()',
+              `if(Documents_TITLE.value==='draft') {
+        instance.setStatusMessage('H/AS'); instance.getReturnMap().put('END','after validation');
+      }`,
+            ),
+          ]
+        : []),
       script(
         'after-update',
         'AU',
@@ -207,7 +256,9 @@ for (const imported of [false, true])
         `
         instance.setStatusMessage('H/AU'); instance.getReturnMap().put('END','after AU');
         Documents_TITLE.setError('AU count ignored');
-        ${scenario === 'save AU throw' ? "throw Error('outer AU fault');" : "instance.getReturnMap().put('RETURN_CODE','99');"}`,
+        ${scenario === 'save AU throw' ? "throw Error('outer AU fault');" : "instance.getReturnMap().put('RETURN_CODE','99');"}
+        ${saveConflict ? "instance.getReturnMap().remove('RETURN_CODE');" : ''}
+        ${!deleting && oversized ? largeReturn : ''}`,
       ),
       script(
         'before-delete',
@@ -215,7 +266,7 @@ for (const imported of [false, true])
         '',
         `
         instance.setStatusMessage('H/BD'); instance.getReturnMap().put('END','header BD');
-        ${veto ? "Documents_TITLE.setError('header veto');" : ''}`,
+        ${veto ? `${retryVeto ? "if(Documents_TITLE.value!=='retry') " : ''} Documents_TITLE.setError('header veto');` : ''}`,
       ),
       script(
         'after-delete',
@@ -226,6 +277,8 @@ for (const imported of [false, true])
         Documents_TITLE.setError('AD count ignored');
         ${scenario === 'delete AD close' ? 'instance.setErrorAndCloseFunction();' : ''}
         ${scenario === 'delete AD throw' ? "throw Error('outer AD fault');" : ''}
+        ${deleting && oversized ? largeReturn : ''}
+        ${scenario === 'delete conflict' ? "instance.getParmMap().put('child alias',instance.getReturnMap());" : ''}
         ${
           invalidWire
             ? `Object.defineProperty(instance.getReturnMap().data, 'ILLEGAL', {
@@ -245,11 +298,32 @@ for (const imported of [false, true])
         instance.setStatusMessage('D/AU'+String(Entries_POS.value));
         Entries_TEXT.setError('AU count ignored');`,
       ),
+      ...(localBC
+        ? [
+            script(
+              'new-bc-fault',
+              'BC',
+              'BR()',
+              `if (Entries_TEXT.value==='bc fault') {
+          instance.setStatusMessage('D/BC'); instance.getReturnMap().put('BC','kept');
+          Entries_TEXT.value='BC edited'; throw Error('local NEW BC fault');
+        }`,
+            ),
+            script(
+              'new-bc-unreached',
+              'BC',
+              'AR()',
+              `if(Entries_TEXT.value==='BC edited') instance.setStatusMessage('D/BC AR');`,
+            ),
+          ]
+        : []),
       script(
         'detail-create',
         'AC',
         '',
-        "if(Entries_TEXT.value==='new detail') instance.setStatusMessage('D/AC');",
+        `
+        if(Entries_TEXT.value==='new detail' || Entries_TEXT.value==='BC edited')
+          instance.setStatusMessage('D/AC '+Entries_TEXT.value);`,
       ),
       script('queued-only', 'BD', 'BR()', "throw Error('replayed removal admission');"),
       script(
@@ -306,9 +380,18 @@ for (const imported of [false, true])
       if (rejectDetailUpdate || rejectDetailInsert)
         db.exec(`CREATE TRIGGER skip_d BEFORE ${rejectDetailUpdate ? 'UPDATE' : 'INSERT'} ON ${table('Entries')}
         WHEN NEW.TEXT='${rejectDetailUpdate ? 'draft 1' : 'new detail'}' BEGIN SELECT RAISE(ABORT,'native count rejection'); END;`);
+      if (rejectDelete)
+        db.exec(`CREATE TRIGGER skip_delete BEFORE DELETE ON ${table('Documents')}
+        WHEN OLD.REGION='north' BEGIN SELECT RAISE(IGNORE); END;`);
+      if (metadata)
+        db.exec(`CREATE TRIGGER fail_version BEFORE INSERT ON xtea_app_versions
+        WHEN NEW.table_id='Entries' AND NEW.record_key='["north","A","3"]'
+        BEGIN SELECT RAISE(ABORT,'version write failed'); END;`);
       const read = (view: DatabaseSync) => ({
         rows: ['Documents', 'Entries', 'WRITE_TAIL'].map((name) =>
-          view.prepare(`SELECT * FROM ${table(name)} ORDER BY 1,2`).all(),
+          view
+            .prepare(`SELECT * FROM ${table(name)} ORDER BY 1,2${name === 'Entries' ? ',3' : ''}`)
+            .all(),
         ),
         audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
         versions: view
@@ -341,10 +424,12 @@ for (const imported of [false, true])
       );
       const phases: string[] = [];
       let durable!: ReturnType<typeof read>;
-      let confirmation = 0;
+      const admissions: string[] = [];
       let refusedInput = 0;
       let actionDelivered = false;
-      let deleteExports = 0;
+      let projectionCount = () => 0;
+      let conflictedView: ReturnType<typeof read> | undefined;
+      const deleteOrder = reverseQueue ? [2, 1] : [1, 2];
       const run = new BorrowedXf000Execution(
         {
           document,
@@ -364,13 +449,8 @@ for (const imported of [false, true])
               const { rules, run: check, retainAggregate } = register(receiver);
               const live = () => tx.manual(owner, read);
               durable = read(observer);
-              const exportDelete = rules.finalizeDeleteReturn.bind(rules);
-              vi.spyOn(rules, 'finalizeDeleteReturn').mockImplementation(() => {
-                deleteExports++;
-                expect(workspace.receipts).toHaveLength(2);
-                expect(live()).toEqual(read(observer));
-                return exportDelete();
-              });
+              const projectionSpy = vi.spyOn(rules, 'projectOffer');
+              projectionCount = () => projectionSpy.mock.calls.length;
               expect(durable.rows[2]).toEqual([{ ID: 1, UPDCOUNTER: 0 }]);
               expect(live().rows[2]!.map((row) => row.ID)).toEqual([1, 2]);
               await rules.enableAsync(
@@ -378,10 +458,8 @@ for (const imported of [false, true])
                   if (action !== 'status') throw Error('Unexpected retained write control');
                   const phase = String(args[0]);
                   phases.push(phase);
-                  if (phase === 'H/AD' && scenario === 'delete conflict')
-                    workspace.conflicts.remaining = 1;
-                  if (phase === 'H/BD' || phase === 'H/AU') {
-                    expect(read(observer)).toEqual(durable);
+                  expect(read(observer)).toEqual(durable);
+                  const insert = (sqlText: string) =>
                     expect(
                       tx.manual(owner, (view) =>
                         executeTableOperator(
@@ -395,13 +473,24 @@ for (const imported of [false, true])
                             order: '',
                             distinct: false,
                             sqlConstructor: true,
-                            sqlText: 'INSERT INTO WRITE_TAIL(ID) VALUES (3)',
+                            sqlText,
                           },
                           fn.id,
                         ),
                       ),
                     ).toBe(1);
+                  if ((phase === 'H/AD' && reverseQueue) || (phase === 'H/AU' && saveConflict))
+                    workspace.conflicts.remaining = 1;
+                  if (phase === 'D/AU1' && duplicate)
+                    insert(
+                      `INSERT INTO "Entries" (AREA,BOOK,POS,TEXT) VALUES ('north','A',3,'from AU')`,
+                    );
+                  if (phase === 'D/AU2' && duplicate) {
+                    expect(live().rows[2]).toEqual(durable.rows[2]);
+                    expect(live().rows[1]!.some((row) => row.TEXT === 'from AU')).toBe(false);
                   }
+                  if (phase === 'H/BD' || phase === 'H/AU' || phase === 'H/AS')
+                    insert('INSERT INTO WRITE_TAIL(ID) VALUES (3)');
                   return null;
                 },
                 undefined,
@@ -424,8 +513,10 @@ for (const imported of [false, true])
               });
               const act = retainAggregate(frame, () => closing);
               const draft = draftFromSnapshot(frame.restore());
-              if (deleting)
-                for (const [index, row] of frame.snapshot.rows.entries()) {
+              if (deleting || invalidQueue) {
+                const entries = [...frame.snapshot.rows.entries()];
+                if (reverseQueue) entries.reverse();
+                for (const [index, row] of invalidQueue ? entries.slice(0, 1) : entries) {
                   // Trusted existing CURRENT queue: stage 11 owns its admission.
                   // DELETE must consume it without rerunning its BD references/AS.
                   const table = document.tables.find(({ id }) => id === 'Entries')!;
@@ -446,35 +537,76 @@ for (const imported of [false, true])
                       scopeWrites: {},
                     },
                   });
-                  draft.rows[index]!.operation = 'delete';
+                  if (deleting) draft.rows[index]!.operation = 'delete';
                 }
-              else {
+              }
+              if (!deleting) {
                 draft.header.TITLE = 'draft';
                 for (const [index, row] of draft.rows.entries())
                   row.values.TEXT = 'draft ' + (index + 1);
-                if (rejectDetailInsert)
-                  draft.rows.unshift({ operation: 'create', values: { TEXT: 'new detail' } });
+                if (rejectDetailInsert || localBC)
+                  draft.rows.unshift({
+                    operation: 'create',
+                    values: { TEXT: localBC ? 'bc fault' : 'new detail' },
+                  });
+                if (duplicate || metadata)
+                  draft.rows.splice(1, 0, { operation: 'create', values: { TEXT: 'new detail' } });
+                if (invalidQueue) draft.rows[1]!.operation = 'delete';
               }
-              const result = await act(
-                deleting
-                  ? {
+              const before = live();
+              const queue = structuredClone([...frame.removedRows]);
+              const submit = (current: AggregateWrite) => {
+                const readInput = () => {
+                  admissions.push('input');
+                  return () => current;
+                };
+                return deleting
+                  ? act({
+                      // Preserve the lazy input slot even when confirming No.
+                      get input() {
+                        return readInput();
+                      },
                       kind: 'delete',
-                      input: () => draft,
                       confirm: async () => {
-                        confirmation++;
-                        const step = { stepId: 'confirm-delete', revision: draft.revision };
+                        admissions.push('confirm');
+                        const step = {
+                          stepId: 'confirm-delete-' + admissions.length,
+                          revision: frame.snapshot.revision,
+                        };
                         const parked = tx.wait(owner, step);
                         if (parked.kind !== 'waiting') throw Error('could not park DELETE');
                         expect(read(observer)).toEqual(durable);
                         expect(
                           tx.resume(owner, { ...step, epoch: parked.retained.epoch }).kind,
                         ).toBe('resumed');
-                        return true;
+                        return !declined;
                       },
-                    }
-                  : { kind: 'save', input: () => draft },
-              );
+                    })
+                  : act({
+                      kind: 'save',
+                      get input() {
+                        return readInput();
+                      },
+                    });
+              };
+              let result = await submit(draft);
               actionDelivered = true;
+              if (declined || invalidQueue || (validation && !validationClosing)) {
+                if (declined) expect(result).toEqual({ kind: 'declined' });
+                else
+                  expect(result).toMatchObject({
+                    kind: 'refused',
+                    error: {
+                      message: invalidQueue
+                        ? '明細削除には現在の行の承認が必要です。'
+                        : 'validation veto',
+                    },
+                  });
+                expect([...frame.removedRows]).toEqual(queue);
+                if (!validation) expect(live()).toEqual(before);
+                else expect(live()).toEqual(read(observer));
+                result = await act({ kind: 'exit' });
+              }
               if (veto) {
                 expect(result).toMatchObject({
                   kind: 'vetoed',
@@ -483,6 +615,18 @@ for (const imported of [false, true])
                 });
                 expect(live()).toEqual(durable);
                 expect(read(observer)).toEqual(durable);
+                expect(workspace.receipts).toHaveLength(1);
+                expect([...frame.removedRows]).toEqual(queue);
+                if (retryVeto) {
+                  if (result.kind !== 'vetoed') throw Error('expected a retryable offer');
+                  const corrected = draftFromSnapshot(result.offer);
+                  corrected.header.TITLE = 'retry';
+                  for (const row of corrected.rows) row.operation = 'delete';
+                  const saved = await submit(corrected);
+                  if (saved.kind !== 'closed')
+                    throw Error('expected successful retry, got ' + saved.kind);
+                  return saved.result;
+                }
                 if (scenario === 'veto DELETE') {
                   await act({
                     kind: 'delete',
@@ -528,51 +672,78 @@ for (const imported of [false, true])
         f.key,
       );
       let result = await run.start();
-      if (scenario === 'delete conflict') {
+      if (conflictExpected) {
         if (result.kind !== 'merge-conflict')
-          throw Error('Expected DELETE conflict, got ' + result.kind);
+          throw Error('Expected write conflict, got ' + result.kind);
         expect(actionDelivered).toBe(false);
-        expect(deleteExports).toBe(0);
         expect(workspace.receipts).toHaveLength(1);
         expect(read(observer)).toEqual(durable);
-        expect(read(db).rows[0]!.map(({ REGION }) => REGION)).toEqual(['south']);
+        conflictedView = read(db);
+        expect(
+          conflictedView.rows[0]!.filter(({ REGION }) => REGION === 'north').map(
+            ({ TITLE }) => TITLE,
+          ),
+        ).toEqual(saveConflict ? ['draft'] : []);
+        const serialized = projectionCount();
         expect(await run.start()).toBe(result);
         const conflict = result.conflict;
-        result = await run.retryCheckpoint('retry DELETE', conflict);
-        expect(await run.retryCheckpoint('retry DELETE', conflict)).toBe(result);
+        result = await run.retryCheckpoint('retry write', conflict);
+        expect(await run.retryCheckpoint('retry write', conflict)).toBe(result);
+        expect(projectionCount()).toBe(serialized);
+        expect(workspace.commits.map(({ checkpointId }) => checkpointId).slice(1)).toEqual([
+          conflict.checkpoint.checkpointId,
+          conflict.checkpoint.checkpointId,
+        ]);
       }
       const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK'].includes(scenario);
-      if (refused || loseTransaction || invalidWire) {
+      if (refused || loseTransaction || invalidWire || oversized || metadata) {
         expect(result.kind).toBe('failed');
         if (result.kind !== 'failed') throw Error('expected refusal');
         expect(isTerminalHostError(result.error)).toBe(true);
-        expect(result.error.message).toContain(
-          refused
-            ? '終了待ち状態'
-            : loseTransaction
-              ? 'write lost its transaction'
-              : 'property ILLEGAL',
-        );
+        if (oversized) {
+          expect(result.error.message).toMatch(/memory|interrupt|上限|中断/i);
+          expect(workspace.commits).toHaveLength(1); // No merge request after failed preflight.
+        } else
+          expect(result.error.message).toContain(
+            refused
+              ? '終了待ち状態'
+              : loseTransaction
+                ? 'write lost its transaction'
+                : metadata
+                  ? 'version write failed'
+                  : 'property ILLEGAL',
+          );
       } else {
         if (result.kind === 'failed') throw result.error;
-        const code = veto
-          ? '21'
-          : ['save header count', 'save AU throw', 'delete AD close', 'delete AD throw'].includes(
-                scenario,
-              )
+        const code =
+          rejectHeader ||
+          rejectDelete ||
+          validationClosing ||
+          ['save AU throw', 'delete AD close', 'delete AD throw'].includes(scenario)
             ? '99'
-            : deleting
-              ? '30'
-              : '20';
+            : (veto && !retryVeto) || declined || validation || invalidQueue
+              ? '21'
+              : deleting
+                ? '30'
+                : '20';
+        const end = validation
+          ? 'after validation'
+          : declined || rejectHeader || invalidQueue
+            ? null
+            : (veto && !retryVeto) || rejectDelete
+              ? 'header BD'
+              : deleting
+                ? 'after AD'
+                : 'after AU';
         expect(result, JSON.stringify(result.diagnostics)).toMatchObject({
           kind: 'returned',
           result: {
             returnMap: {
               CODE: code,
-              ...(scenario === 'veto MENU' ? { ROUTE: 'MENU' } : {}),
-              ...(scenario === 'save header count'
-                ? {}
-                : { END: veto ? 'header BD' : deleting ? 'after AD' : 'after AU' }),
+              ROUTE: scenario === 'veto MENU' ? 'MENU' : null,
+              END: end,
+              ...(reverseQueue ? { ALIAS_OK: true } : {}),
+              ...(localBC ? { BC: 'kept' } : {}),
             },
           },
         });
@@ -580,25 +751,55 @@ for (const imported of [false, true])
       expect(refusedInput).toBe(0);
       expect(session.attributes['write turn']).toBe('entered');
       expect(session.attributes).not.toHaveProperty('illegal getter');
-      expect(confirmation).toBe(deleting ? 1 : 0);
+      expect(admissions).toEqual(
+        deleting
+          ? declined
+            ? ['confirm']
+            : retryVeto
+              ? ['confirm', 'input', 'confirm', 'input']
+              : ['confirm', 'input']
+          : ['input'],
+      );
+      const deletePrefix = [...deleteOrder.map((pos) => 'D/AD' + pos), 'H/BD'];
       expect(phases).toEqual(
         deleting
-          ? ['D/AD1', 'D/AD2', 'H/BD', ...(veto ? [] : ['H/AD'])]
-          : [
-              'H/BU',
-              ...(rejectHeader || loseTransaction
-                ? []
-                : [...(rejectDetailUpdate ? [] : ['D/AU1']), 'D/AU2', 'H/AU']),
-            ],
+          ? declined
+            ? []
+            : retryVeto
+              ? [...deletePrefix, ...deletePrefix, 'H/AD']
+              : [...deletePrefix, ...(veto || rejectDelete ? [] : ['H/AD'])]
+          : invalidQueue
+            ? []
+            : [
+                'H/BU',
+                ...(validation
+                  ? ['H/AS']
+                  : [
+                      ...(localBC ? ['D/BC', 'D/AC BC edited'] : []),
+                      ...(rejectHeader || loseTransaction
+                        ? []
+                        : [
+                            ...(rejectDetailUpdate ? [] : ['D/AU1']),
+                            ...(metadata ? [] : ['D/AU2', 'H/AU']),
+                          ]),
+                    ]),
+              ],
       );
-      const committed = ['save open', 'delete AD close', 'delete conflict'].includes(scenario);
+      const committed = [
+        'save open',
+        'save conflict',
+        'save validation open',
+        'delete AD close',
+        'delete conflict',
+        'veto retry',
+      ].includes(scenario);
       const actual = read(observer);
-      expect(read(db)).toEqual(actual);
-      expect(deleteExports).toBe(deleting && committed ? 1 : 0);
+      if (!declined && !invalidQueue) expect(read(db)).toEqual(actual);
+      if (conflictedView) expect(actual).toEqual(conflictedView);
       expect(result.receipts).toEqual(workspace.receipts);
       expect(result.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
         ['explicit', 1],
-        ...(committed ? [['native-automatic', 5]] : []),
+        ...(committed ? [['native-automatic', validation ? 2 : retryVeto ? 4 : 5]] : []),
       ]);
       expect(durable.audit.slice(0, initial.audit.length)).toEqual(initial.audit);
       expect(durable.audit.at(-1)).toMatchObject({
@@ -611,8 +812,26 @@ for (const imported of [false, true])
         marks: number[],
         header: boolean,
         detail: number[],
+        created?: 'from AU' | 'BC edited',
       ) => {
         const operation = deleting ? 'delete' : 'update';
+        const key3 = { ...f.rowLinks(f.key), POS: '3' };
+        const row3 = { ...key3, TEXT: created, UPDCOUNTER: '0' };
+        const newAudit =
+          created === 'BC edited'
+            ? ['create', undefined, expect.objectContaining({ ...key3, TEXT: created })]
+            : [
+                'operator-insert',
+                { table: f.line.id, rows: [] },
+                { table: f.line.id, rows: [row3] },
+              ];
+        const details = durable.rows[1]!.flatMap((row) => {
+          if (row.AREA !== 'north' || !detail.includes(Number(row.POS))) return [row];
+          return deleting
+            ? []
+            : [{ ...row, TEXT: 'draft ' + row.POS, UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
+        });
+        if (created) details.splice(2, 0, { ...row3, TEXT: created, POS: 3, UPDCOUNTER: 0 });
         expect(written.rows).toEqual([
           durable.rows[0]!.flatMap((row) => {
             if (!header || row.REGION !== 'north') return [row];
@@ -620,12 +839,7 @@ for (const imported of [false, true])
               ? []
               : [{ ...row, TITLE: 'draft', UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
           }),
-          durable.rows[1]!.flatMap((row) => {
-            if (row.AREA !== 'north' || !detail.includes(Number(row.POS))) return [row];
-            return deleting
-              ? []
-              : [{ ...row, TEXT: 'draft ' + row.POS, UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
-          }),
+          details,
           [...durable.rows[2]!, ...marks.map((ID) => ({ ID, UPDCOUNTER: 0 }))],
         ]);
         const mark = (ID: number) => [
@@ -663,11 +877,21 @@ for (const imported of [false, true])
         ).toEqual([
           ...(marks.includes(2) ? [mark(2)] : []),
           ...(!deleting && header ? [title] : []),
+          ...(created === 'BC edited' ? [newAudit] : []),
           ...rows,
+          ...(created === 'from AU' ? [newAudit] : []),
           ...(marks.includes(3) ? [mark(3)] : []),
           ...(deleting && header ? [title] : []),
         ]);
-        expect(written.versions).toHaveLength(durable.versions.length + marks.length);
+        expect(written.versions).toHaveLength(
+          durable.versions.length + marks.length + (created ? 1 : 0),
+        );
+        if (created)
+          expect(written.versions).toContainEqual({
+            table_id: f.line.id,
+            record_key: '["north","A","3"]',
+            token: expect.any(String),
+          });
         for (const ID of marks)
           expect(written.versions).toContainEqual({
             table_id: tail.id,
@@ -689,18 +913,43 @@ for (const imported of [false, true])
           } else expect(current).toEqual(previous);
         }
       };
-      const twoRewinds = localBU || rejectHeader || rejectDetailUpdate || rejectDetailInsert;
+      const twoRewinds =
+        localBU || localBC || rejectHeader || rejectDetailUpdate || rejectDetailInsert || duplicate;
+      const pending = declined || invalidQueue;
+      const terminal = invalidWire || loseTransaction || oversized || metadata;
       expect(rewinds).toHaveLength(
-        committed || invalidWire || loseTransaction ? 0 : twoRewinds ? 2 : 1,
+        (committed && !retryVeto) || pending || terminal ? 0 : twoRewinds ? 2 : 1,
       );
       expect(replacements).toEqual(rewinds.map(() => durable));
-      if (twoRewinds) assertTail(rewinds[0]!, [2], rejectDetailUpdate || rejectDetailInsert, []);
-      if (!invalidWire && !loseTransaction)
+      if (twoRewinds)
+        assertTail(
+          rewinds[0]!,
+          [2],
+          rejectDetailUpdate || rejectDetailInsert || duplicate,
+          duplicate ? [1] : [],
+          duplicate ? 'from AU' : undefined,
+        );
+      if (retryVeto) assertTail(rewinds[0]!, [2, 3], false, deleteOrder);
+      if (pending) assertTail(read(db), [2], false, []);
+      else if (!terminal)
         assertTail(
           committed ? actual : rewinds.at(-1)!,
-          rejectHeader ? [] : twoRewinds ? [3] : [2, 3],
-          !veto && !rejectHeader && !rejectDetailUpdate && !rejectDetailInsert,
-          rejectHeader ? [] : rejectDetailUpdate ? [2] : [1, 2],
+          rejectHeader ? [] : twoRewinds || retryVeto ? [3] : [2, 3],
+          (!veto || retryVeto) &&
+            !rejectHeader &&
+            !rejectDelete &&
+            !rejectDetailUpdate &&
+            !rejectDetailInsert &&
+            !duplicate &&
+            !validation,
+          deleting
+            ? deleteOrder
+            : rejectHeader || validation
+              ? []
+              : rejectDetailUpdate || duplicate
+                ? [2]
+                : [1, 2],
+          localBC ? 'BC edited' : undefined,
         );
     } finally {
       await store.closeExecutions();

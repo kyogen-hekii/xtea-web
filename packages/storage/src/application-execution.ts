@@ -704,6 +704,7 @@ export class BorrowedXf000Execution {
   #diagnostics: string[] = [];
   #logs: string[] = [];
   #receipts: WorkspaceCommitReceipt[] = [];
+  #preparedAggregateReturns = new WeakMap<object, string>();
   readonly #parameters: ScriptParameters;
 
   constructor(
@@ -1214,19 +1215,9 @@ export class BorrowedXf000Execution {
       rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
       this.#diagnostics.push(boundedConsoleText(error.message).text);
     };
-    const close = (ending?: 'updated' | 'deleted' | 'menu'): RetainedAggregateActionResult => {
+    const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
       const maps = projectRetainedCheck(db, projection, () => {
-        const snapshot =
-          ending === 'deleted'
-            ? rules.finalizeDeleteReturn()
-            : rules.snapshotMaps(
-                true,
-                ending === 'updated'
-                  ? { RETURN_CODE: '20' }
-                  : ending === 'menu'
-                    ? { RETURN_TO: 'MENU' }
-                    : undefined,
-              );
+        const snapshot = rules.snapshotMaps(true, edits);
         validateReturnMap(snapshot.returnMap, functionId);
         return snapshot;
       });
@@ -1237,7 +1228,7 @@ export class BorrowedXf000Execution {
     };
     authorize();
     if (action.kind === 'exit' || action.kind === 'menu')
-      return close(action.kind === 'menu' ? 'menu' : undefined);
+      return close(action.kind === 'menu' ? { RETURN_TO: 'MENU' } : undefined);
     if (action.kind === 'delete') {
       const confirmed = await action.confirm();
       authorize();
@@ -1257,7 +1248,7 @@ export class BorrowedXf000Execution {
           beforePersistence: () => {
             reachedWrite = true;
           },
-          onBeforeUpdateFault: (error) => {
+          onReferenceFault: (error) => {
             if (!isRuleBodyError(error) || isTerminalHostError(error) || projection.failure)
               throw error;
             onFault(error);
@@ -1314,37 +1305,75 @@ export class BorrowedXf000Execution {
       if (action.kind === 'save') rewind();
       return close();
     }
-    if (ending === 'deleted') {
-      // Refuse unportable Maps before merge, without materializing a getter,
-      // projecting a result, or applying the close-time code. :1934 commits
-      // before closeFunction, even with an AD field error or close signal.
-      projectRetainedCheck(db, projection, () => {
-        rules.trustedExpression`(() => {
-          const mapSlot = (key) => {
-            const slot = __wireDescriptor(instance, key);
-            if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
-              __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
-            return slot.value;
-          };
-          const returned = mapSlot('returnMap');
-          __validateCallWire(mapSlot('parmMap'), returned);
-          const code = __wireDescriptor(__mapBacking(returned), 'RETURN_CODE')?.value;
-          if (code == null || (typeof code === 'number' && !__wireFinite(code)) ||
-              (!__arrayIncludes(['string', 'number', 'boolean'], typeof code) && !__isLongBox(code)))
-            __transportRefusal('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
-        })()`.dispose();
-      });
-      await commit();
-      return close('deleted');
-    }
-    // :1752 is unconditional once header AU returns. The native flag, not
-    // that 20 or the preexisting Map code, controls the :1764 SQL tail.
-    if (isClosing() || statementRejected) {
+    // :1752 stamps 20 once AU has returned, even if :1764 rolls back.
+    // DELETE instead always checkpoints when AD returns, then closes (:1934).
+    if (ending === 'updated' && (isClosing() || statementRejected)) {
       rewind();
-      return close('updated');
+      return close({ RETURN_CODE: '20' });
     }
-    const result = close('updated');
+    const result = projectRetainedCheck(db, projection, () =>
+      this.#prepareAggregateWriteReturn(rules, functionId, ending),
+    );
     await commit();
+    // Never enter the retiring VM or re-encode its Maps after commit. Applying
+    // the prepared graph in the caller is the first observable close-time edit.
+    return { kind: 'closed', result };
+  }
+
+  #prepareAggregateWriteReturn(
+    rules: RuleExecution,
+    functionId: string,
+    ending: 'updated' | 'deleted',
+  ): BorrowedReturn {
+    using packet = rules.trustedExpression`((deleting) => {
+      const mapSlot = (key) => {
+        const slot = __wireDescriptor(instance, key);
+        if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
+          __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
+        return slot.value;
+      };
+      const maps = {__proto__:null, parmMap:mapSlot('parmMap'), returnMap:mapSlot('returnMap')};
+      const map = maps.returnMap, data = __mapBacking(map), key = 'RETURN_CODE';
+      const prior = __wireDescriptor(data, key);
+      const epoch = __wireDescriptor(map, 'version');
+      let staged = false;
+      try {
+        // Strict inspection runs before the finalizer. Only the capture sees
+        // the temporary own-slot edit, including any aliases to this Map.
+        const snapshot = __snapshotMaps(() => maps, () => {
+          if (deleting) {
+            const code = prior && __wireHasOwn(prior, 'value') ? prior.value : undefined;
+            const long = __isLongBox(code);
+            if (code == null || (typeof code === 'number' && !__wireFinite(code)) ||
+                (!__arrayIncludes(['string', 'number', 'boolean'], typeof code) && !long))
+              __transportRefusal('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
+            if (code === '99' || (long && __wireDescriptor(code, 'text').value === '99')) return;
+          }
+          __putHostMapKey(map, key, deleting ? '30' : '20');
+          staged = true;
+        }, true);
+        return __hostWireJSON({__proto__:null, ...snapshot,
+          normalErrorReturn:snapshot.returnMap.RETURN_CODE === '99'});
+      } finally {
+        if (staged) {
+          if (prior) __wireDefine(data, key, {__proto__:null, ...prior});
+          else {
+            delete data[key];
+            __wireDefine(map, 'version', {__proto__:null, value:epoch.value});
+          }
+        }
+      }
+    })(${ending === 'deleted'})`;
+    const vm = packet.owner?.context;
+    if (!vm) throw terminalHostError(new Error('Missing retained write transfer context.'));
+    const text = primitiveGuestString(vm, packet);
+    // The exact expanded packet, not just the deduplicated graph, must fit
+    // within the VM's transfer budget before requesting the checkpoint.
+    if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
+      throw webLimitRefusal('一括編集の戻り値が転送上限を超えました。');
+    const result = JSON.parse(text) as BorrowedReturn;
+    validateReturnMap(result.returnMap, functionId);
+    this.#preparedAggregateReturns.set(result, text);
     return result;
   }
 
@@ -2225,7 +2254,11 @@ export class BorrowedXf000Execution {
         configurable: false,
       });
     }
-    const wire = (value: unknown) => vm.newString(JSON.stringify(value ?? null));
+    const wire = (value: unknown) => {
+      const prepared =
+        value && typeof value === 'object' ? this.#preparedAggregateReturns.get(value) : undefined;
+      return vm.newString(prepared ?? JSON.stringify(value ?? null));
+    };
     const unavailable = (name: string) =>
       vm.newFunction(name, () =>
         host(() => {

@@ -4475,6 +4475,7 @@ function* prepareWriteSteps(
   observeRuleBody?: () => () => void,
   onBeforeUpdateFault?: (error: unknown) => void,
   checkBeforeRollback?: AppRecord,
+  onRetainedReferenceFault?: (error: unknown) => void,
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   assertMainWrite(db, document.id, table, fn.type);
@@ -4608,7 +4609,7 @@ function* prepareWriteSteps(
       'B' + event,
       before?.values,
       scopeWrites,
-      retained ? scope : undefined,
+      retained || onRetainedReferenceFault ? scope : undefined,
       before && !retained ? references(db, rules, document, table, before.values) : undefined,
       retained,
       !aggregateValidation,
@@ -4624,12 +4625,24 @@ function* prepareWriteSteps(
       observeRuleBody,
     );
   } catch (error) {
-    if (operation !== 'update' || !onBeforeUpdateFault) throw error;
-    onBeforeUpdateFault(error);
-    Object.assign(
-      scope,
-      Object.fromEntries(Object.entries(values).map(([id, value]) => [table.id + '.' + id, value])),
-    );
+    if (onRetainedReferenceFault) {
+      // XF310:6792–6818 copies the live columns after the helper returns,
+      // including partial edits from a failing NEW row's BC reference phase.
+      onRetainedReferenceFault(error);
+      const seeded = { ...scope };
+      rules.collectAfterScriptError(table, values, scope);
+      for (const [source, value] of Object.entries(scope))
+        if (value !== seeded[source]) scopeWrites[source] = value;
+    } else {
+      if (operation !== 'update' || !onBeforeUpdateFault) throw error;
+      onBeforeUpdateFault(error);
+      Object.assign(
+        scope,
+        Object.fromEntries(
+          Object.entries(values).map(([id, value]) => [table.id + '.' + id, value]),
+        ),
+      );
+    }
   }
   for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
   // Aggregate validation has a separate summary boundary. XF200 must refuse
@@ -4868,7 +4881,10 @@ function* persistWriteSteps(
     values = { ...values, ...normalized(table, values) };
     validateFieldChoices(db, document, table, values);
     validateReferences(db, document, table, { ...scope, ...values });
-    validateUniqueKeys(db, document, table, values);
+    // Retained XF310 already checked the whole draft. A collision introduced
+    // by generation or an earlier after-rule belongs to the actual INSERT
+    // count branch (PK/SK constraints), not the editable validation branch.
+    if (!onRetainedRejection) validateUniqueKeys(db, document, table, values);
     prepared.values = values;
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
   }
@@ -6972,10 +6988,24 @@ function aggregateCheckNumbering(db: DatabaseSync) {
 }
 
 type RetainedAggregateWriteTurn = Readonly<{
-  onBeforeUpdateFault: (error: unknown) => void;
+  onReferenceFault: (error: unknown) => void;
   onStatementRejected: (error: Error) => void;
   beforePersistence: () => void;
 }>;
+
+/** The client supplies values/revisions, never the order of approved removals. */
+function retainedRemovalOrder<T>(frame: AggregateFrame, rows: T[], key: (row: T) => string) {
+  const position = new Map(Array.from(frame.removedRows.keys(), (id, index) => [id, index]));
+  // Unapproved rows are still validated (and refused), not silently dropped.
+  const indexOf = (row: T) => position.get(key(row)) ?? position.size;
+  return rows.sort((a, b) => indexOf(a) - indexOf(b));
+}
+
+function retainedRemovalEntry(rules: RuleExecution, queued: PreparedWrite): PreparedWrite {
+  const scope = { ...queued.scope };
+  rules.transferScope(queued.scope, scope);
+  return { ...queued, scope, values: { ...queued.values }, scopeWrites: { ...queued.scopeWrites } };
+}
 
 function* aggregateWriteSteps(
   db: DatabaseSync,
@@ -7235,7 +7265,7 @@ function* aggregateWritePass(
   const onWriteReferenceFault =
     nativeWrite &&
     ((error: unknown) => {
-      nativeWrite.onBeforeUpdateFault(error);
+      nativeWrite.onReferenceFault(error);
       writeReferenceRewound = true;
     });
   function* prepareHeader(): RuleSteps<void> {
@@ -7264,7 +7294,9 @@ function* aggregateWritePass(
               onCheckHeaderFault(error);
               checkHeaderFailed = true;
             })
-        : (onWriteReferenceFault ?? onBeforeUpdateFault),
+        : onBeforeUpdateFault,
+      undefined,
+      onWriteReferenceFault,
     );
     for (const [source, refusal] of removalRefusals)
       rules.setFieldError(refusal.scope, source, refusal.message);
@@ -7370,15 +7402,19 @@ function* aggregateWritePass(
     if (identities.size !== existing.size)
       fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
   }
-  // Keep queued rows requested by this pass; a row restored to the grid
-  // withdraws its pending removal.
-  const removalKeys = new Set(
-    input.rows.filter((row) => row.operation === 'delete').map((row) => keyText(row.key ?? {})),
-  );
-  for (const key of frame.removedRows.keys())
-    if (!removalKeys.has(key)) frame.removedRows.delete(key);
+  const removals = input.rows.filter((row) => row.operation === 'delete');
+  if (nativeWrite) {
+    // Only approval/withdrawal turns own the private queue. A SAVE validates
+    // and consumes the requested entries without editing admission state.
+    retainedRemovalOrder(frame, removals, (row) => keyText(row.key ?? {}));
+  } else {
+    // Legacy draft admission withdraws rows restored to the grid.
+    const removalKeys = new Set(removals.map((row) => keyText(row.key ?? {})));
+    for (const key of frame.removedRows.keys())
+      if (!removalKeys.has(key)) frame.removedRows.delete(key);
+  }
   for (const submitted of [
-    ...input.rows.filter((row) => row.operation === 'delete'),
+    ...removals,
     ...input.rows.filter((row) => row.operation !== 'delete'),
   ]) {
     if (submitted.operation !== 'delete') yield* prepareHeader();
@@ -7527,7 +7563,9 @@ function* aggregateWritePass(
     let entry: PreparedWrite;
     try {
       entry = reuseRemoval
-        ? queued.entry
+        ? nativeWrite
+          ? retainedRemovalEntry(rules, queued.entry)
+          : queued.entry
         : yield* prepareWriteSteps(
             db,
             rules,
@@ -7540,10 +7578,11 @@ function* aggregateWritePass(
             !!retainedRow || !!preview,
             true,
             row.operation === 'delete' ? observeRemovalRules : undefined,
-            onWriteReferenceFault ?? onBeforeUpdateFault,
+            onBeforeUpdateFault,
             (checkHeaderFailed || writeReferenceRewound) && retainedRow
               ? checkedRows!.get(keyText(retainedRow.key))
               : undefined,
+            row.operation !== 'delete' ? onWriteReferenceFault : undefined,
           );
     } catch (error) {
       if (beforeRemoval !== undefined) turn?.afterRow?.(false);
@@ -7894,7 +7933,15 @@ function* aggregateDeleteSteps(
   const headerScope = aggregateAdditionHeaderScope(frame, headerEdits);
   rules.clearErrors(headerScope);
   const prepared: PreparedWrite[] = [];
-  for (const row of draft.rows.filter((item) => item.operation === 'delete')) {
+  const removalKeyOf = (row: AggregateWrite['rows'][number]) =>
+    JSON.stringify(
+      primaryKey(table).map((id) =>
+        comparableSqlValue(boundValue(table, id, row.key?.[id] ?? null)),
+      ),
+    );
+  const removals = draft.rows.filter((item) => item.operation === 'delete');
+  if (nativeWrite) retainedRemovalOrder(frame, removals, removalKeyOf);
+  for (const row of removals) {
     const previousIndex = frame.offer.rows.findIndex((item) =>
       primaryKey(table).every(
         (id) =>
@@ -7904,11 +7951,7 @@ function* aggregateDeleteSteps(
     );
     const previous = frame.offer.rows[previousIndex]!;
     stageAcceptedInput(table, accepted.rows[previousIndex]!, row.values);
-    const removalKey = JSON.stringify(
-      primaryKey(table).map((id) =>
-        comparableSqlValue(boundValue(table, id, row.key?.[id] ?? null)),
-      ),
-    );
+    const removalKey = removalKeyOf(row);
     const signature = JSON.stringify([
       row.revision,
       localValues(table, accepted.rows[previousIndex]!.values),
@@ -7917,10 +7960,11 @@ function* aggregateDeleteSteps(
     if (queued?.signature === signature) {
       if (row.revision !== frame.snapshot.rows[previousIndex]!.revision)
         throw new StorageError('明細の版が変更されています。', 409);
-      Object.assign(queued.entry.scope, nonlocalValues(document, table, headerScope));
-      validateReferences(db, document, table, { ...queued.entry.scope, ...queued.entry.values });
-      guardDelete(db, document, table, queued.entry.values);
-      prepared.push(queued.entry);
+      const entry = nativeWrite ? retainedRemovalEntry(rules, queued.entry) : queued.entry;
+      Object.assign(entry.scope, nonlocalValues(document, table, headerScope));
+      validateReferences(db, document, table, { ...entry.scope, ...entry.values });
+      guardDelete(db, document, table, entry.values);
+      prepared.push(entry);
       continue;
     }
     if (nativeWrite) throw new StorageError('明細削除には現在の行の承認が必要です。', 422);
