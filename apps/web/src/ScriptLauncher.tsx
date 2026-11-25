@@ -161,6 +161,7 @@ export function ScriptLauncher({
 }) {
   const autoConsole = autoOpenConsole && fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
+  const [approvalParent, setApprovalParent] = useState<ExecutionState['pending']>();
   const [busy, setBusy] = useState(!!initialState || autoStart || autoConsole);
   const [error, setError] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
@@ -401,6 +402,10 @@ export function ScriptLauncher({
       next.console.schedule.generation < previous.console.schedule.generation
     )
       return;
+    if (next.pending?.dialog.kind === 'aggregateRemovalApproval') {
+      if (previous?.pending?.dialog.kind === 'aggregate' && previous.pending.dialog.removalApproval)
+        setApprovalParent(previous.pending);
+    } else setApprovalParent(undefined);
     let draft: ReturnType<typeof inputDraft>;
     try {
       if (
@@ -637,6 +642,8 @@ export function ScriptLauncher({
     }
   }
   const pending = state?.pending;
+  const approvingRemoval = pending?.dialog.kind === 'aggregateRemovalApproval';
+  const aggregatePending = approvingRemoval ? approvalParent : pending;
   const timerSchedule = state?.console?.schedule;
   useEffect(() => {
     if (
@@ -1169,9 +1176,11 @@ export function ScriptLauncher({
             <Notice>{error || state?.error}</Notice>
           </Modal>
         ))}
-      {pending?.dialog.kind === 'aggregate' &&
+      {aggregatePending?.dialog.kind === 'aggregate' &&
         (() => {
-          const dialog = pending.dialog;
+          // Keep the draft and selection mounted under the private approval.
+          const pending = aggregatePending;
+          const dialog = aggregatePending.dialog;
           const aggregateFunction = document.functions.find(
             (item) => item.id === dialog.functionId,
           )!;
@@ -1187,7 +1196,7 @@ export function ScriptLauncher({
                 binaryReads={aggregateBinaryReads}
                 retained={{
                   dialog,
-                  busy,
+                  busy: busy || approvingRemoval,
                   remove:
                     dialog.removalApproval &&
                     ((aggregate, rowIndex, source) => {
@@ -1350,7 +1359,7 @@ export function ScriptLauncher({
               title={dialog.title}
               width={screenDialogSize(aggregateFunction).width}
               height={screenDialogSize(aggregateFunction).height}
-              busy={busy}
+              busy={busy || approvingRemoval}
               focusKey={dialog.functionId}
               onEscape={() => {
                 if (!busy) reply(true, undefined, undefined, 'MENU');
@@ -1384,7 +1393,7 @@ export function ScriptLauncher({
             >
               {error && <Notice>{error}</Notice>}
               <p>{dialog.message}</p>
-              <div className="dialog-actions">
+              <div className="dialog-actions" data-aggregate-removal-approval>
                 <button
                   type="button"
                   className="button danger"

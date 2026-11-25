@@ -65,7 +65,14 @@ export type RemovalScenario =
   | 'check-throw'
   | 'current-count'
   | 'current-count-fault'
-  | 'new-count';
+  | 'new-count'
+  | 'healthy'
+  | 'detail-sets-header'
+  | 'header-sets-detail'
+  | 'closing-removed-key'
+  | 'own-detail-sql'
+  | 'external-detail-sql'
+  | 'read-only';
 
 /** Actual rules/workspace on an isolated DB. Only status requests are injected
  * for test DML; there is no new production VM or HTTP command. */
@@ -85,15 +92,30 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
   root.name = 'U3 private host';
   const reference = scenario.startsWith('reference');
   const count = scenario.includes('count');
-  const closing = !count || scenario === 'current-count-fault';
+  const closing =
+    reference ||
+    [
+      'summary-no',
+      'summary-yes',
+      'check-throw',
+      'current-count-fault',
+      'closing-removed-key',
+    ].includes(scenario);
+  const readonly = scenario === 'read-only';
+  const external = scenario === 'external-detail-sql';
+  if (readonly) detail!.attributes.NoUpdate = 'T';
   root.scripts = [
     script(
       'execute',
       '',
       `
     instance.createTableOperator("UPDATE U3_MARK SET TEXT='checkpoint' WHERE ID=1").execute(); instance.commit();
-    instance.createTableOperator("UPDATE U3_MARK SET TEXT='caller A' WHERE ID=2").execute();
-    instance.createTableOperator("DELETE FROM U3_MARK WHERE ID=4").execute();
+    ${
+      external
+        ? ''
+        : `instance.createTableOperator("UPDATE U3_MARK SET TEXT='caller A' WHERE ID=2").execute();
+    instance.createTableOperator("DELETE FROM U3_MARK WHERE ID=4").execute();`
+    }
     ${reference ? `instance.createTableOperator("UPDATE U3_TASK SET LABEL='pending detail' WHERE YEAR=2026 AND OWNER='A' AND SEQ=2").execute();` : ''}
     var returned=session.executeFunction('${fn.id}', instance.getParmMap());
     instance.getReturnMap().put('CHILD',returned.get('RETURN_CODE'));
@@ -113,6 +135,8 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       `
       instance.setVariant('removing',true); instance.setStatusMessage('detail BD');
       ${count ? "U3_TASK_LABEL.setError('count from BD');" : ''}
+      ${scenario === 'detail-sets-header' ? "U3_PROJECT_TITLE.setError('cross from detail');" : ''}
+      ${scenario === 'closing-removed-key' ? 'U3_TASK_SEQ.value=77;' : ''}
       ${reference ? "throw Error('detail BD reference fault');" : ''}
     `,
     ),
@@ -137,6 +161,8 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       `
       instance.setStatusMessage('header BD AS'); instance.getReturnMap().put('BD','once');
       U3_PROJECT_TITLE.value='changed in BD AS';
+      ${scenario === 'detail-sets-header' ? 'U3_PROJECT_TITLE.setError(false);' : ''}
+      ${scenario === 'header-sets-detail' ? "U3_TASK_LABEL.setError('cross from header');" : ''}
       ${closing && !reference ? "throw Error('header BD summary fault');" : ''}
     `,
     ),
@@ -183,7 +209,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     definitionRevision: 1,
     values: { ...key, TITLE: 'before' },
   });
-  for (const seq of ['1', '2'])
+  for (const seq of readonly ? [] : ['1', '2'])
     store.writeApplicationRecord(id, 'U3_TASK_EDIT', 'create', {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'row ' + seq },
@@ -192,6 +218,17 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
   const db = openDatabase(filename);
   const observer = new DatabaseSync(filename, { readOnly: true });
   const table = (id: string) => quote(physicalTable(db, document.id, id));
+  if (readonly) {
+    // Copy the physical (including CHAR-padded) link values from the header.
+    db.exec(`INSERT INTO ${table(detail!.id)} (YEAR,OWNER,SEQ,LABEL)
+      SELECT TENANT,CODE,1,'row 1' FROM ${table(header!.id)}`);
+    db.prepare('INSERT INTO xtea_app_versions VALUES (?,?,?,?)').run(
+      document.id,
+      detail!.id,
+      '["2026","A","1"]',
+      'seed-token',
+    );
+  }
   for (const id of [1, 2, 3, 4])
     db.prepare(`INSERT INTO ${table(marker.id)} (ID,TEXT) VALUES (?,'before')`).run(id);
   const read = (view: DatabaseSync) => ({
@@ -235,6 +272,9 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
   const launchId = randomUUID(),
     step = { stepId: randomUUID() };
   const phases: string[] = [];
+  const editor = deferred<ExecutionState>();
+  const followUp = deferred<void>();
+  let saveError: string | undefined;
   const access = { allowApproval: true, inputReads: 0 };
   let prefix!: ReturnType<typeof read>;
   let beforeSummary!: ReturnType<typeof read>;
@@ -273,10 +313,10 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
             phases.push(phase);
             if (phase === 'header BD AS') beforeSummary = read(db);
             const statements =
-              phase === 'header BD AS'
+              phase === 'header BD AS' && !external
                 ? [
                     "UPDATE U3_MARK SET TEXT='summary B' WHERE ID=3",
-                    ...(scenario === 'summary-yes'
+                    ...(['summary-yes', 'own-detail-sql'].includes(scenario)
                       ? [
                           "UPDATE U3_TASK SET LABEL='summary SQL' WHERE YEAR=2026 AND OWNER='A' AND SEQ=2",
                         ]
@@ -284,7 +324,11 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
                   ]
                 : phase === 'CHECK AS' && scenario === 'check-throw'
                   ? ["INSERT INTO U3_MARK(ID,TEXT) VALUES(5,'check C')"]
-                  : [];
+                  : phase === 'CHECK AS' && scenario === 'own-detail-sql'
+                    ? [
+                        "UPDATE U3_TASK SET LABEL='check SQL' WHERE YEAR=2026 AND OWNER='A' AND SEQ=2",
+                      ]
+                    : [];
             for (const sql of statements)
               if (
                 tx.manual(owner, (view) =>
@@ -319,10 +363,11 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
           const frame = new AggregateFrame(db, fn.id, key, { rules, snapshot: load.snapshot });
           const act = retainAggregate(frame, () => closing);
           const snapshot = frame.restore();
+          if (readonly && snapshot.rows.length !== 1) throw Error('Expected one read-only detail');
           const wait = tx.wait(owner, step);
           if (wait.kind !== 'waiting') throw Error('fixture initial wait failed');
           epoch = wait.retained.epoch;
-          ready.resolve({
+          const initialEditor: ExecutionState = {
             id: launchId,
             functionId: root.id,
             status: 'waiting',
@@ -344,7 +389,8 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
                 removalApproval: true,
               },
             },
-          });
+          };
+          ready.resolve(initialEditor);
           const input = await action.promise;
           if (input) {
             const result = await act({
@@ -363,7 +409,44 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
             };
             beforeReturn = read(db);
             if (result.kind === 'closed') return result.result;
-            if (result.kind !== 'removal') throw Error('Unexpected removal result: ' + result.kind);
+            if (readonly) {
+              if (result.kind !== 'refused')
+                throw Error('Expected readonly refusal: ' + result.kind);
+              rowResult.diagnostic = result.error.message;
+              const saved = await act({
+                kind: 'save',
+                input: () => ({
+                  ...input.aggregate,
+                  rows: input.aggregate.rows.map((row) => ({ ...row, operation: 'delete' })),
+                }),
+              });
+              if (saved.kind !== 'refused')
+                throw Error(
+                  'Expected readonly save refusal: ' +
+                    JSON.stringify(saved.kind === 'closed' ? saved.result.returnMap : saved.kind),
+                );
+              saveError = saved.error.message;
+            } else if (result.kind === 'refused' && external) {
+              rowResult.diagnostic = result.error.message;
+            } else if (result.kind !== 'removal')
+              throw Error('Unexpected removal result: ' + result.kind);
+            if (scenario === 'healthy' && result.kind === 'removal') {
+              const dialog = initialEditor.pending!.dialog;
+              if (dialog.kind !== 'aggregate') throw Error('Missing aggregate editor');
+              editor.resolve({
+                ...initialEditor,
+                pending: {
+                  stepId: randomUUID(),
+                  dialog: {
+                    ...dialog,
+                    snapshot: result.offer,
+                    input: result.input,
+                    message: result.error?.message ?? '',
+                  },
+                },
+              });
+              await followUp.promise;
+            }
           }
           const exit = await act({ kind: 'exit' });
           if (exit.kind !== 'closed') throw Error('fixture could not exit');
@@ -413,7 +496,28 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     start,
     remove,
     launchId,
+    saveError: () => saveError,
+    editor: editor.promise,
+    externalChange() {
+      if (!external || !workspace.borrowers().parked.length)
+        throw Error('Expected external conflict wait');
+      // No A or B SQL was issued in this scenario. Release the fixture's
+      // single-pager writer lock so a real second connection can commit.
+      db.exec('ROLLBACK');
+      try {
+        const writer = new DatabaseSync(filename);
+        try {
+          writer.exec(`BEGIN; UPDATE ${table(detail!.id)} SET LABEL='external SQL' WHERE SEQ=2;
+            UPDATE xtea_app_versions SET token='external-token' WHERE table_id='U3_TASK' AND record_key='["2026","A","2"]'; COMMIT`);
+        } finally {
+          writer.close();
+        }
+      } finally {
+        db.exec('BEGIN IMMEDIATE');
+      }
+    },
     async dispose() {
+      followUp.resolve();
       try {
         if (started && epoch) remove();
         if (continuation) {

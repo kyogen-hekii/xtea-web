@@ -159,11 +159,12 @@ export function AggregateEditor({
     : {};
   const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
-  const selectedRow = rows.find((row) => rowSelectionKey(row) === activeRow);
-  // Keep approved CURRENT rows in the write draft, but not in the native grid.
+  // Keep approved CURRENT rows in the write draft, but not in the native grid
+  // or available as the selection for another REMOVE_ROW.
   const gridRows = rows.flatMap((row, index) =>
     retained?.remove && row.operation === 'delete' ? [] : [{ row, index }],
   );
+  const selectedRow = gridRows.find(({ row }) => rowSelectionKey(row) === activeRow)?.row;
   useLayoutEffect(() => {
     if (removal || controlBusy || removalFocus.current === undefined || !root.current) return;
     const sections = [...root.current.querySelectorAll<HTMLElement>('[data-aggregate-row]')];
@@ -308,7 +309,9 @@ export function AggregateEditor({
       }
       if (
         target &&
-        !target.closest('dialog')?.querySelector('[data-runtime-prompt]') &&
+        !target
+          .closest('dialog')
+          ?.querySelector('[data-runtime-prompt], [data-aggregate-removal-approval]') &&
         !target.closest('[data-aggregate-row-add]') &&
         !(runtimeScope && target.closest('[data-runtime-detached-recovery]')) &&
         !root.current?.contains(target) &&

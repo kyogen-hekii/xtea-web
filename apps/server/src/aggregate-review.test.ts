@@ -270,6 +270,220 @@ for (const imported of [false, true])
     }
   });
 
+async function startRemoval(f: ReturnType<typeof borrowedRemovalFixture>) {
+  const state = await f.start();
+  const { stepId, dialog } = state.pending!;
+  if (dialog.kind !== 'aggregate') throw Error('Expected the private editor');
+  const { snapshot } = dialog;
+  return f.remove({
+    stepId,
+    action: 'aggregateRemove',
+    rowIndex: 0,
+    aggregate: {
+      key: snapshot.header.key,
+      definitionRevision: snapshot.definitionRevision,
+      revision: snapshot.revision,
+      offerRevision: snapshot.offerRevision,
+      header: {},
+      rows: snapshot.rows.map(({ key, revision }) => ({
+        key,
+        revision,
+        operation: 'update',
+        values: {},
+      })),
+    },
+  });
+}
+
+function approval(outcome: Awaited<ReturnType<typeof startRemoval>>) {
+  if (outcome.kind === 'failed') throw outcome.error;
+  if (outcome.kind !== 'removal-approval')
+    throw Error('Expected CURRENT approval: ' + outcome.kind);
+  const {
+    stepId,
+    dialog: { approvalId, revision },
+  } = outcome.pending;
+  return { stepId, approvalId, revision, approve: true };
+}
+
+const bd = ['detail BD', 'detail BD AR', 'header BD AS'];
+const check = ['CHECK header', 'CHECK detail 2:row 2', 'CHECK AS'];
+
+for (const imported of [false, true]) {
+  test.each(['detail-sets-header', 'header-sets-detail'] as const)(
+    '11a RV-01 CURRENT counts only its own BD groups: %s imported=' + imported,
+    async (scenario) => {
+      const f = borrowedRemovalFixture(scenario, imported);
+      try {
+        const reply = approval(await startRemoval(f));
+        expect(f.phases).toEqual(bd);
+        const end = await f.run.replyRemovalApproval({ ...reply, approve: false });
+        expect(end).toMatchObject({
+          kind: 'returned',
+          result: { returnMap: { CHILD: '21', CHECK: null } },
+        });
+        expect(f.rowResult()!.queued).toBe(0);
+        expect(f.phases).toEqual(bd);
+        expect(f.read()).toEqual(f.prefix());
+      } finally {
+        await f.dispose();
+      }
+    },
+  );
+
+  test(
+    '11a RV-02 changed key on removed row cannot block closing CHECK, imported=' + imported,
+    async () => {
+      const f = borrowedRemovalFixture('closing-removed-key', imported);
+      try {
+        const reply = approval(await startRemoval(f));
+        const B = f.live();
+        const prefix = f.prefix();
+        expect(B.audit.length).toBeGreaterThan(prefix.audit.length);
+        expect(B.versions).not.toEqual(prefix.versions);
+        const end = await f.run.replyRemovalApproval(reply);
+        expect(end).toMatchObject({
+          kind: 'returned',
+          result: { returnMap: { CHILD: '99', CHECK: 'summary' } },
+        });
+        expect(f.phases).toEqual([...bd, ...check]);
+        expect(end.diagnostics).toEqual([expect.stringContaining('header BD summary fault')]);
+        expect(f.rewinds).toEqual([{ before: B, after: prefix }]);
+        expect(f.read()).toEqual(prefix);
+        expect(f.live()).toEqual(prefix);
+        expect(end.receipts.map(({ reason }) => reason)).toEqual(['explicit']);
+      } finally {
+        await f.dispose();
+      }
+    },
+  );
+
+  test(
+    '11a RV-03 BD and CHECK pending detail SQL commit from Yes, imported=' + imported,
+    async () => {
+      const f = borrowedRemovalFixture('own-detail-sql', imported);
+      try {
+        const reply = approval(await startRemoval(f));
+        const B = f.live();
+        const prefix = f.prefix();
+        expect(B.rows[1]!.LABEL).toBe('summary SQL');
+        expect(f.read()).toEqual(prefix);
+        const end = await f.run.replyRemovalApproval(reply);
+        expect(end).toMatchObject({
+          kind: 'returned',
+          result: { returnMap: { CHILD: '21', CHECK: 'summary' } },
+        });
+        expect(f.phases).toEqual([...bd, ...check]);
+        expect(f.rowResult()).toMatchObject({ queued: 1 });
+        expect(f.rowResult()).not.toHaveProperty('diagnostic', expect.any(String));
+        const durable = f.read();
+        expect(durable.headers).toEqual(prefix.headers);
+        expect(durable.rows).toEqual([prefix.rows[0], { ...prefix.rows[1], LABEL: 'check SQL' }]);
+        expect(durable.audit).toEqual([
+          ...B.audit,
+          {
+            operation: 'operator-update',
+            before_json: expect.stringContaining('summary SQL'),
+            after_json: expect.stringContaining('check SQL'),
+          },
+        ]);
+        const isSecond = ({ table_id, record_key }: (typeof B.versions)[number]) =>
+          table_id === 'U3_TASK' && record_key === '["2026","A","2"]';
+        expect(durable.versions.filter((v) => !isSecond(v))).toEqual(
+          B.versions.filter((v) => !isSecond(v)),
+        );
+        expect(durable.versions.find(isSecond)?.token).toEqual(expect.any(String));
+        expect(durable.versions.find(isSecond)?.token).not.toBe(B.versions.find(isSecond)?.token);
+        expect(end.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+          ['explicit', 1],
+          ['native-automatic', 5],
+        ]);
+        expect(f.live()).toEqual(durable);
+        expect(f.rewinds).toHaveLength(0);
+      } finally {
+        await f.dispose();
+      }
+    },
+  );
+
+  test(
+    '11a RV-04 NoUpdate blocks REMOVE_ROW and SAVE with a delete draft, imported=' + imported,
+    async () => {
+      const f = borrowedRemovalFixture('read-only', imported);
+      try {
+        const end = await startRemoval(f);
+        if (end.kind === 'failed') throw end.error;
+        expect(end.kind).toBe('returned');
+        expect(f.rowResult()).toEqual({ queued: 0, diagnostic: 'このテーブルは更新禁止です。' });
+        expect(f.saveError()).toBe('このテーブルは更新禁止です。');
+        expect(f.phases).toEqual([]);
+        const prefix = f.prefix();
+        expect(prefix.rows).toHaveLength(1);
+        expect(prefix.versions).toContainEqual(expect.objectContaining({ token: 'seed-token' }));
+        expect(f.read()).toEqual(prefix);
+        expect(f.live()).toEqual(f.beforeReturn());
+        expect(end.receipts.map(({ reason }) => reason)).toEqual(['explicit']);
+      } finally {
+        await f.dispose();
+      }
+    },
+  );
+}
+
+test('11a RV-03 an external detail write during approval still refuses Yes', async () => {
+  const f = borrowedRemovalFixture('external-detail-sql');
+  try {
+    const reply = approval(await startRemoval(f));
+    expect(f.live()).toEqual(f.prefix());
+    f.externalChange();
+    const changed = f.read();
+    expect(changed.rows[1]!.LABEL).toBe('external SQL');
+    expect(changed.versions).toContainEqual(expect.objectContaining({ token: 'external-token' }));
+    const end = await f.run.replyRemovalApproval(reply);
+    expect(end.kind).toBe('returned');
+    expect(f.rowResult()).toMatchObject({
+      queued: 0,
+      diagnostic: expect.stringContaining('別の処理'),
+    });
+    expect(f.phases).toEqual(bd);
+    expect(f.read()).toEqual(changed);
+    expect(f.live()).toEqual(changed);
+    expect(end.receipts.map(({ reason }) => reason)).toEqual(['explicit']);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test.each(['step', 'epoch'])(
+  '11a RV-06 rejects stale approval %s before guest or SQL',
+  async (stale) => {
+    const f = borrowedRemovalFixture('summary-no');
+    try {
+      const reply = approval(await startRemoval(f));
+      const pending = f.live();
+      const committed = f.read();
+      const calls = [...f.workspace.calls];
+      expect(f.phases).toEqual(bd);
+      if (stale === 'epoch') f.workspace.expireWait();
+      expect(() =>
+        f.run.replyRemovalApproval(stale === 'step' ? { ...reply, stepId: randomUUID() } : reply),
+      ).toThrow(expect.objectContaining({ status: 409 }));
+      expect(f.workspace.calls).toEqual(calls);
+      expect(f.phases).toEqual(bd);
+      expect(f.rowResult()).toBeUndefined();
+      expect(f.live()).toEqual(pending);
+      expect(f.read()).toEqual(committed);
+      expect(f.workspace.receipts).toHaveLength(1);
+      if (stale === 'step') {
+        const end = await f.run.replyRemovalApproval({ ...reply, approve: false });
+        expect(end.kind).toBe('returned');
+      }
+    } finally {
+      await f.dispose();
+    }
+  },
+);
+
 for (const child of [false, true]) {
   test(`RV-03 HTTP ${child ? 'common child' : 'ordinary'}: disabled numbered UPDATE rejects direct save with 422 and keeps the same pending offer`, async () => {
     const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-disabled-aggregate-')));

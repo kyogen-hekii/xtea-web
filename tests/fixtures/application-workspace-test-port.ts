@@ -263,6 +263,10 @@ export function testApplicationWorkspacePort(
     commits,
     receipts,
     conflicts,
+    expireWait() {
+      if (!parked) throw new Error('Expected a parked fixture turn.');
+      epoch = fresh<WorkspaceEpoch>();
+    },
     failNextResume(cause: Error) {
       resumeFailure = cause;
     },
