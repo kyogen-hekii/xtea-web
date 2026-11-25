@@ -394,15 +394,20 @@ test('U4 INSERT HTTP POST and GET restore typed keys; direct XF100 filters consu
       virtual: true,
       attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(Infinity;NaN)' },
     },
-    ...[
-      ['NOT_NUMBER', 'NaN'],
-      ['NEG_INF', '-Infinity'],
-    ].map(([id, code]) => ({
-      ...newField(id!, id!),
+    {
+      ...newField('NOT_NUMBER', 'Not a number'),
       type: 'DOUBLE',
       virtual: true,
-      attributes: { TypeOptions: `VIRTUAL,BOOLEAN(1;${code})` },
-    })),
+      attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(NaN;1)' },
+    },
+    {
+      ...newField('NEG_INF', 'Negative infinity'),
+      type: 'DOUBLE',
+      virtual: true,
+      // The false slot is passed through the numeric setter at initialization.
+      // Select -Infinity by action instead: its literal is not setter input.
+      attributes: { TypeOptions: 'VIRTUAL,BOOLEAN(-Infinity;1)' },
+    },
     newField('TARGET', 'Filter value'),
     newField('SIGN', 'Filter sign'),
     newField('SPECIAL', 'Filter special'),
@@ -470,13 +475,15 @@ test('U4 INSERT HTTP POST and GET restore typed keys; direct XF100 filters consu
     });
     expect(response.ok(), await response.text()).toBe(true);
     const state = await response.json();
-    expect(state.status, state.error).toBe('waiting');
+    expect(state.status, state.error ?? JSON.stringify(state.errorDiagnostics)).toBe('waiting');
     return state;
   };
   const values = {
     'ITEM.__proto__': '-0.0',
     'ITEM.BIG': '9007199254740993',
     'ITEM.FLAG': 'Infinity',
+    'ITEM.NOT_NUMBER': 'NaN',
+    'ITEM.NEG_INF': '-Infinity',
   };
   const direct = await start(form.id);
   const run = `${base}/execute/runs/${direct.id}`;
