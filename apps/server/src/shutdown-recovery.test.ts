@@ -1,7 +1,9 @@
 import { createServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +13,137 @@ import { concurrencyRecoveryFixture } from '../../../tests/fixtures/concurrency-
 import { loginServerOwner, testHttpClient } from '../../../tests/fixtures/owner-auth';
 import { startServer } from './start';
 import { RuntimeHostLock, RuntimeSessions, runtimeHostStorage } from './runtime-auth';
+import { ProjectUsers } from './project-users';
+import { createStrongCredential, setupOwner } from './owner-credentials';
+import {
+  durableWorkspaceImage,
+  executionClient,
+  workspaceDiscardFixture,
+} from '../../../tests/fixtures/workspace-discard';
+
+test('W7 abrupt host termination and cold restart discard only the private workspace', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-w7-crash-'));
+  const f = workspaceDiscardFixture();
+  const store = new ProjectStore(root);
+  const project = store.create({ name: 'W7 crash' }).id;
+  store.saveApplication(project, 0, f.definition);
+  store.applyApplication(project, 1, f.document.id);
+  await setupOwner(root, 'owner', 'owner secret');
+  const password = 'crash fixture password';
+  new ProjectUsers(root).create(
+    project,
+    {
+      id: 'alice',
+      name: 'Alice',
+      employeeNumber: '',
+      email: '',
+      enabled: true,
+      validFrom: '2020-01-01T00:00:00.000Z',
+      validUntil: null,
+      menuGrant: 'ALL',
+    },
+    await createStrongCredential(password),
+  );
+  const listen = async () => {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const address = probe.address();
+    if (!address || typeof address === 'string') throw Error('No test port');
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const child = spawn(
+      process.execPath,
+      ['--import', 'tsx', 'tests/fixtures/workspace-discard-host.ts', root, String(address.port)],
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
+    );
+    let stderr = '';
+    child.stderr.on('data', (data) => {
+      stderr += String(data);
+    });
+    const origin = `http://127.0.0.1:${address.port}`;
+    const stop = async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, 'exit');
+      expect(child.kill('SIGKILL')).toBe(true);
+      await exited;
+    };
+    try {
+      await vi.waitFor(
+        async () => {
+          if (child.exitCode !== null) throw Error(stderr);
+          expect((await fetch(origin + '/api/health')).status).toBe(200);
+        },
+        { timeout: 15_000, interval: 100 },
+      );
+    } catch (error) {
+      await stop();
+      throw Error(stderr || String(error));
+    }
+    return { origin, stop, pid: child.pid };
+  };
+  const login = async (origin: string) => {
+    const response = await fetch(origin + '/api/auth/runtime/login', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ project, id: 'alice', password }),
+    });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return {
+      cookie: response.headers.get('set-cookie')!.split(';')[0]!,
+      lifetime: (await response.json()).runtimeLifetime as string,
+    };
+  };
+  const first = await listen();
+  let next: Awaited<ReturnType<typeof listen>> | undefined;
+  try {
+    const url = (origin: string) => `${origin}/api/projects/${project}/execute`;
+    const old = await login(first.origin);
+    const client = executionClient(url(first.origin), old, fetch);
+    expect(await client.start(f.root.id, { BASE: 10, MODE: 'seed' })).toMatchObject({
+      status: 'completed',
+      commits: 1,
+    });
+    const waiting = await client.start(f.list.id);
+    expect(waiting.status, JSON.stringify(waiting)).toBe('waiting');
+    const intent = await (
+      await client.call('/session-recovery/intent', 'POST', {
+        requestId: randomUUID(),
+        functionId: f.root.id,
+      })
+    ).json();
+    expect(intent.processId).toBe(first.pid);
+    const image = () => durableWorkspaceImage(root, project, f);
+    const committed = image();
+    expect(committed.rows).toEqual([
+      { ID: 11, NOTE: 'P' },
+      { ID: 12, NOTE: 'S' },
+    ]);
+    expect(committed.audit).toHaveLength(2);
+    expect(committed.versions).toHaveLength(2);
+    expect(committed.receipts).toHaveLength(2);
+    await first.stop();
+    next = await listen();
+    const replacement = await login(next.origin);
+    expect(replacement.lifetime).not.toBe(old.lifetime);
+    const fresh = executionClient(url(next.origin), replacement, fetch);
+    const ended = await fresh.call('/session-recovery/end', 'POST', {
+      attemptId: intent.attemptId,
+    });
+    expect(await ended.json()).toEqual({ status: 'ended', attemptId: intent.attemptId });
+    expect((await executionClient(url(next.origin), old, fetch).reply(waiting)).status).toBe(404);
+    expect((await fresh.reply(waiting)).status).toBe(404);
+    expect(image()).toEqual(committed);
+    // Use the exact same keys: no abandoned private rows block the next writer.
+    expect(await fresh.start(f.root.id, { BASE: 10 })).toMatchObject({
+      status: 'completed',
+      commits: 0,
+    });
+    expect(image()).toEqual(committed);
+  } finally {
+    await next?.stop();
+    await first.stop();
+    rmSync(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+  }
+}, 60000);
 
 test('RV-O05-03: a delayed real HTTP start body cannot create an owner after shutdown admission closes', async () => {
   const listener = createServer();

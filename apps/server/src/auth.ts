@@ -62,7 +62,7 @@ export class OwnerSessions {
   private readonly sessions = new Map<string, Session>();
   private attempts: number[] = [];
   private active = 0;
-  private readonly revocations = new Set<Promise<void>>();
+  private readonly revocations = new Map<string, Promise<void>>();
   private revocationFailed = false;
   private readonly identity: OwnerIdentityCache;
   private readonly devOwner?: OwnerPrincipal;
@@ -76,6 +76,7 @@ export class OwnerSessions {
       onRevoke?: (sessionKey: string) => void | Promise<void>;
       identityCache?: OwnerIdentityCache;
       devSkipLogin?: boolean;
+      isolateRevocationDrains?: boolean;
     } = {},
   ) {
     if (options.identityCache && options.identityCache.root !== root)
@@ -105,18 +106,24 @@ export class OwnerSessions {
       this.revocationFailed = true;
       return;
     }
-    this.revocations.add(work);
+    this.revocations.set(key, work);
     void work.then(
-      () => this.revocations.delete(work),
+      () => this.revocations.delete(key),
       () => {
-        this.revocations.delete(work);
+        this.revocations.delete(key);
         this.revocationFailed = true;
       },
     );
   }
-  /** Do not issue or admit work until earlier owner revocations have drained. */
+  /** New logins wait for the sweep; existing workspace requests only wait for their own cleanup. */
   async waitForRevocations() {
-    while (this.revocations.size) await Promise.allSettled(this.revocations);
+    while (this.revocations.size) await Promise.allSettled(this.revocations.values());
+    if (this.revocationFailed) throw Error('Owner session cleanup failed.');
+  }
+  async waitForRequestRevocations(key?: string) {
+    if (!this.options.isolateRevocationDrains) return this.waitForRevocations();
+    const work = key && this.revocations.get(key);
+    if (work) await Promise.allSettled([work]);
     if (this.revocationFailed) throw Error('Owner session cleanup failed.');
   }
   private expired(session: Session, now: number) {
@@ -280,14 +287,14 @@ export async function currentPrincipalAfterBody(
   runtime: RuntimeSessions | undefined,
   principal: AuthPrincipal,
 ) {
-  await sessions.waitForRevocations();
+  await sessions.waitForRequestRevocations(principal.sessionKey);
   if (principal.role === 'owner') {
     if (sessions.isCurrent(principal)) return true;
-    await sessions.waitForRevocations();
+    await sessions.waitForRequestRevocations(principal.sessionKey);
     return false;
   }
   if (!runtime) return false;
-  await runtime.waitForRevocations();
+  await runtime.waitForRequestRevocations(principal.sessionKey);
   const current = runtime.authorizationBySessionKey(principal.sessionKey)?.principal;
   if (
     current?.sessionKey === principal.sessionKey &&
@@ -296,7 +303,7 @@ export async function currentPrincipalAfterBody(
     current.revision === principal.revision
   )
     return true;
-  await runtime.waitForRevocations();
+  await runtime.waitForRequestRevocations(principal.sessionKey);
   return false;
 }
 
@@ -324,13 +331,14 @@ export function admission(
     try {
       // Drain earlier revocations before resolving; do not admit a principal
       // resolved before an asynchronous cleanup or recovery completed.
-      await sessions.waitForRevocations();
+      const key = token && digest(token);
+      await sessions.waitForRequestRevocations(key);
       // A login issues its own token and does not need the previous cookie.
       let principal =
         publicLogin && !sessions.devSkipLogin
           ? undefined
           : (sessions.resolve(token, originAllowed) ?? runtime?.resolve(token, originAllowed));
-      if (!principal && !publicLogin) await sessions.waitForRevocations();
+      if (!principal && !publicLogin) await sessions.waitForRequestRevocations(key);
       // A failed runtime cleanup must never admit another runtime user, but it
       // must not lock the owner out of recovery or unrelated owner operations.
       if (
@@ -338,7 +346,8 @@ export function admission(
         (!principal && !!token && !publicLogin) ||
         (method === 'POST' && path === '/api/auth/runtime/login')
       ) {
-        await runtime?.waitForRevocations();
+        if (key && !publicLogin) await runtime?.waitForRequestRevocations(key);
+        else await runtime?.waitForRevocations();
         if (principal?.role === 'runtime') {
           const current = runtime?.authorizationBySessionKey(principal.sessionKey)?.principal;
           if (
@@ -348,8 +357,8 @@ export function admission(
             current.revision !== principal.revision ||
             current.sessionKey !== principal.sessionKey
           ) {
+            await runtime?.waitForRequestRevocations(principal.sessionKey);
             principal = undefined;
-            await runtime?.waitForRevocations();
           }
         }
       }
@@ -626,6 +635,14 @@ export function ownerAuthRoutes(
           project,
           input.data.retryId,
         );
+        // A forced revocation can win while a timer drain or a trusted retry
+        // decision is in flight. Do not deliver a live settlement to that login.
+        try {
+          if (!(await currentPrincipalAfterBody(sessions, runtime, principal)))
+            return c.json({ error: '認証が必要です。' }, 401);
+        } catch {
+          return c.json({ error: '認証セッションを終了できません。' }, 503);
+        }
         if (!settlement.complete)
           return c.json({ authenticated: true as const, logout: settlement }, 409);
       }
@@ -651,8 +668,9 @@ export function ownerAuthRoutes(
         maxAge: 0,
       });
       try {
-        await sessions.waitForRevocations();
-        if (c.get('principal')?.role === 'runtime') await runtime?.waitForRevocations();
+        await sessions.waitForRequestRevocations(principal?.sessionKey);
+        if (principal?.role === 'runtime')
+          await runtime?.waitForRequestRevocations(principal.sessionKey);
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }

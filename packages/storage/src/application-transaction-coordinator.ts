@@ -119,6 +119,13 @@ export class ApplicationTransactionCoordinator<
   #effects: TransactionEffect[] = [];
   #busy = false;
   #fenced = false;
+  #revoking = false;
+
+  /** Cut off new work synchronously, but let host retirement return live scopes
+   * before the lifecycle discard destroys the image. No guest resume or merge. */
+  fenceForRevocation() {
+    this.#revoking = true;
+  }
 
   constructor(
     private readonly port: SessionWorkspacePort<View, Command, Result, TrialView>,
@@ -146,7 +153,7 @@ export class ApplicationTransactionCoordinator<
   }
 
   #borrow(ownerId: string, parent: TransactionOwner | undefined, ending: boolean) {
-    if (this.#fenced) return refuse('stale');
+    if (this.#fenced || this.#revoking) return refuse('stale');
     const current = parent && this.#current(parent);
     if (parent && !current) return refuse('stale');
     // Physical scope adapters retain their stack across a wait. Do not admit
@@ -186,7 +193,7 @@ export class ApplicationTransactionCoordinator<
 
   resume(owner: TransactionOwner, step: WorkspaceStep & { epoch: WorkspaceEpoch }) {
     const turn = this.#parked.get(owner);
-    if (!turn || turn.blocked || this.#fenced) return refuse('stale');
+    if (!turn || turn.blocked || this.#fenced || this.#revoking) return refuse('stale');
     if (
       this.#active ||
       [...this.#parked.values()].some(
@@ -328,7 +335,7 @@ export class ApplicationTransactionCoordinator<
     run: (origin: WorkspaceIndependentOrigin) => T | WorkspaceFault,
   ) {
     const current = owner === 'startup' ? undefined : this.#current(owner);
-    if (this.#fenced || (owner !== 'startup' && !current)) return refuse('stale');
+    if (this.#fenced || this.#revoking || (owner !== 'startup' && !current)) return refuse('stale');
     const origin: WorkspaceIndependentOrigin = current
       ? { kind: 'owner', ownerId: current.frame.id, use: current.use }
       : { kind: 'startup' };
@@ -429,6 +436,7 @@ export class ApplicationTransactionCoordinator<
     attemptId: string,
     authority: TransactionCheckpointAuthority,
   ): TransactionCheckpointOutcome {
+    if (this.#revoking) return refuse('stale');
     if (authority.kind === 'explicit' && !authority.permitted) return refuse('unauthorized');
     const attempts = this.#attempts.get(owner);
     const recorded = attempts?.get(attemptId);
@@ -537,7 +545,8 @@ export class ApplicationTransactionCoordinator<
     if (recorded) return recorded.retryOf === conflict ? recorded.outcome : refuse('stale');
     const turn = this.#parked.get(owner);
     const blocked = turn?.blocked;
-    if (!turn || !blocked || blocked.conflict !== conflict || this.#fenced) return refuse('stale');
+    if (!turn || !blocked || blocked.conflict !== conflict || this.#fenced || this.#revoking)
+      return refuse('stale');
     if (this.#active) return refuse('busy');
     const outcome = this.#run(turn, () => {
       const resume = this.#resume(turn, turn.retained!);
@@ -565,6 +574,8 @@ export class ApplicationTransactionCoordinator<
   }
 
   #merge(turn: Turn<View>, checkpoint: WorkspaceCheckpoint, outputIds: readonly string[]) {
+    // Host preflight/authorization may have synchronously detected revocation.
+    if (this.#revoking) return refuse('stale');
     const use = turn.use!;
     const result = this.port.commit({ ...checkpoint, use, outputIds });
     if (result.kind === 'merge-conflict') {

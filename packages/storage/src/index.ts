@@ -1976,15 +1976,17 @@ export class ProjectStore {
           retryId!,
           blocked.conflict,
           () =>
-            isDeepStrictEqual(identity, this.authenticatedContext(id, client)) &&
             this.#authorizeWorkspaceRetry?.({
               project: id,
               client,
               functionId: '',
               conflict: blocked.conflict,
-            }) === true,
+            }) === true && isDeepStrictEqual(identity, this.authenticatedContext(id, client)),
         );
-        if (result.kind === 'refused') throw conflict();
+        if (result.kind === 'refused') {
+          this.assertRuntimeClient(client);
+          throw conflict();
+        }
       } else {
         // W2's idle listing can hold a parked borrow between windows. Return
         // that borrow without settling SQL before asking for exclusive end.
@@ -1992,6 +1994,7 @@ export class ProjectStore {
         // refuses eviction of an in-flight reader.
         this.evictWorkspaceList(id, client);
         this.retireWorkspaceAggregate(key);
+        this.assertRuntimeClient(client);
         const ending = coordinator.beginEnd(randomUUID());
         if (ending.kind === 'refused')
           throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
@@ -1999,6 +2002,7 @@ export class ProjectStore {
           throw new Error('Session end admission failed.', { cause: ending });
         owner = ending.owner;
         result = coordinator.checkpoint(owner, randomUUID(), { kind: 'explicit-end' });
+        if (result.kind === 'refused') this.assertRuntimeClient(client);
       }
       if (result.kind === 'merge-conflict') {
         registration.endConflict = { owner, conflict: result };
@@ -2009,6 +2013,7 @@ export class ProjectStore {
         durable = true;
         changed = result.receipt.changedRows > 0;
         try {
+          this.assertRuntimeClient(client);
           login?.prepareEnd(session, owner);
           if (login) {
             const close = login.lifecycle.completeEnd(result.receipt);
@@ -2754,13 +2759,17 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
+    const prefix = `xtea-auth:${sessionKey}:`;
+    if (this.#workspaceEnabled)
+      for (const [key, session] of this.sessions)
+        if (key.startsWith(prefix))
+          this.sessionWorkspaces.lookup(session.id)?.coordinator.fenceForRevocation();
     this.#logoutSettlements.delete(sessionKey);
     this.hostFeedbackJournal.clearAuthentication(`xtea-auth:${sessionKey}:`);
     const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
     for (const job of consoles) job.controller.abort();
     const consoleDrain = Promise.allSettled(consoles.map((job) => job.work));
     const limitReached = this.revokedAuthSessions.size > 50000;
-    const prefix = `xtea-auth:${sessionKey}:`;
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );

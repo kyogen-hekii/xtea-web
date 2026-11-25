@@ -1,10 +1,16 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { workspaceSessionEndFixture } from '../../../tests/fixtures/workspace-session-end';
+import {
+  durableWorkspaceImage,
+  executionClient,
+  sessionFor,
+  workspaceDiscardFixture,
+} from '../../../tests/fixtures/workspace-discard';
 import { DatabaseSync } from 'node:sqlite';
 import {
   physicalTable,
@@ -112,6 +118,102 @@ async function fixture(
     },
   };
 }
+
+test.each(['expired', 'recovered'] as const)(
+  'W7 fresh owner login sweeps a %s old owner and rejects its live removal approval',
+  async (mode) => {
+    const f = workspaceDiscardFixture();
+    const doc = headerDetailFixture('W7Approval').documents[0]!;
+    const aggregate = doc.functions.find(({ type }) => type === 'XF310')!;
+    f.document.tables.push(...doc.tables);
+    f.document.functions.push(...doc.functions);
+    const h = await fixture(f);
+    const date = vi.spyOn(Date, 'now');
+    try {
+      const key = { TENANT: '2026', CODE: 'A' };
+      h.store.writeApplicationRecord(h.id, 'W7Approval_PROJECT_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { ...key, TITLE: 'header' },
+      });
+      h.store.writeApplicationRecord(h.id, 'W7Approval_TASK_EDIT', 'create', {
+        definitionRevision: 1,
+        values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' },
+      });
+      const login = async (secret: string) => {
+        const r = await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: secret }),
+        );
+        expect(r.status, await r.clone().text()).toBe(200);
+        expect(await r.json()).toMatchObject({ authenticated: true, user: { role: 'owner' } });
+        return r.headers.get('set-cookie')!.split(';')[0]!;
+      };
+      const cookie = await login(ownerPassword);
+      const old = executionClient(
+        `${origin}/api/projects/${h.id}/execute`,
+        { cookie },
+        (url, init) => h.app.request(url, init),
+      );
+      expect(await old.start(f.root.id, { BASE: 10, MODE: 'seed' })).toMatchObject({
+        status: 'completed',
+        commits: 1,
+      });
+      const authKey = createHash('sha256').update(cookie.slice('xtea-auth='.length)).digest('hex');
+      const owner = sessionFor(h.store, h.id, authKey);
+      const path = '/' + aggregate.id + '/aggregate';
+      const opened = await old.call(path, 'POST', key);
+      expect(opened.status, await opened.clone().text()).toBe(200);
+      const offer = (await opened.json()) as import('@xtea/model').AppAggregate;
+      const owned = {
+        'x-xtea-aggregate-owner': offer.frameId!,
+        'x-xtea-aggregate-attempt': randomUUID(),
+      };
+      const checked = await old.call(
+        path + '/check',
+        'POST',
+        {
+          key,
+          definitionRevision: 1,
+          revision: offer.revision,
+          offerRevision: offer.offerRevision,
+          header: {},
+          rows: offer.rows.map((row) => ({
+            key: row.key,
+            revision: row.revision,
+            operation: 'delete',
+            values: {},
+          })),
+        },
+        owned,
+      );
+      expect(checked.status, await checked.clone().text()).toBe(200);
+      const { kind, rowNumber, ...token } = await checked.json();
+      expect({ kind, rowNumber }).toEqual({ kind: 'removal-approval', rowNumber: 1 });
+      const committed = durableWorkspaceImage(h.root, h.id, f);
+      expect(committed.rows).toEqual([
+        { ID: 11, NOTE: 'P' },
+        { ID: 12, NOTE: 'S' },
+      ]);
+      expect(committed.receipts).toHaveLength(2);
+      const replacement = 'new owner password';
+      if (mode === 'expired') date.mockReturnValue(Date.now() + 30 * 60_000);
+      else await recoverOwner(h.root, replacement);
+      // Fresh successful HTTP login, without the old cookie or a status probe.
+      expect(await login(mode === 'expired' ? ownerPassword : replacement)).not.toBe(cookie);
+      expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
+      expect(owner.login?.lifecycle.lifecycle).toBe('discarded');
+      expect(
+        (await old.call(path + '/check/approval', 'POST', { ...token, approve: true }, owned))
+          .status,
+      ).toBe(401);
+      expect(durableWorkspaceImage(h.root, h.id, f)).toEqual(committed);
+    } finally {
+      date.mockRestore();
+      await h.close();
+    }
+  },
+  30000,
+);
 
 test('C1.4/C4.3 credential/login failures have one status/body, no secret responses or console material', async () => {
   const h = await fixture();

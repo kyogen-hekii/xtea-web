@@ -19,6 +19,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import {
+  durableWorkspaceImage,
+  executionClient,
+  pendingWorkspaceImage,
+  sessionFor,
+  workspaceDiscardFixture,
+} from '../../../tests/fixtures/workspace-discard';
 import { loginOwner } from '../../../tests/fixtures/owner-auth';
 import { createApp } from './app';
 import { createStrongCredential, setupOwner } from './owner-credentials';
@@ -43,13 +50,18 @@ const post = (body: unknown, cookie = '', lifetime?: string) => ({
   headers: headers(cookie, lifetime),
   body: JSON.stringify(body),
 });
-async function fixture() {
+async function fixture(
+  workspace?: ReturnType<typeof workspaceDiscardFixture>,
+  authorizeRetry?: Parameters<ProjectStore['enableSessionWorkspaceRoots']>[0],
+) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-session-recovery-'));
   const store = new ProjectStore(root);
   await setupOwner(root, 'owner', 'owner secret');
-  const f = executionFixture('SessionRecovery');
-  f.root.scripts[0]!.text = `
+  const f = workspace ?? executionFixture('SessionRecovery');
+  if (workspace) store.enableSessionWorkspaceRoots(authorizeRetry);
+  else
+    f.root.scripts[0]!.text = `
     var write=instance.createTableOperator('Insert','${f.table.id}');
     write.setValueOf('ID',1);write.setValueOf('COUNT',1);write.execute();instance.commit();
     var input=session.getInputDialog();input.request('Recovery wait');
@@ -82,12 +94,13 @@ async function fixture() {
       },
       await createStrongCredential(password),
     );
-  const runtimeSessions = new RuntimeSessions(store);
+  let clock = Date.now();
+  const runtimeSessions = new RuntimeSessions(store, workspace ? () => clock : undefined);
   const app = createApp(store, [origin], { runtimeSessions });
-  async function login(id: string, p = project) {
+  async function login(id: string, p = project, secret = password) {
     const response = await app.request(
       origin + '/api/auth/runtime/login',
-      post({ project: p, id, password }),
+      post({ project: p, id, password: secret }),
     );
     expect(response.status).toBe(200);
     return {
@@ -119,7 +132,21 @@ async function fixture() {
       ),
     );
   }
-  return { root, store, app, runtimeSessions, users, project, other, f, login, request };
+  return {
+    root,
+    store,
+    app,
+    runtimeSessions,
+    users,
+    project,
+    other,
+    f,
+    login,
+    request,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+  };
 }
 
 async function close(h: Awaited<ReturnType<typeof fixture>>) {
@@ -2306,6 +2333,358 @@ test('a replaced host stays blocked past the old cooldown until the predecessor 
     await close(h);
   }
 }, 30000);
+
+async function w7Fixture(
+  authorizeRetry?: Parameters<ProjectStore['enableSessionWorkspaceRoots']>[0],
+) {
+  const f = workspaceDiscardFixture();
+  const h = await fixture(f, authorizeRetry);
+  const make = async (name = 'alice', secret = password) => {
+    const auth = await h.login(name, h.project, secret);
+    const principal = h.runtimeSessions.resolve(auth.cookie.slice('xtea-auth='.length))!;
+    const client = executionClient(
+      `${origin}/api/projects/${h.project}/execute`,
+      auth,
+      (url, init) => h.app.request(url, init),
+    );
+    return {
+      ...auth,
+      ...client,
+      principal,
+      owner: () => sessionFor(h.store, h.project, principal.sessionKey),
+      seed: async (base: number, durable = false) => {
+        const state = await client.start(f.root.id, {
+          BASE: base,
+          MODE: durable ? 'seed' : 'pending',
+        });
+        expect(state, JSON.stringify(state)).toMatchObject({ status: 'completed' });
+        expect(state.commits).toBe(durable ? 1 : 0);
+      },
+    };
+  };
+  return { ...h, f, make, durable: () => durableWorkspaceImage(h.root, h.project, f) };
+}
+
+function barrier() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
+}
+
+const idleTick = 30 * 60_000;
+const revisedPassword = 'replacement runtime password';
+
+test.each(['idle-status', 'expired-login', 'edit-status', 'reset-login'] as const)(
+  'W7 runtime %s discards the isolated pending image without another settlement',
+  async (mode) => {
+    const h = await w7Fixture();
+    try {
+      const old = await h.make();
+      await old.seed(10, true);
+      const owner = old.owner();
+      const committed = h.durable();
+      expect(committed.rows).toEqual([
+        { ID: 11, NOTE: 'P' },
+        { ID: 12, NOTE: 'S' },
+      ]);
+      expect(committed.audit).toHaveLength(2);
+      expect(committed.versions).toHaveLength(2);
+      expect(committed.receipts).toHaveLength(2);
+      const privateImage = pendingWorkspaceImage(owner, h.f);
+      expect(privateImage.rows.slice(-2)).toEqual([
+        { ID: 13, NOTE: 'A' },
+        { ID: 14, NOTE: 'B' },
+      ]);
+      // This pending pager was based at P; S used the independent lane after rebase.
+      expect(privateImage.audit).toHaveLength(3);
+      expect(privateImage.versions).toHaveLength(3);
+      const waiting = await old.start(h.f.list.id);
+      expect(waiting.status).toBe('waiting');
+      const status = () =>
+        h.app.request(origin + '/api/auth/session', { headers: headers(old.cookie) });
+      if (mode.startsWith('idle') || mode.startsWith('expired')) h.advance(idleTick);
+      else {
+        const admin = await loginOwner(h.app, 'owner', 'owner secret', origin);
+        const profile = h.users.list(h.project).find(({ id }) => id === 'alice')!;
+        const edit = mode === 'edit-status';
+        const response = await h.app.request(
+          `${origin}/api/projects/${h.project}/users${edit ? '' : '/reset'}`,
+          {
+            method: edit ? 'PUT' : 'POST',
+            headers: { ...admin.headers, 'content-type': 'application/json' },
+            body: JSON.stringify(
+              edit
+                ? { ...profile, enabled: false }
+                : {
+                    id: profile.id,
+                    revision: profile.revision,
+                    password: revisedPassword,
+                    confirmation: revisedPassword,
+                  },
+            ),
+          },
+        );
+        expect(response.status, await response.clone().text()).toBe(200);
+        expect(await response.json()).toMatchObject({ user: { id: 'alice', enabled: !edit } });
+        // These control-plane mutations don't touch the old workspace. The next
+        // auth admission revalidates the credential/profile and owns its drain.
+        expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeDefined();
+      }
+      if (mode.endsWith('login')) {
+        const replacement = await h.make(
+          'alice',
+          mode === 'reset-login' ? revisedPassword : password,
+        );
+        expect(replacement.lifetime).not.toBe(old.lifetime);
+        expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
+      } else expect(await (await status()).json()).toMatchObject({ authenticated: false });
+      expect((await old.reply(waiting)).status).toBe(404);
+      expect(owner.coordinator.borrow(randomUUID())).toMatchObject({ kind: 'refused' });
+      expect(owner.login?.lifecycle.lifecycle).toBe('discarded');
+      expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
+      expect(h.durable()).toEqual(committed);
+    } finally {
+      await close(h);
+    }
+  },
+  30000,
+);
+
+test('W7 recovery end drains only the previous lifetime; the current wait resumes on its own image', async () => {
+  const h = await w7Fixture();
+  const hold = barrier();
+  const entered = barrier();
+  try {
+    const old = await h.make();
+    await old.seed(10, true);
+    const stale = old.owner();
+    const oldWait = await old.start(h.f.list.id);
+    expect(oldWait.status, JSON.stringify(oldWait)).toBe('waiting');
+    const now = await h.make();
+    await now.seed(20);
+    const current = now.owner();
+    const attributes = structuredClone(current.session.attributes);
+    const privateImage = pendingWorkspaceImage(current, h.f);
+    const currentWait = await now.start(h.f.list.id);
+    expect(currentWait.status).toBe('waiting');
+    const intent = await (await h.request(old, 'intent', { requestId: randomUUID() })).json();
+    expect(await (await h.request(now, 'check', intent)).json()).toMatchObject({ status: 'alive' });
+    const durable = h.durable();
+    const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      const actual = revoke(key);
+      expect(key).toBe(old.principal.sessionKey);
+      entered.resolve();
+      await actual;
+      await hold.promise;
+    });
+    const parkedSession = now.owner().session;
+    let delivered = false;
+    const end = h.request(now, 'end', intent).then((response) => {
+      delivered = true;
+      return response;
+    });
+    await Promise.race([entered.promise, end]);
+    expect(delivered).toBe(false);
+    expect(now.owner().session).toBe(parkedSession);
+    expect(stale.coordinator.borrow(randomUUID())).toMatchObject({
+      kind: 'refused',
+      reason: 'stale',
+    });
+    // The drain is still held; an independently authenticated Session can
+    // complete an admitted request and consume its original pending step.
+    const reply = await now.reply(currentWait);
+    expect(reply.status, await reply.clone().text()).toBe(200);
+    expect(await reply.json()).toMatchObject({ status: 'completed', result: { W7_BASE: '20' } });
+    const resumedSession = now.owner().session;
+    expect(delivered).toBe(false);
+    hold.resolve();
+    expect(await (await end).json()).toEqual({ status: 'ended', attemptId: intent.attemptId });
+    expect((await old.reply(oldWait)).status).toBe(404);
+    expect(stale.login?.lifecycle.lifecycle).toBe('discarded');
+    expect(h.store.sessionWorkspaces.lookup(stale.session.id)).toBeUndefined();
+    expect(h.runtimeSessions.resolve(now.cookie.slice('xtea-auth='.length))).toEqual(now.principal);
+    expect(now.owner().session).toBe(resumedSession);
+    expect(resumedSession.id).toBe(current.session.id);
+    expect(now.owner().login).toBe(current.login);
+    expect(resumedSession.attributes).toEqual(attributes);
+    expect(pendingWorkspaceImage(current, h.f)).toEqual(privateImage);
+    expect(h.durable()).toEqual(durable);
+    const explicit = await now.call('/session', 'DELETE');
+    expect(await explicit.json()).toEqual({ ended: true });
+    const after = h.durable();
+    expect(after.rows).toEqual([
+      ...durable.rows,
+      { ID: 23, NOTE: 'A' },
+      { ID: 24, NOTE: 'B' },
+      { ID: 100, NOTE: `END:empty:${current.session.id}` },
+    ]);
+    expect(after.audit).toHaveLength(5);
+    expect(after.versions).toHaveLength(5);
+    expect(after.receipts).toHaveLength(4);
+  } finally {
+    hold.resolve();
+    await close(h);
+  }
+}, 30000);
+
+test('W7 revocation wins inside authority for a conflicted explicit-end retry', async () => {
+  let revokeDuringRetry = () => {};
+  const authority = vi.fn(() => {
+    revokeDuringRetry();
+    return true;
+  });
+  const h = await w7Fixture(authority);
+  const held = barrier();
+  const entered = barrier();
+  try {
+    const selected = await h.make();
+    const peer = await h.make('bob');
+    await selected.seed(10, true);
+    const owner = selected.owner();
+    // A second writer commits a key the old pending pager inserted.
+    await peer.seed(12, true);
+    const committed = h.durable();
+    const logout = (body: unknown = {}) =>
+      h.app.request(origin + '/api/auth/logout', post(body, selected.cookie, selected.lifetime));
+    const first = await logout();
+    expect(first.status, await first.clone().text()).toBe(409);
+    expect(await first.json()).toMatchObject({ logout: { sessions: [{ status: 'conflict' }] } });
+    expect(h.durable()).toEqual(committed);
+    const commit = vi.spyOn(owner.port, 'commit');
+    const actualRevoke = h.store.revokeAuthenticatedSession.bind(h.store);
+    vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+      await actualRevoke(key);
+      await held.promise;
+    });
+    revokeDuringRetry = () => {
+      h.runtimeSessions.logout(selected.cookie.slice('xtea-auth='.length));
+      entered.resolve();
+    };
+    const retry = logout({ retryId: randomUUID() });
+    await Promise.race([entered.promise, retry]);
+    expect(authority).toHaveBeenCalledOnce();
+    expect(
+      h.runtimeSessions.authorizationBySessionKey(selected.principal.sessionKey),
+    ).toBeUndefined();
+    expect(owner.coordinator.beginEnd(randomUUID())).toMatchObject({ kind: 'refused' });
+    expect(commit).not.toHaveBeenCalled();
+    await peer.seed(30);
+    expect(h.durable()).toEqual(committed);
+    held.resolve();
+    expect((await retry).status).toBe(401);
+    expect(owner.login?.lifecycle.lifecycle).toBe('discarded');
+    expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
+  } finally {
+    held.resolve();
+    await close(h);
+  }
+}, 30000);
+
+test.each(['intent', 'marker', 'acknowledge', 'confirm', 'failed-drain'] as const)(
+  'W7 D/%s: admitted registry request detects lock loss and waits for discard',
+  async (mode) => {
+    const h = await w7Fixture();
+    const hold = barrier();
+    const entered = barrier();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const old = await h.make();
+      const peer = await h.make('bob');
+      await old.seed(10, true);
+      await peer.seed(20);
+      const owners = [old.owner(), peer.owner()];
+      const wait = await old.start(h.f.list.id);
+      expect(wait.status, JSON.stringify(wait)).toBe('waiting');
+      const committed = h.durable();
+      const op = mode === 'failed-drain' ? 'marker' : mode;
+      const body =
+        op === 'intent'
+          ? { requestId: randomUUID() }
+          : {
+              ...(await (await h.request(old, 'intent', { requestId: randomUUID() })).json()),
+              runId: wait.id,
+            };
+      const lock = Reflect.get(h.runtimeSessions, 'host') as RuntimeHostLock;
+      const intact = vi.spyOn(lock, 'intact');
+      // The named routes all read the registry in their handler before any
+      // write. Trigger the OS identity result at that requireHost(), not in
+      // admission, lifetime validation, the body recheck, or the monitor.
+      const record = h.runtimeSessions.detachedRecoveryRecord.bind(h.runtimeSessions);
+      vi.spyOn(h.runtimeSessions, 'detachedRecoveryRecord').mockImplementationOnce((principal) => {
+        expect(principal).toEqual(old.principal);
+        expect(lock.intact()).toBe(true);
+        intact.mockReturnValueOnce(false);
+        return record(principal);
+      });
+      const revoke = h.store.revokeAuthenticatedSession.bind(h.store);
+      const seen: string[] = [];
+      vi.spyOn(h.store, 'revokeAuthenticatedSession').mockImplementation(async (key) => {
+        seen.push(key);
+        const actual = revoke(key);
+        if (key === old.principal.sessionKey) await hold.promise;
+        await actual;
+        if (key === old.principal.sessionKey && mode === 'failed-drain')
+          throw Error('drain failed');
+      });
+      const waitForDrain = h.runtimeSessions.waitForRevocations.bind(h.runtimeSessions);
+      vi.spyOn(h.runtimeSessions, 'waitForRevocations').mockImplementation(async () => {
+        if (seen.length === 2) entered.resolve();
+        await waitForDrain();
+      });
+      // Confirmation uses the already-issued runtime cookie; never seed another
+      // client while observing this request.
+      let delivered = false;
+      const request = (
+        op === 'confirm'
+          ? old.call('/session-recovery/confirm', 'POST', {
+              attemptId: body.attemptId,
+              runId: wait.id,
+            })
+          : h.request(old, op, op === 'marker' ? {} : body)
+      ).then((r) => {
+        delivered = true;
+        return r;
+      });
+      await Promise.race([entered.promise, request]);
+      expect(seen).toEqual([old.principal.sessionKey, peer.principal.sessionKey]);
+      for (const owner of owners)
+        expect(owner.coordinator.borrow(randomUUID())).toMatchObject({ kind: 'refused' });
+      expect(h.runtimeSessions.authorizationBySessionKey(old.principal.sessionKey)).toBeUndefined();
+      expect(
+        h.runtimeSessions.authorizationBySessionKey(peer.principal.sessionKey),
+      ).toBeUndefined();
+      expect(delivered).toBe(false);
+      const registryState = () => {
+        using db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), {
+          readOnly: true,
+        });
+        return db.prepare('SELECT state FROM runtime_hosts').get()?.state;
+      };
+      expect(registryState()).toBe('admitting');
+      hold.resolve();
+      const result = await request;
+      expect(result.status, await result.clone().text()).toBe(mode === 'failed-drain' ? 503 : 401);
+      expect(result.headers.get('set-cookie')).toBeNull();
+      expect(Object.keys(await result.json())).toEqual(['error']);
+      if (mode === 'failed-drain') {
+        await expect(waitForDrain()).rejects.toThrow('cleanup failed');
+        expect(registryState()).toBe('admitting');
+      } else await vi.waitFor(() => expect(registryState()).toBe('fenced'));
+      for (const owner of owners) {
+        expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
+        expect(owner.login?.lifecycle.lifecycle).toBe('discarded');
+      }
+      expect(h.durable()).toEqual(committed);
+    } finally {
+      hold.resolve();
+      await close(h);
+    }
+  },
+  30000,
+);
 
 test('periodic host-lock loss revokes every runtime session and drains a live execution', async () => {
   const h = await fixture();

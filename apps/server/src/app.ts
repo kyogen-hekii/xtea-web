@@ -332,6 +332,7 @@ export function createApp(
   const revokers: ((owner: string) => void)[] = [];
   const ownerSessions = new OwnerSessions(store.root, {
     devSkipLogin: options.devSkipLogin,
+    isolateRevocationDrains: store.sessionWorkspaceRootsEnabled,
     onRevoke: async (key) => {
       // Install the runtime barrier before awaiting and attempt every cleanup.
       const work: Promise<unknown>[] = [store.revokeAuthenticatedSession(key)];
