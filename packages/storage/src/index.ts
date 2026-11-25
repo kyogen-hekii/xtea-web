@@ -8,7 +8,13 @@ import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
 import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
-import { bindRuntimeOperatorStatements } from './application-table-operator';
+import {
+  bindRuntimeOperatorStatements,
+  classifyTableOperatorConstruction,
+} from './application-table-operator';
+import { ApplicationSessionWorkspaces } from './application-session-workspaces';
+import { WorkspaceExecution } from './application-workspace-execution';
+export { ApplicationSessionWorkspaces } from './application-session-workspaces';
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
 export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
 import { HostChooser, type HostChooserInput } from './host-chooser';
@@ -363,7 +369,7 @@ export class ProjectStore {
   }
   private assertBindingIdle(id: string) {
     this.assertAcceptingWork();
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       throw new StorageError('実行中の処理を終了してからサブDBの接続先を変更してください。', 409);
   }
 
@@ -743,7 +749,7 @@ export class ProjectStore {
     if (errors.length) throw new AggregateError(errors, 'Aggregate disposal failed.');
   }
   private async drainOwners(
-    executions: ScriptExecution[],
+    executions: (ScriptExecution | WorkspaceExecution)[],
     aggregateKeys: string[],
     message: string,
     scope: 'shutdown' | { clientPrefix: string },
@@ -774,6 +780,21 @@ export class ProjectStore {
     if (errors.length) throw new AggregateError(errors, 'Runtime connection disposal failed.');
   }
   private readonly runningProjects = new Set<string>();
+  private readonly workspaceTurns = new Map<string, string>();
+  readonly sessionWorkspaces = new ApplicationSessionWorkspaces();
+  #workspaceEnabled = false;
+  /** Trusted host opt-in, before opening any execution Session. No request can enable it. */
+  enableSessionWorkspaceRoots() {
+    if (this.sessions.size || this.runningProjects.size)
+      throw new Error('Enable workspace roots before serving runtime requests.');
+    this.#workspaceEnabled = true;
+  }
+  private workspaceProjectBusy(project: string) {
+    return [...this.workspaceTurns.values()].includes(project);
+  }
+  private projectBusy(project: string) {
+    return this.runningProjects.has(project) || this.workspaceProjectBusy(project);
+  }
   private shuttingDown = false;
   private assertAcceptingWork() {
     if (this.shuttingDown)
@@ -789,7 +810,7 @@ export class ProjectStore {
       client: string;
       user?: RuntimeUser;
       requestId: string;
-      execution: ScriptExecution;
+      execution: ScriptExecution | WorkspaceExecution;
       finishedAt?: number;
       fingerprint: string;
       /** Host-recorded launch anchor, never a request-supplied parent. */
@@ -1202,7 +1223,7 @@ export class ProjectStore {
   }
 
   private withLegacyData<T>(id: string, action: (db: DatabaseSync, bundle: LegacyBundle) => T): T {
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     const bundle = this.legacy(id);
     const file = sqlitePath(join(this.directory(id), 'data.sqlite3'));
@@ -1250,9 +1271,13 @@ export class ProjectStore {
     action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
     allowIdleAggregate = false,
     initialize = true,
+    workspaceRuntime = false,
   ): T {
     this.assertAcceptingWork();
-    if (this.runningProjects.has(id) && !allowIdleAggregate)
+    if (
+      (this.runningProjects.has(id) && !allowIdleAggregate) ||
+      (!workspaceRuntime && this.workspaceProjectBusy(id))
+    )
       throw new StorageError(
         'このプロジェクトは処理の実行・入力待ちです。実行中の処理を完了または中止してください。',
         409,
@@ -1366,7 +1391,7 @@ export class ProjectStore {
   }
 
   application(id: string) {
-    if (this.runningProjects.has(id)) {
+    if (this.projectBusy(id)) {
       const running = [...this.executions.values()].find(
         (entry) =>
           entry.project === id && ['running', 'waiting'].includes(entry.execution.state.status),
@@ -1562,7 +1587,10 @@ export class ProjectStore {
       preparation: ReturnType<typeof runtimePreparation>,
     ) => T,
   ): T {
+    const sessionKey = (client ?? this.localClient) + ':' + id;
     this.assertRuntimeClient(client ?? this.localClient);
+    if (this.workspaceTurns.has(sessionKey))
+      throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
     return this.withApplication(
       id,
       (db) => {
@@ -1589,6 +1617,7 @@ export class ProjectStore {
             422,
           );
         if (previous && !reusable) {
+          this.sessionWorkspaces.discard(previous.id);
           this.invalidateListingCache(id, owner);
           this.hostFeedbackJournal.clearClient(id, owner);
         }
@@ -1607,6 +1636,17 @@ export class ProjectStore {
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
           authorize?.();
+          if (this.#workspaceEnabled)
+            this.sessionWorkspaces.register(
+              join(this.directory(id), 'data.sqlite3'),
+              {
+                projectId: id,
+                sessionId: session.id,
+                definitionId: session.document,
+                definitionRevision: session.revision,
+              },
+              identity.runtime,
+            );
           this.sessions.set(key, session);
           return result;
         } finally {
@@ -1616,6 +1656,8 @@ export class ProjectStore {
       [...this.executions.values()].some(
         (entry) => entry.project === id && entry.execution.runtimeIdleAggregate === true,
       ),
+      true,
+      true,
     );
   }
   /** Return a caller-owned snapshot. Mutating it must not poison prepared runtime plans. */
@@ -1636,7 +1678,7 @@ export class ProjectStore {
     preparation: ReturnType<typeof runtimePreparation>;
   } {
     this.assertRuntimeClient(client ?? this.localClient);
-    if (this.runningProjects.has(id)) {
+    if (this.projectBusy(id)) {
       const running = [...this.executions.values()].find(
         (entry) =>
           entry.project === id &&
@@ -1682,8 +1724,11 @@ export class ProjectStore {
   endApplicationSession(id: string, client?: string) {
     this.assertRuntimeClient(client ?? this.localClient);
     this.get(id);
-    if (this.runningProjects.has(id))
+    const key = (client ?? this.localClient) + ':' + id;
+    if (this.runningProjects.has(id) || this.workspaceTurns.has(key))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    const session = this.sessions.get(key);
+    if (session) this.sessionWorkspaces.discard(session.id); // W5 owns explicit settlement.
     this.invalidateListingCache(id, client ?? this.localClient);
     this.closeAggregateFrames(id, client ?? this.localClient);
     this.sessions.delete((client ?? this.localClient) + ':' + id);
@@ -1716,10 +1761,11 @@ export class ProjectStore {
           throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
+        if (entry.execution instanceof WorkspaceExecution) entry.execution.assertPresentation();
         return entry.execution.nextState();
       }
     }
-    if (this.runningProjects.has(id))
+    if (this.runningProjects.has(id) || this.workspaceTurns.has(client + ':' + id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     if ([...this.executions.values()].filter((entry) => !entry.finishedAt).length >= 100)
       throw new StorageError(
@@ -1751,6 +1797,70 @@ export class ProjectStore {
       throw new StorageError('この経路で起動できる機能がありません。', 422);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
+    if (this.#workspaceEnabled) {
+      const fn = active.document.functions.find(({ id }) => id === functionId)!;
+      const identity = this.authenticatedContext(id, client);
+      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300'].includes(fn.type))
+        throw new StorageError('この機能はワークスペース実行に未対応です。', 422);
+      const registration = this.sessionWorkspaces.lookup(session.id);
+      if (!registration) throw new Error('Authenticated Session has no workspace registration.');
+      const { coordinator } = registration;
+      const authorizeWorkspace = () => {
+        this.assertAcceptingWork();
+        this.assertRuntimeClient(client);
+        authorize?.();
+        if (
+          this.sessions.get(sessionKey)?.id !== session.id ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(id, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+      };
+      const execution = new WorkspaceExecution(
+        {
+          document: active.document,
+          coordinator,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: authorizeWorkspace,
+          bindRoot: (view) => {
+            bindSession(view, session, active.document, preparation);
+            bindTransactionGuard(view, authorizeWorkspace);
+          },
+        },
+        functionId,
+        input.parameters,
+        (state) => {
+          this.workspaceTurns.delete(sessionKey);
+          if (this.sessions.get(sessionKey)?.id === session.id && !this.shuttingDown)
+            this.sessions.set(sessionKey, session);
+          this.finishExecution(state.id);
+          if (state.commits) this.invalidateListingCache(id);
+        },
+      );
+      execution.observer = this.executionFrameObserver(
+        { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
+        !!authorize,
+      );
+      claimExecutionRequest(
+        join(this.directory(id), '.execution-requests.sqlite3'),
+        client,
+        session.user?.ID,
+        input.requestId,
+      );
+      this.executions.set(execution.state.id, {
+        project: id,
+        client,
+        user: session.user,
+        requestId: input.requestId,
+        execution,
+        fingerprint,
+        authorityRoot: functionId,
+        aggregateOwned: false,
+        active,
+        design,
+      });
+      this.workspaceTurns.set(sessionKey, id);
+      return execution.start();
+    }
     let publishedBaseline = structuredClone(session);
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
@@ -1877,6 +1987,8 @@ export class ProjectStore {
       !entry ||
       entry.project !== id ||
       entry.client !== client ||
+      (entry.execution instanceof WorkspaceExecution &&
+        this.sessions.get(client + ':' + id)?.id !== entry.active.session.id) ||
       !isDeepStrictEqual(entry.user, this.authenticatedUser(id, client))
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
@@ -1887,6 +1999,7 @@ export class ProjectStore {
         404,
       );
     }
+    if (entry.execution instanceof WorkspaceExecution) entry.execution.assertPresentation();
     return entry.execution;
   }
   /** Host-only check of a live retained execution. A request-supplied run ID is
@@ -1917,6 +2030,7 @@ export class ProjectStore {
         parent.expires < Date.now() ||
         parent.frame.snapshot.definitionRevision !== entry.active.revision ||
         !isDeepStrictEqual(parent.sessionBaseline.user, entry.user) ||
+        !(entry.execution instanceof ScriptExecution) ||
         !aggregateRowAddition(parent.frame).ownsExecution(entry.execution)
       )
         return undefined;
@@ -2055,6 +2169,8 @@ export class ProjectStore {
       for (const [id] of owned) this.executions.delete(id);
       for (const key of this.sessions.keys())
         if (key.startsWith(prefix)) {
+          const session = this.sessions.get(key)!;
+          this.sessionWorkspaces.discard(session.id);
           this.sessions.delete(key);
         }
       for (const key of this.checkLists.keys())
@@ -2097,6 +2213,11 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
+    try {
+      this.sessionWorkspaces.close();
+    } catch (error) {
+      failures.push(error);
+    }
     if (failures.length === 1) throw failures[0];
     if (failures.length) throw new AggregateError(failures, 'Runtime connection disposal failed.');
   }
@@ -2486,7 +2607,7 @@ export class ProjectStore {
     const idle = [...this.executions.values()].some(
       (entry) => entry.project === id && !entry.finishedAt && entry.execution.runtimeIdleAggregate,
     );
-    if (this.runningProjects.has(id) && !idle)
+    if (this.projectBusy(id) && !idle)
       throw new StorageError('行追加の子処理を終了してください。', 409);
     if (previous) {
       if (aggregateRowAddition(previous.frame).busy())
@@ -2546,7 +2667,7 @@ export class ProjectStore {
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
     if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
-    if (this.runningProjects.has(id) || aggregateRowAddition(entry.frame).pendingReply())
+    if (this.projectBusy(id) || aggregateRowAddition(entry.frame).pendingReply())
       throw new StorageError('行追加の子処理・返信・共通処理が待機しています。', 409);
     this.hostFeedbackJournal.assertAvailable(id, owner);
     const previousVersion = entry.frame.rowPreviews.get(input.rowId)?.version ?? -1;
@@ -2583,7 +2704,7 @@ export class ProjectStore {
     const addition = aggregateRowAddition(entry.frame);
     if (input.action === 'prompt' && input.frameId !== entry.frameId)
       throw new StorageError('表示されたプロンプト画面を読み直してください。', 409);
-    if (this.runningProjects.has(id) && !addition.busy())
+    if (this.projectBusy(id) && !addition.busy())
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     // runtimeState may use a live idle aggregate without opening a fresh DB.
     // List/select and terminal-child finish can all evaluate retained rules.
@@ -2764,7 +2885,7 @@ export class ProjectStore {
       throw new StorageError('行追加の返信を完了してから保存してください。', 409);
     const currentSession = this.sessions.get(owner + ':' + id);
     if (
-      this.runningProjects.has(id) ||
+      this.projectBusy(id) ||
       !currentSession ||
       !isDeepStrictEqual(structuredClone(currentSession), entry.sessionBaseline)
     )

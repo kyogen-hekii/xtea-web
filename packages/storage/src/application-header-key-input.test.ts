@@ -16,6 +16,7 @@ import {
   headerExecutionFixture,
   headerRule,
 } from '../../../tests/fixtures/header-execution';
+import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
 import { headerReadCountNativeXml } from '../../../tests/fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
@@ -39,6 +40,90 @@ import {
   suppliedHeaderKeys,
   validateHeaderKeyDialogValue,
 } from './application-header-key-input';
+
+test.each([false, true])('W1a direct U2 handoff, imported=%s', async (imported) => {
+  const f = workspaceRootFixture(imported);
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-real-header-'));
+  const store = new ProjectStore(dir);
+  store.enableSessionWorkspaceRoots();
+  const id = store.create({ name: 'Real U2' }).id;
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.edit, 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'seed' },
+    });
+    const start = (functionId: string, parameters: ScriptParameters = {}, client = 'first') =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters },
+        client,
+      );
+    expect(await start(f.writer)).toMatchObject({ status: 'completed', commits: 0 });
+    expect((await start(f.read)).result?.TITLE).toBe('A');
+    const waiting = await start(f.header.id, { TENANT: null, CODE: 'A' });
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'unloaded-after-catch' } },
+    });
+    expect(() => start(f.read)).toThrow('入力待ち');
+    expect(await start(f.read, {}, 'second')).toMatchObject({
+      status: 'completed',
+      result: { TITLE: 'seed' },
+    });
+    const pending = waiting.pending!;
+    expect(() =>
+      store.replyExecution(
+        id,
+        waiting.id,
+        { stepId: pending.stepId, cancel: true, values: {} },
+        'second',
+      ),
+    ).toThrow();
+    expect(() =>
+      store.replyExecution(
+        id,
+        waiting.id,
+        { stepId: randomUUID(), cancel: true, values: {} },
+        'first',
+      ),
+    ).toThrow();
+    expect(() => store.applyApplication(id, 1, f.document.id)).toThrow('入力待ち');
+    const dialog = pending.dialog;
+    if (dialog.kind !== 'unloaded-after-catch') throw new Error('Missing U2 dialog');
+    expect(dialog).not.toHaveProperty('header');
+    expect(dialog).not.toHaveProperty('page');
+    const source = dialog.buttons.find(({ action }) => action === 'EXIT')!.id;
+    const reply: ExecutionReply = {
+      stepId: pending.stepId,
+      action: 'headerButton',
+      source,
+      cancel: false,
+      values: {},
+    };
+    const done = await store.replyExecution(id, waiting.id, reply, 'first');
+    expect(done).toMatchObject({ status: 'completed', commits: 0, result: { RETURN_CODE: '99' } });
+    expect(await store.replyExecution(id, waiting.id, reply, 'first')).toEqual(done);
+    expect((await start(f.read)).result?.TITLE).toBe('B');
+    expect(
+      store.applicationRecord(id, f.edit, f.key, 'second').values[f.header.table + '.TITLE'],
+    ).toBe('seed');
+    const mode = imported ? 'rewind' : 'commit';
+    expect(await start(f.read, { MODE: mode })).toMatchObject({
+      status: 'completed',
+      commits: imported ? 0 : 1,
+      result: { TITLE: imported ? 'seed' : 'B' },
+    });
+    expect(
+      store.applicationRecord(id, f.edit, f.key, 'second').values[f.header.table + '.TITLE'],
+    ).toBe(imported ? 'seed' : 'B');
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // XFUtility:360–372,843–888; XF300:1269–1280. No coercive isNull/string-zero test.
 const numericTypes = [

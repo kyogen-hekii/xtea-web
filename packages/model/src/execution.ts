@@ -224,6 +224,14 @@ export type HeaderDialog = ExecutionMessagePresentation & {
     reason?: string;
   }[];
 };
+export type UnloadedHeaderDialog = Omit<
+  HeaderDialog,
+  'kind' | 'header' | 'rowMode' | 'page' | 'checkedKeys'
+> & {
+  kind: 'unloaded-after-catch';
+  headerValues: RecordValues;
+  diagnostic: string;
+};
 export type BatchDialog = ExecutionMessagePresentation & {
   kind: 'batch';
   functionId: string;
@@ -367,6 +375,7 @@ export type ScriptDialog = ExecutionMessagePresentation &
     | CheckListDialog
     | RecordDialog
     | HeaderDialog
+    | UnloadedHeaderDialog
     | HeaderReadDialog
     | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
     | {

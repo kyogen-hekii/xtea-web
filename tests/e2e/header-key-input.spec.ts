@@ -4,6 +4,54 @@ import { headerReadCountNativeXml } from '../fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-import/src/index';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 
+import { test as workspaceTest } from '@playwright/test';
+import { timerServer } from './support/timer-server';
+import { seedWorkspaceRoot } from './support/workspace-root';
+
+for (const imported of [false, true])
+  workspaceTest(
+    `W1a direct U2 route retains detail B after Map99 EXIT (imported=${imported})`,
+    async ({ page }) => {
+      const server = await timerServer({ workspaceRoots: true });
+      try {
+        const f = await seedWorkspaceRoot(page, server.origin, imported);
+        expect(await f.start(f.writer)).toMatchObject({ status: 'completed', commits: 0 });
+        expect((await f.start(f.read)).result?.TITLE).toBe('A');
+        const waiting = await f.start(f.header.id, { TENANT: null, CODE: 'A' });
+        const pending = waiting.pending!;
+        expect(pending.dialog.kind).toBe('unloaded-after-catch');
+        expect(pending.dialog).not.toHaveProperty('header');
+        expect((await f.launch(f.read)).status()).toBe(409);
+        expect((await f.start(f.read, {}, true)).result?.TITLE).toBe('seed');
+        if (pending.dialog.kind !== 'unloaded-after-catch') throw new Error('Expected U2 wait');
+        const source = pending.dialog.buttons.find(({ action }) => action === 'EXIT')!.id;
+        const input = {
+          stepId: pending.stepId,
+          cancel: false,
+          action: 'headerButton',
+          source,
+          values: {},
+        } as const;
+        expect((await f.reply(waiting.id, input, true)).status()).toBe(404);
+        const exited = await f.reply(waiting.id, input);
+        expect(exited.ok(), await exited.text()).toBe(true);
+        expect(await exited.json()).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '99' },
+        });
+        expect(await f.start(f.read, { MODE: 'commit' })).toMatchObject({
+          commits: 1,
+          result: { TITLE: 'B' },
+        });
+        expect((await f.start(f.read, { MODE: 'rewind' }, true)).result?.TITLE).toBe('B');
+      } finally {
+        await page.context().close();
+        await server.close();
+      }
+    },
+  );
+
 // Several cases intentionally traverse multiple invocations/reloads, all event-synchronized.
 test.setTimeout(120_000);
 

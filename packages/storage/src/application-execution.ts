@@ -684,7 +684,9 @@ type BorrowedRequest =
   | { action: 'order'; length: number }
   | { action: 'routeClose' | 'latch' | 'dispatchCatch' };
 
-type BorrowedXf000Options = Readonly<{
+export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner retired.'));
+
+export type BorrowedXf000Options = Readonly<{
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   classifyOperator: (
@@ -700,7 +702,7 @@ type BorrowedXf000Options = Readonly<{
   header?: (
     turn: Readonly<{
       stepId: string;
-      dialog: ScriptDialog | UnloadedHeaderDialog;
+      dialog: Exclude<ScriptDialog, { kind: 'unloaded-after-catch' }> | UnloadedHeaderDialog;
       tree?: readonly HeaderTreeOffer[];
     }>,
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
@@ -716,6 +718,8 @@ type BorrowedXf000Options = Readonly<{
   >;
   /** Host-only clock/due transport. A borrowed graph without it cannot open a timer. */
   consoleClock?: BorrowedConsoleClock;
+  bindRoot?: (view: DatabaseSync) => void;
+  frameObserver?: ExecutionFrameObserver;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
   authorize: (
     phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer' | 'approval',
@@ -767,6 +771,7 @@ const unportedBorrow = (api: string) =>
 export class BorrowedXf000Execution {
   readonly #options: BorrowedXf000Options;
   readonly #initial = deferred<BorrowedDelivery>();
+  readonly #finished = deferred<BorrowedXf000Outcome>();
   #next = this.#initial;
   #started = false;
   #listChild = false;
@@ -1027,13 +1032,15 @@ export class BorrowedXf000Execution {
       }
       this.#consoles.clear();
     }
+    const delivery = Object.freeze({
+      ...outcome,
+      diagnostics: Object.freeze([...this.#diagnostics]),
+      logs: Object.freeze([...this.#logs]),
+      receipts: Object.freeze([...this.#receipts]),
+    });
+    if (this.#rootFinished) this.#finished.resolve(delivery);
     this.#next.resolve({
-      outcome: Object.freeze({
-        ...outcome,
-        diagnostics: Object.freeze([...this.#diagnostics]),
-        logs: Object.freeze([...this.#logs]),
-        receipts: Object.freeze([...this.#receipts]),
-      }),
+      outcome: delivery,
       functions: [this.functionId, ...this.#contentFunctions],
       conflictFunction,
     });
@@ -1062,8 +1069,22 @@ export class BorrowedXf000Execution {
     }
   }
 
+  whenFinished() {
+    return this.#finished.promise;
+  }
+
+  retireCheckpoint() {
+    const parked = this.#parked;
+    if (!parked) return false;
+    this.#parked = undefined;
+    parked.continuation.reject(retireBorrowedWait);
+    return true;
+  }
+
   #terminal(error: unknown) {
-    return (this.#failure ??= terminalHostError(error));
+    return error === retireBorrowedWait
+      ? retireBorrowedWait
+      : (this.#failure ??= terminalHostError(error));
   }
 
   #outcomeError(action: string, outcome: TransactionFault | { kind: string; reason?: string }) {
@@ -1176,7 +1197,13 @@ export class BorrowedXf000Execution {
       depth,
       checkView: parent?.checkView,
     });
+    const observed = { frameId: id, functionId, depth };
+    let entered = false;
     try {
+      this.#options.frameObserver?.enter(observed);
+      entered = true;
+      if (!parent && this.#options.bindRoot)
+        coordinator.manual(frame.owner, this.#options.bindRoot);
       const turn = this.#manual(frame, (view) => {
         if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
           throw unportedBorrow('legacy transaction scope');
@@ -1203,9 +1230,15 @@ export class BorrowedXf000Execution {
       return result;
     } catch (cause) {
       const error = this.#terminal(cause);
-      // A coordinator fault may have retired this entire stack already.
-      this.#failFrame(frame, error);
+      // Retirement is not a native catch, a failed use-right, or a rewind.
+      if (cause === retireBorrowedWait) {
+        const result = coordinator.retire(frame.owner);
+        if (result.kind !== 'returned' && result.kind !== 'refused')
+          throw this.#outcomeError('retirement', result);
+      } else this.#failFrame(frame, error);
       throw error;
+    } finally {
+      if (entered) this.#options.frameObserver?.leave(observed);
     }
   }
 
@@ -2258,6 +2291,7 @@ export class BorrowedXf000Execution {
           reply = await present({ stepId, dialog: structuredClone(dialog), refusal });
           this.#authorize('dispatch', fn.id);
         } catch (cause) {
+          if (cause === retireBorrowedWait) throw cause;
           const error = this.#terminal(cause);
           const resumed = coordinator.resume(frame.owner, step);
           if (resumed.kind === 'resumed') this.#failFrame(frame, error);
@@ -2821,7 +2855,10 @@ export class BorrowedXf000Execution {
     );
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let header: HeaderInvocation | undefined;
-    const wait = async (dialog: ScriptDialog | UnloadedHeaderDialog, keys?: ModelField[]) => {
+    const wait = async (
+      dialog: Exclude<ScriptDialog, { kind: 'unloaded-after-catch' }> | UnloadedHeaderDialog,
+      keys?: ModelField[],
+    ) => {
       withView(() => {});
       const stepId = randomUUID();
       const waiting = coordinator.wait(frame.owner, { stepId });
@@ -2841,6 +2878,7 @@ export class BorrowedXf000Execution {
         this.#authorize('dispatch', fn.id);
       } catch (cause) {
         const error = this.#terminal(cause);
+        if (cause === retireBorrowedWait) throw cause;
         const resumed = coordinator.resume(frame.owner, step);
         if (resumed.kind === 'resumed') this.#failFrame(frame, error);
         else if (resumed.kind === 'terminal') this.#outcomeError('header wait failure', resumed);
@@ -2874,7 +2912,10 @@ export class BorrowedXf000Execution {
         parameters,
         transfer,
         (offer) => wait(offer),
-        wait,
+        (offer, keys) => {
+          if (offer.kind === 'unloaded-after-catch') throw unportedBorrow('unloaded key input');
+          return wait(offer, keys);
+        },
         {
           rules: () =>
             new RuleExecution(
@@ -3457,8 +3498,8 @@ export class BorrowedXf000Execution {
           this.#authorize('dispatch', frame.functionId);
         } catch (cause) {
           const error = this.#terminal(cause);
-          // Retirement is a normal return, not a fault discard. Reacquire only
-          // this exact parked right for cleanup; never touch a successor epoch.
+          if (cause === retireBorrowedWait) throw cause;
+          // Reacquire only this exact parked right for fault cleanup.
           const resumed = coordinator.resume(frame.owner, waiting);
           if (resumed.kind === 'resumed') this.#failFrame(frame, error);
           else if (resumed.kind === 'terminal') this.#outcomeError('list wait failure', resumed);

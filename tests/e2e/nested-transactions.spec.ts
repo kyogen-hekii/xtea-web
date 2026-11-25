@@ -16,6 +16,42 @@ import { physicalTable, quoteIdentifier } from '../../packages/storage/src/appli
 import { join } from 'node:path';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 
+import { test as workspaceTest } from '@playwright/test';
+import { timerServer } from './support/timer-server';
+import { seedWorkspaceRoot } from './support/workspace-root';
+
+for (const imported of [false, true])
+  workspaceTest(
+    `W1a XF110 99 and passive form release the real Session turn (imported=${imported})`,
+    async ({ page }) => {
+      const server = await timerServer({ workspaceRoots: true });
+      try {
+        const f = await seedWorkspaceRoot(page, server.origin, imported);
+        await f.start(f.writer);
+        expect(await f.start(f.list.id)).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '99' },
+        });
+        const form = await f.start(f.edit, { ...f.key, INSTANCE_MODE: 'INQ' });
+        expect(form.status).toBe('waiting');
+        const response = await f.reply(form.id, {
+          stepId: form.pending!.stepId,
+          cancel: true,
+          values: {},
+        });
+        expect(response.ok(), await response.text()).toBe(true);
+        expect(await response.json()).toMatchObject({ status: 'completed', commits: 0 });
+        expect((await f.start(f.read)).result?.TITLE).toBe('A');
+        expect((await f.start(f.read, {}, true)).result?.TITLE).toBe('seed');
+        expect((await f.start(f.read, { MODE: 'rewind' })).result?.TITLE).toBe('seed');
+      } finally {
+        await page.context().close();
+        await server.close();
+      }
+    },
+  );
+
 test('private nested checkpoint renders a conflict, replays it, and resumes only after authorized receipt', async ({
   page,
 }) => {

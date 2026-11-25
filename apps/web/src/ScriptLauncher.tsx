@@ -1600,6 +1600,24 @@ export function ScriptLauncher({
           }}
         />
       )}
+      {pending?.dialog.kind === 'unloaded-after-catch' && (
+        <Modal title={pending.dialog.title} busy={busy} onClose={() => reply(true)}>
+          <Notice>{pending.dialog.diagnostic}</Notice>
+          <div className="modal-actions">
+            {pending.dialog.buttons.map((button) => (
+              <button
+                key={button.id}
+                type="button"
+                className="button secondary"
+                disabled={busy || !button.enabled}
+                onClick={() => reply(false, undefined, 'headerButton', button.id)}
+              >
+                {button.caption}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
       {pending && header && (
         <ExecutionHeader
           key={header.functionId + ':' + header.tab}

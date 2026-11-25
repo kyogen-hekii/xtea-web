@@ -1,0 +1,132 @@
+import { resolve } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import type {
+  SessionWorkspacePort,
+  WorkspaceAdmission,
+  WorkspaceSession,
+} from './application-workspace-port';
+import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import type { SqliteWorkspaceView } from './sqlite-workspace-image';
+
+type Registration = {
+  port: SqliteSessionWorkspacePort;
+  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  view: DatabaseSync;
+  runtime: boolean;
+  discard: () => ReturnType<SqliteSessionWorkspacePort['forceDiscard']>;
+};
+
+/** Host-only registry. Keep the actual independent lane available to W4; the
+ * coordinator-facing view is a stable SQL facade, not a stable use-right. */
+export class ApplicationSessionWorkspaces {
+  readonly #projects = new Map<string, { path: string; port: SqliteSessionWorkspacePort }>();
+  readonly #sessions = new Map<string, Registration>();
+
+  register(path: string, lifetime: WorkspaceSession, runtime: boolean): Registration {
+    path = resolve(path);
+    let project = this.#projects.get(lifetime.projectId);
+    if (!project) {
+      if ([...this.#projects.values()].some((entry) => entry.path === path))
+        throw new Error('Workspace path already belongs to another project.');
+      project = { path, port: new SqliteSessionWorkspacePort(path, lifetime.projectId) };
+      this.#projects.set(lifetime.projectId, project);
+    }
+    if (project.path !== path) throw new Error('Workspace project path changed.');
+    const { port } = project;
+    const existing = this.#sessions.get(lifetime.sessionId);
+    if (existing) {
+      const identity = existing.coordinator.session;
+      if (
+        identity.projectId !== lifetime.projectId ||
+        identity.definitionId !== lifetime.definitionId ||
+        identity.definitionRevision !== lifetime.definitionRevision ||
+        existing.runtime !== runtime
+      )
+        throw new Error('Workspace lifetime binding changed.');
+      return existing;
+    }
+    port.register(lifetime, runtime);
+    let current: SqliteWorkspaceView | undefined;
+    // No prepared statement is rebound. Statements still belong to their
+    // original revocable raw view, and parked turns have no usable facade.
+    const facade = new Proxy(Object.create(null) as DatabaseSync, {
+      get(_target, member) {
+        if (!current) throw new Error('Workspace has no active SQL use-right.');
+        const value = Reflect.get(current, member);
+        return typeof value === 'function' ? value.bind(current) : value;
+      },
+    });
+    const admitted = (
+      result: Extract<WorkspaceAdmission<SqliteWorkspaceView>, { kind: 'borrowed' }>,
+    ) => {
+      current = result.borrow.view;
+      return { kind: 'borrowed', borrow: { ...result.borrow, view: facade } } as const;
+    };
+    const admit = (result: WorkspaceAdmission<SqliteWorkspaceView>) =>
+      result.kind === 'borrowed' ? admitted(result) : result;
+    const replace = (result: ReturnType<SqliteSessionWorkspacePort['rewind']>) =>
+      result.kind === 'borrowed' ? admitted(result) : result;
+    const manual: SessionWorkspacePort<DatabaseSync> = {
+      borrow: (owner, parent) => admit(port.borrow(owner, parent)),
+      resume: (request) => admit(port.resume(request)),
+      rewind: (use) => replace(port.rewind(use)),
+      rebase: (request) => replace(port.rebase(request)),
+      beginEnd: (owner) => admit(port.beginEnd(owner)),
+      wait(use, step) {
+        const result = port.wait(use, step);
+        if (result.kind === 'waiting') current = undefined;
+        return result;
+      },
+      returnBorrow(use) {
+        const result = port.returnBorrow(use);
+        if (result.kind !== 'returned' || 'wait' in use) return result;
+        current = result.parent?.view;
+        return result.parent
+          ? { kind: 'returned', parent: { ...result.parent, view: facade } }
+          : result;
+      },
+      commit: (request) => port.commit(request),
+      trial: (use, probe) => port.trial(use, probe),
+      executeIndependent: () => ({ kind: 'refused', reason: 'missing' }),
+      finishEnd: (use) => {
+        current = undefined;
+        return port.finishEnd(use);
+      },
+      forceDiscard(session, request) {
+        const result = port.forceDiscard(session, request);
+        if (result.kind === 'discarded') current = undefined;
+        return result;
+      },
+    };
+    const coordinator = new ApplicationTransactionCoordinator(manual, lifetime);
+    const entry = {
+      port,
+      coordinator,
+      view: facade,
+      runtime,
+      discard: () => manual.forceDiscard(lifetime, { kind: 'lifecycle', reason: 'revocation' }),
+    };
+    this.#sessions.set(lifetime.sessionId, entry);
+    return entry;
+  }
+
+  lookup(sessionId: string) {
+    return this.#sessions.get(sessionId);
+  }
+
+  discard(sessionId: string) {
+    const entry = this.#sessions.get(sessionId);
+    if (!entry) return;
+    const result = entry.discard();
+    if (result.kind !== 'discarded')
+      throw new Error('Could not discard Session workspace.', { cause: result });
+    this.#sessions.delete(sessionId);
+  }
+
+  close() {
+    for (const session of this.#sessions.keys()) this.discard(session);
+    for (const { port } of this.#projects.values()) port.close();
+    this.#projects.clear();
+  }
+}

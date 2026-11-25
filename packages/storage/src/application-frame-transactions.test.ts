@@ -16,6 +16,7 @@ import {
 } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
+import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import {
@@ -78,6 +79,69 @@ const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
   attributes: {},
   text,
 });
+
+test.each([false, true])(
+  'W1a XF000, XF110 99 and passive XF200 return the real Session borrow, imported=%s',
+  async (imported) => {
+    const f = workspaceRootFixture(imported);
+    const dir = mkdtempSync(join(tmpdir(), 'xtea-real-frame-'));
+    const store = new ProjectStore(dir);
+    store.enableSessionWorkspaceRoots();
+    const id = store.create({ name: 'Workspace frame' }).id;
+    try {
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.writeApplicationRecord(id, f.edit, 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, TITLE: 'seed' },
+      });
+      const start = (fn: string, parameters = {}) =>
+        store.startExecution(
+          id,
+          fn,
+          { requestId: randomUUID(), definitionRevision: 1, parameters },
+          'one',
+        );
+      expect(await start(f.writer)).toMatchObject({ status: 'completed', commits: 0 });
+      expect(await start(f.list.id)).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: { RETURN_CODE: '99' },
+      });
+      const record = await start(f.edit, { ...f.key, INSTANCE_MODE: 'INQ' });
+      expect(record, record.error).toMatchObject({
+        status: 'waiting',
+        pending: { dialog: { kind: 'record' } },
+      });
+      expect(
+        await store.replyExecution(
+          id,
+          record.id,
+          { stepId: record.pending!.stepId, cancel: true, values: {} },
+          'one',
+        ),
+      ).toMatchObject({ status: 'completed', commits: 0 });
+      const second = await start(f.edit, { ...f.key, INSTANCE_MODE: 'INQ' });
+      expect(second.status).toBe('waiting');
+      expect(await store.cancelExecution(id, second.id, 'one')).toMatchObject({
+        status: 'cancelled',
+        commits: 0,
+      });
+      expect(await start(f.read)).toMatchObject({ status: 'completed', result: { TITLE: 'A' } });
+      expect(await start(f.read, { MODE: 'commit' })).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { TITLE: 'A' },
+      });
+      expect(
+        store.applicationRecord(id, f.edit, f.key, 'two').values[f.header.table + '.TITLE'],
+      ).toBe('A');
+    } finally {
+      await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 function aggregateSetup(
   prefix: string,
