@@ -55,6 +55,9 @@ export function generatesOperatorBinaryFunction(
   );
 }
 
+export const forwardsOperatorBinary = (name: string) =>
+  ['MIN', 'MAX', 'LEAD', 'LAG', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].includes(name);
+
 type ByteColumn = { name: string; bytes: boolean; derbyType?: string };
 type Scope = {
   parent?: Scope;
@@ -195,10 +198,7 @@ export function scanOperatorBinary(
           reject(node);
         walk(node.over, scope, preferAlias);
         // Existing plain MIN/MAX and navigation results retain input provenance.
-        return (
-          bytes &&
-          ['MIN', 'MAX', 'LEAD', 'LAG', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].includes(name)
-        );
+        return bytes && forwardsOperatorBinary(name);
       }
       default:
         walk(Object.values(node), scope, preferAlias);

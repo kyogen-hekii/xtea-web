@@ -17,6 +17,7 @@ import {
   type StatementRefusalProof,
 } from './application-operator-input';
 import {
+  forwardsOperatorBinary,
   generatesOperatorBinaryFunction,
   operatorPredicateComparisons as predicateComparisons,
   scanOperatorBinary,
@@ -105,10 +106,14 @@ type ProjectedColumn = {
   name?: string;
   publicName?: string;
   kind: ValueType;
+  /** A compound can carry bytes without having a comparable binary type. */
+  byteProvenance?: true;
   scale?: number;
   unresolved?: Node;
   derbyType?: string;
 };
+const slotCarriesBytes = (slot: ProjectedColumn) =>
+  slot.byteProvenance === true || isBinaryValue(slot.kind);
 const unresolvedOrigin = new WeakMap<Node, Node>();
 
 // Only a successfully lowered AST node can satisfy the write grammar's
@@ -202,6 +207,7 @@ type Scope = {
   read?: OperatorLayoutHost['read'];
   legacyScopes?: OperatorRenderScope[];
   capturedColumns?: WeakMap<Node, VisibleColumn[]>;
+  byteOrigins?: WeakSet<Node>;
   preferAlias?: boolean;
 };
 const key = (name: unknown) => String(name).toUpperCase();
@@ -1056,6 +1062,7 @@ type QueryVisitor = ((
   consumer?: SubqueryConsumer,
 ) => Relation) & {
   derbyLayout?: boolean;
+  byteOrigins?: WeakSet<Node>;
   inferred?: (node: Node, kind: ValueType) => void;
   invalidSubquery?: (query: Node, wildcard: boolean, width: number) => boolean;
   at: (operand: Node, operation: string) => StatementLocation;
@@ -1071,6 +1078,9 @@ type QueryVisitor = ((
   nullOrder?: ReturnType<typeof encodeNullOrdering>['markers'];
   rememberUnresolved?: (node: Node) => void;
 };
+function expressionCarriesBytes(visitQuery: QueryVisitor, node: Node, kind: ValueType) {
+  return isBinaryValue(kind) || visitQuery.byteOrigins?.has(node) === true;
+}
 function checkComparison(
   visitQuery: QueryVisitor,
   kind: ValueType | undefined,
@@ -1205,6 +1215,7 @@ function fieldType(
     const projected = relation.positions?.find((column) => column.name === nameKey);
     if (kind === 'unknown' && operand && projected?.unresolved)
       unresolvedOrigin.set(operand, projected.unresolved);
+    if (operand && projected?.byteProvenance) scope.byteOrigins?.add(operand);
     // Keep the public first alias binding but do not use ambiguous aliases
     // as native type evidence.
     if (
@@ -1222,6 +1233,7 @@ function fieldType(
       (operand && scope.capturedColumns?.get(operand)) ?? layoutColumns(scope, name, qualifier);
     if (matches.length !== 1) return 'unknown';
     const slot = matches[0]!;
+    if (operand && slot.byteProvenance) scope.byteOrigins?.add(operand);
     if (operand && slot.derbyType) resolvedDerbyTypes.set(operand, slot.derbyType);
     if (operand && slot.unresolved) unresolvedOrigin.set(operand, slot.unresolved);
     return slot.kind;
@@ -1284,25 +1296,29 @@ function resolveExpr(
   if (!node || typeof node !== 'object') return 'unknown';
   if (node.ast) {
     const expr = node.ast.columns?.[0]?.expr;
-    if (
+    const scalarConcat =
       subqueryMode === 'scalar' &&
       node.ast.columns?.length === 1 &&
       expr?.parentheses &&
       expr.type === 'binary_expr' &&
-      expr.operator === '||'
-    )
-      return typeRefusal(
+      expr.operator === '||';
+    const refuseScalarConcat = () =>
+      typeRefusal(
         'D16(3) スカラー副問合せの括弧付き連結は空白補完・型付き比較を保証できません。',
         [expr.left, expr.right].every((part) => part?.type === 'single_quote_string')
           ? legalUnsupported('parenthesized-scalar-concat')
           : undecided('scalar-concat-binding'),
         visitQuery.at(expr, '||'),
       );
+    if (scalarConcat && !visitQuery.derbyLayout) return refuseScalarConcat();
     const query = node.ast;
     const authoredStar = query.columns?.some((column: Node) => column.expr?.column === '*');
     const positions = positionsOf(
       visitQuery(query, scope, undefined, false, undefined, undefined, subqueryMode),
     );
+    // A private, type-proven byte expression must reach D16 before this
+    // scalar-wrapper limitation. Public reads still use their original scan.
+    if (scalarConcat) return refuseScalarConcat();
     if (
       subqueryMode !== 'exists' &&
       visitQuery.invalidSubquery?.(query, authoredStar, positions.length)
@@ -1310,6 +1326,8 @@ function resolveExpr(
       return 'other';
     if (positions.length === 1) {
       const column = positions[0]!;
+      if (subqueryMode !== 'exists' && visitQuery.byteOrigins && slotCarriesBytes(column))
+        visitQuery.byteOrigins.add(node);
       if (column.unresolved) unresolvedOrigin.set(node, column.unresolved);
       if (column.derbyType) resolvedDerbyTypes.set(node, column.derbyType);
     }
@@ -1392,6 +1410,11 @@ function resolveExpr(
       const kinds = (node.value as Node[]).map((item) =>
         visitExpr(item, scope, visitQuery, subqueryMode),
       );
+      if (
+        visitQuery.byteOrigins &&
+        kinds.some((kind, i) => expressionCarriesBytes(visitQuery, node.value[i], kind))
+      )
+        visitQuery.byteOrigins.add(node);
       return kinds.includes('unknown')
         ? 'unknown'
         : kinds.includes('nonComparable')
@@ -1417,7 +1440,7 @@ function resolveExpr(
           ? 'exists'
           : 'scalar',
       );
-      if (isBinaryValue(kind)) return 'computedBinary';
+      if (expressionCarriesBytes(visitQuery, node.expr, kind)) return 'computedBinary';
       if (kind === 'decimal' && key(node.operator) === 'NOT') {
         node.expr = decimalTruthy(node.expr);
         return 'other';
@@ -1440,14 +1463,18 @@ function resolveExpr(
         visitQuery,
         ['IN', 'NOT IN'].includes(op) ? 'set' : 'scalar',
       );
+      const binaryInput =
+        expressionCarriesBytes(visitQuery, node.left, left) ||
+        expressionCarriesBytes(visitQuery, node.right, right);
+      const unresolved = left === 'unknown' || right === 'unknown';
+      if (!visitQuery.derbyLayout && op === '||' && unresolved) return 'unknown';
+      if (binaryInput && !predicateComparisons.has(op)) return 'computedBinary';
       if (op === '||')
-        return left === 'unknown' || right === 'unknown'
+        return unresolved
           ? 'unknown'
-          : [left, right].some(isBinaryValue)
-            ? 'computedBinary'
-            : left === 'nonComparable' || right === 'nonComparable'
-              ? 'nonComparable'
-              : 'character';
+          : left === 'nonComparable' || right === 'nonComparable'
+            ? 'nonComparable'
+            : 'character';
       if (predicateComparisons.has(op) && !((op === 'IS' || op === 'IS NOT') && right === 'null')) {
         // Use both Derby descriptors for the first refusal without changing
         // which operand the legacy check visits or the diagnostic it emits.
@@ -1499,8 +1526,6 @@ function resolveExpr(
         }
         return 'other';
       }
-      if (!predicateComparisons.has(op) && [left, right].some(isBinaryValue))
-        return 'computedBinary';
       if (left !== 'decimal' && right !== 'decimal') {
         if (
           ((left === 'character' && right === 'unknown') ||
@@ -1660,15 +1685,18 @@ function resolveExpr(
           name === 'EXISTS' ? (visitQuery.derbyLayout ? 'exists' : 'set') : 'scalar',
         ),
       );
+      const byteInput = kinds.some((kind, i) => expressionCarriesBytes(visitQuery, args[i]!, kind));
       if (
         generatesOperatorBinaryFunction(
           name,
           node.type === 'aggr_func',
-          kinds.some(isBinaryValue),
-          kinds[0] === 'binary',
+          byteInput,
+          kinds[0] === 'binary' || (!!args[0] && visitQuery.byteOrigins?.has(args[0]) === true),
         )
       )
         return 'computedBinary';
+      const forwardsBytes = visitQuery.derbyLayout && byteInput && forwardsOperatorBinary(name);
+      if (forwardsBytes) visitQuery.byteOrigins?.add(node);
       if (name === 'NULLIF' && args.length === 2) {
         for (const [i, kind] of kinds.entries()) checkComparison(visitQuery, kind, name, args[i]!);
       }
@@ -1744,6 +1772,10 @@ function resolveExpr(
         if (frame && numericOrder) {
           const bounds = numericRangeBounds(frame.text);
           if (bounds) {
+            // The finite-range collector has a text ABI: an extrema byte
+            // value cannot pass through it and still be a byte value. Refuse
+            // before emitting the helpers (COUNT does not forward its input).
+            if (forwardsBytes) return 'computedBinary';
             if (ordered.length !== 1)
               return fail('数値RANGEには単一のORDER BY式を指定してください。');
             if (
@@ -2023,7 +2055,8 @@ function resolveExpr(
     case 'cast': {
       const kind = visitExpr(node.expr, scope, visitQuery);
       const target = key(node.target?.[0]?.dataType);
-      if (isBinaryValue(kind) || sqlTypeBinary(target)) return 'computedBinary';
+      if (expressionCarriesBytes(visitQuery, node.expr, kind) || sqlTypeBinary(target))
+        return 'computedBinary';
       if (['DECIMAL', 'NUMERIC'].includes(target)) {
         const scale = node.target?.[0]?.scale;
         Object.assign(
@@ -2099,7 +2132,7 @@ function resolveExpr(
           if (kind === 'decimal') decimal = true;
           if (kind === 'character') character = true;
           if (kind === 'nonComparable') nonComparable = true;
-          if (isBinaryValue(kind)) binary = true;
+          if (expressionCarriesBytes(visitQuery, arm.result, kind)) binary = true;
           if (kind === 'unknown') unknown = true;
         }
       }
@@ -2400,7 +2433,14 @@ export function compileTypedOperatorLayout(
       const names = new Map<string, string>();
       const draft = completeTypedParse(tree);
       const shadow = completeTypedParse(
-        { ...tree, ast: structuredClone(draft.ast), nullOrder: structuredClone(tree.nullOrder) },
+        {
+          ...tree,
+          ast: structuredClone(draft.ast),
+          nullOrder: structuredClone(tree.nullOrder),
+          // The text RANGE lowering changes frame descriptors in place. A
+          // render-only rewrite must not turn an execution RANGE into ROWS.
+          frames: structuredClone(tree.frames),
+        },
         true,
       );
       // Legacy typing is a naming oracle only. A legacy failure on a Derby
@@ -2836,6 +2876,7 @@ function typeParsedSql(
     return undefined;
   }
   const inspection = layout?.inspection;
+  const byteOrigins = layout && new WeakSet<Node>();
   const boundSchemas = new WeakMap<Relation, BoundSlot[]>();
   const boundValues = new WeakMap<Node, BoundExpression>();
   const span = (offset: number, end: number): BoundSpan => ({
@@ -3067,6 +3108,7 @@ function typeParsedSql(
       layout: layout && { output: [], stars: new Map() },
       read: layout?.host.read,
       capturedColumns: inspection && new WeakMap(),
+      byteOrigins,
     };
     let activeOutput: VisibleColumn[] = [];
     let activeOccurrences: FromOccurrence[] = [];
@@ -3739,6 +3781,7 @@ function typeParsedSql(
           name: name ? key(name) : undefined,
           publicName: name ?? undefined,
           kind,
+          byteProvenance: byteOrigins?.has(expr) ? true : undefined,
           scale,
           unresolved: kind === 'unknown' ? (unresolvedIn(expr) ?? expr) : undefined,
           derbyType: derbyTypeOf(expr),
@@ -3994,6 +4037,7 @@ function typeParsedSql(
         for (let index = 0; index < positions.length; index++) {
           const first = positions[index]!,
             next = followingPositions[index]!;
+          const carriesBytes = layout && (slotCarriesBytes(first) || slotCarriesBytes(next));
           let kind = first.kind;
           if (kind === 'unknown' || next.kind === 'unknown') kind = 'unknown';
           else if (kind === 'computedBinary' || next.kind === 'computedBinary')
@@ -4011,10 +4055,12 @@ function typeParsedSql(
               mismatch ?? undecided('compound-column-types'),
               compoundAt(query, following),
             );
-          else if (kind !== 'nonComparable' && next.kind === 'decimal') kind = 'decimal';
+          else if (kind !== 'nonComparable' && next.kind === 'decimal' && !carriesBytes)
+            kind = 'decimal';
           positions[index] = {
             ...first,
             kind,
+            byteProvenance: carriesBytes ? true : undefined,
             unresolved: first.unresolved ?? next.unresolved,
             derbyType: first.derbyType === next.derbyType ? first.derbyType : undefined,
           };
@@ -4062,6 +4108,7 @@ function typeParsedSql(
       const needsDecimal = (index: number) =>
         positions[index]?.kind !== 'unknown' &&
         positions[index]?.kind !== 'computedBinary' &&
+        !(layout && positions[index]?.byteProvenance) &&
         (selectKinds[index] === 'decimal' || nextKinds[index] === 'decimal') &&
         (!layout || setOperator !== 'UNION ALL' || selectKinds[index] !== nextKinds[index]);
       const sameWidth = layout
@@ -4246,6 +4293,7 @@ function typeParsedSql(
   Object.assign(visitQuery, {
     rowNumberMarker: window.marker,
     derbyLayout: !!layout,
+    byteOrigins,
     frames,
     nullOrder: nullOrder.markers,
     pad,

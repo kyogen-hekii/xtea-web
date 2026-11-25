@@ -358,6 +358,172 @@ test('RV-U6I-02: computed-byte policy follows the expanded CTE slots', () => {
   }
 });
 
+test('RV-u6-05: finite DECIMAL RANGE refuses byte extrema before the text collector', () => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const frame = 'OVER (ORDER BY N RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)';
+    const control = `SELECT MIN(N) ${frame}+1 AS V FROM Q ORDER BY ID`;
+    expect(f.run(control, f.policy)).toEqual([{ V: '3' }, { V: '11' }]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls.some(([sql]) => sql.includes('xtea_range_eval'))).toBe(true);
+    // COUNT does not forward its operand; a byte argument is still countable.
+    expect(f.run(`SELECT COUNT(BYTES) ${frame}+1 AS V FROM Q ORDER BY ID`, f.policy)).toEqual([
+      { V: '2' },
+      { V: '2' },
+    ]);
+    dispatch.mockClear();
+    prepare.mockClear();
+    for (const fn of ['MIN', 'MAX']) {
+      const sql = `SELECT ${fn}(BYTES) ${frame}+1 AS V FROM Q`;
+      expect(() => f.run(sql)).toThrow(/D16\(a\)区分3.*computed binary/);
+      let refusal: unknown;
+      try {
+        f.run(sql, f.policy);
+      } catch (error) {
+        refusal = error;
+      }
+      const offset = sql.indexOf(fn);
+      if (!(refusal instanceof Error)) throw new Error('Expected a positioned RANGE refusal');
+      expect(refusal.message).toMatch(new RegExp(`D16\\(a\\)区分3.*位置 ${offset + 1}）`));
+      expect(operatorRefusalKind(refusal)).toBe('d16');
+      expect(operatorStatementRefusal(refusal)).toEqual({
+        source: 'raw-sql',
+        kind: 'd16',
+        reason: 'computed-binary',
+        offset,
+      });
+    }
+    expect(f.outcome).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(prepare.mock.calls.filter(([sql]) => /AS "V"|xtea_range_/i.test(sql))).toEqual([]);
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test.each([
+  [
+    'native ROWS window',
+    'SELECT MIN(BYTES) OVER (ORDER BY ID ROWS BETWEEN CURRENT ROW AND CURRENT ROW)+1 AS V FROM Q',
+  ],
+  [
+    'native peer-only RANGE',
+    'SELECT MAX(BYTES) OVER (ORDER BY N RANGE BETWEEN CURRENT ROW AND CURRENT ROW)+1 AS V FROM Q',
+  ],
+  ['CASE with a DECIMAL alternative', 'SELECT CASE WHEN N>0 THEN BYTES ELSE N END AS V FROM Q'],
+  ['COALESCE with a DECIMAL alternative', 'SELECT COALESCE(N,BYTES)+1 AS V FROM Q'],
+  ['NULLIF with a byte first operand', 'SELECT NULLIF(BYTES,BYTES) AS V FROM Q'],
+  ['CAST to DECIMAL', 'SELECT CAST(BYTES AS DECIMAL(20,2))+1 AS V FROM Q'],
+  ['CAST to bytes', 'SELECT CAST(N AS BLOB) AS V FROM Q'],
+  [
+    'UNION ALL followed by a DECIMAL arm',
+    'SELECT d.V+1 AS V FROM (SELECT BYTES AS V FROM Q UNION ALL SELECT N FROM Q) d',
+  ],
+  [
+    'UNION ALL followed by a byte arm',
+    'SELECT d.V+1 AS V FROM (SELECT N AS V FROM Q UNION ALL SELECT BYTES FROM Q) d',
+  ],
+  [
+    'compound with a DECIMAL ORDER wrapper',
+    'SELECT d.V+1 AS V FROM (SELECT BYTES AS V,N FROM Q UNION ALL SELECT BYTES,N FROM Q ORDER BY 2) d',
+  ],
+  ['derived joined star', 'SELECT d.BYTES+1 AS V FROM (SELECT q.* FROM Q q JOIN I i USING(ID)) d'],
+  [
+    'CTE column rename',
+    'WITH c(K) AS (SELECT BYTES FROM Q UNION ALL SELECT N FROM Q) SELECT K+1 AS V FROM c',
+  ],
+  ['scalar result', 'SELECT (SELECT BYTES FROM Q WHERE ID=1)+1 AS V FROM I'],
+  [
+    'parenthesized scalar concatenation',
+    "SELECT (SELECT (BYTES||'x') FROM Q WHERE ID=1) AS V FROM I",
+  ],
+] as const)('RV-u6-05 sweep: %s cannot erase computed-byte evidence', (_route, sql) => {
+  const f = setup();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    for (const mode of [undefined, f.policy]) {
+      let refusal: unknown;
+      try {
+        f.run(sql, mode);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(operatorRefusalKind(refusal)).toBe('d16');
+      expect(operatorStatementRefusal(refusal)).toMatchObject({
+        reason: 'computed-binary',
+        kind: 'd16',
+      });
+    }
+    expect(f.outcome).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(prepare.mock.calls.filter(([sql]) => /AS "V"/i.test(sql))).toEqual([]);
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.db.close();
+  }
+});
+
+test('RV-u6-05 sweep: compound byte provenance is not a comparability grant', () => {
+  const f = setup();
+  try {
+    f.document.tables
+      .find((table) => table.id === 'Q')!
+      .fields.push({ ...newField('MEMO', 'MEMO'), type: 'CLOB' });
+    f.db.exec('ALTER TABLE p_Q ADD COLUMN MEMO TEXT');
+    const source = '(SELECT BYTES AS B FROM Q UNION ALL SELECT MEMO FROM Q) d';
+    expect(() => f.run(`SELECT ABS(d.B+1) AS V FROM ${source}`, f.policy)).toThrow(
+      /区分3.*computed binary/,
+    );
+    expect(() => f.run(`SELECT COALESCE(d.B,0) AS V FROM ${source}`, f.policy)).toThrow(
+      /区分3.*computed binary/,
+    );
+    expect(() => f.run(`SELECT d.B AS V FROM ${source} WHERE d.B=X'01'`, f.policy)).toThrow(
+      /比較・重複比較できません/,
+    );
+    expect(() => f.run('SELECT BYTES AS V FROM Q UNION SELECT BYTES FROM Q', f.policy)).toThrow(
+      /区分1/,
+    );
+  } finally {
+    f.db.close();
+  }
+});
+
+test('RV-u6-05 sweep: native windows and bound result slots still transport plain bytes', () => {
+  const f = setup();
+  try {
+    const bytes = [{ V: 'AQ==' }, { V: 'ASA=' }];
+    expect(
+      f.run('SELECT (SELECT BYTES FROM Q WHERE ID=1) AS V FROM I WHERE ID=1', f.policy),
+    ).toEqual([bytes[0]]);
+    expect(
+      f.run(
+        'SELECT MIN(BYTES) OVER (ORDER BY ID ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS V FROM Q ORDER BY ID',
+        f.policy,
+      ),
+    ).toEqual(bytes);
+    expect(
+      f.run(
+        'SELECT d.BYTES AS V FROM (SELECT q.* FROM Q q JOIN I i USING(ID)) d ORDER BY d.N',
+        f.policy,
+      ),
+    ).toEqual(bytes);
+    expect(
+      f.run(
+        'SELECT d.V FROM (SELECT BYTES AS V FROM Q WHERE ID=1 UNION ALL SELECT BYTES FROM Q WHERE ID=2) d',
+        f.policy,
+      ),
+    ).toEqual(bytes);
+  } finally {
+    f.db.close();
+  }
+});
+
 test('RV-U6I-03: compound width and DECIMAL order come from both arms’ slots', () => {
   const f = setup();
   try {
