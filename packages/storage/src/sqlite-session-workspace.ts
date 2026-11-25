@@ -554,7 +554,20 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
 
   close() {
     if (!this.#main.isOpen) return;
-    for (const state of this.#states.values()) this.#discard(state, true);
-    this.#main.close();
+    const failures: unknown[] = [];
+    for (const state of this.#states.values()) {
+      try {
+        this.#discard(state, true);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    try {
+      this.#main.close();
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'SQLite workspace disposal failed.');
   }
 }

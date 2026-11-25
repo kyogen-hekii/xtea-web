@@ -1307,7 +1307,9 @@ export class BorrowedXf000Execution {
                 ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
                 : this.#frame(frame, fn, input, transfer));
       const { RETURN_CODE: returnCode } = validateReturnMap(result.returnMap, fn.id);
-      if (typeof returnCode === 'string') this.#observeNativeClose(fn.id, returnCode);
+      // XF110 can return a Map without ever reaching its actual close boundary.
+      if (fn.type !== 'XF110' && typeof returnCode === 'string')
+        this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
       return result;
     } catch (cause) {
@@ -3379,6 +3381,8 @@ export class BorrowedXf000Execution {
           );
       }
       const maps = snapshot();
+      if (!xf100 && typeof maps.returnMap.RETURN_CODE === 'string')
+        this.#observeNativeClose(fn.id, maps.returnMap.RETURN_CODE);
       if (xf100 && !hidden && !isClosing && maps.returnMap.RETURN_CODE !== '99')
         await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
       return maps;

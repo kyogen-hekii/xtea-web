@@ -10,7 +10,10 @@ import {
   physicalTable,
   quoteIdentifier as q,
 } from '../../../packages/storage/src/application-store';
-import type { ExecutionState } from '@xtea/model';
+import { newTable, type ExecutionState } from '@xtea/model';
+import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/application-session-login-script';
+import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { ProjectUsers } from './project-users';
@@ -210,11 +213,25 @@ test('C4.2 forged isolation cookies, headers, parameters and project IDs never a
   }
 }, 30000);
 
-test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
+test.each(['END', 'ERR', 'map99', 'record99', 'failed', 'empty', 'conflict'] as const)(
   'W5 real authenticated explicit Session end: %s',
   async (mode) => {
     const f = workspaceSessionEndFixture('W5', mode === 'failed');
+    if (mode === 'map99') f.list.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+    const record = f.document.functions.find(({ type }) => type === 'XF200')!;
+    if (mode === 'record99')
+      record.scripts = [
+        {
+          ...f.list.scripts[0]!,
+          event: 'BC',
+          phase: '',
+          text: "throw Error('direct native close');",
+        },
+      ];
     const h = await fixture(f);
+    const scripts = vi.spyOn(RuleExecution.prototype, 'run');
+    const startups = () =>
+      scripts.mock.calls.filter(([, label]) => label === 'LoginScript startup').length;
     try {
       const auth = await h.login();
       const makeClient = () => {
@@ -222,6 +239,7 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
           ...json({}, auth.cookie).headers,
           'x-xtea-tab': randomUUID(),
           'x-xtea-runtime-lifetime': auth.body.runtimeLifetime,
+          'x-xtea-record-attempt': randomUUID(),
         };
         const request = async (tail: string, method = 'GET', body: unknown = {}) => {
           const response = await h.app.request(`${origin}/api/projects/${h.id}/execute${tail}`, {
@@ -256,6 +274,7 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
         peer = makeClient();
       const end = () => client.request('/session', 'DELETE');
       expect(await (await end()).json()).toEqual({ ended: true });
+      expect(startups()).toBe(0);
       const sessions = Reflect.get(h.store, 'sessions') as Map<
         string,
         { id: string; attributes: Record<string, string> }
@@ -265,6 +284,7 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
       const live = [...sessions.values()][0]!;
       await peer.boot();
       const other = [...sessions.values()][1]!;
+      expect(startups()).toBe(2);
       expect(live.attributes).toMatchObject({ startup: 'ACT' });
       expect(other.id).not.toBe(live.id);
       using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
@@ -299,7 +319,28 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
           result: { RETURN_CODE: '00', CHILD_OK: 'yes' },
         });
         expect((await client.start(f.child.id)).result).toMatchObject({ RETURN_CODE: '00' });
-      } else if (mode !== 'empty') expect((await client.start(f.root.id)).status).toBe('completed');
+      } else if (mode === 'record99') {
+        const insert = { definitionRevision: 1, values: { ID: '1', COUNT: '1' } };
+        const invalid = await client.request('/' + record.id + '/records', 'POST', {});
+        expect(invalid.status).toBe(422);
+        expect(h.store.sessionWorkspaces.lookup(live.id)?.login?.lifecycle.hasErrorJudgment).toBe(
+          false,
+        );
+        const refused = await client.request('/' + record.id + '/records', 'POST', insert);
+        expect(refused.status, await refused.clone().text()).toBe(409);
+        expect(await refused.json()).toMatchObject({ kind: 'closed', returnCode: '99' });
+        expect(h.store.sessionWorkspaces.lookup(live.id)?.login?.lifecycle.hasErrorJudgment).toBe(
+          true,
+        );
+        expect((await client.start(f.root.id)).status).toBe('completed');
+      } else if (mode !== 'empty') {
+        expect((await client.start(f.root.id)).status).toBe('completed');
+        if (mode === 'map99')
+          expect(await client.start(f.list.id)).toMatchObject({
+            status: 'completed',
+            result: { RETURN_CODE: '99' },
+          });
+      }
       expect(rows()).toEqual([]);
       if (mode === 'conflict') {
         expect((await peer.start(f.root.id, { MODE: 'external' })).status).toBe('completed');
@@ -316,8 +357,8 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
           ended: true,
           ...(mode === 'failed' ? { closingScriptFailed: true } : {}),
         });
-        const phase = mode === 'ERR' ? 'ERR' : 'END';
-        const marker = mode === 'ERR' ? 99 : 100;
+        const phase = mode === 'ERR' || mode === 'record99' ? 'ERR' : 'END';
+        const marker = phase === 'ERR' ? 99 : 100;
         const image = [
           ...(mode === 'empty' ? [] : [{ ID: 1, NOTE: 'A' }]),
           { ID: marker, NOTE: `${phase}:${mode === 'empty' ? 'empty' : 'A'}:${live.id}` },
@@ -338,15 +379,184 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
         expect(rows()).toEqual(image);
         expect(receipts()).toHaveLength(2);
       }
+      expect(startups()).toBe(2);
       await peer.boot();
       expect([...sessions.values()].some(({ id }) => id === other.id)).toBe(true);
       expect(await h.status(auth.cookie)).toBe(true);
     } finally {
+      scripts.mockRestore();
       await h.close();
     }
   },
   30000,
 );
+
+test('W5 a retained aggregate PUT cannot run after end conflict, but a peer tab can save', async () => {
+  const f = workspaceSessionEndFixture('W5Fence');
+  const extra = headerDetailFixture('Fence');
+  const doc = extra.documents[0]!;
+  const aggregate = doc.functions.find(({ type }) => type === 'XF310')!;
+  const table = doc.tables.find(({ id }) => id === aggregate.table)!;
+  table.scripts = [
+    { ...f.list.scripts[0]!, event: 'BU', phase: '', text: 'session.setAttribute("ran", "yes");' },
+  ];
+  f.document.tables.push(...doc.tables);
+  f.document.functions.push(...doc.functions);
+  const h = await fixture(f);
+  try {
+    h.store.writeApplicationRecord(h.id, 'Fence_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'seed' },
+    });
+    const cookie = (
+      await h.app.request(
+        origin + '/api/auth/login',
+        json({ id: 'owner', password: ownerPassword }),
+      )
+    ).headers
+      .get('set-cookie')!
+      .split(';')[0]!;
+    const base = `/api/projects/${h.id}/execute`;
+    const client = () => {
+      const headers = { ...json({}, cookie).headers, 'x-xtea-tab': randomUUID() };
+      return async (path: string, method: string, body: unknown = {}) => {
+        const r = await h.app.request(origin + base + path, {
+          method,
+          headers,
+          ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+        });
+        const runtime = r.headers.get('set-cookie')?.split(';')[0];
+        if (runtime?.startsWith('xtea-runtime=') && !headers.cookie.includes('xtea-runtime='))
+          headers.cookie += '; ' + runtime;
+        return r;
+      };
+    };
+    const selected = client(),
+      peer = client();
+    const key = { TENANT: '2026', CODE: 'A' },
+      path = '/' + aggregate.id + '/aggregate';
+    const offer = await selected(path, 'POST', key);
+    expect(offer.status, await offer.clone().text()).toBe(200);
+    const before = await offer.json();
+    const start = (call: typeof selected, parameters = {}) =>
+      call('/' + f.root.id + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters,
+      });
+    for (const res of [await start(selected), await start(peer, { MODE: 'external' })])
+      expect(await res.json()).toMatchObject({ status: 'completed' });
+    expect((await selected('/session', 'DELETE')).status).toBe(409);
+    const request = {
+      key,
+      definitionRevision: 1,
+      revision: before.revision,
+      header: { TITLE: 'saved' },
+      rows: [],
+    };
+    const runs = vi.spyOn(RuleExecution.prototype, 'run');
+    try {
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const row = () =>
+        db.prepare('SELECT TITLE FROM ' + q(physicalTable(db, f.document.id, table.id))).get()
+          ?.TITLE;
+      const audit = () => db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n;
+      const baseline = audit();
+      const refused = await selected(path, 'PUT', request);
+      expect(refused.status).toBe(409);
+      expect(await refused.text()).toContain('セッション終了の競合');
+      expect(runs).not.toHaveBeenCalled();
+      expect(row()).toBe('seed');
+      expect(audit()).toBe(baseline);
+      const fresh = await peer(path, 'POST', key);
+      expect(fresh.status, await fresh.clone().text()).toBe(200);
+      const saved = await peer(path, 'PUT', {
+        ...request,
+        revision: (await fresh.json()).revision,
+      });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      expect(row()).toBe('saved');
+    } finally {
+      runs.mockRestore();
+    }
+  } finally {
+    await h.close();
+  }
+}, 30000);
+
+for (const mode of ['revocation', 'shutdown'] as const)
+  test(`W5 ${mode} drains later VMs and workspaces after a LoginScript disposal error`, async () => {
+    const f = workspaceSessionEndFixture('W5Drain');
+    const h = await fixture(f);
+    const other = h.store.create({ name: 'Later' }).id;
+    h.store.saveApplication(other, 0, f.definition);
+    h.store.applyApplication(other, 1, f.document.id);
+    try {
+      const auth = (
+        await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        )
+      ).headers
+        .get('set-cookie')!
+        .split(';')[0]!;
+      const headers = { ...json({}, auth).headers, 'x-xtea-tab': randomUUID() };
+      for (const id of [h.id, other]) {
+        const r = await h.app.request(`${origin}/api/projects/${id}/execute/${f.root.id}/start`, {
+          ...json({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }, auth),
+          headers,
+        });
+        expect(await r.clone().json(), await r.text()).toMatchObject({
+          status: 'completed',
+          commits: 0,
+        });
+        const cookie = r.headers.get('set-cookie')?.split(';')[0];
+        if (cookie?.startsWith('xtea-runtime=')) headers.cookie += '; ' + cookie;
+      }
+      const storeSessions = Reflect.get(h.store, 'sessions') as Map<string, { id: string }>;
+      const [a, b] = [...storeSessions.values()].map(({ id }) =>
+        h.store.sessionWorkspaces.lookup(id)!,
+      );
+      const ids = [...storeSessions.values()].map(({ id }) => id);
+      const first = a!.login!.close;
+      a!.login!.close = () => {
+        first();
+        throw Error('first LoginScript cleanup');
+      };
+      const later = vi.spyOn(b!.login!, 'close');
+      const ports = [vi.spyOn(a!.port, 'close'), vi.spyOn(b!.port, 'close')];
+      const endScript = vi.spyOn(SessionLoginScriptLifecycle.prototype, 'completeEnd');
+      try {
+        await expect(
+          mode === 'shutdown'
+            ? h.store.closeExecutions()
+            : h.store.revokeAuthenticatedSession([...storeSessions.keys()][0]!.split(':')[1]!),
+        ).rejects.toThrow('first LoginScript cleanup');
+        expect(later).toHaveBeenCalledOnce();
+        if (mode === 'shutdown') for (const port of ports) expect(port).toHaveBeenCalledOnce();
+        expect(endScript).not.toHaveBeenCalled();
+        expect(storeSessions.size).toBe(0);
+        for (const id of ids) expect(h.store.sessionWorkspaces.lookup(id)).toBeUndefined();
+        for (const id of [h.id, other]) {
+          using db = new DatabaseSync(join(h.root, id, 'data.sqlite3'));
+          const table = q(physicalTable(db, f.document.id, f.table.id));
+          for (const name of [
+            table,
+            'xtea_app_history',
+            'xtea_app_versions',
+            'xtea_workspace_receipts',
+          ])
+            expect(db.prepare('SELECT * FROM ' + name).all()).toEqual([]);
+        }
+      } finally {
+        later.mockRestore();
+        for (const p of ports) p.mockRestore();
+        endScript.mockRestore();
+      }
+    } finally {
+      await h.close();
+    }
+  }, 30000);
 
 test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, but no missing or foreign lifetime', async () => {
   const f = workspaceSessionEndFixture('W6Err');

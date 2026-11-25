@@ -5433,6 +5433,7 @@ type DirectRecordOwner = SyncReadOwner & {
   authorizeRetry: (functionId: string, conflict?: WorkspaceMergeConflict) => void;
   bindView: (view: DatabaseSync) => () => void;
   reserve?: () => () => void;
+  onNativeClose?: (returnCode: string) => void;
 };
 
 const retireDirectRecord = terminalHostError(new Error('Direct XF200 retired.'));
@@ -5715,6 +5716,8 @@ async function runSyncRecordWrite(
     const close = (): SyncRecordOutcome => {
       const { returnMap } = vm.snapshotMaps(true);
       validateReturnMap(returnMap, functionId);
+      if (typeof returnMap.RETURN_CODE === 'string')
+        ownership.onNativeClose?.(returnMap.RETURN_CODE);
       return { kind: 'closed', returnMap };
     };
     let persisting = false;

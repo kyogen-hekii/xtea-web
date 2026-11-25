@@ -1629,12 +1629,7 @@ export class ProjectStore {
     this.assertRuntimeClient(client ?? this.localClient);
     if (this.workspaceTurns.has(sessionKey))
       throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
-    const current = this.sessions.get(sessionKey);
-    if (current && this.sessionWorkspaces.lookup(current.id)?.endConflict)
-      throw new StorageError(
-        'セッション終了の競合を解決してください。変更は確定していません。',
-        409,
-      );
+    this.assertSessionNotEnding(id, client ?? this.localClient);
     return this.withApplication(
       id,
       (db) => {
@@ -1825,6 +1820,16 @@ export class ProjectStore {
       },
     }));
   }
+  /** Check only the already admitted client/project; never start a Session here. */
+  assertSessionNotEnding(project: string, client: string) {
+    const current = this.sessions.get(client + ':' + project);
+    if (current && this.sessionWorkspaces.lookup(current.id)?.endConflict)
+      throw new StorageError(
+        'セッション終了の競合を解決してください。変更は確定していません。',
+        409,
+      );
+  }
+
   endApplicationSession(id: string, client: string = this.localClient) {
     return this.settleApplicationSession(id, client);
   }
@@ -1874,6 +1879,14 @@ export class ProjectStore {
         );
         if (result.kind === 'refused') throw conflict();
       } else {
+        // W2's idle listing can hold a parked borrow between windows. Return
+        // that borrow without settling SQL before asking for exclusive end.
+        // Active requests were rejected above, and the W2 adapter independently
+        // refuses eviction of an in-flight reader.
+        const lists: Pick<ProjectStore, 'sessionWorkspaces'> & {
+          evictWorkspaceList?: (project: string, client: string) => void;
+        } = this;
+        lists.evictWorkspaceList?.(id, client);
         const ending = coordinator.beginEnd(randomUUID());
         if (ending.kind === 'refused')
           throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
@@ -2516,41 +2529,42 @@ export class ProjectStore {
     );
     // Synchronous HTTP readers have no pending guest turn: release their VMs,
     // snapshots and connections before awaiting native-owner/console drains.
-    let listingFailure: unknown;
+    const failures: unknown[] = [];
     try {
       this.invalidateListings((entry) => entry.client.startsWith(prefix));
     } catch (error) {
-      listingFailure = error;
+      failures.push(error);
     }
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
-    try {
-      await Promise.all([
-        consoleDrain,
-        this.closeWorkspaceDirectRecords(prefix),
-        this.drainWorkspaceLists(prefix),
-        this.drainOwners(
-          owned.map(([, entry]) => entry.execution),
-          frames.map(([key]) => key),
-          '認証セッションが終了したため処理を中止しました。',
-          { clientPrefix: prefix },
-        ),
-      ]);
-    } finally {
-      this.hostFeedbackJournal.clearAuthentication(prefix);
-      for (const [id] of owned) this.executions.delete(id);
-      for (const key of this.sessions.keys())
-        if (key.startsWith(prefix)) {
-          const session = this.sessions.get(key)!;
-          this.sessionWorkspaces.discard(session.id);
-          this.sessions.delete(key);
-        }
-      for (const key of this.checkLists.keys())
-        if (key.startsWith(prefix)) this.checkLists.delete(key);
+    const drained = await Promise.allSettled([
+      consoleDrain,
+      this.closeWorkspaceDirectRecords(prefix),
+      this.drainWorkspaceLists(prefix),
+      this.drainOwners(
+        owned.map(([, entry]) => entry.execution),
+        frames.map(([key]) => key),
+        '認証セッションが終了したため処理を中止しました。',
+        { clientPrefix: prefix },
+      ),
+    ]);
+    for (const result of drained) if (result.status === 'rejected') failures.push(result.reason);
+    this.hostFeedbackJournal.clearAuthentication(prefix);
+    for (const [id] of owned) this.executions.delete(id);
+    for (const [key, session] of this.sessions) {
+      if (!key.startsWith(prefix)) continue;
+      this.sessions.delete(key);
+      try {
+        this.sessionWorkspaces.discard(session.id);
+      } catch (error) {
+        failures.push(error);
+      }
     }
-    if (listingFailure) throw listingFailure;
-    // Capacity failure blocks new auth admission, but must not skip retirement
-    // of the very owner whose barrier filled the registry.
-    if (limitReached) throw new Error('Revoked session limit reached.');
+    for (const key of this.checkLists.keys())
+      if (key.startsWith(prefix)) this.checkLists.delete(key);
+    if (limitReached) failures.push(new Error('Revoked session limit reached.'));
+    if (failures.length === 1) throw failures[0];
+    if (failures.length)
+      throw new AggregateError(failures, 'Authentication Session disposal failed.');
   }
   /** Graceful shutdown cancels live owners and awaits rollback/connection disposal. */
   async closeExecutions() {
@@ -2573,8 +2587,8 @@ export class ProjectStore {
       this.drainWorkspaceLists(),
       ...ownedLists.map(async ([coordinator, entry]) => {
         await entry.inFlight?.catch(() => {});
-        entry.reader.close();
         this.ownedListingCache.delete(coordinator);
+        entry.reader.close();
       }),
       this.drainOwners(
         [...this.executions.values()].map((entry) => entry.execution),
@@ -2586,6 +2600,7 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
+    if (this.#workspaceEnabled) this.sessions.clear();
     try {
       this.sessionWorkspaces.close();
     } catch (error) {
@@ -3154,6 +3169,7 @@ export class ProjectStore {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     // This selector is needed only by authenticated runtime prompt requests.
     // Owner/local aggregate DTOs retain their original business-only shape;
@@ -3240,6 +3256,7 @@ export class ProjectStore {
     client?: string,
   ) {
     const owner = client ?? this.localClient;
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
@@ -3271,6 +3288,7 @@ export class ProjectStore {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
@@ -3450,6 +3468,7 @@ export class ProjectStore {
   ) {
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (entry && entry.expires < Date.now()) this.retireAggregateFrame(key);
@@ -3515,6 +3534,7 @@ export class ProjectStore {
   ) {
     if (!this.#workspaceEnabled) return;
     const key = client + ':' + project;
+    this.assertSessionNotEnding(project, client);
     const identity = this.authenticatedContext(project, client);
     if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
     authorizeFunction();
@@ -3556,6 +3576,10 @@ export class ProjectStore {
         {
           coordinator,
           authorize,
+          onNativeClose: (returnCode) =>
+            this.sessionWorkspaces
+              .lookup(session.id)
+              ?.login?.lifecycle.observeFunctionClose({ functionId, returnCode }),
           authorizeRetry: (id, conflict) => {
             if (
               !conflict ||
@@ -3588,11 +3612,18 @@ export class ProjectStore {
   }
 
   private async closeWorkspaceDirectRecords(clientPrefix?: string) {
+    const drains: Promise<void>[] = [];
     for (const [key, entry] of this.workspaceDirectRecords) {
       if (clientPrefix !== undefined && !entry.client.startsWith(clientPrefix)) continue;
-      await Promise.all([...entry.functions.values()].map((owner) => owner.close()));
       this.workspaceDirectRecords.delete(key);
+      for (const owner of entry.functions.values())
+        drains.push(Promise.resolve().then(() => owner.close()));
     }
+    const failures = (await Promise.allSettled(drains)).flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Direct record disposal failed.');
   }
 
   /** Private 5b registration. Refresh cached lists on a durable receipt, not

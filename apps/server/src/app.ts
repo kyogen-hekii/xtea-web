@@ -92,8 +92,10 @@ const modelerSqlitePreviewSchema = z
 
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
-    if ((c as unknown as Context<ApplicationEnvironment>).get('logoutBlocked')?.())
+    const admitted = c as unknown as Context<ApplicationEnvironment>;
+    if (admitted.get('logoutBlocked')?.())
       return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
+    admitted.get('checkSessionEnd')?.();
     if (!result.success) {
       return c.json(
         {
@@ -214,6 +216,7 @@ type ApplicationEnvironment = {
   Variables: AuthEnvironment['Variables'] & {
     runtimeClient: string;
     logoutBlocked?: () => boolean;
+    checkSessionEnd?: () => void;
   };
 };
 
@@ -651,7 +654,14 @@ export function createApp(
     if (tab !== undefined && !z.uuid().safeParse(tab).success)
       return c.json({ error: 'タブの識別子が不正です。再読み込みしてください。' }, 422);
     const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
-    c.set('runtimeClient', namespace + (tab ? `xtea-tab:${tab}:${client}` : client));
+    const runtimeClient = namespace + (tab ? `xtea-tab:${tab}:${client}` : client);
+    c.set('runtimeClient', runtimeClient);
+    const sessionEnd = c.req.method === 'DELETE' && classified?.kind === 'session';
+    if (store.sessionWorkspaceRootsEnabled && !sessionEnd) {
+      const guard = () => store.assertSessionNotEnding(c.req.param('id'), runtimeClient);
+      guard();
+      c.set('checkSessionEnd', guard);
+    }
     await next();
     c.header(
       'X-Xtea-Host-Feedback',

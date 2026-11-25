@@ -39,7 +39,7 @@ type Registration = {
     owner: import('./application-transaction-coordinator').TransactionOwner;
     conflict: WorkspaceMergeConflict;
   };
-  discard: () => ReturnType<SqliteSessionWorkspacePort['forceDiscard']>;
+  discard: () => ReturnType<Registration['coordinator']['forceDiscard']>;
 };
 
 /** Host-only registry. Keep the actual independent lane available to W4; the
@@ -136,7 +136,7 @@ export class ApplicationSessionWorkspaces {
       independent: createIndependentOperators(port, coordinator, publish),
       view: facade,
       runtime,
-      discard: () => manual.forceDiscard(lifetime, { kind: 'lifecycle', reason: 'revocation' }),
+      discard: () => coordinator.forceDiscard('revocation'),
     };
     this.#sessions.set(lifetime.sessionId, entry);
     return entry;
@@ -149,16 +149,40 @@ export class ApplicationSessionWorkspaces {
   discard(sessionId: string) {
     const entry = this.#sessions.get(sessionId);
     if (!entry) return;
-    const result = entry.discard();
-    if (result.kind !== 'discarded')
-      throw new Error('Could not discard Session workspace.', { cause: result });
     this.#sessions.delete(sessionId);
-    entry.login?.close();
+    this.#dispose([
+      () => {
+        const result = entry.discard();
+        if (result.kind !== 'discarded')
+          throw new Error('Could not discard Session workspace.', { cause: result });
+      },
+      () => entry.login?.close(),
+    ]);
   }
 
   close() {
-    for (const session of this.#sessions.keys()) this.discard(session);
-    for (const { port } of this.#projects.values()) port.close();
+    const projects = [...this.#projects.values()];
     this.#projects.clear();
+    this.#dispose([
+      ...[...this.#sessions.keys()].map((session) => () => this.discard(session)),
+      ...projects.map(
+        ({ port }) =>
+          () =>
+            port.close(),
+      ),
+    ]);
+  }
+
+  #dispose(actions: (() => void)[]) {
+    const failures: unknown[] = [];
+    for (const action of actions) {
+      try {
+        action();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Session workspace disposal failed.');
   }
 }
