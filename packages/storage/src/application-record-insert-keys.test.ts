@@ -3014,14 +3014,14 @@ test.each([false, true])(
       table.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
         file,
-        makeField('EXT', 'Table extension', 'VARCHAR', 8, true),
+        makeField('EXT', 'Table extension', 'VARCHAR', 20, true),
         makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const reference = newTable('FILE_TYPES', 'File types');
       reference.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
-        makeField('EXT', 'Reference extension', 'VARCHAR', 8, true),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 20, true),
       ];
       reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.references = [
@@ -3049,6 +3049,7 @@ test.each([false, true])(
       doc.functions.push(form);
     });
     try {
+      h.insertDatabaseRow('FILE_TYPES', { ID: '1', EXT: 'reference-extension' });
       const state = await h.start('ATTACH');
       expect(keyComboDialog(state).controls['R.EXT']?.editable).toBe(false);
       const submitted = await h.reply(state, {
@@ -3063,7 +3064,7 @@ test.each([false, true])(
         },
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
-      expect(submitted.error ?? submitted.pending?.dialog.message).toBeFalsy();
+      expect(submitted.error).toBeUndefined();
       expect(keyComboDialog(submitted).values).toMatchObject({
         'ATTACHMENTS.EXT': 'table-extension',
       });

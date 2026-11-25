@@ -25,6 +25,18 @@ import type { BinaryReadTracker } from './RecordBinaryInput';
 import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import './record-controls.css';
 
+export function recordByteaCompanionSource(
+  formSources: readonly string[],
+  tableId: string,
+  tableFieldIds: readonly string[],
+  fieldId: string,
+) {
+  return byteaCompanionSource(
+    [...formSources, ...tableFieldIds.map((id) => tableId + '.' + id)],
+    fieldId,
+  );
+}
+
 export function ExecutionRecord({
   projectId,
   dialog,
@@ -183,8 +195,10 @@ export function ExecutionRecord({
                       : dialog.values[item.source];
                     const binaryTypeSource =
                       field.type === 'BYTEA' && field.attributes.ByteaTypeField
-                        ? byteaCompanionSource(
-                            Object.keys(dialog.values),
+                        ? recordByteaCompanionSource(
+                            fn.fields.map((field) => field.source),
+                            table.id,
+                            table.fields.map((field) => field.id),
                             field.attributes.ByteaTypeField,
                           )
                         : undefined;
