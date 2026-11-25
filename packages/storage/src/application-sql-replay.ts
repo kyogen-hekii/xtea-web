@@ -24,6 +24,8 @@ export function installSqlReplay(
   statementTurn?: OperatorStatementTurn,
   namedPolicy?: PrivateOperatorStatementPolicy,
 ) {
+  // The old layout-only harness never overrides the admitted statement turn.
+  const layoutHarness = statementTurn ? undefined : namedPolicy;
   // Attach the compiled plan to a GC-owned host function, not to a string-key
   // cache. Only the private VM WeakMap can find the function for a SQL value.
   const publishSql = (
@@ -47,7 +49,10 @@ export function installSqlReplay(
             distinct: false,
           };
           const output = statementPolicy
-            ? executeTableOperator(db, document, input, functionId, { replay: plan, statementPolicy })
+            ? executeTableOperator(db, document, input, functionId, {
+                replay: plan,
+                statementPolicy,
+              })
             : dispatchTableOperator(
                 db,
                 document,
@@ -110,13 +115,13 @@ export function installSqlReplay(
       { ...input, sqlText: undefined, renderSql: true },
       functionId,
       {
-        statementPolicy: statementTurn?.policy ?? namedPolicy,
+        statementPolicy: statementTurn?.policy ?? layoutHarness,
         capture: (compiled) => {
           plan = compiled;
         },
       },
     );
     if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
-    return publishSql(typeof text === 'string' ? text : display, plan, namedPolicy);
+    return publishSql(typeof text === 'string' ? text : display, plan, layoutHarness);
   });
 }

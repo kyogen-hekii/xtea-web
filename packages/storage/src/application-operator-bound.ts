@@ -347,6 +347,9 @@ function find(
   return undefined;
 }
 
+export const hasBoundAggregate = (expression: BoundExpression) =>
+  !!find(expression, (node) => node.kind === 'aggregate');
+
 const upper = (name: string) => name.toUpperCase();
 const sourceFunctionName = (node: Node) =>
   upper(String(node.name?.name?.map((part: Node) => part.value).join('.') ?? node.name ?? ''));

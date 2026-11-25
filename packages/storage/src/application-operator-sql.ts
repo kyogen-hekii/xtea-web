@@ -2,6 +2,7 @@ import { constants, type DatabaseSync } from 'node:sqlite';
 import { withSqlPolicy } from './connection-sql-policy';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { terminalHostError } from './errors';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
   operatorReadRelationOffsets,
@@ -331,6 +332,7 @@ function authorizeOperatorConstruction(
     document: ModelDocument;
     selectedDatabase?: string;
     installed: boolean;
+    derbyLayout?: true;
   },
 ) {
   // Walk masked and ordinary query nodes together before an early type refusal can be −1.
@@ -339,6 +341,7 @@ function authorizeOperatorConstruction(
   const restricted = new Set<string>();
   const fields = new Set<string>();
   let implicitJoin = false;
+  let layoutDatabase: string | undefined;
   const locations = new Map<string, { name: string; offset: number }[]>();
   const atOffset = new Map<number, { name: string; offset: number }>();
   for (const [i, token] of tokens.entries()) {
@@ -394,7 +397,11 @@ function authorizeOperatorConstruction(
       if (!table)
         return operatorRefusal('authorization', 'TableOperator SQL: 未許可の参照テーブルです。');
       const database = table.attributes.DB ?? '';
-      if (selected !== undefined && database !== selected)
+      if (statement.derbyLayout) {
+        if (layoutDatabase !== undefined && database !== layoutDatabase)
+          throw crossDatabaseRead(table);
+        layoutDatabase = database;
+      } else if (selected !== undefined && database !== selected)
         return operatorRefusal(
           'authorization',
           statement.selectedDatabase === undefined
@@ -472,6 +479,13 @@ function authorizeOperatorConstruction(
       if (call) calls.set(call.offset, call);
     },
   );
+  if (
+    statement?.derbyLayout &&
+    statement.selectedDatabase !== undefined &&
+    layoutDatabase !== undefined &&
+    layoutDatabase !== statement.selectedDatabase
+  )
+    throw new Error('TableOperator SQL: 構築時のDBと参照先DBが一致しません。');
   const refusal = guestOperatorFunctionRefusal(
     [...calls.values()].sort((a, b) => a.offset - b.offset),
     registeredFunctions,
@@ -823,8 +837,7 @@ function operatorReadRoutes(
     if (!table)
       throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + name);
     const target = table.attributes.DB || '';
-    if (connection !== undefined && connection !== target)
-      throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
+    if (connection !== undefined && connection !== target) throw crossDatabaseRead(table);
     connection = target;
     sources.push(table.id);
     if (!target) {
@@ -861,6 +874,10 @@ function operatorReadRoutes(
   return { resolve, sources, remote };
 }
 
+function crossDatabaseRead(table: ModelTable) {
+  return new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
+}
+
 function resolveTranslatedOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,
@@ -882,6 +899,7 @@ export function compileDerbyOperatorRead(
   text: string,
   input: SqlInput = { kind: 'read', text },
   inspection?: BoundOperatorRead,
+  statement?: { selectedDatabase?: string; lowerDecimalReal?: boolean },
 ) {
   const tables = operatorTables(db, document);
   const routes = operatorReadRoutes(db, document, tables);
@@ -916,6 +934,35 @@ export function compileDerbyOperatorRead(
       reads.set(target, requested);
     },
   };
+  const authorizeReads = () => {
+    // Trusted metadata-only probes check installed fields, view dependencies
+    // and credentials. No target SQL is prepared, even for invalid queries.
+    if (!reads.size) return;
+    try {
+      withOperatorReadAuthorization(
+        db,
+        document,
+        () => {
+          for (const [target, fields] of reads)
+            db.prepare(
+              `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
+            );
+        },
+        [],
+        undefined,
+        routes.remote,
+      );
+    } catch (error) {
+      if (!statement) throw error;
+      // Failed proof of authority outranks a bound lookup/layout diagnostic.
+      throw terminalHostError(
+        new Error(
+          `TableOperator SQL: 列型を解決できません: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        ),
+      );
+    }
+  };
   const names = new Set<string>();
   const positions: boolean[] = [];
   let layout;
@@ -937,32 +984,26 @@ export function compileDerbyOperatorRead(
           tokens,
           0,
           tree,
+          statement && {
+            db,
+            document,
+            selectedDatabase: statement.selectedDatabase,
+            installed: false, // The layout compiler checks installed reads by occurrence.
+            derbyLayout: true,
+          },
         ),
       (named, ordinal) => {
         for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
         for (const kind of ordinal) positions.push(kind === 'decimal');
       },
       inspection,
+      statement && { activated: true, lowerDecimalReal: statement.lowerDecimalReal },
     );
   } finally {
-    // Trusted, metadata-only probes: the identifiers come exclusively from
-    // the installed schema. No target SQL is prepared (even on bad ordinals
-    // or an empty list); SQLite still checks view dependencies and credentials.
-    if (reads.size)
-      withOperatorReadAuthorization(
-        db,
-        document,
-        () => {
-          for (const [target, fields] of reads)
-            db.prepare(
-              `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
-            );
-        },
-        [],
-        undefined,
-        routes.remote,
-      );
+    authorizeReads();
   }
+  if (!routes.sources.length)
+    throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   if (layout.diagnostic)
     return {
       kind: 'source-illegal',
@@ -970,8 +1011,6 @@ export function compileDerbyOperatorRead(
       ordinals: layout.ordinals,
     } as const;
   const rendered = renderReadTokens(layout.text, route, [], true);
-  if (!routes.sources.length)
-    throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
   return {
     kind: 'query',
     query: {

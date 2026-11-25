@@ -54,7 +54,10 @@ import {
   type StatementDiagnostic,
   type StatementDiagnosticRecord,
 } from './application-statement-diagnostics';
-import type { OperatorLayoutDiagnostic } from './application-operator-layout';
+import type {
+  OperatorLayoutDiagnostic,
+  OperatorReadDiagnostic,
+} from './application-operator-layout';
 import {
   operatorInputLimit,
   operatorRefusalKind,
@@ -129,12 +132,16 @@ export type OperatorReplay =
 /** Host-only statement policy, tied to a connection and carried by the plans it captures. */
 export type PrivateOperatorStatementPolicy = Readonly<{
   lowerDecimalReal?: true;
+  derbyExtrema?: true;
   derbyLayoutOutcome?: (diagnostic: OperatorLayoutDiagnostic) => -1;
 }>;
 const policyConnections = new WeakMap<PrivateOperatorStatementPolicy, DatabaseSync>();
 const replayPolicies = new WeakMap<OperatorReplay, PrivateOperatorStatementPolicy>();
+const replayReadTurns = new WeakMap<OperatorReplay, OperatorStatementTurn>();
 export function privateOperatorStatementPolicy(db: DatabaseSync): PrivateOperatorStatementPolicy {
-  const policy = Object.freeze({ lowerDecimalReal: true } as const);
+  // U6 activates with the admitted statement contract, never via guest SQL
+  // or the unbound legacy bridge. T1 binds this turn for public execution.
+  const policy = Object.freeze({ lowerDecimalReal: true, derbyExtrema: true } as const);
   policyConnections.set(policy, db);
   return policy;
 }
@@ -162,7 +169,10 @@ export function evaluatorReadReplay(
     query,
     params: [],
   };
-  if (turn) replayPolicies.set(plan, turn.policy);
+  if (turn) {
+    replayPolicies.set(plan, turn.policy);
+    replayReadTurns.set(plan, turn);
+  }
   return plan;
 }
 
@@ -305,7 +315,7 @@ export function executeOperatorStatement(
         },
         attempt,
       );
-      if (value === null || typeof value === 'string') throw new Error('Invalid statement result.');
+      if (value == null || typeof value === 'string') throw new Error('Invalid statement result.');
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
       const refusal = mappedStatementRefusal(error);
@@ -443,16 +453,26 @@ export function executeTableOperator(
   attempt?: StatementAttempt,
 ) {
   const { replay, statementPolicy } = options;
+  const currentTurn = operatorStatementTurn(db);
+  const replayTurn = replay && replayReadTurns.get(replay);
   if (
     (statementPolicy !== undefined && policyConnections.get(statementPolicy) !== db) ||
-    (replay && replayPolicies.get(replay) !== statementPolicy)
+    (replay && replayPolicies.get(replay) !== statementPolicy) ||
+    (replayTurn && (!attempt || replayTurn !== currentTurn))
   )
     throw terminalHostError(
       new Error('TableOperator SQL: statement policy does not match its execution scope.'),
     );
   const lowerDecimalReal = statementPolicy?.lowerDecimalReal ?? false;
+  const derbyTurn =
+    statementPolicy?.derbyExtrema &&
+    (attempt || input.renderSql) &&
+    currentTurn?.policy === statementPolicy
+      ? currentTurn
+      : undefined;
   const capture = (plan: OperatorReplay) => {
     if (statementPolicy) replayPolicies.set(plan, statementPolicy);
+    if (derbyTurn && !('write' in plan)) replayReadTurns.set(plan, derbyTurn);
     options.capture?.(plan);
   };
   const declared = input.operation.toLowerCase();
@@ -547,8 +567,36 @@ export function executeTableOperator(
   )
     throw new Error('TableOperator SQL: 操作種別またはテーブルが一致しません。');
   const layoutOutcome = statementPolicy?.derbyLayoutOutcome;
-  if (replay && 'deferredNamed' in replay)
-    return executeTableOperator(db, document, replay.deferredNamed, functionId, { ...options, replay: undefined }, attempt);
+  const activated = !!derbyTurn;
+  const derbyRead = activated || !!layoutOutcome;
+  function rejectRead(diagnostic: OperatorReadDiagnostic) {
+    if (!activated && layoutOutcome && !('kind' in diagnostic)) return layoutOutcome(diagnostic);
+    const reason =
+      diagnostic.reason === 'LANG_COLUMN_OUT_OF_RANGE'
+        ? 'order-column-position'
+        : diagnostic.reason
+            .replace(/^LANG_/, '')
+            .toLowerCase()
+            .replaceAll('_', '-');
+    const { source, offset } = diagnostic.span;
+    throw markOperatorStatementRefusal(
+      new Error('TableOperator SQL: ' + reason),
+      sourceIllegal(reason),
+      { source, offset },
+    );
+  }
+  if (replay && 'deferredNamed' in replay) {
+    if (declared !== replay.operation || input.table.toUpperCase() !== replay.table.toUpperCase())
+      throw new Error('TableOperator SQL: 操作種別またはテーブルが一致しません。');
+    return executeTableOperator(
+      db,
+      document,
+      replay.deferredNamed,
+      functionId,
+      { ...options, replay: undefined },
+      attempt,
+    );
+  }
   // Lexing only selects which validated compiler to try. The parsed plan
   // proves kind and authorization; a token prefix cannot nominate −1.
   const dmlCandidate =
@@ -584,16 +632,36 @@ export function executeTableOperator(
     (!explicitDml && text && (!writeOperation || queryCandidate)) ||
     (replay && 'query' in replay)
   ) {
-
     registerQueryFunctions(db);
     const layout =
-      layoutOutcome && !replay ? compileDerbyOperatorRead(db, document, text!) : undefined;
-    if (layout?.kind === 'source-illegal') return layoutOutcome!(layout.diagnostic);
+      derbyRead && !replay
+        ? compileDerbyOperatorRead(
+            db,
+            document,
+            text!,
+            undefined,
+            undefined,
+            activated
+              ? {
+                  lowerDecimalReal,
+                  selectedDatabase: constructorTable
+                    ? (constructorTable.attributes.DB ?? '')
+                    : undefined,
+                }
+              : undefined,
+          )
+        : undefined;
+    if (layout?.kind === 'source-illegal') return rejectRead(layout.diagnostic);
     const query =
       replay && 'query' in replay
         ? replay.query
         : (layout?.query ??
-          compileRead(text!, undefined, lowerDecimalReal, constructorTable && (constructorTable.attributes.DB ?? '')));
+          compileRead(
+            text!,
+            undefined,
+            lowerDecimalReal,
+            constructorTable && (constructorTable.attributes.DB ?? ''),
+          ));
     if (
       constructorTable &&
       query.sources.some(
@@ -722,7 +790,7 @@ export function executeTableOperator(
   const table = explicit?.table ?? document.tables.find((item) => item.id === input.table);
   if (!table) throw new Error('テーブルがありません: ' + input.table);
   if (input.order) preflightOperatorOrder(db, document, table, input.order);
-  let diagnostic: OperatorLayoutDiagnostic | undefined;
+  let diagnostic: OperatorReadDiagnostic | undefined;
   const compiledExtra =
     input.additionalWhere && !writeOperation
       ? compileAdditionalWhere(
@@ -730,8 +798,15 @@ export function executeTableOperator(
           `SELECT 1 FROM ${quote(table.id)} WHERE (`,
           false,
           (sql, origin) => {
-            if (!layoutOutcome) return compileRead(sql, origin, false, table.attributes.DB ?? '');
-            const compiled = compileDerbyOperatorRead(db, document, sql, origin);
+            if (!derbyRead) return compileRead(sql, origin, false, table.attributes.DB ?? '');
+            const compiled = compileDerbyOperatorRead(
+              db,
+              document,
+              sql,
+              origin,
+              undefined,
+              activated ? { selectedDatabase: table.attributes.DB ?? '' } : undefined,
+            );
             if (compiled.kind === 'source-illegal') {
               diagnostic = compiled.diagnostic;
               return null;
@@ -742,7 +817,7 @@ export function executeTableOperator(
       : null;
   const deferred = (operation: 'select' | 'count') => {
     if (!diagnostic) return undefined;
-    if (!input.renderSql) return layoutOutcome!(diagnostic);
+    if (!input.renderSql) return rejectRead(diagnostic);
     const request = structuredClone({ ...input, sqlText: undefined, renderSql: false });
     for (const entry of request.keys) Object.freeze(entry);
     Object.freeze(request.keys);
@@ -834,7 +909,7 @@ export function executeTableOperator(
     if (!expectingValue) throw new Error('TableOperatorの条件の間にANDまたはORが必要です。');
     const match = /^(.+?)\s*(<=|>=|<>|!=|=|<|>|\bLIKE)$/i.exec(key.field.trim());
     const column = field((match?.[1] ?? key.field).trim());
-    if (layoutOutcome && !writeOperation) assertRuntimeReadFields(db, document, table, [column.id]);
+    if (derbyRead && !writeOperation) assertRuntimeReadFields(db, document, table, [column.id]);
     const operator = match?.[2]?.toUpperCase() ?? '=';
     const name = quote(column.id);
     let value = key.value === null ? null : String(key.value);
@@ -1267,7 +1342,7 @@ export function executeTableOperator(
   // The projected alias has RTRIM equality, not SQLChar order. Supply an
   // independent UTF-16, blank-padded key for explicit ordering and tie breaks.
   const orderValue = (column: (typeof selected)[number], descending = false) => {
-    if (layoutOutcome) assertRuntimeReadFields(db, document, table, [column.id]);
+    if (derbyRead) assertRuntimeReadFields(db, document, table, [column.id]);
     const refusal = operatorComparisonRefusal(column.type, 'ORDER BY');
     if (refusal)
       throw terminalHostError(

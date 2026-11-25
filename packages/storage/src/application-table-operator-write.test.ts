@@ -40,6 +40,7 @@ import { executeMigration } from './application-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import * as sqlReplayHost from './application-sql-replay';
+import * as operatorIsolate from './application-operator-isolate';
 import {
   bindOperatorStatementTurn,
   executeOperatorStatement,
@@ -2735,51 +2736,97 @@ test('unresolved branches retain the function position through CTEs and derived 
   }
 });
 
-test.fails('expected-native S30-F1 plain VARCHAR MIN/MAX use Derby padded order', () => {
-  const { db, table, physical, document } = setup('TextExtrema', (table) => {
-    table.fields.find((f) => f.id === 'NOTE')!.type = 'VARCHAR';
+test('S30-F1 plain VARCHAR MIN/MAX use Derby padded order', () => {
+  const f = privateStatementFixture('TextExtrema', (table) => {
+    table.fields.find((field) => field.id === 'NOTE')!.type = 'VARCHAR';
   });
   try {
-    db.prepare(`INSERT INTO ${physical} (ID,NOTE) VALUES (1,?),(2,?)`).run('a', 'a\t');
-    const text = `SELECT MIN(NOTE) AS L,MAX(NOTE) AS H FROM ${table.id}`;
-    // Inspect raw rows so Driver's getValueOf trim does not hide the order.
-    expect(
-      executeTableOperator(
-        db,
-        document,
-        {
-          operation: 'Select',
-          table: table.id,
-          keys: [],
-          fields: '',
-          order: '',
-          distinct: false,
-          sqlText: text,
-        },
-        '',
-        { rawRows: true },
-      ),
-    ).toEqual([{ L: 'a\t', H: 'a' }]);
+    f.db
+      .prepare(
+        `INSERT INTO ${f.physical} (ID,NOTE,DAY) VALUES (1,?,'2026-11-24'),(2,?,'2026-11-24')`,
+      )
+      .run('a', 'a\t');
+    for (const [items, row] of [
+      ['MIN(NOTE) AS L,MAX(NOTE) AS H', { L: 'a\t', H: 'a' }],
+      ['MIN(NOTE) AS L', { L: 'a\t' }],
+      ['MAX(NOTE) AS H', { H: 'a' }],
+      ['MIN(DAY) AS L,MAX(DAY) AS H', { L: '2026-11-24', H: '2026-11-24' }],
+    ] as const) {
+      const request: OperatorRequest = {
+        operation: 'Select',
+        table: f.table.id,
+        keys: [],
+        fields: '',
+        order: '',
+        distinct: false,
+        sqlText: `SELECT ${items} FROM ${f.table.id}`,
+      };
+      // Inspect raw rows so Driver's getValueOf trim does not hide the order.
+      expect(
+        executeOperatorStatement(f.db, f.document, request, 'TextExtrema', f.turn, {
+          rawRows: true,
+        }),
+      ).toEqual({ kind: 'success', value: [row], effect: undefined });
+    }
+    expect(f.diagnostics.read(f.record.id)).toEqual([]);
   } finally {
-    db.close();
+    f.close();
   }
 });
 
-test.fails('expected-native S30-F2 plain binary MIN/MAX refuse under S30', () => {
-  const { db, table, physical, run } = setup('BinaryExtrema', (table) => {
-    table.fields.push({ ...newField('K', 'K'), type: 'VARBINARY', size: 8 });
-  });
-  try {
-    db.exec(`INSERT INTO ${physical} (ID,K) VALUES (1,X'01'),(2,X'0120')`);
-    expect(() =>
-      run(
-        `instance.createTableOperator('SELECT MIN(K) AS L,MAX(K) AS H FROM ${table.id}').execute();`,
-      ),
-    ).toThrow(/binary.*D16/);
-  } finally {
-    db.close();
-  }
-});
+test.each([
+  ['MIN', 'raw'],
+  ['MAX', 'raw'],
+  ['MIN', 'fragment'],
+  ['MAX', 'fragment'],
+] as const)(
+  'S30-F2 %s of bytes (%s) is a positive D16 refusal and blocks commit',
+  async (name, form) => {
+    const f = privateStatementFixture(`BinaryExtrema${name}`, (table) => {
+      table.fields.push({ ...newField('K', 'K'), type: 'VARBINARY', size: 8 });
+    });
+    const prepare = vi.spyOn(f.db, 'prepare');
+    const dispatch = vi.spyOn(operatorIsolate, 'runBoundedOperatorRead');
+    try {
+      f.db.exec(`INSERT INTO ${f.physical} (ID,K) VALUES (1,X'01'),(2,X'0120')`);
+      const before = f.snapshot();
+      const sql = `SELECT ${name}(K) AS H FROM ${f.table.id}`;
+      const where = `AND (SELECT ${name}(K) FROM ${f.table.id}) IS NULL`;
+      const read =
+        form === 'raw'
+          ? `instance.createTableOperator(${JSON.stringify(sql)}).execute();`
+          : `const op=instance.createTableOperator('Select','${f.table.id}'); op.addKeyValue('ID >=',0); op.addWhere(${JSON.stringify(where)}); op.execute();`;
+      const done = await f
+        .run(`const w=instance.createTableOperator('Insert','${f.table.id}'); w.addValue('ID',99); w.execute();
+      try { ${read} } catch(e) {}
+      try { instance.commit(); } catch(e) {}`)
+        .start();
+      expect(done).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringMatching(
+          new RegExp(`D16.*区分1.*位置 ${(form === 'raw' ? sql : where).indexOf('(K') + 2}）`),
+        ),
+      });
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(
+        prepare.mock.calls.some(
+          ([sql]) => /(?:MIN|MAX)\s*\(/i.test(sql) && sql.includes(f.physical),
+        ),
+      ).toBe(false);
+      expect(f.snapshot()).toEqual(before);
+      expect(f.db.prepare(`SELECT hex(K) AS K FROM ${f.physical} ORDER BY ID`).all()).toEqual([
+        { K: '01' },
+        { K: '0120' },
+      ]);
+    } finally {
+      dispatch.mockRestore();
+      prepare.mockRestore();
+      f.close();
+    }
+  },
+);
 
 test('non-comparable LONG VARCHAR refuses named and raw DISTINCT before pending writes can publish', () => {
   const { db, physical, table, run } = setup('LongNotes', (table) => {

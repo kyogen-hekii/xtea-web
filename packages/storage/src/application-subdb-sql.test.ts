@@ -8,11 +8,19 @@ import { newDocument, newField, newTable, type ModelTable } from '@xtea/model';
 import { ProjectStore } from './index';
 import { subDbPath } from './subdb';
 import {
+  bindOperatorStatementTurn,
+  dispatchTableOperator,
+  executeOperatorStatement,
   executeTableOperator,
   privateDerbyLayoutPolicy,
+  privateOperatorStatementPolicy,
   type OperatorRequest,
 } from './application-table-operator';
 import * as isolate from './application-operator-isolate';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
+import { operatorStatementRefusal } from './application-operator-input';
+import { isTerminalHostError } from './errors';
+import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { installSqlReplay } from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
 import { BoundOperatorRead, extremaCandidates } from './application-operator-bound';
@@ -23,7 +31,7 @@ import {
   withOperatorReadAuthorization,
 } from './application-operator-sql';
 
-function fixture() {
+function fixture(paddedExtrema = false) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-subdb-sql-'));
   const store = new ProjectStore(join(root, 'projects'));
   const project = store.create({ name: 'SQL connections' });
@@ -61,6 +69,10 @@ function fixture() {
     CREATE TABLE details(ID INTEGER PRIMARY KEY, LABEL TEXT);
     INSERT INTO details VALUES(1,'first'),(2,'second');
     CREATE TABLE secret(ID INTEGER); INSERT INTO secret VALUES(42);`);
+  if (paddedExtrema)
+    writer.exec(`UPDATE ledger SET LABEL = CASE ID WHEN 1 THEN 'a' ELSE 'a'||char(9) END,
+      BYTES = CASE ID WHEN 1 THEN X'01' ELSE X'0120' END;
+      UPDATE details SET LABEL = CASE ID WHEN 1 THEN 'a' ELSE 'a'||char(9) END`);
   const binding = store.bindSubDb(project.id, 'READ', source);
   store.bindSubDb(project.id, 'OTHER', source);
   const directory = join(store.root, project.id);
@@ -251,6 +263,200 @@ test('D-04/D-07 bound attached names use legacy implicit aliases and nested phys
   }
 });
 
+test('D-04/D-07 attached statement activation preserves names, routing and the D16 boundary', async () => {
+  const f = fixture(true);
+  const diagnostics = new StatementDiagnosticStore(':memory:');
+  const record = diagnostics.createRecord();
+  const policy = privateOperatorStatementPolicy(f.db);
+  const prepare = vi.spyOn(f.db, 'prepare');
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const request = (sqlText: string, table = f.a.id): OperatorRequest => ({
+    operation: 'select',
+    table,
+    keys: [],
+    fields: '',
+    order: '',
+    distinct: false,
+    sqlText,
+    sqlConstructor: true,
+  });
+  const withTurn = async (
+    testTurn: (turn: { policy: typeof policy; record: typeof record }) => unknown,
+  ) => {
+    const turn = { policy, record };
+    const unbind = bindOperatorStatementTurn(f.db, turn);
+    try {
+      await testTurn(turn);
+    } finally {
+      unbind();
+    }
+  };
+  try {
+    const attached = compileOperatorRead(f.db, f.document, 'SELECT ID FROM REMOTE_A').remote[0]!;
+    const target = `"${attached.schema}"."ledger"`;
+    const snapshot = () => [
+      f.db.prepare(`SELECT ID,LABEL,hex(BYTES) AS K FROM ${target} ORDER BY ID`).all(),
+      f.db.prepare('SELECT * FROM main.ledger').all(),
+    ];
+    const before = snapshot();
+    expect(before[0]).toEqual([
+      { ID: 1, LABEL: 'a', K: '01' },
+      { ID: 2, LABEL: 'a\t', K: '0120' },
+    ]);
+    await withTurn(async (turn) => {
+      for (const [items, row] of [
+        ['MIN(LABEL) AS L,MAX(LABEL) AS H', { L: 'a\t', H: 'a' }],
+        ['MIN(LABEL) AS L', { L: 'a\t' }],
+        ['MAX(LABEL) AS H', { H: 'a' }],
+      ] as const) {
+        prepare.mockClear();
+        dispatch.mockClear();
+        const text = `SELECT ${items} FROM REMOTE_A`;
+        expect(
+          executeOperatorStatement(f.db, f.document, request(text), 'Attached', turn, {
+            rawRows: true,
+          }),
+        ).toMatchObject({ kind: 'success', value: [row] });
+        expect(
+          prepare.mock.calls.some(
+            ([sql]) => sql.includes(target) && /xtea_query_(min|max)/i.test(sql),
+          ),
+        ).toBe(true);
+        expect(dispatch).toHaveBeenCalledOnce();
+      }
+      for (const [sql, table, value] of [
+        ['SELECT MIN(REMOTE_B.LABEL) FROM REMOTE_B', f.b.id, 'a\t'],
+        [
+          "SELECT MAX(CASE WHEN EXISTS (SELECT 1 FROM REMOTE_B) THEN REMOTE_A.LABEL ELSE 'REMOTE_B.LABEL' END) FROM REMOTE_A",
+          f.a.id,
+          'a',
+        ],
+      ] as const) {
+        const legacy = compileOperatorRead(f.db, f.document, sql);
+        const [name] = withOperatorReadAuthorization(
+          f.db,
+          f.document,
+          () =>
+            f.db
+              .prepare(legacy.sql)
+              .columns()
+              .map(({ name }) => name),
+          legacy.ctes,
+          undefined,
+          legacy.remote,
+        );
+        expect(
+          executeOperatorStatement(f.db, f.document, request(sql, table), 'Attached', turn, {
+            rawRows: true,
+          }),
+        ).toMatchObject({ kind: 'success', value: [{ [name!]: value }] });
+        const vm = (await getQuickJS()).newContext();
+        try {
+          const define = (name: string, run: (json: string) => unknown) => {
+            const handle = vm.newFunction(name, (json) =>
+              vm.newString(JSON.stringify(run(vm.getString(json)) ?? null)),
+            );
+            vm.setProp(vm.global, name, handle);
+            handle.dispose();
+          };
+          define('__table', (json) =>
+            dispatchTableOperator(f.db, f.document, JSON.parse(json), 'Attached', () => {}, turn),
+          );
+          for (const name of ['__refuseGuestTransport', '__adapterRefusal'])
+            define(name, (message) => {
+              throw new Error(message);
+            });
+          const result = vm.unwrapResult(
+            vm.evalCode(`${guestIntrinsics}\n${scriptHostEnvironment('Attached', [])}\n(() => {
+            const op=instance.createTableOperator(${JSON.stringify(sql)}); op.next(); return op.getValueOf(${JSON.stringify(name)});
+          })()`),
+          );
+          try {
+            expect(vm.dump(result)).toBe('a');
+          } finally {
+            result.dispose();
+          }
+        } finally {
+          vm.dispose();
+        }
+      }
+      const joined = 'SELECT REMOTE_B.* FROM REMOTE_B JOIN REMOTE_A USING(ID) ORDER BY REMOTE_B.ID';
+      expect(f.run(joined)).toEqual([
+        { ID: '1', LABEL: 'a' },
+        { ID: '2', LABEL: 'a' },
+      ]);
+      expect(
+        executeOperatorStatement(f.db, f.document, request(joined, f.b.id), 'Attached', turn, {
+          rawRows: true,
+        }),
+      ).toMatchObject({ kind: 'success', value: [{ LABEL: 'a' }, { LABEL: 'a\t' }] });
+    });
+    for (const name of ['MIN', 'MAX'])
+      await withTurn((turn) => {
+        const text = `SELECT ${name}(BYTES) AS H FROM REMOTE_A`;
+        prepare.mockClear();
+        dispatch.mockClear();
+        const rejected = executeOperatorStatement(
+          f.db,
+          f.document,
+          request(text),
+          'Attached',
+          turn,
+        );
+        expect(rejected).toMatchObject({
+          kind: 'failure',
+          error: expect.objectContaining({ message: expect.stringMatching(/D16.*区分1/) }),
+        });
+        expect('error' in rejected && operatorStatementRefusal(rejected.error)).toEqual({
+          kind: 'd16',
+          reason: 'plain-byte-extrema',
+          source: 'raw-sql',
+          offset: text.indexOf('BYTES'),
+        });
+        expect(
+          prepare.mock.calls.some(([sql]) => sql.includes(target) && /(?:MIN|MAX)\s*\(/i.test(sql)),
+        ).toBe(false);
+        expect(dispatch).not.toHaveBeenCalled();
+      });
+    prepare.mockClear();
+    dispatch.mockClear();
+    const denied = 'SELECT a.* FROM REMOTE_A a JOIN REMOTE_B b USING(ID) ORDER BY 9';
+    expect(() =>
+      compileDerbyOperatorRead(f.db, f.document, denied, undefined, undefined, {}),
+    ).toThrow(/PRIVATE.*prohibited/i);
+    for (const text of ['SELECT PRIVATE FROM REMOTE_A', 'SELECT MIN(PRIVATE) FROM REMOTE_A']) {
+      let error: unknown;
+      try {
+        compileDerbyOperatorRead(f.db, f.document, text, undefined, undefined, {});
+      } catch (failure) {
+        error = failure;
+      }
+      expect(isTerminalHostError(error)).toBe(true);
+      expect(error).toMatchObject({ message: expect.stringContaining('列型を解決できません') });
+    }
+    const cross = 'SELECT a.ID FROM REMOTE_A a JOIN MAIN_T b ON a.ID=b.ID GROUP BY LABEL';
+    let error: unknown;
+    try {
+      compileDerbyOperatorRead(f.db, f.document, cross, undefined, undefined, {
+        selectedDatabase: 'READ',
+      });
+    } catch (failure) {
+      error = failure;
+    }
+    expect(error).toMatchObject({ message: expect.stringContaining('異なるDB') });
+    expect(isTerminalHostError(error)).toBe(false);
+    expect(prepare.mock.calls.some(([sql]) => /\bJOIN\b/i.test(sql))).toBe(false);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(diagnostics.read(record.id)).toEqual([]);
+    expect(snapshot()).toEqual(before);
+  } finally {
+    diagnostics.close();
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    f.close();
+  }
+});
+
 test('D-11 joined star checks installed attached columns before layout and named mint', async () => {
   const f = fixture();
   const vm = (await getQuickJS()).newContext();
@@ -288,7 +494,16 @@ test('D-11 joined star checks installed attached columns before layout and named
       // removed ID slot to bind EXISTS; the denial must be for PRIVATE.
       const named = { ...request, additionalWhere: `EXISTS (SELECT 1 FROM (${denied}) d)` };
       expect(() => run(named)).toThrow(/PRIVATE|prohibit|authoriz/i);
-      installSqlReplay(vm, f.db, f.document, 'layout', evals, (work) => work(), undefined, statementPolicy);
+      installSqlReplay(
+        vm,
+        f.db,
+        f.document,
+        'layout',
+        evals,
+        (work) => work(),
+        undefined,
+        statementPolicy,
+      );
       expect(() =>
         vm
           .unwrapResult(

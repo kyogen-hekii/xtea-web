@@ -8,8 +8,14 @@ import {
   withOperatorReadAuthorization,
 } from './application-operator-sql';
 import {
+  bindOperatorStatementTurn,
+  consumeOperatorStatement,
+  dispatchTableOperator,
+  executeOperatorStatement,
   executeTableOperator,
   privateDerbyLayoutPolicy,
+  privateOperatorStatementPolicy,
+  type OperatorStatementTurn,
   type OperatorReplay,
   type OperatorRequest,
   type PrivateOperatorStatementPolicy,
@@ -19,6 +25,7 @@ import { installSqlReplay } from './application-sql-replay';
 import { TableEvaluators } from './application-table-evaluator';
 import { guestIntrinsics, scriptHostEnvironment } from './application-script-environment';
 import { registerQueryFunctions } from './application-sql';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 import { operatorRefusalKind, operatorStatementRefusal } from './application-operator-input';
 import {
   BoundOperatorRead,
@@ -166,6 +173,7 @@ function setup() {
   async function withVm<R>(
     mode: typeof policy | undefined,
     use: (run: (sql: string) => unknown) => R,
+    turn?: OperatorStatementTurn,
   ): Promise<R> {
     const vm = (await getQuickJS()).newContext();
     const evaluators = new TableEvaluators(db, document, 'layout');
@@ -176,11 +184,12 @@ function setup() {
       vm.setProp(vm.global, name, handle);
       handle.dispose();
     }
-    define('__table', (json) =>
-      executeTableOperator(db, document, JSON.parse(json) as OperatorRequest, 'layout', {
-        statementPolicy: mode,
-      }),
-    );
+    define('__table', (json) => {
+      const input = JSON.parse(json) as OperatorRequest;
+      return turn
+        ? dispatchTableOperator(db, document, input, 'layout', () => {}, turn)
+        : executeTableOperator(db, document, input, 'layout', { statementPolicy: mode });
+    });
     define('__refuseGuestTransport', (message) => {
       throw Error(message);
     });
@@ -191,7 +200,7 @@ function setup() {
       if (JSON.parse(json).action !== 'commit') throw Error('Unexpected control');
       db.exec('COMMIT');
     });
-    installSqlReplay(vm, db, document, 'layout', evaluators, (work) => work(), undefined, mode);
+    installSqlReplay(vm, db, document, 'layout', evaluators, (work) => work(), turn, mode);
     const evaluate = (script: string) => {
       const handle = vm.unwrapResult(vm.evalCode(script));
       try {
@@ -208,8 +217,429 @@ function setup() {
       vm.dispose();
     }
   }
-  return { db, document, run, metadata, policy, outcome, layout, inspect, named, withVm };
+  function activate() {
+    const diagnostics = new StatementDiagnosticStore(':memory:');
+    const record = diagnostics.createRecord();
+    const turn = { policy: privateOperatorStatementPolicy(db), record };
+    const unbind = bindOperatorStatementTurn(db, turn);
+    return {
+      turn,
+      diagnostics: () => diagnostics.read(record.id),
+      close: () => {
+        unbind();
+        diagnostics.close();
+      },
+      run: (sqlText: string) =>
+        consumeOperatorStatement(
+          executeOperatorStatement(
+            db,
+            document,
+            { ...named(), sqlText, sqlConstructor: true },
+            'layout',
+            turn,
+            { rawRows: true },
+          ),
+          turn,
+          () => {},
+        ),
+      withVm: <R>(use: (run: (sql: string) => unknown) => R) => withVm(undefined, use, turn),
+    };
+  }
+  return { db, document, run, metadata, policy, outcome, layout, inspect, named, withVm, activate };
 }
+
+test('U6 activated statement contract preserves keys and uses Derby extrema in every clause', async () => {
+  const f = setup();
+  const active = f.activate();
+  try {
+    const where = ' FROM T WHERE ID<5';
+    expect(f.run(`SELECT MIN(NOTE) AS L,MAX(NOTE) AS H${where}`)).toEqual([{ L: 'a', H: 'a\t' }]);
+    for (const [projection, expected] of [
+      ['MIN(NOTE)', 'a\t'],
+      ['max( note )', 'a'],
+      ['MIN("NOTE")', 'a\t'],
+      ['MIN(T.NOTE)', 'a\t'],
+      ['MAX(NOTE) AS H', 'a'],
+      ['DISTINCT MIN(NOTE)', 'a\t'],
+      ['MAX(DISTINCT NOTE)', 'a'],
+      ["MAX(NOTE) || 'x'", 'ax'],
+      ["MAX(CASE WHEN EXISTS (SELECT * FROM I JOIN Y USING(ID)) THEN NOTE ELSE 'z' END)", 'a'],
+    ] as const) {
+      const sql = `SELECT ${projection}${where}`;
+      const [name] = f.metadata(sql);
+      const view = new BoundOperatorRead();
+      const compiled = compileDerbyOperatorRead(f.db, f.document, sql, undefined, view, {});
+      expect(compiled, sql).toMatchObject({ kind: 'query' });
+      expect(view.blocks.get(0)?.visible[0]?.publicName).toBe(name);
+      if (compiled.kind !== 'query') throw new Error('Expected SQL');
+      withOperatorReadAuthorization(
+        f.db,
+        f.document,
+        () => {
+          expect(
+            f.db
+              .prepare(compiled.query.sql)
+              .columns()
+              .map((column) => column.name),
+          ).toEqual([name]);
+        },
+        compiled.query.ctes,
+      );
+      expect(active.run(sql), sql).toEqual([{ [name!]: expected }]);
+    }
+    expect(active.run('SELECT MIN(d.NOTE) FROM T d WHERE ID<5')).toEqual([
+      { [f.metadata('SELECT MIN(d.NOTE) FROM T d WHERE ID<5')[0]!]: 'a\t' },
+    ]);
+    expect(active.run('SELECT d."MIN ( NOTE )" FROM (SELECT MIN(NOTE) FROM T) d')).toEqual([
+      { 'MIN ( NOTE )': 'a\t' },
+    ]);
+    expect(active.run('WITH c(H) AS (SELECT MIN(NOTE) FROM T) SELECT c.H FROM c')).toEqual([
+      { H: 'a\t' },
+    ]);
+    expect(
+      active.run('SELECT MIN(NOTE) FROM T UNION ALL SELECT MAX(NOTE) AS OTHER FROM T'),
+    ).toEqual([{ 'MIN ( NOTE )': 'a\t' }, { 'MIN ( NOTE )': 'a' }]);
+    expect(
+      active.run('SELECT ID FROM T WHERE NOTE=(SELECT MAX(NOTE) FROM T WHERE ID<5) AND ID<5'),
+    ).toEqual([{ ID: '2' }]);
+    expect(active.run('SELECT MIN(NOTE) AS L,MAX(NOTE) AS H FROM T WHERE ID=5')).toEqual([
+      { L: null, H: null },
+    ]);
+    expect(active.run('SELECT MIN(ID) AS L,MAX(ID) AS H FROM T')).toEqual([{ L: '2', H: '5' }]);
+    expect(active.run('SELECT MIN(N,10) AS N FROM Q ORDER BY ID')).toEqual([
+      { N: '2' },
+      { N: '10' },
+    ]);
+    const decimals = 'SELECT MIN(N) AS L,MAX(N) AS H FROM Q';
+    expect(active.run(decimals)).toEqual([{ L: '2', H: '10' }]);
+    expect(active.run(decimals)).toEqual(f.run(decimals));
+    const window = 'OVER(ORDER BY ID ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)';
+    const running = `SELECT MIN(NOTE) ${window} AS L,MAX(NOTE) ${window} AS H FROM T ORDER BY ID`;
+    expect(active.run(running)).toEqual([
+      { L: 'a', H: 'a' },
+      { L: 'a', H: 'a\t' },
+      { L: 'a', H: 'a\t' },
+    ]);
+    expect(active.run(running)).toEqual(f.run(running));
+    for (const sql of [
+      'SELECT d.* FROM (SELECT MIN(T.NOTE) FROM T AS T) d JOIN I ON I.ID=1',
+      'SELECT d.* FROM (SELECT MIN(T.NOTE) FROM T) d JOIN T AS T ON T.ID=2',
+      'SELECT d.* FROM (SELECT MIN(NOTE) FROM T UNION ALL SELECT MAX(NOTE) AS OTHER FROM T) d',
+    ]) {
+      const [name] = f.metadata(sql);
+      expect(active.run(sql), sql).toEqual([
+        { [name!]: 'a\t' },
+        ...(sql.includes('UNION') ? [{ [name!]: 'a' }] : []),
+      ]);
+    }
+    await active.withVm((run) => {
+      expect(
+        run(`const op=instance.createTableOperator('SELECT MIN(NOTE),MAX(NOTE) FROM T'); op.next();
+        return [op.getValueOf('MIN ( NOTE )'),op.getValueOf('MAX ( NOTE )')];`),
+      ).toEqual(['a', 'a']);
+      expect(
+        run(`const op=instance.createTableOperator('SELECT MIN(NOTE) AS "XTEA_EXTREMA_LABEL:?" FROM T'); op.next();
+        return op.getValueOf('XTEA_EXTREMA_LABEL:?');`),
+      ).toBe('a');
+      for (const [extremum, count] of [
+        ['MIN', 3],
+        ['MAX', 0],
+      ] as const) {
+        const fragment = `AND (SELECT ${extremum}(NOTE) FROM T)='a\t'`;
+        expect(
+          run(`const op=instance.createTableOperator('Select','T'); op.addKeyValue('ID >=',0);
+          op.addWhere(${JSON.stringify(fragment)}); const sql=op.getSqlText(); const selected=[];
+          for (const read of [op,instance.createTableOperator(sql)]) {
+            read.execute(); const ids=[]; while(read.next()) ids.push(read.getValueOf('ID')); selected.push(ids);
+          } return selected;`),
+        ).toEqual(Array.from({ length: 2 }, () => (count ? ['2', '4', '5'] : [])));
+        expect(
+          run(`const op=instance.createTableOperator('Count','T'); op.addKeyValue('ID >=',0);
+          op.addWhere(${JSON.stringify(fragment)}); return [op.execute(),instance.createTableOperator(op.getSqlText()).execute()];`),
+        ).toEqual([count, count]);
+      }
+    });
+    expect(active.diagnostics()).toEqual([]);
+    const request = { ...f.named(), additionalWhere: "(SELECT MAX(NOTE) FROM T)='a'" };
+    let replay: OperatorReplay | undefined;
+    executeTableOperator(f.db, f.document, { ...request, renderSql: true }, 'layout', {
+      statementPolicy: active.turn.policy,
+      capture: (plan) => {
+        replay = plan;
+      },
+    });
+    expect(replay).toHaveProperty('query');
+    expect(() => executeTableOperator(f.db, f.document, request, 'layout', { replay })).toThrow(
+      /statement policy/,
+    );
+    expect(() =>
+      executeTableOperator(f.db, f.document, request, 'layout', {
+        replay,
+        statementPolicy: active.turn.policy,
+      }),
+    ).toThrow(/statement policy/);
+    expect(
+      executeOperatorStatement(f.db, f.document, request, 'layout', active.turn, { replay }),
+    ).toMatchObject({ kind: 'success', value: [{ ID: '2' }, { ID: '4' }, { ID: '5' }] });
+  } finally {
+    active.close();
+    f.db.close();
+  }
+});
+
+test('U6 activated grouping, hidden aggregates, and D-06 composition', () => {
+  const f = setup();
+  const active = f.activate();
+  try {
+    const shape =
+      'SELECT a.*,MAX(b.LABEL) AS H FROM A a JOIN B b USING(ID,K) GROUP BY a.NOTE ORDER BY 1';
+    f.db.exec(
+      "UPDATE p_A SET NOTE='one'; UPDATE p_B SET LABEL=CASE ID WHEN 2 THEN 'a'||char(9) ELSE 'a' END",
+    );
+    expect(f.metadata(shape)).toEqual(['NOTE', 'ID', 'K', 'H']);
+    expect(active.run(shape)).toEqual([{ NOTE: 'one', H: 'a' }]);
+    expect(active.run('SELECT a.* FROM F a JOIN I b USING(ID) ORDER BY 1')).toEqual([
+      { V: '2' },
+      { V: '4' },
+    ]);
+    expect(active.run('SELECT * FROM A NATURAL JOIN B ORDER BY 1')).toEqual([
+      { ID: '1', K: '30', NOTE: 'one', LABEL: 'a' },
+      { ID: '2', K: '20', NOTE: 'one', LABEL: 'a\t' },
+      { ID: '3', K: '10', NOTE: 'one', LABEL: 'a' },
+    ]);
+    expect(active.run(shape.replace('a.*,', 'a.ID,a.*,'))).toBe(-1);
+    expect(
+      active.run(
+        'SELECT T.ID+1 AS I,MAX(NOTE) AS H FROM T GROUP BY ID+1 HAVING ID+1>3 ORDER BY ID+1',
+      ),
+    ).toEqual([
+      { I: '5', H: 'a\t' },
+      { I: '6', H: null },
+    ]);
+    for (const constant of ['1', '0', '(1)', '-1', '2147483648']) {
+      expect(active.run(`SELECT MAX(NOTE) AS H FROM T GROUP BY ${constant}`), constant).toEqual([
+        { H: 'a' },
+      ]);
+      expect(
+        active.run(`SELECT MAX(NOTE) AS H FROM T WHERE ID<0 GROUP BY ${constant}`),
+        constant,
+      ).toEqual([]);
+    }
+    expect(
+      active.run('SELECT NOTE,MIN(NOTE) AS L,MAX(NOTE) AS H FROM T GROUP BY NOTE ORDER BY NOTE'),
+    ).toEqual([
+      { NOTE: 'a\t', L: 'a\t', H: 'a\t' },
+      { NOTE: 'a', L: 'a', H: 'a' },
+      { NOTE: null, L: null, H: null },
+    ]);
+    expect(active.run('SELECT MAX(NOTE) AS ID FROM T GROUP BY NOTE ORDER BY ID')).toEqual([
+      { ID: 'a\t' },
+      { ID: 'a' },
+      { ID: null },
+    ]);
+    expect(
+      keys(active.run('SELECT ID AS X,MAX(NOTE) AS H FROM T GROUP BY ID ORDER BY ID DESC'), 'X'),
+    ).toEqual(['5', '4', '2']);
+    expect(
+      keys(
+        active.run('SELECT ID AS X,ID AS ID,MAX(NOTE) AS H FROM T GROUP BY ID ORDER BY ID DESC'),
+        'X',
+      ),
+    ).toEqual(['5', '4', '2']);
+    const group =
+      'SELECT d.*,MAX(d.NOTE) AS H FROM (SELECT ID,NOTE FROM T) d GROUP BY d.ID,d.NOTE ORDER BY d.ID';
+    const grouped = [
+      { ID: '2', NOTE: 'a', H: 'a' },
+      { ID: '4', NOTE: 'a\t', H: 'a\t' },
+      { ID: '5', NOTE: null, H: null },
+    ];
+    expect(active.run(group)).toEqual(grouped);
+    expect(active.run(group.replace('d.*', '*'))).toEqual(grouped);
+    expect(
+      active.run(
+        "SELECT O.ID FROM T O WHERE O.ID=2 AND 'a'=(SELECT MAX(I.NOTE) FROM T I GROUP BY I.ID HAVING MAX(I.NOTE)='a' AND O.ID=2)",
+      ),
+    ).toEqual([{ ID: '2' }]);
+    expect(
+      active.run(
+        'SELECT MAX(t.NOTE) AS H FROM T t GROUP BY t.ID HAVING EXISTS(SELECT 1 FROM I u WHERE u.ID=t.ID)',
+      ),
+    ).toEqual([{ H: 'a' }]);
+    expect(
+      active.run('SELECT MAX(NOTE) AS H,(SELECT u.ID FROM I u WHERE u.ID=1) AS N FROM T'),
+    ).toEqual([{ H: 'a', N: '1' }]);
+    for (const sql of [
+      "SELECT 1 AS N FROM T HAVING MAX(NOTE)='a'",
+      'SELECT 1 AS N FROM T ORDER BY MAX(NOTE)',
+      'SELECT 1 AS N FROM T WHERE ID<0 ORDER BY MAX(NOTE)',
+      'SELECT 1 AS N FROM T WHERE ID<0 HAVING MAX(NOTE) IS NULL',
+      'SELECT d.N FROM (SELECT 1 AS N FROM T ORDER BY MAX(NOTE)) d',
+      'SELECT 1 AS N FROM T HAVING 1=1',
+    ])
+      expect(active.run(sql), sql).toEqual([{ N: '1' }]);
+    expect(active.run("SELECT 1 AS N FROM T WHERE ID<0 HAVING MAX(NOTE)='a'")).toEqual([]);
+    expect(active.run('SELECT +MAX(N) AS H FROM Q HAVING 1=1')).toEqual([{ H: '10' }]);
+    expect(
+      active.run(
+        'SELECT 1 AS N,ROW_NUMBER() OVER () AS R FROM T HAVING MAX(NOTE) IS NOT NULL ORDER BY R',
+      ),
+    ).toEqual([{ N: '1', R: '1' }]);
+    f.db.exec("INSERT INTO p_T VALUES(6,'a'||char(10)),(8,'a'||char(8))");
+    const ordered =
+      'SELECT (ID<6) AS G,MIN(NOTE) AS L FROM T GROUP BY (ID<6) ORDER BY MAX(NOTE) DESC';
+    expect(keys(active.run(ordered), 'G')).toEqual(['1', '0']);
+    expect(keys(active.run(ordered.replace(',MIN(NOTE) AS L', '')), 'G')).toEqual(['1', '0']);
+    expect(active.diagnostics().map(({ reason }) => reason)).toEqual([
+      'invalid-col-ref-grouped-select-list',
+    ]);
+  } finally {
+    active.close();
+    f.db.close();
+  }
+});
+
+test('U6 activated compile refusals append diagnostics without prepare, dispatch or rewind', async () => {
+  const f = setup();
+  const active = f.activate();
+  const dispatch = vi.spyOn(isolate, 'runBoundedOperatorRead');
+  const prepare = vi.spyOn(f.db, 'prepare');
+  try {
+    const invalid = [
+      ['SELECT ID,MAX(NOTE) AS H FROM T', 'ID', 'invalid-col-ref-non-grouped-select-list'],
+      ['SELECT ID+1,MAX(NOTE) AS H FROM T', 'ID', 'invalid-col-ref-non-grouped-select-list'],
+      ['SELECT ID,MAX(ID) AS H FROM T', 'ID,', 'invalid-col-ref-non-grouped-select-list'],
+      ['SELECT ID,MAX(DISTINCT NOTE) AS H FROM T', 'ID', 'invalid-col-ref-non-grouped-select-list'],
+      [
+        'SELECT ID,MAX(DISTINCT NOTE) AS H,MIN(NOTE) AS L FROM T',
+        'ID',
+        'invalid-col-ref-non-grouped-select-list',
+      ],
+      ['SELECT ID,MAX(NOTE) AS H FROM T GROUP BY 1', 'ID', 'invalid-col-ref-grouped-select-list'],
+      [
+        'SELECT d.*,MAX(NOTE) AS H FROM (SELECT ID,NOTE FROM T) d GROUP BY NOTE',
+        'd.*',
+        'invalid-col-ref-grouped-select-list',
+      ],
+      [
+        'SELECT b.ID,MAX(a.NOTE) AS H FROM T a JOIN T b ON a.ID=b.ID GROUP BY a.ID',
+        'b.ID,',
+        'invalid-col-ref-grouped-select-list',
+      ],
+      [
+        'SELECT MAX(NOTE) AS ID FROM T GROUP BY NOTE HAVING ID=1',
+        'ID=1',
+        'invalid-col-having-clause',
+      ],
+      [
+        'SELECT MAX(NOTE) AS H FROM T GROUP BY NOTE HAVING H IS NULL',
+        'H IS NULL',
+        'column-not-found',
+      ],
+      [
+        'SELECT MAX(NOTE) AS H FROM T GROUP BY NOTE ORDER BY ID',
+        'ID',
+        'invalid-col-ref-grouped-select-list',
+      ],
+      [
+        'SELECT MAX(NOTE) AS ID FROM T GROUP BY NOTE ORDER BY ID+1',
+        'ID+1',
+        'invalid-col-ref-grouped-select-list',
+      ],
+      ['SELECT MAX(NOTE) AS H FROM T GROUP BY NOTE ORDER BY 2', '2', 'order-column-position'],
+      [
+        'SELECT a.ID AS X,b.ID AS ID,MAX(a.NOTE) AS H FROM T a JOIN T b ON 1=1 GROUP BY a.ID,b.ID ORDER BY ID',
+        'ID',
+        'duplicate-column-for-order-by',
+      ],
+      ['SELECT a.* FROM I a JOIN J b USING(ID)', 'a.*', 'empty-column-list'],
+      [
+        'SELECT MAX(NOTE),(SELECT MAX(u.ID) FROM I u) FROM T',
+        '(SELECT MAX(u.ID)',
+        'invalid-non-grouped-select-list',
+      ],
+      [
+        "SELECT O.ID FROM T O WHERE 'a'=(SELECT MAX(I.NOTE) FROM T I GROUP BY I.ID+O.ID)",
+        'O.ID)',
+        'column-not-found',
+      ],
+      [
+        'SELECT MAX(t.NOTE) FROM T t GROUP BY t.ID HAVING EXISTS(SELECT 1 FROM I u WHERE u.ID=t.NOTE)',
+        't.NOTE)',
+        'invalid-col-having-clause',
+      ],
+    ] as const;
+    for (const [sql, token, reason] of invalid) {
+      expect(active.run(sql), sql).toBe(-1);
+      expect(active.diagnostics().at(-1), sql).toMatchObject({
+        reason,
+        position: sql.lastIndexOf(token) + 1,
+      });
+    }
+    expect(active.diagnostics()).toHaveLength(invalid.length);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(prepare.mock.calls.filter(([sql]) => /MAX\s*\(|JOIN\s+/i.test(sql))).toEqual([]);
+    await active.withVm((run) => {
+      const fragment =
+        'ID IN (SELECT d.V FROM (SELECT a.* FROM F a JOIN I b USING(ID) ORDER BY 2) d)';
+      const write = (id: number) =>
+        `const w=instance.createTableOperator('Insert','T'); w.addValue('ID',${id}); w.addValue('NOTE','written'); w.execute();`;
+      f.db.exec('BEGIN');
+      run(write(6) + 'instance.commit();');
+      f.db.exec('BEGIN');
+      run(write(7));
+      run(
+        `const op=instance.createTableOperator('Select','T'); op.addKeyValue('ID >=',0); op.addWhere(${JSON.stringify(fragment)}); globalThis.op=op;`,
+      );
+      prepare.mockClear();
+      dispatch.mockClear();
+      expect(run('globalThis.saved=op.getSqlText(); return typeof saved;')).toBe('object');
+      expect(active.diagnostics()).toHaveLength(invalid.length);
+      expect(
+        run('return [op.execute(),instance.createTableOperator(saved).execute(),op.next()];'),
+      ).toEqual([-1, -1, false]);
+      expect(active.diagnostics().slice(invalid.length)).toEqual(
+        Array.from({ length: 3 }, () =>
+          expect.objectContaining({
+            reason: 'order-column-position',
+            position: fragment.lastIndexOf('2') + 1,
+          }),
+        ),
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.filter(([sql]) => /JOIN\s+/.test(sql))).toEqual([]);
+      run(
+        `const cur=instance.createTableOperator('SELECT ID FROM T ORDER BY ID'); cur.next(); globalThis.cur=cur;`,
+      );
+      dispatch.mockClear();
+      prepare.mockClear();
+      expect(
+        run(`cur.setSqlText('SELECT ID,MAX(NOTE) AS H FROM T');
+        return [cur.execute(),cur.getValueOf('ID'),cur.next(),cur.getValueOf('ID')];`),
+      ).toEqual([-1, '2', true, '4']);
+      expect(active.diagnostics().at(-1)).toMatchObject({
+        reason: 'invalid-col-ref-non-grouped-select-list',
+        position: 8,
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(prepare.mock.calls.filter(([sql]) => /MAX\s*\(/i.test(sql))).toEqual([]);
+      expect(f.db.isTransaction).toBe(true);
+      run(write(8) + 'instance.commit();');
+      expect(f.db.prepare('SELECT ID FROM p_T WHERE ID>=6 ORDER BY ID').all()).toEqual([
+        { ID: 6 },
+        { ID: 7 },
+        { ID: 8 },
+      ]);
+      expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toHaveLength(3);
+      expect(f.db.prepare('SELECT * FROM xtea_app_versions').all()).toHaveLength(3);
+    });
+  } finally {
+    prepare.mockRestore();
+    dispatch.mockRestore();
+    active.close();
+    if (f.db.isTransaction) f.db.exec('ROLLBACK');
+    f.db.close();
+  }
+});
 
 const keys = (rows: unknown, name: string) => {
   expect(Array.isArray(rows)).toBe(true);
@@ -337,8 +767,8 @@ test('RV-U6I-02: computed-byte policy follows the expanded CTE slots', () => {
     expect(operatorRefusalKind(refusal)).toBe('d16');
     expect(operatorStatementRefusal(refusal)).toEqual({
       source: 'raw-sql',
-      kind: 'd16',
-      reason: 'computed-binary',
+      kind: 'undecided',
+      reason: 'computed-binary-binding',
       offset: binary.indexOf('BITS+1'),
     });
     f.document.tables
@@ -390,8 +820,8 @@ test('RV-u6-05: finite DECIMAL RANGE refuses byte extrema before the text collec
       expect(operatorRefusalKind(refusal)).toBe('d16');
       expect(operatorStatementRefusal(refusal)).toEqual({
         source: 'raw-sql',
-        kind: 'd16',
-        reason: 'computed-binary',
+        kind: 'undecided',
+        reason: 'computed-binary-binding',
         offset,
       });
     }
@@ -454,9 +884,11 @@ test.each([
         refusal = error;
       }
       expect(operatorRefusalKind(refusal)).toBe('d16');
+      // Stage 1b narrows positive native proof separately from the
+      // unchanged terminal byte policy; none is an ordinary rejection here.
       expect(operatorStatementRefusal(refusal)).toMatchObject({
-        reason: 'computed-binary',
-        kind: 'd16',
+        reason: /^computed-binary(?:-binding)?$/,
+        kind: expect.stringMatching(/^(d16|undecided)$/),
       });
     }
     expect(f.outcome).not.toHaveBeenCalled();

@@ -39,10 +39,13 @@ import {
   authoredOrderOrdinal,
   bindDerbyOrder,
   bindSourceExpression,
+  BoundOperatorRead,
+  hasBoundAggregate,
+  verifyBoundOperatorRead,
   type BoundBlock,
   type BoundColumn,
   type BoundExpression,
-  type BoundOperatorRead,
+  type BoundOrder,
   type BoundSlot,
   type BoundSpan,
 } from './application-operator-bound';
@@ -52,6 +55,7 @@ import {
   layoutSpan,
   type OperatorFromRoute,
   type OperatorLayoutDiagnostic,
+  type OperatorReadDiagnostic,
   type OperatorLayoutHost,
   type OperatorRenderScope,
 } from './application-operator-layout';
@@ -188,7 +192,8 @@ type SubqueryConsumer = 'scalar' | 'set' | 'exists';
 type LayoutCompilation = {
   host: OperatorLayoutHost;
   input: SqlInput;
-  findings: OperatorLayoutDiagnostic[];
+  findings: OperatorReadDiagnostic[];
+  activated?: boolean;
   names: ReadonlyMap<string, string>;
   ordinals: { block: number; position: number; name?: string; span: StatementLocation }[];
   shapes: number;
@@ -1064,6 +1069,9 @@ type QueryVisitor = ((
   derbyLayout?: boolean;
   byteOrigins?: WeakSet<Node>;
   inferred?: (node: Node, kind: ValueType) => void;
+  missingBinding?: (node: Node) => boolean;
+  foldedOperand?: (node: Node, operand: Node) => void;
+  plainExtrema?: (node: Node, name: string, operand: Node, kind: ValueType) => boolean;
   invalidSubquery?: (query: Node, wildcard: boolean, width: number) => boolean;
   at: (operand: Node, operation: string) => StatementLocation;
   lowerDecimalReal: (cast: Node) => ValueType | undefined;
@@ -1089,6 +1097,14 @@ function checkComparison(
   extra?: TypeCheckEvidence,
 ) {
   visitQuery.check?.(kind, operation, operand, extra);
+}
+function derbyExtrema(name: string, operand: Node) {
+  return expression('xtea_query_result', [
+    expression('xtea_query_' + name.toLowerCase(), [
+      { type: 'single_quote_string', value: JSON.stringify({ kind: 'string', distinct: false }) },
+      operand,
+    ]),
+  ]);
 }
 function characterOrderKey(node: Node) {
   return derbyCharacterOrder(node, (fn, kind, width, operand) =>
@@ -1265,6 +1281,9 @@ function visitExpr(
 ): ValueType {
   const kind = resolveExpr(node, scope, visitQuery, subqueryMode);
   if (node) visitQuery.inferred?.(node, kind);
+  // A known missing/ambiguous reference is reported by the bound verifier.
+  // Continue gathering authored reads before publishing that ordinary outcome.
+  if (kind === 'unknown' && visitQuery.missingBinding?.(node)) return 'other';
   if (kind === 'computedBinary')
     checkComparison(visitQuery, kind, 'SQL式', node, {
       proof: derbyComputedByteRefusal(
@@ -1447,7 +1466,10 @@ function resolveExpr(
       }
       if (kind === 'decimal' && ['+', '-'].includes(node.operator)) {
         if (node.operator === '-') Object.assign(node, expression('xtea_decimal_neg', [node.expr]));
-        else Object.assign(node, node.expr);
+        else {
+          visitQuery.foldedOperand?.(node, node.expr);
+          Object.assign(node, node.expr);
+        }
         return 'decimal';
       }
       if (kind === 'decimal')
@@ -1727,22 +1749,20 @@ function resolveExpr(
           if (['MIN', 'MAX'].includes(name) && !node.over) {
             // DISTINCT does not change extrema. Use Derby ordering rather than
             // applying the equality-only RTRIM collation as a sort key.
-            Object.assign(
-              node,
-              expression('xtea_query_result', [
-                expression('xtea_query_' + name.toLowerCase(), [
-                  {
-                    type: 'single_quote_string',
-                    value: JSON.stringify({ kind: 'string', distinct: false }),
-                  },
-                  args[0]!,
-                ]),
-              ]),
-            );
+            Object.assign(node, derbyExtrema(name, args[0]!));
             return 'character';
           }
         }
       }
+      if (
+        node.type === 'aggr_func' &&
+        !node.args?.distinct &&
+        !node.over &&
+        args.length === 1 &&
+        ['MIN', 'MAX'].includes(name) &&
+        visitQuery.plainExtrema?.(node, name, args[0]!, kinds[0]!)
+      )
+        return 'character';
       if (node.over) {
         for (const part of node.over.partitionby ?? []) {
           const kind = visitExpr(part.expr, scope, visitQuery);
@@ -1835,7 +1855,7 @@ function resolveExpr(
         }
       }
       // Byte-producing scalar expressions must not inherit plain-byte permits.
-      // Leave the existing plain MIN/MAX path unchanged (S30-F2).
+      // The shared legacy path still has no plain extrema policy.
       if (kinds.includes('computedBinary')) return 'computedBinary';
       // Already typed/lowered by the shared Derby catalog. Never send their
       // UTF-16 or exact-number carriers through another SQLite conversion.
@@ -2418,6 +2438,7 @@ export function compileTypedOperatorLayout(
   authorize: (tree: ReturnType<typeof parseTypedOperatorTree>, tokens: SqlToken[]) => void,
   projection: ReadProjection,
   inspection?: BoundOperatorRead,
+  options?: { activated?: boolean; lowerDecimalReal?: boolean },
 ) {
   return withGuestOperatorSql(
     input,
@@ -2462,7 +2483,8 @@ export function compileTypedOperatorLayout(
         ordinals: [],
         shapes: 0,
         names,
-        inspection,
+        inspection: inspection ?? (options?.activated ? new BoundOperatorRead() : undefined),
+        activated: options?.activated,
       };
       const result = typeParsedSql(
         text,
@@ -2471,7 +2493,7 @@ export function compileTypedOperatorLayout(
         draft,
         undefined,
         projection,
-        false,
+        options?.lowerDecimalReal ?? false,
         layout,
       );
       if (nameFailure && !layout.findings.length && layout.missingName) throw nameFailure;
@@ -2879,6 +2901,68 @@ function typeParsedSql(
   const byteOrigins = layout && new WeakSet<Node>();
   const boundSchemas = new WeakMap<Relation, BoundSlot[]>();
   const boundValues = new WeakMap<Node, BoundExpression>();
+  const orderTargets = new WeakMap<Node, { bound: BoundOrder; ordinal?: number }>();
+  const foldedOperands = new WeakMap<Node, Node>();
+  const activated = layout?.activated;
+  function moveFromGroups(from: Node, to: Node) {
+    const groups = groupFrom.get(from);
+    if (groups) {
+      groupFrom.set(to, groups);
+      groupFrom.delete(from);
+    }
+  }
+  let privateNameIndex = 0;
+  function groupName() {
+    let name: string;
+    do name = `xtea_group_${privateNameIndex++}`;
+    while (inputText.includes(key(name)));
+    return name;
+  }
+  // For a global group the verifier has ruled out bare local columns in
+  // SELECT/HAVING/ORDER. Move the aggregate leaves only: outer correlations
+  // stay in scope and scalar expressions/windows run after the HAVING filter.
+  function emitHiddenGroup(query: Node, slots: readonly ProjectedColumn[]) {
+    const alias = groupName();
+    const aggregates = new Map<Node, string>();
+    const columns: Node[] = [];
+    const rewrite = (value: unknown): unknown => {
+      if (!value || typeof value !== 'object') return value;
+      if (Array.isArray(value)) return value.map(rewrite);
+      const node = value as Node;
+      if (node.ast) return node; // A subquery owns its own aggregate stage.
+      const original = foldedOperands.get(node) ?? node;
+      if (boundValues.get(original)?.kind === 'aggregate') {
+        let name = aggregates.get(original);
+        if (!name) {
+          name = groupName();
+          aggregates.set(original, name);
+          columns.push({ expr: original, as: name });
+        }
+        return { type: 'column_ref', table: alias, column: name };
+      }
+      return Object.fromEntries(Object.entries(node).map(([key, child]) => [key, rewrite(child)]));
+    };
+    query.columns = (query.columns as Node[]).map((entry, index) => ({
+      ...entry,
+      expr: rewrite(entry.expr),
+      ...(!entry.as && slots[index]?.publicName !== undefined
+        ? { as: slots[index]!.publicName, xteaProjectionLabel: true }
+        : {}),
+    }));
+    const having = rewrite(query.having);
+    query.orderby = rewrite(query.orderby);
+    if (!columns.length)
+      columns.push({
+        expr: { type: 'aggr_func', name: 'COUNT', args: { expr: { type: 'star', value: '*' } } },
+        as: groupName(),
+      });
+    const inner = { type: 'select', columns, from: query.from, where: query.where };
+    moveFromGroups(query, inner);
+    query.from = [{ expr: { ast: inner, parentheses: true }, as: alias }];
+    query.having = null;
+    query.where = having;
+    layout!.shapes++;
+  }
   const span = (offset: number, end: number): BoundSpan => ({
     ...layoutSpan({ source: source.statementSource, offset }, layout!.input),
     end: layoutSpan({ source: source.statementSource, offset: end }, layout!.input).offset,
@@ -2971,26 +3055,54 @@ function typeParsedSql(
       },
     });
   }
+  function qualifyBoundSources(node: unknown, scope: Scope, outerOnly = false) {
+    if (!node || typeof node !== 'object') return;
+    const item = node as Node;
+    if (item.ast) return;
+    const bound = boundValues.get(item);
+    if (bound?.kind === 'column' && !item.table) {
+      for (let current: Scope | undefined = scope; current; current = current.parent) {
+        const from = current.occurrences?.find(({ id }) => id === bound.binding.occurrence);
+        if (!from) continue;
+        if (outerOnly && current === scope) return;
+        // Qualifying the execution reference does not narrow the authored
+        // read set (an undeclared installed column may share this spelling).
+        readPhysicalColumn(scope, bound.binding.name);
+        Object.assign(item, {
+          type: 'column_ref',
+          table: from.qualifier,
+          column: bound.binding.name,
+          xteaLayoutColumn: true,
+        });
+        if (item.value !== undefined) delete item.value;
+        layout!.shapes++;
+        break;
+      }
+      return;
+    }
+    for (const child of Object.values(item)) qualifyBoundSources(child, scope, outerOnly);
+  }
   function captureOrder(block: BoundBlock, query: Node, scope: Scope, set: boolean) {
     for (const order of query.orderby ?? []) {
       const expr = order.expr as Node;
       if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
       const start = source.orderOffsets.get(expr) ?? at(expr, 'ORDER BY').offset;
-      const expression = captureExpression(expr, scope, start, false, false);
+      const expression = captureExpression(expr, scope, start, false, !!activated && !set);
       const width = expression.span.end - expression.span.offset;
-      block.order.push(
-        bindDerbyOrder(block, expression, {
-          ordinal: authoredOrderOrdinal(expr, text.slice(start, start + width)),
-          name:
-            expr.type === 'column_ref'
-              ? expr.column
-              : expr.type === 'double_quote_string'
-                ? expr.value
-                : undefined,
-          qualified: !!expr.table,
-          set,
-        }),
-      );
+      const ordinal = authoredOrderOrdinal(expr, text.slice(start, start + width));
+      const target = bindDerbyOrder(block, expression, {
+        ordinal,
+        name:
+          expr.type === 'column_ref'
+            ? expr.column
+            : expr.type === 'double_quote_string'
+              ? expr.value
+              : undefined,
+        qualified: !!expr.table,
+        set,
+      });
+      block.order.push(target);
+      orderTargets.set(expr, { bound: target, ordinal });
     }
   }
   let nextBlock = 0;
@@ -3740,7 +3852,7 @@ function typeParsedSql(
           const columns = positionsOf(fields);
           const names = new Set<string>(),
             ambiguous = new Set<string>();
-          if (query.groupby)
+          if (activated || query.groupby)
             for (const { name } of columns) {
               if (!name) continue;
               if (names.has(name)) ambiguous.add(name);
@@ -3752,7 +3864,12 @@ function typeParsedSql(
             positions.push({ ...column, slot: positions.length });
             positionExpressions.push(
               column.name && names.has(column.name) && !ambiguous.has(column.name)
-                ? { type: 'column_ref', table: alias, column: column.name }
+                ? {
+                    type: 'column_ref',
+                    table: alias,
+                    column: column.publicName ?? column.name,
+                    xteaLayoutColumn: !!activated,
+                  }
                 : undefined,
             );
             if (column.name && !output.has(column.name)) output.set(column.name, column.kind);
@@ -3823,13 +3940,27 @@ function typeParsedSql(
         bound.where = captureExpression(query.where, scope, authoredBlock?.where ?? blockStart);
       if (query.groupby)
         bound.groups = (query.groupby.columns ?? query.groupby).map((expr: Node, index: number) =>
-          captureExpression(expr, scope, authoredBlock?.group[index] ?? blockStart, true, false),
+          captureExpression(
+            expr,
+            scope,
+            authoredBlock?.group[index] ?? blockStart,
+            true,
+            !!activated,
+          ),
         );
       if (query.having)
         bound.having = captureExpression(query.having, scope, authoredBlock?.having ?? blockStart);
       if (!query._next && !compoundChild) captureOrder(bound, query, scope, false);
     }
     projection?.(output);
+    const numericConstantNotOrdinal = (expr: Node) => {
+      const operand =
+        expr.type === 'unary_expr' && ['+', '-'].includes(expr.operator) ? expr.expr : expr;
+      return ['number', 'bigint'].includes(operand.type) && Number.isInteger(Number(operand.value))
+        ? { type: 'binary_expr', operator: '+', left: integer(0), right: { ...expr } }
+        : undefined;
+    };
+    if (query.where && activated) qualifyBoundSources(query.where, scope, true);
     if (query.where && visitExpr(query.where, scope, visitQuery) === 'decimal')
       query.where = decimalTruthy(query.where);
     const ordinalDecimal = (expr: Node): Node | null => {
@@ -3844,18 +3975,29 @@ function typeParsedSql(
     };
     if (query.groupby)
       for (const group of query.groupby.columns ?? query.groupby) {
-        // GROUP BY positions and output aliases must inherit the projected
-        // type, but source columns take precedence over unqualified aliases.
+        // Never let SQLite interpret a signed/unsigned constant as a slot
+        // of the SELECT list. The legacy oracle still uses positional typing.
+        if (activated) {
+          qualifyBoundSources(group, scope);
+          const constant = numericConstantNotOrdinal(group);
+          if (constant) {
+            Object.assign(group, constant);
+            layout!.shapes++;
+            continue;
+          }
+        }
         const position =
-          group.type === 'number' && Number.isInteger(Number(group.value))
+          !activated && group.type === 'number' && Number.isInteger(Number(group.value))
             ? Number(group.value) - 1
             : -1;
         const kind =
-          position >= 0 ? positions[position]?.kind : visitExpr(group, scope, visitQuery);
+          position >= 0
+            ? positions[position]?.kind
+            : visitExpr(group, activated ? { ...scope, parent: undefined } : scope, visitQuery);
         check(kind, 'GROUP BY', group, {
           proof: position >= 0 ? undecided('group-column-position') : undefined,
         });
-        const ordinal = ordinalDecimal(group);
+        const ordinal = activated ? null : ordinalDecimal(group);
         if (ordinal) Object.assign(group, decimalKey(structuredClone(ordinal)));
         else if (kind === 'decimal') Object.assign(group, decimalKey(structuredClone(group)));
         else if (kind === 'character') {
@@ -3869,6 +4011,7 @@ function typeParsedSql(
           Object.assign(group, expression('xtea_fixed_char_key', [structuredClone(source)]));
         }
       }
+    if (query.having && activated) qualifyBoundSources(query.having, scope);
     if (query.having && visitExpr(query.having, scope, visitQuery) === 'decimal')
       query.having = decimalTruthy(query.having);
     if (query.orderby && !compoundChild && !query._next)
@@ -3884,7 +4027,12 @@ function typeParsedSql(
           !layout ||
           expr.type === 'double_quote_string' ||
           (expr.type === 'column_ref' && !expr.table && !expr.collate);
-        const ordinalExpr = layout ? authoredOrderOrdinal(expr, '') : undefined;
+        const binding = activated ? orderTargets.get(expr) : undefined;
+        const ordinalExpr = binding
+          ? binding.ordinal
+          : layout
+            ? authoredOrderOrdinal(expr, '')
+            : undefined;
         const position = layout
           ? (ordinalExpr ?? 0) - 1
           : expr.type === 'number'
@@ -3904,6 +4052,42 @@ function typeParsedSql(
             name: column.publicName ?? column.name,
             span: layoutSpan(at(expr, 'ORDER BY'), layout.input),
           });
+        }
+        const target = binding?.bound.target;
+        if (target && !(target.kind === 'invalid' && target.diagnostic.kind !== 'derby-invalid')) {
+          // The verifier resolves selected names, source-only expressions and
+          // ordinals independently of SQLite's alias preference.
+          scope.preferAlias = false;
+          if (target.kind === 'invalid') {
+            if (ordinalExpr === undefined) visitExpr(expr, scope, visitQuery);
+            continue;
+          }
+          if (target.kind === 'visible') {
+            const index = target.slot.slot;
+            const column = positions[index]!;
+            check(column.kind, 'ORDER BY', expr, { derbyType: column.derbyType });
+            const projected = positionExpressions[index];
+            order.expr =
+              column.kind === 'character' && projected
+                ? characterOrderKey(projected)
+                : column.kind === 'decimal' && projected
+                  ? decimalKey(projected)
+                  : integer(index + 1);
+            if (ordinalExpr === undefined) layout!.shapes++;
+          } else {
+            qualifyBoundSources(expr, scope);
+            const kind = visitExpr(expr, scope, visitQuery);
+            check(kind, 'ORDER BY', expr);
+            order.expr =
+              kind === 'character'
+                ? characterOrderKey(expr)
+                : kind === 'decimal'
+                  ? decimalKey(expr)
+                  : (numericConstantNotOrdinal(expr) ?? expr);
+            if (order.expr !== expr) layout!.shapes++;
+          }
+          defaultNullOrder(query.orderby, i);
+          continue;
         }
         const kind =
           position >= 0 ? positions[position]?.kind : visitExpr(order.expr, scope, visitQuery);
@@ -3955,6 +4139,13 @@ function typeParsedSql(
         defaultNullOrder(query.orderby, i);
       }
     scope.preferAlias = false;
+    if (
+      activated &&
+      bound &&
+      !query.groupby &&
+      (query.having || bound.hidden.some(({ expression }) => hasBoundAggregate(expression)))
+    )
+      emitHiddenGroup(query, positions);
     if (query._next) {
       const following = query._next as Node;
       if (bound) bound.children.push(inspection!.id(following));
@@ -4184,17 +4375,26 @@ function typeParsedSql(
           const expr = order.expr as Node;
           if (nullOrder.markers.some(({ marker }) => functionName(expr) === key(marker))) continue;
           if (functionName(expr) !== 'XTEA_DECIMAL_KEY') {
-            const ordinal = layout
-              ? authoredOrderOrdinal(expr, '')
-              : expr.type === 'number'
-                ? Number(expr.value)
-                : undefined;
+            const binding = activated ? orderTargets.get(expr) : undefined;
+            const ordinal = binding
+              ? binding.ordinal
+              : layout
+                ? authoredOrderOrdinal(expr, '')
+                : expr.type === 'number'
+                  ? Number(expr.value)
+                  : undefined;
+            const target = binding?.bound.target;
+            if (target?.kind === 'invalid' && target.diagnostic.kind === 'derby-invalid') continue;
             const index =
-              ordinal !== undefined
-                ? ordinal - 1
-                : expr.type === 'column_ref' && !expr.table
-                  ? positions.findIndex(({ name }) => name === key(expr.column))
-                  : -1;
+              target?.kind === 'visible'
+                ? target.slot.slot
+                : ordinal !== undefined
+                  ? ordinal - 1
+                  : expr.type === 'column_ref' && !expr.table
+                    ? positions.findIndex(({ name }) => name === key(expr.column))
+                    : -1;
+            if (target?.kind === 'visible' && index >= 0 && ordinal === undefined)
+              order.expr = integer(index + 1);
             if (index >= 0 && (positions[index] || !layout)) {
               const column = positions[index]!;
               if (layout && ordinal !== undefined) {
@@ -4209,8 +4409,10 @@ function typeParsedSql(
               }
               check(column.kind, 'ORDER BY', column.unresolved ?? expr, {
                 derbyType: column.derbyType,
-                proof: expr.type === 'number' && !derbyOrderOrdinal(expr)
-                  ? undecided('order-column-position') : undefined,
+                proof:
+                  expr.type === 'number' && !derbyOrderOrdinal(expr)
+                    ? undecided('order-column-position')
+                    : undefined,
               });
               if (column.kind === 'character' || (layout && column.kind === 'decimal')) {
                 const name = layout
@@ -4245,7 +4447,8 @@ function typeParsedSql(
       if (keyedOrder && !compoundChild) {
         const order = structuredClone(last.orderby);
         const limit = structuredClone(last.limit);
-        const inner = structuredClone(query);
+        const inner = { ...query };
+        moveFromGroups(query, inner);
         let innerLast = inner;
         while (innerLast._next) innerLast = innerLast._next;
         innerLast.orderby = null;
@@ -4274,6 +4477,31 @@ function typeParsedSql(
   }
   let unresolved: Node | undefined;
   visitQuery.at = at;
+  if (activated) {
+    visitQuery.foldedOperand = (node: Node, operand: Node) =>
+      foldedOperands.set(node, foldedOperands.get(operand) ?? operand);
+    visitQuery.missingBinding = (node: Node) => {
+      const value = boundValues.get(node);
+      return value?.kind === 'lookup' && value.problem !== 'uncertain';
+    };
+    visitQuery.plainExtrema = (node: Node, name: string, operand: Node, kind: ValueType) => {
+      const family = derbyTypeOf(operand);
+      if (kind === 'binary' || (family && sqlTypeBinary(family))) {
+        const refusal = operatorComparisonRefusal('VARBINARY', name)!;
+        const location = at(operand, name);
+        typeRefusal(
+          `${refusal}（位置 ${location.offset + 1}）`,
+          positiveD16('plain-byte-extrema'),
+          location,
+          'd16',
+        );
+      }
+      if (kind !== 'character') return false;
+      Object.assign(node, derbyExtrema(name, operand));
+      layout!.shapes++;
+      return true;
+    };
+  }
   if (inspection)
     visitQuery.inferred = (node: Node, kind: ValueType) => {
       const bound = boundValues.get(node);
@@ -4303,12 +4531,15 @@ function typeParsedSql(
     },
   });
   const relation = visitQuery(ast);
+  if (activated && inspection)
+    for (const problem of verifyBoundOperatorRead(inspection))
+      if (problem.kind === 'derby-invalid') layout!.findings.push(problem);
   projection?.(
     relation,
     positionsOf(relation).map((column) => column.kind),
   );
-  if (unresolved && !legacy) check('unknown', 'SQL式', unresolved);
   if (layout?.findings.length) return '';
+  if (unresolved && !legacy) check('unknown', 'SQL式', unresolved);
   const serialize = (query: Node) =>
     parser.sqlify(query as Parameters<typeof parser.sqlify>[0], { database: 'sqlite' });
   const restore = (compiled: string) => {

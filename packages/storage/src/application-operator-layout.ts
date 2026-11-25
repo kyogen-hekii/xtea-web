@@ -1,4 +1,7 @@
 import type { StatementLocation, SqlInput } from './application-operator-input';
+import type { BoundDiagnostic } from './application-operator-bound';
+
+export type OperatorReadDiagnostic = OperatorLayoutDiagnostic | BoundDiagnostic;
 
 export type OperatorLayoutDiagnostic = Readonly<{
   clause: 'SELECT' | 'ORDER BY' | 'JOIN' | 'SET' | 'CTE';

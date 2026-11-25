@@ -24,6 +24,11 @@ import { poisonGuestIntrinsics } from '../../../tests/fixtures/retained-script-b
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { isTerminalHostError } from './errors';
+import {
+  bindOperatorStatementTurn,
+  privateOperatorStatementPolicy,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
 function setup(
   prefix = 'PROBE_ROWS',
@@ -956,63 +961,79 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
   }
 });
 
-test('Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement', () => {
-  const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
-    table.fields.push(
-      { ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true },
-      { ...newField('BYTES', 'Bytes'), type: 'VARBINARY', size: 12, nullable: true },
-    );
-  });
-  try {
-    const seed = db.prepare(`INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`);
-    for (const [id, value] of [
-      ['A', null],
-      ['B', 'a '],
-      ['C', 'a\t'],
-      ['D', 'a'],
-    ] as const)
-      seed.run(id.padEnd(8), value);
-    expect(
-      run(`
+test.each(['legacy', 'statement'] as const)(
+  'D-07 %s Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement',
+  (mode) => {
+    const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
+      table.fields.push(
+        { ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true },
+        { ...newField('BYTES', 'Bytes'), type: 'VARBINARY', size: 12, nullable: true },
+      );
+    });
+    const diagnostics = new StatementDiagnosticStore(':memory:');
+    const record = diagnostics.createRecord();
+    const unbind =
+      mode === 'statement'
+        ? bindOperatorStatementTurn(db, { policy: privateOperatorStatementPolicy(db), record })
+        : undefined;
+    try {
+      const seed = db.prepare(
+        `INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`,
+      );
+      for (const [id, value] of [
+        ['A', null],
+        ['B', 'a '],
+        ['C', 'a\t'],
+        ['D', 'a'],
+      ] as const)
+        seed.run(id.padEnd(8), value);
+      expect(
+        run(`
       const ordered=[];
       for (const order of ['SORT,ID','SORT(D),ID']) {
         ev.setOrderBy(order);
         const sql=ev.getSQLToSelect();
         const op=instance.createTableOperator(sql), ids=[];
         op.execute(); while(op.next())ids.push(op.getValueOf('ID'));
-        ordered.push({sql:String(sql),ids});
+        ordered.push({sql:String(sql),ids,boxed:typeof sql});
       }
       session.setAttribute('Result',JSON.stringify(ordered));
     `),
-    ).toEqual([
-      {
-        ids: ['C', 'B', 'D', 'A'],
-        sql: expect.stringContaining(
-          `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") ASC NULLS LAST`,
-        ),
-      },
-      {
-        ids: ['A', 'B', 'D', 'C'],
-        sql: expect.stringContaining(
-          `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") DESC NULLS FIRST`,
-        ),
-      },
-    ]);
-    const prepare = vi.spyOn(db, 'prepare');
-    try {
-      expect(() => run(`ev.setOrderBy('ID,BYTES');ev.getSQLToSelect();`)).toThrow(
-        /ORDER BY.*位置 4/,
-      );
-      expect(
-        prepare.mock.calls.some(([sql]) => sql.startsWith('SELECT') && sql.includes(physical)),
-      ).toBe(false);
+      ).toEqual([
+        {
+          ids: ['C', 'B', 'D', 'A'],
+          boxed: 'object',
+          sql: expect.stringContaining(
+            `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") ASC NULLS LAST`,
+          ),
+        },
+        {
+          ids: ['A', 'B', 'D', 'C'],
+          boxed: 'object',
+          sql: expect.stringContaining(
+            `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") DESC NULLS FIRST`,
+          ),
+        },
+      ]);
+      const prepare = vi.spyOn(db, 'prepare');
+      try {
+        expect(() => run(`ev.setOrderBy('ID,BYTES');ev.getSQLToSelect();`)).toThrow(
+          /ORDER BY.*位置 4/,
+        );
+        expect(
+          prepare.mock.calls.some(([sql]) => sql.startsWith('SELECT') && sql.includes(physical)),
+        ).toBe(false);
+      } finally {
+        prepare.mockRestore();
+      }
+      expect(diagnostics.read(record.id)).toEqual([]);
     } finally {
-      prepare.mockRestore();
+      unbind?.();
+      diagnostics.close();
+      db.close();
     }
-  } finally {
-    db.close();
-  }
-});
+  },
+);
 
 test('detail/SK SQL diagnostics use the parent key and reject injected identifiers', () => {
   const { db, physical, run, rows } = setup('DiagnosticDetail', '*NONE', (_document, table) => {
