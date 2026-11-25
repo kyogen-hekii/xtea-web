@@ -2599,6 +2599,33 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 12: NO_EDIT removes the sign before Java int parsing, so INT_MIN is refused (imported=%s; XFUtility.java:212–246)',
+  async (imported) => {
+    const h = createHarness('U7MaskIntMinimum' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const count = makeField('COUNT', 'Count', 'BIGINT', 19, true);
+      count.attributes.TypeOptions = 'NO_EDIT';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), count];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('bc', 'BC', `T_COUNT.setValue('-2147483648');`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;COUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.start('FORM');
+      expect(done.status).toBe('completed');
+      expect(done.result).toMatchObject({ RETURN_CODE: '99' });
+      expect(done.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 12: FLOAT without a DecimalFormat publishes the native getter zero (imported=%s; XFUtility.java:302–355,5054–5112; XF200.java:3136–3153)',
   async (imported) => {
     const h = createHarness('U7WideFloat' + imported, imported, (doc) => {
@@ -2942,7 +2969,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'RV-u4-12: a scripted reference-list label assignment applies the first linked key (imported=%s; XF200.java:3271–3276,3518–3531,3814–3817,4677–4685)',
+  'RV-u4-12: a hidden BC reference-list setter retains the prior linked key (imported=%s; XF200.java:431,466–467,3274–3276,3499–3529)',
   async (imported) => {
     const h = createHarness('U7ScriptedReferenceList' + imported, imported, (document) => {
       const tasks = newTable('TASKS', 'Tasks');
@@ -2964,7 +2991,13 @@ test.each([false, true])(
           attributes: {},
         },
       ];
-      tasks.scripts = [script('select-owner', 'BC', "OWNER_NAME.value='Beta';")];
+      tasks.scripts = [
+        script(
+          'select-owner',
+          'BC',
+          "OWNER_NAME.value='Beta';OWNER_NAME.value='Alpha';OWNER_NAME.value='Beta';OWNER_NAME.value='Beta';",
+        ),
+      ];
       owners.fields = [
         makeField('CODE', 'Code', 'CHAR', 8, false),
         makeField('NAME', 'Name', 'VARCHAR', 24, false),
@@ -2985,10 +3018,67 @@ test.each([false, true])(
       h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
       h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
       const state = await h.start('FORM');
-      expect(keyComboDialog(state).values).toMatchObject({
-        'TASKS.OWNER_CODE': 'B',
-        'OWNER.NAME': 'Beta',
+      expect(keyComboDialog(state).values['TASKS.OWNER_CODE']).toBeNull();
+      expect(keyComboDialog(state).values['OWNER.NAME']).toBe('Beta');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 3: a hidden BU reference-list setter retains the fetched linked key (imported=%s; XF200.java:420–425,466–467,3274–3276,3499–3529)',
+  async (imported) => {
+    const h = createHarness('U7ReferenceListBU' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'select-owner',
+          'BU',
+          "OWNER_NAME.value='Beta';OWNER_NAME.value='Alpha';OWNER_NAME.value='Beta';OWNER_NAME.value='Beta';",
+        ),
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
       });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C' });
+      const state = await h.start('FORM', { INSTANCE_MODE: 'EDIT', 'TASKS.ID': '1' });
+      expect(String(keyComboDialog(state).values['TASKS.OWNER_CODE'] ?? '').trim()).toBe('C');
+      expect(keyComboDialog(state).values['OWNER.NAME']).toBe('Beta');
     } finally {
       await h.close();
     }
@@ -3407,18 +3497,20 @@ test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double s
 });
 
 test.each([false, true])(
-  'U7 row 13: unclassified virtual keys use the native default STRING component (imported=%s; XFUtility.java:843–876,1088–1098; XF200.java:2457–2458,3136–3163)',
+  'U7 row 13: virtual BOOLEAN keys use XFUtility default STRING components (imported=%s; XFUtility.java:843–876,1056–1098; XF200.java:2457–2458,3136–3163)',
   async (imported) => {
     const h = createHarness('U7DefaultStringKey' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
-      const value = makeField('OPAQUE', 'Opaque', 'OTHER', 32, true);
+      const value = makeField('OPAQUE', 'Opaque', 'BOOLEAN', 1, true);
       value.virtual = true;
-      const empty = makeField('EMPTY', 'Empty', 'OTHER', 32, true);
+      value.attributes.TypeOptions = 'VIRTUAL';
+      const empty = makeField('EMPTY', 'Empty', 'BOOLEAN', 1, true);
       empty.virtual = true;
+      empty.attributes.TypeOptions = 'VIRTUAL';
       table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), value, empty];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
-        script('bc', 'BC', "T_OPAQUE.setValue('  native value  ');T_EMPTY.setValue(null);"),
+        script('bc', 'BC', "T_OPAQUE.setValue('1');T_EMPTY.setValue(null);"),
         script(
           'ac',
           'AC',
@@ -3437,9 +3529,9 @@ test.each([false, true])(
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
       expect(done.result).toMatchObject({
-        OPAQUE: 'native value',
+        OPAQUE: '1',
         EMPTY: '',
-        AC_OPAQUE: 'native value',
+        AC_OPAQUE: '1',
         AC_EMPTY: '',
       });
       expect(h.rows('T')).toHaveLength(1);

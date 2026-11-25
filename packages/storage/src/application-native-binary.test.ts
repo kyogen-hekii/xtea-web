@@ -14,7 +14,7 @@ import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 
 function definition(imported: boolean): ModelDocument {
   if (imported) {
-    const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/></Function></System>`;
+    const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/><Tab Order="1" Caption="Main"><TabField Order="1" DataSource="RECORDS.RAW"/></Tab></Function></System>`;
     const { bundle, sources } = importLegacyFiles({
       name: 'native',
       files: [{ name: 'native.xeaf', base64: Buffer.from(xml).toString('base64') }],
@@ -176,6 +176,158 @@ test.each([false, true])(
         dr.close();
       }
     } finally {
+      db.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV-u7-2: a visible BYTEA links only a companion field in its function field list (imported=%s; XF200.java:436–439,2924–2930)',
+  (imported) => {
+    const document = definition(imported);
+    const table = document.tables[0]!;
+    const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
+    screen.fields = screen.fields.filter((field) => field.source !== 'RECORDS.KIND');
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bytea-field-order-')));
+    const id = store.create({ name: 'BYTEA companion field list' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = {
+      ID: 'A',
+      RAW: 'AP+A',
+      KIND: 'png',
+      FIXED: null,
+      VARIABLE: null,
+      BLOBVALUE: null,
+    };
+    const scope = Object.fromEntries(
+      Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]),
+    );
+    const rules = new RuleExecution(db, document, screen.id);
+    try {
+      rules.initialize(table, values, scope, values);
+      rules.setupByteaTypes(scope);
+      screen.scripts = [
+        {
+          id: 'clear',
+          name: 'clear',
+          event: 'AR',
+          phase: '',
+          text: 'RECORDS_RAW.setValue(null);',
+          attributes: {},
+        },
+      ];
+      rules.evaluate(
+        table,
+        screen,
+        Object.fromEntries(
+          table.fields.map((field) => [field.id, values[field.id as keyof typeof values] ?? null]),
+        ),
+        'AR',
+        '',
+        undefined,
+        scope,
+      );
+      expect(scope['RECORDS.KIND']).toBe('png');
+    } finally {
+      rules.close();
+      db.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 11: ordinary KUBUN fields do not retain PROMPT_CALL code state (imported=%s; XF200.java:2373–2405,3681,3913–3923)',
+  (imported) => {
+    const document = imported
+      ? (() => {
+          const xml =
+            '<System Name="PromptCode" UserVariantsTable="VARIANTS"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="CODE" Name="Code" Type="VARCHAR" Size="8" Nullable="T" TypeOptions="KUBUN(CATEGORY)"/><Field ID="PROMPT" Name="Prompt" Type="VARCHAR" Size="8" Nullable="T" TypeOptions="KUBUN(CATEGORY)"/><Key Type="PK" Fields="ID"/></Table><Table ID="VARIANTS" Name="Variants"><Field ID="IDUSERKUBUN" Name="Category" Type="CHAR" Size="8" Nullable="F"/><Field ID="KBUSERKUBUN" Name="Code" Type="CHAR" Size="8" Nullable="F"/><Field ID="TXUSERKUBUN" Name="Label" Type="VARCHAR" Size="20" Nullable="F"/><Field ID="SQLIST" Name="Order" Type="INTEGER" Size="9" Nullable="F"/><Key Type="PK" Fields="IDUSERKUBUN;KBUSERKUBUN"/></Table><Function ID="FORM" Name="Form" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.CODE" FieldOptions=""/><Field DataSource="RECORDS.PROMPT" FieldOptions="PROMPT_CALL(LOOKUP)"/></Function><Function ID="SEED_VARIANTS" Name="Seed" Type="XF200" PrimaryTable="VARIANTS"><Field DataSource="VARIANTS.IDUSERKUBUN"/><Field DataSource="VARIANTS.KBUSERKUBUN"/><Field DataSource="VARIANTS.TXUSERKUBUN"/><Field DataSource="VARIANTS.SQLIST"/></Function></System>';
+          const { bundle, sources } = importLegacyFiles({
+            name: 'prompt-code',
+            files: [{ name: 'prompt-code.xeaf', base64: Buffer.from(xml).toString('base64') }],
+          });
+          return applicationFromLegacy(
+            bundle,
+            Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+          ).documents[0]!;
+        })()
+      : (() => {
+          const document = newDocument('runtime', 'PromptCode', 'Prompt code');
+          const table = newTable('RECORDS', 'Records');
+          const variants = newTable('VARIANTS', 'Variants');
+          variants.fields = [
+            { ...newField('IDUSERKUBUN', 'Category'), type: 'CHAR', size: 8, nullable: false },
+            { ...newField('KBUSERKUBUN', 'Code'), type: 'CHAR', size: 8, nullable: false },
+            { ...newField('TXUSERKUBUN', 'Label'), type: 'VARCHAR', size: 20, nullable: false },
+            { ...newField('SQLIST', 'Order'), type: 'INTEGER', size: 9, nullable: false },
+          ];
+          variants.keys = [{ type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+          document.attributes.UserVariantsTable = variants.id;
+          const code = {
+            ...newField('CODE', 'Code'),
+            type: 'VARCHAR',
+            size: 8,
+            attributes: { TypeOptions: 'KUBUN(CATEGORY)' },
+          };
+          const prompt = {
+            ...newField('PROMPT', 'Prompt'),
+            type: 'VARCHAR',
+            size: 8,
+            attributes: { TypeOptions: 'KUBUN(CATEGORY)' },
+          };
+          table.fields = [
+            { ...newField('ID', 'Id'), type: 'CHAR', size: 8, nullable: false },
+            code,
+            prompt,
+          ];
+          table.keys = [{ type: 'PK', fields: ['ID'] }];
+          const form = newFunction('FORM', table, 'XF200');
+          form.fields.find((field) => field.source === 'RECORDS.CODE')!.options = '';
+          form.fields.find((field) => field.source === 'RECORDS.PROMPT')!.options =
+            'PROMPT_CALL(LOOKUP)';
+          document.tables = [table, variants];
+          document.functions = [form, newFunction('SEED_VARIANTS', variants, 'XF200')];
+          return document;
+        })();
+    const table = document.tables[0]!;
+    const form = document.functions.find((fn) => fn.id === 'FORM')!;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-prompt-code-scope-')));
+    const id = store.create({ name: 'Prompt code scope' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, 'SEED_VARIANTS', 'create', {
+      definitionRevision: 1,
+      values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: 'A', TXUSERKUBUN: 'Alpha', SQLIST: '1' },
+    });
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = { ID: 'A', CODE: 'A', PROMPT: 'B' };
+    const scope = { 'RECORDS.ID': 'A', 'RECORDS.CODE': 'A', 'RECORDS.PROMPT': 'B' };
+    const rules = new RuleExecution(db, document, form.id);
+    try {
+      rules.initialize(table, values, scope, values);
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+      form.scripts = [
+        {
+          id: 'set-code',
+          name: 'set-code',
+          event: 'BC',
+          phase: '',
+          text: "RECORDS_CODE.value='A';RECORDS_CODE.value=null;",
+          attributes: {},
+        },
+      ];
+      rules.evaluate(table, form, values, 'BC', '', undefined, scope);
+      expect(rules.states(scope, true).RECORDS_CODE?.promptCode).toBeUndefined();
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+      rules.resetEditable(scope);
+      expect(rules.states(scope, true).RECORDS_CODE?.promptCode).toBeUndefined();
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+    } finally {
+      rules.close();
       db.close();
     }
   },

@@ -1596,6 +1596,7 @@ export class RuleExecution {
           cell.binaryVisible=!!spec.binaryVisible;
           cell.blobComponent=!!spec.blobComponent;
           cell.implicitTextComponent=!!spec.implicitTextComponent;
+          cell.promptCode=!!spec.promptCode;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if (initializeAggregateDetail && spec.kind==='detail310') {
             // XF310:1504–1514,7767–7774: reset current value/controls in place;
@@ -2374,6 +2375,11 @@ export class RuleExecution {
                 owner?.type === 'XF200' && owner.fields.some((field) => field.source === source),
               implicitTextComponent:
                 owner?.type === 'XF200' && !owner.fields.some((field) => field.source === source),
+              promptCode:
+                owner?.type === 'XF200' &&
+                owner.fields.some(
+                  (field) => field.source === source && field.options.includes('PROMPT_CALL('),
+                ),
               binaryVisible: (() => {
                 if (!owner) return false;
                 if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;
@@ -2727,14 +2733,24 @@ export class RuleExecution {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
+    const ownerFunction = this.document.functions.find((fn) => fn.id === this.functionId);
+    const fieldSources =
+      owner === 'XF200' ? (ownerFunction?.fields.map((field) => field.source) ?? []) : [];
     const text = this.stringResult(
       () => this.trustedExpression`__hostWireJSON((()=>{
-      const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
+      const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={}, fieldSources=${fieldSources};
       for(let i=0;i<fields.length;i++) {
         const field=fields[i];
         if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
         if(!field.binaryVisible && field.kind!=='detail110' && !field.report) continue;
-        const type=fields.find(item=>item.definition.id===field.definition.attributes.ByteaTypeField);
+        let typeSource;
+        for(let j=0;j<fieldSources.length;j++) {
+          const source=fieldSources[j];
+          if(source.slice(source.lastIndexOf('.')+1)===field.definition.attributes.ByteaTypeField) { typeSource=source; break; }
+        }
+        let type;
+        if(${owner === 'XF200'}) type=typeSource ? cells[typeSource.replace('.','_')] : undefined;
+        else for(let j=0;j<fields.length;j++) if(fields[j].definition.id===field.definition.attributes.ByteaTypeField) { type=fields[j]; break; }
         if(!type) continue;
         const value=type.getValue();
         if(value==null) throw Error('BYTEA型項目がNULLです。');

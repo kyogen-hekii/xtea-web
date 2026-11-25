@@ -342,7 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -389,7 +389,9 @@ export const fieldEnvironment = `
     get value() {
       const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
       if(selected)return __insertKeyPublicValue(this,selected.code);
-      if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
+      if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();
+      if(this.kind==='screen' && this.raw===null && this.getBasicType()==='STRING') return '';
+      return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
     }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
@@ -426,7 +428,7 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
-      if(this.kind==='screen' && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
+      if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
         if(value===null) this.promptCodeValue ??= this.raw ?? '';
         else this.promptCodeValue=String(value);
       }
@@ -771,9 +773,10 @@ export const fieldEnvironment = `
       if (__arrayIncludes(['SMALLINT','BIGINT'],type)) return 'INTEGER';
       if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
       if (type==='TIMESTAMP') return 'DATETIME';
-      if (__arrayIncludes(['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT'],type)) return 'STRING';
+      if (type==='TIME') return 'TIME';
+      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','BOOLEAN'],type)) return 'STRING';
       if (__arrayIncludes(['BINARY','VARBINARY','BLOB'],type)) return 'BINARY';
-      return type==='CHAR'?'STRING':type;
+      return __arrayIncludes(['INTEGER','DATE','DATETIME','TIME','CLOB','BYTEA'],type)?type:'STRING';
     }
     getTypeOptionList() {
       const options=this.definition.attributes?.TypeOptions || ''; const result=[];
@@ -891,6 +894,7 @@ export const fieldEnvironment = `
       // for this same component. That is not a native setter: keep the item
       // and its draft, even when the incoming string is different.
       if(__weakMapGet(__insertKeyCombos,this) || __activeRecordKeyText(this)) return;
+      if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN') && value!=null) this.promptCodeValue=String(value);
       // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
       // branch. These text components stay empty; their setters are no-ops too.
       if(this.report && __arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return;
@@ -984,7 +988,7 @@ export const fieldEnvironment = `
         warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
         valueList:this.candidateReplacement?this.valueList:this.getValueList(),
-        ...(String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
+        ...(this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
     }
   }
 `;

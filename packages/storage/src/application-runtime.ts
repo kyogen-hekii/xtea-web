@@ -2615,9 +2615,8 @@ export class RecordInvocation {
 
   private async initializeInput(checkErrors = false, initialRecordReferences = false) {
     try {
-      const previous = this.rules.states(this.scope, true);
+      this.rules.states(this.scope, true);
       await this.initializeRecordInput(checkErrors, initialRecordReferences);
-      this.applyScriptedReferenceListAssignments(previous);
     } catch (error) {
       if (!this.retained) throw error;
       this.retained.onFault(error);
@@ -2654,27 +2653,6 @@ export class RecordInvocation {
         initialRecordReferences,
       ),
     );
-  }
-
-  private applyScriptedReferenceListAssignments(
-    previous: Record<string, { ruleAssigned?: boolean; value?: unknown }>,
-  ) {
-    const current = this.rules.states(this.scope, true);
-    for (const item of this.ctx.fn.fields) {
-      const binding = item.source.replace('.', '_');
-      const before = previous[binding],
-        after = current[binding];
-      if (!after?.ruleAssigned || (before?.ruleAssigned && Object.is(before.value, after.value)))
-        continue;
-      const previousValue = typeof before?.value === 'string' ? before.value : null;
-      const baseline = { ...this.scope, [item.source]: previousValue };
-      const assignments = this.resolveRecordListAssignments(
-        { [item.source]: this.scope[item.source] ?? null },
-        baseline,
-      );
-      if (Object.hasOwn(assignments, item.source)) this.applyDraftValues(assignments);
-      else this.scope[item.source] = baseline[item.source] ?? null;
-    }
   }
 
   dialog(
@@ -2894,7 +2872,12 @@ export class RecordInvocation {
       normalizeFieldValue({ ...resolved.field, nullable: true }, value as string | null);
       const id =
         resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
-      const companion = id && byteaCompanionSource(Object.keys(this.scope), id);
+      const companion =
+        id &&
+        byteaCompanionSource(
+          this.ctx.fn.fields.map((item) => item.source),
+          id,
+        );
       if (companion && companion !== source && Object.hasOwn(values, companion)) {
         const binaries = companions.get(companion) ?? new Set<string>();
         binaries.add(source);
@@ -3619,14 +3602,10 @@ export class RecordInvocation {
                   ? 'TIME'
                   : field.type === 'DATE'
                     ? 'DATE'
-                    : [
-                          'CHAR',
-                          'VARCHAR',
-                          'LONGVARCHAR',
-                          'LONG VARCHAR',
-                          'TEXT',
-                          'BOOLEAN',
-                        ].includes(field.type)
+                    : ['CHAR', 'VARCHAR', 'LONGVARCHAR', 'LONG VARCHAR', 'TEXT'].includes(
+                          field.type,
+                        ) ||
+                        (!insert && field.type === 'BOOLEAN')
                       ? 'STRING'
                       : insert
                         ? 'STRING'
