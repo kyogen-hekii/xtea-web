@@ -3599,27 +3599,40 @@ test.each([false, true])(
       const owners = newTable('OWNERS', 'Owners');
       tasks.fields = [
         makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('GROUP_ID', 'Group ID', 'INTEGER', 9, true),
         makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
         makeField('PICK', 'Pick', 'CHAR', 8, true),
       ];
       tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       tasks.references = [
         {
+          id: 'group',
+          target: 'GROUPS',
+          alias: 'GROUP',
+          fields: ['TASKS.GROUP_ID'],
+          targetFields: ['ID'],
+          displayFields: ['ID'],
+          enforce: true,
+          attributes: {},
+        },
+        {
           id: 'owner',
           target: owners.id,
           alias: 'OWNER',
-          fields: ['OWNER_CODE'],
-          targetFields: ['CODE'],
+          fields: ['GROUP.ID'],
+          targetFields: ['GROUP_ID'],
           displayFields: ['NAME'],
           enforce: true,
           attributes: {},
         },
       ];
       owners.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
         makeField('CODE', 'Code', 'CHAR', 8, false),
         makeField('NAME', 'Name', 'VARCHAR', 24, false),
+        makeField('GROUP_ID', 'Group ID', 'INTEGER', 9, false),
       ];
-      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const form = newFunction('FORM', tasks, 'XF200');
       form.fields.find(({ source }) => source === 'TASKS.PICK')!.options =
         'PROMPT_CALL(OWNERS_LOOKUP),PROMPT_CALL_TO_GET(OWNERS.CODE;OWNERS.NAME),PROMPT_CALL_TO_GET_TO(TASKS.OWNER_CODE;OWNER.NAME)';
@@ -3629,18 +3642,24 @@ test.each([false, true])(
         options: 'PROMPT_LIST',
         visible: true,
       });
+      form.fields.push({ source: 'GROUP.ID', caption: 'Group ID', options: '', visible: false });
+      const groups = newTable('GROUPS', 'Groups');
+      groups.fields = [makeField('ID', 'ID', 'INTEGER', 9, false)];
+      groups.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       const lookup = newFunction('OWNERS_LOOKUP', owners, 'XF100');
       lookup.attributes.ParmType = 'COLUMNS';
       lookup.attributes.OrderBy = 'CODE';
       lookup.columns.push({ source: 'OWNERS.NAME', caption: 'Name', options: '', visible: true });
-      document.tables.push(tasks, owners);
+      document.tables.push(tasks, groups, owners);
       document.functions.push(form, lookup);
     });
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
-      let state = await h.start('FORM');
+      h.insertDatabaseRow('GROUPS', { ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '1', CODE: 'A', NAME: 'Alpha', GROUP_ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '2', CODE: 'B', NAME: 'Beta', GROUP_ID: '1' });
+      h.insertDatabaseRow('OWNERS', { ID: '3', CODE: 'C', NAME: 'Beta', GROUP_ID: '1' });
+      h.insertDatabaseRow('TASKS', { ID: '1', GROUP_ID: '1', OWNER_CODE: 'A', PICK: null });
+      let state = await h.start('FORM', { ID: '1', INSTANCE_MODE: 'EDIT' });
       state = await h.reply(state, { action: 'prompt', source: 'TASKS.PICK' });
       const page = h.store.queryExecution(
         h.projectId,
@@ -3653,9 +3672,14 @@ test.each([false, true])(
         selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
       });
       expect(keyComboDialog(state).values).toMatchObject({
-        'TASKS.OWNER_CODE': 'B',
+        'TASKS.ID': '1',
+        'GROUP.ID': '1',
         'OWNER.NAME': 'Beta',
       });
+      expect(() => h.reply(state, { action: 'save', values: { 'TASKS.ID': '9' } })).toThrow(
+        '変更できない項目です: TASKS.ID',
+      );
+      expect(h.rows('TASKS')).toMatchObject([{ ID: 1n }]);
     } finally {
       await h.close();
     }
