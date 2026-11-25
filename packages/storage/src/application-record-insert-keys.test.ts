@@ -2572,6 +2572,52 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 11: null KUBUN PROMPT_CALL setter retains its native code (imported=%s; XF200.java:3681,3873–3891,3909–3923)',
+  async (imported) => {
+    const h = createHarness('U7PromptKubunNull' + imported, imported, (doc) => {
+      const variants = newTable('VARIANTS', 'Variants');
+      variants.fields = [
+        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
+        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
+        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
+        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
+      ];
+      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+      doc.attributes.UserVariantsTable = variants.id;
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'VARCHAR', 8, true);
+      code.attributes.TypeOptions = 'KUBUN(CATEGORY)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('bc', 'BC', `T_CODE.setValue('A');T_CODE.setValue(null);`),
+        script('ac', 'AC', `instance.returnMap.put('AC_CODE',instance.returnMap.get('CODE'));`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      form.fields.find((item) => item.source === 'T.CODE')!.options = 'PROMPT_CALL(LOOKUP)';
+      const lookup = newFunction('LOOKUP', table, 'XF200');
+      doc.tables.push(variants, table);
+      doc.functions.push(newFunction('SEED_VARIANTS', variants, 'XF200'), form, lookup);
+    });
+    try {
+      h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
+        definitionRevision: 1,
+        values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: 'A', TXUSERKUBUN: 'Alpha', SQLIST: '1' },
+      });
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ CODE: 'A', AC_CODE: 'A' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 10: YMONTH misses and MSEQ parse failures use native component values (imported=%s; XFUtility.java:179–209,5773–5922,6148–6262,1056–1072; XF200.java:3136–3144)',
   async (imported) => {
     const h = createHarness('U7CalendarComponents' + imported, imported, (doc) => {

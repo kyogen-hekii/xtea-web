@@ -164,6 +164,7 @@ type FieldState = {
   visible?: boolean;
   color: string;
   valueList: string[] | null;
+  promptCode?: string | null;
 };
 
 export type InsertKeySelector = {

@@ -342,7 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -425,6 +425,10 @@ export const fieldEnvironment = `
           this.binaryType='null'; if(this.binaryTypeField) this.binaryTypeField.setValue('');
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
+      }
+      if(this.kind==='screen' && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
+        if(value===null) this.promptCodeValue ??= this.raw ?? '';
+        else this.promptCodeValue=String(value);
       }
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
@@ -971,7 +975,8 @@ export const fieldEnvironment = `
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
         warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
-        valueList:this.candidateReplacement?this.valueList:this.getValueList()};
+        valueList:this.candidateReplacement?this.valueList:this.getValueList(),
+        ...(String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
     }
   }
 `;
