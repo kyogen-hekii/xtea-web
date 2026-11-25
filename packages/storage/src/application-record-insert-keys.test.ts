@@ -2389,6 +2389,38 @@ test.each(
   },
 );
 
+test.each([false, true])(
+  'U7 row 7: a dynamic numeric list returns its XFTextField backing value after a setter (imported=%s; XF200.java:2790–2801; XFUtility.java:4975–5018,5067–5084,5144–5175)',
+  async (imported) => {
+    const h = createHarness('U7DynamicNumericList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'BIGINT', 19, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('bc', 'BC', `T_AMOUNT.setValueList(['1','2','3']);T_AMOUNT.setValue('003');`),
+        script('ac', 'AC', `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;AMOUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.AMOUNT': '10' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ AMOUNT: 3, AC_AMOUNT: 3 });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
     const table = newTable('YEAR_ROW', 'Year');

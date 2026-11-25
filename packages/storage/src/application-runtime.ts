@@ -3467,6 +3467,7 @@ export class RecordInvocation {
       const kind = item ? recordInput(field, item).kind : 'text';
       const typeOptions = field.attributes.TypeOptions ?? '';
       const options = optionTokens(typeOptions);
+      const state = states[source.replace('.', '_')];
       const raw = this.scope[source] ?? null;
       const text = raw ?? '';
       const trimmed = driverPromptTrim(text);
@@ -3490,9 +3491,12 @@ export class RecordInvocation {
       else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
         internal = unavailable('unsupported binary key component');
       else if (code != null) internal = code;
-      else if (kind === 'list' || states[source.replace('.', '_')]?.valueList)
-        internal = unavailable('native list selection is not retained');
-      else if (kind === 'choice') {
+      else if (kind === 'list') internal = unavailable('native list selection is not retained');
+      else if (state?.valueList != null) {
+        internal = insert
+          ? String(state.value ?? '')
+          : unavailable('dynamic editor state is not retained');
+      } else if (kind === 'choice') {
         // Keep the pre-U4 successor path when no exact selection survives.
         // This path reads post-AC values; it is not the INSERT fallback.
         if (!insert) {
