@@ -2228,6 +2228,60 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'RV-u4-12: a scripted reference-list label assignment applies the first linked key (imported=%s; XF200.java:3271–3276,3518–3531,3814–3817,4677–4685)',
+  async (imported) => {
+    const h = createHarness('U7ScriptedReferenceList' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [script('select-owner', 'BC', "OWNER_NAME.value='Beta';")];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      const state = await h.start('FORM');
+      expect(keyComboDialog(state).values).toMatchObject({
+        'TASKS.OWNER_CODE': 'B',
+        'OWNER.NAME': 'Beta',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test('an unreconstructable INSERT return slot does not veto the write or erase a typed sibling', async () => {
   const h = createHarness('U4FallbackSlots', false, (doc) => {
     const table = newTable('T', 'Record');

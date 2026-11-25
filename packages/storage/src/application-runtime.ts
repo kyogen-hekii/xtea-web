@@ -2583,7 +2583,9 @@ export class RecordInvocation {
 
   private async initializeInput(checkErrors = false, initialRecordReferences = false) {
     try {
+      const previous = this.rules.states(this.scope, true);
       await this.initializeRecordInput(checkErrors, initialRecordReferences);
+      this.applyScriptedReferenceListAssignments(previous);
     } catch (error) {
       if (!this.retained) throw error;
       this.retained.onFault(error);
@@ -2620,6 +2622,27 @@ export class RecordInvocation {
         initialRecordReferences,
       ),
     );
+  }
+
+  private applyScriptedReferenceListAssignments(
+    previous: Record<string, { ruleAssigned?: boolean; value?: unknown }>,
+  ) {
+    const current = this.rules.states(this.scope, true);
+    for (const item of this.ctx.fn.fields) {
+      const binding = item.source.replace('.', '_');
+      const before = previous[binding],
+        after = current[binding];
+      if (!after?.ruleAssigned || (before?.ruleAssigned && Object.is(before.value, after.value)))
+        continue;
+      const previousValue = typeof before?.value === 'string' ? before.value : null;
+      const baseline = { ...this.scope, [item.source]: previousValue };
+      const assignments = this.resolveRecordListAssignments(
+        { [item.source]: this.scope[item.source] ?? null },
+        baseline,
+      );
+      if (Object.hasOwn(assignments, item.source)) this.applyDraftValues(assignments);
+      else this.scope[item.source] = baseline[item.source] ?? null;
+    }
   }
 
   dialog(
@@ -3089,7 +3112,42 @@ export class RecordInvocation {
           fail('変更できない項目です: ' + name);
       }
     }
-    this.applyDraftValues(mapped);
+    this.applyDraftValues(this.resolveRecordListAssignments(mapped));
+  }
+
+  private resolveRecordListAssignments(
+    values: RecordValues,
+    baseline: RecordValues = this.scope,
+  ): RecordValues {
+    const result = { ...values };
+    const working = { ...baseline, ...values };
+    const controls = this.dialog().controls;
+    for (const item of this.ctx.fn.fields) {
+      const source = item.source;
+      if (!Object.hasOwn(values, source)) continue;
+      const resolved = sourceField(this.ctx.document, this.ctx.table, source);
+      if (!resolved || recordInput(resolved.field, item).kind !== 'list') continue;
+      const value = values[source];
+      if (value == null) continue;
+      const label = driverPromptTrim(String(value));
+      const candidate = recordListCandidates(
+        this.db,
+        this.ctx.document,
+        this.ctx.table,
+        this.ctx.fn,
+        source,
+        working,
+        controls,
+      ).find((candidate) => candidate.label === label);
+      if (!candidate) {
+        delete result[source];
+        working[source] = baseline[source] ?? null;
+        continue;
+      }
+      Object.assign(working, candidate.key, { [source]: candidate.label });
+      Object.assign(result, candidate.key, { [source]: candidate.label });
+    }
+    return result;
   }
 
   async transition(action: 'edit' | 'copy') {
