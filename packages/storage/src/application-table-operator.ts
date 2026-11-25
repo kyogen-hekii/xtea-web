@@ -11,10 +11,12 @@ import {
 import { runBoundedOperatorRead } from './application-operator-isolate';
 import { nativeFieldWriteValue } from './application-physical-values';
 import {
+  abortOperatorWriteOnConflict,
   compileOperatorWrite,
   isOperatorDml,
   iterateOperatorWrite,
   resolveOperatorWriteConstruction,
+  withOperatorBusinessWrite,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
@@ -915,54 +917,57 @@ export function executeTableOperator(
             rowidColumn +
             ' = ?';
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
-      const statement = explicit?.insertRows ? null : db.prepare(single + returning);
-      statement?.setReadBigInts(true);
-      // Pair each before-image with its per-row RETURNING result. Refuse any
-      // extra counted DML (e.g. a trigger write) inside the savepoint rather
-      // than publish incomplete audit/effects; total_changes is only a guard.
+      const prepareReturning = (sql: string) => {
+        const statement = db.prepare(
+          (attempt ? abortOperatorWriteOnConflict(operation, sql) : sql) + returning,
+        );
+        statement.setReadBigInts(true);
+        return statement;
+      };
+      // Pair each before-image with its per-row RETURNING result. The counter
+      // guards against extra counted DML (e.g. FK cascades), not implicit
+      // REPLACE deletions. Explicit ABORT and trigger admission prevent those.
       const location = statementLocation();
       const changedBefore: typeof before = [];
       const changeCount = attempt ? db.prepare('SELECT total_changes() AS n') : undefined;
       changeCount?.setReadBigInts(true);
       const initialChanges = changeCount?.get()!.n as bigint | undefined;
-      const rows = collect(
-        (function* () {
-          if (operation === 'insert') {
-            if (explicit?.insertRows) {
-              for (const tuple of explicit.insertRows) {
-                checkDeadline();
-                const one = db.prepare(tuple.sql + returning);
-                one.setReadBigInts(true);
-                yield* iterateOperatorWrite(one, tuple.params, location);
-              }
-            } else {
-              checkDeadline();
-              yield* iterateOperatorWrite(statement!, explicit?.params ?? bound, location);
-            }
-          } else {
-            for (const [index, rowid] of rowids.entries()) {
-              checkDeadline();
-              let matched = false;
-              for (const row of iterateOperatorWrite(
-                statement!,
-                [...(explicit?.params ?? bound), rowid],
-                location,
-              )) {
-                if (attempt) {
-                  if (matched)
-                    throw terminalHostError(
-                      new Error('TableOperator SQL: 更新行を一意に対応できません。'),
-                    );
-                  changedBefore.push(before[index]!);
-                  matched = true;
-                }
-                yield row;
-              }
-            }
+      const returned = function* () {
+        if (explicit?.insertRows) {
+          for (const tuple of explicit.insertRows) {
+            checkDeadline();
+            yield* iterateOperatorWrite(prepareReturning(tuple.sql), tuple.params, location);
           }
-        })(),
-        '更新結果',
-      );
+          return;
+        }
+        const statement = prepareReturning(single);
+        if (operation === 'insert') {
+          checkDeadline();
+          yield* iterateOperatorWrite(statement, explicit?.params ?? bound, location);
+          return;
+        }
+        for (const [index, rowid] of rowids.entries()) {
+          checkDeadline();
+          let matched = false;
+          for (const row of iterateOperatorWrite(
+            statement,
+            [...(explicit?.params ?? bound), rowid],
+            location,
+          )) {
+            if (attempt) {
+              if (matched)
+                throw terminalHostError(
+                  new Error('TableOperator SQL: 更新行を一意に対応できません。'),
+                );
+              changedBefore.push(before[index]!);
+              matched = true;
+            }
+            yield row;
+          }
+        }
+      };
+      const writeRows = () => collect(returned(), '更新結果');
+      const rows = attempt ? withOperatorBusinessWrite(db, writeRows) : writeRows();
       if (changeCount && changeCount.get()!.n !== initialChanges! + BigInt(rows.length))
         throw terminalHostError(new Error('TableOperator SQL: 更新対象外の変更を記録できません。'));
       const auditBefore = attempt ? changedBefore : before;

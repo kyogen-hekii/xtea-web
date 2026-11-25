@@ -36,6 +36,7 @@ import { testApplicationWorkspacePort } from '../../../tests/fixtures/applicatio
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { executeMigration } from './application-migration';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import * as sqlReplayHost from './application-sql-replay';
@@ -638,6 +639,189 @@ test('FIX-1124c 1c later tuple rejection and replay survive A/B commit and repea
   }
 });
 
+const uniqueConflictCases = [
+  ['column', 'REPLACE'],
+  ['table', 'REPLACE'],
+  ['column', 'IGNORE'],
+  ['table', 'IGNORE'],
+  ['table', 'FAIL'],
+  ['table', 'ROLLBACK'],
+] as const;
+
+test.each(uniqueConflictCases)(
+  'RV-OC1C-06: private INSERT and UPDATE abort on retained %s UNIQUE ON CONFLICT %s',
+  async (placement, policy) => {
+    const f = privateStatementFixture('UniqueConflict');
+    const id = f.table.id;
+    const constraint = `UNIQUE${placement === 'table' ? '(NOTE)' : ''} ON CONFLICT ${policy}`;
+    const insert = (sqlText: string) =>
+      executeTableOperator(f.db, f.document, {
+        operation: 'insert',
+        table: id,
+        keys: [],
+        order: '',
+        fields: '',
+        distinct: false,
+        sqlText,
+      });
+    try {
+      f.db.exec(`DROP TABLE ${f.physical}; CREATE TABLE ${f.physical} (
+        ID INTEGER PRIMARY KEY, AMOUNT TEXT, NOTE TEXT${placement === 'column' ? ' ' + constraint : ''},
+        DAY TEXT, UPDCOUNTER INTEGER NOT NULL DEFAULT 0${placement === 'table' ? ', ' + constraint : ''}
+      ) STRICT`);
+      transaction(f.db, () => {
+        expect(
+          insert(`INSERT INTO ${id} (ID,NOTE) VALUES (1,'existing'),(2,'update candidate')`),
+        ).toBe(2);
+      });
+      // Rebuild an unrelated field: the conflict policy really is retained by
+      // migration, not a different policy installed only for this test.
+      f.table.fields.find((field) => field.id === 'DAY')!.type = 'VARCHAR';
+      transaction(f.db, () => executeMigration(f.db, f.document, 2, () => ''));
+      const schema = () =>
+        f.db
+          .prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?")
+          .get(physicalTable(f.db, f.document.id, id))!.sql;
+      const installed = schema();
+      expect(installed).toContain(constraint);
+      const before = f.snapshot();
+      expect(before.rows).toEqual([
+        { ID: 1, NOTE: 'existing' },
+        { ID: 2, NOTE: 'update candidate' },
+      ]);
+      expect(before.audit).toHaveLength(1);
+      expect(before.versions.map(({ record_key }) => record_key)).toEqual(['["1"]', '["2"]']);
+      expect(f.effects).toEqual([]);
+
+      if (policy === 'REPLACE' || policy === 'IGNORE') {
+        // With no statement attempt the public operator still obeys SQLite.
+        f.db.exec('BEGIN');
+        try {
+          expect(insert(`INSERT INTO ${id} (ID,NOTE) VALUES (94,'existing')`)).toBe(
+            policy === 'REPLACE' ? 1 : 0,
+          );
+          expect(f.snapshot(f.db).rows.map(({ ID }) => ID)).toEqual(
+            policy === 'REPLACE' ? [2, 94] : [1, 2],
+          );
+        } finally {
+          f.db.exec('ROLLBACK');
+        }
+      }
+      const done = await f
+        .run(`
+        const t='${id}', p=instance.returnMap;
+        const a=instance.createTableOperator("INSERT INTO "+t+" (ID,NOTE) VALUES (3,'A')").execute();
+        const tuples=instance.createTableOperator("INSERT INTO "+t+" (ID,NOTE) VALUES (4,'must roll back'),(5,'existing')").execute();
+        const named=session.createTableOperator('Insert',t); named.setValueOf('ID',6); named.setValueOf('NOTE','existing');
+        const generated=named.execute();
+        named.setSqlText(named.getSqlText()); const replay=named.execute();
+        const update=instance.createTableOperator("UPDATE "+t+" SET NOTE='existing' WHERE ID=2").execute();
+        const b=session.createTableOperator("INSERT INTO "+t+" (ID,NOTE) VALUES (7,'B')").execute();
+        p.put('COUNTS',[a,tuples,generated,replay,update,b]);
+        instance.commit();
+      `)
+        .start();
+      expect(done, done.error).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { COUNTS: [1, -1, -1, -1, -1, 1] },
+      });
+      const entries = f.diagnostics.read(f.record.id);
+      expect(entries.map(({ attempt, reason, source }) => [attempt, reason, source])).toEqual([
+        [2, 'unique', 'raw-sql'],
+        [3, 'unique', 'generated-sql'],
+        [4, 'unique', 'verified-replay'],
+        [5, 'unique', 'raw-sql'],
+      ]);
+      expect(f.effects).toEqual(
+        [1, 1].map((count) => ({ operation: 'insert', count, tables: [id], lane: f.db })),
+      );
+      const after = f.snapshot();
+      expect(after.rows).toEqual([...before.rows, { ID: 3, NOTE: 'A' }, { ID: 7, NOTE: 'B' }]);
+      expect(after.audit[0]).toEqual(before.audit[0]);
+      expect(
+        after.audit
+          .slice(1)
+          .map((entry) => [
+            entry.operation,
+            JSON.parse(String(entry.after_json)).rows.map((row: { ID: string }) => row.ID),
+          ]),
+      ).toEqual([
+        ['operator-insert', ['3']],
+        ['operator-insert', ['7']],
+      ]);
+      expect(after.versions).toEqual([
+        ...before.versions,
+        { table_id: id, record_key: '["3"]', token: expect.any(String) },
+        { table_id: id, record_key: '["7"]', token: expect.any(String) },
+      ]);
+      expect(schema()).toBe(installed);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test.each([
+  [
+    'column PRIMARY KEY',
+    'ID INTEGER PRIMARY KEY ON CONFLICT REPLACE, NOTE TEXT',
+    "(1,'replace me')",
+    'primary-key',
+  ],
+  [
+    'table PRIMARY KEY',
+    'ID INTEGER, NOTE TEXT, PRIMARY KEY(ID) ON CONFLICT IGNORE',
+    "(1,'ignore me')",
+    'primary-key',
+  ],
+  [
+    'NOT NULL REPLACE',
+    "ID INTEGER PRIMARY KEY, NOTE TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'not the supplied value'",
+    '(2,NULL)',
+    'not-null',
+  ],
+  [
+    'NOT NULL IGNORE',
+    'ID INTEGER PRIMARY KEY, NOTE TEXT NOT NULL ON CONFLICT IGNORE',
+    '(2,NULL)',
+    'not-null',
+  ],
+  [
+    'table CHECK suffix',
+    "ID INTEGER PRIMARY KEY, NOTE TEXT, CHECK(NOTE<>'bad') ON CONFLICT IGNORE",
+    "(2,'bad')",
+    'check',
+  ],
+])(
+  'RV-OC1C-06: private INSERT rejects %s without changing the committed image',
+  async (_form, ddl, tuple, reason) => {
+    const f = privateStatementFixture('OtherConflict');
+    const id = f.table.id;
+    try {
+      f.db.exec(`DROP TABLE ${f.physical}; CREATE TABLE ${f.physical} (${ddl}) STRICT;
+      INSERT INTO ${f.physical} (ID, NOTE) VALUES (1,'kept');`);
+      const before = f.snapshot();
+      const done = await f
+        .run(`
+      instance.returnMap.put('COUNT',instance.createTableOperator("INSERT INTO ${id} (ID,NOTE) VALUES ${tuple}").execute());
+      instance.commit();
+    `)
+        .start();
+      expect(done, done.error).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { COUNT: -1 },
+      });
+      expect(f.diagnostics.read(f.record.id)).toMatchObject([{ reason, source: 'raw-sql' }]);
+      expect(f.snapshot()).toEqual(before);
+      expect(f.effects).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
 test('FIX-1124c 1c the diagnostic record is not limited by an inline log or notice cap', () => {
   const path = join(mkdtempSync(join(tmpdir(), 'xtea-diagnostics-')), 'records.sqlite');
   const store = new StatementDiagnosticStore(path);
@@ -947,6 +1131,67 @@ test.each(['all skipped', 'partly skipped', 'side effect'] as const)(
     }
   },
 );
+
+test.each(['OR REPLACE', 'OR IGNORE', 'UPSERT'] as const)(
+  'RV-OC1C-06: a retained DELETE trigger with %s is refused before business execution',
+  async (clause) => {
+    const f = privateStatementFixture('ConflictTrigger');
+    try {
+      let entered = 0;
+      f.db.function('track_business_trigger', () => ++entered);
+      const triggerWrite =
+        clause === 'UPSERT'
+          ? `INSERT INTO ${f.physical} (ID,NOTE) VALUES (2,'ignored') ON CONFLICT(ID) DO NOTHING`
+          : `INSERT ${clause} INTO ${f.physical} (ID,NOTE) VALUES (2,'replacement')`;
+      f.db.exec(`INSERT INTO ${f.physical}(ID,NOTE) VALUES(1,'delete target'),(2,'conflict target');
+        CREATE TRIGGER retained_conflict AFTER DELETE ON ${f.physical} WHEN OLD.ID=1 BEGIN
+          SELECT track_business_trigger();
+          ${triggerWrite};
+        END;`);
+      const before = f.snapshot();
+      const done = await f
+        .run(`
+        try { instance.createTableOperator('DELETE FROM ${f.table.id} WHERE ID=1').execute(); } catch(e) {}
+        try { instance.commit(); } catch(e) {}
+      `)
+        .start();
+      expect(done).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        error: expect.stringContaining('トリガーによる更新対象外'),
+      });
+      expect(entered).toBe(0);
+      expect(f.snapshot()).toEqual(before);
+      expect(f.effects).toEqual([]);
+      expect(f.diagnostics.read(f.record.id)).toEqual([]);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+test('RV-OC1C-06: an authored OR REPLACE is not silently stripped on the private lane', async () => {
+  const f = privateStatementFixture('GuestConflict');
+  try {
+    const before = f.snapshot();
+    const done = await f
+      .run(`
+      try { instance.createTableOperator('INSERT OR REPLACE INTO ${f.table.id} (ID) VALUES (1)').execute(); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+    `)
+      .start();
+    expect(done).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('SQLite固有の競合処理'),
+    });
+    expect(f.snapshot()).toEqual(before);
+    expect(f.effects).toEqual([]);
+    expect(f.diagnostics.read(f.record.id)).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
 
 test.each(['target', 'column'] as const)(
   'FIX-1124c 1c2 unauthorized %s cannot inherit the constructor grant',

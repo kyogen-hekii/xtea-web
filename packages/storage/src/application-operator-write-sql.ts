@@ -17,12 +17,12 @@ import {
 } from './application-operator-input';
 import { scanOperatorBinary } from './application-operator-binary-scan';
 import { locateWriteExpressions } from './application-operator-write-locations';
-import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
+import { constants, type DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import { assertGuestOperatorFunctions, bindQueryValue } from './application-sql';
 import { assertRuntimeReadFields } from './application-reference-table';
-import { credentialSqlColumns } from './connection-sql-policy';
+import { credentialSqlColumns, withSqlPolicy } from './connection-sql-policy';
 import {
   isLoweredDecimalRealCast,
   transformTypedOperatorSql,
@@ -84,6 +84,49 @@ export type OperatorDml = 'insert' | 'update' | 'delete';
 export function isOperatorDml(operation: string): operation is OperatorDml {
   return operation === 'insert' || operation === 'update' || operation === 'delete';
 }
+/** Override retained SQLite constraint policies on the host-lowered DML, not
+ * on guest text or the saved/replay plan. DELETE has no conflict modifier. */
+export function abortOperatorWriteOnConflict(operation: OperatorDml, sql: string): string {
+  if (operation === 'delete') return sql;
+  const prefix = operation === 'insert' ? 'INSERT INTO ' : 'UPDATE ';
+  if (!sql.startsWith(prefix))
+    throw terminalHostError(new Error('TableOperator SQL: 更新文の競合処理を設定できません。'));
+  const verb = operation.toUpperCase();
+  return verb + ' OR ABORT' + sql.slice(verb.length);
+}
+
+/** Retained triggers can execute their own OR REPLACE/IGNORE or UPSERT
+ * (notably under DELETE). They have no direct RETURNING proof. Refuse that
+ * write program at preparation, while allowing non-writing trigger guards. */
+export function withOperatorBusinessWrite<T>(db: DatabaseSync, run: () => T): T {
+  let triggerWrite = false;
+  try {
+    return withSqlPolicy(
+      db,
+      (code, _table, _column, _schema, trigger) => {
+        if (
+          trigger !== null &&
+          (code === constants.SQLITE_INSERT ||
+            code === constants.SQLITE_UPDATE ||
+            code === constants.SQLITE_DELETE)
+        ) {
+          triggerWrite = true;
+          return constants.SQLITE_DENY;
+        }
+        return constants.SQLITE_OK;
+      },
+      run,
+    );
+  } catch (error) {
+    if (!triggerWrite) throw error;
+    throw terminalHostError(
+      new Error('TableOperator SQL: トリガーによる更新対象外の変更は実行できません。', {
+        cause: error,
+      }),
+    );
+  }
+}
+
 const expressionLimit = 256;
 const literalTypes = new Set(['number', 'bigint', 'single_quote_string', 'null']);
 export function preflightWriteExpressions(ast: Node) {
@@ -309,6 +352,10 @@ function assertStatementWriteColumns(
     throw terminalHostError(new Error('TableOperator SQL: 保護されたテーブルは更新できません。'));
   assertRuntimeReadFields(db, document, table, columns);
   assertMainWrite(db, document.id, table, 'TableOperator SQL');
+  // Do not silently discard a parsed guest INSERT OR modifier. It is not
+  // the retained table policy that the private executor overrides.
+  if (ast.or?.length)
+    throw terminalHostError(new Error('TableOperator SQL: SQLite固有の競合処理は指定できません。'));
 }
 
 function writeFields(table: ModelTable) {
