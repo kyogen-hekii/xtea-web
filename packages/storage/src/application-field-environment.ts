@@ -342,7 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.recordList=false; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -428,6 +428,7 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
+      const priorRaw=this.raw;
       if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
         if(value===null) this.promptCodeValue ??= this.raw ?? '';
         else this.promptCodeValue=String(value);
@@ -436,6 +437,23 @@ export const fieldEnvironment = `
       if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
         this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      }
+      if(this.kind==='screen' && this.recordList && value!=null) {
+        const source=this.alias+'.'+this.definition.id;
+        const cells=Object.values(__scopes[this.scopeId]??{}), scope=Object.create(null);
+        for(let i=0;i<cells.length;i++) { const cell=cells[i]; scope[cell.alias+'.'+cell.definition.id]=cell.raw; }
+        scope[source]=this.raw;
+        const refreshed=JSON.parse(__scriptedReferenceListAssignment(JSON.stringify({
+          source,value:String(value),previous:priorRaw==null?null:String(priorRaw),scope,editable:this.isEditable()
+        })));
+        if(refreshed) {
+          this.valueList=refreshed.labels;
+          this.raw=refreshed.selectedLabel;
+          if(refreshed.linkedValues) for(const [name,linkedValue] of Object.entries(refreshed.linkedValues)) {
+            const cell=__scopes[this.scopeId]?.[name.replace('.','_')];
+            if(cell) cell.value=linkedValue;
+          }
+        }
       }
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
     }

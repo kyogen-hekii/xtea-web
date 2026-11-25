@@ -665,6 +665,16 @@ function* referenceSteps(
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
     );
+    const traceRls =
+      process.env.XTEA_RLS_TRACE === '1' &&
+      fn.type === 'XF200' &&
+      ['BC', 'BU'].includes(event) &&
+      table.references.length > 0;
+    if (traceRls)
+      console.error(
+        'RLS-REFERENCE-BEFORE',
+        JSON.stringify({ event, phase, scope: result, states: rules.states(result) }),
+      );
     const output = yield [
       table,
       fn,
@@ -680,6 +690,11 @@ function* referenceSteps(
       observeRuleBody,
     ];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
+    if (traceRls)
+      console.error(
+        'RLS-REFERENCE-AFTER',
+        JSON.stringify({ event, phase, scope: result, states: rules.states(result) }),
+      );
     onValidationStage?.(result, phase);
   };
   // XF390 initializes references before BR, not here or after BR(alias).
@@ -2613,20 +2628,67 @@ export class RecordInvocation {
     };
   }
 
-  private async initializeInput(checkErrors = false, initialRecordReferences = false) {
+  private currentRecordListControls(): RecordDialog['controls'] {
+    const states = this.rules.states(this.scope);
+    return Object.fromEntries(
+      this.ctx.fn.fields.map((item) => [
+        item.source,
+        { editable: states[item.source.replace('.', '_')]?.editable ?? true },
+      ]),
+    ) as RecordDialog['controls'];
+  }
+
+  private async initializeInput(
+    checkErrors = false,
+    initialRecordReferences = false,
+    visibleAction = false,
+  ) {
+    let listControls: RecordDialog['controls'] | undefined;
+    const traceRls = process.env.XTEA_RLS_TRACE === '1';
+    const traceScope = (stage: string) => {
+      if (!traceRls) return;
+      try {
+        console.error(
+          'RLS-INIT-' + stage,
+          JSON.stringify({
+            mode: this.mode,
+            scope: this.scope,
+            states: this.rules.states(this.scope),
+          }),
+        );
+      } catch (error) {
+        console.error('RLS-INIT-' + stage + '-ERROR', String(error));
+      }
+    };
+    traceScope('BEFORE');
     try {
       this.rules.states(this.scope, true);
+      listControls = this.currentRecordListControls();
+      this.rules.setScriptedReferenceListContext(listControls, visibleAction);
       await this.initializeRecordInput(checkErrors, initialRecordReferences);
     } catch (error) {
       if (!this.retained) throw error;
       this.retained.onFault(error);
       const { table } = this.ctx;
       this.rules.collectAfterScriptError(table, localValues(table, this.scope), this.scope);
+    } finally {
+      if (visibleAction && listControls)
+        this.rules.setScriptedReferenceListContext(listControls, false);
+      traceScope('AFTER');
     }
   }
 
   private async initializeRecordInput(checkErrors: boolean, initialRecordReferences: boolean) {
     const { document, fn, table } = this.ctx;
+    if (process.env.XTEA_RLS_TRACE === '1')
+      console.error(
+        'RLS-RECORD-INPUT-BEFORE',
+        JSON.stringify({
+          mode: this.mode,
+          scope: this.scope,
+          states: this.rules.states(this.scope),
+        }),
+      );
     await runRuleStepsAsync(
       this.rules,
       referenceSteps(
@@ -2652,7 +2714,35 @@ export class RecordInvocation {
         false,
         initialRecordReferences,
       ),
+      (error, step) => {
+        if (process.env.XTEA_RLS_TRACE !== '1') return;
+        let states: unknown;
+        try {
+          states = this.rules.states(this.scope);
+        } catch (stateError) {
+          states = String(stateError);
+        }
+        console.error(
+          'RLS-RULE-ERROR',
+          JSON.stringify({
+            event: step[3],
+            phase: step[4],
+            error: String(error),
+            scope: this.scope,
+            states,
+          }),
+        );
+      },
     );
+    if (process.env.XTEA_RLS_TRACE === '1')
+      console.error(
+        'RLS-RECORD-INPUT-AFTER',
+        JSON.stringify({
+          mode: this.mode,
+          scope: this.scope,
+          states: this.rules.states(this.scope),
+        }),
+      );
   }
 
   dialog(
@@ -3178,7 +3268,7 @@ export class RecordInvocation {
       this.rules.resetEditable(this.scope);
     }
     this.rules.clearErrors(this.scope);
-    await this.initializeInput(action === 'edit');
+    await this.initializeInput(action === 'edit', false, true);
     if (action === 'edit') this.normalizeRetainedValidationClose();
     if (action === 'copy') {
       // Source COPY runs BC on the source values, then resets generated fields.
@@ -3195,6 +3285,8 @@ export class RecordInvocation {
     const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
     // Input protections were checked against the server's offered state. Rule-owned fields
     // remain in the retained scope and need not be forged back as browser edits.
+    const listControls = this.dialog().controls;
+    this.rules.setScriptedReferenceListContext(listControls, true);
     const prepared = await runRuleStepsAsync(
       this.rules,
       prepareWriteSteps(
@@ -3221,7 +3313,7 @@ export class RecordInvocation {
         false,
         this.retained?.project,
       ),
-    );
+    ).finally(() => this.rules.setScriptedReferenceListContext(listControls, false));
     this.scope = prepared.scope;
     if (this.closing && !this.retained) return null;
     const offered = this.retainedRead(() => this.dialog());

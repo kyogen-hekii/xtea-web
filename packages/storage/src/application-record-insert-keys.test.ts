@@ -3085,6 +3085,106 @@ test.each([false, true])(
   },
 );
 
+test.each([
+  ['BC', false, 'ADD'],
+  ['BC', true, 'ADD'],
+  ['BU', false, 'EDIT'],
+  ['BU', true, 'EDIT'],
+] as const)(
+  'U7 row 3: visible %s action reference-list setters refresh links synchronously (imported=%s, mode=%s; XF200.java:1568–1577,1675–1682,3271–3276,3499–3529)',
+  async (event, imported, mode) => {
+    const h = createHarness(
+      'U7VisibleScriptedReferenceList' + imported + event,
+      imported,
+      (document) => {
+        const tasks = newTable('TASKS', 'Tasks');
+        const owners = newTable('OWNERS', 'Owners');
+        tasks.fields = [
+          makeField('ID', 'ID', 'INTEGER', 9, false),
+          makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+        ];
+        tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+        tasks.references = [
+          {
+            id: 'owner',
+            target: owners.id,
+            alias: 'OWNER',
+            fields: ['OWNER_CODE'],
+            targetFields: ['CODE'],
+            displayFields: ['NAME'],
+            enforce: true,
+            attributes: {},
+          },
+        ];
+        tasks.scripts = [
+          script(
+            'select-owner',
+            event,
+            `globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+OWNER_NAME.value='Beta';
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Beta key was not set synchronously');
+OWNER_NAME.value='Alpha';
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='A') throw Error('Alpha key was not set synchronously');
+OWNER_NAME.value='Beta';
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Repeated Beta key was not set synchronously');
+OWNER_NAME.value='Beta';
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Same-label Beta key was not refreshed synchronously');`,
+          ),
+        ];
+        owners.fields = [
+          makeField('CODE', 'Code', 'CHAR', 8, false),
+          makeField('NAME', 'Name', 'VARCHAR', 24, false),
+        ];
+        owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+        const form = newFunction('FORM', tasks, 'XF200');
+        form.attributes.KeyFields = 'ID';
+        form.fields.push({
+          source: 'OWNER.NAME',
+          caption: 'Owner',
+          options: 'PROMPT_LIST',
+          visible: true,
+        });
+        document.tables.push(tasks, owners);
+        document.functions.push(form);
+      },
+    );
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      if (mode === 'EDIT') h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C' });
+      const state = await h.start(
+        'FORM',
+        mode === 'EDIT' ? { INSTANCE_MODE: 'EDIT', 'TASKS.ID': '1' } : { 'TASKS.OWNER_CODE': 'C' },
+      );
+      if (state.status !== 'waiting')
+        console.error(
+          'RLS-START-STATE',
+          JSON.stringify({
+            status: state.status,
+            error: state.error,
+            pending: state.pending?.dialog,
+          }),
+        );
+      const dialog = keyComboDialog(state);
+      expect(dialog.values['OWNER.NAME']).toBe('Beta');
+      if (mode === 'ADD') expect(dialog.values['TASKS.OWNER_CODE']).toBe('C');
+      const saved = await h.reply(state, {
+        action: 'save',
+        values: {
+          ...dialog.values,
+          ...(mode === 'ADD' ? { 'TASKS.ID': '2' } : {}),
+        },
+      });
+      expect(saved.status).toBe('completed');
+      const rows = h.rows('TASKS');
+      expect(String(rows[rows.length - 1]?.OWNER_CODE)).toBe('B');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([false, true])(
   'RV-u4-12: PROMPT_CALL return to a reference-list field applies its first matching key (imported=%s; XF200.java:3271–3276,3518–3531,3814–3817,4677–4685)',
   async (imported) => {

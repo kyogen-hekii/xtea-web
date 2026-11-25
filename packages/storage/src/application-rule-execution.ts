@@ -12,6 +12,7 @@ import {
 } from 'quickjs-emscripten';
 import { matchesRuleEvent } from './application-rule-events';
 import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
+import { recordListCandidates } from './application-record-controls';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
@@ -33,6 +34,7 @@ import {
   type AppRecord,
   type AppFieldState,
   type ModelField,
+  type RecordDialog,
 } from '@xtea/model';
 import {
   FieldValidationError,
@@ -384,12 +386,20 @@ export class RuleExecution {
     return this.syncRead !== undefined;
   }
   private listRefers = new Map<string, ListReferEntry>();
+  private scriptedReferenceListControls: RecordDialog['controls'] = {};
+  private scriptedReferenceListVisible = false;
+  private activeScriptScope?: RecordValues;
   private nextListReferSlot = 0;
   private listReferHasNull = false;
   private listReferBytes = 0;
 
   get borrowedMainList() {
     return this.borrowedList !== undefined;
+  }
+
+  setScriptedReferenceListContext(controls: RecordDialog['controls'], visible: boolean) {
+    this.scriptedReferenceListControls = controls;
+    this.scriptedReferenceListVisible = visible;
   }
 
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
@@ -1086,6 +1096,58 @@ export class RuleExecution {
       this.rememberHostFailure(failure);
       throw failure;
     });
+    bridge(
+      '__scriptedReferenceListAssignment',
+      (input: {
+        source: string;
+        value: string;
+        previous: string | null;
+        scope: RecordValues;
+        editable: boolean;
+      }) => {
+        const fn = this.document.functions.find((item) => item.id === this.functionId);
+        const table = fn && this.document.tables.find((item) => item.id === fn.table);
+        if (!this.db || !fn || fn.type !== 'XF200' || !table) return null;
+        const candidates = recordListCandidates(
+          this.db,
+          this.document,
+          table,
+          fn,
+          input.source,
+          input.scope,
+          this.scriptedReferenceListControls,
+        );
+        const requested = driverPromptTrim(input.value);
+        const previous = input.previous === null ? '' : driverPromptTrim(input.previous);
+        const selected =
+          candidates.find((candidate) => candidate.label === requested) ??
+          candidates.find((candidate) => candidate.label === previous) ??
+          candidates[0];
+        const linkedValues =
+          this.scriptedReferenceListVisible && input.editable ? (selected?.key ?? null) : null;
+        if (this.activeScriptScope && selected) {
+          this.activeScriptScope[input.source] = selected.label;
+          if (linkedValues) Object.assign(this.activeScriptScope, linkedValues);
+        }
+        if (process.env.XTEA_RLS_TRACE === '1')
+          console.error(
+            'RLS-SETTER',
+            JSON.stringify({
+              input,
+              labels: candidates.map((candidate) => candidate.label),
+              selected,
+              visible: this.scriptedReferenceListVisible,
+              linkedValues,
+              activeScope: this.activeScriptScope,
+            }),
+          );
+        return {
+          labels: candidates.map((candidate) => candidate.label),
+          selectedLabel: selected?.label ?? '',
+          linkedValues,
+        };
+      },
+    );
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       // Read only a plain string message through the VM, without guest coercion.
       this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
@@ -1610,6 +1672,8 @@ export class RuleExecution {
           cell.implicitTextComponent=!!spec.implicitTextComponent;
           cell.promptCode=!!spec.promptCode;
           cell.successorKey=!!spec.successorKey;
+          cell.recordList=!!spec.recordList;
+          cell.scopeId=id;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if (initializeAggregateDetail && spec.kind==='detail310') {
             // XF310:1504–1514,7767–7774: reset current value/controls in place;
@@ -2238,6 +2302,7 @@ export class RuleExecution {
     previous?: RecordValues,
     fromRead?: boolean,
   ) {
+    this.activeScriptScope = scope;
     this.retainReadScope(table, values, scope);
     const retired = this.retiredListReads.get(scope);
     if (retired) retired.snapshot = undefined;
@@ -2397,6 +2462,11 @@ export class RuleExecution {
                 owner?.type === 'XF200' &&
                 !!owner.attributes.FunctionAfterInsert &&
                 functionKeyFields(owner, scopeTable).includes(fieldId),
+              recordList:
+                owner?.type === 'XF200' &&
+                owner.fields.some(
+                  (field) => field.source === source && field.options.includes('PROMPT_LIST'),
+                ),
               binaryVisible: (() => {
                 if (!owner) return false;
                 if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;
@@ -3548,7 +3618,10 @@ export class RuleExecution {
     scopeWrites: RecordValues | undefined,
     checkErrors: boolean,
   ) {
+    const traceRls = process.env.XTEA_RLS_TRACE === '1';
+    if (traceRls) console.error('RLS-COLLECT-BEFORE', JSON.stringify({ scope, checkErrors }));
     const final = this.states(scope);
+    if (traceRls) console.error('RLS-COLLECT-STATES', JSON.stringify(final));
     const headerFinal =
       this.headerScope && this.headerScope !== scope ? this.states(this.headerScope) : undefined;
     const sharedHeaders = headerFinal ? new Set(this.sharedHeaderSources(scope)) : undefined;
@@ -3588,6 +3661,7 @@ export class RuleExecution {
         if (cell) this.batchScope[source] = cell.value === null ? null : String(cell.value);
       }
     }
+    if (traceRls) console.error('RLS-COLLECT-AFTER', JSON.stringify({ scope, changed }));
     if (checkErrors) this.assertValid(scope, table);
     return changed;
   }
