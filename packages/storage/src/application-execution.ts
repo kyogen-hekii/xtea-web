@@ -4608,6 +4608,12 @@ type Boundary = {
   sqlCheckpoint?: number;
 };
 
+export type NativeFunctionCloseEvent = Readonly<{
+  functionId: string;
+  returnCode: unknown;
+}>;
+export type NativeFunctionCloseObserver = (event: NativeFunctionCloseEvent) => void;
+
 /** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
 export class ScriptExecution {
   state: ExecutionState;
@@ -5521,6 +5527,7 @@ export class ScriptExecution {
     /** Trusted host barrier, absent for owner/local executions. */
     private readonly authorizationHook?: (phase: ExecutionAuthorizationPhase) => void,
     private readonly frames?: ExecutionFrameObserver,
+    private readonly nativeFunctionCloseObserver?: NativeFunctionCloseObserver,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
@@ -9436,11 +9443,23 @@ export class ScriptExecution {
         : undefined;
       let captured = false;
       let result;
+      let closeObserved = false;
+      const observeClose = (returnCode: unknown) => {
+        closeObserved = true;
+        this.nativeFunctionCloseObserver?.({ functionId, returnCode });
+      };
       try {
-        result = await this.invokeFunction(functionId, parameters, depth, transfer, (value) => {
-          graph = value;
-          captured = true;
-        });
+        result = await this.invokeFunction(
+          functionId,
+          parameters,
+          depth,
+          transfer,
+          (value) => {
+            graph = value;
+            captured = true;
+          },
+          observeClose,
+        );
       } catch (error) {
         const type = this.document.functions.find((fn) => fn.id === functionId)?.type;
         if (
@@ -9487,7 +9506,13 @@ export class ScriptExecution {
       // Invalid Maps and genuine host refusals still throw through the guards below.
       owner?.applyGraph(graph);
       validateReturnMap(result.returnMap, functionId);
-      return { ...result, returnMap: hostReturnMap(result.returnMap, graph?.returned), graph };
+      const returned = {
+        ...result,
+        returnMap: hostReturnMap(result.returnMap, graph?.returned),
+        graph,
+      };
+      if (!closeObserved) observeClose(returned.returnMap.RETURN_CODE);
+      return returned;
     } catch (error) {
       // Retain trusted origin BEFORE a native caller can catch/reset/wrap it.
       // This includes callee throws and terminal graph/Map failures, not just
@@ -9503,6 +9528,7 @@ export class ScriptExecution {
     depth: number,
     transfer: MapTransfer | undefined,
     capture: (graph: MapTransfer) => void,
+    observeClose: (returnCode: unknown) => void,
   ): Promise<{
     parameters: ScriptParameters;
     returnMap: ScriptParameters;
@@ -9540,6 +9566,7 @@ export class ScriptExecution {
         transfer,
         capture,
       );
+      observeClose(result.returnMap.RETURN_CODE);
       const ownerType = this.document.functions.find((fn) => fn.id === functionId)?.type;
       // Read screen closures with an ordinary 99 merely skip the checkpoint.
       // A caught read exception rolls back at the owning screen, not here.

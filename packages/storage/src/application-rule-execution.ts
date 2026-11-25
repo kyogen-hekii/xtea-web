@@ -145,6 +145,7 @@ export class RuleVMError extends Error {
 }
 
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
+export type LoginScriptStatus = 'ACT' | 'END' | 'ERR';
 
 const quickJS = await getQuickJS();
 /** Shared by initial close preparation and callback-free terminal finalization.
@@ -823,6 +824,7 @@ export class RuleExecution {
   }
 
   #ownerlessLogin = false;
+  #loginStatus?: () => LoginScriptStatus;
 
   #independent?: { admission: ReturnType<IndependentOperators>; notice?: (text: string) => void };
 
@@ -837,9 +839,14 @@ export class RuleExecution {
   }
 
   /** Startup LoginScript has a Session, not a function owner or owner Map. */
-  static forOwnerlessLogin(db: DatabaseSync, document: ModelDocument) {
+  static forOwnerlessLogin(
+    db: DatabaseSync,
+    document: ModelDocument,
+    loginStatus?: () => LoginScriptStatus,
+  ) {
     const rules = new RuleExecution(db, document);
     rules.#ownerlessLogin = true;
+    rules.#loginStatus = loginStatus;
     return rules;
   }
 
@@ -924,6 +931,7 @@ export class RuleExecution {
       if (!isOfferProjection(db)) TableEvaluators.noteWrite(db, () => this.onWrite?.());
     };
     const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
+    if (methods && this.#loginStatus) methods.getStatus = this.#loginStatus;
     const sessionMethods = this.syncRead ? syncReadSessionMethods : listSessionMethods;
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
