@@ -313,6 +313,11 @@ export class TableEvaluators {
     if (!this.#transaction) TableEvaluators.noteWrite(this.db, this.changed);
   }
 
+  /** The minimal public switch covers generated DML, not generated SELECT/first fetch. */
+  private get selectedReadTurn() {
+    return this.statementTurn?.notice ? undefined : this.statementTurn;
+  }
+
   private readSelected(entry: Entry, query: Pick<OperatorRequest, 'keys' | 'order'>) {
     const request: OperatorRequest = {
       operation: 'select',
@@ -323,21 +328,15 @@ export class TableEvaluators {
       distinct: false,
     };
     const options = { literalValues: true, rawRows: true };
-    const rows = this.statementTurn
+    const turn = this.selectedReadTurn;
+    const rows = turn
       ? consumeOperatorStatement(
-          executeOperatorStatement(
-            this.db,
-            this.document,
-            request,
-            this.functionId,
-            this.statementTurn,
-            options,
-          ),
-          this.statementTurn,
+          executeOperatorStatement(this.db, this.document, request, this.functionId, turn, options),
+          turn,
           () => {},
         )
       : executeTableOperator(this.db, this.document, request, this.functionId, options);
-    if (this.statementTurn && rows === -1) return -1;
+    if (turn && rows === -1) return -1;
     if (
       !Array.isArray(rows) ||
       rows.some((row) =>
@@ -761,7 +760,7 @@ export class TableEvaluators {
     }
     if (input.action === 'select') {
       const query = arg as Pick<OperatorRequest, 'keys' | 'order'>;
-      if (this.statementTurn) {
+      if (this.selectedReadTurn) {
         entry.selected = structuredClone(query);
         entry.fetched = false;
         entry.rows = null;
@@ -771,10 +770,10 @@ export class TableEvaluators {
       return this.readSelected(entry, query);
     }
     if (input.action === 'next') {
-      if (this.statementTurn && entry.selected && !entry.fetched)
+      if (this.selectedReadTurn && entry.selected && !entry.fetched)
         this.readSelected(entry, entry.selected);
       if (!entry.rows) {
-        if (this.statementTurn && entry.selected) return null;
+        if (this.selectedReadTurn && entry.selected) return null;
         throw new Error('selectを先に実行してください。');
       }
       entry.index = Math.min(entry.index + 1, entry.rows.length);
@@ -788,7 +787,7 @@ export class TableEvaluators {
     if (input.action === 'readPhase') {
       if (
         arg === 'select' ||
-        (arg === 'next' && (this.statementTurn ? !entry.selected : entry.rows === null))
+        (arg === 'next' && (this.selectedReadTurn ? !entry.selected : entry.rows === null))
       )
         return { event: 'BR', phase: '' };
       return null;

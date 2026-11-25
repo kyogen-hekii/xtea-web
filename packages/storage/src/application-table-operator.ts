@@ -46,10 +46,11 @@ import {
   derbyNullOrder,
   registerQueryFunctions,
 } from './application-sql';
-import { terminalHostError } from './errors';
-import type {
-  StatementDiagnostic,
-  StatementDiagnosticRecord,
+import { isTerminalHostError, terminalHostError } from './errors';
+import {
+  formatStatementDiagnostic,
+  type StatementDiagnostic,
+  type StatementDiagnosticRecord,
 } from './application-statement-diagnostics';
 import {
   operatorInputLimit,
@@ -115,9 +116,7 @@ export type OperatorReplay =
       concatenates: boolean;
     };
 
-/** Host-only statement policy for the 1b2 harness. Shipped bridges do not
- * opt in. The injected policy is tied to a connection and travels with any
- * plans it captures; it is never looked up as a connection-wide default. */
+/** Host-only statement policy, tied to a connection and carried by the plans it captures. */
 export type PrivateOperatorStatementPolicy = Readonly<{ lowerDecimalReal: true }>;
 const policyConnections = new WeakMap<PrivateOperatorStatementPolicy, DatabaseSync>();
 const replayPolicies = new WeakMap<OperatorReplay, PrivateOperatorStatementPolicy>();
@@ -154,7 +153,9 @@ export type OperatorStatementEffect = Readonly<{
 }>;
 export type OperatorStatementTurn = Readonly<{
   policy: PrivateOperatorStatementPolicy;
-  record: StatementDiagnosticRecord;
+  record: Pick<StatementDiagnosticRecord, 'nextAttempt' | 'append'>;
+  /** Shipped executions fall back to the existing host notice when they have no process log. */
+  notice?: (message: string) => void;
   assertActive?: () => void;
   onDiagnostic?: (diagnostic: StatementDiagnostic) => void;
   onEffect?: (effect: OperatorStatementEffect) => void;
@@ -176,8 +177,11 @@ export function bindOperatorStatementLog(
   if (processLogs.has(turn))
     throw terminalHostError(new Error('TableOperator SQL: statement log already bound.'));
   processLogs.set(turn, log);
+  return () => {
+    if (processLogs.get(turn) === log) processLogs.delete(turn);
+  };
 }
-/** Private harness lease: bind the entire graph before admitting a VM. No
+/** Bind the entire graph before admitting a VM. No
  * request, definition or guest input can select a statement contract. */
 export function bindOperatorStatementTurn(db: DatabaseSync, turn: OperatorStatementTurn) {
   if (statementTurns.has(db) || policyConnections.get(turn.policy) !== db)
@@ -189,6 +193,25 @@ export function bindOperatorStatementTurn(db: DatabaseSync, turn: OperatorStatem
 }
 export function operatorStatementTurn(db: DatabaseSync): OperatorStatementTurn | undefined {
   return statementTurns.get(db);
+}
+
+/** Runtime-only binding. The diagnostic is delivered to an existing sink, not stored here. */
+export function bindRuntimeOperatorStatements(db: DatabaseSync, notice: (message: string) => void) {
+  let attempt = 0;
+  return bindOperatorStatementTurn(db, {
+    policy: privateOperatorStatementPolicy(db),
+    notice,
+    record: {
+      nextAttempt: () => ++attempt,
+      append: (ordinal, refusal) => ({
+        id: randomUUID(),
+        attempt: ordinal,
+        reason: refusal.reason,
+        position: refusal.offset + 1,
+        source: refusal.source,
+      }),
+    },
+  });
 }
 
 type OperatorOptions = {
@@ -207,8 +230,18 @@ export type OperatorStatementResult =
   | { kind: 'rejected'; diagnostic: StatementDiagnostic }
   | { kind: 'native-exception' | 'failure'; error: Error };
 
-type StatementAttempt = { effect?: OperatorStatementEffect };
+type StatementAttempt = { publicRuntime: boolean; effect?: OperatorStatementEffect };
 class NativeReadOnlyOperatorWrite extends Error {}
+
+function mappedStatementRefusal(error: unknown) {
+  const proof = operatorStatementRefusal(error);
+  if (
+    proof?.kind === 'source-illegal' ||
+    proof?.kind === 'source-runtime' ||
+    proof?.kind === 'business-constraint'
+  )
+    return proof;
+}
 
 function jdbcMethodRejection(
   reason: 'jdbc-query-requires-read' | 'jdbc-update-requires-write',
@@ -236,7 +269,7 @@ export function executeOperatorStatement(
     if (input.resolveTable || input.renderSql)
       throw new Error('Invalid statement execution request.');
     const ordinal = turn.record.nextAttempt();
-    const attempt: StatementAttempt = {};
+    const attempt: StatementAttempt = { publicRuntime: !!turn.notice };
     try {
       const value = executeTableOperator(
         db,
@@ -252,21 +285,23 @@ export function executeOperatorStatement(
       if (value === null || typeof value === 'string') throw new Error('Invalid statement result.');
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
-      const refusal = operatorStatementRefusal(error);
-      if (
-        refusal?.kind === 'source-illegal' ||
-        refusal?.kind === 'source-runtime' ||
-        refusal?.kind === 'business-constraint'
-      ) {
+      const refusal = mappedStatementRefusal(error);
+      if (refusal) {
         const diagnostic = turn.record.append(ordinal, refusal);
         return { kind: 'rejected', diagnostic };
       }
+      // Keep the public bridge's existing ordinary exceptions (e.g. a
+      // cross-DB query); only positive statement evidence yields −1.
+      if (turn.notice && error instanceof Error && !isTerminalHostError(error))
+        return { kind: 'native-exception', error };
       throw error;
     }
   } catch (error) {
     if (error instanceof NativeReadOnlyOperatorWrite) return { kind: 'native-exception', error };
     const failure = terminalHostError(error);
-    if (operatorStatementTurn(db) === turn) statementFailures.set(turn, failure);
+    // The shipped VMs already fence terminal host errors. Do not poison an
+    // idle direct XF310 frame that lent this connection to a finished child.
+    if (!turn.notice && operatorStatementTurn(db) === turn) statementFailures.set(turn, failure);
     return { kind: 'failure', error: failure };
   }
 }
@@ -280,7 +315,9 @@ export function consumeOperatorStatement(
   if ('error' in result) throw result.error;
   try {
     if (result.kind === 'rejected') {
-      processLogs.get(turn)?.(result.diagnostic);
+      const log = processLogs.get(turn);
+      if (log) log(result.diagnostic);
+      else turn.notice?.(formatStatementDiagnostic(result.diagnostic));
       turn.onDiagnostic?.(result.diagnostic);
       return -1;
     }
@@ -291,7 +328,7 @@ export function consumeOperatorStatement(
     return result.value;
   } catch (error) {
     const failure = terminalHostError(error);
-    statementFailures.set(turn, failure);
+    if (!turn.notice) statementFailures.set(turn, failure);
     throw failure;
   }
 }
@@ -313,6 +350,18 @@ export function dispatchTableOperator(
       const operation = input.operation.toLowerCase();
       if (!input.sqlConstructor || !input.sqlText || !isOperatorDml(operation))
         throw terminalHostError(new Error('TableOperator SQL: invalid statement bridge request.'));
+      if (turn.notice) {
+        // Keep malformed/public-policy constructor failures at construction.
+        // Defer a positively proved source rejection to execute, without
+        // granting the raw SQL any replay capability.
+        try {
+          return executeTableOperator(db, document, input, functionId, {
+            statementPolicy: turn.policy,
+          });
+        } catch (error) {
+          if (operatorStatementRefusal(error)?.kind !== 'source-illegal') throw error;
+        }
+      }
       return resolveOperatorWriteConstruction(db, document, input.sqlText, operation);
     }
     if (input.renderSql)
@@ -388,15 +437,36 @@ export function executeTableOperator(
           : table.id === input.table,
       )
     : undefined;
+  const compileRead = (
+    sql: string,
+    origin: SqlInput | undefined,
+    lower: boolean,
+    selected?: string,
+  ) => {
+    const compile = (admit: boolean) =>
+      compileOperatorRead(db, document, sql, origin, lower, admit, selected);
+    if (!attempt?.publicRuntime || writeOperation) return compile(!!attempt);
+    // Keep existing read/authorization exceptions. A candidate for −1 must
+    // additionally pass the admitted-tree check, including erased frame spans.
+    try {
+      return compile(false);
+    } catch (error) {
+      if (!mappedStatementRefusal(error)) throw error;
+      return compile(true);
+    }
+  };
   if (attempt && writeOperation) {
     operatorInputLimit('SQL', text?.length ?? 0);
     operatorInputLimit('addWhere', input.additionalWhere?.length ?? 0);
     operatorInputLimit('keys', input.keys.length);
     operatorInputLimit('values', Object.keys(input.values ?? {}).length);
-    if (constructorTable?.attributes.DB)
+    if (constructorTable?.attributes.DB) {
+      if (attempt.publicRuntime)
+        assertMainWrite(db, document.id, constructorTable, 'TableOperator');
       throw new NativeReadOnlyOperatorWrite(
         'TableOperator SQL: 読み取り専用DBには更新できません。',
       );
+    }
   }
   if (hasReplacement) {
     operatorInputLimit('SQL', text?.length ?? 0);
@@ -445,14 +515,11 @@ export function executeTableOperator(
     const query =
       replay && 'query' in replay
         ? replay.query
-        : compileOperatorRead(
-            db,
-            document,
+        : compileRead(
             text!,
             undefined,
             lowerDecimalReal,
-            !!attempt,
-            constructorTable ? (constructorTable.attributes.DB ?? '') : undefined,
+            constructorTable && (constructorTable.attributes.DB ?? ''),
           );
     if (
       constructorTable &&
@@ -587,16 +654,7 @@ export function executeTableOperator(
           input.additionalWhere,
           `SELECT 1 FROM ${quote(table.id)} WHERE (`,
           false,
-          (sql, origin) =>
-            compileOperatorRead(
-              db,
-              document,
-              sql,
-              origin,
-              false,
-              !!attempt,
-              attempt ? (table.attributes.DB ?? '') : undefined,
-            ),
+          (sql, origin) => compileRead(sql, origin, false, table.attributes.DB ?? ''),
         )
       : null;
   const extraWrite =
@@ -905,6 +963,7 @@ export function executeTableOperator(
     // The admitted logical statement includes all lowered tuples and metadata.
     const savepoint = attempt ? 'operator_' + randomUUID().replaceAll('-', '') : 'xtea_operator';
     db.exec('SAVEPOINT ' + savepoint);
+    let businessComplete = false;
     try {
       // SQLite materializes the entire RETURNING result before yielding its first
       // row. Execute one selected row/VALUES tuple per step inside one SAVEPOINT;
@@ -974,6 +1033,7 @@ export function executeTableOperator(
       const rows = attempt && canStep ? withOperatorBusinessWrite(db, writeRows) : writeRows();
       if (changeCount && changeCount.get()!.n !== initialChanges! + BigInt(rows.length))
         throw terminalHostError(new Error('TableOperator SQL: 更新対象外の変更を記録できません。'));
+      businessComplete = true;
       const auditBefore = attempt ? changedBefore : before;
       const after = operation === 'delete' ? [] : rows;
       for (const row of [...auditBefore, ...after]) {
@@ -1023,6 +1083,8 @@ export function executeTableOperator(
         (error.errcode & 0xff) === 19
       )
         return -1;
+      // Enlisted metadata and RELEASE cannot nominate business rejection.
+      if (attempt && businessComplete) throw terminalHostError(error);
       throw error;
     }
   }

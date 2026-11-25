@@ -8,6 +8,7 @@ import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
 import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
+import { bindRuntimeOperatorStatements } from './application-table-operator';
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
 export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
 import { HostChooser, type HostChooserInput } from './host-chooser';
@@ -363,17 +364,29 @@ export class ProjectStore {
       this.authenticatedContext(project, client);
       if ((this.hostFeedbackGenerations.get(project) ?? 0) !== generation)
         throw new StorageError('実行定義が変更されたため外部処理を停止しました。', 409);
+    };
+    const authorizeExternal = () => {
+      authorize();
       this.hostFeedbackJournal.assertAvailable(project, client);
     };
-    authorize();
+    authorizeExternal();
     presentHostAccess(
       db,
       (item) => {
-        authorize();
+        authorizeExternal();
         this.hostFeedbackJournal.add(project, client, item);
       },
-      authorize,
+      authorizeExternal,
     );
+    bindRuntimeOperatorStatements(db, (message) => {
+      authorize();
+      try {
+        this.hostFeedbackJournal.add(project, client, { message });
+      } catch (error) {
+        // Existing notice delivery is best-effort after the statement rolled back.
+        if (!(error instanceof StorageError) || error.status !== 503) throw error;
+      }
+    });
   }
   hasHostFeedback(project: string, client: string) {
     return this.hostFeedbackJournal.list(project, client).length > 0;

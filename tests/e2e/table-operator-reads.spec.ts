@@ -288,19 +288,52 @@ test('private owner-close oracle: native null, caught dereference, and sticky XF
   }
 });
 
-test('retained TableOperator rejection is atomic across a reply and the legacy log is unchanged', async ({
+test('public TableOperator continues after raw and replay rejections across start and reply', async ({
   page,
 }) => {
-  const f = executionFixture('StatementReplyLegacy');
+  const f = executionFixture('StatementReply');
+  f.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+  const other = newTable('OtherRows', 'Different constructor target');
+  other.fields = structuredClone(f.table.fields);
+  other.keys = structuredClone(f.table.keys);
+  f.document.tables.push(other);
   f.root.scripts[0]!.text = `
     const t='${f.table.id}';
-    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (1,10)').execute();
+    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
     const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
+    const first=partial.execute();
+    const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
     const replay=instance.createTableOperator('Insert',t);
     replay.setValueOf('ID',1); replay.setValueOf('COUNT',99); replay.setSqlText(replay.getSqlText());
-    instance.returnMap.put('RESULTS',[partial.execute(), replay.execute()]);
-    const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
-    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
+    const bad=instance.createTableOperator('SELECT ROW_NUMBER() OVER (ORDER BY ID) FROM '+t);
+    instance.returnMap.put('RESULTS',[first, replay.execute(), bad.execute()]);
+    const cast=instance.createTableOperator('SELECT CAST(AMOUNT AS REAL) AS R FROM '+t+' WHERE ID=1');
+    const n=cast.execute();
+    instance.returnMap.put('REAL',[n, cast.next(), Number(cast.getValueOf('R'))]);
+    const withRead=session.createTableOperator('WITH Q(V) AS (SELECT ID FROM '+t+') SELECT V FROM Q WHERE V=1');
+    instance.returnMap.put('WITH_COUNT',withRead.execute());
+    const replacement=instance.createTableOperator('Update','${other.id}');
+    replacement.addKeyValue('MISSING',99);
+    replacement.setSqlText('DELETE FROM '+t+' WHERE ID=9');
+    instance.returnMap.put('DELETED',replacement.execute());
+    session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
+  `;
+  f.table.scripts.push({
+    id: 'statementNotice',
+    name: 'statementNotice',
+    phase: '',
+    event: 'BR',
+    attributes: {},
+    text: `const op=session.createTableOperator('SELECT ROW_NUMBER() OVER (ORDER BY ID) FROM ${f.table.id}');
+      if(op.execute()!==-1) throw Error('expected standalone rejection');`,
+  });
+  f.child.scripts[0]!.text = `
+    const t='${f.table.id}';
+    const sql=instance.parmMap.get('D16')
+      ? 'SELECT NOTE FROM '+t+' UNION DISTINCT SELECT NOTE FROM '+t
+      : 'INSERT INTO '+t+' (ID,"COUNT") VALUES (40,40)';
+    try { instance.createTableOperator(sql).execute(); } catch(e) {}
+    try { instance.commit(); } catch(e) {}
   `;
   const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
   expect(created.ok()).toBe(true);
@@ -320,13 +353,32 @@ test('retained TableOperator rejection is atomic across a reply and the legacy l
       })
     ).ok(),
   ).toBe(true);
-  const start = await page.request.post(base + '/execute/' + f.root.id + '/start', {
-    data: { requestId: randomUUID(), parameters: {}, definitionRevision: 1 },
-  });
-  expect(start.ok()).toBe(true);
-  const waiting = await start.json();
+  const dbPath = join(e2eDataRoot(), project.id, 'data.sqlite3');
+  const fixtureDb = new DatabaseSync(dbPath);
+  const physical =
+    '"' +
+    String(
+      fixtureDb
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+        .get(f.document.id, f.table.id)!.physical,
+    ).replaceAll('"', '""') +
+    '"';
+  try {
+    fixtureDb.exec(`INSERT INTO ${physical} (ID,"COUNT") VALUES (9,90)`);
+  } finally {
+    fixtureDb.close();
+  }
+  const start = async (fn: string, parameters = {}) => {
+    const response = await page.request.post(base + '/execute/' + fn + '/start', {
+      data: { requestId: randomUUID(), parameters, definitionRevision: 1 },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as ExecutionState;
+  };
+  const waiting = await start(f.root.id);
   expect(waiting).toMatchObject({ status: 'waiting', commits: 0 });
-  const data = { stepId: waiting.pending.stepId, cancel: false, choice: 0, values: {} };
+  expect(waiting.logs).toEqual([expect.stringContaining('primary-key')]);
+  const data = { stepId: waiting.pending!.stepId, cancel: false, choice: 0, values: {} };
   const reply = async () => {
     const response = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
       data,
@@ -335,26 +387,69 @@ test('retained TableOperator rejection is atomic across a reply and the legacy l
     return response.json();
   };
   const done = await reply();
-  expect(done).toMatchObject({ status: 'completed', commits: 1, result: { RESULTS: [-1, -1] } });
-  expect(done.logs.join('\n')).not.toContain('primary-key'); // The private statement record is not activated.
+  expect(done).toMatchObject({
+    status: 'completed',
+    commits: 1,
+    result: { RESULTS: [-1, -1, -1], REAL: [1, true, 16777216], WITH_COUNT: 1, DELETED: 1 },
+    logs: [
+      waiting.logs[0],
+      expect.stringContaining('primary-key'),
+      expect.stringContaining('derby-window-form'),
+    ],
+  });
+  expect(new Set(done.logs).size).toBe(3);
   expect(await reply()).toEqual(done);
-  const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), { readOnly: true });
+  const d16 = await start(f.child.id, { D16: true });
+  expect(d16).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('文字列の集合演算'),
+  });
+  expect(d16.logs).toEqual([]);
+  const auditDb = new DatabaseSync(dbPath);
   try {
-    const physical = String(
-      db
-        .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
-        .get(f.document.id, f.table.id)!.physical,
-    );
-    expect(
-      db.prepare('SELECT ID FROM "' + physical.replaceAll('"', '""') + '" ORDER BY ID').all(),
-    ).toEqual([{ ID: 1 }, { ID: 3 }]);
+    auditDb.exec(`CREATE TRIGGER broken_audit BEFORE INSERT ON xtea_app_history
+      BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`);
+  } finally {
+    auditDb.close();
+  }
+  const hostFault = await start(f.child.id);
+  expect(hostFault).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('audit unavailable'),
+  });
+  expect(hostFault.logs).toEqual([]);
+  const url = base + '/execute';
+  expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({ entries: [] });
+  const record = await page.request.post(url + '/' + f.document.id + '_Edit/record', {
+    data: { ID: '1' },
+  });
+  expect(record.ok(), await record.text()).toBe(true);
+  expect(await record.json()).toMatchObject({ key: { ID: '1' } });
+  expect(record.headers()['x-xtea-host-feedback']).toBe('1');
+  expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({
+    entries: [
+      expect.objectContaining({
+        kind: 'message',
+        message: expect.stringContaining('derby-window-form'),
+      }),
+    ],
+  });
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    expect(db.prepare(`SELECT ID,"COUNT" FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, COUNT: 10 },
+      { ID: 3, COUNT: 30 },
+    ]);
     expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
       { operation: 'operator-insert' },
+      { operation: 'operator-delete' },
       { operation: 'operator-insert' },
     ]);
     expect(
       db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
-    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }]);
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }, { record_key: '["9"]' }]);
   } finally {
     db.close();
   }

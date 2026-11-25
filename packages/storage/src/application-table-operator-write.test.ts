@@ -208,8 +208,8 @@ function setup(
           if (p.get('MODE')==='Update') op.addValue('NOTE','changed');
           op.addWhere(p.get('SQL'));
         }
-        if (op) op.execute();
-      } catch (e) { instance.returnMap.put('CAUGHT', /ordinary caught error|DECIMALを浮動小数点/.test(String(e))); }
+        if (op) instance.returnMap.put('COUNT',op.execute());
+      } catch (e) { instance.returnMap.put('CAUGHT', /ordinary caught error/.test(String(e))); }
       try { instance.commit(); } catch (e) {}
     `,
       },
@@ -1932,7 +1932,7 @@ test('XF000 cannot commit after computed binary or translator budget refusals', 
     true,
   );
   try {
-    db.exec(`INSERT INTO ${physical}(ID,K) VALUES (1,X'01'),(2,X'0120')`);
+    db.exec(`INSERT INTO ${physical}(ID,K,AMOUNT) VALUES (1,X'01','16777217.00'),(2,X'0120',NULL)`);
     const snapshot = () =>
       [physical, 'xtea_app_history', 'xtea_app_versions'].map((name) =>
         db.prepare('SELECT * FROM ' + name + ' ORDER BY rowid').all(),
@@ -2100,10 +2100,13 @@ test('XF000 cannot commit after computed binary or translator budget refusals', 
     ).toMatchObject({
       status: 'completed',
       commits: 1,
-      result: { CAUGHT: true },
+      result: { COUNT: 1 },
     });
     const after = snapshot();
-    expect(after.map((rows, i) => rows.length - before[i]!.length)).toEqual([1, 1, 1]);
+    expect(after.map((rows, i) => rows.length - before[i]!.length)).toEqual([1, 2, 2]);
+    expect(db.prepare(`SELECT AMOUNT FROM ${physical} WHERE ID=1`).get()).toEqual({
+      AMOUNT: '16777216.00',
+    });
     expect(db.prepare(`SELECT ID FROM ${physical} WHERE ID=99`).get()).toEqual({ ID: 99 });
   } finally {
     await store.closeExecutions();
@@ -2145,6 +2148,37 @@ function decimalRealFixture(imported: boolean) {
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
   return { db, document, table, physical: quote(physicalTable(db, document.id, table.id)) };
 }
+
+test('public raw write construction defers a proved Derby rejection to execute', async () => {
+  const { db, table, physical, start, store } = setup(
+    'TypedPublicWrite',
+    (table) => {
+      table.fields.push({ ...newField('K', 'Bytes'), type: 'VARCHAR FOR BIT DATA', size: 12 });
+    },
+    true,
+  );
+  try {
+    db.exec(`INSERT INTO ${physical}(ID,K) VALUES (1,X'01')`);
+    const result = await start(`UPDATE ${table.id} SET ID=CAST(K AS INTEGER) WHERE ID=1`);
+    expect(result, result.error).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { COUNT: -1 },
+      logs: [expect.stringContaining('binary-cast-type')],
+    });
+    expect(result.result).not.toHaveProperty('CAUGHT');
+    expect(db.prepare(`SELECT ID FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1 },
+      { ID: 99 },
+    ]);
+    expect(db.prepare('SELECT record_key FROM xtea_app_versions').all()).toEqual([
+      { record_key: '["99"]' },
+    ]);
+  } finally {
+    await store.closeExecutions();
+    db.close();
+  }
+});
 
 test.each([false, true])(
   'FIX-1124c 1b2 private isolated CAST, native values and commit effects (imported=%s)',

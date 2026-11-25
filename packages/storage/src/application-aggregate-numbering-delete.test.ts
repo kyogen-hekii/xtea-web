@@ -3584,7 +3584,7 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       try {
         ${
           sql
-            ? `instance.createTableOperator(${JSON.stringify(sql)}).execute();`
+            ? `instance.returnMap.put('SQL_COUNT',instance.createTableOperator(${JSON.stringify(sql)}).execute());`
             : kind === 'ordinary'
               ? 'JSON.stringify({n:1n},["n"]);'
               : `var actual=JSON.stringify({n:${kind === 'root' ? 'instance.parmMap.get("EXACT")' : '{toJSON:function(){return instance.parmMap.get("EXACT");}}'}},["n"]);
@@ -3618,12 +3618,21 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       draft.rows[0]!.operation = 'delete';
       state = await f.reply(state, { action: 'check', aggregate: draft });
     }
-    if (!sql) {
+    if (!sql || kind === 'SELECT') {
       if (kind === 'retained') {
         expect(dialog(state).message).toContain('まだ保存');
         await f.reply(state, { cancel: true });
       } else expect(state.status, state.error).toBe('completed');
       const after = f.raw();
+      if (kind === 'SELECT') {
+        expect(state).toMatchObject({
+          commits: 1,
+          result: { SQL_COUNT: -1 },
+          logs: [expect.stringContaining('scalar-cardinality')],
+        });
+        expect(after.header).toEqual(baseline.header);
+        expect(after.rows).toEqual(baseline.rows);
+      }
       expect(after.versions.filter((row) => row.table_id === log.id)).toHaveLength(
         kind === 'ordinary' ? 2 : 1,
       );
@@ -3636,7 +3645,7 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       expect(state).toMatchObject({
         status: 'failed',
         commits: 0,
-        error: expect.stringContaining(kind === 'SELECT' ? '複数行' : '単一表'),
+        error: expect.stringContaining('単一表'),
       });
       expect(f.raw()).toEqual(baseline);
     }

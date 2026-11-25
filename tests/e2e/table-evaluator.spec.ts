@@ -5,6 +5,7 @@ import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 import { newField, newFunction, newTable, type ApplicationDefinition } from '@xtea/model';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -217,6 +218,106 @@ test('definition-driven Evaluator runs from browser with range, preview, conflic
     'BrowserEval_Rows.NOTE': 'from browser',
   });
   expect(errors).toEqual([]);
+});
+
+test('mapped Evaluator INSERT returns −1 without AC or rolling back before-rule work', async ({
+  page,
+}) => {
+  const f = executionFixture('EvaluatorStatement');
+  const t = f.table.id;
+  f.table.scripts = [
+    {
+      id: 'before',
+      name: 'before',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `instance.createTableOperator(${JSON.stringify(`INSERT INTO ${t} (ID,"COUNT",NOTE) VALUES (1,10,'before')`)}).execute();`,
+    },
+    {
+      id: 'after',
+      name: 'after',
+      event: 'AC',
+      phase: '',
+      attributes: {},
+      text: "throw Error('unexpected AC');",
+    },
+  ];
+  f.root.scripts[0]!.text = `
+    const e=instance.createTableEvaluator('${t}');
+    e.setValueOf('${t}_ID',2); e.setValueOf('${t}_COUNT',20); e.setValueOf('${t}_NOTE','taken');
+    instance.returnMap.put('COUNT',e.insert());
+    const d=session.getOptionDialog(); d.addOption('Commit'); d.request('Commit surviving work');
+    const b=session.createTableOperator('INSERT INTO ${t} (ID,"COUNT") VALUES (3,30)');
+    instance.returnMap.put('B',b.execute()); instance.commit();
+  `;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: f.document.id } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+  try {
+    const physical =
+      '"' +
+      String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(f.document.id, t)!.physical,
+      ).replaceAll('"', '""') +
+      '"';
+    db.exec(
+      `CREATE UNIQUE INDEX actual_note ON ${physical}(NOTE); INSERT INTO ${physical}(ID,"COUNT",NOTE) VALUES (9,90,'taken');`,
+    );
+    const start = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+      data: { requestId: randomUUID(), parameters: {}, definitionRevision: 1 },
+    });
+    expect(start.ok()).toBe(true);
+    const waiting = await start.json();
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      commits: 0,
+      logs: [expect.stringContaining('unique')],
+    });
+    expect(db.prepare(`SELECT ID FROM ${physical} ORDER BY ID`).all()).toEqual([{ ID: 9 }]);
+    const reply = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
+      data: { stepId: waiting.pending.stepId, cancel: false, choice: 0, values: {} },
+    });
+    expect(reply.ok()).toBe(true);
+    expect(await reply.json()).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      logs: waiting.logs,
+      result: { COUNT: -1, B: 1 },
+    });
+    expect(db.prepare(`SELECT ID,NOTE FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, NOTE: 'before' },
+      { ID: 3, NOTE: null },
+      { ID: 9, NOTE: 'taken' },
+    ]);
+    expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-insert' },
+      { operation: 'operator-insert' },
+    ]);
+    expect(
+      db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }]);
+  } finally {
+    db.close();
+  }
 });
 
 for (const outcome of ['preview', 'save', 'lateFailure'] as const)

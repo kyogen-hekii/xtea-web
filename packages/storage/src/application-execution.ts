@@ -2345,6 +2345,7 @@ export class ScriptExecution {
   private transactionFailure?: Error;
   private terminalHostFailure?: Error;
   private readonly statementTurn;
+  private releaseStatementLog?: () => void;
   /** Native catches show an error independently of their returned Map99. */
   private readonly exceptionDiagnostics = new Set<string>();
   private assertTransactionOwner() {
@@ -3248,12 +3249,6 @@ export class ScriptExecution {
       logs: [],
     };
     this.statementTurn = operatorStatementTurn(db);
-    if (this.statementTurn)
-      bindOperatorStatementLog(this.statementTurn, (entry) => {
-        this.appendLog(formatStatementDiagnostic(entry));
-        if (!this.state.console && !this.retainedConsoleRecord)
-          while (this.state.logs.length > 200) this.deleteLog(0);
-      });
     this.checkpoint = structuredClone(session);
     if (authorizationHook) bindTransactionGuard(db, () => this.authorize('commit'));
     bindSession(db, session, this.document, preparation);
@@ -3264,6 +3259,12 @@ export class ScriptExecution {
   }
 
   start(): Promise<ExecutionState> {
+    if (this.statementTurn)
+      this.releaseStatementLog = bindOperatorStatementLog(this.statementTurn, (entry) => {
+        this.appendLog(formatStatementDiagnostic(entry));
+        if (!this.state.console && !this.retainedConsoleRecord)
+          while (this.state.logs.length > 200) this.deleteLog(0);
+      });
     this.attachHostAccess();
     const result = this.next.promise;
     this.resetTimerExpiry();
@@ -6854,6 +6855,8 @@ export class ScriptExecution {
         error: failure instanceof Error ? failure.message : '処理に失敗しました。',
       };
     } finally {
+      // A direct aggregate frame can reuse the connection after its child exits.
+      this.releaseStatementLog?.();
       this.releaseHostAccess();
       clearTimeout(this.timer);
       if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();

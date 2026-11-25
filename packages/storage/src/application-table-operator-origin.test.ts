@@ -1509,7 +1509,7 @@ test('FIX-1124b 1a r4: duplicate CTE declarations keep the public unresolved dia
   }
 });
 
-test('FIX-1124b 1a: the classifier is private and the old public host entries are unchanged', () => {
+test('FIX-1124b 1a: the construction classifier stays private after statement activation', () => {
   const f = authoredFixture();
   try {
     // Old guest entry: the public WITH still constructs and executes through
@@ -1554,14 +1554,13 @@ test('FIX-1124b 1a: the classifier is private and the old public host entries ar
         readFileSync(path, 'utf8').includes('classifyTableOperatorConstruction'),
     );
   expect(offenders).toEqual([]);
-  // Neither 1a construction nor 1c statement dispatch is activated. The
-  // shared raw/replay adapter falls through to the old executor with no turn;
-  // generated Evaluator code selects its own unchanged legacy call.
+  // FIX-1124c selects the execution contract at the host connection, not
+  // the construction classifier or an owner policy at a guest entry point.
   const self = readFileSync(definition, 'utf8');
   expect(self.match(/classifyTableOperatorConstruction/g)).toEqual([
     'classifyTableOperatorConstruction',
   ]);
-  expect(self.match(/bindOperatorStatementTurn/g)).toEqual(['bindOperatorStatementTurn']);
+  expect(self).toContain('export function bindRuntimeOperatorStatements');
   expect(self).toContain(
     'const result = executeTableOperator(db, document, input, functionId, { replay });',
   );
