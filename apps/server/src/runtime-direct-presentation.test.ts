@@ -535,7 +535,13 @@ test.each(
         'eof',
         ...(bypass
           ? []
-          : ['history', 'reclaim', 'revoke', 'shutdown', ...(runtime ? ['logout'] : [])]),
+          : [
+              'history',
+              'reclaim',
+              'revoke',
+              'shutdown',
+              ...(runtime ? ['logout', 'retry-swap'] : []),
+            ]),
       ].map((mode) => ({ runtime, bypass, mode })),
     ),
   ),
@@ -550,7 +556,7 @@ test.each(
     const write = (sql: string) =>
       `if(instance.createTableOperator(${JSON.stringify(sql)}).execute()!==1)throw Error('effect');`;
     const last = bypass ? 2 : 51;
-    const conflictMode = ['conflict', 'revoke', 'shutdown', 'logout'].includes(mode);
+    const conflictMode = ['conflict', 'revoke', 'shutdown', 'logout', 'retry-swap'].includes(mode);
     const commit = mode === 'commit' || conflictMode;
     const short = newFunction('W2_SHORT', f.table, 'XF100');
     short.attributes.InitialReadCount = '100';
@@ -591,7 +597,7 @@ test.each(
       ${
         commit
           ? `try { instance.commit(); } catch(e) { session.setAttribute('W2_CATCH','yes');throw e; } finally { session.setAttribute('W2_FINALLY','yes'); }
-        ${write('INSERT INTO W2_EFFECT (ID, "COUNT", NOTE) VALUES (3,3,\'B\')')}`
+        ${mode === 'retry-swap' ? '' : write('INSERT INTO W2_EFFECT (ID, "COUNT", NOTE) VALUES (3,3,\'B\')')}`
           : ''
       }
     }
@@ -961,6 +967,7 @@ test.each(
           expect(receipts()).toEqual([]);
           return;
         }
+        if (mode === 'retry-swap') expect((await rootStart(headers)).status).toBe(409);
         // The real port validates against the exact committed baseline on retry.
         mayRetry = true;
         expect(await (await get('next', suffix, 'still-conflicted')).json()).toEqual(conflict);
@@ -1003,6 +1010,44 @@ test.each(
           after.mockRestore();
         }
         const heldPage = await second.clone().json();
+        if (mode === 'retry-swap') {
+          const lastPage = await get('tail', '&more=true&offset=100');
+          expect(lastPage.status, await lastPage.clone().text()).toBe(200);
+          expect(await lastPage.json()).toMatchObject({ hasMore: false });
+          // A peer receipt forces an actual new reader for the same search.
+          expect(await (await rootStart(other, 'write')).json()).toMatchObject({
+            status: 'completed',
+            commits: 1,
+          });
+          const rules = vi.spyOn(RuleExecution.prototype, 'evaluateAsync');
+          const checkpoints = vi.spyOn(entry.port, 'commit');
+          try {
+            const fresh = await get('fresh');
+            expect(fresh.status, await fresh.clone().text()).toBe(200);
+            expect(rules).toHaveBeenCalled();
+            rules.mockClear();
+            expect(checkpoints).not.toHaveBeenCalled();
+            const afterSwap = snapshot(observer);
+            const committed = receipts();
+            expect((await get('next', suffix, 'resolved', other)).status).toBe(409);
+            expect((await get('wrong-operation', suffix, 'resolved')).status).toBe(409);
+            expect((await get('next', '&more=true&offset=49', 'resolved')).status).toBe(409);
+            mayRetry = false;
+            expect((await get('next', suffix, 'resolved')).status).toBe(401);
+            mayRetry = true;
+            const resend = await get('next', suffix, 'resolved');
+            expect(resend.status, await resend.clone().text()).toBe(200);
+            expect(await resend.json()).toEqual(heldPage);
+            expect(rules).not.toHaveBeenCalled();
+            expect(checkpoints).not.toHaveBeenCalled();
+            expect(snapshot(observer)).toEqual(afterSwap);
+            expect(receipts()).toEqual(committed);
+          } finally {
+            rules.mockRestore();
+            checkpoints.mockRestore();
+          }
+          return;
+        }
         let releaseLater!: () => void, reachedLater!: () => void;
         const laterHold = new Promise<void>((done) => {
           releaseLater = done;

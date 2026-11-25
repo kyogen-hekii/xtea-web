@@ -685,6 +685,159 @@ test.each([false, true])(
   30000,
 );
 
+test.each(['own-commit', 'rolled-back', 'pending'] as const)(
+  'W2 HTTP list refresh after %s',
+  async (mode) => {
+    const f = executionFixture('ListRefresh');
+    const list = f.document.functions.find(({ type }) => type === 'XF100')!;
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    const tableId = f.table.id;
+    const own = mode === 'own-commit';
+    if (own)
+      list.scripts = [
+        {
+          ...f.root.scripts[0]!,
+          event: 'BR',
+          text: `
+        var op=instance.createTableOperator('Update','${tableId}');
+        op.addKeyValue('ID',1); op.setValueOf('COUNT',Number(session.getAttribute('counter')||1)+1);
+        if(op.execute()!==1) throw Error('counter update');
+        session.setAttribute('counter',String(Number(session.getAttribute('counter')||1)+1));
+        instance.commit();`,
+        },
+      ];
+    f.root.scripts[0]!.text = `
+      if (instance.parmMap.get('MODE')==='external') {
+        var write=session.createTableOperator('Insert','${tableId}');
+        write.setValueOf('ID',3);write.setValueOf('COUNT',3);write.setValueOf('NOTE','peer');
+        if(write.execute()!==1) throw Error('peer insert');
+      } else if (instance.parmMap.get('MODE')==='pending') {
+        var write=instance.createTableOperator('Update','${tableId}');
+        write.addKeyValue('ID',1);write.setValueOf('NOTE','pending');
+        if(write.execute()!==1) throw Error('pending update');
+      }
+      instance.returnMap.put('SESSION',session.getSessionID());`;
+    const h = await fixture(f);
+    try {
+      for (const id of own ? ['1'] : ['1', '2'])
+        h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: id, NOTE: `seed ${id}` },
+        });
+      const login = await h.login();
+      const tab = () => ({
+        ...json({}, `${login.cookie}; xtea-runtime=${randomUUID()}`).headers,
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': login.body.runtimeLifetime,
+      });
+      const selected = tab(),
+        peer = tab();
+      const base = `${origin}/api/projects/${h.id}/execute`;
+      const search = randomUUID();
+      const get = (op: string, id = search) =>
+        h.app.request(`${base}/${list.id}/records?refresh=${id}`, {
+          headers: { ...selected, 'x-xtea-list-operation': op },
+        });
+      const first = await get('first');
+      expect(first.status, await first.clone().text()).toBe(200);
+      const original = await first.json();
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const physical = q(physicalTable(db, f.document.id, tableId));
+      const snapshot = (connection: DatabaseSync) =>
+        connection.prepare(`SELECT ID,COUNT,NOTE FROM ${physical} ORDER BY ID`).all();
+      const effects = () => ({
+        rows: snapshot(db),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        receipts: db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all(),
+      });
+      const initial = effects();
+      if (own) {
+        expect(initial.rows).toEqual([{ ID: 1, COUNT: 2, NOTE: 'seed 1' }]);
+        expect(initial.audit).toHaveLength(2);
+        expect(initial.receipts).toHaveLength(1);
+        const again = await get('again');
+        expect(again.status, await again.clone().text()).toBe(200);
+        expect(await again.json()).toEqual(original);
+        expect(effects()).toEqual(initial);
+        return;
+      }
+      const start = async (headers: typeof selected, mode: string) => {
+        const res = await h.app.request(`${base}/${f.root.id}/start`, {
+          ...json({ requestId: randomUUID(), definitionRevision: 1, parameters: { MODE: mode } }),
+          headers,
+        });
+        const state = await res.json();
+        expect(state, JSON.stringify(state)).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { SESSION: expect.any(String) },
+        });
+        return state.result.SESSION as string;
+      };
+      const session = await start(selected, mode);
+      const registration = h.store.sessionWorkspaces.lookup(session)!;
+      if (mode === 'rolled-back') {
+        // Use the real workspace ledger, and force SQLite to count a first row
+        // before the second fails. Roll the whole statement savepoint back.
+        const loan = registration.coordinator.borrow(randomUUID());
+        if (loan.kind !== 'owned') throw new Error('Expected the selected workspace');
+        try {
+          registration.coordinator.manual(loan.owner, (view) => {
+            view.exec('SAVEPOINT test_statement');
+            try {
+              expect(() =>
+                view.exec(
+                  `UPDATE OR FAIL ${physical} SET "COUNT" = CASE ID WHEN 1 THEN 9 ELSE NULL END WHERE ID BETWEEN 1 AND 2`,
+                ),
+              ).toThrow(/NOT NULL/);
+              expect(snapshot(view)[0]?.COUNT).toBe(9);
+            } finally {
+              view.exec('ROLLBACK TO test_statement; RELEASE test_statement');
+            }
+          });
+        } finally {
+          expect(registration.coordinator.retire(loan.owner).kind).toBe('returned');
+        }
+      }
+      const privateImage = () => {
+        const loan = registration.coordinator.borrow(randomUUID());
+        if (loan.kind !== 'owned') throw new Error('List left an active borrow');
+        try {
+          return registration.coordinator.manual(loan.owner, (view) => ({
+            rows: snapshot(view),
+            changes: view.prepare('SELECT total_changes() AS n').get()!.n,
+          }));
+        } finally {
+          expect(registration.coordinator.retire(loan.owner).kind).toBe('returned');
+        }
+      };
+      const pending = privateImage();
+      expect(pending.changes).toBeGreaterThan(0); // Even the rolled-back tuple was counted.
+      expect(pending.rows).toEqual(
+        initial.rows.map((row) =>
+          mode === 'pending' && row.ID === 1 ? { ...row, NOTE: 'pending' } : row,
+        ),
+      );
+      expect(effects()).toEqual(initial);
+      await start(peer, 'external');
+      const outside = effects();
+      const fresh = await get('fresh', randomUUID());
+      if (mode === 'pending') {
+        expect(fresh.status).toBe(409);
+        expect(privateImage()).toEqual(pending);
+        expect(await (await get('first')).json()).toEqual(original);
+      } else {
+        expect(fresh.status, await fresh.clone().text()).toBe(200);
+        expect((await fresh.json()).records.at(-1).values[`${tableId}.NOTE`]).toBe('peer');
+      }
+      expect(effects()).toEqual(outside);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
 test.each(['end', 'logout', 'hidden-conflict'] as const)(
   'W3 detached Repeat lifecycle over HTTP: %s',
   async (mode) => {

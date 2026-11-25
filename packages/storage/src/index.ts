@@ -33,9 +33,25 @@ type WorkspaceListEntry = {
   ownership: CachedListOwner;
   operations: Set<string>;
   readerOperations: Set<string>;
+  retryDeliveries: Map<string, WorkspaceListRetryDelivery>;
+  dispatch: (
+    input: CachedListRequest['query'],
+    operationId: string,
+    ownership: CachedListOwner,
+    retry: { id: string; checkpointId: string } | undefined,
+    remember: boolean,
+  ) => { result: Promise<WorkspaceListReply>; conflict: WorkspaceMergeConflict | undefined };
   turn?: object;
   expiry?: ReturnType<typeof setTimeout>;
   disposal?: Promise<void>;
+};
+
+type WorkspaceListRetryDelivery = {
+  operationId: string;
+  input: CachedListRequest['query'];
+  remember: boolean;
+  conflict: WorkspaceMergeConflict;
+  reply: WorkspaceListReply;
 };
 
 type LogoutState = {
@@ -214,7 +230,9 @@ import {
   type CachedListOwner,
   type CachedListReply,
   type CachedListRequest,
+  type WorkspaceListReply,
 } from './application-list-invocation';
+import { workspaceAccounting } from './sqlite-workspace-view';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
 import { getFilterValueMap, saveFilterValues } from './application-filter-history';
 import type { ReportAdapters } from './application-report-text';
@@ -676,15 +694,21 @@ export class ProjectStore {
     this.invalidateListings((entry, key) => entry.project === project && key !== origin);
     scope.observed = change;
   }
-  private invalidateListingCache(project: string, client?: string) {
+  private invalidateListingCache(
+    project: string,
+    client?: string,
+    rebasedOrigin?: CachedListOwner['coordinator'],
+  ) {
     // Mark the W2 reader, rather than dropping its frozen cursor, retry or
     // last delivery. A distinct head read below starts a new snapshot.
     if (this.#workspaceEnabled) {
       for (const [key, session] of this.sessions) {
         if (client ? key !== client + ':' + project : !key.endsWith(':' + project)) continue;
         const workspace = this.sessionWorkspaces.lookup(session.id);
-        if (workspace && this.workspaceListSearches.has(workspace.coordinator))
-          this.staleWorkspaceListImages.add(workspace.coordinator);
+        if (!workspace || !this.workspaceListSearches.has(workspace.coordinator)) continue;
+        if (workspace.coordinator === rebasedOrigin)
+          this.staleWorkspaceListImages.delete(workspace.coordinator);
+        else this.staleWorkspaceListImages.add(workspace.coordinator);
       }
     }
     this.invalidateListings(
@@ -2325,6 +2349,10 @@ export class ProjectStore {
       // refused above. The old frame never authorizes a subsequent write.
       const idleAggregate = this.workspaceAggregates.get(sessionKey);
       if (idleAggregate && !idleAggregate.owner.ended) this.retireWorkspaceAggregate(sessionKey);
+      // A displayed list can likewise keep a physical cursor between windows.
+      // Active/conflicted reads were refused before reaching this handoff.
+      if (this.workspaceLists.get(sessionKey)?.reader.needsReturn)
+        this.evictWorkspaceList(id, client);
       const appliedGeneration = this.hostFeedbackGenerations.get(id);
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
@@ -3048,6 +3076,7 @@ export class ProjectStore {
     authorizeFunction();
     const { refresh, remember, sort, ...rest } = query;
     const input = { ...rest, ...(sort ? { sort } : {}) };
+    const rememberSearch = !!refresh && (remember === true || remember === 'true');
     const searchId = JSON.stringify([
       fn,
       refresh ?? null,
@@ -3086,8 +3115,26 @@ export class ProjectStore {
       entry.reader.functionId === fn
         ? entry
         : undefined;
+    const stale = () => new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+    if (matching && retry) {
+      const saved = matching.retryDeliveries.get(retry.id);
+      if (saved) {
+        if (
+          saved.operationId !== operationId ||
+          saved.remember !== rememberSearch ||
+          saved.conflict.checkpoint.checkpointId !== retry.checkpointId ||
+          !isDeepStrictEqual(saved.input, input)
+        )
+          throw stale();
+        matching.ownership.authorize(fn);
+        this.authorizeWorkspaceListRetry(project, client, fn, saved.conflict);
+        return structuredClone(saved.reply);
+      }
+      if (matching.retryDeliveries.size >= 10_000)
+        throw new StorageError('一覧の操作数が上限を超えました。', 409);
+    }
     if (matching?.operations.has(operationId) && !matching.readerOperations.has(operationId))
-      throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+      throw stale();
     const renew =
       matching &&
       this.staleWorkspaceListImages.has(matching.ownership.coordinator) &&
@@ -3145,6 +3192,8 @@ export class ProjectStore {
           409,
         );
       const operations = renew?.operations ?? new Set<string>();
+      const retryDeliveries =
+        renew?.retryDeliveries ?? new Map<string, WorkspaceListRetryDelivery>();
       if (operations.size >= 10_000)
         throw new StorageError('一覧の操作数が上限を超えました。', 409);
       if (this.staleWorkspaceListImages.has(coordinator)) {
@@ -3163,6 +3212,9 @@ export class ProjectStore {
         )
           throw new StorageError('認証セッションが終了しました。', 401);
       };
+      // Retry admission is synchronous, before the reader yields its delivery.
+      // Export only trusted conflict provenance and the reply, not the old VM.
+      let admittedConflict: WorkspaceMergeConflict | undefined;
       const reader = new OwnedListInvocation(
         coordinator,
         fn,
@@ -3176,14 +3228,13 @@ export class ProjectStore {
             bindTransactionGuard(view, authorize);
           },
           authorizeRetry: (conflict) => {
-            if (
-              this.#authorizeWorkspaceRetry?.({ project, client, functionId: fn, conflict }) !==
-              true
-            )
-              throw new StorageError('確定の再試行は許可されていません。', 401);
+            this.authorizeWorkspaceListRetry(project, client, fn, conflict);
+            admittedConflict = conflict;
           },
           onReceipt: (receipt) => {
-            if (receipt.changedRows) this.invalidateListingCache(project);
+            // This checkpoint has already replaced the originating SQL image.
+            if (receipt.changedRows) this.invalidateListingCache(project, undefined, coordinator);
+            else this.staleWorkspaceListImages.delete(coordinator);
           },
           onNativeClose: (returnCode) =>
             registration.login?.lifecycle.observeFunctionClose({ functionId: fn, returnCode }),
@@ -3228,6 +3279,14 @@ export class ProjectStore {
         reader,
         operations,
         readerOperations: new Set(),
+        retryDeliveries,
+        dispatch: (input, operationId, ownership, retry, remember) => {
+          admittedConflict = undefined;
+          const result = reader.workspaceQuery(input, operationId, ownership, retry, remember);
+          const conflict = admittedConflict;
+          admittedConflict = undefined;
+          return { result, conflict };
+        },
         ownership: { coordinator, authorize, currentView: () => registration.view },
       };
       this.workspaceLists.set(key, entry);
@@ -3246,7 +3305,7 @@ export class ProjectStore {
     entry.operations.add(operationId);
     entry.readerOperations.add(operationId);
     try {
-      return await reader.workspaceQuery(
+      const { result, conflict } = entry.dispatch(
         input,
         operationId,
         {
@@ -3257,8 +3316,19 @@ export class ProjectStore {
           },
         },
         retry,
-        !!refresh && (remember === true || remember === 'true'),
+        rememberSearch,
       );
+      const reply = await result;
+      if (retry && conflict && !entry.retryDeliveries.has(retry.id)) {
+        entry.retryDeliveries.set(retry.id, {
+          operationId,
+          input: structuredClone(input),
+          remember: rememberSearch,
+          conflict,
+          reply: structuredClone(reply),
+        });
+      }
+      return reply;
     } finally {
       if (turn && entry.turn === turn && !reader.workspacePending) {
         entry.turn = undefined;
@@ -3281,9 +3351,19 @@ export class ProjectStore {
     }
   }
 
-  /** A replacement reader needs a current SQL image, not just a new cursor.
-   * Never implicitly merge or rewind manual work. SQLite's monotonic change
-   * count is a conservative proof that the private connection has not written. */
+  private authorizeWorkspaceListRetry(
+    project: string,
+    client: string,
+    functionId: string,
+    conflict: WorkspaceMergeConflict,
+  ) {
+    if (this.#authorizeWorkspaceRetry?.({ project, client, functionId, conflict }) !== true)
+      throw new StorageError('確定の再試行は許可されていません。', 401);
+  }
+
+  /** The workspace's business-write ledger is transactional and backs its
+   * audit/version merge. It excludes writes undone by a statement savepoint
+   * and independently mirrored numbering; total_changes() includes both. */
   private refreshWorkspaceListImage(
     coordinator: CachedListOwner['coordinator'],
     project: string,
@@ -3296,14 +3376,11 @@ export class ProjectStore {
     let returned: ReturnType<typeof coordinator.retire>;
     let count;
     try {
-      count = coordinator.manual(
-        loan.owner,
-        (db) => db.prepare('SELECT total_changes() AS n').get()!.n,
-      );
+      count = coordinator.manual(loan.owner, workspaceAccounting);
     } finally {
       returned = coordinator.retire(loan.owner);
     }
-    if (returned.kind !== 'returned' || count !== 0) throw stale();
+    if (returned.kind !== 'returned' || count !== 0n) throw stale();
     this.evictWorkspaceList(project, client);
     const fresh = coordinator.borrow(randomUUID());
     if (fresh.kind !== 'owned') throw stale();
