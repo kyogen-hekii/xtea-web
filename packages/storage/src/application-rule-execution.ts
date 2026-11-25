@@ -22,6 +22,7 @@ import {
   batchFields,
   batchFieldEditable,
   primaryKey,
+  functionKeyFields,
   autoNumberId,
   type ModelDocument,
   type ModelFunction,
@@ -1074,6 +1075,17 @@ export class RuleExecution {
       });
       bridgeHandles.set(name, handle);
     };
+    bridge('__successorSetterFailure', (input: { source: string; message: string }) => {
+      const failure = terminalHostError(
+        new StorageError(
+          `XF200 FunctionAfterInsert: ${input.source}: ${input.message} (D16(a))`,
+          422,
+          input.source,
+        ),
+      );
+      this.rememberHostFailure(failure);
+      throw failure;
+    });
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       // Read only a plain string message through the VM, without guest coercion.
       this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
@@ -1597,6 +1609,7 @@ export class RuleExecution {
           cell.blobComponent=!!spec.blobComponent;
           cell.implicitTextComponent=!!spec.implicitTextComponent;
           cell.promptCode=!!spec.promptCode;
+          cell.successorKey=!!spec.successorKey;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if (initializeAggregateDetail && spec.kind==='detail310') {
             // XF310:1504–1514,7767–7774: reset current value/controls in place;
@@ -2380,6 +2393,10 @@ export class RuleExecution {
                 owner.fields.some(
                   (field) => field.source === source && field.options.includes('PROMPT_CALL('),
                 ),
+              successorKey:
+                owner?.type === 'XF200' &&
+                !!owner.attributes.FunctionAfterInsert &&
+                functionKeyFields(owner, scopeTable).includes(fieldId),
               binaryVisible: (() => {
                 if (!owner) return false;
                 if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;

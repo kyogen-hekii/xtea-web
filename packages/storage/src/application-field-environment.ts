@@ -342,7 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -470,7 +470,11 @@ export const fieldEnvironment = `
       const assigned=this.detailAssignment(value);
       if(this.kind==='screen' && this.detailNumeric() && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
         const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
-        if(digits && BigInt(digits)>2147483647n) throw Error('XFTextField integer mask exceeds Java int range');
+        if(digits && BigInt(digits)>2147483647n) {
+          const message='XFTextField integer mask exceeds Java int range';
+          if(this.successorKey) __successorSetterFailure(JSON.stringify({source:this.alias+'.'+this.definition.id,message}));
+          throw Error(message);
+        }
       }
       return assigned;
     }
