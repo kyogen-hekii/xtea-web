@@ -574,7 +574,7 @@ test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception ke
   expect(f.session().pending).toBeUndefined();
   const done = await f.reply(failedSuccessor, { choice: 0 });
   expect(done.status, done.error).toBe('completed');
-  expect(done.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2027', CODE: 'B' });
+  expect(done.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2027, CODE: 'B' });
   expect(f.raw()).toEqual(checkpoint);
   expect(await f.reply(failedSuccessor, { choice: 0 })).toEqual(done);
   expect(f.session().successor).toBe('kept');

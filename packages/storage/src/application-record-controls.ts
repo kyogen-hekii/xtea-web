@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   primaryKey,
   functionKeyFields,
+  driverPromptTrim,
   sourceField,
   recordFieldVisible,
   optionTokens,
@@ -85,7 +86,10 @@ export function recordListCandidates(
   return [
     { label: '', key: blank },
     ...rows.map((row) => ({
-      label: wire(row[resolved.field.id], true) ?? '',
+      label:
+        fn.type === 'XF200'
+          ? driverPromptTrim(wire(row[resolved.field.id]) ?? '')
+          : (wire(row[resolved.field.id], true) ?? ''),
       key: Object.fromEntries(
         local.map((name, index) => [
           name,

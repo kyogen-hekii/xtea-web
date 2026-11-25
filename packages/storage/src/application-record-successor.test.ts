@@ -83,7 +83,7 @@ function setup(
   };
   const success = (state: ExecutionState) => {
     expect(state.status, state.error).toBe('completed');
-    expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+    expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
     expect(state.result).not.toHaveProperty('CHILD_ONLY');
     expect(state.result).not.toHaveProperty('FILE_NAME');
     expect(state.logs).not.toEqual(
@@ -200,7 +200,7 @@ for (const type of ['XF110', 'XF310'] as const)
     expect(state.commits).toBe(1);
     state = await f.reply(state, { choice: 0 });
     expect(state.status, state.error).toBe('completed');
-    expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+    expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
     expect(f.snapshot()).toEqual(saved);
   });
 
@@ -312,7 +312,7 @@ for (const type of ['XF290', 'XF390'] as const)
             outcome === 'renderError' ? 'フォント' : 'report successor failed',
           );
           state = await f.reply(state, { choice: 0 });
-          expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+          expect(state.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
           expect(state.result).not.toHaveProperty('CHILD_ONLY');
           expect(state.result).not.toHaveProperty('FILE_NAME');
         } else f.success(state);

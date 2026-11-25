@@ -117,7 +117,7 @@ export function multipleSelectionReturn(
   document?: ModelDocument,
 ): RecordValues {
   const sources = selectionColumnSources(fn, table);
-  const returned: RecordValues = {};
+  const returned: RecordValues = Object.create(null);
   for (const source of sources) {
     let value = '';
     for (const record of records) {
@@ -272,7 +272,9 @@ function sourceType(document: ModelDocument | undefined, table: ModelTable, sour
 }
 
 function javaDoubleStringIfFloat(type: string, value: number) {
-  return ['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)
+  // A script wrapper need not have a source table. It still carries Double -0.
+  return Object.is(value, -0) ||
+    ['DOUBLE', 'DECIMAL', 'FLOAT', 'DOUBLE PRECISION', 'NUMERIC', 'REAL'].includes(type)
     ? javaDoubleString(value)
     : String(value);
 }
@@ -296,8 +298,10 @@ export function selectionReturn(
         ])
       : functionKeyFields(fn, table).map((key) => [
           key,
-          record.selectionKeys?.[key] ??
-            record.key[key] ??
+          (record.selectionKeys && Object.hasOwn(record.selectionKeys, key)
+            ? record.selectionKeys[key]
+            : undefined) ??
+            (Object.hasOwn(record.key, key) ? record.key[key] : undefined) ??
             record.values[table.id + '.' + key] ??
             null,
         ]);
@@ -316,7 +320,7 @@ export function selectionDetailParameters(
 ): ScriptParameters {
   const row = selectionReturn(fn, table, record, {}, document);
   delete row.RETURN_CODE;
-  const additional: ScriptParameters = {};
+  const additional: ScriptParameters = Object.create(null);
   for (const token of String(fn.attributes.ParmAdditional ?? '').split(';')) {
     const parts = token.split(':').filter(Boolean);
     if (parts.length === 2) additional[parts[0]!] = parts[1]!;
@@ -364,7 +368,7 @@ export function promptReturnValues(
     return {};
   return Object.fromEntries(
     call.get
-      .filter(({ from }) => returned[from] != null)
+      .filter(({ from }) => Object.hasOwn(returned, from) && returned[from] != null)
       .map(({ from, to }) => {
         const value = returned[from];
         if (!promptTransferValue(value, structuredDestinations?.has(to) ?? false))

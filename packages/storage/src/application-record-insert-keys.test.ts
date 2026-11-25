@@ -1,0 +1,2448 @@
+import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import {
+  newDetail,
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  type ExecutionReply,
+  type ExecutionState,
+  type ModelDocument,
+  type ModelField,
+  type ModelFunction,
+  type ModelScript,
+  type ModelTable,
+  type RecordDialog,
+  type ScriptParameters,
+} from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier as quote } from './application-store';
+
+function script(id: string, event: string, text: string, phase = ''): ModelScript {
+  return { id, name: id, event, phase, attributes: {}, text };
+}
+
+function makeField(
+  id: string,
+  name: string,
+  type: string,
+  size: number,
+  nullable: boolean,
+  scale = 0,
+): ModelField {
+  return { ...newField(id, name), type, size, scale, nullable };
+}
+
+function roundTripImported(document: ModelDocument): ModelDocument {
+  const xml = exportRuntimeFunctionsXml(document);
+  const { bundle, sources } = importLegacyFiles({
+    name: document.name,
+    files: [{ name: `${document.id}.xeaf`, base64: Buffer.from(xml).toString('base64') }],
+  });
+  return applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
+  ).documents[0]!;
+}
+
+function createHarness(name: string, imported: boolean, build: (document: ModelDocument) => void) {
+  const rootPath = mkdtempSync(join(tmpdir(), 'xtea-u4-insert-keys-'));
+  const store = new ProjectStore(rootPath);
+  const projectId = store.create({ name }).id;
+  let document = newDocument('runtime', name, name);
+  build(document);
+  document.menus = [{ id: 'MAIN', name: 'Main', functions: document.functions.map((f) => f.id) }];
+  if (imported) document = roundTripImported(document);
+  store.saveApplication(projectId, 0, { formatVersion: 2, documents: [document], mappings: [] });
+  store.applyApplication(projectId, 1, document.id);
+  const start = (functionId: string, parameters: ScriptParameters = {}) =>
+    store.startExecution(
+      projectId,
+      functionId,
+      { requestId: randomUUID(), definitionRevision: 1, parameters },
+      'owner',
+    );
+  const reply = (state: Awaited<ReturnType<typeof start>>, input: Partial<ExecutionReply>) => {
+    expect(state.pending, state.error).toBeDefined();
+    return store.replyExecution(
+      projectId,
+      state.id,
+      { cancel: false, values: {}, ...input, stepId: state.pending!.stepId },
+      'owner',
+    );
+  };
+  const rows = (tableId: string) => {
+    const db = openDatabase(join(rootPath, projectId, 'data.sqlite3'));
+    try {
+      const statement = db.prepare(
+        'SELECT * FROM ' + quote(physicalTable(db, document.id, tableId)) + ' ORDER BY rowid',
+      );
+      statement.setReadBigInts(true);
+      return statement.all();
+    } finally {
+      db.close();
+    }
+  };
+  const close = async () => {
+    await store.closeExecutions();
+    rmSync(rootPath, { recursive: true, force: true });
+  };
+  const seedNumber = () =>
+    store.writeApplicationRecord(projectId, 'NUMS_SEED', 'create', {
+      definitionRevision: 1,
+      values: {
+        IDNUMBER: 'SEQ_INT',
+        NRCURRENT: '9',
+        NRNUMDIGIT: '0',
+        TXPREFIX: '',
+        FGWITHCD: 'F',
+      },
+    });
+  return { store, projectId, document, start, reply, rows, close, seedNumber };
+}
+
+function addScreenField(fn: ModelFunction, table: ModelTable, fieldId: string, options = '') {
+  const field = table.fields.find((f) => f.id === fieldId)!;
+  fn.fields.push({
+    source: `${table.id}.${field.id}`,
+    caption: field.name,
+    options,
+    visible: true,
+  });
+}
+
+function addNumberTable(document: ModelDocument, tableId: string) {
+  const numbers = newTable(tableId, 'Numbers');
+  numbers.fields = [
+    makeField('IDNUMBER', 'ID', 'CHAR', 12, false),
+    makeField('NRCURRENT', 'Current', 'INTEGER', 9, false),
+    makeField('NRNUMDIGIT', 'Digits', 'INTEGER', 2, false),
+    makeField('TXPREFIX', 'Prefix', 'VARCHAR', 10, true),
+    makeField('FGWITHCD', 'Check', 'CHAR', 1, false),
+  ];
+  numbers.keys = [{ id: 'PK', type: 'PK', fields: ['IDNUMBER'] }];
+  document.attributes.NumberingTable = numbers.id;
+  const seed = newFunction(tableId + '_SEED', numbers, 'XF200');
+  document.tables.push(numbers);
+  document.functions.push(seed);
+  return { numbers, seed };
+}
+
+const virtual = (field: ModelField, options = ''): ModelField => ({
+  ...field,
+  virtual: true,
+  attributes: { TypeOptions: options ? `VIRTUAL,${options}` : 'VIRTUAL' },
+});
+
+function numberedForm(doc: ModelDocument, table: ModelTable) {
+  addNumberTable(doc, 'NUMS');
+  const id = makeField('ID', 'ID', 'INTEGER', 9, false);
+  id.attributes.TypeOptions = 'AUTO_NUMBER(SEQ_INT)';
+  table.fields.unshift(id);
+  table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+  const form = newFunction('ADD_ROW', table, 'XF200');
+  form.attributes.KeyFields = table.fields.map((field) => field.id).join(';');
+  doc.tables.push(table);
+  doc.functions.push(form);
+  return form;
+}
+
+test.each([
+  { imported: false, api: 'instance' as const },
+  { imported: true, api: 'instance' as const },
+  { imported: false, api: 'session' as const },
+  { imported: true, api: 'session' as const },
+])(
+  'XF200 ADD and COPY publish numeric INTEGER keys (positive, zero, negative) to AC, $api caller and HTTP result (imported=$imported)',
+  async ({ imported, api }) => {
+    const h = createHarness('U4IntKeys', imported, (doc) => {
+      const table = newTable('ITEMS', 'Items');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('LABEL', 'Label', 'VARCHAR', 40, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac-check',
+          'AC',
+          `
+          var raw = instance.returnMap.get('ID');
+          instance.returnMap.put('AC_TYPE', typeof raw);
+          instance.returnMap.put('AC_IS_NEG_ZERO', Object.is(raw, -0));
+          instance.returnMap.put('AC_STRICT_EQ', raw === Number(ITEMS_ID.value));
+          `,
+        ),
+      ];
+      const form = newFunction('ITEMS_FORM', table, 'XF200');
+      form.fields = [];
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'LABEL');
+      const caller = newFunction('ITEMS_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          ${
+            api === 'instance'
+              ? `instance.callFunction('ITEMS_FORM');`
+              : `instance.returnMap = session.executeFunction('ITEMS_FORM', instance.parmMap);`
+          }
+          var id = instance.returnMap.get('ID');
+          instance.returnMap.put('CALLER_TYPE', typeof id);
+          instance.returnMap.put('CALLER_IS_NEG_ZERO', Object.is(id, -0));
+          instance.returnMap.put('CALLER_PLUS_ONE', id + 1);
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      for (const [input, expected] of [
+        ['2', 2],
+        ['0', 0],
+        ['-5', -5],
+      ] as const) {
+        let state = await h.start('ITEMS_CALLER', {});
+        expect((state.pending!.dialog as RecordDialog).mode).toBe('ADD');
+        state = await h.reply(state, {
+          action: 'save',
+          values: { 'ITEMS.ID': input, 'ITEMS.LABEL': 'add-' + input },
+        });
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result).toMatchObject({
+          RETURN_CODE: '10',
+          ID: expected,
+          AC_TYPE: 'number',
+          AC_IS_NEG_ZERO: false,
+          AC_STRICT_EQ: true,
+          CALLER_TYPE: 'number',
+          CALLER_IS_NEG_ZERO: false,
+          CALLER_PLUS_ONE: expected + 1,
+        });
+        expect(typeof state.result!.ID).toBe('number');
+        expect(Object.is(state.result!.ID, expected)).toBe(true);
+      }
+
+      // COPY mode from existing row ID=2 -> insert ID=10
+      let copyState = await h.start('ITEMS_CALLER', { ID: 2 });
+      expect((copyState.pending!.dialog as RecordDialog).mode).toBe('DISPLAY');
+      copyState = await h.reply(copyState, { action: 'copy' });
+      expect((copyState.pending!.dialog as RecordDialog).mode).toBe('COPY');
+      copyState = await h.reply(copyState, {
+        action: 'save',
+        values: { 'ITEMS.ID': '10', 'ITEMS.LABEL': 'copied-10' },
+      });
+      expect(copyState.status, copyState.error).toBe('completed');
+      expect(copyState.result).toMatchObject({
+        RETURN_CODE: '10',
+        ID: 10,
+        AC_TYPE: 'number',
+        AC_STRICT_EQ: true,
+        CALLER_TYPE: 'number',
+        CALLER_PLUS_ONE: 11,
+      });
+      expect(typeof copyState.result!.ID).toBe('number');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  { imported: false, api: 'instance' as const },
+  { imported: true, api: 'instance' as const },
+  { imported: false, api: 'session' as const },
+  { imported: true, api: 'session' as const },
+])(
+  'XF200 INSERT normalizes integer -0 to +0 while preserving DOUBLE and DECIMAL -0 in AC and $api caller (imported=$imported)',
+  async ({ imported, api }) => {
+    const h = createHarness('U4NegZero', imported, (doc) => {
+      const table = newTable('NZ', 'NegZero');
+      const idField = makeField('ID', 'ID', 'INTEGER', 9, false);
+      idField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const dblField = makeField('DBL', 'Dbl', 'DOUBLE', 15, true, 2);
+      dblField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const decField = makeField('DEC', 'Dec', 'DECIMAL', 8, true, 2);
+      decField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      table.fields = [
+        idField,
+        dblField,
+        decField,
+        makeField('LABEL', 'Label', 'VARCHAR', 20, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `
+          NZ_ID.value = -0;
+          `,
+        ),
+        script(
+          'ac',
+          'AC',
+          `
+          var id = instance.returnMap.get('ID');
+          var dbl = instance.returnMap.get('DBL');
+          var dec = instance.returnMap.get('DEC');
+          instance.returnMap.put('AC_ID_POS_ZERO', Object.is(id, 0));
+          instance.returnMap.put('AC_ID_NEG_ZERO', Object.is(id, -0));
+          instance.returnMap.put('AC_DBL_NEG_ZERO', Object.is(dbl, -0));
+          instance.returnMap.put('AC_DBL_INV_NEG_INF', 1 / dbl === -Infinity);
+          instance.returnMap.put('AC_DBL_MATCH_FIELD', Object.is(dbl, NZ_DBL.value));
+          instance.returnMap.put('AC_DEC_NEG_ZERO', Object.is(dec, -0));
+          instance.returnMap.put('AC_DEC_INV_NEG_INF', 1 / dec === -Infinity);
+          instance.returnMap.put('AC_DEC_MATCH_FIELD', Object.is(dec, NZ_DEC.value));
+          `,
+        ),
+      ];
+      const form = newFunction('NZ_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;DBL;DEC';
+      form.fields = [];
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'DBL');
+      addScreenField(form, table, 'DEC');
+      addScreenField(form, table, 'LABEL');
+      const caller = newFunction('NZ_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          ${
+            api === 'instance'
+              ? `instance.callFunction('NZ_FORM');`
+              : `instance.returnMap = session.executeFunction('NZ_FORM', instance.parmMap);`
+          }
+          var id = instance.returnMap.get('ID');
+          var dbl = instance.returnMap.get('DBL');
+          var dec = instance.returnMap.get('DEC');
+          instance.returnMap.put('CALLER_ID_POS_ZERO', Object.is(id, 0));
+          instance.returnMap.put('CALLER_ID_NEG_ZERO', Object.is(id, -0));
+          instance.returnMap.put('CALLER_DBL_NEG_ZERO', Object.is(dbl, -0));
+          instance.returnMap.put('CALLER_DBL_INV_NEG_INF', 1 / dbl === -Infinity);
+          instance.returnMap.put('CALLER_DEC_NEG_ZERO', Object.is(dec, -0));
+          instance.returnMap.put('CALLER_DEC_INV_NEG_INF', 1 / dec === -Infinity);
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      let state = await h.start('NZ_CALLER', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: { 'NZ.ID': '0', 'NZ.DBL': '-0.0', 'NZ.DEC': '-0.0', 'NZ.LABEL': 'neg-zero' },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        ID: 0,
+        AC_ID_POS_ZERO: true,
+        AC_ID_NEG_ZERO: false,
+        AC_DBL_NEG_ZERO: true,
+        AC_DBL_INV_NEG_INF: true,
+        AC_DBL_MATCH_FIELD: true,
+        AC_DEC_NEG_ZERO: true,
+        AC_DEC_INV_NEG_INF: true,
+        AC_DEC_MATCH_FIELD: true,
+        CALLER_ID_POS_ZERO: true,
+        CALLER_ID_NEG_ZERO: false,
+        CALLER_DBL_NEG_ZERO: true,
+        CALLER_DBL_INV_NEG_INF: true,
+        CALLER_DEC_NEG_ZERO: true,
+        CALLER_DEC_INV_NEG_INF: true,
+      });
+      // ExecutionState is public JSON, after the caller consumed the live values.
+      expect(state.result!.ID).toBe(0);
+      expect(state.result!.DBL).toBe(0);
+      expect(state.result!.DEC).toBe(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT with AUTO_NUMBER INTEGER PK returns generated keys as JS numbers (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4AutoNum', imported, (doc) => {
+      addNumberTable(doc, 'NUMS');
+      const table = newTable('AUTO_ITEMS', 'AutoItems');
+      const idField = makeField('ID', 'ID', 'INTEGER', 9, false);
+      idField.attributes.TypeOptions = 'AUTO_NUMBER(SEQ_INT)';
+      table.fields = [idField, makeField('LABEL', 'Label', 'VARCHAR', 40, false)];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          var id = instance.returnMap.get('ID');
+          instance.returnMap.put('AC_TYPE', typeof id);
+          instance.returnMap.put('AC_VALUE', id);
+          `,
+        ),
+      ];
+      const form = newFunction('AUTO_FORM', table, 'XF200');
+      form.fields = [];
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'LABEL');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      h.seedNumber();
+      let state = await h.start('AUTO_FORM', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: { 'AUTO_ITEMS.LABEL': 'auto-row-1' },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        ID: 9,
+        AC_TYPE: 'number',
+        AC_VALUE: 9,
+      });
+      expect(typeof state.result!.ID).toBe('number');
+
+      state = await h.start('AUTO_FORM', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: { 'AUTO_ITEMS.LABEL': 'auto-row-2' },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        ID: 10,
+        AC_TYPE: 'number',
+        AC_VALUE: 10,
+      });
+      expect(typeof state.result!.ID).toBe('number');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT composite key preserves numeric, exact BIGINT $xteaLong, CHAR unpadding, DECIMAL/DOUBLE, VARCHAR and DATE types (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4Composite', imported, (doc) => {
+      const table = newTable('COMP', 'Composite');
+      table.fields = [
+        makeField('K_INT', 'Int', 'INTEGER', 9, false),
+        makeField('K_SMALL', 'Small', 'SMALLINT', 5, false),
+        makeField('K_BIG_SAFE', 'BigSafe', 'BIGINT', 19, false),
+        makeField('K_BIG_EXACT', 'BigExact', 'BIGINT', 19, false),
+        makeField('K_DEC', 'Decimal', 'DECIMAL', 10, false, 2),
+        makeField('K_DBL', 'Double', 'DOUBLE', 15, false, 2),
+        makeField('K_CHAR', 'Char', 'CHAR', 6, false),
+        makeField('K_VAR', 'Var', 'VARCHAR', 20, false),
+        makeField('K_DATE', 'Date', 'DATE', 10, false),
+        makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      ];
+      table.keys = [
+        {
+          id: 'PK',
+          type: 'PK',
+          fields: [
+            'K_INT',
+            'K_SMALL',
+            'K_BIG_SAFE',
+            'K_BIG_EXACT',
+            'K_DEC',
+            'K_DBL',
+            'K_CHAR',
+            'K_VAR',
+            'K_DATE',
+          ],
+        },
+      ];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          var r = instance.returnMap;
+          r.put('AC_INT_OK', typeof r.get('K_INT') === 'number' && r.get('K_INT') === 42);
+          r.put('AC_SMALL_OK', typeof r.get('K_SMALL') === 'number' && r.get('K_SMALL') === -12);
+          r.put('AC_BIG_SAFE_OK', typeof r.get('K_BIG_SAFE') === 'number' && r.get('K_BIG_SAFE') === 9007199254740991);
+          r.put('AC_BIG_EXACT_STR', String(r.get('K_BIG_EXACT')));
+          r.put('AC_BIG_EXACT_JSON', JSON.stringify(r.get('K_BIG_EXACT')));
+          r.put('AC_DEC_OK', typeof r.get('K_DEC') === 'number' && r.get('K_DEC') === 12.5);
+          r.put('AC_DBL_OK', typeof r.get('K_DBL') === 'number' && r.get('K_DBL') === 1.25);
+          r.put('AC_CHAR_OK', r.get('K_CHAR') === 'AB');
+          r.put('AC_VAR_OK', r.get('K_VAR') === 'v1');
+          r.put('AC_DATE_OK', r.get('K_DATE') === '2026-11-24');
+          `,
+        ),
+      ];
+      const form = newFunction('COMP_FORM', table, 'XF200');
+      form.fields = [];
+      for (const field of table.fields) addScreenField(form, table, field.id);
+      const caller = newFunction('COMP_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          instance.callFunction('COMP_FORM');
+          var r = instance.returnMap;
+          r.put('CALLER_BIG_EXACT_JSON', JSON.stringify(r.get('K_BIG_EXACT')));
+          r.put('CALLER_INT_TYPE', typeof r.get('K_INT'));
+          r.put('CALLER_DEC_TYPE', typeof r.get('K_DEC'));
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      let state = await h.start('COMP_CALLER', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: {
+          'COMP.K_INT': '42',
+          'COMP.K_SMALL': '-12',
+          'COMP.K_BIG_SAFE': '9007199254740991',
+          'COMP.K_BIG_EXACT': '9007199254740993',
+          'COMP.K_DEC': '12.50',
+          'COMP.K_DBL': '1.25',
+          'COMP.K_CHAR': 'AB',
+          'COMP.K_VAR': 'v1',
+          'COMP.K_DATE': '2026-11-24',
+          'COMP.LABEL': 'composite',
+        },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        K_INT: 42,
+        K_SMALL: -12,
+        K_BIG_SAFE: 9007199254740991,
+        K_BIG_EXACT: { $xteaLong: '9007199254740993' },
+        K_DEC: 12.5,
+        K_DBL: 1.25,
+        K_CHAR: 'AB',
+        K_VAR: 'v1',
+        K_DATE: '2026-11-24',
+        AC_INT_OK: true,
+        AC_SMALL_OK: true,
+        AC_BIG_SAFE_OK: true,
+        AC_BIG_EXACT_STR: '9007199254740993',
+        AC_BIG_EXACT_JSON: '9007199254740993',
+        AC_DEC_OK: true,
+        AC_DBL_OK: true,
+        AC_CHAR_OK: true,
+        AC_VAR_OK: true,
+        AC_DATE_OK: true,
+        CALLER_BIG_EXACT_JSON: '9007199254740993',
+        CALLER_INT_TYPE: 'number',
+        CALLER_DEC_TYPE: 'number',
+      });
+      expect(h.rows('COMP')[0]!.K_BIG_EXACT).toBe(9007199254740993n);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT publishes empty numeric/text components and genuine invalid internal values (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4EmptyKeys', imported, (doc) => {
+      const table = newTable('ITEM', 'Item');
+      table.fields = [
+        makeField('OPT_INT', 'Integer', 'INTEGER', 9, true),
+        makeField('OPT_DEC', 'Decimal', 'DECIMAL', 8, true, 2),
+        makeField('OPT_TXT', 'Text', 'VARCHAR', 20, true),
+        virtual(makeField('MARK', 'Marker', 'INTEGER', 9, true)),
+        virtual(makeField('BAD', 'Invalid Double', 'DOUBLE', 15, true, 2), 'BOOLEAN(bad;1)'),
+        virtual(
+          makeField('OVER', 'Overflow Long', 'BIGINT', 19, true),
+          'BOOLEAN(9223372036854775808;1)',
+        ),
+        virtual(makeField('WIDE', 'Wide digit', 'BIGINT', 19, true), 'BOOLEAN(１;０)'),
+      ];
+      numberedForm(doc, table);
+      // The numbered physical PK bypasses the native PK duplicate query. None
+      // of these virtual KeyFields are sent to Derby's INSERT or required checks.
+      table.scripts = [script('marker', 'BC', `ITEM_MARK.setValue('*AUTO');`)];
+    });
+    try {
+      h.seedNumber();
+      const done = await h.reply(await h.start('ADD_ROW'), {
+        action: 'save',
+        values: { 'ITEM.BAD': 'bad', 'ITEM.OVER': '9223372036854775808', 'ITEM.WIDE': '１' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      // Ordinary blanks are already zero internally. The actual invalid marker,
+      // checkbox code and out-of-range Long instead exercise getValue's catch.
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 9,
+        OPT_INT: 0,
+        OPT_DEC: 0,
+        OPT_TXT: '',
+        MARK: 0,
+        BAD: 0,
+        OVER: 0,
+        WIDE: 1,
+      });
+      // Persistence is a separate, pre-existing Web behavior, not a native match.
+      expect(h.rows('ITEM')).toMatchObject([
+        { ID: 9n, OPT_INT: null, OPT_DEC: null, OPT_TXT: null },
+      ]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 BC numbers go through scale-0 and scale-2 DECIMAL components before AC (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4DecimalScale', imported, (doc) => {
+      const table = newTable('RATES', 'Rates');
+      table.fields = [
+        virtual(makeField('WHOLE', 'Whole', 'DECIMAL', 8, true, 0)),
+        virtual(makeField('CENTS', 'Cents', 'DECIMAL', 8, true, 2)),
+        makeField('RATE', 'Rate', 'DOUBLE', 15, true, 2),
+      ];
+      numberedForm(doc, table);
+      table.scripts = [
+        script(
+          'values',
+          'BC',
+          `RATES_WHOLE.setValue(2.5); RATES_CENTS.setValue(1.125); RATES_RATE.setValue(1.2345);`,
+        ),
+        script(
+          'check',
+          'AC',
+          `
+          var map=instance.returnMap;
+          if (map.get('WHOLE') !== 2 || map.get('CENTS') !== 1.12 || map.get('RATE') !== 1.23)
+            throw Error('wrong numbers before AC');
+          map.put('AC_OK', true);
+        `,
+        ),
+      ];
+    });
+    try {
+      h.seedNumber();
+      const done = await h.reply(await h.start('ADD_ROW'), { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      // Both decimal ties are exact binary fractions: DecimalFormat HALF_EVEN
+      // gives 2 and 1.12, independently of the Web's editable-field getter.
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 9,
+        WHOLE: 2,
+        CENTS: 1.12,
+        RATE: 1.23,
+        AC_OK: true,
+      });
+      expect(h.rows('RATES')).toMatchObject([{ ID: 9n, RATE: 1.2345 }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 Web transfer: REAL, NUMERIC, text Long.MIN/MAX exact $xteaLong and DECIMAL(31,2) exact storage (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4NumBounds', imported, (doc) => {
+      const table = newTable('NBOUNDS', 'NumericBounds');
+      const minField = makeField('K_MIN', 'MinLong', 'BIGINT', 19, false);
+      minField.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const maxField = makeField('K_MAX', 'MaxLong', 'BIGINT', 19, false);
+      const realField = makeField('K_REAL', 'Real', 'REAL', 15, false, 2);
+      const numField = makeField('K_NUM', 'Numeric', 'NUMERIC', 10, false, 2);
+      const hiDec = makeField('K_HIDEC', 'HighDec', 'DECIMAL', 31, false, 2);
+      table.fields = [
+        minField,
+        maxField,
+        realField,
+        numField,
+        hiDec,
+        makeField('LABEL', 'Label', 'VARCHAR', 20, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['K_MIN', 'K_MAX'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          var r = instance.returnMap;
+          r.put('AC_MIN_STR', String(r.get('K_MIN')));
+          r.put('AC_MIN_JSON', JSON.stringify(r.get('K_MIN')));
+          r.put('AC_MAX_STR', String(r.get('K_MAX')));
+          r.put('AC_MAX_JSON', JSON.stringify(r.get('K_MAX')));
+          r.put('AC_REAL_OK', typeof r.get('K_REAL') === 'number' && r.get('K_REAL') === 1.5);
+          r.put('AC_NUM_OK', typeof r.get('K_NUM') === 'number' && r.get('K_NUM') === 3.25);
+          r.put('AC_HIDEC_MATCH_GETTER', typeof r.get('K_HIDEC') === 'number' && r.get('K_HIDEC') === NBOUNDS_K_HIDEC.getValue());
+          `,
+        ),
+      ];
+      const form = newFunction('NBOUNDS_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'K_MIN;K_MAX;K_REAL;K_NUM;K_HIDEC';
+      form.fields = [];
+      for (const field of table.fields) addScreenField(form, table, field.id);
+      const caller = newFunction('NBOUNDS_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          instance.callFunction('NBOUNDS_FORM');
+          var r = instance.returnMap;
+          r.put('CALLER_MIN_JSON', JSON.stringify(r.get('K_MIN')));
+          r.put('CALLER_MAX_JSON', JSON.stringify(r.get('K_MAX')));
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      let state = await h.start('NBOUNDS_CALLER', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: {
+          'NBOUNDS.K_MIN': '-9223372036854775808',
+          'NBOUNDS.K_MAX': '9223372036854775807',
+          'NBOUNDS.K_REAL': '1.5',
+          'NBOUNDS.K_NUM': '3.25',
+          'NBOUNDS.K_HIDEC': '999999999999999999.99',
+          'NBOUNDS.LABEL': 'bounds',
+        },
+      });
+      expect(state.status, state.error).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: '10',
+        K_MIN: { $xteaLong: '-9223372036854775808' },
+        K_MAX: { $xteaLong: '9223372036854775807' },
+        K_REAL: 1.5,
+        K_NUM: 3.25,
+        K_HIDEC: 1e18,
+        AC_MIN_STR: '-9223372036854775808',
+        AC_MIN_JSON: '-9223372036854775808',
+        AC_MAX_STR: '9223372036854775807',
+        AC_MAX_JSON: '9223372036854775807',
+        AC_REAL_OK: true,
+        AC_NUM_OK: true,
+        AC_HIDEC_MATCH_GETTER: true,
+        CALLER_MIN_JSON: '-9223372036854775808',
+        CALLER_MAX_JSON: '9223372036854775807',
+      });
+      expect(h.rows('NBOUNDS')[0]).toMatchObject({
+        K_MIN: -9223372036854775808n,
+        K_MAX: 9223372036854775807n,
+        K_HIDEC: '999999999999999999.99',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 INSERT publishes an own __proto__ key and its signed-zero root to AC and the caller (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4OwnKey', imported, (doc) => {
+      const table = newTable('KEYS', 'Keys');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('__proto__', 'Rate', 'DOUBLE', 15, true, 2),
+      ];
+      table.fields[1]!.attributes.TypeOptions = 'ACCEPT_MINUS';
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const verify = `
+        var r=instance.returnMap;
+        if (!r.containsKey('__proto__') || !Object.is(r.get('__proto__'), -0))
+          throw Error('missing own key or sign');
+      `;
+      table.scripts = [script('check', 'AC', verify + `r.put('AC_OK', true);`)];
+      const form = newFunction('KEY_FORM', table, 'XF200');
+      form.attributes.KeyFields = '__proto__';
+      const caller = newFunction('KEY_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `instance.callFunction('KEY_FORM');` + verify + `r.put('CALLER_OK', true);`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      const done = await h.reply(await h.start('KEY_CALLER'), {
+        action: 'save',
+        values: { 'KEYS.ID': '1', 'KEYS.__proto__': '-0.0' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ['__proto__']: 0,
+        AC_OK: true,
+        CALLER_OK: true,
+      });
+      expect(Object.hasOwn(done.result!, '__proto__')).toBe(true);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(['Infinity', 'NaN', '-Infinity'] as const)(
+  'XF200 publishes selected Double code %s as a number in AC and the script caller, not JSON',
+  async (code) => {
+    const h = createHarness('U4Nonfinite', false, (doc) => {
+      const table = newTable('FLAGS', 'Flags');
+      table.fields = [
+        virtual(makeField('FLAG', 'Flag', 'DOUBLE', 15, true, 2), `BOOLEAN(${code};1)`),
+      ];
+      const form = numberedForm(doc, table);
+      const verify = `
+        var r=instance.returnMap, value=r.get('FLAG');
+        if (typeof value !== 'number' || !Object.is(value, ${code})) throw Error('not ${code}');
+      `;
+      table.scripts = [script('check', 'AC', verify + `r.put('AC_OK', true);`)];
+      const caller = newFunction('FLAG_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `
+        instance.returnMap = session.executeFunction('${form.id}', instance.parmMap);
+        ${verify} r.put('CALLER_OK', true);
+      `,
+        ),
+      ];
+      doc.functions.push(caller);
+    });
+    try {
+      h.seedNumber();
+      const done = await h.reply(await h.start('FLAG_CALLER'), {
+        action: 'save',
+        values: { 'FLAGS.FLAG': code },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 9,
+        FLAG: null,
+        AC_OK: true,
+        CALLER_OK: true,
+      });
+      expect(h.rows('FLAGS')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(['XF100', 'XF110', 'XF300'] as const)(
+  '%s filter PROMPT_CALL exchanges the real XF200 10 with Long/Double text and sign intact',
+  async (type) => {
+    const h = createHarness('U4Filter' + type, false, (doc) => {
+      const table = newTable('CHILD', 'Child');
+      table.fields = [
+        makeField('NEGZERO', 'Signed zero', 'DOUBLE', 15, true, 2),
+        virtual(makeField('NAN', 'Not a number', 'DOUBLE', 15, true, 2), 'BOOLEAN(1;NaN)'),
+        virtual(makeField('INF', 'Infinity', 'DOUBLE', 15, true, 2), 'BOOLEAN(Infinity;1)'),
+      ];
+      table.fields[0]!.attributes.TypeOptions = 'ACCEPT_MINUS';
+      const form = numberedForm(doc, table);
+      const lookup = newTable('LOOKUP', 'Lookup');
+      lookup.fields = ['KEY', 'SIGNED', 'INVALID', 'LIMITED'].map((id) =>
+        makeField(id, id, 'VARCHAR', 20, id !== 'KEY'),
+      );
+      lookup.keys = [{ id: 'PK', type: 'PK', fields: ['KEY'] }];
+      const parent = newFunction('PARENT', lookup, type);
+      const filters = lookup.fields.map(({ id }) => ({
+        caption: id,
+        source: 'LOOKUP.' + id,
+        visible: true,
+        options:
+          id !== 'KEY'
+            ? ''
+            : [
+                `PROMPT_CALL(${form.id})`,
+                'PROMPT_CALL_TO_GET(ID;NEGZERO;NAN;INF)',
+                'PROMPT_CALL_TO_GET_TO(LOOKUP.KEY;LOOKUP.SIGNED;LOOKUP.INVALID;LOOKUP.LIMITED)',
+              ].join(','),
+      }));
+      if (type === 'XF300') parent.details = [{ ...newDetail('FIRST', lookup, lookup), filters }];
+      else parent.filters = filters;
+      doc.tables.push(lookup);
+      doc.functions.push(parent, newFunction('LOOKUP_SEED', lookup, 'XF200'));
+    });
+    try {
+      h.seedNumber();
+      h.store.writeApplicationRecord(h.projectId, 'LOOKUP_SEED', 'create', {
+        definitionRevision: 1,
+        values: { KEY: 'A' },
+      });
+      let state = await h.start('PARENT', type === 'XF300' ? { KEY: 'A' } : {});
+      state = await h.reply(state, {
+        action:
+          type === 'XF100' ? 'selectionPrompt' : type === 'XF110' ? 'batchPrompt' : 'headerPrompt',
+        source: 'LOOKUP.KEY',
+        values: { '0': 'draft' },
+      });
+      expect(state.pending?.dialog, state.pending?.dialog.message ?? state.error).toMatchObject({
+        kind: 'record',
+        functionId: 'ADD_ROW',
+      });
+      state = await h.reply(state, {
+        action: 'save',
+        // These are actual checkbox choices, not numeric setters (the latter
+        // filter a declared NaN false code to empty text during initialization).
+        values: { 'CHILD.NEGZERO': '-0.0', 'CHILD.NAN': 'NaN', 'CHILD.INF': 'Infinity' },
+      });
+      expect(state.status, state.error).toBe('waiting');
+      expect(state.commits).toBe(1);
+      const resumed = state.pending!.dialog;
+      const filters =
+        resumed.kind === 'batch'
+          ? resumed.filters
+          : JSON.parse(
+              (resumed.kind === 'header'
+                ? resumed.query.filters
+                : resumed.kind === 'selection'
+                  ? resumed.lastQuery?.filters
+                  : undefined) ?? '{}',
+            );
+      // Original text setters use Long.toString / Double.toString, not a
+      // numeric predicate or JS String(-0). In particular NaN isn't a missing key.
+      expect(filters).toEqual({ '0': '9', '1': '-0.0', '2': 'NaN', '3': 'Infinity' });
+      state = await h.reply(state, { cancel: true });
+      expect(state.status, state.error).toBe('completed');
+      expect(h.rows('CHILD')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 publishes retained FYEAR and static combo selections verbatim (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4Codes', imported, (doc) => {
+      const variants = newTable('VARIANTS', 'Variants');
+      variants.fields = [
+        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
+        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
+        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
+        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
+      ];
+      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+      doc.attributes.UserVariantsTable = variants.id;
+      doc.tables.push(variants);
+      doc.functions.push(newFunction('SEED_VARIANTS', variants, 'XF200'));
+      const table = newTable('CODES', 'Codes');
+      const fiscal = makeField('YR', 'Fiscal year', 'CHAR', 4, false);
+      fiscal.attributes.TypeOptions = 'FYEAR';
+      const promptList = makeField('PICK', 'Static prompt list', 'VARCHAR', 8, false);
+      promptList.attributes.TypeOptions = 'VALUES(A;B)';
+      const spaced = makeField('SPACE', 'Significant space', 'VARCHAR', 8, false);
+      spaced.attributes.TypeOptions = 'VALUES(A;A )';
+      const kubun = makeField('KU', 'Variant', 'VARCHAR', 8, false);
+      kubun.attributes.TypeOptions = 'KUBUN(CATEGORY)';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        fiscal,
+        promptList,
+        spaced,
+        kubun,
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('set-code', 'BC', `if(CODES_ID.getValue()===1) CODES_KU.setValue(' B\u00a0 ');`),
+        script(
+          'check',
+          'AC',
+          `
+        var r=instance.returnMap;
+        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ' || r.get('KU')!=='B\u00a0')
+          throw Error('changed selected code');
+      `,
+        ),
+      ];
+      const form = newFunction('CODE_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;YR;PICK;SPACE;KU';
+      form.fields.find((item) => item.source === 'CODES.PICK')!.options = 'PROMPT_LIST';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      for (const [code, label, order] of [
+        ['A', 'First', '1'],
+        ['B\u00a0', 'Second', '2'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
+          definitionRevision: 1,
+          values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
+        });
+      const state = await h.start('CODE_FORM');
+      const offered = state.pending?.dialog as RecordDialog;
+      expect(offered.choices['CODES.SPACE']?.items.map(({ value }) => value)).toEqual(['A', 'A ']);
+      const done = await h.reply(state, {
+        action: 'save',
+        values: {
+          'CODES.ID': '1',
+          'CODES.YR': '9999',
+          'CODES.PICK': 'B',
+          'CODES.SPACE': 'A ',
+          'CODES.KU': 'A',
+        },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 1,
+        YR: '9999',
+        PICK: 'B',
+        SPACE: 'A ',
+        KU: 'B\u00a0',
+      });
+      expect(h.rows('CODES')[0]?.KU).toBe('B\u00a0');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  ['direct selection', 'A ', '', 'A ', false, false],
+  ['BC setter trims before matching', 'A', "CODES_SPACE.setValue('A ');", 'A', true, false],
+  [
+    'BC setter even when the input has the same spelling',
+    'A ',
+    "CODES_SPACE.value='A ';",
+    'A',
+    false,
+    false,
+  ],
+  [
+    'BC miss retains the direct selection across CHECK',
+    'A ',
+    "CODES_SPACE.setValue('missing');",
+    'A ',
+    false,
+    true,
+  ],
+  [
+    'BC miss leaves the last successful assignment',
+    'A ',
+    "CODES_SPACE.setValue('A'); CODES_SPACE.setValue('missing');",
+    'A',
+    false,
+    false,
+  ],
+  ['COPY without a new selection retains the loaded combo code', undefined, '', 'A', false, false],
+] as const)(
+  'XF200 INSERT %s returns the selected code to AC and its caller',
+  async (_case, picked, bc, expected, imported, checkFirst) => {
+    const h = createHarness('U4SelectionOrigin', imported, (doc) => {
+      const table = newTable('CODES', 'Codes');
+      const choice = makeField('SPACE', 'Choice', 'VARCHAR', 8, false);
+      choice.attributes.TypeOptions = 'VALUES(A;A )';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        // Run only during CHECK/SAVE, not on entry (ID has not been set yet).
+        script('set', 'BC', `if(CODES_ID.getValue()===1) {${bc}}`),
+        script(
+          'check',
+          'AC',
+          `
+          instance.returnMap.put('AC_CODE', instance.returnMap.get('SPACE'));
+          instance.returnMap.put('AC_FIELD', CODES_SPACE.getValue());
+        `,
+        ),
+      ];
+      const form = newFunction('CODE_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;SPACE';
+      const root = newFunction('CALLER', table, 'XF000');
+      root.table = '';
+      root.scripts = [
+        script(
+          'call',
+          'execute',
+          `
+      instance.callFunction('CODE_FORM');
+      instance.returnMap.put('CALLER_CODE', instance.returnMap.get('SPACE'));
+    `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, root);
+    });
+    try {
+      let state;
+      if (picked === undefined) {
+        h.store.writeApplicationRecord(h.projectId, 'CODE_FORM', 'create', {
+          definitionRevision: 1,
+          values: { ID: '2', SPACE: 'A' },
+        });
+        state = await h.start('CALLER', { ID: 2, SPACE: 'A ' });
+        state = await h.reply(state, { action: 'copy' });
+        expect((state.pending?.dialog as RecordDialog | undefined)?.mode, state.error).toBe('COPY');
+      } else state = await h.start('CALLER');
+      const values = {
+        'CODES.ID': '1',
+        ...(picked === undefined ? {} : { 'CODES.SPACE': picked }),
+      };
+      if (checkFirst) {
+        state = await h.reply(state, { action: 'check', values });
+        expect((state.pending?.dialog as RecordDialog)?.messageKind).toBe('success');
+        expect(h.rows('CODES')).toEqual([]);
+      }
+      // When CHECK already submitted the item, SAVE uses the retained state.
+      const done = await h.reply(state, { action: 'save', values: checkFirst ? {} : values });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toEqual({
+        RETURN_CODE: '10',
+        ID: 1,
+        SPACE: expected,
+        AC_CODE: expected,
+        AC_FIELD: expected,
+        CALLER_CODE: expected,
+      });
+      expect(h.rows('CODES').find((row) => row.ID === 1n)).toMatchObject({ SPACE: expected });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+function keyComboDialog(state: ExecutionState): RecordDialog {
+  const dialog = state.pending?.dialog;
+  if (dialog?.kind !== 'record') throw new Error(state.error ?? 'Expected record dialog');
+  return dialog;
+}
+
+const comboDraft = { 'T.ID': '1', 'T.CODE': ' A' };
+
+function comboCaller(table: ModelTable) {
+  const root = newFunction('CALLER', table, 'XF000');
+  root.table = '';
+  root.scripts = [
+    script(
+      'call',
+      'execute',
+      `
+    instance.callFunction('FORM');
+    instance.returnMap.put('CALLER_CODE', instance.returnMap.get('CODE'));
+  `,
+    ),
+  ];
+  return root;
+}
+
+test.each([
+  {
+    name: 'VALUES default keeps its leading blank',
+    options: '',
+    picked: undefined,
+    expected: ' A',
+  },
+  {
+    name: 'PROMPT_LIST initialization re-selects',
+    options: 'PROMPT_LIST',
+    picked: undefined,
+    expected: 'A',
+  },
+  {
+    name: 'a later direct selection is not reinitialized',
+    options: 'PROMPT_LIST',
+    picked: ' A',
+    expected: ' A',
+  },
+  {
+    name: 'NBSP survives the initialization setter',
+    options: 'PROMPT_LIST',
+    picked: undefined,
+    expected: '\u00a0A',
+    first: '\u00a0A',
+  },
+])('RV-u4-08: $name', async ({ options, picked, expected, first = ' A' }) => {
+  const h = createHarness('U4InitCombo', true, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    code.attributes.TypeOptions = `VALUES(${first};A;A\u00a0)`;
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID', 'CODE'] }];
+    table.scripts = [
+      script(
+        'initial',
+        'BC',
+        `if(T_ID.getValue()===0) instance.returnMap.put('INITIAL_CODE', T_CODE.getValue());`,
+        'BR()',
+      ),
+      script(
+        'after',
+        'AC',
+        `
+        instance.returnMap.put('PUBLISHED', instance.returnMap.get('CODE'));
+        instance.returnMap.put('AC_CODE', T_CODE.getValue());
+        instance.returnMap.put('CODE', T_CODE.getValue());
+      `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.fields.find(({ source }) => source === 'T.CODE')!.options = options;
+    doc.tables.push(table);
+    doc.functions.push(form, comboCaller(table));
+  });
+  try {
+    const state = await h.start('CALLER');
+    const initial = options && first === ' A' ? 'A' : first;
+    expect(keyComboDialog(state).values['T.CODE']).toBe(initial);
+    const done = await h.reply(state, {
+      action: 'save',
+      values: { 'T.ID': '1', ...(picked === undefined ? {} : { 'T.CODE': picked }) },
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      INITIAL_CODE: initial,
+      CODE: expected,
+      PUBLISHED: expected,
+      AC_CODE: expected,
+      CALLER_CODE: expected,
+    });
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: expected.padEnd(8) }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  { name: 'DISPLAY and COPY', args: { CODE: ' A' }, mode: 'copy', expected: 'A' },
+  {
+    name: 'qualified fetch wins over initial unqualified setter',
+    args: { CODE: 'A', 'T.CODE': '\u00a0A' },
+    mode: 'copy',
+    expected: '\u00a0A',
+  },
+  {
+    name: 'direct EDIT',
+    args: { CODE: ' A', INSTANCE_MODE: 'EDIT' },
+    mode: 'update',
+    expected: 'A',
+  },
+  { name: 'DISPLAY and DELETE', args: { CODE: ' A' }, mode: 'delete', expected: 'A' },
+] as const)(
+  'RV-u4-09: $name looks up the component-selected row',
+  async ({ args, mode, expected }) => {
+    const h = createHarness('U4FetchCombo', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A;\u00a0A)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('NOTE', 'Note')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID', 'CODE'] }];
+      table.scripts = [
+        script('before', 'BR', `instance.returnMap.put('BR_CODE', T_CODE.getValue());`),
+        script('read', 'AR', `instance.returnMap.put('AR_CODE', T_CODE.getValue());`, 'AR()'),
+        ...['AC', 'AU', 'AD'].map((event) =>
+          script(
+            'end' + event,
+            event,
+            `
+        instance.returnMap.put('END_CODE', T_CODE.getValue());
+        instance.returnMap.put('END_NOTE', T_NOTE.getValue());
+      `,
+          ),
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'), comboCaller(table));
+    });
+    try {
+      for (const code of ['A', ' A', '\u00a0A'])
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { ID: '1', CODE: code, NOTE: JSON.stringify(code) },
+        });
+      let state = await h.start('CALLER', { ID: 1, ...args });
+      expect(keyComboDialog(state).values).toMatchObject({
+        'T.CODE': expected,
+        'T.NOTE': JSON.stringify(expected),
+      });
+      if (mode === 'copy') {
+        state = await h.reply(state, { action: 'copy' });
+        expect(keyComboDialog(state).values['T.NOTE']).toBe(JSON.stringify(expected));
+        state = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+      } else if (mode === 'update') {
+        state = await h.reply(state, { action: 'save', values: { 'T.NOTE': 'updated' } });
+      } else {
+        state = await h.reply(state, { action: 'delete' });
+        expect(state.pending?.dialog.kind).toBe('option');
+        state = await h.reply(state, { choice: 0 });
+      }
+      expect(state.status, state.error ?? state.pending?.dialog.message).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: mode === 'copy' ? '10' : mode === 'update' ? '20' : '30',
+        BR_CODE: expected,
+        AR_CODE: expected,
+        END_CODE: expected,
+        END_NOTE: mode === 'update' ? 'updated' : JSON.stringify(expected),
+        CALLER_CODE: mode === 'copy' ? expected : args.CODE,
+      });
+      const rows = h.rows('T');
+      expect(rows.find((row) => row.ID === 1n && row.CODE === ' A'.padEnd(8))?.NOTE).toBe(
+        JSON.stringify(' A'),
+      );
+      if (mode === 'copy')
+        expect(rows.find((row) => row.ID === 2n)).toMatchObject({
+          CODE: expected.padEnd(8),
+          NOTE: JSON.stringify(expected),
+        });
+      else if (mode === 'update')
+        expect(rows.find((row) => row.CODE === 'A'.padEnd(8))?.NOTE).toBe('updated');
+      else expect(rows.some((row) => row.CODE === 'A'.padEnd(8))).toBe(false);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  'INSERT and AC',
+  'BC reference phases',
+  'BC assignment',
+  'CHECK and retained reply/resume',
+  'AC suspension and map restore',
+  'ContinueAdd snapshots and next SAVE',
+  'FunctionAfterInsert',
+  'BR/result-set load and COPY',
+  'CALL 00 without a reread',
+  'CALL 10 with a reread',
+  'BU/AU in EDIT',
+] as const)('RV-u4-07: %s respects the CHAR combo selection boundary', async (point) => {
+  const h = createHarness('U4ComboLifetime', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    const copy = point === 'BR/result-set load and COPY' || point.startsWith('CALL ');
+    code.attributes.TypeOptions = copy ? 'VALUES(A; A;B)' : 'VALUES(A; A)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('NOTE', 'Note')];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'ac',
+        'AC',
+        `
+        instance.returnMap.put('PRE_AC', instance.returnMap.get('CODE'));
+        ${point === 'AC suspension and map restore' ? "session.executeFunction('WAIT', new ScriptMap());" : ''}
+        instance.returnMap.put('AC_FIELD', T_CODE.getValue());
+        instance.returnMap.put('CODE', T_CODE.getValue());
+      `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;CODE';
+    const caller = newFunction('CALLER', table, 'XF000');
+    caller.table = '';
+    caller.scripts = [
+      script(
+        'call',
+        'execute',
+        `
+      instance.callFunction('FORM');
+      instance.returnMap.put('CALLER_CODE', instance.returnMap.get('CODE'));
+    `,
+      ),
+    ];
+    doc.tables.push(table);
+    doc.functions.push(form, caller);
+    if (point === 'BC reference phases' || point === 'BC assignment') {
+      const ref = newTable('LOOKUP', 'Lookup');
+      ref.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), newField('LABEL', 'Label')];
+      ref.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'ref',
+          alias: 'R',
+          target: ref.id,
+          fields: ['ID'],
+          targetFields: ['ID'],
+          displayFields: ['LABEL'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      form.fields.push({ source: 'R.LABEL', caption: '', options: '', visible: true });
+      doc.tables.push(ref);
+      doc.functions.push(newFunction('REF_SEED', ref, 'XF200'));
+      for (const [i, phase] of ['BR()', 'BR(R)', 'AR(R)', 'AR()', ''].entries())
+        table.scripts.push(
+          script(
+            'bc' + i,
+            'BC',
+            `
+          if(T_ID.getValue()===1) {
+            instance.returnMap.put('BC${i}', T_CODE.getValue());
+            ${phase === 'AR(R)' && point === 'BC assignment' ? "T_CODE.setValue(' A');" : ''}
+          }
+        `,
+            phase,
+          ),
+        );
+    } else if (point === 'CHECK and retained reply/resume') {
+      form.tabs = [{ id: 'OTHER', caption: 'Other', attributes: {} }];
+    } else if (point === 'ContinueAdd snapshots and next SAVE') {
+      form.attributes.ContinueAdd = 'T';
+    } else if (point === 'AC suspension and map restore' || point === 'FunctionAfterInsert') {
+      const successor = newFunction('WAIT', table, 'XF000');
+      successor.table = '';
+      successor.scripts = [
+        script(
+          'wait',
+          'execute',
+          point === 'FunctionAfterInsert'
+            ? `
+        instance.setProcessLog(JSON.stringify(['successor', instance.parmMap.get('CODE')]));
+      `
+            : `
+        var options=session.getOptionDialog();options.addOption('continue');options.request('AC wait');
+      `,
+        ),
+      ];
+      if (point === 'FunctionAfterInsert') form.attributes.FunctionAfterInsert = successor.id;
+      doc.functions.push(successor);
+    } else if (copy) {
+      // Loading B must not leave the constructor's default (A) in the combo.
+      table.scripts.push(
+        script(
+          'br',
+          'BR',
+          `
+        var held=instance.getVariant('combo');
+        if(held && held!==T_CODE) throw Error('reread replaced the component');
+        instance.setVariant('combo', T_CODE);
+        instance.returnMap.put('BR_ID', T_ID.getValue());
+      `,
+        ),
+      );
+      table.scripts.push(
+        script('ar', 'AR', `instance.returnMap.put('AR_CODE', T_CODE.getValue());`, 'AR()'),
+      );
+      if (point.startsWith('CALL ')) {
+        const child = newFunction('CHILD', table, 'XF000');
+        child.table = '';
+        child.scripts = [
+          script(
+            'child',
+            'execute',
+            `instance.returnMap.put('RETURN_CODE', '${point === 'CALL 10 with a reread' ? '10' : '00'}');`,
+          ),
+        ];
+        form.buttons = [
+          { action: 'COPY', caption: 'Copy' },
+          { action: 'EDIT', caption: 'Save' },
+          { action: 'CALL(CHILD)', caption: 'Call' },
+        ];
+        // A real reread supplies/locks the lookup keys again. Let BC assign
+        // the new physical ID on SAVE, without assigning the combo under test.
+        if (point === 'CALL 10 with a reread')
+          table.scripts.push(
+            script(
+              'copy-id',
+              'BC',
+              `if(instance.returnMap.get('RETURN_CODE')==='10') T_ID.setValue(1);`,
+            ),
+          );
+        doc.functions.push(child);
+      }
+    } else if (point === 'BU/AU in EDIT') {
+      table.scripts.push(
+        script('au', 'AU', `instance.returnMap.put('AU_NOTE', T_NOTE.getValue());`),
+      );
+    }
+  });
+  try {
+    const seed = (functionId: string, values: Record<string, string>) =>
+      h.store.writeApplicationRecord(h.projectId, functionId, 'create', {
+        definitionRevision: 1,
+        values,
+      });
+    if (point === 'BC reference phases' || point === 'BC assignment')
+      seed('REF_SEED', { ID: '1', LABEL: 'read during BC' });
+    if (point === 'BU/AU in EDIT') {
+      seed('FORM', { ID: '2', CODE: 'A' });
+      let state = await h.start('CALLER', { ID: 2, CODE: ' A' });
+      state = await h.reply(state, { action: 'edit' });
+      expect(keyComboDialog(state).controls['T.CODE']?.editable).toBe(false);
+      const done = await h.reply(state, { action: 'save', values: { 'T.NOTE': 'updated' } });
+      expect(done.status, done.error).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '20',
+        CODE: ' A',
+        CALLER_CODE: ' A',
+        AU_NOTE: 'updated',
+      });
+      expect(done.result).not.toHaveProperty('AC_FIELD');
+      return;
+    }
+    let state;
+    let values: Record<string, string | null> = comboDraft;
+    let expected = point === 'BC assignment' ? 'A' : ' A';
+    if (point === 'BR/result-set load and COPY' || point.startsWith('CALL ')) {
+      seed('FORM', { ID: '2', CODE: 'B' });
+      state = await h.start('CALLER', { ID: 2, CODE: 'B' });
+      state = await h.reply(state, { action: 'copy' });
+      expect(keyComboDialog(state).values['T.CODE']).toBe('B');
+      expected = point === 'CALL 00 without a reread' ? ' A' : 'B';
+      if (point.startsWith('CALL ')) {
+        state = await h.reply(state, {
+          action: 'recordButton',
+          source: 'definition-2',
+          values: { 'T.CODE': ' A' },
+        });
+        expect(keyComboDialog(state).values['T.CODE']).toBe(expected);
+      }
+      values = point === 'CALL 10 with a reread' ? {} : { 'T.ID': '1' };
+    } else {
+      state = await h.start('CALLER');
+      expect(keyComboDialog(state).choices['T.CODE']?.items.map(({ value }) => value)).toEqual([
+        'A',
+        ' A',
+      ]);
+    }
+    if (point === 'CHECK and retained reply/resume') {
+      state = await h.reply(state, { action: 'recordTab', source: 'OTHER', values });
+      const checkInput = { action: 'check' as const, values: {} };
+      const checked = await h.reply(state, checkInput);
+      expect(keyComboDialog(checked).messageKind).toBe('success');
+      expect(await h.reply(state, checkInput)).toEqual(checked);
+      expect(h.rows('T')).toEqual([]);
+      const resumed = JSON.parse(
+        JSON.stringify(h.store.executionState(h.projectId, checked.id, 'owner')),
+      ) as ExecutionState;
+      expect(resumed.pending?.stepId).toBe(checked.pending?.stepId);
+      expect(keyComboDialog(resumed).values['T.CODE']).toBe(' A');
+      state = resumed;
+      // The Web sends the unchanged draft again after GET resume.
+      values = keyComboDialog(resumed).values;
+    }
+    let done = await h.reply(state, { action: 'save', values });
+    if (point === 'AC suspension and map restore') {
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      expect(done.commits).toBe(0);
+      done = await h.reply(done, { choice: 0 });
+    }
+    if (point === 'ContinueAdd snapshots and next SAVE') {
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      expect(done.commits).toBe(1);
+      state = await h.reply(done, { choice: 1 });
+      expect(keyComboDialog(state).values['T.CODE']).toBe(' A');
+      done = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+      expect(done.pending?.dialog.kind, done.error).toBe('option');
+      done = await h.reply(done, { choice: 0 });
+      expect(done.commits).toBe(2);
+    }
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '10',
+      CODE: expected,
+      PRE_AC: expected,
+      AC_FIELD: expected,
+      CALLER_CODE: expected,
+    });
+    expect(h.rows('T').find(({ ID }) => ID === 1n)?.CODE).toBe(expected.padEnd(8));
+    if (point === 'BC reference phases' || point === 'BC assignment')
+      expect([0, 1, 2, 3, 4].map((i) => done.result?.['BC' + i])).toEqual([
+        ' A',
+        ' A',
+        ' A',
+        expected,
+        expected,
+      ]);
+    if (point === 'BR/result-set load and COPY')
+      expect(done.result).toMatchObject({ BR_ID: 2, AR_CODE: 'B' });
+    if (point === 'FunctionAfterInsert') expect(done.logs).toContain('["successor"," A"]');
+  } finally {
+    await h.close();
+  }
+});
+
+test('RV-u4-07: generated keys assign their combo before INSERT and reset explicitly on ContinueAdd', async () => {
+  const h = createHarness('U4GeneratedCombo', true, (doc) => {
+    addNumberTable(doc, 'NUMS');
+    const table = newTable('T', 'Generated record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    code.attributes.TypeOptions = 'AUTO_NUMBER(SEQ_INT),VALUES(*AUTO;9;10)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'ac',
+        'AC',
+        `
+      instance.returnMap.put('AC_CODE', T_CODE.getValue());
+      if(T_CODE.getValue()!==instance.returnMap.get('CODE')) throw Error('AC changed generated selection');
+    `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;CODE';
+    form.attributes.ContinueAdd = 'T';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    h.seedNumber();
+    let state = await h.start('FORM');
+    expect(keyComboDialog(state).values['T.CODE']).toBe('*AUTO');
+    state = await h.reply(state, { action: 'save', values: { 'T.ID': '1' } });
+    expect(state.pending?.dialog.kind, state.error).toBe('option');
+    state = await h.reply(state, { choice: 1 });
+    expect(keyComboDialog(state).values['T.CODE']).toBe('*AUTO');
+    state = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+    expect(state.pending?.dialog.kind, state.error).toBe('option');
+    const done = await h.reply(state, { choice: 0 });
+    expect(done.status, done.error).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '10', CODE: '10', AC_CODE: '10' });
+    expect(h.rows('T').map((row) => row.CODE)).toEqual(['9'.padEnd(8), '10'.padEnd(8)]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('XF200 duplicate check reads the function-key combo, not the argument or physical PK', async () => {
+  const h = createHarness('U4SelectorDuplicates', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'VARCHAR', 8, false);
+    code.attributes.TypeOptions = 'VALUES(A; A;A ;A\u00a0)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script('bc', 'BC', `if(T_ID.getValue()===2) T_CODE.setValue(' A');`),
+      script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'CODE';
+    doc.tables.push(table);
+    doc.functions.push(form, comboCaller(table));
+  });
+  try {
+    h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+      definitionRevision: 1,
+      values: { ID: '1', CODE: 'A' },
+    });
+    let state = await h.start('CALLER');
+    state = await h.reply(state, { action: 'check', values: { 'T.ID': '2', 'T.CODE': ' A' } });
+    expect(keyComboDialog(state).message).toContain('重複');
+    expect(keyComboDialog(state).values['T.CODE']).toBe('A');
+    state = await h.reply(state, { action: 'save' });
+    expect(keyComboDialog(state).message).toContain('重複');
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: 'A' }]);
+    const done = await h.reply(state, { action: 'save', values: { 'T.ID': '3', 'T.CODE': 'A ' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '10',
+      CODE: 'A ',
+      AC_CODE: 'A ',
+      CALLER_CODE: 'A ',
+    });
+    expect(h.rows('T')).toMatchObject([
+      { ID: 1n, CODE: 'A' },
+      { ID: 3n, CODE: 'A ' },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(['checkbox', 'text list'] as const)(
+  'XF200 %s distinguishes the backing value from programmatic combo selection',
+  async (kind) => {
+    const h = createHarness('U4SelectorBackingText', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      if (kind === 'checkbox') code.attributes.TypeOptions = 'BOOLEAN(A; A)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          kind === 'checkbox'
+            ? `if(T_ID.getValue()===1) { T_CODE.setValueList(['not an XFTextField']); T_CODE.setValue(' A '); }`
+            : `if(T_ID.getValue()===0) T_CODE.setValueList([' A','A','A ','A\\u00a0']);
+           if(T_ID.getValue()===2) {T_CODE.setValueList(null); T_CODE.setValue(' A ');}`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      doc.tables.push(table);
+      doc.functions.push(form, comboCaller(table));
+    });
+    try {
+      const state = await h.start('CALLER');
+      expect(keyComboDialog(state).values['T.CODE']).toBe(' A');
+      const done = await h.reply(state, {
+        action: 'save',
+        values: { 'T.ID': '1', ...(kind === 'text list' ? { 'T.CODE': 'A ' } : {}) },
+      });
+      const value = kind === 'checkbox' ? ' A ' : 'A ';
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '10',
+        CODE: value,
+        AC_CODE: value,
+        CALLER_CODE: value,
+      });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: value.padEnd(8) }]);
+      if (kind === 'text list') {
+        const reset = await h.reply(await h.start('CALLER'), {
+          action: 'save',
+          values: { 'T.ID': '2', 'T.CODE': 'A\u00a0' },
+        });
+        expect(reset.status, reset.error ?? reset.pending?.dialog.message).toBe('completed');
+        expect(reset.result).toMatchObject({ CODE: 'A', AC_CODE: 'A', CALLER_CODE: 'A' });
+      }
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('XF200 calendar setters update the actual FYEAR/YMONTH/MSEQ key components', async () => {
+  const h = createHarness('U4CalendarSelectors', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const year = makeField('YR', 'Fiscal year', 'CHAR', 4, false);
+    const month = makeField('YM', 'Year/month', 'CHAR', 6, false);
+    const seq = makeField('SEQ', 'Month sequence', 'INTEGER', 4, false);
+    year.attributes.TypeOptions = 'FYEAR';
+    month.attributes.TypeOptions = 'YMONTH';
+    seq.attributes.TypeOptions = 'MSEQ';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), year, month, seq];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'bc',
+        'BC',
+        `if(T_ID.getValue()===1) { T_YR.setValue(' 9999 '); T_YM.setValue(' ２０２６02 '); T_SEQ.setValue('02'); }`,
+      ),
+      script(
+        'ac',
+        'AC',
+        `instance.returnMap.put('READS', [T_YR.getValue(),T_YM.getValue(),T_SEQ.getValue()]);`,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;YR;YM;SEQ';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    const done = await h.reply(await h.start('FORM'), { action: 'save', values: { 'T.ID': '1' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      YR: '9999',
+      YM: '202602',
+      SEQ: 2,
+      READS: ['9999', '202602', 2],
+    });
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, YR: '9999', YM: '202602', SEQ: 2n }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([' A', 'A\u00a0', null])(
+  'XF200 PROMPT_CALL setter passes %j to a distinct fixed key only on a present 00 reply',
+  async (replyCode) => {
+    const h = createHarness('U4PromptKeySetter', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A;A\u00a0)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('ASK', 'Ask')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      form.fields.find(({ source }) => source === 'T.ASK')!.options =
+        'PROMPT_CALL(ANSWER),PROMPT_CALL_TO_GET(CODE),PROMPT_CALL_TO_GET_TO(T.CODE)';
+      const child = newFunction('ANSWER', table, 'XF000');
+      child.table = '';
+      child.scripts = [
+        script(
+          'answer',
+          'execute',
+          `instance.returnMap.put('CODE', ${JSON.stringify(replyCode)});instance.returnMap.put('RETURN_CODE','00');`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, child, comboCaller(table));
+    });
+    try {
+      const pending = await h.reply(await h.start('CALLER'), {
+        action: 'prompt',
+        source: 'T.ASK',
+        values: comboDraft,
+      });
+      const value = replyCode === null ? ' A' : replyCode === ' A' ? 'A' : replyCode;
+      expect(keyComboDialog(pending).values['T.CODE']).toBe(value);
+      const done = await h.reply(pending, { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ CODE: value, AC_CODE: value, CALLER_CODE: value });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: value.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 offered reference rows use linked setters; script-only labels keep Web links (scripted=%s)',
+  async (scripted) => {
+    const h = createHarness('U4SelectorListLink', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A)';
+      const link = makeField('LINK', 'Linked code', 'CHAR', 8, false);
+      link.attributes.TypeOptions = 'VALUES(A; A;A\u00a0)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, link];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+      instance.returnMap.put('AC_CODE', T_CODE.getValue());
+      instance.returnMap.put('AC_LINK', T_LINK.getValue());
+    `,
+        ),
+      ];
+      if (scripted)
+        table.scripts.push(
+          script(
+            'set-list',
+            'BC',
+            `if(T_ID.getValue()===1) R_LABEL.setValue('row\u00a0');`,
+            'AR(R)',
+          ),
+        );
+      const ref = newTable('LOOKUP', 'Lookup');
+      ref.fields = [makeField('ID', 'ID', 'CHAR', 8, false), newField('LABEL', 'Label')];
+      ref.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'ref',
+          alias: 'R',
+          target: ref.id,
+          fields: ['LINK'],
+          targetFields: ['ID'],
+          displayFields: ['LABEL'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = scripted ? 'ID;CODE;LINK' : 'ID;CODE';
+      form.fields.push({
+        source: 'R.LABEL',
+        caption: 'List',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      doc.tables.push(table, ref);
+      doc.functions.push(form, comboCaller(table), newFunction('REF_SEED', ref, 'XF200'));
+    });
+    try {
+      for (const [key, label] of [
+        ['A', 'normal'],
+        [' A', ' row\u00a0 '],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'REF_SEED', 'create', {
+          definitionRevision: 1,
+          values: { ID: key, LABEL: label },
+        });
+      let state = await h.start('CALLER');
+      if (scripted) {
+        const done = await h.reply(state, { action: 'save', values: comboDraft });
+        expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+        expect(done.result).toMatchObject({
+          RETURN_CODE: '10',
+          CODE: ' A',
+          LINK: 'A',
+          AC_LINK: 'A',
+        });
+        expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: ' A'.padEnd(8), LINK: 'A'.padEnd(8) }]);
+        return;
+      }
+      const items = keyComboDialog(state).recordLists?.['R.LABEL'] ?? [];
+      const index = items.findIndex(({ label }) => label === 'row\u00a0');
+      expect(index).toBeGreaterThan(0);
+      expect(items[index]?.key['T.LINK']).toBe(' A');
+      state = await h.reply(state, {
+        action: 'recordList',
+        source: 'R.LABEL',
+        choice: index,
+        values: { ...comboDraft, 'T.LINK': ' A' },
+      });
+      expect(keyComboDialog(state).values).toMatchObject({ 'T.CODE': ' A', 'T.LINK': 'A' });
+      const done = await h.reply(state, { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '10',
+        CODE: ' A',
+        AC_CODE: ' A',
+        AC_LINK: 'A',
+        CALLER_CODE: ' A',
+      });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: ' A'.padEnd(8), LINK: 'A'.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('a changed legacy scalar with no distinct combo item preserves the pre-U4 return carrier', async () => {
+  const h = createHarness('U4UnrestorableCombo', false, (doc) => {
+    const table = newTable('CODES', 'Codes');
+    const choice = makeField('SPACE', 'Choice', 'CHAR', 8, false);
+    choice.attributes.TypeOptions = 'VALUES(A;A ;B)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script('ac', 'AC', `instance.returnMap.put('AC_SPACE', CODES_SPACE.getValue());`),
+    ];
+    const form = newFunction('CODE_FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;SPACE';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    const state = await h.reply(await h.start('CODE_FORM'), {
+      action: 'check',
+      values: { 'CODES.ID': '1', 'CODES.SPACE': 'B' },
+    });
+    expect(keyComboDialog(state).values['CODES.SPACE']).toBe('B');
+    const done = await h.reply(state, { action: 'save', values: { 'CODES.SPACE': 'A' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({ RETURN_CODE: '10', ID: 1, SPACE: 'A', AC_SPACE: 'A' });
+    expect(h.rows('CODES')).toMatchObject([{ ID: 1n, SPACE: 'A'.padEnd(8) }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
+  const h = createHarness('U4FallbackLookup', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+    seq.attributes.TypeOptions = 'MSEQ';
+    table.fields = [seq, newField('LABEL', 'Label')];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+    doc.tables.push(table);
+    doc.functions.push(newFunction('FORM', table, 'XF200'));
+  });
+  try {
+    for (const [SEQ, LABEL] of [
+      ['1', 'wrong'],
+      ['42', 'legacy row'],
+    ] as const)
+      h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+        definitionRevision: 1,
+        values: { SEQ, LABEL },
+      });
+    const waiting = await h.start('FORM', { SEQ: '42' });
+    expect(keyComboDialog(waiting)).toMatchObject({
+      mode: 'DISPLAY',
+      values: { 'T.SEQ': '42', 'T.LABEL': 'legacy row' },
+    });
+  } finally {
+    await h.close();
+  }
+});
+
+test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
+  const h = createHarness('U4RefusedKey', false, (doc) => {
+    const table = newTable('YEAR_ROW', 'Year');
+    const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
+    fiscal.attributes.TypeOptions = 'FYEAR';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script('ac', 'AC', `instance.returnMap.put('AC_YEAR', YEAR_ROW_YEAR_KEY.getValue());`),
+    ];
+    const form = newFunction('YEAR_FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;YEAR_KEY';
+    const caller = newFunction('YEAR_CALLER', table, 'XF000');
+    caller.table = '';
+    caller.scripts = [
+      script(
+        'call',
+        'execute',
+        `
+      var op=instance.createTableOperator('Insert','YEAR_ROW');
+      op.addValue('ID', 50);op.addValue('YEAR_KEY','2026');op.execute();
+      instance.callFunction('YEAR_FORM');
+      instance.returnMap.put('CALLER_YEAR', instance.returnMap.get('YEAR_KEY'));
+    `,
+      ),
+    ];
+    doc.tables.push(table);
+    doc.functions.push(form, caller);
+  });
+  try {
+    const done = await h.reply(await h.start('YEAR_CALLER'), {
+      action: 'save',
+      values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '1000' },
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.commits).toBe(1);
+    expect(done.result).toMatchObject({
+      ID: 1,
+      YEAR_KEY: '1000',
+      AC_YEAR: '1000',
+      CALLER_YEAR: '1000',
+    });
+    expect(h.rows('YEAR_ROW')).toMatchObject([
+      { ID: 1n, YEAR_KEY: '1000' },
+      { ID: 50n, YEAR_KEY: '2026' },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([true, false])(
+  'RV-u4-11: clearing a BYTEA attachment uses the extension setter (visible=%s)',
+  async (visible) => {
+    const h = createHarness('U4AttachmentClear', false, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      const ext = makeField('EXT', 'Extension', 'CHAR', 8, false);
+      ext.attributes.TypeOptions = 'VALUES(pdf;png)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), file, ext];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_EXT', ATTACHMENTS_EXT.getValue());`),
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID;EXT';
+      form.fields.find(({ source }) => source === 'ATTACHMENTS.EXT')!.visible = visible;
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const waiting = await h.start('ATTACH');
+      const attached = await h.reply(waiting, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(waiting).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.FILE': 'QVE9PQ==',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(attached).values).toMatchObject({
+        'ATTACHMENTS.FILE': 'QVE9PQ==',
+        'ATTACHMENTS.EXT': 'pdf',
+      });
+      const cleared = await h.reply(attached, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(attached).values,
+          'ATTACHMENTS.FILE': null,
+          'ATTACHMENTS.EXT': '',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(cleared).values).toMatchObject({
+        'ATTACHMENTS.FILE': null,
+        'ATTACHMENTS.EXT': 'pdf',
+      });
+      // The normal browser SAVE echoes the whole draft, including a read-only EXT if present.
+      const done = await h.reply(cleared, {
+        action: 'save',
+        values: keyComboDialog(cleared).values,
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ ID: 1, EXT: 'pdf', AC_EXT: 'pdf' });
+      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'pdf'.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('an unreconstructable INSERT return slot does not veto the write or erase a typed sibling', async () => {
+  const h = createHarness('U4FallbackSlots', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const bytes = makeField('BYTES', 'Bytes', 'BYTEA', 0, true);
+    const mask = makeField('MASK', 'Integer mask', 'BIGINT', 19, true);
+    mask.attributes.TypeOptions = 'NO_EDIT';
+    const scale = makeField('WIDE', 'Wide scale', 'DOUBLE', 18, true, 12);
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), bytes, mask, scale];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;BYTES;MASK;WIDE';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    const done = await h.reply(await h.start('FORM'), {
+      action: 'save',
+      values: { 'T.ID': '7', 'T.BYTES': 'QVE9PQ==', 'T.MASK': '2147483648', 'T.WIDE': '1.5' },
+      binaryInputs: ['T.BYTES'],
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({ ID: 7, BYTES: 'QVE9PQ==', MASK: '2147483648', WIDE: 0 });
+    expect(h.rows('T')).toMatchObject([
+      { ID: 7n, BYTES: new Uint8Array(Buffer.from('AQ==')), MASK: 2147483648n, WIDE: 1.5 },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(['replace-number', 'replace-string', 'remove'] as const)(
+  'AC script %s edit on published numeric INSERT key survives to caller and result',
+  async (edit) => {
+    const h = createHarness('U4AcEdit' + edit.replace('-', ''), false, (doc) => {
+      const table = newTable('EDITS', 'Edits');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+          if (typeof instance.returnMap.get('ID') !== 'number' || instance.returnMap.get('ID') !== 7)
+            throw Error('AC expected numeric 7, got ' + typeof instance.returnMap.get('ID') + ':' + instance.returnMap.get('ID'));
+          ${
+            edit === 'replace-number'
+              ? "instance.returnMap.put('ID', 999);"
+              : edit === 'replace-string'
+                ? "instance.returnMap.put('ID', 'override');"
+                : "instance.returnMap.remove('ID');"
+          }
+          `,
+        ),
+      ];
+      const form = newFunction('EDITS_FORM', table, 'XF200');
+      form.fields = [];
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'LABEL');
+      const caller = newFunction('EDITS_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          instance.callFunction('EDITS_FORM');
+          instance.returnMap.put('CALLER_HAS_ID', instance.returnMap.containsKey('ID'));
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      let state = await h.start('EDITS_CALLER', {});
+      state = await h.reply(state, {
+        action: 'save',
+        values: { 'EDITS.ID': '7', 'EDITS.LABEL': edit },
+      });
+      expect(state.status, state.error).toBe('completed');
+      if (edit === 'remove') {
+        expect(state.result).toMatchObject({ RETURN_CODE: '10', CALLER_HAS_ID: false });
+        expect(state.result).not.toHaveProperty('ID');
+      } else {
+        expect(state.result).toMatchObject({
+          RETURN_CODE: '10',
+          CALLER_HAS_ID: true,
+          ID: edit === 'replace-number' ? 999 : 'override',
+        });
+      }
+      expect(h.rows('EDITS')[0]).toMatchObject({ ID: 7n, LABEL: edit });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 UPDATE and DELETE preserve caller-supplied key types without overwriting returnMap (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4UpdDel', imported, (doc) => {
+      const table = newTable('ROWS', 'Rows');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('ROWS_FORM', table, 'XF200');
+      form.fields = [];
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'LABEL');
+      const caller = newFunction('ROWS_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.fields = [];
+      caller.columns = [];
+      caller.filters = [];
+      caller.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          instance.callFunction('ROWS_FORM');
+          instance.returnMap.put('CALLER_ID_TYPE', typeof instance.returnMap.get('ID'));
+          `,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
+    });
+    try {
+      h.store.writeApplicationRecord(h.projectId, 'ROWS_FORM', 'create', {
+        definitionRevision: 1,
+        values: { ID: '1', LABEL: 'one' },
+      });
+      h.store.writeApplicationRecord(h.projectId, 'ROWS_FORM', 'create', {
+        definitionRevision: 1,
+        values: { ID: '2', LABEL: 'two' },
+      });
+
+      // UPDATE with string caller key '1' -> stays string '1'
+      let s1 = await h.start('ROWS_CALLER', { ID: '1' });
+      s1 = await h.reply(s1, { action: 'edit' });
+      s1 = await h.reply(s1, { action: 'save', values: { 'ROWS.LABEL': 'one-edited' } });
+      expect(s1.status, s1.error).toBe('completed');
+      expect(s1.result).toMatchObject({ RETURN_CODE: '20', ID: '1', CALLER_ID_TYPE: 'string' });
+
+      // UPDATE with numeric caller key 1 -> stays number 1
+      let s2 = await h.start('ROWS_CALLER', { ID: 1 });
+      s2 = await h.reply(s2, { action: 'edit' });
+      s2 = await h.reply(s2, { action: 'save', values: { 'ROWS.LABEL': 'one-edited-2' } });
+      expect(s2.status, s2.error).toBe('completed');
+      expect(s2.result).toMatchObject({ RETURN_CODE: '20', ID: 1, CALLER_ID_TYPE: 'number' });
+
+      // DELETE with string caller key '2' -> stays string '2'
+      let s3 = await h.start('ROWS_CALLER', { ID: '2' });
+      s3 = await h.reply(s3, { action: 'delete' });
+      s3 = await h.reply(s3, { choice: 0 });
+      expect(s3.status, s3.error).toBe('completed');
+      expect(s3.result).toMatchObject({ RETURN_CODE: '30', ID: '2', CALLER_ID_TYPE: 'string' });
+
+      // DELETE with numeric caller key 1 -> stays number 1
+      let s4 = await h.start('ROWS_CALLER', { ID: 1 });
+      s4 = await h.reply(s4, { action: 'delete' });
+      s4 = await h.reply(s4, { choice: 0 });
+      expect(s4.status, s4.error).toBe('completed');
+      expect(s4.result).toMatchObject({ RETURN_CODE: '30', ID: 1, CALLER_ID_TYPE: 'number' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'FunctionAfterInsert still receives string key while parent XF200 returns numeric key and ContinueAdd updates numeric key (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U4AfterCont', imported, (doc) => {
+      const table = newTable('EVENTS', 'Events');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const successor = newFunction('EVENTS_AFTER', table, 'XF000');
+      successor.table = '';
+      successor.fields = [];
+      successor.columns = [];
+      successor.filters = [];
+      successor.scripts = [
+        script(
+          'run',
+          'execute',
+          `
+          var p = instance.parmMap.get('ID');
+          if (typeof p !== 'string' || p !== '2')
+            throw Error('FunctionAfterInsert expected string "2", got ' + typeof p + ':' + p);
+          instance.setProcessLog('AFTER_PARAM_OK:' + typeof p + ':' + p);
+          instance.returnMap.put('RETURN_CODE', '00');
+          `,
+        ),
+      ];
+      const withAfter = newFunction('EVENTS_WITH_AFTER', table, 'XF200');
+      withAfter.attributes.FunctionAfterInsert = successor.id;
+      withAfter.fields = [];
+      addScreenField(withAfter, table, 'ID');
+      addScreenField(withAfter, table, 'LABEL');
+
+      const withContinue = newFunction('EVENTS_CONT', table, 'XF200');
+      withContinue.attributes.ContinueAdd = 'T';
+      withContinue.fields = [];
+      addScreenField(withContinue, table, 'ID');
+      addScreenField(withContinue, table, 'LABEL');
+
+      doc.tables.push(table);
+      doc.functions.push(successor, withAfter, withContinue);
+    });
+    try {
+      // FunctionAfterInsert: child receives string '2', parent returns numeric 2
+      let afterState = await h.start('EVENTS_WITH_AFTER', {});
+      afterState = await h.reply(afterState, {
+        action: 'save',
+        values: { 'EVENTS.ID': '2', 'EVENTS.LABEL': 'with-after' },
+      });
+      expect(afterState.status, afterState.error).toBe('completed');
+      expect(afterState.result).toMatchObject({ RETURN_CODE: '10', ID: 2 });
+      expect(typeof afterState.result!.ID).toBe('number');
+      expect(afterState.logs).toContain('AFTER_PARAM_OK:string:2');
+
+      // ContinueAdd twice: ID updates 10 -> 11 as JS numbers
+      let contState = await h.start('EVENTS_CONT', {});
+      contState = await h.reply(contState, {
+        action: 'save',
+        values: { 'EVENTS.ID': '10', 'EVENTS.LABEL': 'first' },
+      });
+      expect(contState.pending!.dialog.kind).toBe('option');
+      contState = await h.reply(contState, { choice: 1 });
+      contState = await h.reply(contState, {
+        action: 'save',
+        values: { 'EVENTS.ID': '11', 'EVENTS.LABEL': 'second' },
+      });
+      expect(contState.pending!.dialog.kind).toBe('option');
+      contState = await h.reply(contState, { choice: 0 });
+      expect(contState.status, contState.error).toBe('completed');
+      expect(contState.result).toMatchObject({ RETURN_CODE: '10', ID: 11 });
+      expect(typeof contState.result!.ID).toBe('number');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double sign intact', async () => {
+  const h = createHarness('U4Prompt', false, (doc) => {
+    const parent = newTable('PARENT', 'Parent');
+    parent.fields = [
+      makeField('PID', 'PID', 'INTEGER', 9, false),
+      makeField('REF_ID', 'RefID', 'INTEGER', 9, true),
+      makeField('REF_RATE', 'RefRate', 'DOUBLE', 15, true, 2),
+    ];
+    parent.keys = [{ id: 'PK', type: 'PK', fields: ['PID'] }];
+    const child = newTable('CHILD', 'Child');
+    child.fields = [
+      makeField('ID', 'ID', 'INTEGER', 9, false),
+      makeField('LABEL', 'Label', 'VARCHAR', 30, false),
+      makeField('RATE', 'Rate', 'DOUBLE', 15, true, 2),
+    ];
+    child.fields[2]!.attributes.TypeOptions = 'ACCEPT_MINUS';
+    child.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    const childForm = newFunction('CHILD_ADD', child, 'XF200');
+    childForm.attributes.KeyFields = 'ID;RATE';
+
+    const parentForm = newFunction('PARENT_FORM', parent, 'XF200');
+    parentForm.fields = [];
+    addScreenField(parentForm, parent, 'PID');
+    const wrapper = newFunction('CHILD_PROMPT', child, 'XF000');
+    wrapper.table = '';
+    wrapper.fields = [];
+    wrapper.columns = [];
+    wrapper.filters = [];
+    wrapper.scripts = [
+      script(
+        'run',
+        'execute',
+        `
+        instance.callFunction('CHILD_ADD');
+        if (instance.returnMap.get('RETURN_CODE') === '10') {
+          if (instance.returnMap.get('ID') !== 55 || !Object.is(instance.returnMap.get('RATE'), -0))
+            throw Error('expected numeric ID and signed Double zero from CHILD_ADD');
+          instance.returnMap.put('RETURN_CODE', '00');
+        }
+        `,
+      ),
+    ];
+    addScreenField(
+      parentForm,
+      parent,
+      'REF_ID',
+      'PROMPT_CALL(CHILD_PROMPT),PROMPT_CALL_TO_GET(ID;RATE),PROMPT_CALL_TO_GET_TO(PARENT.REF_ID;PARENT.REF_RATE)',
+    );
+    addScreenField(parentForm, parent, 'REF_RATE');
+
+    doc.tables.push(parent, child);
+    doc.functions.push(childForm, wrapper, parentForm);
+  });
+  try {
+    let state = await h.start('PARENT_FORM', {});
+    state = await h.reply(state, {
+      action: 'prompt',
+      source: 'PARENT.REF_ID',
+      values: { 'PARENT.PID': '1' },
+    });
+    expect((state.pending!.dialog as RecordDialog).functionId).toBe('CHILD_ADD');
+    state = await h.reply(state, {
+      action: 'save',
+      values: { 'CHILD.ID': '55', 'CHILD.LABEL': 'prompted', 'CHILD.RATE': '-0.0' },
+    });
+    expect((state.pending!.dialog as RecordDialog).functionId).toBe('PARENT_FORM');
+    expect((state.pending!.dialog as RecordDialog).values).toMatchObject({
+      'PARENT.REF_ID': '55',
+      'PARENT.REF_RATE': '-0.0',
+    });
+    state = await h.reply(state, { action: 'save' });
+    expect(state.status, state.error).toBe('completed');
+    expect(state.result).toMatchObject({ RETURN_CODE: '10', PID: 1 });
+    expect(h.rows('PARENT')[0]).toMatchObject({ PID: 1n, REF_ID: 55n });
+  } finally {
+    await h.close();
+  }
+});

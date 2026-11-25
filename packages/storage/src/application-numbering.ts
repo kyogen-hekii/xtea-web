@@ -144,7 +144,7 @@ export function automaticNumbers(
   table: ModelTable,
 ): RecordValues {
   assertMainWrite(db, document.id, table, 'AUTO_NUMBER');
-  const values: RecordValues = {};
+  const values: RecordValues = Object.create(null);
   for (const field of table.fields.filter((field) => !field.virtual)) {
     const number = autoNumberId(field);
     if (number) values[field.id] = getNextNumber(db, document, number);

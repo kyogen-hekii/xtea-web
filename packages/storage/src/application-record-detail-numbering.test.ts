@@ -133,7 +133,7 @@ for (const imported of [false, true])
         '同じ入力ID',
       );
       state = await f.reply(state, { choice: 0 });
-      expect(state.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: '4' });
+      expect(state.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: 4 });
       const saved = f.rows();
       expect(
         saved.filter((r) => String(r.ORG).trim() === 'O' && r.GROUP === 'G').map((r) => r.LINE),
@@ -163,7 +163,7 @@ test('a composite-key successor opens the inserted row and takes priority over r
     [f.s + 'LABEL']: 'saved',
   });
   state = await f.reply(state, { cancel: true });
-  expect(state.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: '1' });
+  expect(state.result).toMatchObject({ RETURN_CODE: '10', ORG: 'O', GROUP: 'G', LINE: 1 });
   expect(f.rows()).toHaveLength(1);
 });
 
@@ -186,7 +186,7 @@ test('empty groups, validation failures, AC rollback and errors do not consume a
     expect(f.rows()).toEqual([]);
     state = await f.reply(state, { action: 'save' });
     state = await f.reply(state, { choice: 0 });
-    expect(state.result).toMatchObject({ RETURN_CODE: '10', LINE: '1' });
+    expect(state.result).toMatchObject({ RETURN_CODE: '10', LINE: 1 });
     expect(f.rows().map((r) => r.LINE)).toEqual([1]);
   }
 });

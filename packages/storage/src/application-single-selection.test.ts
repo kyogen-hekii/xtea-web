@@ -45,6 +45,23 @@ test('XF100 detail arguments use read keys or rule columns, then additional, the
   });
 });
 
+test('XF100 alternate key fallback ignores inherited slots', () => {
+  const table = newTable('ROWS', 'Rows');
+  table.fields = [newField('ID', 'ID'), newField('__proto__', 'Own key')];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  const list = newFunction('LOOKUP', table, 'XF100');
+  list.attributes.KeyFields = '__proto__';
+  const row: AppRecord = {
+    key: { ID: '1' },
+    revision: 'v1',
+    values: { 'ROWS.__proto__': 'row value' },
+  };
+  expect(selectionReturn(list, table, row)).toEqual({
+    ['__proto__']: 'row value',
+    RETURN_CODE: '00',
+  });
+});
+
 test('one XF100 numeric adapter boxes single and multiple replies without changing offered text', () => {
   const table = newTable('NUMBER_X', 'numeric row');
   table.fields = [

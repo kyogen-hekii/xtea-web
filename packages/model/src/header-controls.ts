@@ -73,7 +73,7 @@ export function headerLinkedCall(
     throw new Error('リンク列の呼出先が見つかりません。');
   const sources = headerRowSources(detail, table);
   const columns = headerRowColumns(document, table, sources, values);
-  const parameters: ScriptParameters = {};
+  const parameters: ScriptParameters = Object.create(null);
   for (const { source, target } of link.mapping) {
     if (!sources.includes(source) || !sourceField(document, table, source))
       throw new Error('リンク列から送信できない項目です: ' + source);
@@ -191,7 +191,7 @@ export function headerButtons(
 
 /** Original StringTokenizer ignores empty fields and applies only name:value pairs. */
 export function tokenParameters(value: string): ScriptParameters {
-  const values: ScriptParameters = {};
+  const values: ScriptParameters = Object.create(null);
   for (const token of value.split(';').filter(Boolean)) {
     const parts = token.split(':').filter(Boolean);
     if (parts.length === 2) values[parts[0]!] = parts[1]!;

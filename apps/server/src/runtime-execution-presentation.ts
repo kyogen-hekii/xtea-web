@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   type ScriptParameters,
+  executionResultNumbersSchema,
+  executionSelectionKeySchema,
   listChildMessage,
   isLongTransfer,
   type AppPage,
@@ -55,8 +57,14 @@ export function runtimeExecutionPagePresentation(
   document: ModelDocument,
   table: string | undefined,
   secrets: readonly string[] = [],
+  retainedSelection = false,
 ): AppPage {
-  return runtimeProjection(undefined, document, secrets, { kind: 'page', value, table }) as AppPage;
+  return runtimeProjection(undefined, document, secrets, {
+    kind: 'page',
+    value,
+    table,
+    retainedSelection,
+  }) as AppPage;
 }
 
 /** Reuse the retained aggregate schema for standalone aggregate routes. The
@@ -158,7 +166,7 @@ function runtimeProjection(
   document: ModelDocument,
   secrets: readonly string[],
   standalone?:
-    | { kind: 'page'; value: AppPage; table: string | undefined }
+    | { kind: 'page'; value: AppPage; table: string | undefined; retainedSelection: boolean }
     | {
         kind: 'fieldOptions';
         value: ReturnType<ProjectStore['applicationFieldOptions']>;
@@ -235,7 +243,17 @@ function runtimeProjection(
       return value;
     });
   const values = (table?: string) => map(z.string().nullable(), table);
-  const selected = (table?: string) => z.object({ key: values(table), revision: str });
+  // A retained XF100 selector can round-trip literal offered keys; its
+  // selectionKeys are server-owned return columns, not editable fields.
+  const selectionValues = (table?: string) =>
+    parameters.pipe(executionSelectionKeySchema).transform((value) => {
+      if (Object.keys(value).some((key) => isCredential(table, key))) throw fail();
+      return value;
+    });
+  const selectionKey = (table?: string, retainedSelection = false) =>
+    retainedSelection ? selectionValues(table) : values(table);
+  const selected = (table?: string, retainedSelection = false) =>
+    z.object({ key: selectionKey(table, retainedSelection), revision: str });
   const item = z.object({ value: str, label: text });
   const choices = (table?: string) =>
     map(z.object({ kind: z.enum(['values', 'kubun', 'boolean']), items: z.array(item) }), table);
@@ -255,9 +273,9 @@ function runtimeProjection(
     invalid: bool,
     valueList: z.array(str).nullable(),
   });
-  const record = (table?: string) =>
+  const record = (table?: string, retainedSelection = false) =>
     z.object({
-      key: values(table),
+      key: selectionKey(table, retainedSelection),
       revision: str,
       values: values(table),
       displayValues: values(table).optional(),
@@ -269,7 +287,7 @@ function runtimeProjection(
           return ids;
         })
         .optional(),
-      selectionKeys: values(table).optional(),
+      selectionKeys: selectionKey(table, retainedSelection).optional(),
       fieldChoices: choices(table).optional(),
       fieldStates: map(fieldState, table).optional(),
     });
@@ -278,9 +296,9 @@ function runtimeProjection(
     fieldChoices: choices(table).optional(),
     filterPromptLists: promptLists.optional(),
   });
-  const page = (table?: string) =>
+  const page = (table?: string, retainedSelection = false) =>
     z.object({
-      records: z.array(record(table)),
+      records: z.array(record(table, retainedSelection)),
       total: num,
       offset: num,
       limit: num,
@@ -293,7 +311,8 @@ function runtimeProjection(
     });
   if (standalone) {
     try {
-      if (standalone.kind === 'page') return page(standalone.table).parse(standalone.value);
+      if (standalone.kind === 'page')
+        return page(standalone.table, standalone.retainedSelection).parse(standalone.value);
       const fn = standalone.fn;
       const detailChoices = dynamicRecord(z.unknown()).transform((items) =>
         Object.fromEntries(
@@ -511,8 +530,8 @@ function runtimeProjection(
               allowNull: bool.optional(),
               buttons: z.array(button).optional(),
               actionError: text.optional(),
-              selected: z.array(selected(table)).optional(),
-              page: page(table).optional(),
+              selected: z.array(selected(table, !raw.referenceId)).optional(),
+              page: page(table, !raw.referenceId).optional(),
               lastQuery: query(table).optional(),
               filterDraft: values(table).optional(),
               metadata: z.object({ ...metadata(table), diagnostic: text.optional() }).optional(),
@@ -532,6 +551,7 @@ function runtimeProjection(
               values: values(table),
               controls: map(control, table),
               choices: choices(table),
+              choiceItems: map(z.number().int().min(-1).max(999), table).optional(),
               actions: z.array(z.enum(['edit', 'copy', 'delete', 'check', 'save', 'call'])),
               buttons: z.array(button),
               buttonsWritable: bool.optional(),
@@ -773,6 +793,7 @@ function runtimeProjection(
             return result;
           })
           .optional(),
+        resultNumbers: executionResultNumbersSchema.optional(),
         outputs: z
           .array(
             z.object({

@@ -337,6 +337,59 @@ test('ADD opens XF200 with empty values, cancellation retains offers, committed 
   ).toBe('created');
 });
 
+test.each(['single', 'detail'] as const)(
+  'XF100 %s row selection delivers an own __proto__ slot to the real caller',
+  async (mode) => {
+    const f = setup((doc) => {
+      const [list, child, , caller] = doc.functions;
+      const table = doc.tables[0]!;
+      table.fields.push(newField('__proto__', 'Own key'));
+      list!.attributes.KeyFields = '__proto__';
+      if (mode === 'single') {
+        list!.attributes.DetailFunction = '';
+        list!.buttons = list!.buttons.filter(({ action }) => action !== 'RETURN_ROWS');
+      } else {
+        list!.attributes.ParmAdditional = '__proto__:fixed';
+        child!.scripts = script(`
+          var p=instance.parmMap;
+          if(!p.containsKey('__proto__') || p.get('__proto__')!=='fixed') throw Error('lost ParmAdditional');
+          instance.returnMap.put('RETURN_TO','${caller!.id}');
+        `);
+      }
+      caller!.scripts[0]!.text += `
+        var r=instance.returnMap;
+        if(!r.containsKey('__proto__') || r.get('__proto__')!==${JSON.stringify(mode === 'single' ? 'row value' : 'fixed')})
+          throw Error('caller lost own key');
+        r.put('CHECKED',true);
+      `;
+    });
+    try {
+      const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+      try {
+        db.prepare(
+          'UPDATE ' +
+            quoteIdentifier(physicalTable(db, f.doc.id, f.table.id)) +
+            ' SET "__proto__" = ?',
+        ).run('row value');
+      } finally {
+        db.close();
+      }
+      const state = await f.start({}, true);
+      const row = f.query(state).records[0]!;
+      const done = await f.reply(state, { selection: { key: row.key, revision: row.revision } });
+      expect(done.status, done.error).toBe('completed');
+      expect(Object.hasOwn(done.result!, '__proto__')).toBe(true);
+      expect(done.result).toEqual({
+        RETURN_CODE: '00',
+        CHECKED: true,
+        ['__proto__']: mode === 'single' ? 'row value' : 'fixed',
+      });
+    } finally {
+      await f.store.closeExecutions();
+    }
+  },
+);
+
 test.each(['Odd', 'DifferentIds'])(
   'LINKED %s sends only typed offered mappings, dot aliases, no relist/message replacement on code20',
   async (prefix) => {

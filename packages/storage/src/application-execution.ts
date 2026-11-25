@@ -180,6 +180,8 @@ import {
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
 import {
+  hostReturnMap,
+  publicExecutionResult,
   readCallWireParameters,
   type MapTransfer,
   type MapTransferRoots,
@@ -4321,7 +4323,7 @@ export class ScriptExecution {
         'OUTPUTは /output/excel のファイル配送を使用してください。画面は保持されています。',
         422,
       );
-    const values: ScriptParameters = {};
+    const values: ScriptParameters = Object.create(null);
     if (dialog.kind === 'timerConsole') Object.assign(values, input.values);
     if (dialog.kind === 'workspaceFile') {
       if (
@@ -4400,6 +4402,8 @@ export class ScriptExecution {
     }
     if (input.binaryInputs?.length && (dialog.kind !== 'record' || input.cancel))
       throw new StorageError('この画面ではバイナリ項目を変更できません。', 422);
+    if (input.recordChoiceItems && (dialog.kind !== 'record' || input.cancel))
+      throw new StorageError('この画面では候補インデックスを返信できません。', 422);
     if (
       input.aggregatePromptRow !== undefined &&
       (dialog.kind !== 'aggregate' || input.action !== 'prompt')
@@ -4702,7 +4706,7 @@ export class ScriptExecution {
         else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
         else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
           throw new StorageError('この単票では実行できない操作です。', 422);
-        this.recordFrame!.accept(input.values, input.binaryInputs);
+        this.recordFrame!.accept(input.values, input.binaryInputs, input.recordChoiceItems);
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {
@@ -7354,7 +7358,7 @@ export class ScriptExecution {
         } catch (error) {
           if (released) throw error;
           this.endBoundary(attempt, true);
-          if (this.stopped) throw error;
+          if (this.stopped || isTerminalHostError(error)) throw error;
           if (
             action !== 'prompt' &&
             (!(error instanceof StorageError) ||
@@ -7692,7 +7696,7 @@ export class ScriptExecution {
         ...this.state,
         status: reportDiagnostic ? 'failed' : 'completed',
         ...(reportDiagnostic ? { error: reportDiagnostic } : {}),
-        result: result.returnMap,
+        ...publicExecutionResult(result.returnMap),
         outputs: reportDiagnostic
           ? undefined
           : // XF290.execute renders an ordinary99 before returning normally. Other
@@ -8090,7 +8094,7 @@ export class ScriptExecution {
       // Invalid Maps and genuine host refusals still throw through the guards below.
       owner?.applyGraph(graph);
       validateReturnMap(result.returnMap, functionId);
-      return { ...result, graph };
+      return { ...result, returnMap: hostReturnMap(result.returnMap, graph?.returned), graph };
     } catch (error) {
       // Retain trusted origin BEFORE a native caller can catch/reset/wrap it.
       // This includes callee throws and terminal graph/Map failures, not just
@@ -8740,7 +8744,7 @@ export class ScriptExecution {
             // row map into a child; row keys and mappings remain server-owned.
             const ownerRules = this.selectionRules;
             const rowRefs = row ? (this.offeredNativeColumns.get(row) ?? {}) : {};
-            const childRefs: MapTransferRoots = {};
+            const childRefs: MapTransferRoots = Object.create(null);
             if (linked) {
               for (const pair of listLinkedCall(column!.options)!.put) {
                 const ref = rowRefs[pair.from];
@@ -8904,7 +8908,7 @@ export class ScriptExecution {
             );
             if (Object.keys(objects).length) {
               this.selectionRules.mergeReturnMap(objects, { t: 'props', v: selected });
-              Object.assign(returned, objects);
+              returned = { ...returned, ...objects };
             }
           }
           if (!multiple || reply.action === 'returnNull') {

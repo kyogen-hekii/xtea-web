@@ -202,7 +202,7 @@ for (const type of ['XF110', 'XF310'] as const)
       await finalButton.click();
       const result = await (await response).json();
       expect(result.status, result.error).toBe('completed');
-      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
       expect(result.result).not.toHaveProperty('CHILD_ONLY');
       expect(result.commits).toBe(outcome === 'save' ? (type === 'XF110' ? 3 : 2) : 1); // insert + XF110 CHECK + save
       expect(read()).toBe(outcome === 'save' ? 'child update' : 'inserted header');
@@ -314,7 +314,7 @@ for (const type of ['XF290', 'XF390'] as const)
         result = await (await closed).json();
       }
       expect(result.status, result.error).toBe('completed');
-      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: '2026', CODE: 'NEW' });
+      expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
       expect(result.result).not.toHaveProperty('FILE_NAME');
       expect(result.result).not.toHaveProperty('CHILD_ONLY');
       const childCommitted = ['success', 'cancel', 'headerCancel', 'commitError'].includes(outcome);

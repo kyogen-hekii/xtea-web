@@ -165,6 +165,11 @@ type FieldState = {
   valueList: string[] | null;
 };
 
+export type InsertKeySelector = {
+  kind: 'choice' | 'checkbox' | 'fyear' | 'mseq' | 'ymonth';
+  items: { value: string | null; code: string }[];
+};
+
 type BindingEntry = {
   definition: ModelField;
   value: unknown;
@@ -1506,6 +1511,10 @@ export class RuleExecution {
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
+            const insertSource=spec.alias+'.'+spec.definition.id;
+            const insertChoices=__insertKeyChoices[insertSource];
+            if(insertChoices) __initInsertKeyCombo(cell,insertChoices);
+            if(__recordKeyTextSources[insertSource]) __weakSetAdd(__recordKeyText,cell);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
             if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
@@ -1533,9 +1542,9 @@ export class RuleExecution {
             // Virtual fields are not read by the SQL cursor and must keep BR
             // assignments and object identity when physical fields are loaded.
             // Scalar rebinds still call load (including its guarded getter).
-            // Only an unchanged explicit editable-component/detail setter keeps
-            // its origin/old; fresh/changed scalar inputs and ordinary list
-            // columns still receive normal read coercion.
+            // Active XF200 key combos keep their selected item in load(); a
+            // normalized scalar at a phase boundary is not a combo setter.
+            // Other scalar inputs and list columns still receive read coercion.
             const keepVirtualRead=spec.definition.virtual && spec.read===true &&
               (native || !fresh && __arrayIncludes(['screen','batch','detail110','detail310'],cell.kind) && cell.ruleAssigned && Object.is(cell.raw,spec.value));
             const initializedNativeColumn=fresh && native && spec.kind==='column' && spec.read===undefined && spec.value===null;
@@ -2449,6 +2458,138 @@ export class RuleExecution {
       else if(cell?.isBytea() || cell?.isBlobType()) cell.load(value,false);
       else if(cell?.isDetail()) cell.columnOrigin='set';
     }`).dispose();
+  }
+
+  /** Retained XF200 only: configure before the first binding of the fields. */
+  configureInsertKeyChoices(choices: Record<string, InsertKeySelector>, textKeys: string[]) {
+    if (!Object.keys(choices).length && !textKeys.length) return;
+    const textSources = Object.fromEntries(textKeys.map((source) => [source, true]));
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this
+      .trustedExpression`(__insertKeyChoices=${choices},__recordKeyTextSources=${textSources})`.dispose();
+  }
+
+  /** XF200.fetchTableRecord explicitly assigns arguments before BR and
+   * primary result-set values before AR. No other rule bind is a setter. */
+  loadInsertKeyChoices(
+    table: ModelTable,
+    values: RecordValues,
+    scope: RecordValues,
+    sources: ReadonlySet<string>,
+    from: 'parameters' | 'resultSet',
+  ): RecordValues {
+    const fields = table.fields.filter(
+      (field) =>
+        sources.has(table.id + '.' + field.id) && (from === 'parameters' || !field.virtual),
+    );
+    if (!fields.length) return values;
+    if (from === 'parameters') {
+      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      this.bind(table, values, scope);
+    }
+    const assigned = this.applyInsertKeyChoices(
+      scope,
+      Object.fromEntries(fields.map(({ id }) => [table.id + '.' + id, values[id] ?? null])),
+      from === 'parameters' ? 'argument' : 'resultSet',
+    );
+    return {
+      ...values,
+      ...Object.fromEntries(
+        fields.flatMap(({ id }) => {
+          const source = table.id + '.' + id;
+          return Object.hasOwn(assigned, source) ? [[id, assigned[source]!]] : [];
+        }),
+      ),
+    };
+  }
+
+  applyInsertKeyChoices(
+    scope: RecordValues,
+    values: RecordValues,
+    origin: 'selection' | 'assignment' | 'argument' | 'resultSet' | 'default' | 'internal',
+    items: Record<string, number> = {},
+  ): RecordValues {
+    const entries = Object.entries(values).map(([source, value]) => [
+      source,
+      source.replace('.', '_'),
+      value,
+      items[source] ?? -1,
+    ]);
+    if (!entries.length) return {};
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const selected = this.stringResult(
+      () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], entries=${entries}, values=Object.create(null);
+      const origin=${origin};
+      for(let i=0;i<entries.length;i++) {
+        const entry=entries[i], cell=cells?.[entry[1]];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        if(!combo) {
+          if(cell && __activeRecordKeyText(cell)) {
+            const value=entry[2];
+            if(origin!=='selection' || value===cell.raw || !cell.valueList?.length || __arrayIncludes(cell.valueList,value))
+              values[entry[0]]=cell.raw=origin==='selection' ? value : cell.detailTrim(value ?? '');
+          }
+          continue;
+        }
+        if(origin==='default')__resetInsertKeyCombo(cell,combo);
+        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+        else {
+          const value=origin==='internal' ? combo.selected?.code ?? ''
+            : origin==='argument' && entry[2]===null ? cell.getNullValue() : entry[2];
+          if(!__assignInsertKeyCombo(cell,combo,value,origin==='resultSet')) cell.raw=entry[2];
+        }
+        if(origin==='resultSet')cell.ruleAssigned=false;
+        values[entry[0]]=cell.raw;
+      }
+      return __hostWireJSON(values);
+    })()`,
+    );
+    const assigned = JSON.parse(selected) as RecordValues;
+    Object.assign(scope, assigned);
+    return assigned;
+  }
+
+  /** Indices in the fixed list offered to the browser (blank is -1). */
+  recordChoiceItems(scope: RecordValues, sources: string[]): Record<string, number> {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    return JSON.parse(
+      this.stringResult(
+        () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], sources=${sources}, result=Object.create(null);
+      for(let i=0;i<sources.length;i++) {
+        const source=sources[i], cell=cells?.[source.replace('.','_')];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        const index=combo ? __arrayFindIndex(combo.items,item=>item===combo.selected) : -1;
+        result[source]=index<0 ? -1 : index-__recordChoiceOffset(combo);
+      }
+      return __hostWireJSON(result);
+    })()`,
+      ),
+    );
+  }
+
+  insertKeyChoiceCodes(scope: RecordValues): RecordValues {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    return JSON.parse(
+      this.stringResult(
+        () => this.trustedExpression`(()=> {
+      const cells=__scopes[${this.id(scope)}], result=Object.create(null);
+      const sources=Object.keys(__insertKeyChoices);
+      for(let i=0;i<sources.length;i++) {
+        const source=sources[i],cell=cells?.[source.replace('.','_')];
+        const combo=cell && __weakMapGet(__insertKeyCombos,cell);
+        result[source]=combo?.selected?.code ?? null;
+      }
+      const text=Object.keys(__recordKeyTextSources);
+      for(let i=0;i<text.length;i++) {
+        const source=text[i],cell=cells?.[source.replace('.','_')];
+        if(cell && __activeRecordKeyText(cell))result[source]=cell.raw ?? '';
+      }
+      return __hostWireJSON(result);
+    })()`,
+      ),
+    );
   }
 
   /** A chooser is a new native object even when its bytes equal the prior value. */

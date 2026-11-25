@@ -1,4 +1,4 @@
-import type { ScriptParameters } from '@xtea/model';
+import type { ExecutionResultNumbers, ScriptParameters } from '@xtea/model';
 import { terminalHostError } from './errors';
 
 /** Internal VM packets are JSON, but their record keys are not HTTP input. */
@@ -75,6 +75,55 @@ export type MapTransfer = {
   returnedMapId?: string;
   callWire?: true;
 };
+
+function numberToken(value: number): ExecutionResultNumbers[number][1] | undefined {
+  if (Object.is(value, -0)) return '-0';
+  if (Number.isNaN(value)) return 'NaN';
+  if (value === Infinity) return 'Infinity';
+  if (value === -Infinity) return '-Infinity';
+}
+
+/** The VM JSON transport needs a root only for Numbers it cannot represent exactly. */
+export function numberTransferRoot(value: number) {
+  const token = numberToken(value);
+  if (token) return { t: 'number', v: token };
+}
+
+/** Host scalar callers (e.g. filter PROMPT_CALL) consume the same types as guest
+ * callers. Reconcile with the actual returned slots, not graph-only/routed-away keys.
+ * Structured values keep their existing public projection; the VM uses the full graph. */
+export function hostReturnMap(values: ScriptParameters, roots?: MapTransfer['returned']) {
+  let typed: ScriptParameters | undefined;
+  if (roots)
+    for (const [key, root] of Object.entries(roots.v)) {
+      if (!Object.hasOwn(values, key) || !root || typeof root !== 'object') continue;
+      if (!('t' in root) || root.t !== 'number' || !('v' in root)) continue;
+      const text = root.v;
+      if (
+        text === '-0'
+          ? values[key] === 0
+          : (text === 'NaN' || text === 'Infinity' || text === '-Infinity') && values[key] === null
+      ) {
+        // The spread has already created an own data property, including for __proto__.
+        (typed ??= { ...values })[key] = Number(text);
+      }
+    }
+  return typed ?? values;
+}
+
+/** Keep legacy result JSON and send only the exceptional scalar type information,
+ * not VM nodes or parameter roots. Tuples allow any own Map key. */
+export function publicExecutionResult(values: ScriptParameters) {
+  let projected: ScriptParameters | undefined;
+  const resultNumbers: ExecutionResultNumbers = [];
+  for (const [key, value] of Object.entries(values)) {
+    const token = typeof value === 'number' ? numberToken(value) : undefined;
+    if (!token) continue;
+    (projected ??= { ...values })[key] = token === '-0' ? 0 : null;
+    resultNumbers.push([key, token]);
+  }
+  return projected ? { result: projected, resultNumbers } : { result: values };
+}
 
 export const mapTransferEnvironment = `
     const __objectIds=new WeakMap(), __objects=new Map(), __transferObjects=new Map();

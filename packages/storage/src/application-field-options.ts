@@ -107,6 +107,8 @@ export function fieldChoices(
   document: ModelDocument,
   field: ModelField,
   filterList = false,
+  nativeRecord = false,
+  nativeCodes?: string[],
 ): FieldChoices | undefined {
   const option = fieldOptionDefinition(field);
   if (!option) return undefined;
@@ -124,6 +126,18 @@ export function fieldChoices(
   return {
     kind: option.kind,
     items: items.map((item) => {
+      nativeCodes?.push(item.value);
+      // XF200's virtual XFCheckBox has no SQL column. Its selected code is
+      // component text even when the field's basic type is Long or Double.
+      if (
+        nativeRecord &&
+        field.virtual &&
+        option.kind === 'boolean' &&
+        /^(?:SMALLINT|INTEGER|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE(?: PRECISION)?)$/.test(
+          field.type,
+        )
+      )
+        return item;
       const value = normalizeFieldValue(
         filterList ? { ...field, nullable: true } : field,
         item.value,
@@ -142,6 +156,7 @@ export function tableFieldChoices(
   table: ModelTable,
   sources?: string[],
   filterListSources: string[] = [],
+  nativeRecord = false,
 ): FieldChoiceMap {
   const result: FieldChoiceMap = {};
   const collect = (target: ModelTable, alias: string) => {
@@ -152,6 +167,7 @@ export function tableFieldChoices(
         document,
         field,
         filterListSources.includes(alias + '.' + field.id),
+        nativeRecord,
       );
       if (choices) result[alias + '.' + field.id] = choices;
     }
@@ -170,10 +186,19 @@ export function validateFieldChoices(
   table: ModelTable,
   values: RecordValues,
   skip: string[] = [],
+  nativeRecord = false,
 ) {
   for (const field of table.fields.filter((field) => !field.virtual && !skip.includes(field.id))) {
-    const choices = fieldChoices(db, document, field);
+    const choices = fieldChoices(db, document, field, false, nativeRecord);
     if (!choices) continue;
+    // A real XFCheckBox setter stores its literal text even when neither
+    // configured switch position has that code. SQL type checks still apply.
+    if (
+      nativeRecord &&
+      choices.kind === 'boolean' &&
+      /(?:^|,)\s*BOOLEAN\(/.test(field.attributes.TypeOptions ?? '')
+    )
+      continue;
     const raw = values[field.id] ?? null;
     const value = field.type === 'CHAR' && raw != null ? unpadChar(raw) : raw;
     if (field.nullable && (value === null || value === '')) continue;

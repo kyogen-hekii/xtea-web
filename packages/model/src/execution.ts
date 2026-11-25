@@ -133,6 +133,8 @@ export type RecordDialog = ExecutionMessagePresentation & {
   values: RecordValues;
   controls: Record<string, RecordControl>;
   choices: FieldChoiceMap;
+  /** Selected indices in the retained fixed choice offers, not inferred from draft text. */
+  choiceItems?: Record<string, number>;
   actions: RecordAction[];
   buttons: RecordButton[];
   /** Setup eligibility is independent of a numbered button's enabled state. */
@@ -351,6 +353,18 @@ export const executionQuerySchema = z
     query: executeQuerySchema,
   })
   .strict();
+/** Retained row identities are checked against the server's offered row and
+ * revision. Validate entries before building a record: z.record drops __proto__. */
+export const executionSelectionKeySchema = z
+  .custom<Record<string, unknown>>((value) => {
+    if (!value || typeof value !== 'object') return false;
+    const prototype: unknown = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+  })
+  .transform((value) => Object.entries(value))
+  .pipe(z.array(z.tuple([recordValuesSchema.keyType, recordValuesSchema.valueType])))
+  .transform((entries) => Object.fromEntries(entries));
+
 export const executionReplySchema = z
   .object({
     stepId: z.uuid(),
@@ -423,16 +437,18 @@ export const executionReplySchema = z
     batchBinaryInputs: z.array(z.string().max(256)).max(200).optional(),
     /** Explicit file choices, including reselecting identical bytes. */
     binaryInputs: z.array(z.string().max(256)).max(200).optional(),
+    /** Explicit record choices only; -1 is the blank option. */
+    recordChoiceItems: z.record(z.string().max(128), z.number().int().min(-1).max(999)).optional(),
     query: executeQuerySchema.optional(),
     choice: z.number().int().min(0).max(999).optional(),
     checked: z.array(z.string().max(128)).optional(),
     inputItems: z.record(z.string().max(128), z.number().int().min(-1).max(199)).optional(),
     selection: z
-      .object({ key: recordValuesSchema, revision: z.string().max(256) })
+      .object({ key: executionSelectionKeySchema, revision: z.string().max(256) })
       .strict()
       .optional(),
     selections: z
-      .array(z.object({ key: recordValuesSchema, revision: z.string().max(256) }).strict())
+      .array(z.object({ key: executionSelectionKeySchema, revision: z.string().max(256) }).strict())
       .optional(),
     selectionDelta: z
       .object({
@@ -481,6 +497,27 @@ export const executionReplySchema = z
 export type ExecutionReply = Omit<z.infer<typeof executionReplySchema>, 'values'> & {
   values: ScriptParameters;
 };
+const resultNumberTokenSchema = z.enum(['-0', 'NaN', 'Infinity', '-Infinity']);
+export const executionResultNumbersSchema = z.array(z.tuple([z.string(), resultNumberTokenSchema]));
+export type ExecutionResultNumbers = z.infer<typeof executionResultNumbersSchema>;
+
+/** Restore exceptional top-level Numbers from a POST reply/GET run JSON result.
+ * Finite values and exact $xteaLong envelopes already travel in result itself. */
+export function restoreExecutionResult(state: Pick<ExecutionState, 'result' | 'resultNumbers'>) {
+  if (!state.result || !state.resultNumbers) return state.result;
+  const result = { ...state.result };
+  for (const [key, token] of state.resultNumbers) {
+    if (!Object.hasOwn(result, key)) continue;
+    if (token === '-0' && result[key] === 0) result[key] = -0;
+    else if (
+      (token === 'NaN' || token === 'Infinity' || token === '-Infinity') &&
+      result[key] === null
+    )
+      result[key] = Number(token);
+  }
+  return result;
+}
+
 export type ExecutionState = {
   /** Borrowed XF310 child: restore the retained parent rather than presenting a standalone run. */
   aggregateOwner?: { functionId: string; key: RecordValues };
@@ -505,6 +542,8 @@ export type ExecutionState = {
   suspendedTimers?: { title: string; generation: number }[];
   error?: string;
   result?: ScriptParameters;
+  /** Additive [own result key, Number token] pairs for scalars not preserved by JSON. */
+  resultNumbers?: ExecutionResultNumbers;
   /** Opaque IDs only; bytes are served by the authenticated project/run output route. */
   hostLinks?: string[];
   outputs?: {
