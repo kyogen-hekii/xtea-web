@@ -12,7 +12,7 @@ import {
 } from 'quickjs-emscripten';
 import { matchesRuleEvent } from './application-rule-events';
 import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   sourceField,
   batchColumnEditable,
@@ -36,6 +36,7 @@ import {
   TimerPreviewBoundaryError,
   isTerminalHostError,
   terminalHostError,
+  webLimitRefusal,
 } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
@@ -47,9 +48,13 @@ import {
 import { sessionApi } from './application-session';
 import {
   dispatchTableOperator,
+  executeTableOperator,
   operatorStatementTurn,
   type OperatorRequest,
+  type TableOperatorConstruction,
+  type TableOperatorConstructionRequest,
 } from './application-table-operator';
+import { operatorInputLimit } from './application-operator-input';
 import {
   callGuestAsync,
   guestIntrinsics,
@@ -147,6 +152,64 @@ type BindingEntry = {
   [key: string]: unknown;
 };
 
+/** An ordinary failure in the generated list traversal, not a constructor refusal. */
+export class ListReferReadError extends Error {}
+
+/** The private main-list graph supplies access to the current borrowed view.
+ * No DatabaseSync or SQL statement is retained by the rule VM across a turn. */
+type BorrowedListBinding = Readonly<{
+  withView: <T>(read: (view: DatabaseSync) => T) => T;
+  classify: (
+    view: DatabaseSync,
+    request: TableOperatorConstructionRequest,
+  ) => TableOperatorConstruction;
+  takeDispatchError: () => Error | undefined;
+}>;
+
+const listSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+
+// Reuse the registered operator transport and strict Map wire. List callFunction
+// only adopts the child Map (XF100:870 / XF110:802), without XF000 routing/latch.
+const borrowedListEnvironment = `
+      instance.callFunction=function(id) {
+        const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
+          if(this!==instance) __transportRefusal('Incorrect list call receiver');
+          const functionId=String(id), {parmMap:parameters,returnMap:returned}=__borrowedMaps(true);
+          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned,functionId};
+        });
+        const child=__callControl('call',functionId,parameters,returned);
+        if(child===null) { __borrowedRequest({action:'dispatchCatch'}); return; }
+        __adapterWire(()=>{
+          __restoreGraph(child.graph);
+          if(child.graph.parametersMapId===(parameterId??__wireWeakGet(__objectIds,parameters)))
+            __restoreMapObject(child.parameters,child.graph,'parameters');
+          __wireDefine(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')});
+        });
+      };
+      let __listReferObjects=new Map();
+      const __newReferMap=Map, __resetReferCursor=__method(TableOperator.prototype.resetCursor);
+      const __clearListReferObjects=()=>{__listReferObjects=new __newReferMap();};
+      instance.getReferOperator=function(sql) {
+        if(this!==instance) __transportRefusal('Incorrect list refer receiver');
+        const text=String(sql);
+        const found=__borrowedRequest({action:'refer',text});
+        let operator=null;
+        if(found.slot!==undefined) {
+          operator=__mapGet(__listReferObjects,found.slot);
+          if(found.binding) {
+            operator=new TableOperator(__operatorToken,{...found.binding,form:{kind:'sql',text}});
+            __mapSet(__listReferObjects,found.slot,operator);
+          } else {
+            if(operator.rows===null) throw Error('getReferOperator: no cached relation to reset');
+            __resetReferCursor(operator);
+          }
+        }
+        // The scan calls getSqlText even on an earlier null. This is a new
+        // ordinary exception, not another attempt to construct an operator.
+        if(found.scanFailed) throw Error('getReferOperator: null cached operator');
+        return operator;
+      };`;
+
 /** One VM per operation. Record scopes retain field state while sharing the instance. */
 export class RuleExecution {
   private vm?: QuickJSContext;
@@ -169,9 +232,105 @@ export class RuleExecution {
   private ruleBodyTurns = 0;
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
+  private readonly borrowedList?: BorrowedListBinding;
+  private listReferSlots = new Map<string, number>();
+  private listReferRows = new Map<string, Record<string, SQLOutputValue> | undefined>();
+  private listReferHasNull = false;
+  private listReferBytes = 0;
+
+  get borrowedMainList() {
+    return this.borrowedList !== undefined;
+  }
+
+  listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
+    if (legacy && !this.borrowedList) return read(legacy);
+    if (!legacy && this.borrowedList && !this.closed && !this.terminalHostFailure)
+      return this.borrowedList.withView(read);
+    throw (
+      this.terminalHostFailure ??
+      terminalHostError(new Error('Mixed or retired list read binding.'))
+    );
+  }
+
+  resetListReferOperators() {
+    if (!this.borrowedList) throw new Error('Missing borrowed list binding.');
+    this.listReferSlots.clear();
+    this.listReferRows.clear();
+    this.listReferHasNull = false;
+    this.listReferBytes = 0;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.serialize('__clearListReferObjects()').dispose();
+  }
+
+  private chargeListRefer(bytes: number) {
+    this.listReferBytes += bytes + 128;
+    if (this.listReferBytes > 32 * 1024 * 1024)
+      throw webLimitRefusal('一覧の参照結果の保持上限（32 MiB）を超えました。');
+  }
+
+  private listConstruct(request: TableOperatorConstructionRequest) {
+    const binding = this.borrowedList!;
+    const result = binding.withView((view) => binding.classify(view, request));
+    if (result.outcome === 'refusal') throw result.error;
+    if (result.outcome === 'constructor-failure') {
+      this.signalOwnerClose(this.ownerClose!.main!, {
+        origin: 'operator-constructor',
+        diagnostic: result.diagnostic,
+      });
+      return null;
+    }
+    return result;
+  }
+
+  /** Generated reference SQL uses a proved definition target and bound values,
+   * not a guest string or physical-name constructor. A cache hit reads the first
+   * row again, never the replacement epoch. Null poisons the shared scan. */
+  listReferRow(
+    key: string,
+    tableId: string,
+    read: () => Record<string, SQLOutputValue> | undefined,
+  ) {
+    if (!this.borrowedList) return read();
+    if (this.listReferHasNull)
+      throw new ListReferReadError('getReferOperator: null cached operator');
+    const cached = this.listReferRows.get(key);
+    if (cached) return cached;
+    if (!this.listReferRows.has(key)) {
+      if (
+        !this.listConstruct({
+          receiver: 'owner',
+          form: { kind: 'named', operation: 'Select', tableId },
+        })
+      ) {
+        this.listReferHasNull = true;
+        throw new ListReferReadError('Reference TableOperator is null at next().');
+      }
+      this.chargeListRefer(2 * key.length);
+      this.listReferRows.set(key, undefined);
+    }
+    // The registered native cursor runs execute() again while it has never found a row.
+    const row = read();
+    if (row) {
+      this.chargeListRefer(
+        Object.entries(row).reduce(
+          (bytes, [field, value]) =>
+            bytes +
+            2 * field.length +
+            (typeof value === 'string'
+              ? 2 * value.length
+              : value instanceof Uint8Array
+                ? value.byteLength
+                : 8),
+          0,
+        ),
+      );
+      this.listReferRows.set(key, row);
+    }
+    return row;
+  }
   projectOffer<T>(work: () => T): T {
     if (!this.registeredProjection)
-      return this.aggregateOwner ? projectOffer(this.db, work) : work();
+      return this.aggregateOwner ? projectOffer(this.db!, work) : work();
     try {
       this.registeredProjection.assertReceiver(
         this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main,
@@ -331,6 +490,8 @@ export class RuleExecution {
   /** XF110 main/sublist bindings are separate; retain their objects in the shared VM. */
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
+    if (editing && this.borrowedList)
+      throw terminalHostError(new Error('Owner close: unported borrowed XF110 SubList.'));
     this.batchEditing = editing;
     if (this.vm) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -339,7 +500,7 @@ export class RuleExecution {
   }
 
   constructor(
-    private db: DatabaseSync,
+    private readonly db: DatabaseSync | undefined,
     private document: ModelDocument,
     private functionId = '',
     private parameters: ScriptParameters = {},
@@ -347,9 +508,21 @@ export class RuleExecution {
     private initialReturn?: InitialReturnEdits,
     ownerClose?: OwnerCloseReceivers,
     private readonly registeredProjection?: RegisteredOfferProjection,
+    borrowedList?: BorrowedListBinding,
   ) {
+    if (borrowedList) {
+      if (
+        db ||
+        !registeredProjection ||
+        !ownerClose?.main ||
+        ownerClose.sublist ||
+        (ownerClose.main.kind !== 'XF100' && ownerClose.main.kind !== 'XF110')
+      )
+        throw terminalHostError(new Error('Owner close: invalid borrowed list binding.'));
+      this.borrowedList = Object.freeze({ ...borrowedList });
+    } else if (!db) throw terminalHostError(new Error('Missing rule connection.'));
     registeredProjection?.assertReceiver(ownerClose?.main, db);
-    this.statementTurn = operatorStatementTurn(db);
+    this.statementTurn = db && operatorStatementTurn(db);
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -365,8 +538,8 @@ export class RuleExecution {
   signalOwnerClose(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
     if (!this.ownerCloseBridge)
       throw terminalHostError(new Error('Owner close: no active VM binding.'));
-    // The bridge refuses re-entry from a running rule or serializer. Only idle
-    // host work may temporarily use a fresh budget on the retained VM.
+    // An executing borrowed rule can report its own constructor/dispatch
+    // signal but cannot acquire a fresh budget or signal from serialization.
     if (this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
       return this.ownerCloseBridge.signal(owner, signal);
     const previous = this.deadline;
@@ -413,6 +586,8 @@ export class RuleExecution {
     if (this.vmFailure) throw new RuleVMError(this.vmFailure);
     if (this.closed) throw new Error('終了したルール実行は再利用できません。');
     if (this.vm) return this.vm;
+    if (this.borrowedList && !this.asyncVm)
+      throw terminalHostError(new Error('Borrowed main lists require retained async rules.'));
     const vm = this.asyncVm ?? quickJS.newContext();
     this.vm = vm;
     const json = vm.getProp(vm.global, 'JSON');
@@ -432,10 +607,12 @@ export class RuleExecution {
       this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
       return true;
     });
+    const db = this.db!; // legacy-only bridges below are never installed or dispatched on a borrowed list
+    const borrowedList = this.borrowedList;
     const noteWrite = () => {
-      if (!isOfferProjection(this.db)) TableEvaluators.noteWrite(this.db, () => this.onWrite?.());
+      if (!isOfferProjection(db)) TableEvaluators.noteWrite(db, () => this.onWrite?.());
     };
-    const methods = sessionApi(this.db, this.document, undefined, noteWrite);
+    const methods = borrowedList ? undefined : sessionApi(db, this.document, undefined, noteWrite);
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
         ? vm.true
@@ -443,22 +620,24 @@ export class RuleExecution {
     );
     const bridgeHandles = new Map<string, QuickJSHandle>();
     bridgeHandles.set('__nativeEvaluatorInsertAC', nativeEvaluatorInsertAC);
-    const evaluators = new TableEvaluators(
-      this.db,
-      this.document,
-      this.functionId,
-      noteWrite,
-      (message) =>
-        !this.terminalHostFailure &&
-        !this.vmFailure &&
-        !!this.recoverBatchEvaluatorInsert?.(message),
-      this.statementTurn,
-    );
+    const evaluators = borrowedList
+      ? undefined
+      : new TableEvaluators(
+          db,
+          this.document,
+          this.functionId,
+          noteWrite,
+          (message) =>
+            !this.terminalHostFailure &&
+            !this.vmFailure &&
+            !!this.recoverBatchEvaluatorInsert?.(message),
+          this.statementTurn,
+        );
     this.evaluators = evaluators;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
-        db: this.db,
+        ...(borrowedList ? { withConnection: borrowedList.withView } : { db }),
         receiver: () => (this.batchEditing ? this.ownerClose!.sublist : this.ownerClose!.main),
         serialization: () => this.serializationTurns > 0,
         failure: () => this.terminalHostFailure ?? this.registeredProjection?.failure,
@@ -467,10 +646,10 @@ export class RuleExecution {
             throw new Error('Owner close: the rule VM is not on its guest turn.');
           if (this.vmFailure || Date.now() > this.deadline)
             throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
-          if (this.ruleBodyTurns && signal.origin !== 'setter')
+          if (this.ruleBodyTurns && signal.origin !== 'setter' && !borrowedList)
             throw new Error('Owner close: a host signal requires an idle rule VM.');
-          evaluators.assertActive();
-          this.registeredProjection?.authorize();
+          evaluators?.assertActive();
+          if (!borrowedList) this.registeredProjection?.authorize();
           this.countApi();
         },
         rememberFailure: (error) => this.rememberHostFailure(error),
@@ -509,7 +688,13 @@ export class RuleExecution {
     };
     const guardControl = (action: string) => {
       guardProjected(action);
-      if (action !== 'status' && action !== 'log') legacyOnly(action);
+      if (borrowedList) {
+        if (this.serializationTurns || !this.ruleBodyTurns || this.pendingHostControls) {
+          const error = terminalHostError(new Error('Borrowed list control outside a rule turn.'));
+          this.rememberHostFailure(error);
+          throw error;
+        }
+      } else if (action !== 'status' && action !== 'log') legacyOnly(action);
     };
     const bridge = <T>(name: string, run: (input: T) => unknown) => {
       const handle = vm.newFunction(name, (request) => {
@@ -549,11 +734,11 @@ export class RuleExecution {
     bridgeHandles.set('__refuseGuestTransport', refuseTransport);
     bridge('__evaluator', (input: EvaluatorRequest) => {
       legacyOnly('Evaluator');
-      return evaluators.request(input);
+      return evaluators!.request(input);
     });
     bridge('__evaluatorCompile', (input: EvaluatorProgramRequest) => {
       legacyOnly('Evaluator');
-      return evaluators.program(input);
+      return evaluators!.program(input);
     });
     const shared = scriptFunctionsText(this.document.scripts);
     const pending = new Map<number, { cache: string; source: string }>();
@@ -590,12 +775,23 @@ export class RuleExecution {
     });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       guardProjected(input.name);
+      if (borrowedList) {
+        if (
+          !this.ruleBodyTurns ||
+          this.serializationTurns ||
+          !listSessionMethods.includes(input.name)
+        )
+          throw terminalHostError(new Error('Owner close: unported borrowed list Session API.'));
+        return borrowedList.withView((view) =>
+          sessionApi(view, this.document)[input.name]!(...input.args),
+        );
+      }
       legacyOnly('Session');
-      evaluators.assertActive();
-      if (!Object.hasOwn(methods, input.name))
+      evaluators!.assertActive();
+      if (!Object.hasOwn(methods!, input.name))
         throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
       const began = Date.now();
-      const result = methods[input.name]!(...input.args);
+      const result = methods![input.name]!(...input.args);
       // A thrown refusal/argument error earns no host-time credit.
       if (
         [
@@ -611,39 +807,105 @@ export class RuleExecution {
         this.deadline += Date.now() - began;
       return result;
     });
-    installSqlReplay(
-      vm,
-      this.db,
-      this.document,
-      this.functionId,
-      evaluators,
-      (run) => {
-        if (this.terminalHostFailure) throw this.terminalHostFailure;
-        legacyOnly('SQL replay');
-        this.countApi();
-        try {
-          return run();
-        } catch (error) {
-          this.rememberHostFailure(error);
-          throw error;
-        }
-      },
-      this.statementTurn,
-    );
+    if (!borrowedList)
+      installSqlReplay(
+        vm,
+        db,
+        this.document,
+        this.functionId,
+        evaluators!,
+        (run) => {
+          if (this.terminalHostFailure) throw this.terminalHostFailure;
+          legacyOnly('SQL replay');
+          this.countApi();
+          try {
+            return run();
+          } catch (error) {
+            this.rememberHostFailure(error);
+            throw error;
+          }
+        },
+        this.statementTurn,
+      );
     bridge('__table', (input: OperatorRequest) => {
       if (this.serializationTurns && this.registeredProjection?.serializing)
         return this.registeredProjection.table(input, this.functionId);
       legacyOnly('TableOperator');
-      evaluators.assertActive();
+      evaluators!.assertActive();
       return dispatchTableOperator(
-        this.db,
+        db,
         this.document,
         input,
         this.functionId,
-        () => evaluators.noteWrite(),
+        () => evaluators!.noteWrite(),
         this.statementTurn,
       );
     });
+    if (borrowedList)
+      bridge(
+        '__borrowedXf000',
+        (
+          input:
+            | { action: 'construct'; request: TableOperatorConstructionRequest }
+            | { action: 'execute'; receiver: string; request: OperatorRequest }
+            | { action: 'refer'; text: string }
+            | { action: 'order'; length: number }
+            | { action: 'dispatchCatch' },
+        ) => {
+          if (this.pendingHostControls || (!this.ruleBodyTurns && !this.serializationTurns))
+            throw terminalHostError(new Error('Borrowed list operator outside its VM turn.'));
+          switch (input.action) {
+            case 'construct':
+              if (input.request.receiver !== 'owner') break;
+              return this.listConstruct(input.request);
+            case 'execute':
+              if (input.receiver !== 'owner') break;
+              if (this.serializationTurns)
+                return this.registeredProjection!.table(input.request, this.functionId);
+              return borrowedList.withView((view) => {
+                try {
+                  return executeTableOperator(view, this.document, input.request, this.functionId, {
+                    throwWriteFailure: true,
+                  });
+                } catch (error) {
+                  // Until statement outcomes are ported, do not let an unclassified
+                  // SQL/metadata failure be swallowed and followed by a commit.
+                  throw terminalHostError(error);
+                }
+              });
+            case 'order':
+              operatorInputLimit('setOrderBy', input.length);
+              return null;
+            case 'refer': {
+              guardProjected('getReferOperator');
+              const slot = this.listReferSlots.get(input.text);
+              if (this.listReferHasNull || slot !== undefined)
+                return { slot, scanFailed: this.listReferHasNull };
+              const binding = this.listConstruct({
+                receiver: 'owner',
+                form: { kind: 'sql', text: input.text },
+              });
+              if (!binding) {
+                this.listReferHasNull = true;
+                return {};
+              }
+              this.chargeListRefer(2 * input.text.length);
+              const next = this.listReferSlots.size;
+              this.listReferSlots.set(input.text, next);
+              return { slot: next, binding };
+            }
+            case 'dispatchCatch': {
+              const error = borrowedList.takeDispatchError();
+              if (!error) break;
+              this.signalOwnerClose(this.ownerClose!.main!, { origin: 'native-catch', error });
+              return null;
+            }
+          }
+          throw terminalHostError(
+            new Error('Owner close: unported borrowed list operator operation.'),
+          );
+        },
+      );
     if (this.offerLog)
       bridge('__processLog', (text: string) => {
         guardProjected('log');
@@ -682,17 +944,17 @@ export class RuleExecution {
       );
     }
     if (this.asyncVm && this.control) {
-      const handle = this.asyncVm.newAsyncifiedFunction('__control', (request) => {
+      const handle = this.asyncVm.newAsyncifiedFunction('__control', (request, args) => {
         if (this.terminalHostFailure) throw this.terminalHostFailure;
         this.countApi();
-        const input = this.bridgeInput<{ action: string; args: unknown[] }>(vm, request);
+        const input = this.controlInput(vm, request, args);
         guardControl(input.action);
-        evaluators.assertActive();
+        evaluators?.assertActive();
         // Keep rejection synchronous: recovery getters may not create a Promise
         // or checkpoint. A rejected validation must not replenish its deadline.
-        if (['commit', 'rollback'].includes(input.action)) {
+        if (!borrowedList && ['commit', 'rollback'].includes(input.action)) {
           try {
-            assertTransactionCheckpointAllowed(this.db);
+            assertTransactionCheckpointAllowed(db);
           } catch (error) {
             this.rememberHostFailure(error);
             throw error;
@@ -700,14 +962,14 @@ export class RuleExecution {
         }
         // Asyncify can resume a getter after this synchronous SQL boundary
         // closes. Do not dispatch operations that can escape it.
-        if (isOfferProjection(this.db)) {
+        if (!borrowedList && isOfferProjection(db)) {
           const error = terminalHostError(
             new Error('Webの画面表示中は対話・子処理を実行できません。'),
           );
           this.rememberHostFailure(error);
           throw error;
         }
-        if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
+        if (evaluators?.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         const began = Date.now(),
           guestDeadline = this.deadline;
@@ -737,13 +999,13 @@ export class RuleExecution {
     } else
       bridge('__control', (input: { action: string; args: unknown[] }) => {
         guardControl(input.action);
-        evaluators.assertActive();
-        if (isOfferProjection(this.db))
+        evaluators!.assertActive();
+        if (isOfferProjection(db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
         if (this.syncControl) {
           if (['commit', 'rollback'].includes(input.action)) {
-            assertTransactionCheckpointAllowed(this.db);
-            if (evaluators.inOperation)
+            assertTransactionCheckpointAllowed(db);
+            if (evaluators!.inOperation)
               throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
           }
           return this.syncControl(input);
@@ -823,7 +1085,8 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, Object.keys(methods), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, false, !!cancelAggregateLoad)}
+      ${scriptHostEnvironment(this.functionId, borrowedList ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowedList, !!cancelAggregateLoad)}
+      ${borrowedList ? borrowedListEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
@@ -934,6 +1197,21 @@ export class RuleExecution {
     return vm;
   }
 
+  private controlInput(vm: QuickJSContext, request: QuickJSHandle, args: QuickJSHandle) {
+    if (!this.borrowedList)
+      return this.bridgeInput<{ action: string; args: unknown[] }>(vm, request);
+    try {
+      return {
+        action: primitiveGuestString(vm, request),
+        args: this.bridgeInput<unknown[]>(vm, args),
+      };
+    } catch (cause) {
+      const error = terminalHostError(cause);
+      this.rememberHostFailure(error);
+      throw error;
+    }
+  }
+
   private bridgeInput<T>(vm: QuickJSContext, request: QuickJSHandle): T {
     try {
       return JSON.parse(primitiveGuestString(vm, request)) as T;
@@ -983,13 +1261,13 @@ export class RuleExecution {
 
   /** Reject checkpoints before Asyncify can suspend a synchronous VM turn. */
   private withSynchronousBudget<T>(work: () => T): T {
-    const endCheckpoints = beginCheckpointProhibition(this.db);
+    const endCheckpoints = this.db && beginCheckpointProhibition(this.db);
     this.synchronousTurns++;
     try {
       return work();
     } finally {
       this.synchronousTurns--;
-      endCheckpoints();
+      endCheckpoints?.();
     }
   }
 
@@ -1492,17 +1770,24 @@ export class RuleExecution {
       }
     }
     const isBatchScope = owner?.type === 'XF110' && this.batchFieldScopes.has(scope);
-    const deniedFields = runtimeDeniedFieldBindings(
+    const [deniedFields, fields] = this.listReadView(
       this.db,
-      this.document,
-      scopeTable,
-      ...(headerTable ? [headerTable] : []),
+      (db) =>
+        [
+          runtimeDeniedFieldBindings(
+            db,
+            this.document,
+            scopeTable,
+            ...(headerTable ? [headerTable] : []),
+          ),
+          runtimeTableFields(db, this.document, table),
+        ] as const,
     );
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
         ...Object.fromEntries(
-          runtimeTableFields(this.db, this.document, table).map((field) => {
+          fields.map((field) => {
             const source = table.id + '.' + field.id;
             // Header AS must not replace a colliding physical detail column.
             return [
@@ -2272,6 +2557,10 @@ export class RuleExecution {
     graph: MapTransfer;
   } {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    if (this.borrowedList) {
+      if (returnEdits) throw terminalHostError(new Error('Mixed legacy list return editing.'));
+      return JSON.parse(this.stringResult(() => this.serialize('__hostRuntimeSnapshot()')));
+    }
     return JSON.parse(
       this.stringResult(() =>
         this.serialize(
@@ -2614,6 +2903,8 @@ export class RuleExecution {
     if (this.closed) return;
     this.closed = true;
     this.retiredListReads = new WeakMap();
+    this.listReferSlots.clear();
+    this.listReferRows.clear();
     try {
       this.evaluators?.close();
     } finally {

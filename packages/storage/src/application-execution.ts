@@ -23,6 +23,7 @@ import {
   inputPromptParameters,
   applyInputPrompt,
   xf100SelectionMode,
+  xf100ListsOnOpen,
   xf100ReturnTo,
   isLongTransfer,
   optionTokens,
@@ -120,6 +121,8 @@ import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
   applicationListAsync,
+  applicationBorrowedListAsync,
+  type BorrowedListCursor,
   applicationBatchRows,
   applicationValidateBatchRows,
   applicationPersistBatchRow,
@@ -160,6 +163,7 @@ import { CheckList } from './application-check-list';
 import { ProtectedFieldReadError } from './application-reference-table';
 import {
   isRuleBodyError,
+  ListReferReadError,
   RuleExecution,
   RuleScriptError,
   RuleVMError,
@@ -594,6 +598,25 @@ type BorrowedChildAdapter = (
   registerRetainedCheck: RegisterRetainedCheck,
 ) => BorrowedReturn | Promise<BorrowedReturn>;
 type BorrowedControl = { action: string; args: unknown[] };
+type SelectionQuery = Omit<
+  Parameters<typeof applicationList>[2],
+  'readSnapshot' | 'initialFilters' | 'parameters' | 'pagedRead'
+>;
+type BorrowedSelectionReply =
+  | { action: 'search'; query: SelectionQuery }
+  | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'close' };
+
+type BorrowedSelectionTurn = Readonly<{
+  functionId: string;
+  stepId: string;
+  phase: 'initial-read-more' | 'main';
+  metadata: ReturnType<typeof applicationFilterMetadata>;
+  page?: ReturnType<typeof applicationList>;
+  message?: string;
+  diagnostic?: string;
+  selectable: readonly Pick<AppRecord, 'key' | 'revision'>[];
+}>;
 type BorrowedRequest =
   | { action: 'construct'; request: TableOperatorConstructionRequest }
   | { action: 'execute'; receiver: TableOperatorConstructionReceiver; request: OperatorRequest }
@@ -608,6 +631,8 @@ type BorrowedXf000Options = Readonly<{
     document: ModelDocument,
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
+  /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
+  selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -909,7 +934,9 @@ export class BorrowedXf000Execution {
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
-    if (fn.type !== 'XF000' && (!parent || !adapter)) throw unportedBorrow(fn.type + ' child');
+    const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
+    if ((selection && adapter) || (fn.type !== 'XF000' && !selection && (!parent || !adapter)))
+      throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
     // 4c owns the live CHECK lane; it does not admit another modal owner.
@@ -939,9 +966,11 @@ export class BorrowedXf000Execution {
       const input = parameters();
       if (timer && timer.kind !== 'none')
         return await this.#openConsole(frame, fn, timer.kind, input, transfer);
-      const result = await (adapter
-        ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-        : this.#frame(frame, fn, input, transfer));
+      const result = await (selection
+        ? this.#selection(frame, fn, input, transfer, selection)
+        : adapter
+          ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+          : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       this.#returnBorrow(frame);
       return result;
@@ -1652,6 +1681,397 @@ export class BorrowedXf000Execution {
     });
     if (emit) this.#emit({ kind: 'console', console: offer });
     return next.promise;
+  }
+
+  async #selection(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['selection']>,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const ownerKind = fn.type === 'XF100' ? 'XF100' : 'XF110';
+    const xf100 = ownerKind === 'XF100';
+    const withView = <T>(read: (db: DatabaseSync) => T) => {
+      this.#authorize('dispatch', frame.functionId);
+      if (!coordinator.activeEpoch(frame.owner))
+        throw this.#terminal(new Error('Borrowed list has no active use-right.'));
+      return coordinator.manual(frame.owner, (db) => {
+        try {
+          this.#assertWorkspaceView(db);
+          authorizeConnection(db);
+          if (
+            !db.isOpen ||
+            !db.isTransaction ||
+            isOfferProjection(db) ||
+            TableEvaluators.inOperation(db) ||
+            isTransactionCheckpointProhibited(db)
+          )
+            throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+        return read(db);
+      });
+    };
+    let shown = false;
+    let hidden = false;
+    let isClosing = false;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const diagnose = (message: string) => append(this.#diagnostics, message);
+    const receiver = new OwnerClose(
+      ownerKind,
+      (signal) => {
+        if (signal.origin === 'operator-constructor') diagnose(signal.diagnostic);
+        if (signal.origin === 'native-catch') diagnose(signal.error.message);
+        // OwnerClose has already written Map99. XF100's setter rewinds now;
+        // XF110's only hides, even if its Map subsequently becomes child00.
+        if (xf100) {
+          this.#rewind(frame);
+          isClosing = true;
+        }
+        hidden = true;
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const rules = new RuleExecution(
+      undefined,
+      document,
+      fn.id,
+      parameters,
+      transfer,
+      xf100 ? undefined : { put: { RETURN_CODE: '21' }, remove: [] },
+      { main: receiver },
+      projection,
+      {
+        withView,
+        classify: (db, request) => classifyOperator(db, document, request),
+        takeDispatchError: () => {
+          const error = dispatchError;
+          dispatchError = undefined;
+          return error;
+        },
+      },
+    );
+    rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+    const snapshot = (): BorrowedReturn => {
+      const maps = rules.snapshotMaps(true);
+      const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+      return {
+        parameters: readCallWireParameters(maps.parameters),
+        returnMap,
+        graph: maps.graph,
+        normalErrorReturn: returnMap.RETURN_CODE === '99',
+      };
+    };
+    const cursor: BorrowedListCursor = { image: new ListReadSnapshot() };
+    const clearCursor = () => {
+      cursor.image.clear();
+      cursor.fields = undefined;
+    };
+    const rowKey = (key: RecordValues) => JSON.stringify(Object.entries(key).sort());
+    const offers = new Map<string, AppRecord>();
+    type Page = ReturnType<typeof applicationList>;
+    let page: Page | undefined;
+    let lastQuery: SelectionQuery | undefined;
+    let nextOffset = 0;
+    let diagnostic: string | undefined;
+    let message: string | undefined;
+    const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
+    const mode = xf100 ? xf100SelectionMode(fn) : 'none';
+    const clearOffers = () => {
+      offers.clear();
+      clearCursor();
+      rules.releasePrivateListColumns();
+    };
+    const canPresent = (maps: BorrowedReturn) =>
+      shown ? !hidden : !isClosing && (xf100 || maps.returnMap.RETURN_CODE !== '99');
+    const close = async (selection?: AppRecord) => {
+      if (selection) {
+        const table = document.tables.find((table) => table.id === fn.table)!;
+        const edits = selectionReturn(fn, table, selection, {}, document);
+        rules.mergeReturnMap(edits);
+        const refs = rules.nativeColumnObjects(selection.values);
+        const returned = Object.fromEntries(
+          Object.entries(refs).filter(([key]) => Object.hasOwn(edits, key)),
+        );
+        if (fn.attributes.ParmType === 'COLUMNS' && Object.keys(returned).length)
+          rules.mergeReturnMap(
+            Object.fromEntries(Object.keys(returned).map((key) => [key, { $xteaByteArray: true }])),
+            { t: 'props', v: returned },
+          );
+      }
+      const maps = snapshot();
+      if (xf100 && !hidden && !isClosing && maps.returnMap.RETURN_CODE !== '99')
+        await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
+      return maps;
+    };
+    try {
+      await rules.enableAsync(async ({ action, args }) => {
+        this.#authorize('dispatch', fn.id);
+        if (!Array.isArray(args))
+          throw this.#terminal(new Error('Invalid borrowed list control arguments.'));
+        switch (action) {
+          case 'call':
+          case 'sessionCall':
+            try {
+              return await this.#invoke(
+                String(args[0]),
+                () => readCallWireParameters(args[1]),
+                frame,
+                args[2] as MapTransfer,
+              );
+            } catch (error) {
+              if (action !== 'call' || !(error instanceof NativeFunctionDispatchError)) throw error;
+              // Signal on the resumed VM stack, not inside its Asyncify host call.
+              dispatchError = error;
+              return null;
+            }
+          case 'commit':
+            // Fallible Map/graph and policy preflight before any settlement.
+            try {
+              snapshot();
+              withView(assertTransactionCheckpointAllowed);
+              await this.#commit(frame);
+            } catch (error) {
+              throw this.#terminal(error);
+            }
+            return null;
+          case 'rollback':
+            withView(assertTransactionCheckpointAllowed);
+            this.#rewind(frame);
+            return null;
+          case 'cancel':
+            if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
+            if (args[0]) diagnose(String(args[0]));
+            return null;
+          case 'status':
+          case 'log':
+            append(this.#logs, String(args[0] ?? ''));
+            return null;
+          default:
+            throw unportedBorrow('list ' + action);
+        }
+      });
+      const filters = Object.fromEntries(
+        fn.filters.flatMap(({ source }) => {
+          if (!Object.hasOwn(parameters, source)) return [];
+          const value = parameters[source];
+          if (
+            value == null ||
+            isLongTransfer(value) ||
+            ['string', 'number', 'boolean'].includes(typeof value)
+          )
+            return [
+              [
+                source,
+                value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
+              ],
+            ];
+          throw new StorageError('検索条件への引数が不正です: ' + source, 422);
+        }),
+      );
+      const metadata = withView((db) =>
+        applicationFilterMetadata(db, fn.id, JSON.stringify(filters)),
+      );
+      if (
+        !xf100 &&
+        fn.filters.some(
+          (filter) =>
+            !optionTokens(filter.options).some((token) =>
+              ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+            ),
+        )
+      ) {
+        message = consumeInitialMessage({ ...parameters });
+        if (message !== undefined) rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
+      }
+      const queryKey = ({
+        offset: _offset,
+        more: _more,
+        readAll: _readAll,
+        ...query
+      }: SelectionQuery) => query;
+      const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
+        withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
+      const search = async (query: SelectionQuery) => {
+        const requested = query;
+        if (lastQuery && isDeepStrictEqual(requested, lastQuery)) return;
+        const readAll = query.readAll === true || query.readAll === 'true';
+        if (
+          pagedRead &&
+          readAll &&
+          query.more === undefined &&
+          page?.hasMore &&
+          lastQuery &&
+          isDeepStrictEqual(queryKey(query), queryKey(lastQuery))
+        )
+          query = { ...query, more: true, offset: nextOffset };
+        if (query.more !== undefined) {
+          if (
+            !page?.hasMore ||
+            query.offset !== nextOffset ||
+            !lastQuery ||
+            !isDeepStrictEqual(queryKey(query), queryKey(lastQuery))
+          ) {
+            diagnostic = '続きの読取位置が変わりました。再検索してください。';
+            return;
+          }
+          if (!query.more) {
+            page = { ...page, hasMore: false };
+            clearCursor();
+            lastQuery = requested;
+            return;
+          }
+        } else {
+          clearOffers();
+          page = undefined;
+          lastQuery = undefined;
+          nextOffset = 0;
+          rules.resetListReferOperators();
+        }
+        try {
+          const read = await applicationBorrowedListAsync(
+            fn.id,
+            {
+              ...query,
+              offset: query.more ? nextOffset : 0,
+              parameters: JSON.stringify(filters),
+              initialFilters: metadata.filterDefaults,
+              pagedRead,
+            },
+            rules,
+            cursor,
+          );
+          if (!read.hasMore) clearCursor();
+          // The list tail still owns this Map mutation even after a setter.
+          const maps = snapshot();
+          if (xf100 && (read.records.length || (query.more && page?.records.length))) {
+            const initial = consumeInitialMessage(maps.parameters, false);
+            if (initial !== undefined) {
+              message = initial;
+              rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
+              rules.removeMapKeys('returnMap', ['INITIAL_MESSAGE']);
+            }
+          }
+          // Check the actual receiver at the presentation boundary, before offers.
+          if (!canPresent(maps)) return;
+          nextOffset += read.readCount ?? read.records.length;
+          const rows = query.more ? [...(page?.records ?? []), ...read.records] : read.records;
+          const records = query.more
+            ? withView((db) =>
+                orderApplicationRows(
+                  db,
+                  fn.id,
+                  {
+                    ...query,
+                    parameters: JSON.stringify(filters),
+                    initialFilters: metadata.filterDefaults,
+                  },
+                  rows,
+                  true,
+                ),
+              )
+            : rows;
+          offers.clear();
+          for (const row of records) if (liveOffer(row)) offers.set(rowKey(row.key), row);
+          page = {
+            ...read,
+            records,
+            offset: 0,
+            readCount: nextOffset,
+            ...(read.pagedRead
+              ? { loadedCount: records.length, total: read.hasMore ? read.total : records.length }
+              : {}),
+          };
+          lastQuery = requested;
+        } catch (error) {
+          if (isTerminalHostError(error)) throw error;
+          if (isRuleBodyError(error) || error instanceof ListReferReadError) {
+            // Native list helpers rewind BEFORE calling the setter. XF100's
+            // setter then rewinds again; XF110's setter has no checkpoint.
+            withView(assertTransactionCheckpointAllowed);
+            this.#rewind(frame);
+            rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+          } else if (error instanceof StorageError && error.status === 422 && !hidden) {
+            clearOffers();
+            page = lastQuery = undefined;
+            diagnostic = error.message;
+          } else throw error;
+        }
+      };
+      const initialListing =
+        (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
+      if (initialListing) await search({ offset: 0 });
+      for (;;) {
+        const maps = snapshot();
+        if (!canPresent(maps)) return maps;
+        if (
+          mode === 'single' &&
+          fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+          page?.records.length === 1 &&
+          !page.hasMore
+        ) {
+          const row = offers.get(rowKey(page.records[0]!.key));
+          if (row && liveOffer(row)) return await close(row);
+        }
+        // Native read-more can wait inside selectRowsAndList, before the
+        // first main show. A later search never acquires that privilege again.
+        const firstReadMore = !shown && initialListing && !!page?.hasMore;
+        if (!firstReadMore && !shown) {
+          hidden = false;
+          shown = true;
+        }
+        const stepId = randomUUID();
+        const wait = coordinator.wait(frame.owner, { stepId });
+        if (wait.kind !== 'waiting') throw this.#outcomeError('list wait', wait);
+        let reply: BorrowedSelectionReply;
+        try {
+          reply = await present(
+            structuredClone({
+              functionId: fn.id,
+              stepId,
+              phase: firstReadMore ? 'initial-read-more' : 'main',
+              metadata,
+              page,
+              message,
+              diagnostic,
+              selectable:
+                !firstReadMore && mode === 'single'
+                  ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
+                  : [],
+            }),
+          );
+          this.#authorize('dispatch', frame.functionId);
+        } catch (error) {
+          const retired = coordinator.retire(frame.owner);
+          if (retired.kind !== 'returned')
+            throw this.#outcomeError('list wait retirement', retired);
+          throw error;
+        }
+        const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
+        diagnostic = undefined;
+        if (reply.action === 'close') return await close();
+        if (reply.action === 'search') await search(reply.query);
+        else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
+          const chosen = offers.get(rowKey(reply.key));
+          if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
+            return await close(chosen);
+          diagnostic = '対象レコードが変更されました。再検索してください。';
+        } else throw unportedBorrow('list action');
+      }
+    } finally {
+      offers.clear();
+      clearCursor();
+      rules.close();
+    }
   }
 
   async #frame(

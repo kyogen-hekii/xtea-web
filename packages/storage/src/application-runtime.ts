@@ -507,7 +507,7 @@ function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
 function* referenceSteps(
-  db: DatabaseSync,
+  db: DatabaseSync | undefined,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
@@ -530,6 +530,7 @@ function* referenceSteps(
   initialRecordReferences = false,
   observeRuleBody?: () => () => void,
 ): RuleSteps<RecordValues> {
+  const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const detailOwner =
     fn?.type === 'XF310' &&
     table.id !== document.functions.find((item) => item.id === fn.id)?.table;
@@ -562,7 +563,7 @@ function* referenceSteps(
     onValidationStage?.(result);
   };
   // XF390 initializes references before BR, not here or after BR(alias).
-  if (fn?.type !== 'XF390') initializeReferenceFields(db, document, table, result);
+  if (fn?.type !== 'XF390') view((db) => initializeReferenceFields(db, document, table, result));
   if (fn && !retained) {
     rules.initialize(table, values, result, previous, previousScope);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
@@ -578,7 +579,7 @@ function* referenceSteps(
       table.references.flatMap((reference) => {
         const alias = reference.alias || reference.target;
         if (alias === table.id) return [];
-        return referenceScopeFields(db, document, table, reference).map(
+        return view((db) => referenceScopeFields(db, document, table, reference)).map(
           (field) => alias + '.' + field.id,
         );
       }),
@@ -598,8 +599,8 @@ function* referenceSteps(
   for (const reference of table.references) {
     const target = document.tables.find((item) => item.id === reference.target);
     if (!target) fail('参照先が見つかりません: ' + reference.target);
-    const referenceFields = referenceScopeFields(db, document, table, reference);
-    const predicate = compileReferencePredicate(db, target, reference, document);
+    const referenceFields = view((db) => referenceScopeFields(db, document, table, reference));
+    const predicate = db && compileReferencePredicate(db, target, reference, document);
     const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
@@ -720,33 +721,49 @@ function* referenceSteps(
             rules.isReportReadSource(result, (reference.alias || reference.target) + '.' + id),
         ),
     );
-    const projection = runtimeReadProjection(db, document, target, fetched);
-    const from = referenceTable(db, document, target);
     const readRules =
       (initialRecordReferences || event.split(',').includes('AR')) &&
       ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'].includes(fn?.type ?? '')
         ? rules
         : undefined;
-    const row = generatedRelationRead(
-      readRules,
-      target,
-      target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
-      () => {
-        const statement = db.prepare(
-          'SELECT ' +
-            projection +
-            ' FROM ' +
-            from +
-            ' AS ' +
-            quote(FIXED_WHERE_ALIAS) +
-            ' WHERE ' +
-            keys.map((id) => quote(id) + ' = ?').join(' AND ') +
-            (predicate.sql ? ' AND ' + predicate.sql : ''),
+    const filter =
+      predicate ?? view((db) => compileReferencePredicate(db, target, reference, document));
+    const read = () =>
+      view((db) => {
+        const projection = runtimeReadProjection(db, document, target, fetched);
+        const from = referenceTable(db, document, target);
+        return generatedRelationRead(
+          readRules,
+          target,
+          target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
+          () => {
+            const statement = db.prepare(
+              'SELECT ' +
+                projection +
+                ' FROM ' +
+                from +
+                ' AS ' +
+                quote(FIXED_WHERE_ALIAS) +
+                ' WHERE ' +
+                keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+                (filter.sql ? ' AND ' + filter.sql : ''),
+            );
+            statement.setReadBigInts(true);
+            return statement.get(...params, ...filter.params);
+          },
         );
-        statement.setReadBigInts(true);
-        return statement.get(...params, ...predicate.params);
-      },
-    );
+      });
+    const row = rules.borrowedMainList
+      ? rules.listReferRow(
+          // Same logical query, including the evaluated FixedWhere bindings after BR(alias).
+          JSON.stringify(
+            [target.id, keys, [...fetched], filter.sql, params, filter.params],
+            (_, value: unknown) => (typeof value === 'bigint' ? { integer: String(value) } : value),
+          ),
+          target.id,
+          read,
+        )
+      : read();
     if (
       !row &&
       fn &&
@@ -1251,16 +1268,35 @@ export function applicationListAsync(
   return runRuleStepsAsync(rules, applicationListSteps(db, functionId, query, rules, fullList));
 }
 
-function* applicationListSteps(
-  db: DatabaseSync,
+export type BorrowedListCursor = { image: ListReadSnapshot; fields?: string[] };
+type ListReaderQuery = RuntimeQuery & { borrowedCursor?: BorrowedListCursor };
+
+/** 6a private adapter. The same list phases run, but SQL is scoped to each
+ * synchronous use-right and can resume on a replacement connection. */
+export function applicationBorrowedListAsync(
   functionId: string,
-  query: RuntimeQuery,
+  query: Omit<RuntimeQuery, 'readSnapshot'>,
+  rules: RuleExecution,
+  borrowedCursor: BorrowedListCursor,
+): Promise<AppPage> {
+  return runRuleStepsAsync(
+    rules,
+    applicationListSteps(undefined, functionId, { ...query, borrowedCursor }, rules, true),
+  );
+}
+
+function* applicationListSteps(
+  db: DatabaseSync | undefined,
+  functionId: string,
+  query: ListReaderQuery,
   rules: RuleExecution,
   fullList: boolean,
   picker = false,
 ): RuleSteps<AppPage> {
-  const { document, fn, table } = context(db, functionId);
+  const { document, fn, table } = rules.listReadView(db, (view) => context(view, functionId));
   const count = ['XF100', 'XF110'].includes(fn.type) ? listingReadCount(fn) : 0;
+  if (rules.borrowedMainList && (!['XF100', 'XF110'].includes(fn.type) || picker))
+    throw terminalHostError(new Error('Invalid borrowed main list reader.'));
   const page = yield* listRecordSteps(
     db,
     rules,
@@ -1283,7 +1319,7 @@ function* applicationListSteps(
     !(query.offset ?? 0)
   ) {
     const values = { ...page.filterDefaults, ...JSON.parse(query.filters ?? '{}') };
-    saveFilterValues(db, document, table, fn, values);
+    rules.listReadView(db, (view) => saveFilterValues(view, document, table, fn, values));
   }
   return page;
 }
@@ -1338,12 +1374,12 @@ function listRecords(...args: Parameters<typeof listRecordSteps>): AppPage {
   return runRuleSteps(args[1], listRecordSteps(...args));
 }
 function* listRecordSteps(
-  db: DatabaseSync,
+  db: DatabaseSync | undefined,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
   fn: ModelFunction,
-  query: RuntimeQuery,
+  query: ListReaderQuery,
   condition?: { sql: string; params: SQLInputValue[] },
   ambient?: RecordValues,
   preview = false,
@@ -1355,9 +1391,14 @@ function* listRecordSteps(
   nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
   nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
+  const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
+  const borrowed = rules.borrowedMainList;
+  const cursor = query.borrowedCursor;
+  if (borrowed !== !!cursor || (cursor && query.readSnapshot))
+    throw terminalHostError(new Error('Mixed or missing list cursor binding.'));
   if (
     !preview &&
-    !(query.pagedRead && query.more === true) &&
+    !((query.pagedRead || borrowed) && query.more === true) &&
     ['XF100', 'XF110'].includes(fn.type) &&
     [...table.scripts, ...fn.scripts].some(
       (script) => hasRuleEvent(script, 'BR') && script.attributes.ReadScope === 'QUERY',
@@ -1377,32 +1418,53 @@ function* listRecordSteps(
     selectionAt,
     filterPromptLists,
     evaluated,
-  } = compileQuery(db, document, table, fn, query, condition, !!nativeHeaderRead);
+  } = view((db) => compileQuery(db, document, table, fn, query, condition, !!nativeHeaderRead));
   const pagedRead = query.pagedRead === true && !preview;
-  const snapshot = pagedRead ? query.readSnapshot : undefined;
+  const snapshot = pagedRead ? (cursor?.image ?? query.readSnapshot) : undefined;
   if (pagedRead && !snapshot) fail('一覧の保持状態がありません。再検索してください。');
   const keyFields = primaryKey(table);
+  const prepareBlock = (db: DatabaseSync) => {
+    const statement = db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(db, document, table) +
+        ' FROM ' +
+        physical +
+        where +
+        ' ORDER BY ' +
+        ordering +
+        ' LIMIT ? OFFSET ?',
+    );
+    statement.setReadBigInts(true);
+    return statement;
+  };
   const readRules =
     !preview &&
     !aggregateCandidate &&
     (['XF100', 'XF110'].includes(fn.type) || (condition && ['XF300', 'XF310'].includes(fn.type)))
       ? rules
       : undefined;
-  const total = generatedRelationRead(
-    readRules,
-    table,
-    readRules && !table.attributes.DB ? physicalTable(db, document.id, table.id) : '',
-    () => {
-      if (snapshot && !query.more) {
-        // XFTableOperator materializes one SELECT before next() runs any row rules.
-        // D13 freezes that query's key membership/order, not a live OFFSET scan.
-        snapshot.capture(db, physical, where, params, ordering, keyFields);
-      }
-      return (
-        snapshot?.state?.keys.length ??
-        Number(db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n)
-      );
-    },
+  const total = view((db) =>
+    generatedRelationRead(
+      readRules,
+      table,
+      readRules && !table.attributes.DB ? physicalTable(db, document.id, table.id) : '',
+      () => {
+        if (snapshot && !query.more) {
+          if (cursor) {
+            // Native next() iterates a Relation, including values from the old epoch
+            // when an in-flight BR/AR rewinds. Keep the bounded full image.
+            cursor.fields = snapshot.captureRows(db, prepareBlock(db), [...params, -1, 0]);
+          } else {
+            // Public D13 freezes membership/order, not the row payloads.
+            snapshot.capture(db, physical, where, params, ordering, keyFields);
+          }
+        }
+        return (
+          snapshot?.state?.keys.length ??
+          Number(db.prepare('SELECT COUNT(*) AS n FROM ' + physical + where).get(...params)!.n)
+        );
+      },
+    ),
   );
   if (total === undefined) {
     readCompleted?.();
@@ -1413,7 +1475,7 @@ function* listRecordSteps(
       limit: pagedRead ? DEFAULT_LIST_PAGE_SIZE : limit,
       filterDefaults,
       filterPromptLists,
-      fieldChoices: screenChoices(db, document, table, fn),
+      fieldChoices: view((db) => screenChoices(db, document, table, fn)),
       readCount: 0,
       hasMore: false,
       ...(pagedRead ? { pagedRead: true, loadedCount: 0, missingCount: 0 } : {}),
@@ -1444,20 +1506,10 @@ function* listRecordSteps(
     );
   if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
     fail('見出し選択での仮想項目の検索は未対応です。');
-  const statement = db.prepare(
-    'SELECT ' +
-      runtimeReadProjection(db, document, table) +
-      ' FROM ' +
-      physical +
-      where +
-      ' ORDER BY ' +
-      ordering +
-      ' LIMIT ? OFFSET ?',
-  );
-  statement.setReadBigInts(true);
-  // Scope the statement to this cursor/connection, not a global cache or an
-  // authorization context. Count/order/read rules and audit remain unchanged.
-  const tokenStatement = db.prepare(
+  const statement = db && prepareBlock(db);
+  // Only the legacy read can retain a StatementSync. A borrowed list reads the
+  // current token using its active view, even after an in-row child checkpoint.
+  const tokenStatement = db?.prepare(
     'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
   );
   const records: AppRecord[] = [];
@@ -1481,14 +1533,15 @@ function* listRecordSteps(
   const selectionKeys = functionKeyFields(fn, table);
   let plainTailInput: RecordValues | undefined;
   const deadline = Date.now() + 10_000;
+  const imageRow = (fields: string[], values: SQLOutputValue[]) =>
+    Object.fromEntries(fields.map((field, index) => [field, values[index]!]));
   // A bounded XF100 block counts primary-source rows, including those rejected after AR.
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
   function* snapshotRows() {
     if (!source) return;
     const scanStarted = listReadScanClock.now();
-    // Do not reapply mutable WHERE/order expressions. Membership and position
-    // were fixed by the initial SELECT; only the row's current values are live.
-    const row = db.prepare(
+    // Public D13 reloads by key without reapplying mutable WHERE/order expressions.
+    const row = db?.prepare(
       'SELECT ' +
         runtimeReadProjection(db, document, table) +
         ' FROM ' +
@@ -1496,7 +1549,7 @@ function* listRecordSteps(
         ' WHERE ' +
         keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
     );
-    row.setReadBigInts(true);
+    row?.setReadBigInts(true);
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
     const readAll = query.readAll === true || query.readAll === 'true';
@@ -1509,31 +1562,39 @@ function* listRecordSteps(
           (source.position === startPosition ||
             listReadScanClock.now() - scanStarted < LIST_READ_SCAN_BUDGET_MS)))
     ) {
-      const key = source.keys[source.position++]!;
-      const found = row.get(...key);
+      const tuple = source.keys[source.position++]!;
+      const found = row ? row.get(...tuple) : imageRow(cursor!.fields!, tuple);
       if (found) yield found;
       else source.missing++;
     }
   }
+  const blockParams = [
+    ...params,
+    pagedRead
+      ? -1
+      : evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)
+        ? 1000
+        : limit,
+    (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
+    (['XF100', 'XF110'].includes(fn.type) && !block)
+      ? 0
+      : (query.offset ?? 0),
+  ];
+  function* borrowedBlock() {
+    const image = new ListReadSnapshot();
+    try {
+      // Quiesce before the first BR/AR; no cursor survives the guest turn.
+      const fields = view((db) => image.captureRows(db, prepareBlock(db), blockParams));
+      for (const values of image.state!.keys) yield imageRow(fields, values);
+    } finally {
+      image.clear();
+    }
+  }
   const sourceRows = source
     ? snapshotRows()
-    : listReadRows(
-        db,
-        statement,
-        [
-          ...params,
-          pagedRead
-            ? -1
-            : evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)
-              ? 1000
-              : limit,
-          (evaluated && !nativeHeaderRead && !['XF100', 'XF110'].includes(fn.type)) ||
-          (['XF100', 'XF110'].includes(fn.type) && !block)
-            ? 0
-            : (query.offset ?? 0),
-        ],
-        !!readRules && fn.type === 'XF310',
-      );
+    : borrowed
+      ? borrowedBlock()
+      : listReadRows(db!, statement!, blockParams, !!readRules && fn.type === 'XF310');
   let readCount = 0;
   let lastReadRecord: AppRecord | undefined;
   let lastLiveScope: RecordValues | undefined;
@@ -1547,7 +1608,7 @@ function* listRecordSteps(
       Date.now() > deadline
     )
       fail('計算項目の検索が10秒を超えました。条件を絞り込んでください。処理を中止しました。');
-    const item = record(db, document, table, row, tokenStatement);
+    const item = view((db) => record(db, document, table, row, tokenStatement));
     if (plainRead) {
       plainTailInput = item.values;
       lastReadRecord = {
@@ -1574,7 +1635,7 @@ function* listRecordSteps(
     if (aggregateCandidate) rules.setAggregateCandidateScope(readScope);
     rules.retainReadScope(table, item.values, readScope);
     for (const reference of table.references) {
-      for (const field of referenceScopeFields(db, document, table, reference))
+      for (const field of view((db) => referenceScopeFields(db, document, table, reference)))
         readScope[(reference.alias || reference.target) + '.' + field.id] = null;
     }
     if (nativeHeaderRead) rules.initializeHeaderReadColumns(table, readScope);
@@ -1720,7 +1781,7 @@ function* listRecordSteps(
   }
   // XF310 header AS keeps the cursor's final row, not the filtered/display tail.
   readCompleted?.(lastReadRecord, lastLiveScope);
-  const choices = screenChoices(db, document, table, fn);
+  const choices = view((db) => screenChoices(db, document, table, fn));
   const continuation = pagedRead
     ? {
         readCount,
@@ -2754,7 +2815,7 @@ function readValues(...args: Parameters<typeof readValueSteps>): RecordValues {
   return runRuleSteps(args[1], readValueSteps(...args));
 }
 function* readValueSteps(
-  db: DatabaseSync,
+  db: DatabaseSync | undefined,
   rules: RuleExecution,
   document: ModelDocument,
   table: ModelTable,
