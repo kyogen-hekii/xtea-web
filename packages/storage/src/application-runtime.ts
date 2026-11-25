@@ -3455,6 +3455,41 @@ export class RecordInvocation {
     );
   }
 
+  private nativeDateComponentValue(text: string): string {
+    const integer = (part: string) => (/^[-+]?\d+$/.test(part) ? Number(part) : Number.NaN);
+    let year = Number.NaN;
+    let month = Number.NaN;
+    let day = Number.NaN;
+    const hyphen = text.indexOf('-');
+    if (hyphen > 0) {
+      const second = text.indexOf('-', hyphen + 1);
+      if (second < 0 || second + 1 >= text.length) return '';
+      year = integer(text.slice(0, hyphen));
+      month = integer(text.slice(hyphen + 1, second)) - 1;
+      day = integer(text.slice(second + 1, second + 3));
+    } else {
+      const slash = text.indexOf('/');
+      if (slash > 0) {
+        const second = text.indexOf('/', slash + 1);
+        if (second < 0 || second + 1 >= text.length) return '';
+        year = integer(text.slice(0, slash));
+        month = integer(text.slice(slash + 1, second)) - 1;
+        day = integer(text.slice(second + 1, second + 3));
+      } else if (text.length === 8) {
+        year = integer(text.slice(0, 4));
+        month = integer(text.slice(4, 6)) - 1;
+        day = integer(text.slice(6, 8));
+      }
+    }
+    if (![year, month, day].every(Number.isSafeInteger) || year <= 0 || month < 0 || day <= 0)
+      return '';
+    const date = new Date(0);
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCFullYear(year, month, day);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+  }
+
   private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
     const { document, fn, table } = this.ctx;
     const insert = purpose === 'INSERT';
@@ -3510,13 +3545,17 @@ export class RecordInvocation {
             unavailable('native choice selection is not retained');
         }
       } else if (kind === 'date') {
-        const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
-        internal = !text
-          ? null
-          : civil
-            ? `${civil[1]}-${civil[3]}-${civil[4]}`
-            : unavailable('unsupported calendar date');
-        if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
+        if (insert) {
+          internal = this.nativeDateComponentValue(state ? String(state.value ?? '') : text);
+        } else {
+          const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
+          internal = !text
+            ? null
+            : civil
+              ? `${civil[1]}-${civil[3]}-${civil[4]}`
+              : unavailable('unsupported calendar date');
+          if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
+        }
       } else if (kind === 'ymonth') {
         internal = numeric
           ? unavailable('year-month component requires text input')

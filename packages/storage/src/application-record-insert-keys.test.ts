@@ -2497,6 +2497,53 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'U7 row 9: DATE INSERT keys reflect the lenient XFDateField calendar state (imported=%s; XF200.java:2909–2911,3155–3161; XFUtility.java:2483–2529,2556–2564,3458–3464,3474–3497)',
+  async (imported) => {
+    const h = createHarness('U7VirtualDate' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const date = makeField('DATE_KEY', 'Date key', 'DATE', 10, false);
+      date.virtual = true;
+      date.attributes.TypeOptions = 'VIRTUAL';
+      const emptyDate = makeField('EMPTY_DATE', 'Empty date', 'DATE', 10, true);
+      emptyDate.virtual = true;
+      emptyDate.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), date, emptyDate];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_DATE',instance.returnMap.get('DATE_KEY'));instance.returnMap.put('AC_EMPTY_DATE',instance.returnMap.get('EMPTY_DATE'));`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;DATE_KEY;EMPTY_DATE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: {
+          'T.ID': '1',
+          'T.DATE_KEY': '2026-02-30',
+          'T.EMPTY_DATE': '',
+        },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        DATE_KEY: '2026-03-02',
+        EMPTY_DATE: '',
+        AC_DATE: '2026-03-02',
+        AC_EMPTY_DATE: '',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([
   { visible: false, imported: false },
   { visible: true, imported: false },
