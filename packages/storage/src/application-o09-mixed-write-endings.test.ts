@@ -22,6 +22,7 @@ import jdbc from '../../../docs/inventory/driver-jdbc-write-endings-1118-referen
 import check from '../../../docs/inventory/driver-check-summary-endings-1118-reference.json';
 import removal from '../../../docs/inventory/driver-removal-endings-1118-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
+import { borrowedRemovalFixture } from '../../../tests/fixtures/borrowed-aggregate-removal';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { ProjectStore } from './index';
 import { BorrowedXf000Execution, ScriptExecution } from './application-execution';
@@ -1091,6 +1092,264 @@ for (const item of removal.binary.removalEndings)
       );
     },
   );
+
+const bdPhases = ['detail BD', 'detail BD AR', 'header BD AS'];
+function removalChoice(
+  outcome: Awaited<ReturnType<ReturnType<typeof borrowedRemovalFixture>['remove']>>,
+  rowKind: 'current' | 'new',
+  rowNumber: number,
+) {
+  if (outcome.kind === 'failed') throw outcome.error;
+  if (outcome.kind !== 'removal-approval')
+    throw Error('Expected removal approval: ' + outcome.kind);
+  expect(outcome.pending.dialog).toMatchObject({ rowKind, rowNumber });
+  const {
+    stepId,
+    dialog: { approvalId, revision },
+  } = outcome.pending;
+  return { stepId, approvalId, revision };
+}
+
+for (const imported of [false, true]) {
+  test.each(['batch-fatal', 'batch'] as const)(
+    '11b retained CHECK %s imported=' + imported,
+    async (scenario) => {
+      const fatal = scenario === 'batch-fatal';
+      const f = borrowedRemovalFixture(scenario, imported);
+      try {
+        const state = await f.start();
+        const { stepId, dialog } = state.pending!;
+        if (dialog.kind !== 'aggregate') throw Error('Missing editor');
+        const { snapshot } = dialog;
+        const current = snapshot.rows.map(({ key, revision }) => ({
+          operation: 'delete' as const,
+          key,
+          revision,
+          values: {},
+        }));
+        const added = { operation: 'create' as const, values: { SEQ: '3', LABEL: 'new draft' } };
+        const P = f.prefix();
+        const A = f.live();
+        const first = removalChoice(
+          await f.remove({
+            stepId,
+            action: 'check',
+            values: {},
+            aggregate: {
+              key: snapshot.header.key,
+              definitionRevision: snapshot.definitionRevision,
+              revision: snapshot.revision,
+              offerRevision: snapshot.offerRevision,
+              header: {},
+              rows: fatal ? current : [added, ...current],
+            },
+            ...(fatal ? {} : { removeNewRows: [0] }),
+          }),
+          fatal ? 'current' : 'new',
+          1,
+        );
+        const B = f.live();
+        expect(B.rows).toEqual(P.rows);
+        expect(B.audit).toEqual([
+          ...A.audit,
+          {
+            operation: 'operator-update',
+            before_json: '{"table":"U3_MARK","rows":[{"ID":"3","TEXT":"before","UPDCOUNTER":"0"}]}',
+            after_json:
+              '{"table":"U3_MARK","rows":[{"ID":"3","TEXT":"summary B","UPDCOUNTER":"0"}]}',
+          },
+        ]);
+        expect(
+          B.versions.filter((row) => row.table_id !== 'U3_MARK' || row.record_key !== '["3"]'),
+        ).toEqual(A.versions);
+        expect(
+          B.versions.find((row) => row.table_id === 'U3_MARK' && row.record_key === '["3"]')?.token,
+        ).toEqual(expect.any(String));
+        expect(f.read()).toEqual(P);
+        expect(f.phases).toEqual(bdPhases);
+        const second = removalChoice(
+          await f.run.replyRemovalApproval({ ...first, approve: true }),
+          'current',
+          1,
+        );
+        expect(f.read()).toEqual(B);
+        const later = f.live();
+        expect(later.rows).toEqual(B.rows);
+        expect(later.audit).toEqual([
+          ...B.audit,
+          {
+            operation: 'operator-update',
+            before_json: '{"table":"U3_MARK","rows":[{"ID":"5","TEXT":"before","UPDCOUNTER":"0"}]}',
+            after_json: '{"table":"U3_MARK","rows":[{"ID":"5","TEXT":"later B","UPDCOUNTER":"0"}]}',
+          },
+        ]);
+        expect(
+          later.versions.filter((row) => row.table_id !== 'U3_MARK' || row.record_key !== '["5"]'),
+        ).toEqual(B.versions);
+        expect(
+          later.versions.find((row) => row.table_id === 'U3_MARK' && row.record_key === '["5"]')
+            ?.token,
+        ).toEqual(expect.any(String));
+        const expected = [
+          ...bdPhases,
+          'CHECK header',
+          ...(!fatal ? ['CHECK detail 1:row 1'] : []),
+          'CHECK detail 2:row 2',
+          'CHECK AS',
+          ...bdPhases,
+        ];
+        expect(f.phases).toEqual(expected);
+        const refused = { ...second, approve: true };
+        for (const forged of [
+          { ...first, approve: true },
+          { ...refused, revision: first.revision },
+          { ...refused, approvalId: first.approvalId },
+        ])
+          expect(() => f.run.replyRemovalApproval(forged)).toThrow(
+            expect.objectContaining({ status: 409 }),
+          );
+        expect(f.phases).toEqual(expected);
+        expect(f.access.inputReads).toBe(1);
+        expect(f.live()).toEqual(later);
+        expect(f.read()).toEqual(B);
+        const afterSecond = await f.run.replyRemovalApproval({ ...second, approve: fatal });
+        const final = fatal
+          ? afterSecond
+          : await f.run.replyRemovalApproval({
+              ...removalChoice(afterSecond, 'current', 2),
+              approve: true,
+            });
+        if (final.kind === 'failed') throw final.error;
+        expect(final).toMatchObject({
+          kind: 'returned',
+          result: { returnMap: { CHILD: fatal ? '99' : '21', CHECK: 'summary' } },
+        });
+        expect(f.phases).toEqual([
+          ...expected,
+          ...(!fatal ? bdPhases : []),
+          'CHECK header',
+          ...(!fatal ? ['CHECK detail 1:row 1'] : []),
+          'CHECK AS',
+        ]);
+        expect(final.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+          ['explicit', 1],
+          ['native-automatic', 3],
+          ...(!fatal ? [['native-automatic', 2]] : []),
+        ]);
+        if (fatal) {
+          expect(final.diagnostics).toEqual([expect.stringContaining('later BD summary fault')]);
+          expect(f.rewinds).toEqual([{ before: later, after: B }]);
+          expect(f.read()).toEqual(B);
+        } else {
+          expect(f.rowResult()).toMatchObject({
+            queued: 1,
+            rows: [{ operation: 'update' }, { operation: 'delete' }],
+          });
+          expect(f.read()).toEqual(f.beforeReturn());
+          expect(f.read().rows).toEqual(P.rows);
+          expect(f.read().audit.slice(0, later.audit.length)).toEqual(later.audit);
+          expect(f.read().audit.at(-1)?.before_json).toBe(later.audit.at(-1)?.after_json);
+          expect(
+            f
+              .read()
+              .versions.find((row) => row.table_id === 'U3_MARK' && row.record_key === '["5"]')
+              ?.token,
+          ).not.toBe(
+            later.versions.find((row) => row.table_id === 'U3_MARK' && row.record_key === '["5"]')
+              ?.token,
+          );
+        }
+      } finally {
+        await f.dispose();
+      }
+    },
+  );
+
+  test('11b preapproved CURRENT skips BD on embedded CHECK imported=' + imported, async () => {
+    const f = borrowedRemovalFixture('batch-reuse', imported);
+    try {
+      const { stepId, dialog } = (await f.start()).pending!;
+      if (dialog.kind !== 'aggregate') throw Error('Missing editor');
+      const { snapshot } = dialog;
+      const reply = removalChoice(
+        await f.remove({
+          stepId,
+          action: 'aggregateRemove',
+          rowIndex: 0,
+          aggregate: {
+            key: snapshot.header.key,
+            revision: snapshot.revision,
+            definitionRevision: snapshot.definitionRevision,
+            offerRevision: snapshot.offerRevision,
+            header: {},
+            rows: snapshot.rows.map(({ key, revision }) => ({
+              key,
+              revision,
+              operation: 'update',
+              values: {},
+            })),
+          },
+        }),
+        'current',
+        1,
+      );
+      const B = f.live();
+      const final = await f.run.replyRemovalApproval({ ...reply, approve: true });
+      if (final.kind === 'failed') throw final.error;
+      expect(final.kind).toBe('returned');
+      const tail = ['CHECK header', 'CHECK detail 2:row 2', 'CHECK AS'];
+      expect(f.phases).toEqual([...bdPhases, ...tail, ...tail]);
+      expect(f.rowResult()).toMatchObject({
+        queued: 1,
+        rows: [{ operation: 'delete' }, { operation: 'update' }],
+      });
+      expect(f.read()).toEqual(B);
+      expect(final.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+        ['explicit', 1],
+        ['native-automatic', 3],
+        ['native-automatic', 0],
+      ]);
+    } finally {
+      await f.dispose();
+    }
+  });
+}
+
+test('11b validates the last embedded intent before the first BD or wait', async () => {
+  const f = borrowedRemovalFixture('batch');
+  try {
+    const { stepId, dialog } = (await f.start()).pending!;
+    if (dialog.kind !== 'aggregate') throw Error('Missing editor');
+    const { snapshot } = dialog;
+    const pending = f.live();
+    const result = await f.remove({
+      stepId,
+      action: 'check',
+      values: {},
+      aggregate: {
+        key: snapshot.header.key,
+        definitionRevision: snapshot.definitionRevision,
+        revision: snapshot.revision,
+        offerRevision: snapshot.offerRevision,
+        header: {},
+        rows: snapshot.rows.map(({ key, revision }, index) => ({
+          key,
+          revision: index ? '0'.repeat(64) : revision,
+          operation: 'delete',
+          values: {},
+        })),
+      },
+    });
+    expect(result.kind).toBe('returned');
+    expect(f.rowResult()).toMatchObject({ queued: 0, diagnostic: expect.stringContaining('明細') });
+    expect(f.phases).toEqual([]);
+    expect(f.live()).toEqual(pending);
+    expect(f.read()).toEqual(f.prefix());
+    expect(f.workspace.receipts).toHaveLength(1);
+  } finally {
+    await f.dispose();
+  }
+});
 
 const removals = new Map<string, ReturnType<typeof observe>>();
 function removed(imported: boolean, item: Removal) {

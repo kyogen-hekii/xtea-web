@@ -545,6 +545,7 @@ type RetainedCheckResult<T> =
   | { kind: 'refused'; error: StorageError };
 type RetainedAggregateAction =
   | { kind: 'save'; input: () => AggregateWrite }
+  | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
   | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
   | {
       kind: 'remove';
@@ -1280,14 +1281,16 @@ export class BorrowedXf000Execution {
             assertNotVetoed(
               action.kind === 'save'
                 ? 'UPDATE'
-                : action.kind === 'remove'
-                  ? 'REMOVE_ROW'
-                  : 'DELETE',
+                : action.kind === 'check'
+                  ? 'CHECK'
+                  : action.kind === 'remove'
+                    ? 'REMOVE_ROW'
+                    : 'DELETE',
             );
           active = true;
           try {
             const result =
-              action.kind === 'remove'
+              action.kind === 'remove' || action.kind === 'check'
                 ? await this.#retainedRemove(
                     bound,
                     fn,
@@ -1336,7 +1339,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Exclude<RetainedAggregateAction, { kind: 'remove' }>,
+    action: Exclude<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1519,8 +1522,8 @@ export class BorrowedXf000Execution {
     return result;
   }
 
-  /** One selected native removal. The local CLOSE mark never abandons the
-   * source-reached confirmation or its affirmative CHECK continuation. */
+  /** A retained CHECK can carry an ordered sequence of native removal
+   * gestures. Each Yes settles its own CHECK before the next BD can run. */
   async #retainedRemove(
     bound: BorrowedFrame,
     fn: ModelFunction,
@@ -1528,7 +1531,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Extract<RetainedAggregateAction, { kind: 'remove' }>,
+    action: Extract<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1552,23 +1555,134 @@ export class BorrowedXf000Execution {
     authorize();
     const { parameters } = maps();
     const { document, coordinator } = this.#options;
+    const operations = aggregateOperations(document, fn, parameters);
+    if (action.kind === 'check' && !operations.check)
+      return { kind: 'refused', error: new StorageError('CHECK は無効です。', 422) };
     if (
-      !aggregateOperations(document, fn, parameters).remove ||
-      (action.source !== undefined &&
-        !aggregateButtons(document, fn, parameters).some(
-          (button) =>
-            button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
-        ))
+      action.kind === 'remove' &&
+      (!operations.remove ||
+        (action.source !== undefined &&
+          !aggregateButtons(document, fn, parameters).some(
+            (button) =>
+              button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
+          )))
     )
       return {
         kind: 'refused',
         error: new StorageError('この一括編集では REMOVE_ROW を実行できません。', 422),
       };
-    const input = structuredClone(action.input());
-    authorize();
-    let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+    const runCheck = async (
+      next: AggregateWrite,
+      check: Parameters<AggregateFrame['validateRetainedCheck']>[2],
+      approved: boolean,
+    ): Promise<RetainedAggregateActionResult> => {
+      const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
+      const result = await this.#retainedCheck(
+        bound,
+        db,
+        rules,
+        projection,
+        receiver,
+        undefined,
+        {
+          isClosing,
+          validate: (controls) => controls.validateAggregate(frame, next),
+          offer,
+        },
+        check,
+      );
+      if (result.kind === 'closed') return result;
+      if (result.kind === 'checked') return { kind: 'removal', approved, ...result.offer };
+      if (!isAggregateCheckDiagnostic(result.error)) return result;
+      return { kind: 'removal', approved, ...offer(), error: result.error };
+    };
+    const one = async (
+      draft: AggregateWrite,
+      rowIndex: number,
+      prepare: typeof frame.prepareRetainedRemoval,
+    ): Promise<RetainedAggregateActionResult> => {
+      const prepared = await prepare(draft, rowIndex, fault);
+      if (!prepared.diagnostic) {
+        authorize();
+        const offerRevision = frame.offerRevision;
+        const rowNumber = draft.rows
+          .slice(0, rowIndex + 1)
+          .filter(({ operation }) => operation !== 'delete').length;
+        const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
+          kind: 'aggregateRemovalApproval',
+          functionId,
+          approvalId: randomUUID(),
+          revision: prepared.revision,
+          rowNumber,
+          rowKind: prepared.rowKind,
+          title: '明細行削除の確認',
+          message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
+          options: [],
+          fields: [],
+        });
+        const step = {
+          stepId: randomUUID(),
+          approvalId: dialog.approvalId,
+          revision: dialog.revision,
+        };
+        if (this.#removalApproval)
+          throw terminalHostError(new Error('A removal approval is already waiting.'));
+        const waiting = coordinator.wait(bound.owner, step);
+        if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
+        const continuation = deferred<boolean>();
+        this.#removalApproval = {
+          frame: bound,
+          step: { ...step, epoch: waiting.retained.epoch },
+          current: () => frame.offerRevision === offerRevision,
+          continuation,
+        };
+        this.#emit({
+          kind: 'removal-approval',
+          pending: Object.freeze({ stepId: step.stepId, dialog }),
+        });
+        const approve = await continuation.promise;
+        authorize();
+        if (approve) {
+          const { input: next, check } = prepared.approve(isClosing());
+          return runCheck(next, check, true);
+        }
+      }
+      // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
+      // In the AS catch case B is still real pending work for the caller.
+      if (isClosing()) return { kind: 'closed', result: maps() };
+      return {
+        kind: 'removal',
+        approved: false,
+        ...projectRetainedCheck(db, projection, prepared.reconcile),
+        error: prepared.diagnostic,
+      };
+    };
     try {
-      prepared = await frame.prepareRetainedRemoval(input.aggregate, input.rowIndex, fault);
+      if (action.kind === 'remove') {
+        const { aggregate, rowIndex } = structuredClone(action.input());
+        authorize();
+        return await one(aggregate, rowIndex, frame.prepareRetainedRemoval.bind(frame));
+      }
+      const { aggregate, removeNewRows = [] } = structuredClone(action.input());
+      authorize();
+      if (
+        (removeNewRows.length || aggregate.rows.some(({ operation }) => operation === 'delete')) &&
+        !operations.remove
+      )
+        return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
+      const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
+      let input = batch.input;
+      if (!batch.indices.length) return await runCheck(input, batch.check, false);
+      let dropped = 0;
+      let result: RetainedAggregateActionResult | undefined;
+      for (const index of batch.indices) {
+        const rowIndex = index - dropped;
+        result = await one(input, rowIndex, batch.prepare);
+        if (result.kind !== 'removal') return result;
+        dropped += input.rows.length - result.input.rows.length;
+        input = result.input;
+      }
+      return result!;
     } catch (error) {
       if (this.#failure || projection.failure || isTerminalHostError(error))
         throw this.#failure ?? projection.failure ?? error;
@@ -1576,86 +1690,6 @@ export class BorrowedXf000Execution {
         return { kind: 'refused', error };
       throw error;
     }
-    if (!prepared.diagnostic) {
-      authorize();
-      const offerRevision = frame.offerRevision;
-      const rowNumber = input.aggregate.rows
-        .slice(0, input.rowIndex + 1)
-        .filter(({ operation }) => operation !== 'delete').length;
-      const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
-        kind: 'aggregateRemovalApproval',
-        functionId,
-        approvalId: randomUUID(),
-        revision: prepared.revision,
-        rowNumber,
-        rowKind: prepared.rowKind,
-        title: '明細行削除の確認',
-        message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
-        options: [],
-        fields: [],
-      });
-      const step = {
-        stepId: randomUUID(),
-        approvalId: dialog.approvalId,
-        revision: dialog.revision,
-      };
-      if (this.#removalApproval)
-        throw terminalHostError(new Error('A removal approval is already waiting.'));
-      const waiting = coordinator.wait(bound.owner, step);
-      if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
-      const continuation = deferred<boolean>();
-      this.#removalApproval = {
-        frame: bound,
-        step: { ...step, epoch: waiting.retained.epoch },
-        current: () => frame.offerRevision === offerRevision,
-        continuation,
-      };
-      this.#emit({
-        kind: 'removal-approval',
-        pending: Object.freeze({ stepId: step.stepId, dialog }),
-      });
-      const approve = await continuation.promise;
-      authorize();
-      if (approve) {
-        let admitted: ReturnType<typeof prepared.approve>;
-        try {
-          admitted = prepared.approve(isClosing());
-        } catch (error) {
-          if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error))
-            return { kind: 'refused', error };
-          throw error;
-        }
-        const { input: next, check } = admitted;
-        const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
-        const result = await this.#retainedCheck(
-          bound,
-          db,
-          rules,
-          projection,
-          receiver,
-          undefined,
-          {
-            isClosing,
-            validate: (controls) => controls.validateAggregate(frame, next),
-            offer,
-          },
-          check,
-        );
-        if (result.kind === 'closed') return result;
-        return result.kind === 'checked'
-          ? { kind: 'removal', approved: true, ...result.offer }
-          : { kind: 'removal', approved: true, ...offer(), error: result.error };
-      }
-    }
-    // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
-    // In the AS catch case B is still real pending work for the caller.
-    if (isClosing()) return { kind: 'closed', result: maps() };
-    return {
-      kind: 'removal',
-      approved: false,
-      ...projectRetainedCheck(db, projection, prepared.reconcile),
-      error: prepared.diagnostic,
-    };
   }
 
   /** Retained record, SubList and aggregate CHECK share the transaction seam,

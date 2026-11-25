@@ -236,6 +236,16 @@ export const retainedAggregateRemovalRequestSchema = z.strictObject({
   rowIndex: z.number().int().min(0).max(999),
   aggregate: aggregateWriteSchema,
 });
+/** Embedded CURRENT intents are delete rows; NEW rows keep their create identity
+ * and are selected by index in this exact submitted draft. */
+export const retainedAggregateCheckRequestSchema = z.strictObject({
+  stepId: z.uuid(),
+  action: z.literal('check'),
+  aggregate: aggregateWriteSchema,
+  values: z.strictObject({}),
+  removeNewRows: z.array(z.number().int().min(0).max(999)).max(1000).optional(),
+});
+export type RetainedAggregateCheckRequest = z.infer<typeof retainedAggregateCheckRequestSchema>;
 export const retainedAggregateRemovalReplySchema = z.strictObject({
   stepId: z.uuid(),
   approvalId: z.uuid(),

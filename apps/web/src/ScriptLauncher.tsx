@@ -17,6 +17,7 @@ import type {
   ModelFunction,
   RecordValues,
   ExecutionReply,
+  RetainedAggregateCheckRequest,
   RetainedAggregateRemovalRequest,
   RetainedAggregateRemovalReply,
   ScriptParameters,
@@ -1281,7 +1282,15 @@ export function ScriptLauncher({
                       });
                   },
                   submit: (aggregate, check) => {
-                    if (!busy)
+                    if (busy) return;
+                    if (check && dialog.removalApproval) {
+                      void act('/runs/' + state!.id + '/reply', 'POST', {
+                        stepId: pending.stepId,
+                        action: 'check',
+                        aggregate,
+                        values: {},
+                      } satisfies RetainedAggregateCheckRequest);
+                    } else
                       void act('/runs/' + state!.id + '/reply', 'POST', {
                         stepId: pending.stepId,
                         action: check ? 'check' : 'save',
