@@ -3372,8 +3372,31 @@ export class RecordInvocation {
   } {
     const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
-    for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
+    const components = this.keyComponents('INSERT');
+    const nativeSources = components
+      .filter(({ field }) => ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(field.type))
+      .map(({ field }) => this.ctx.table.id + '.' + field.id);
+    const componentReturns = this.rules.insertKeyComponentReturnValues(this.scope, nativeSources);
+    for (const { field, internal, numeric } of components) {
       const id = field.id;
+      const source = this.ctx.table.id + '.' + id;
+      if (nativeSources.includes(source)) {
+        values[id] = Object.hasOwn(componentReturns.values, source)
+          ? (componentReturns.values[source] ?? null)
+          : (written[id] ?? null);
+        if (Object.hasOwn(componentReturns.roots, source))
+          roots[id] = componentReturns.roots[source];
+        continue;
+      }
+      if (
+        field.type === 'CLOB' ||
+        ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA'].includes(
+          field.type,
+        )
+      ) {
+        values[id] = written[id] ?? '';
+        continue;
+      }
       if (internal === undefined) {
         // No native component value could be derived. Preserve the pre-U4
         // return carrier, without broadening what the write validates (U7).

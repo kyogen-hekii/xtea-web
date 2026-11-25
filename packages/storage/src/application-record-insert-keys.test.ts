@@ -2292,6 +2292,102 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'U7 row 6: INSERT returns BYTEA component bytes and native null/text values (imported=%s; XF200.java:1597–1598,2412–2448,3136–3163; XFUtility.java:843–876,4012–4044,6649–6673)',
+  async (imported) => {
+    const h = createHarness('U7BinaryKeyReturns' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const raw = makeField('RAW', 'Raw', 'BYTEA', 0, true);
+      raw.attributes.ByteaTypeField = 'KIND';
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        raw,
+        makeField('KIND', 'Kind', 'VARCHAR', 20, true),
+        makeField('FIXED', 'Fixed', 'BINARY', 5, true),
+        makeField('VARIABLE', 'Variable', 'VARBINARY', 5, true),
+        makeField('BLOBVALUE', 'Blob', 'BLOB', 0, true),
+        makeField('NOTE', 'Note', 'CLOB', 0, true),
+        makeField('BITS', 'Bits', 'VARCHAR FOR BIT DATA', 20, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;RAW;FIXED;VARIABLE;BLOBVALUE;NOTE;BITS';
+      form.fields.push(
+        ...['RAW', 'KIND', 'FIXED', 'VARIABLE', 'BLOBVALUE', 'NOTE', 'BITS'].map((id) => ({
+          source: 'T.' + id,
+          caption: '',
+          options: '',
+          visible: true,
+        })),
+      );
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: {
+          'T.ID': '1',
+          'T.RAW': 'AP+A',
+          'T.KIND': 'bin',
+          'T.FIXED': null,
+          'T.VARIABLE': null,
+          'T.BLOBVALUE': null,
+          'T.NOTE': 'memo',
+          'T.BITS': 'Yml0LWRhdGE=',
+        },
+        binaryInputs: ['T.RAW'],
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        RAW: { $xteaBytes: 'AP+A' },
+        FIXED: '',
+        VARIABLE: '',
+        BLOBVALUE: '',
+        NOTE: 'memo',
+        BITS: 'Yml0LWRhdGE=',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each(
+  ['BINARY', 'VARBINARY', 'BLOB'].flatMap((type) =>
+    [false, true].map((imported) => ({ type, imported })),
+  ),
+)(
+  'U7 row 6: non-null $type key preserves the native Blob/String getter failure (imported=$imported; XF200.java:3136–3163; XFUtility.java:6649–6673)',
+  async ({ type, imported }) => {
+    const h = createHarness('U7BinaryKeyCast' + type + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('DATA', 'Data', type, type === 'BLOB' ? 0 : 5, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;DATA';
+      form.fields.push({ source: 'T.DATA', caption: '', options: '', visible: true });
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const failed = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.DATA': 'AQID' },
+        binaryInputs: ['T.DATA'],
+      });
+      expect(failed.status).toBe('failed');
+      expect(failed.pending).toBeUndefined();
+      expect(h.rows('T')).toHaveLength(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
   const h = createHarness('U4RefusedKey', false, (doc) => {
     const table = newTable('YEAR_ROW', 'Year');
