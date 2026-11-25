@@ -51,7 +51,7 @@ import {
   recordTabs,
   recordInput,
   nativeBinaryType,
-  byteaCompanionSource,
+  nativeXf200ByteaCompanionSource,
   validByteaExtension,
   recordFieldVisible,
   recordZipPredecessor,
@@ -2926,14 +2926,7 @@ export class RecordInvocation {
       const id =
         resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
       const companion =
-        id &&
-        byteaCompanionSource(
-          [
-            ...this.ctx.fn.fields.map((item) => item.source),
-            ...this.ctx.table.fields.map((field) => this.ctx.table.id + '.' + field.id),
-          ],
-          id,
-        );
+        id && nativeXf200ByteaCompanionSource(this.ctx.document, this.ctx.fn, this.ctx.table, id);
       if (companion && companion !== source && Object.hasOwn(values, companion)) {
         const binaries = companions.get(companion) ?? new Set<string>();
         binaries.add(source);

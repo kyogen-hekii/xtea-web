@@ -3057,16 +3057,15 @@ test.each([false, true])(
         values: {
           ...keyComboDialog(state).values,
           'ATTACHMENTS.ID': '1',
-          'ATTACHMENTS.REF_ID': '1',
           'ATTACHMENTS.FILE': 'QVE9PQ==',
-          'ATTACHMENTS.EXT': 'table-extension',
-          'R.EXT': 'reference-extension',
+          'ATTACHMENTS.EXT': 'table',
+          'R.EXT': 'ref',
         },
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
       expect(submitted.error).toBeUndefined();
       expect(keyComboDialog(submitted).values).toMatchObject({
-        'ATTACHMENTS.EXT': 'table-extension',
+        'ATTACHMENTS.EXT': 'table',
       });
     } finally {
       await h.close();

@@ -3,7 +3,15 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { newDocument, newField, newFunction, newTable, type ModelDocument } from '@xtea/model';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  nativeXf200ByteaCompanionSource,
+  nativeXf200FieldSources,
+  type ModelDocument,
+} from '@xtea/model';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
@@ -12,12 +20,15 @@ import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 
-function definition(imported: boolean): ModelDocument {
+function definition(imported: boolean, includeFunctionCompanion = true): ModelDocument {
   if (imported) {
     const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/><Tab Order="1" Caption="Main"><TabField Order="1" DataSource="RECORDS.RAW"/></Tab></Function></System>`;
+    const definitionXml = includeFunctionCompanion
+      ? xml
+      : xml.replace('<Field DataSource="RECORDS.KIND"/>', '');
     const { bundle, sources } = importLegacyFiles({
       name: 'native',
-      files: [{ name: 'native.xeaf', base64: Buffer.from(xml).toString('base64') }],
+      files: [{ name: 'native.xeaf', base64: Buffer.from(definitionXml).toString('base64') }],
     });
     return applicationFromLegacy(
       bundle,
@@ -36,9 +47,84 @@ function definition(imported: boolean): ModelDocument {
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
-  document.functions = [newFunction('EDIT', table, 'XF200')];
+  const edit = newFunction('EDIT', table, 'XF200');
+  if (!includeFunctionCompanion)
+    edit.fields = edit.fields.filter((field) => field.source !== 'RECORDS.KIND');
+  document.functions = [edit];
   return document;
 }
+
+function scriptOnlyByteaDocument(imported: boolean): ModelDocument {
+  if (imported) {
+    const xml =
+      '<System Name="ScriptBytea"><Table ID="TASKS" Name="Tasks"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="EXT"/><Field ID="EXT" Name="Table extension" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="REF_ID" Name="Reference ID" Type="CHAR" Size="8" Nullable="T"/><Key Type="PK" Fields="ID"/><Refer Order="1" ToTable="FILE_TYPES" TableAlias="R" WithKeyFields="TASKS.REF_ID" ToKeyFields="ID" Fields="EXT"/><Script Name="Update" EventP="BU" EventR="BU()"><![CDATA[R_EXT.value = null;]]></Script></Table><Table ID="FILE_TYPES" Name="File types"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="EXT" Name="Reference extension" Type="VARCHAR" Size="20" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="TASKS"><Field DataSource="TASKS.ID"/><Field DataSource="TASKS.RAW"/><Field DataSource="TASKS.REF_ID"/></Function></System>';
+    const { bundle, sources } = importLegacyFiles({
+      name: 'script bytea',
+      files: [{ name: 'script-bytea.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    });
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    ).documents[0]!;
+  }
+  const document = newDocument('runtime', 'ScriptBytea', 'Script bytea');
+  const table = newTable('TASKS', 'Tasks');
+  const raw = { ...newField('RAW', 'Raw'), type: 'BYTEA' };
+  raw.attributes.ByteaTypeField = 'EXT';
+  table.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    raw,
+    newField('EXT', 'Table extension'),
+    newField('REF_ID', 'Reference ID'),
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  table.references = [
+    {
+      id: 'file-types',
+      target: 'FILE_TYPES',
+      alias: 'R',
+      fields: ['TASKS.REF_ID'],
+      targetFields: ['ID'],
+      displayFields: ['EXT'],
+      enforce: false,
+      attributes: {},
+    },
+  ];
+  table.scripts = [
+    {
+      id: 'update',
+      name: 'Update',
+      event: 'BU',
+      phase: '',
+      text: 'R_EXT.value = null;',
+      attributes: {},
+    },
+  ];
+  const reference = newTable('FILE_TYPES', 'File types');
+  reference.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    newField('EXT', 'Reference extension'),
+  ];
+  reference.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table, reference];
+  const fn = newFunction('EDIT', table, 'XF200');
+  fn.fields = fn.fields.filter((field) => field.source !== 'TASKS.EXT');
+  document.functions = [fn];
+  return document;
+}
+
+test.each([false, true])(
+  'script-only BYTEA reference companion precedes the primary fallback (authored/imported=%s; XF200.java:731–817; XFUtility.java:438–520)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('R.EXT');
+  },
+);
 
 test.each([false, true])(
   'RV-u4-11: BYTEA result reads and script setters retain visible companion links (imported=%s; XF200.java:436–439,2868–2916,2924–2930; XFUtility.java:4000–4044)',
@@ -182,12 +268,11 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'RV-u7-2: a visible BYTEA links only a companion field in its function field list (imported=%s; XF200.java:436–439,2924–2930)',
+  'RV-u7-2: a visible BYTEA links a hidden primary-table companion omitted from function fields (imported=%s; XF200.java:565–570,773–777,2924–2930; XFUtility.java:4076–4095)',
   (imported) => {
-    const document = definition(imported);
+    const document = definition(imported, false);
     const table = document.tables[0]!;
     const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
-    screen.fields = screen.fields.filter((field) => field.source !== 'RECORDS.KIND');
     const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bytea-field-order-')));
     const id = store.create({ name: 'BYTEA companion field list' }).id;
     store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
@@ -230,7 +315,7 @@ test.each([false, true])(
         undefined,
         scope,
       );
-      expect(scope['RECORDS.KIND']).toBe('png');
+      expect(scope['RECORDS.KIND']).toBe('');
     } finally {
       rules.close();
       db.close();

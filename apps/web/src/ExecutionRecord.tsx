@@ -5,7 +5,7 @@ import {
   autoNumberId,
   recordInput,
   nativeBinaryType,
-  byteaCompanionSource,
+  nativeXf200ByteaCompanionSource,
   recordFieldRows,
   recordZipPredecessor,
   recordButtonKeys,
@@ -26,15 +26,12 @@ import { fieldColor, FieldStateMessages } from './FieldPresentation';
 import './record-controls.css';
 
 export function recordByteaCompanionSource(
-  formSources: readonly string[],
-  tableId: string,
-  tableFieldIds: readonly string[],
+  document: ModelDocument,
+  fn: ModelDocument['functions'][number],
+  table: ModelDocument['tables'][number],
   fieldId: string,
 ) {
-  return byteaCompanionSource(
-    [...formSources, ...tableFieldIds.map((id) => tableId + '.' + id)],
-    fieldId,
-  );
+  return nativeXf200ByteaCompanionSource(document, fn, table, fieldId);
 }
 
 export function ExecutionRecord({
@@ -196,9 +193,9 @@ export function ExecutionRecord({
                     const binaryTypeSource =
                       field.type === 'BYTEA' && field.attributes.ByteaTypeField
                         ? recordByteaCompanionSource(
-                            fn.fields.map((field) => field.source),
-                            table.id,
-                            table.fields.map((field) => field.id),
+                            document,
+                            fn,
+                            table,
                             field.attributes.ByteaTypeField,
                           )
                         : undefined;
