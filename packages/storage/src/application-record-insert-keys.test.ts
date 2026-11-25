@@ -2027,6 +2027,54 @@ test('a changed legacy scalar with no distinct combo item preserves the pre-U4 r
   }
 });
 
+test.each([false, true])(
+  'U7 row 4 fixed-combo setters keep selected item identity and use Java-trimmed first matches (imported=%s; XF200.java:3302–3330,3453–3466,3493–3516)',
+  async (imported) => {
+    const h = createHarness('U7FixedComboSetter', imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(B;A;A )';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `if(T_ID.getValue()===1) T_CODE.setValue('Z');
+           if(T_ID.getValue()===2) T_CODE.setValue(' A ');`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const first = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.CODE': 'A' },
+        recordChoiceItems: { 'T.CODE': 2 },
+      });
+      expect(first.status, first.error ?? first.pending?.dialog.message).toBe('completed');
+      expect(first.result).toMatchObject({ RETURN_CODE: '10', CODE: 'A ', AC_CODE: 'A ' });
+
+      const second = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '2' },
+      });
+      expect(second.status, second.error ?? second.pending?.dialog.message).toBe('completed');
+      expect(second.result).toMatchObject({ RETURN_CODE: '10', CODE: 'A', AC_CODE: 'A' });
+      expect(h.rows('T')).toMatchObject([
+        { ID: 1n, CODE: 'A'.padEnd(8) },
+        { ID: 2n, CODE: 'A'.padEnd(8) },
+      ]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
   const h = createHarness('U4FallbackLookup', false, (doc) => {
     const table = newTable('T', 'Record');
