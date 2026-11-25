@@ -342,8 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
-      this.promptKubun=false;this.promptKubunValue='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -388,7 +387,6 @@ export const fieldEnvironment = `
       }
     }
     get value() {
-      if(this.promptKubun)return this.promptKubunValue;
       const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
       if(selected)return __insertKeyPublicValue(this,selected.code);
       if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
@@ -403,7 +401,6 @@ export const fieldEnvironment = `
       return this.binaryValue;
     }
     set value(value) {
-      if(this.promptKubun && value!=null)this.promptKubunValue=String(value);
       // XFTextField has no BINARY branch. Only XF200 constructs XFBlobField.
       if(this.binaryTextComponent())return;
       if(this.byteaTextComponent()) {
@@ -429,9 +426,13 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
+      if(this.kind==='screen' && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
+        if(value===null) this.promptCodeValue ??= this.raw ?? '';
+        else this.promptCodeValue=String(value);
+      }
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
-        this.raw=__activeRecordKeyText(this) ? this.detailTrim(value ?? '')
+        this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
@@ -462,7 +463,15 @@ export const fieldEnvironment = `
     }
     // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
-    editableAssignment(value) { return value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? value : this.detailAssignment(value); }
+    editableAssignment(value) {
+      if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
+      const assigned=this.detailAssignment(value);
+      if(this.kind==='screen' && this.detailNumeric() && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
+        const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
+        if(digits && BigInt(digits)>2147483647n) throw Error('XFTextField integer mask exceeds Java int range');
+      }
+      return assigned;
+    }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
@@ -878,7 +887,6 @@ export const fieldEnvironment = `
       }
     }
     load(value,fromRead=true) {
-      if(this.promptKubun && (value!=null || !this.ruleAssigned)) this.promptKubunValue=value==null?'':String(value);
       // Rule activation may pass a normalized SQL value (e.g. CHAR padding)
       // for this same component. That is not a native setter: keep the item
       // and its draft, even when the incoming string is different.
@@ -969,13 +977,14 @@ export const fieldEnvironment = `
         if(!(this.binaryReadNull && internal==='')) this.raw=this.byteaTextComponent() && !__isNativeByteArray(internal) ? '' : this.binaryTransfer(this.binaryValue);
       }
       if(!this.binaryPending && this.isBlobType() && !this.binaryTextComponent() && !(this.binaryReadRejected && !this.ruleAssigned) && this.kind!=='column' && !(this.isDetail() && !this.ruleAssigned && typeof this.binaryValue==='string') && !(this.definition.virtual && typeof this.binaryValue==='string' && this.binaryValue!=='')) this.raw=this.kind==='evaluator'?this.evaluatorTransfer():this.binaryTransfer(this.binaryValue);
-      return {value:this.raw,...(this.promptKubun?{promptKubunValue:this.promptKubunValue}:{}),oldValue:__arrayIncludes(['column','static-header','batch'],this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
+      return {value:this.raw,oldValue:__arrayIncludes(['column','static-header','batch'],this.kind)?this.raw:this.previous,error:this.message,invalid:this.invalid || !!this.message,
         ...(this.kind==='column'?{replyValue:this.columnReplyValue(),columnOrigin:this.columnOrigin}:{}),
         ...(__arrayIncludes(['screen','detail110'],this.kind)?{visible:this.isVisible()}:{}),
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
         warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
-        valueList:this.candidateReplacement?this.valueList:this.getValueList()};
+        valueList:this.candidateReplacement?this.valueList:this.getValueList(),
+        ...(String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
     }
   }
 `;

@@ -2545,6 +2545,136 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 9: impossible raw HTTP DATE remains rejected for a physical key (imported=%s; XF200.java:2909–2911; XFUtility.java:3458–3479)',
+  async (imported) => {
+    const h = createHarness('U7StrictHttpDate' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const date = makeField('DATE_KEY', 'Date key', 'DATE', 10, false);
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), date];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;DATE_KEY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.DATE_KEY': '2026-02-30' },
+      });
+      expect(done.status).not.toBe('completed');
+      expect(done.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 12: NO_EDIT setter overflow refuses the INSERT before publication (imported=%s; XFUtility.java:212–246,1056–1072; XF200.java:3136–3144)',
+  async (imported) => {
+    const h = createHarness('U7MaskSetter' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const count = makeField('COUNT', 'Count', 'BIGINT', 19, true);
+      count.attributes.TypeOptions = 'NO_EDIT';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), count];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('bc', 'BC', `T_COUNT.setValue('2147483648');`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;COUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.start('FORM');
+      expect(done.status).toBe('completed');
+      expect(done.result).toMatchObject({ RETURN_CODE: '99' });
+      expect(done.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 12: FLOAT without a DecimalFormat publishes the native getter zero (imported=%s; XFUtility.java:302–355,5054–5112; XF200.java:3136–3153)',
+  async (imported) => {
+    const h = createHarness('U7WideFloat' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const wide = makeField('WIDE', 'Wide float', 'DOUBLE', 20, true);
+      wide.scale = 10;
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), wide];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_WIDE',instance.returnMap.get('WIDE'));`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;WIDE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.WIDE': '123.4567890123' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ WIDE: 0, AC_WIDE: 0 });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 11: null KUBUN PROMPT_CALL setter retains its native code (imported=%s; XF200.java:3681,3873–3891,3909–3923)',
+  async (imported) => {
+    const h = createHarness('U7PromptKubunNull' + imported, imported, (doc) => {
+      const variants = newTable('VARIANTS', 'Variants');
+      variants.fields = [
+        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
+        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
+        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
+        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
+      ];
+      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+      doc.attributes.UserVariantsTable = variants.id;
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'VARCHAR', 8, true);
+      code.attributes.TypeOptions = 'KUBUN(CATEGORY)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('bc', 'BC', `T_CODE.setValue('A');T_CODE.setValue(null);`),
+        script('ac', 'AC', `instance.returnMap.put('AC_CODE',instance.returnMap.get('CODE'));`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      form.fields.find((item) => item.source === 'T.CODE')!.options = 'PROMPT_CALL(LOOKUP)';
+      const lookup = newFunction('LOOKUP', table, 'XF200');
+      doc.tables.push(variants, table);
+      doc.functions.push(newFunction('SEED_VARIANTS', variants, 'XF200'), form, lookup);
+    });
+    try {
+      h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
+        definitionRevision: 1,
+        values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: 'A', TXUSERKUBUN: 'Alpha', SQLIST: '1' },
+      });
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ CODE: 'A', AC_CODE: 'A' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 10: YMONTH misses and MSEQ parse failures use native component values (imported=%s; XFUtility.java:179–209,5773–5922,6148–6262,1056–1072; XF200.java:3136–3144)',
   async (imported) => {
     const h = createHarness('U7CalendarComponents' + imported, imported, (doc) => {
@@ -3230,60 +3360,3 @@ test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double s
     await h.close();
   }
 });
-
-test.each([false, true])(
-  'U7 row 11: PROMPT_CALL KUBUN retains its code after a null setter (imported=%s; XF200.java:3681,3875–3891,3909–3923)',
-  async (imported) => {
-    const h = createHarness('U7PromptKubun' + imported, imported, (doc) => {
-      const variants = newTable('VARIANTS', 'Variants');
-      variants.fields = [
-        makeField('IDUSERKUBUN', 'Category', 'CHAR', 8, false),
-        makeField('KBUSERKUBUN', 'Code', 'CHAR', 8, false),
-        makeField('TXUSERKUBUN', 'Label', 'VARCHAR', 20, false),
-        makeField('SQLIST', 'Order', 'INTEGER', 9, false),
-      ];
-      variants.keys = [{ id: 'PK', type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
-      doc.attributes.UserVariantsTable = variants.id;
-      const seed = newFunction('SEED_VARIANTS', variants, 'XF200');
-
-      const table = newTable('T', 'Record');
-      const code = makeField('KU', 'Variant', 'CHAR', 8, true);
-      code.attributes.TypeOptions = 'KUBUN(CATEGORY)';
-      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
-      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-      table.scripts = [
-        script(
-          'clear-kubun-text',
-          'BC',
-          `T_KU.setValue('B');T_KU.setValue(null);instance.returnMap.put('KU_AFTER_NULL',T_KU.getValue());`,
-        ),
-      ];
-      const form = newFunction('FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;KU';
-      form.fields.find((field) => field.source === 'T.KU')!.options = 'PROMPT_CALL(ANSWER)';
-      const answer = newFunction('ANSWER', table, 'XF000');
-      answer.table = '';
-      answer.scripts = [script('answer', 'execute', `instance.returnMap.put('CODE','B');`)];
-      doc.tables.push(variants, table);
-      doc.functions.push(seed, form, answer);
-    });
-    try {
-      for (const [code, label, order] of [
-        ['A', 'First', '1'],
-        ['B', 'Second', '2'],
-      ] as const)
-        h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
-          definitionRevision: 1,
-          values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
-        });
-      const done = await h.reply(await h.start('FORM'), {
-        action: 'save',
-        values: { 'T.ID': '1' },
-      });
-      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ KU: 'B', KU_AFTER_NULL: 'B' });
-    } finally {
-      await h.close();
-    }
-  },
-);
