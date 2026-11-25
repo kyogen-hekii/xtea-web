@@ -1,0 +1,512 @@
+import { afterEach, expect, test } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
+import { newDocument, newTable, newField } from '@xtea/model';
+import { ProjectStore } from './index';
+import { physicalTable, quoteIdentifier as q } from './application-store';
+import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import type { WorkspaceOperator } from './sqlite-workspace-image';
+import type { WorkspaceSession } from './application-workspace-port';
+
+function kind<T extends { kind: string }, K extends T['kind']>(value: T, want: K) {
+  if (value.kind === 'failed' && 'cause' in value) throw value.cause;
+  if (value.kind === 'terminal' && 'fault' in value)
+    throw new Error('Terminal fault', { cause: value.fault });
+  expect(value.kind).toBe(want);
+  return value as Extract<T, { kind: K }>;
+}
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of cleanup.splice(0).reverse()) dispose();
+});
+
+function setup(remote = false) {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-sqlite-workspace-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const projectId = store.create({ name: 'Ledger' }).id;
+  const document = newDocument('runtime', 'LEDGER', 'Ledger');
+  const table = newTable('ENTRY', 'Entry');
+  table.fields = [
+    { ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false },
+    { ...newField('VALUE', 'Value'), size: 80 },
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table];
+  if (remote) {
+    document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    document.tables.push({
+      ...structuredClone(table),
+      id: 'REFERENCE',
+      attributes: { DB: 'READ', UpdateCounter: '*NONE' },
+    });
+  }
+  store.saveApplication(projectId, 0, { formatVersion: 2, documents: [document], mappings: [] });
+  if (remote) {
+    const source = join(root, 'reference.sqlite3');
+    const snapshot = new DatabaseSync(source);
+    snapshot.exec(
+      "CREATE TABLE REFERENCE(ID INTEGER PRIMARY KEY,VALUE TEXT); INSERT INTO REFERENCE VALUES(1,'snapshot')",
+    );
+    snapshot.close();
+    store.bindSubDb(projectId, 'READ', source, document.id);
+  }
+  store.applyApplication(projectId, 1, document.id);
+  const path = join(root, projectId, 'data.sqlite3');
+  const db = new DatabaseSync(path);
+  cleanup.push(() => db.close());
+  db.exec('PRAGMA journal_mode=WAL');
+  const physical = q(physicalTable(db, document.id, table.id));
+  db.exec('CREATE UNIQUE INDEX value_unique ON ' + physical + '(VALUE)');
+  db.exec('INSERT INTO ' + physical + " (ID,VALUE) VALUES (1,'one'),(2,'two')");
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const a: WorkspaceSession = {
+    sessionId: 'a',
+    projectId,
+    definitionId: document.id,
+    definitionRevision: 1,
+  };
+  const b = { ...a, sessionId: 'b' };
+  port.register(a, true);
+  port.register(b, true);
+  const borrow = (session = a, ownerId = 'root') =>
+    kind(port.borrow({ session, ownerId }), 'borrowed').borrow;
+  const data = () => db.prepare('SELECT ID,VALUE FROM ' + physical + ' ORDER BY ID').all();
+  const count = (name: string) => db.prepare('SELECT COUNT(*) AS n FROM ' + q(name)).get()!.n;
+  const receipts = () => count('xtea_workspace_receipts');
+  return { a, b, db, path, port, borrow, data, receipts, physical, count, projectId };
+}
+function op(operation: string, id?: number, value?: string): WorkspaceOperator {
+  return {
+    functionId: 'test',
+    input: {
+      operation,
+      table: 'ENTRY',
+      distinct: false,
+      fields: '',
+      order: '',
+      keys:
+        operation === 'insert' || id === undefined
+          ? []
+          : [{ field: 'ID', value: id, prefix: '', postfix: '' }],
+      values:
+        value === undefined
+          ? {}
+          : operation === 'insert'
+            ? { ID: id!, VALUE: value }
+            : { VALUE: value },
+    },
+  };
+}
+const explicit = { kind: 'explicit', permitted: true } as const;
+const checkpoint = (session: WorkspaceSession, ownerId: string, checkpointId: string) => ({
+  session,
+  ownerId,
+  checkpointId,
+  reason: 'explicit' as const,
+  outputIds: [],
+});
+
+test('nested admission, return across roots, retained step/approval identity and off-turn fencing', () => {
+  const { a, b, port, borrow, data } = setup();
+  const root = borrow();
+  expect(kind(port.borrow({ session: b, ownerId: 'child' }, root), 'ownership-lost')).toBeTruthy();
+  const child = kind(port.borrow({ session: a, ownerId: 'child' }, root), 'borrowed').borrow;
+  expect(() => root.view.execute(op('count'))).toThrow(/Expired/);
+  expect(child.view.execute(op('update', 1, 'private'))).toBe(1);
+  const step = { stepId: 'step', approvalId: 'approval', revision: 'v1' };
+  const { retained } = kind(port.wait(child, step), 'waiting');
+  const request = { session: a, ownerId: 'child', ...step, ...retained };
+  for (const mismatch of [
+    { session: b },
+    { ownerId: 'root' },
+    { revision: 'v2' },
+    { approvalId: 'other' },
+    { stepId: 'other' },
+  ])
+    kind(port.resume({ ...request, ...mismatch }), 'refused');
+  const later = borrow(a, 'sibling');
+  expect(later.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'private' }]);
+  kind(port.resume(request), 'refused');
+  kind(port.returnBorrow(later), 'returned');
+  const resumed = kind(port.resume(request), 'borrowed').borrow;
+  kind(port.returnBorrow(retained), 'returned');
+  const parent = kind(port.returnBorrow(resumed), 'returned').parent!;
+  kind(port.returnBorrow(parent), 'returned');
+  expect(data()[0]?.VALUE).toBe('one');
+  const next = borrow(a, 'next');
+  expect(next.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'private' }]);
+  kind(port.commit({ ...checkpoint(a, 'next', 'later'), use: next }), 'committed');
+  expect(data()[0]?.VALUE).toBe('private');
+});
+
+test('two Sessions update disjoint rows and both merge, while same-row conflict retains pending state', () => {
+  const { a, b, port, borrow, data, count } = setup();
+  const x = borrow(a),
+    y = borrow(b);
+  x.view.execute(op('update', 1, 'A'));
+  y.view.execute(op('update', 2, 'B'));
+  const left = kind(port.commit({ ...checkpoint(a, 'root', 'first'), use: x }), 'committed');
+  expect(left.receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
+  const right = kind(port.commit({ ...checkpoint(b, 'root', 'second'), use: y }), 'committed');
+  expect(data()).toEqual([
+    { ID: 1, VALUE: 'A' },
+    { ID: 2, VALUE: 'B' },
+  ]);
+  const x2 = kind(port.rebase({ use: x, receipt: left.receipt }), 'borrowed').borrow;
+  const y2 = kind(port.rebase({ use: y, receipt: right.receipt }), 'borrowed').borrow;
+  x2.view.execute(op('update', 1, 'A2'));
+  y2.view.execute(op('update', 1, 'B2'));
+  kind(port.commit({ ...checkpoint(a, 'root', 'left'), use: x2 }), 'committed');
+  kind(port.commit({ ...checkpoint(b, 'root', 'right'), use: y2 }), 'merge-conflict');
+  expect(y2.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'B2' }]);
+  expect(count('xtea_app_history')).toBe(3);
+  expect(data()[0]?.VALUE).toBe('A2');
+});
+
+test('unique conflict retries only the checkpoint after resolution, and publication happens once', () => {
+  const { a, b, port, count, receipts, data } = setup();
+  const published: string[] = [];
+  const tx = new ApplicationTransactionCoordinator(port, a, {
+    publish: (receipt) => published.push(receipt.id),
+  });
+  const { owner } = kind(tx.borrow('editor'), 'owned');
+  tx.manual(owner, (view) => view.execute(op('insert', 3, 'claimed')));
+  tx.stage(owner, { outputId: 'output', discard() {} });
+  const independent = (statementId: string, command: WorkspaceOperator) =>
+    kind(
+      port.executeIndependent({
+        session: b,
+        origin: { kind: 'startup' },
+        statementId,
+        command,
+      }),
+      'executed',
+    );
+  independent('claim', op('insert', 4, 'claimed'));
+  const conflict = kind(tx.checkpoint(owner, 'save', explicit), 'merge-conflict');
+  expect(tx.checkpoint(owner, 'save', explicit)).toBe(conflict);
+  const second = kind(tx.retryCheckpoint(owner, 'still-blocked', conflict), 'merge-conflict');
+  expect(receipts()).toBe(1);
+  expect(published).toEqual([]);
+  independent('release', op('delete', 4));
+  const done = kind(tx.retryCheckpoint(owner, 'resolved', second), 'committed');
+  expect(tx.retryCheckpoint(owner, 'resolved', second)).toBe(done);
+  expect(done.receipt).toMatchObject({ changedRows: 1, auditRows: 1, outputIds: ['output'] });
+  expect(published).toEqual([done.receipt.id]);
+  expect(count('xtea_app_history')).toBe(3);
+  expect(receipts()).toBe(3);
+  expect(count('xtea_app_versions')).toBe(2);
+  expect(data().at(-1)).toEqual({ ID: 3, VALUE: 'claimed' });
+});
+
+test('independent lease sees committed rows during think time and validates read dependencies including phantoms', () => {
+  const { a, b, port, borrow, data } = setup();
+  const x = borrow();
+  expect(x.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'one' }]);
+  x.view.execute(op('update', 2, 'informed by one'));
+  const independent = (statementId: string, command: WorkspaceOperator) =>
+    kind(
+      port.executeIndependent({
+        session: a,
+        origin: { kind: 'owner', ownerId: 'root', use: x },
+        statementId,
+        command,
+      }),
+      'executed',
+    );
+  const read = independent('observe', op('select', 2));
+  expect(read.result).toMatchObject([{ VALUE: 'two' }]);
+  expect(read.receipt).toBeUndefined();
+  const rejected = independent('overlap', op('insert', 1, 'duplicate key'));
+  expect(rejected).toEqual({ kind: 'executed', result: -1 });
+  expect(independent('overlap', op('delete', 1))).toEqual(rejected);
+  const sql = op('update');
+  sql.input.sqlConstructor = true;
+  sql.input.sqlText = "UPDATE ENTRY SET VALUE='outside' WHERE ID=1";
+  const write = independent('external', sql);
+  expect(independent('external', op('delete', 2))).toEqual(write);
+  const zero = independent('zero', op('update', 99, 'unused'));
+  expect(zero.receipt).toMatchObject({
+    changedRows: 0,
+    auditRows: 0,
+    revision: write.receipt!.revision,
+  });
+  const other = borrow(b);
+  expect(other.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'outside' }]);
+  kind(port.commit({ ...checkpoint(a, 'root', 'informed'), use: x }), 'merge-conflict');
+  expect(data()[1]?.VALUE).toBe('two');
+  expect(other.view.execute(op('count', 7))).toBe(0);
+  independent('phantom', op('insert', 7, 'new'));
+  kind(port.commit({ ...checkpoint(b, 'root', 'phantom'), use: other }), 'merge-conflict');
+});
+
+test('rewind, trial, savepoint rollback, delete tombstone and rebase fence old epochs', () => {
+  const { a, port, borrow, db, data } = setup();
+  const x = borrow();
+  x.view.execute(op('update', 1, 'rewind me'));
+  const parked = kind(port.wait(x, { stepId: 'offer' }), 'waiting').retained;
+  const second = borrow();
+  const y = kind(port.rewind(second), 'borrowed').borrow;
+  kind(port.resume({ session: a, ownerId: 'root', stepId: 'offer', ...parked }), 'refused');
+  kind(port.forceDiscard(a, { kind: 'fault', use: x }), 'ownership-lost');
+  expect(y.epoch).not.toBe(x.epoch);
+  expect(y.view.execute(op('select', 1))).toMatchObject([{ VALUE: 'one' }]);
+  y.view.scope('savepoint', 'draft');
+  y.view.execute(op('update', 2, 'aborted scope'));
+  y.view.scope('rollback-to', 'draft');
+  y.view.scope('release', 'draft');
+  y.view.execute(op('delete', 1));
+  const probe = kind(
+    port.trial(y, (scratch) => {
+      const table = q(physicalTable(scratch, a.definitionId, 'ENTRY'));
+      expect(scratch.prepare('SELECT ID FROM ' + table).all()).toMatchObject([{ ID: 2 }]);
+      scratch.exec('DELETE FROM ' + table);
+      return 42;
+    }),
+    'probed',
+  );
+  expect(probe.result).toBe(42);
+  const { receipt } = kind(
+    port.commit({ ...checkpoint(a, 'root', 'delete'), use: y }),
+    'committed',
+  );
+  expect(receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
+  expect(db.prepare('SELECT record_key FROM xtea_app_versions').all()).toMatchObject([
+    { record_key: '["1"]' },
+  ]);
+  expect(() => y.view.execute(op('count'))).toThrow();
+  kind(port.rebase({ use: y, receipt: { ...receipt } }), 'ownership-lost');
+  const z = kind(port.rebase({ use: y, receipt }), 'borrowed').borrow;
+  expect(data()).toEqual([{ ID: 2, VALUE: 'two' }]);
+  expect(z.view.execute(op('count', 1))).toBe(0);
+});
+
+test('explicit end commits before closing work, while forced discard expires only its selected lifetime', () => {
+  const { a, b, port, borrow, data, receipts } = setup();
+  const x = borrow();
+  kind(port.beginEnd({ session: a, ownerId: 'close' }), 'refused');
+  x.view.execute(op('update', 1, 'settled'));
+  kind(port.returnBorrow(x), 'returned');
+  const other = borrow(b);
+  other.view.execute(op('update', 2, 'discard'));
+  const parked = kind(port.wait(other, { stepId: 'wait' }), 'waiting').retained;
+  const end = kind(port.beginEnd({ session: a, ownerId: 'close' }), 'borrowed').borrow;
+  kind(port.borrow({ session: a, ownerId: 'new' }), 'refused');
+  kind(port.finishEnd(end), 'ownership-lost');
+  const { receipt } = kind(
+    port.commit({ ...checkpoint(a, 'close', 'end'), use: end, reason: 'explicit-end' }),
+    'committed',
+  );
+  const closing = kind(port.rebase({ use: end, receipt }), 'borrowed').borrow;
+  const run = (statementId: string, command: WorkspaceOperator) =>
+    kind(
+      port.executeIndependent({
+        session: a,
+        origin: { kind: 'owner', ownerId: 'close', use: closing },
+        statementId,
+        command,
+      }),
+      'executed',
+    );
+  expect(run('closing-read', op('select', 1)).result).toMatchObject([{ VALUE: 'settled' }]);
+  run('marker', op('insert', 3, 'closed'));
+  closing.view.execute(op('update', 2, 'tail'));
+  kind(port.forceDiscard(b, { kind: 'lifecycle', reason: 'revocation' }), 'discarded');
+  kind(port.resume({ session: b, ownerId: 'root', stepId: 'wait', ...parked }), 'refused');
+  kind(port.finishEnd(closing), 'ended');
+  kind(port.beginEnd({ session: a, ownerId: 'close' }), 'refused');
+  expect(data()).toEqual([
+    { ID: 1, VALUE: 'settled' },
+    { ID: 2, VALUE: 'two' },
+    { ID: 3, VALUE: 'closed' },
+  ]);
+  expect(receipts()).toBe(2);
+});
+
+test('receipt insert failure rolls back every merge effect and conditional fault disposal permits a fresh epoch', () => {
+  const { a, port, borrow, db, data, count } = setup();
+  db.exec(
+    "CREATE TRIGGER fail_receipt BEFORE INSERT ON xtea_workspace_receipts BEGIN SELECT raise(ABORT,'receipt full'); END",
+  );
+  const x = borrow();
+  x.view.execute(op('delete', 1));
+  expect(port.commit({ ...checkpoint(a, 'root', 'abort'), use: x })).toMatchObject({
+    kind: 'failed',
+  });
+  expect(count('xtea_app_history')).toBe(0);
+  expect(count('xtea_app_versions')).toBe(0);
+  expect(data()).toHaveLength(2);
+  kind(port.forceDiscard(a, { kind: 'fault', use: x }), 'discarded');
+  expect(borrow().epoch).not.toBe(x.epoch);
+});
+
+test('native host SQL reads its pending image, fences prepared statements and merges enlisted metadata once', () => {
+  const { a, port, borrow, physical, data, count } = setup();
+  const x = borrow();
+  const db = x.view;
+  const select = db.prepare('SELECT VALUE FROM ' + physical + ' WHERE ID=?');
+  const update = db.prepare('UPDATE ' + physical + ' SET VALUE=? WHERE ID=?');
+  expect(update.run('native', 1).changes).toBe(1);
+  db.prepare('INSERT INTO xtea_app_versions VALUES (?,?,?,?)').run(
+    a.definitionId,
+    'ENTRY',
+    '["1"]',
+    'native-version',
+  );
+  db.prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)').run(
+    'native-audit',
+    a.definitionId,
+    'form',
+    'update',
+    'now',
+    '{}',
+    '{}',
+  );
+  expect(select.get(1)?.VALUE).toBe('native');
+  expect(() => db.exec('COMMIT')).toThrow();
+  const step = { stepId: 'continue' };
+  const retained = kind(port.wait(x, step), 'waiting').retained;
+  expect(() => select.get(1)).toThrow(/Expired/);
+  expect(data()[0]?.VALUE).toBe('one');
+  const y = kind(
+    port.resume({ session: a, ownerId: 'root', ...retained, ...step }),
+    'borrowed',
+  ).borrow;
+  expect(() => update.run('stale', 1)).toThrow(/Expired/);
+  const done = kind(port.commit({ ...checkpoint(a, 'root', 'native'), use: y }), 'committed');
+  expect(done.receipt).toMatchObject({ auditRows: 1, changedRows: 1 });
+  expect(data()[0]?.VALUE).toBe('native');
+  expect(count('xtea_app_history')).toBe(1);
+  const next = kind(port.rebase({ use: y, receipt: done.receipt }), 'borrowed').borrow;
+  next.view.exec('DELETE FROM ' + physical);
+  expect(port.commit({ ...checkpoint(a, 'root', 'unaudited'), use: next })).toMatchObject({
+    kind: 'failed',
+  });
+  expect(data()).toHaveLength(2);
+});
+
+test('SQL constructor writes merge disjoint predicates and a post-commit rebase fault preserves its receipt', () => {
+  const { a, b, db, borrow, port, data, receipts } = setup();
+  const x = borrow(),
+    y = borrow(b);
+  const sql = (id: number, value: string) => ({
+    ...op('update'),
+    input: {
+      ...op('update').input,
+      sqlConstructor: true,
+      sqlText: `UPDATE ENTRY SET VALUE='${value}' WHERE ID=${id}`,
+    },
+  });
+  x.view.execute(sql(1, 'raw'));
+  y.view.execute(sql(2, 'other'));
+  kind(port.commit({ ...checkpoint(a, 'root', 'raw-a'), use: x }), 'committed');
+  const { receipt } = kind(port.commit({ ...checkpoint(b, 'root', 'raw-b'), use: y }), 'committed');
+  db.exec('UPDATE xtea_application SET active=NULL');
+  expect(port.rebase({ use: y, receipt })).toMatchObject({ kind: 'failed' });
+  kind(port.forceDiscard(b, { kind: 'fault', use: y }), 'discarded');
+  expect(receipts()).toBe(2);
+  expect(data()).toEqual([
+    { ID: 1, VALUE: 'raw' },
+    { ID: 2, VALUE: 'other' },
+  ]);
+});
+
+test('managed sub-DB reads use the immutable binding and sub-DB writes have no receipt', () => {
+  const { a, port, borrow, receipts } = setup(true);
+  const read = op('select', 1);
+  read.input.table = 'REFERENCE';
+  const x = borrow();
+  expect(x.view.execute(read)).toMatchObject([{ VALUE: 'snapshot' }]);
+  const independent = (command: WorkspaceOperator, statementId: string) =>
+    port.executeIndependent({
+      session: a,
+      origin: { kind: 'owner', ownerId: 'root', use: x },
+      command,
+      statementId,
+    });
+  expect(kind(independent(read, 'read'), 'executed').result).toMatchObject([{ VALUE: 'snapshot' }]);
+  const write = op('update', 1, 'bad');
+  write.input.table = 'REFERENCE';
+  expect(independent(write, 'write')).toMatchObject({ kind: 'failed' });
+  expect(receipts()).toBe(0);
+});
+
+test('implicit SQLite rollback cannot acknowledge earlier pending writes', () => {
+  const { a, port, borrow, physical, data, receipts } = setup();
+  const wait = kind(port.wait(borrow(a, 'parked'), { stepId: 'step' }), 'waiting').retained;
+  const x = borrow();
+  x.view.execute(op('update', 1, 'pending'));
+  expect(() =>
+    x.view.exec('INSERT OR ROLLBACK INTO ' + physical + " (ID,VALUE) VALUES (2,'collision')"),
+  ).toThrow();
+  expect(port.commit({ ...checkpoint(a, 'root', 'lost-tx'), use: x })).toMatchObject({
+    kind: 'failed',
+  });
+  expect(data()[0]?.VALUE).toBe('one');
+  expect(receipts()).toBe(0);
+  kind(port.returnBorrow(x), 'returned');
+  const resume = { session: a, ownerId: 'parked', stepId: 'step', ...wait };
+  expect(port.resume(resume)).toMatchObject({ kind: 'failed' });
+  expect(port.resume(resume)).toMatchObject({ kind: 'refused', reason: 'stale' });
+  expect(borrow().epoch).not.toBe(x.epoch);
+});
+
+test('abrupt process exit loses pending work but preserves committed receipts and independent redelivery', () => {
+  const { a, path, projectId, port, data, receipts, count } = setup();
+  port.close();
+  const moduleUrl = new URL('./sqlite-session-workspace.ts', import.meta.url).href;
+  const source = `
+    import { SqliteSessionWorkspacePort } from ${JSON.stringify(moduleUrl)};
+    const p = new SqliteSessionWorkspacePort(${JSON.stringify(path)},${JSON.stringify(projectId)});
+    const a=${JSON.stringify(a)};
+    p.register(a,true);
+    const use=p.borrow({session:a,ownerId:'root'}).borrow;
+    use.view.execute(${JSON.stringify(op('update', 1, 'durable'))});
+    const committed=p.commit({... ${JSON.stringify(checkpoint(a, 'root', 'saved'))},use});
+    if(committed.kind!=='committed') throw new Error(JSON.stringify(committed));
+    const next=p.rebase({use,receipt:committed.receipt}).borrow;
+    const s=p.executeIndependent({session:a,origin:{kind:'owner',ownerId:'root',use:next},statementId:'s',command:${JSON.stringify(op('insert', 3, 'independent'))}});
+    if(s.kind!=='executed') throw new Error(JSON.stringify(s));
+    next.view.execute(${JSON.stringify(op('update', 2, 'crash'))});
+    process.exit(73);`;
+  const child = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', '--input-type=module', '-e', source],
+    { encoding: 'utf8' },
+  );
+  expect(child.status, child.stderr).toBe(73);
+  expect(data()).toEqual([
+    { ID: 1, VALUE: 'durable' },
+    { ID: 2, VALUE: 'two' },
+    { ID: 3, VALUE: 'independent' },
+  ]);
+  const restarted = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => restarted.close());
+  expect(restarted.borrow({ session: a, ownerId: 'root' })).toMatchObject({
+    kind: 'refused',
+    reason: 'missing',
+  });
+  restarted.register(a, true);
+  const fresh = kind(restarted.borrow({ session: a, ownerId: 'new' }), 'borrowed').borrow;
+  expect(fresh.view.execute(op('select', 2))).toMatchObject([{ VALUE: 'two' }]);
+  kind(restarted.returnBorrow(fresh), 'returned');
+  expect(
+    kind(
+      restarted.executeIndependent({
+        session: a,
+        origin: { kind: 'startup' },
+        statementId: 's',
+        command: op('delete', 1),
+      }),
+      'executed',
+    ).receipt?.changedRows,
+  ).toBe(1);
+  expect(receipts()).toBe(2);
+  expect(count('xtea_app_history')).toBe(2);
+});
