@@ -135,10 +135,16 @@ import {
   type SyncReadOwner,
   type SyncReadResult,
   type SyncOwnedActionResult,
+  type SyncOwnedLease,
 } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
-import { aggregateOperations, ruleReferencePhases } from '@xtea/model';
+import {
+  aggregateOperations,
+  ruleReferencePhases,
+  type OwnedAggregateApproval,
+  type OwnedAggregateApprovalReply,
+} from '@xtea/model';
 import { validateReturnMap } from './application-argument-contracts';
 import {
   FieldValidationError,
@@ -6027,6 +6033,8 @@ export function applicationSyncRead(
 }
 
 type SyncAggregateValue =
+  | OwnedAggregateApproval
+  | { kind: 'removal-reviewed'; input: AggregateWrite; message: string }
   | { kind: 'checked' }
   | { kind: 'updated'; key: RecordValues }
   | { kind: 'invalid'; message: string; field?: string };
@@ -6092,6 +6100,8 @@ export function openSyncAggregateOwner(
         { action: 'check' | 'save'; input: AggregateWrite; result: SyncAggregateOutcome }
       >();
       let blocked: string | undefined;
+      let removal: ReturnType<typeof directRemovalContinuation> | undefined;
+      let removalAttempt: string | undefined;
       let ended = false;
       let offer: AppAggregate = frame.restore();
       let staged: AppAggregate | undefined;
@@ -6112,8 +6122,31 @@ export function openSyncAggregateOwner(
         if (ended) throw new StorageError('表示された一括編集画面は終了しています。', 409);
         return { ...structuredClone(offer), directWrite: true as const };
       };
+      const saveOutcome = (attempt: string, result: SyncAggregateOutcome) => {
+        turns.get(attempt)!.result = result;
+        blocked = result.kind === 'checkpoint-conflict' ? attempt : undefined;
+        if (
+          result.kind !== 'checkpoint-conflict' &&
+          !(result.kind === 'action' && result.value.kind === 'removal-approval')
+        ) {
+          removal = undefined;
+          removalAttempt = undefined;
+          if (result.kind === 'action' && result.value.kind === 'removal-reviewed')
+            staged = frame.restore();
+        }
+        publish(result);
+        return result;
+      };
       return Object.freeze({
         offer: readOffer,
+        resume(reply: OwnedAggregateApprovalReply): SyncAggregateOutcome {
+          lease.authorize();
+          if (!ownership.authorizeApproval || !removal || !removalAttempt || blocked || ended)
+            throw new StorageError('明細削除の確認は終了しています。', 409);
+          const authorize = () => ownership.authorizeApproval!(functionId);
+          authorize();
+          return saveOutcome(removalAttempt, removal.resume(reply, authorize));
+        },
         run(
           action: 'check' | 'save',
           requestId: string,
@@ -6126,15 +6159,30 @@ export function openSyncAggregateOwner(
               throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
             return prior.result;
           }
-          if (blocked || ended || turns.size >= 128)
+          if (blocked || removal || ended || turns.size >= 128)
             throw new StorageError('一括編集の操作を続行できません。', 409);
           const request = structuredClone(input);
+          if (action === 'check' && request.rows.some((row) => row.operation === 'delete')) {
+            if (
+              !operations.check ||
+              !operations.remove ||
+              !ownership.authorizeApproval ||
+              request.rows.some((row) => row.operation === 'create')
+            )
+              throw new StorageError('この同期編集では明細削除を確認できません。', 422);
+            const next = directRemovalContinuation(frame, lease, ending);
+            const result = next.start(request);
+            removal = next;
+            removalAttempt = requestId;
+            turns.set(requestId, { action, input: request, result });
+            return saveOutcome(requestId, result);
+          }
           const result = lease.act(
             () => {
               if (!operations[action])
                 throw new StorageError('この一括編集では実行できない操作です。', 422);
-              if (request.rows.some((row) => row.operation !== 'update'))
-                throw new StorageError('この同期編集では明細行の追加・削除は未対応です。', 422);
+              if (request.rows.some((row) => row.operation === 'create'))
+                throw new StorageError('この同期編集では明細行の追加は未対応です。', 422);
               return admitRetainedRemovalDraft(frame, request, frame.accepted);
             },
             (image) => {
@@ -6153,10 +6201,7 @@ export function openSyncAggregateOwner(
           const prior = turns.get(requestId);
           if (!prior || blocked !== requestId || prior.result.kind !== 'checkpoint-conflict')
             throw new StorageError('一括編集の確定を再開できません。', 409);
-          prior.result = prior.result.retry();
-          if (prior.result.kind !== 'checkpoint-conflict') blocked = undefined;
-          publish(prior.result);
-          return prior.result;
+          return saveOutcome(requestId, prior.result.retry());
         },
         dispose: () => {
           ended = true;
@@ -6166,6 +6211,148 @@ export function openSyncAggregateOwner(
     },
     true,
   );
+}
+
+type DirectRemovalAdvance = { kind: 'next' };
+
+/** The 11b row processor is shared, but the sync owner parks at explicit
+ * host boundaries. No retained reply handler or suspended guest stack. */
+function directRemovalContinuation(
+  frame: AggregateFrame,
+  lease: SyncOwnedLease,
+  ending: Parameters<AggregateFrame['runDirectWrite']>[2],
+) {
+  let batch: ReturnType<AggregateFrame['prepareRetainedRemovalBatch']>;
+  let input: AggregateWrite;
+  let cursor = 0;
+  let message = '';
+  let pending:
+    | { offer: OwnedAggregateApproval; row: ReturnType<typeof batch.prepareSync> }
+    | undefined;
+  const edit = (): SyncAggregateValue => ({ kind: 'removal-reviewed', input, message });
+  const finishRow = () => {
+    cursor++;
+    return cursor < batch.indices.length ? { kind: 'next' as const } : edit();
+  };
+  const fault: RetainedRemovalFault = (phase, error) => {
+    if (phase === 'reference') ending.onFault(error);
+    else {
+      ending.log(error.message);
+      frame.rules.mergeReturnMap({ RETURN_CODE: '99' });
+      ending.close();
+    }
+  };
+  const prepareRow = () => {
+    const index = batch.indices[cursor]!;
+    let row: ReturnType<typeof batch.prepareSync>;
+    try {
+      row = batch.prepareSync(input, index, fault);
+    } catch (error) {
+      if (
+        cursor &&
+        !ending.isClosed() &&
+        !isTerminalHostError(error) &&
+        error instanceof StorageError &&
+        error.status === 422
+      ) {
+        message = error.message;
+        return { value: edit() };
+      }
+      throw error;
+    }
+    if (row.diagnostic) {
+      if (!ending.isClosed()) input = row.reconcile().input;
+      message = row.diagnostic.message;
+      return { value: edit() };
+    }
+    const step = { stepId: randomUUID(), approvalId: randomUUID(), revision: row.revision };
+    const offer: OwnedAggregateApproval = {
+      ...step,
+      kind: 'removal-approval',
+      rowNumber: input.rows.slice(0, index + 1).filter(({ operation }) => operation !== 'delete')
+        .length,
+    };
+    pending = { row, offer };
+    return { step, value: offer };
+  };
+  const advance = (
+    initial: SyncOwnedActionResult<SyncAggregateValue | DirectRemovalAdvance>,
+  ): SyncAggregateOutcome => {
+    let result = initial;
+    while (result.kind === 'action' && result.value.kind === 'next')
+      result = lease.act(() => undefined, prepareRow);
+    if (result.kind === 'checkpoint-conflict') {
+      const retry = result.retry;
+      return { ...result, retry: () => advance(retry()) };
+    }
+    if (result.kind === 'action' && result.value.kind !== 'next')
+      return { ...result, value: result.value };
+    if (result.kind === 'closed') return result;
+    throw terminalHostError(new Error('Unsettled direct removal.'));
+  };
+  return {
+    start(draft: AggregateWrite) {
+      return advance(
+        lease.act(
+          () => frame.prepareRetainedRemovalBatch(draft, []),
+          (admitted) => {
+            batch = admitted;
+            input = batch.input;
+            if (!batch.indices.length)
+              return frame.runDirectWrite('check', input, ending, batch.check);
+            return prepareRow();
+          },
+        ),
+      );
+    },
+    resume(reply: OwnedAggregateApprovalReply, authorize: () => void) {
+      const current = pending;
+      if (
+        !current ||
+        reply.stepId !== current.offer.stepId ||
+        reply.approvalId !== current.offer.approvalId ||
+        reply.revision !== current.offer.revision
+      )
+        throw new StorageError('明細削除の確認は終了したか、版が変更されています。', 409);
+      return advance(
+        lease.act<boolean, SyncAggregateValue | DirectRemovalAdvance>(
+          () => {
+            authorize();
+            frame.assertDefinition();
+            batch.check.assertSameWriter();
+            const choice = Object.getOwnPropertyDescriptor(reply, 'approve')?.value;
+            if (typeof choice !== 'boolean')
+              throw new StorageError('明細削除の確認を選択してください。', 422);
+            return choice;
+          },
+          (approve) => {
+            pending = undefined;
+            if (!approve) {
+              if (!ending.isClosed()) input = current.row.reconcile().input;
+              message = '明細行の削除を取り消しました。';
+              return { value: ending.isClosed() ? edit() : finishRow() };
+            }
+            const next = current.row.approve(ending.isClosed());
+            const result = frame.runDirectWrite(
+              'check',
+              next.input,
+              ending,
+              batch.check,
+              next.check,
+            );
+            if (ending.isClosed()) return result;
+            input = frame.restoreDraft(next.input);
+            if (result.value?.kind === 'invalid') {
+              message = result.value.message;
+              if (!result.checkpoint) return { value: edit() };
+            } else message = '明細行を保存前の明細から削除しました。';
+            return { ...result, value: finishRow() };
+          },
+          current.offer,
+        ),
+      );
+    },
+  };
 }
 
 type RemovalTurn = {
@@ -6991,6 +7178,14 @@ export class AggregateFrame {
       check: { ...image, accepted: structuredClone(this.accepted) },
       prepare: (next: AggregateWrite, index: number, fault: RetainedRemovalFault) =>
         this.#prepareRemoval(next, index, fault, image),
+      prepareSync: (next: AggregateWrite, index: number, fault: RetainedRemovalFault) => {
+        const accepted = structuredClone(this.accepted);
+        const prepared = runRuleSteps(
+          this.rules,
+          retainedRemovalSteps(this, next, index, accepted, fault, image),
+        );
+        return this.#removalReconciliation(next, accepted, prepared);
+      },
     };
   }
 
@@ -7014,6 +7209,10 @@ export class AggregateFrame {
       this.rules,
       retainedRemovalSteps(this, draft, rowIndex, accepted, fault, image),
     );
+    return this.#removalReconciliation(draft, accepted, prepared);
+  }
+
+  #removalReconciliation<T>(draft: AggregateWrite, accepted: AppAggregate, prepared: T) {
     const reconcile = () => {
       this.retainWriteOffer(accepted, true, false);
       return { offer: this.restore(), input: this.restoreDraft(draft) };
@@ -7073,9 +7272,10 @@ export class AggregateFrame {
       close: () => void;
     },
     image: RetainedRemovalImage,
+    removal?: RetainedRemovalCheck,
   ): { value?: SyncAggregateValue; checkpoint?: boolean; retire?: boolean } {
     const check = action === 'check';
-    const accepted = structuredClone(this.accepted);
+    const accepted = removal?.accepted ?? structuredClone(this.accepted);
     const onReferenceFault = (error: unknown) => {
       if (!isOrdinaryScriptFault(error)) throw error;
       ending.onFault(error);
@@ -7109,7 +7309,7 @@ export class AggregateFrame {
           undefined,
           undefined,
           check ? undefined : writeTurn,
-          check ? { ...image, accepted, onReferenceFault } : undefined,
+          check ? { ...image, ...removal, accepted, onReferenceFault } : undefined,
         ),
       );
       if (!check && result.rejectionCode !== '99') this.rules.mergeReturnMap({ RETURN_CODE: '20' });

@@ -17,9 +17,32 @@ import { scriptValueSchema } from './script-json';
 
 export const scriptParametersSchema = z.record(z.string().max(128), scriptValueSchema);
 
+const ownedAggregateApprovalFields = {
+  stepId: z.uuid(),
+  approvalId: z.uuid(),
+  revision: z.string().regex(/^[0-9a-f]{64}$/),
+};
+export const ownedAggregateApprovalReplySchema = z.strictObject({
+  ...ownedAggregateApprovalFields,
+  approve: z.boolean(),
+});
+export type OwnedAggregateApprovalReply = z.infer<typeof ownedAggregateApprovalReplySchema>;
+const ownedAggregateApprovalSchema = z.strictObject({
+  ...ownedAggregateApprovalFields,
+  kind: z.literal('removal-approval'),
+  rowNumber: z.number().int().positive(),
+});
+export type OwnedAggregateApproval = z.infer<typeof ownedAggregateApprovalSchema>;
+
 /** Private standalone CHECK/SAVE wire results; not the public legacy shapes. */
 export const ownedAggregateWriteResponseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('checked') }),
+  ownedAggregateApprovalSchema,
+  z.strictObject({
+    kind: z.literal('removal-reviewed'),
+    input: aggregateWriteSchema,
+    message: z.string(),
+  }),
   z.strictObject({ kind: z.literal('updated'), key: recordValuesSchema }),
   z.strictObject({
     kind: z.literal('closed'),
@@ -31,6 +54,8 @@ export const ownedAggregateWriteResponseSchema = z.discriminatedUnion('kind', [
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
 export type ScriptParameters = Record<string, unknown>;
 export type OwnedAggregateWriteResponse =
+  | OwnedAggregateApproval
+  | { kind: 'removal-reviewed'; input: AggregateWrite; message: string }
   | { kind: 'checked' }
   | { kind: 'updated'; key: RecordValues }
   | { kind: 'closed'; result: ScriptParameters; diagnostics: string[] }

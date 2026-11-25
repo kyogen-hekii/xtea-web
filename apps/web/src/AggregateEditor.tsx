@@ -9,6 +9,8 @@ import {
   buttonDefinitions,
   aggregateOperations,
   ownedAggregateWriteResponseSchema,
+  type OwnedAggregateApproval,
+  type OwnedAggregateWriteResponse,
   recordAutoDetailField,
   definitionButtonKeys,
   screenItemLayout,
@@ -43,7 +45,11 @@ import './record-controls.css';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
 
-type DraftRow = AggregateWrite['rows'][number] & { id: string; original?: AppRecord };
+type DraftRow = AggregateWrite['rows'][number] & {
+  id: string;
+  original?: AppRecord;
+  approvedRemoval?: boolean;
+};
 const rowSelectionKey = (row: DraftRow) =>
   row.key ? JSON.stringify(Object.entries(row.key).sort(([a], [b]) => a.localeCompare(b))) : row.id;
 const localValues = (table: ModelTable, record: AppRecord): RecordValues =>
@@ -118,6 +124,7 @@ export function AggregateEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [directEnding, setDirectEnding] = useState<string>();
+  const [directApproval, setDirectApproval] = useState<OwnedAggregateApproval>();
   const directAttempt = useRef<{ draft: AggregateWrite; check: boolean; id: string }>(undefined);
   const [directUncertain, setDirectUncertain] = useState(false);
   const directRegistered = useRef(false);
@@ -132,9 +139,7 @@ export function AggregateEditor({
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
   const supported = retained?.dialog.operations ?? aggregateOperations(document, fn);
-  const operations = snapshot?.directWrite
-    ? { ...supported, add: false, remove: false }
-    : supported;
+  const operations = snapshot?.directWrite ? { ...supported, add: false } : supported;
   const choicesPending = !retained && requestedChoices.pending;
   const choicesBusy = !choices.value || choicesPending;
   // Missing choices block edits, not read-only recovery. A retry fetches only
@@ -142,6 +147,7 @@ export function AggregateEditor({
   const recoveryBusy =
     busy ||
     directUncertain ||
+    !!directApproval ||
     !!retained?.busy ||
     !!previewing ||
     previewExecuting ||
@@ -155,6 +161,7 @@ export function AggregateEditor({
   const draftBusy =
     busy ||
     directUncertain ||
+    !!directApproval ||
     (!!retained?.busy && !previewing) ||
     previewExecuting ||
     adding ||
@@ -172,7 +179,7 @@ export function AggregateEditor({
   // Keep approved CURRENT rows in the write draft, but not in the native grid
   // or available as the selection for another REMOVE_ROW.
   const gridRows = rows.flatMap((row, index) =>
-    retained?.remove && row.operation === 'delete' ? [] : [{ row, index }],
+    (retained?.remove || row.approvedRemoval) && row.operation === 'delete' ? [] : [{ row, index }],
   );
   const selectedRow = gridRows.find(({ row }) => rowSelectionKey(row) === activeRow)?.row;
   useLayoutEffect(() => {
@@ -416,6 +423,94 @@ export function AggregateEditor({
       }),
     );
   }
+  async function receiveDirect(result: OwnedAggregateWriteResponse) {
+    switch (result.kind) {
+      case 'removal-approval':
+        setDirectApproval(result);
+        return;
+      case 'closed':
+        setDirty(false);
+        setDirectEnding(
+          [
+            `一括編集を終了しました（${String(result.result.RETURN_CODE ?? '')}）。`,
+            ...result.diagnostics,
+          ].join(' '),
+        );
+        return;
+      case 'checkpoint-conflict':
+        setDirectEnding(result.message);
+        return;
+      case 'updated':
+        setDirty(false);
+        setDirectEnding('見出しと明細をまとめて保存しました。');
+        return;
+      case 'removal-reviewed': {
+        const offered = await readResponse(
+          await route.$post(
+            { param, json: headerKey },
+            { headers: { 'x-xtea-restore': '1', 'x-xtea-aggregate-owner': '1' } },
+          ),
+        );
+        if (!offered.directWrite || offered.offerRevision !== result.input.offerRevision)
+          throw Error('一括編集の版が変更されています。');
+        setSnapshot(offered);
+        setHeader({ ...localValues(headerTable, offered.header), ...result.input.header });
+        setHeaderBinaryInputs([]);
+        setRows(
+          result.input.rows.map((row) => {
+            const original = offered.rows.find((item) => item.revision === row.revision);
+            return {
+              ...row,
+              id: crypto.randomUUID(),
+              original,
+              binaryInputs: undefined,
+              approvedRemoval: row.operation === 'delete',
+              values: { ...(original && localValues(table!, original)), ...row.values },
+            };
+          }),
+        );
+        setMessage(result.message);
+        return;
+      }
+    }
+  }
+  async function answerDirect(approve: boolean) {
+    if (!directApproval || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { stepId, approvalId, revision } = directApproval;
+      const response = await route.check.approval.$post({
+        param,
+        json: { stepId, approvalId, revision, approve },
+      });
+      const data: unknown = await response.json();
+      if (
+        !response.ok &&
+        response.status < 500 &&
+        typeof data === 'object' &&
+        data !== null &&
+        'error' in data &&
+        typeof data.error === 'string'
+      ) {
+        setError(data.error);
+        return;
+      }
+      const result = ownedAggregateWriteResponseSchema.parse(data);
+      if (
+        result.kind === 'checked' ||
+        result.kind === 'updated' ||
+        (result.kind === 'checkpoint-conflict' ? response.status !== 409 : !response.ok)
+      )
+        throw Error('明細削除の応答が一致しません。');
+      setDirectApproval(undefined);
+      await receiveDirect(result);
+    } catch (error) {
+      setDirectEnding(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(check = false, retry = false) {
     if (
       !snapshot ||
@@ -464,28 +559,18 @@ export function AggregateEditor({
           result.kind === 'checkpoint-conflict'
             ? response.status !== 409
             : !response.ok ||
-              (result.kind !== 'closed' && result.kind !== (attempt.check ? 'checked' : 'updated'))
+              (result.kind !== 'closed' &&
+                result.kind !== (attempt.check ? 'checked' : 'updated') &&
+                !(
+                  attempt.check &&
+                  (result.kind === 'removal-approval' || result.kind === 'removal-reviewed')
+                ))
         )
           throw Error('一括編集の応答が一致しません。');
         if (result.kind !== 'checked') {
+          await receiveDirect(result);
           directAttempt.current = undefined;
           setDirectUncertain(false);
-        }
-        if (result.kind === 'closed') {
-          setDirty(false);
-          const code = result.result.RETURN_CODE;
-          setDirectEnding(
-            [`一括編集を終了しました（${String(code ?? '')}）。`, ...result.diagnostics].join(' '),
-          );
-          return;
-        }
-        if (result.kind === 'checkpoint-conflict') {
-          setDirectEnding(result.message);
-          return;
-        }
-        if (result.kind === 'updated') {
-          setDirty(false);
-          setDirectEnding('見出しと明細をまとめて保存しました。');
           return;
         }
       } else {
@@ -740,6 +825,35 @@ export function AggregateEditor({
       }}
     >
       <RuntimeHelp />
+      {directApproval && (
+        <Modal
+          key={directApproval.stepId}
+          title="明細行削除の確認"
+          busy={busy}
+          onClose={() => void answerDirect(false)}
+        >
+          <p>明細行 {directApproval.rowNumber} を保存前の明細から削除しますか？</p>
+          {error && <Notice>{error}</Notice>}
+          <div className="dialog-actions" data-aggregate-removal-approval>
+            <button
+              className="button danger"
+              type="button"
+              disabled={busy}
+              onClick={() => void answerDirect(true)}
+            >
+              行を削除する
+            </button>
+            <button
+              className="button secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => void answerDirect(false)}
+            >
+              削除しない
+            </button>
+          </div>
+        </Modal>
+      )}
       {removal && (
         <Modal title="明細行削除の確認" onClose={cancelRemoval} busy={controlBusy}>
           <p>明細行 {removal.index + 1} を保存前の明細から削除しますか？</p>
@@ -884,7 +998,9 @@ export function AggregateEditor({
           <ExecutionMessage dialog={retained.dialog} fallback="error" />
         )}
       {snapshot?.directWrite ? (
-        <p className="muted">この同期編集では行追加・行削除・プロンプト操作は未対応です。</p>
+        <p className="muted">
+          この同期編集では行追加・プロンプト操作は未対応です。行の削除は入力確認で承認します。
+        </p>
       ) : (
         <AggregateRowAdditions
           promptRef={runtimeScope && !retained ? promptRef : undefined}

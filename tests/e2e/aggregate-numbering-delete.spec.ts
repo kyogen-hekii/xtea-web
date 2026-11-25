@@ -15,7 +15,7 @@ import {
   ownedAggregateWritePresentation,
 } from '../../apps/server/src/runtime-execution-presentation';
 import { syncAggregateFixture } from '../fixtures/sync-aggregate-owner';
-import { aggregateWriteSchema } from '@xtea/model';
+import { aggregateWriteSchema, ownedAggregateApprovalReplySchema } from '@xtea/model';
 import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
 import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -236,12 +236,20 @@ test('11b private retained CHECK replies approve two ordered rows without replay
   }
 });
 
-for (const scenario of ['check', 'save', 'lost CHECK', 'conflict'] as const)
+for (const scenario of [
+  'check',
+  'save',
+  'lost CHECK',
+  'conflict',
+  'removal Yes',
+  'removal No',
+] as const)
   test(`10c standalone ${scenario}: private outcome and replay`, async ({ page }) => {
     const action = scenario === 'save' ? 'save' : 'check';
     const loss = scenario === 'lost CHECK';
     const conflict = scenario === 'conflict';
-    const f = syncAggregateFixture();
+    const removal = scenario.startsWith('removal');
+    const f = syncAggregateFixture(false, removal ? 'removal' : undefined);
     try {
       const { project } = await (
         await page.request.post('/api/projects', { data: { name: '10c standalone action' } })
@@ -284,11 +292,18 @@ for (const scenario of ['check', 'save', 'lost CHECK', 'conflict'] as const)
       const outcomes: unknown[] = [];
       const attempts: { id: string; body: string | null }[] = [];
       let rowRequests = 0;
+      const choices: boolean[] = [];
       await page.route('**' + base + '/execute/' + f.fn.id + '/aggregate**', async (route) => {
         const request = route.request();
         if (request.url().endsWith('/aggregate') && request.method() === 'POST') {
           reads++;
           await route.fulfill({ json: owned.offer(request.postDataJSON()) });
+        } else if (request.url().endsWith('/aggregate/check/approval')) {
+          const reply = ownedAggregateApprovalReplySchema.parse(request.postDataJSON());
+          choices.push(reply.approve);
+          await route.fulfill({
+            json: ownedAggregateWritePresentation(owned.resume(reply), f.document, f.fn),
+          });
         } else if (request.url().endsWith('/aggregate/check') || request.method() === 'PUT') {
           const id = request.headers()['x-xtea-aggregate-attempt'];
           expect(id).toMatch(/^[a-f0-9-]{36}$/);
@@ -317,17 +332,76 @@ for (const scenario of ['check', 'save', 'lost CHECK', 'conflict'] as const)
       await page.goto('/#/projects/' + project.id + '/run');
       const editor = page.locator('.aggregate-editor');
       const title = editor.getByLabel('プロジェクト名', { exact: true });
-      await title.fill(loss ? 'replay' : conflict ? 'open' : 'close');
+      await title.fill(
+        removal
+          ? scenario === 'removal Yes'
+            ? 'fatal'
+            : 'open'
+          : loss
+            ? 'replay'
+            : conflict
+              ? 'open'
+              : 'close',
+      );
       await expect(
-        editor.getByText('この同期編集では行追加・行削除・プロンプト操作は未対応です。'),
+        editor.getByText(
+          'この同期編集では行追加・プロンプト操作は未対応です。行の削除は入力確認で承認します。',
+        ),
       ).toBeVisible();
       await expect(editor.getByRole('button', { name: '行を追加', exact: true })).toBeDisabled();
+      if (removal) {
+        await editor
+          .getByRole('region', { name: '明細行 1', exact: true })
+          .getByRole('button', { name: '行を削除', exact: true })
+          .click();
+        if (scenario === 'removal Yes')
+          await editor
+            .getByRole('region', { name: '明細行 2', exact: true })
+            .getByRole('button', { name: '行を削除', exact: true })
+            .click();
+      }
       await editor
         .getByRole('button', {
           name: action === 'check' ? '入力を確認' : 'まとめて保存',
           exact: true,
         })
         .click();
+      if (removal) {
+        const approval = page.getByRole('dialog', { name: '明細行削除の確認' });
+        await expect(approval).toBeVisible();
+        expect(f.durable()).toEqual(durable);
+        expect(f.pending().marks.map(({ ID }) => ID)).toEqual([1, 2, 11]);
+        if (scenario === 'removal No') {
+          await approval.getByRole('button', { name: '削除しない' }).click();
+          await expect(approval).toHaveCount(0);
+          await expect(editor.getByText('明細行の削除を取り消しました。')).toBeVisible();
+          await expect(
+            editor.getByRole('region', { name: '明細行 1', exact: true }).getByLabel('作業名'),
+          ).toHaveValue('before');
+          expect(f.durable()).toEqual(durable);
+          expect(f.workspace.receipts).toHaveLength(0);
+          expect(choices).toEqual([false]);
+        } else {
+          const second = page.waitForResponse((response) =>
+            response.url().endsWith('/check/approval'),
+          );
+          await approval.getByRole('button', { name: '行を削除する' }).click();
+          expect(await (await second).json()).toMatchObject({ kind: 'removal-approval' });
+          const prefix = f.durable();
+          expect(prefix.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 21]);
+          await approval.getByRole('button', { name: '行を削除する' }).click();
+          await expect(
+            page.getByRole('alert').filter({ hasText: '一括編集を終了しました（99）' }),
+          ).toBeVisible();
+          expect(choices).toEqual([true, true]);
+          expect(f.durable()).toEqual(prefix);
+          expect(f.pending()).toEqual(prefix);
+          expect(f.workspace.receipts).toHaveLength(1);
+        }
+        expect(attempts).toHaveLength(1);
+        expect(rowRequests).toBe(0);
+        return;
+      }
       if (loss) {
         const recover = editor.getByRole('button', { name: '同じ操作の結果を確認' });
         await expect(recover).toBeEnabled();

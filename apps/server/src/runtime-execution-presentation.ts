@@ -5,6 +5,7 @@ import {
   isLongTransfer,
   ownedAggregateWriteResponseSchema,
   type OwnedAggregateWriteResponse,
+  type AggregateWrite,
   type AppPage,
   type AppAggregate,
   type AggregateAdditionState,
@@ -69,6 +70,16 @@ export function ownedAggregateWritePresentation(
   const { value } = outcome;
   if (value.kind === 'invalid')
     throw new StorageError(runtimeDisplayText(value.message, secrets), 422, value.field);
+  if (value.kind === 'removal-reviewed')
+    return ownedAggregateWriteResponseSchema.parse({
+      kind: value.kind,
+      input: runtimeProjection(undefined, document, secrets, {
+        kind: 'write',
+        value: value.input,
+        fn,
+      }),
+      message: runtimeDisplayText(value.message, secrets),
+    });
   return ownedAggregateWriteResponseSchema.parse(
     value.kind === 'updated'
       ? {
@@ -210,13 +221,14 @@ function runtimeProjection(
   secrets: readonly string[],
   standalone?:
     | { kind: 'page'; value: AppPage; table: string | undefined }
+    | { kind: 'write'; value: AggregateWrite; fn: ModelFunction }
     | {
         kind: 'fieldOptions';
         value: ReturnType<ProjectStore['applicationFieldOptions']>;
         fn: ModelFunction;
       },
   policy?: 'borrowed-removal',
-): ExecutionState | AppPage | ReturnType<ProjectStore['applicationFieldOptions']> {
+): ExecutionState | AppPage | AggregateWrite | ReturnType<ProjectStore['applicationFieldOptions']> {
   const text = z.string().transform((value) => runtimeDisplayText(value, secrets));
   const str = z.string();
   const bool = z.boolean();
@@ -342,7 +354,7 @@ function runtimeProjection(
       loadedCount: num.optional(),
       missingCount: num.optional(),
     });
-  if (standalone) {
+  if (standalone && standalone.kind !== 'write') {
     try {
       if (standalone.kind === 'page') return page(standalone.table).parse(standalone.value);
       const fn = standalone.fn;
@@ -372,7 +384,6 @@ function runtimeProjection(
       throw error;
     }
   }
-  if (!state) throw fail();
   const query = (table?: string) => {
     // Serialized filter/parameter maps are protocol strings: never rewrite them.
     // If a known credential source is present, explicitly refuse this snapshot.
@@ -500,9 +511,17 @@ function runtimeProjection(
         }),
       ),
     });
+  if (standalone?.kind === 'write') {
+    const projected = write(standalone.fn.table, standalone.fn.details[0]?.table).safeParse(
+      standalone.value,
+    );
+    if (!projected.success) throw fail();
+    return projected.data;
+  }
   const draft = (header?: string, detail?: string) =>
     write(header, detail).pick({ header: true, rows: true });
 
+  if (!state) throw fail();
   const pending = state.pending;
   let dialog: ExecutionState['pending'] | undefined;
   try {

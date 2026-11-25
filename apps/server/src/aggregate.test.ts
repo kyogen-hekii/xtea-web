@@ -8,7 +8,11 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { ProjectStore } from '@xtea/storage';
-import type { AggregateWrite, AppAggregate } from '@xtea/model';
+import {
+  ownedAggregateWriteResponseSchema,
+  type AggregateWrite,
+  type AppAggregate,
+} from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import {
   loginServerOwner,
@@ -197,6 +201,39 @@ test('XF310 HTTP CHECK is invariant, owns its offer, reports field errors, retri
     await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
   ).json();
   expect(saved.header.values['API_PROJECT.TITLE']).toBe('after');
+  const deletion = {
+    ...request,
+    revision: saved.revision,
+    offerRevision: saved.offerRevision,
+    rows: saved.rows.map(({ key, revision }) => ({
+      key,
+      revision,
+      operation: 'delete',
+      values: {},
+    })),
+  };
+  const publicCheck = await app.request(
+    base + '/API_BATCH/aggregate/check',
+    json(deletion, cookie),
+  );
+  expect(publicCheck.status).toBe(200);
+  expect(await publicCheck.json()).toEqual({ checked: true });
+  expect(
+    (
+      await app.request(
+        base + '/API_BATCH/aggregate/check/approval',
+        json(
+          {
+            stepId: randomUUID(),
+            approvalId: randomUUID(),
+            revision: '0'.repeat(64),
+            approve: true,
+          },
+          cookie,
+        ),
+      )
+    ).status,
+  ).toBe(404);
   store.saveApplication(id, 1, definition);
   store.applyApplication(id, 2, 'API');
   const stale = { ...request, revision: saved.revision };
@@ -546,3 +583,127 @@ test('10c a direct SAVE conflict replays only the settled checkpoint, never BU o
     await f.dispose();
   }
 });
+
+for (const imported of [false, true])
+  for (const approve of [true, false])
+    test(`11c direct approval commits the first row and ${approve ? 'rewinds closing CHECK' : 'skips CHECK on No'} (imported=${imported})`, async () => {
+      const f = syncAggregateFixture(imported, 'removal');
+      try {
+        const owner = f.open();
+        const app = createHostApp(f.store, ['http://localhost'], {
+          directAggregate: (_project, client) =>
+            client.endsWith(runtime) ? { owner, document: f.document, fn: f.fn } : undefined,
+        });
+        const request = (url: string, init: RequestInit) => Promise.resolve(app.request(url, init));
+        const auth = await loginServerOwner(f.store.root, 'http://localhost', request);
+        const runtime = randomUUID();
+        const cookie = auth.cookie + '; xtea-runtime=' + runtime;
+        const path = `/api/projects/${f.project}/execute/${f.fn.id}/aggregate`;
+        const post = (suffix: string, data: unknown, attempt?: string, foreign = false) =>
+          app.request(path + suffix, {
+            ...json(data, foreign ? auth.cookie : cookie),
+            headers: {
+              ...json(data, foreign ? auth.cookie : cookie).headers,
+              origin: 'http://localhost',
+              ...(attempt && { 'x-xtea-aggregate-attempt': attempt }),
+            },
+          });
+        const draft = f.draft(owner, 'fatal');
+        draft.rows.forEach((row) => {
+          row.operation = 'delete';
+        });
+        const start = randomUUID();
+        const P = f.durable();
+        const response = await post('/check', draft, start);
+        expect(response.status, await response.clone().text()).toBe(200);
+        const first = ownedAggregateWriteResponseSchema.parse(await response.json());
+        if (first.kind !== 'removal-approval') throw Error('Expected typed approval');
+        expect(first.rowNumber).toBe(1);
+        const choice = ({ stepId, approvalId, revision }: typeof first, approve: boolean) => ({
+          stepId,
+          approvalId,
+          revision,
+          approve,
+        });
+        const A = f.pending();
+        expect(A.marks.map(({ ID }) => ID)).toEqual([1, 2, 11]);
+        expect(f.durable()).toEqual(P);
+        expect(f.workspace.receipts).toHaveLength(0);
+        const pathReply = '/check/approval';
+        expect((await post(pathReply, choice(first, true), undefined, true)).status).toBe(404);
+        f.authority.approval = false;
+        expect((await post(pathReply, choice(first, true))).status).toBe(401);
+        f.authority.approval = true;
+        expect(
+          (await post(pathReply, { ...choice(first, true), revision: '0'.repeat(64) })).status,
+        ).toBe(409);
+        expect((await post(pathReply, { ...choice(first, true), draft })).status).toBe(422);
+        expect(() =>
+          owner.run(
+            'check',
+            randomUUID(),
+            new Proxy(draft, {
+              get() {
+                throw Error('input inspected');
+              },
+            }),
+          ),
+        ).toThrow('操作を続行できません');
+        expect(f.pending()).toEqual(A);
+        expect(await (await post('/check', draft, start)).json()).toEqual(first);
+        const next = await post(pathReply, choice(first, true));
+        expect(next.status, await next.clone().text()).toBe(200);
+        const second = ownedAggregateWriteResponseSchema.parse(await next.json());
+        if (second.kind !== 'removal-approval')
+          throw Error('Expected a second approval: ' + JSON.stringify(second));
+        expect(second.approvalId).not.toBe(first.approvalId);
+        expect(second.rowNumber).toBe(1);
+        const published = f.durable();
+        const B = f.pending();
+        expect(published.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 21]);
+        expect(B.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 12, 21]);
+        expect(published.detail).toEqual(P.detail);
+        for (const [view, ids] of [
+          [published, [11, 21]],
+          [B, [11, 21, 12]],
+        ] as const) {
+          expect(view.audit).toEqual([
+            ...P.audit,
+            ...ids.map((id) =>
+              expect.objectContaining({
+                operation: 'operator-insert',
+                after_json: expect.stringContaining(`"ID":"${id}"`),
+              }),
+            ),
+          ]);
+          expect(view.versions.filter(({ table_id }) => table_id !== 'ACTION_MARK')).toEqual(
+            P.versions,
+          );
+          expect(view.versions.filter(({ table_id }) => table_id === 'ACTION_MARK')).toEqual(
+            [...ids].sort().map((id) => ({
+              table_id: 'ACTION_MARK',
+              record_key: `["${id}"]`,
+              token: expect.any(String),
+            })),
+          );
+        }
+        expect((await post(pathReply, choice(first, false))).status).toBe(409);
+        expect((await post('/check', draft, randomUUID())).status).toBe(409);
+        expect(f.pending()).toEqual(B);
+        const completion = await post(pathReply, choice(second, approve));
+        expect(completion.status, await completion.clone().text()).toBe(200);
+        expect(await completion.json()).toMatchObject({
+          kind: 'closed',
+          result: { RETURN_CODE: '99', BD1: 'ran', BD2: 'ran', CHECKS: approve ? 2 : 1 },
+        });
+        expect(f.durable()).toEqual(published);
+        expect(f.pending()).toEqual(approve ? published : B);
+        if (approve) expect(f.rewound()?.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 12, 21, 22]);
+        else expect(f.rewound()).toBeUndefined();
+        expect(f.workspace.receipts.map(({ auditRows }) => auditRows)).toEqual([2]);
+        expect((await post(pathReply, choice(second, approve))).status).toBe(409);
+        expect((await post('/check', draft, randomUUID())).status).toBe(409);
+      } finally {
+        await f.dispose();
+      }
+    });

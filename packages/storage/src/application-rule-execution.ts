@@ -3394,6 +3394,7 @@ export type SyncReadOwner = Readonly<{
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
+  authorizeApproval?: (functionId: string) => void;
 }>;
 export type SyncReadClosed = {
   kind: 'closed';
@@ -3429,7 +3430,9 @@ export type SyncOwnedLease = Readonly<{
       value?: T;
       checkpoint?: boolean;
       retire?: boolean;
+      step?: import('./application-workspace-port').WorkspaceStep;
     },
+    approval?: import('./application-workspace-port').WorkspaceStep,
   ) => SyncOwnedActionResult<T>;
   dispose: () => void;
 }>;
@@ -3722,18 +3725,26 @@ export function withOwnedReadRules<T, Prepared>(
         ...(sublistReply && { sublistReply }),
       };
     };
-    const park = () => {
-      const step = { stepId: randomUUID() };
+    const park = (
+      step: import('./application-workspace-port').WorkspaceStep = { stepId: randomUUID() },
+    ) => {
       const outcome = coordinator.wait(owner, step);
       if (outcome.kind !== 'waiting') throw failure('wait', outcome);
       wait = { ...step, epoch: outcome.retained.epoch };
     };
     const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
       authorize: () => authorize(functionId),
-      act: (prepare, run) => {
+      act: (prepare, run, approval) => {
         authorize(functionId);
-        if (!wait || ended) throw new StorageError('一括編集の操作は既に終了しています。', 409);
-        const resumed = coordinator.resume(owner, wait);
+        if (
+          !wait ||
+          ended ||
+          wait.approvalId !== approval?.approvalId ||
+          (approval && (wait.stepId !== approval.stepId || wait.revision !== approval.revision))
+        )
+          throw new StorageError('一括編集の操作は既に終了しています。', 409);
+        const waiting = wait;
+        const resumed = coordinator.resume(owner, waiting);
         if (resumed.kind === 'refused')
           throw new StorageError('一括編集の操作を再開できません。', 409);
         wait = undefined;
@@ -3746,7 +3757,7 @@ export function withOwnedReadRules<T, Prepared>(
         } catch (error) {
           if (isTerminalHostError(error)) return failAction(error);
           try {
-            park();
+            park(waiting);
           } catch (cause) {
             return failAction(cause);
           }
@@ -3755,11 +3766,13 @@ export function withOwnedReadRules<T, Prepared>(
         try {
           const decision = run(input);
           withView(() => {});
-          const result = closed
-            ? closedValue()
-            : { kind: 'action' as const, value: decision.value!, diagnostics: [...diagnostics] };
+          const result =
+            closed && !decision.step
+              ? closedValue()
+              : { kind: 'action' as const, value: decision.value!, diagnostics: [...diagnostics] };
           const finish = () => {
-            if (closed || decision.retire) retire();
+            if (decision.step) park(decision.step);
+            else if (closed || decision.retire) retire();
             else park();
           };
           if (!decision.checkpoint) {

@@ -22,7 +22,7 @@ import { headerDetailFixture } from './header-detail';
 
 export function syncAggregateFixture(
   imported = false,
-  mode?: 'counter' | 'alternate' | 'evidence',
+  mode?: 'counter' | 'alternate' | 'evidence' | 'removal',
 ) {
   let definition = headerDetailFixture('DIRECT');
   const source = definition.documents[0]!;
@@ -76,6 +76,47 @@ export function syncAggregateFixture(
     `,
     },
   ];
+  if (mode === 'removal') {
+    detail!.scripts.push({
+      id: 'remove-before',
+      name: 'remove-before',
+      event: 'BD',
+      phase: 'BR()',
+      attributes: {},
+      text: `
+      var seq = Number(DIRECT_TASK_SEQ.value);
+      instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES ('+(10+seq)+')').execute();
+      instance.getReturnMap().put('BD'+seq, 'ran');
+    `,
+    });
+    header!.scripts = [
+      {
+        id: 'remove-summary',
+        name: 'remove-summary',
+        event: 'BD',
+        phase: 'AS()',
+        attributes: {},
+        text: `
+        if (Number(DIRECT_TASK_SEQ.value)===2 && DIRECT_PROJECT_TITLE.value==='fatal') throw Error('second removal fault');
+      `,
+      },
+      {
+        id: 'check-summary',
+        name: 'check-summary',
+        event: 'BU',
+        phase: 'AS()',
+        attributes: {},
+        text: `
+        if (DIRECT_PROJECT_TITLE.value!=='before') {
+          var n = Number(instance.getVariant('checks') || 0)+1;
+          instance.setVariant('checks',n);
+          instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES ('+(20+n)+')').execute();
+          instance.getReturnMap().put('CHECKS',n);
+        }
+      `,
+      },
+    ];
+  }
   if (imported) {
     const { bundle, sources } = importLegacyFiles({
       name: 'Direct aggregate',
@@ -107,7 +148,7 @@ export function syncAggregateFixture(
     definitionRevision: 1,
     values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
   });
-  if (mode === 'counter')
+  if (mode === 'counter' || mode === 'removal')
     store.writeApplicationRecord(project, 'DIRECT_TASK_EDIT', 'create', {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'later' },
@@ -174,7 +215,7 @@ export function syncAggregateFixture(
     );
   if (mode === 'evidence') operatorUpdate(db, "UPDATE ACTION_MARK SET NOTE='pending' WHERE ID=2");
   else db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
-  const authority = { allowed: true };
+  const authority = { allowed: true, approval: true };
   let registered:
     | Extract<
         ReturnType<ProjectStore['openApplicationAggregateOnOwner']>,
@@ -187,6 +228,10 @@ export function syncAggregateFixture(
       project,
       {
         coordinator,
+        authorizeApproval: (functionId) => {
+          if (!authority.approval || functionId !== fn.id)
+            throw new StorageError('approval not authorized', 401);
+        },
         authorize: (functionId) => {
           if (!authority.allowed || functionId !== fn.id)
             throw new StorageError('owner authorization revoked', 401);

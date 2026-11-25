@@ -24,6 +24,7 @@ import {
   recordWriteSchema,
   detailQuerySchema,
   aggregateWriteSchema,
+  ownedAggregateApprovalReplySchema,
   type AggregateWrite,
   type ModelDocument,
   type ModelFunction,
@@ -1402,6 +1403,24 @@ export function createApp(
                 true,
               ),
         );
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/:functionId/aggregate/check/approval',
+      async (c, next) => {
+        if (!directAggregate(c)) return c.notFound();
+        return next();
+      },
+      jsonBody(ownedAggregateApprovalReplySchema),
+      (c) => {
+        const registered = directAggregate(c);
+        if (!registered) return c.notFound();
+        const result = ownedAggregateWritePresentation(
+          registered.owner.resume(c.req.valid('json')),
+          registered.document,
+          registered.fn,
+        );
+        return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
       },
     )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
