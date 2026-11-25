@@ -703,7 +703,7 @@ type BorrowedXf000Options = Readonly<{
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
   /** 5a's private retained record transport. No ScriptExecution or route uses it. */
   record?: (
-    turn: Readonly<{ stepId: string; dialog: ScriptDialog }>,
+    turn: Readonly<{ stepId: string; dialog: ScriptDialog; refusal?: string }>,
   ) => Promise<ExecutionReply & { menu?: boolean }>;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
@@ -2248,22 +2248,30 @@ export class BorrowedXf000Execution {
       const waiting = coordinator.wait(frame.owner, { stepId });
       if (waiting.kind !== 'waiting') throw this.#outcomeError('record wait', waiting);
       const step = { stepId, epoch: waiting.retained.epoch };
-      let reply: Awaited<ReturnType<typeof present>>;
-      try {
-        reply = await present({ stepId, dialog: structuredClone(dialog) });
-        this.#authorize('dispatch', fn.id);
-      } catch (cause) {
-        const error = this.#terminal(cause);
+      let refusal: string | undefined;
+      for (;;) {
+        let reply: Awaited<ReturnType<typeof present>>;
+        try {
+          reply = await present({ stepId, dialog: structuredClone(dialog), refusal });
+          this.#authorize('dispatch', fn.id);
+        } catch (cause) {
+          const error = this.#terminal(cause);
+          const resumed = coordinator.resume(frame.owner, step);
+          if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+          else if (resumed.kind === 'terminal') this.#outcomeError('record wait failure', resumed);
+          throw error;
+        }
+        // No resume, SQL, or other reply member read on a stale step. The
+        // presenter reports the refusal and keeps the same offer/epoch alive.
+        if (Object.getOwnPropertyDescriptor(reply, 'stepId')?.value !== stepId) {
+          refusal = '単票の操作は既に終了しているか、応答が古くなっています。';
+          continue;
+        }
         const resumed = coordinator.resume(frame.owner, step);
-        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
-        else if (resumed.kind === 'terminal') this.#outcomeError('record wait failure', resumed);
-        throw error;
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('record resume', resumed);
+        withView(() => {});
+        return reply;
       }
-      const resumed = coordinator.resume(frame.owner, step);
-      if (resumed.kind !== 'resumed') throw this.#outcomeError('record resume', resumed);
-      withView(() => {});
-      if (reply.stepId !== stepId) throw terminalHostError(new Error('Stale XF200 record step.'));
-      return reply;
     };
     let record: RecordInvocation | undefined;
     let dispatchError: NativeFunctionDispatchError | undefined;
@@ -2381,9 +2389,8 @@ export class BorrowedXf000Execution {
       let message: string | undefined;
       let checked = false;
       while (!invocation.isClosing) {
-        const reply = await wait(
-          project(() => invocation.dialog(message, checked ? 'success' : 'error')),
-        );
+        const dialog = project(() => invocation.dialog(message, checked ? 'success' : 'error'));
+        const reply = await wait(dialog);
         if (reply.cancel || reply.menu) {
           if (reply.menu) rules.routeReturnTo('MENU');
           break;
@@ -2393,6 +2400,7 @@ export class BorrowedXf000Execution {
         try {
           checked = false;
           message = '';
+          project(() => invocation.acceptReply(reply, dialog));
           if (action === 'recordTab') {
             invocation.selectTab(reply.source ?? '');
             continue;
@@ -2409,31 +2417,13 @@ export class BorrowedXf000Execution {
             message = listChildMessage(result.returnMap);
             continue;
           }
-          if (action === 'prompt' || action === 'reference') {
+          if (action === 'prompt') {
             const source = reply.source ?? '';
             const target = project(() => invocation.selection(action, source));
-            if (action === 'prompt') {
-              const result = await child(target.functionId, target.parameters);
-              const { RETURN_TO, ...rest } = result.returnMap;
-              if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
-              project(() => invocation.applySelection(action, source, rest));
-            } else {
-              const selected = await wait({
-                kind: 'selection',
-                ...target,
-                message: '',
-                options: [],
-                fields: [],
-              });
-              if (!selected.cancel)
-                project(() =>
-                  invocation.applySelection(action, source, {
-                    ...target.parameters,
-                    RETURN_CODE: '00',
-                    ...selected.values,
-                  }),
-                );
-            }
+            const result = await child(target.functionId, target.parameters);
+            const { RETURN_TO, ...rest } = result.returnMap;
+            if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
+            project(() => invocation.applySelection(action, source, rest));
             continue;
           }
           if (action === 'edit' || action === 'copy') {
@@ -2442,7 +2432,6 @@ export class BorrowedXf000Execution {
           }
           if (action !== 'save' && action !== 'check' && action !== 'delete')
             throw unportedBorrow('XF200 record action ' + action);
-          project(() => invocation.accept(reply.values, reply.binaryInputs));
           ending = await invocation.write(action, async () => {
             const approval = await wait({
               kind: 'option',
@@ -6019,17 +6008,7 @@ export class ScriptExecution {
           throw new StorageError('REMOVE_ROW ボタンは無効です。', 422);
       }
       if (dialog.kind === 'record') {
-        if (input.action === 'recordButton') this.recordFrame!.callTarget(input.source ?? '');
-        else if (input.action === 'recordTab') this.recordFrame!.validateTab(input.source ?? '');
-        else if (input.action === 'recordList')
-          this.recordFrame!.validateList(input.source ?? '', input.choice);
-        else if (input.action === 'recordZip') this.recordFrame!.validateZip(input.source ?? '');
-        else if (input.action === 'prompt' || input.action === 'reference')
-          this.recordFrame!.selection(input.action, input.source ?? '');
-        else if (input.action === 'call') this.recordFrame!.callTarget(input.source ?? '');
-        else if (!dialog.actions.some((action) => action === (input.action ?? 'save')))
-          throw new StorageError('この単票では実行できない操作です。', 422);
-        this.recordFrame!.accept(input.values, input.binaryInputs);
+        this.recordFrame!.acceptReply(input, dialog);
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {

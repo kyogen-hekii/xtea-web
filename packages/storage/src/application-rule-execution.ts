@@ -3108,6 +3108,17 @@ export class RuleExecution {
     );
   }
 
+  /** XF200.closeFunction changes only the live code 00, without replacing its Map. */
+  normalizeRecordCloseCode(code: '11' | '21') {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.trustedExpression`((code) => {
+      const map = __borrowedMaps().returnMap;
+      const current = __wireDescriptor(__mapBacking(map), 'RETURN_CODE');
+      if (current && __wireHasOwn(current, 'value') && current.value === '00')
+        __putHostMapKey(map, 'RETURN_CODE', code);
+    })(${code})`.dispose();
+  }
+
   /** XF290 missing-row/error close changes only the code (:316,661), not the Map. */
   setReportReturnCode(code: '01' | '99') {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;

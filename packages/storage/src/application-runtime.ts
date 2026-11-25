@@ -2259,7 +2259,10 @@ export class RecordInvocation {
     // A local fetch close does not return from the explicit EDIT/ADD setup.
     if (this.closing && !this.retained) return;
     if (this.mode !== 'DISPLAY') await this.initializeInput(false, true);
-    if (this.closing && this.retained) return;
+    if (this.closing && this.retained) {
+      if (this.mode === 'EDIT') this.normalizeRetainedValidationClose();
+      return;
+    }
     this.rules.clearErrors(this.scope);
     this.buttonParameters = this.retainedRead(() => this.rules.parameterMap());
     if (
@@ -2559,6 +2562,24 @@ export class RecordInvocation {
     };
   }
 
+  /** Validate the action and capture any offered candidate before adopting the draft. */
+  acceptReply(input: ExecutionReply, dialog: RecordDialog) {
+    const action = input.action ?? 'save';
+    const source = input.source ?? '';
+    if (this.retained && action === 'reference')
+      fail('この単票の参照選択は同期候補の版確認に未対応です。');
+    if (this.retained && action === 'recordZip') fail('この単票では住所検索は未対応です。');
+    if (action === 'call' || action === 'recordButton') this.callTarget(source);
+    else if (action === 'recordTab') this.validateTab(source);
+    else if (action === 'recordList')
+      this.validateList(source, input.choice, this.retained ? dialog : undefined);
+    else if (action === 'recordZip') this.validateZip(source);
+    else if (action === 'prompt' || action === 'reference') this.selection(action, source);
+    else if (!dialog.actions.some((offered) => offered === action))
+      fail('この単票では実行できない操作です。');
+    this.accept(input.values, input.binaryInputs);
+  }
+
   accept(values: ScriptParameters, binaryInputs: string[] = []) {
     const offered = this.dialog();
     if (new Set(binaryInputs).size !== binaryInputs.length)
@@ -2680,8 +2701,7 @@ export class RecordInvocation {
     if (typeof address === 'string' && address) this.scope[source] = address;
   }
 
-  validateList(source: string, choice?: number) {
-    const dialog = this.dialog();
+  validateList(source: string, choice?: number, dialog = this.dialog()) {
     if (!dialog.controls[source]?.selectable || !dialog.recordLists?.[source])
       fail('この項目からリストを選択できません: ' + source);
     if (choice !== undefined && !dialog.recordLists[source]![choice])
@@ -2819,6 +2839,7 @@ export class RecordInvocation {
     }
     this.rules.clearErrors(this.scope);
     await this.initializeInput(action === 'edit');
+    if (action === 'edit') this.normalizeRetainedValidationClose();
     if (action === 'copy') {
       // Source COPY runs BC on the source values, then resets generated fields.
       for (const field of table.fields)
@@ -2898,6 +2919,9 @@ export class RecordInvocation {
         )
           fail('候補から選択してください。', table.id + '.' + field.id);
       }
+    // checkFieldValueErrors closes the form once BC/BU has finished, but its
+    // caller still goes on to the generated statement and AC/AU (XF200:1307–1317).
+    if (operation !== 'delete') this.normalizeRetainedValidationClose();
     if (action === 'check') return null;
     // BD/reference validation precedes confirmation; no caller can bypass this in a retained invocation.
     if (action === 'delete' && (!confirmDelete || !(await confirmDelete()))) return null;
@@ -3099,6 +3123,12 @@ export class RecordInvocation {
 
   passiveCloseCode() {
     return this.mode === 'EDIT' ? '21' : this.mode === 'DISPLAY' ? '00' : '11';
+  }
+
+  private normalizeRetainedValidationClose() {
+    if (!this.retained || !this.closing) return;
+    const code = this.passiveCloseCode();
+    if (code !== '00') this.retainedRead(() => this.rules.normalizeRecordCloseCode(code));
   }
 
   cancelled() {
