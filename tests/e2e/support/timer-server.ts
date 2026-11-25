@@ -47,9 +47,11 @@ export async function timerServer() {
     close: async () => {
       const closed = new Promise<void>((done, reject) => {
         server.close((error) => (error ? reject(error) : done()));
-        if ('closeIdleConnections' in server) server.closeIdleConnections();
       });
       await store.closeExecutions();
+      // Playwright disposes its context after this fixture closes. A socket
+      // active when close() began can stay open on keep-alive after its reply.
+      if ('closeAllConnections' in server) server.closeAllConnections();
       await closed;
       runtimeSessions.closeRecovery();
       owners.delete(origin);
