@@ -26,29 +26,38 @@ export function installSqlReplay(
   // cache. Only the private VM WeakMap can find the function for a SQL value.
   const publishSql = (text: string, plan: OperatorReplay) => {
     const result = vm.newArray();
-    const replay = vm.newFunction('replaySql', (operation, table, constructor) => {
-      return turn(() => {
-        evaluators.assertActive();
-        const output = dispatchTableOperator(
-          db,
-          document,
-          {
-            operation: vm.getString(operation),
-            table: vm.getString(table),
-            sqlConstructor: vm.getNumber(constructor) === 1,
-            keys: [],
-            fields: '',
-            order: '',
-            distinct: false,
-          },
-          functionId,
-          () => evaluators.noteWrite(),
-          statementTurn,
-          plan,
-        );
-        return vm.newString(JSON.stringify(output ?? null));
-      });
-    });
+    const replay = vm.newFunction(
+      'replaySql',
+      (operation, table, constructor, where, order, keys, values) => {
+        return turn(() => {
+          evaluators.assertActive();
+          const output = dispatchTableOperator(
+            db,
+            document,
+            {
+              operation: vm.getString(operation),
+              table: vm.getString(table),
+              sqlConstructor: vm.getNumber(constructor) === 1,
+              keys: [],
+              fields: '',
+              order: '',
+              distinct: false,
+            },
+            functionId,
+            () => evaluators.noteWrite(),
+            statementTurn,
+            plan,
+            {
+              addWhere: vm.getNumber(where),
+              order: vm.getNumber(order),
+              keys: vm.getNumber(keys),
+              values: vm.getNumber(values),
+            },
+          );
+          return vm.newString(JSON.stringify(output ?? null));
+        });
+      },
+    );
     try {
       for (const [index, value] of [text, plan.operation, plan.table].entries()) {
         const handle = vm.newString(value);

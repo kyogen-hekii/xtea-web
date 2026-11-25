@@ -15,6 +15,7 @@ import {
   compileOperatorWrite,
   isOperatorDml,
   iterateOperatorWrite,
+  prepareRuntimeOperatorDelete,
   resolveOperatorWriteConstruction,
   withOperatorBusinessWrite,
 } from './application-operator-write-sql';
@@ -59,8 +60,10 @@ import {
   markOperatorStatementRefusal,
   sourceIllegal,
   type OperatorRefusalKind,
+  operatorRefusal,
   type SqlInput,
   type StatementLocation,
+  type StatementRefusal,
 } from './application-operator-input';
 
 function scriptOperatorValue(value: string, type?: string) {
@@ -221,6 +224,7 @@ type OperatorOptions = {
   rawRows?: boolean;
   capture?: (plan: OperatorReplay) => void;
   replay?: OperatorReplay;
+  replayInputs?: Readonly<{ addWhere: number; order: number; keys: number; values: number }>;
   statementPolicy?: PrivateOperatorStatementPolicy;
   selectPredicate?: { sql: string; params: SQLInputValue[] };
 };
@@ -287,8 +291,7 @@ export function executeOperatorStatement(
     } catch (error) {
       const refusal = mappedStatementRefusal(error);
       if (refusal) {
-        const diagnostic = turn.record.append(ordinal, refusal);
-        return { kind: 'rejected', diagnostic };
+        return statementRejection(turn, ordinal, refusal);
       }
       // Keep the public bridge's existing ordinary exceptions (e.g. a
       // cross-DB query); only positive statement evidence yields −1.
@@ -303,6 +306,33 @@ export function executeOperatorStatement(
     // idle direct XF310 frame that lent this connection to a finished child.
     if (!turn.notice && operatorStatementTurn(db) === turn) statementFailures.set(turn, failure);
     return { kind: 'failure', error: failure };
+  }
+}
+
+function statementRejection(
+  turn: OperatorStatementTurn,
+  ordinal: number,
+  refusal: StatementRefusal,
+) {
+  return { kind: 'rejected' as const, diagnostic: turn.record.append(ordinal, refusal) };
+}
+
+/** Generated values can prove a Derby rejection before there is SQLite DML to step. */
+export function rejectGeneratedOperatorWrite(
+  db: DatabaseSync,
+  turn: OperatorStatementTurn,
+  refusal: StatementRefusal,
+): -1 {
+  try {
+    assertOperatorStatementTurn(db, turn);
+    consumeOperatorStatement(
+      statementRejection(turn, turn.record.nextAttempt(), refusal),
+      turn,
+      () => {},
+    );
+    return -1;
+  } catch (error) {
+    throw terminalHostError(error);
   }
 }
 
@@ -343,6 +373,7 @@ export function dispatchTableOperator(
   noteWrite: () => void,
   turn?: OperatorStatementTurn,
   replay?: OperatorReplay,
+  replayInputs?: OperatorOptions['replayInputs'],
 ) {
   if (turn) {
     if (input.resolveTable) {
@@ -367,7 +398,7 @@ export function dispatchTableOperator(
     if (input.renderSql)
       throw terminalHostError(new Error('TableOperator SQL: invalid statement bridge request.'));
     return consumeOperatorStatement(
-      executeOperatorStatement(db, document, input, functionId, turn, { replay }),
+      executeOperatorStatement(db, document, input, functionId, turn, { replay, replayInputs }),
       turn,
       noteWrite,
     );
@@ -409,8 +440,17 @@ export function executeTableOperator(
   const writeOperation = isOperatorDml(declared);
   const text = input.sqlText || undefined;
   const hasReplacement = !!attempt && (text !== undefined || replay !== undefined);
+  if (attempt && (writeOperation || hasReplacement)) {
+    // Check the original builder's limits before discarding stale controls.
+    // Verified replay transports their lengths, never the discarded values.
+    const sizes = options.replayInputs;
+    operatorInputLimit('SQL', text?.length ?? 0);
+    operatorInputLimit('addWhere', sizes?.addWhere ?? input.additionalWhere?.length ?? 0);
+    operatorInputLimit('keys', sizes?.keys ?? input.keys.length);
+    operatorInputLimit('values', sizes?.values ?? Object.keys(input.values ?? {}).length);
+    operatorInputLimit('setOrderBy', sizes?.order ?? input.order.length);
+  }
   // setSqlText overrides generation, not the state used when generation resumes.
-  // Discard stale controls only for this private execution, not on the operator.
   if (hasReplacement)
     input = {
       ...input,
@@ -430,36 +470,38 @@ export function executeTableOperator(
         : { source: 'generated-sql', offset: 0 };
   const readRows = (sql: string, params: SQLInputValue[], schemas: readonly string[]) =>
     runBoundedOperatorRead(db, sql, params, schemas, attempt ? statementLocation() : undefined);
-  const constructorTable = attempt
-    ? document.tables.find((table) =>
-        input.sqlConstructor
-          ? table.id.toUpperCase() === input.table.toUpperCase()
-          : table.id === input.table,
-      )
-    : undefined;
+  // A legacy raw read's display table comes from a guest-side regex. Only
+  // the compiled (or verified replay) sources select its database.
+  const rawRead =
+    attempt?.publicRuntime && input.sqlConstructor && !writeOperation && hasReplacement;
+  const constructorTable =
+    attempt && !rawRead
+      ? document.tables.find((table) =>
+          input.sqlConstructor
+            ? table.id.toUpperCase() === input.table.toUpperCase()
+            : table.id === input.table,
+        )
+      : undefined;
   const compileRead = (
     sql: string,
     origin: SqlInput | undefined,
     lower: boolean,
     selected?: string,
   ) => {
-    const compile = (admit: boolean) =>
+    const compile = (admit: boolean | 'runtime') =>
       compileOperatorRead(db, document, sql, origin, lower, admit, selected);
-    if (!attempt?.publicRuntime || writeOperation) return compile(!!attempt);
+    if (!attempt?.publicRuntime) return compile(!!attempt);
+    if (writeOperation) return compile('runtime');
     // Keep existing read/authorization exceptions. A candidate for −1 must
     // additionally pass the admitted-tree check, including erased frame spans.
     try {
       return compile(false);
     } catch (error) {
       if (!mappedStatementRefusal(error)) throw error;
-      return compile(true);
+      return compile('runtime');
     }
   };
   if (attempt && writeOperation) {
-    operatorInputLimit('SQL', text?.length ?? 0);
-    operatorInputLimit('addWhere', input.additionalWhere?.length ?? 0);
-    operatorInputLimit('keys', input.keys.length);
-    operatorInputLimit('values', Object.keys(input.values ?? {}).length);
     if (constructorTable?.attributes.DB) {
       if (attempt.publicRuntime)
         assertMainWrite(db, document.id, constructorTable, 'TableOperator');
@@ -469,7 +511,6 @@ export function executeTableOperator(
     }
   }
   if (hasReplacement) {
-    operatorInputLimit('SQL', text?.length ?? 0);
     if (!writeOperation && declared !== 'select' && declared !== 'count')
       throw terminalHostError(
         new Error('TableOperatorの操作はまだ実装されていません: ' + input.operation),
@@ -492,15 +533,25 @@ export function executeTableOperator(
     hasReplacement && !replay && text !== undefined && /^\s*(INSERT|UPDATE|DELETE)\b/i.test(text);
   const queryCandidate =
     hasReplacement && !replay && text !== undefined && /^\s*(SELECT|WITH)\b/i.test(text);
+  // A read-only named constructor has no main-DB update authority, even
+  // when the replacement would fail typing before its JDBC-method check.
+  if ((dmlCandidate || (replay && 'write' in replay)) && constructorTable?.attributes.DB)
+    operatorRefusal('authorization', 'TableOperator SQL: 構築時のDBと更新対象DBが一致しません。');
   const explicitDml =
     replay && 'write' in replay
       ? replay.write
       : dmlCandidate
-        ? compileOperatorWrite(db, document, text!, undefined, undefined, lowerDecimalReal, true)
+        ? compileOperatorWrite(
+            db,
+            document,
+            text!,
+            undefined,
+            undefined,
+            lowerDecimalReal,
+            attempt.publicRuntime ? 'runtime' : true,
+          )
         : undefined;
   if (attempt && explicitDml && !writeOperation) {
-    if (constructorTable?.attributes.DB)
-      throw new Error('TableOperator SQL: 構築時のDBと更新対象DBが一致しません。');
     assertMainWrite(db, document.id, explicitDml.table, 'TableOperator SQL');
     // Authorize the compiled target and its actual columns before giving a
     // method-mismatch result. Preparation alone has no statement effects.
@@ -664,7 +715,15 @@ export function executeTableOperator(
           `DELETE FROM ${quote(table.id)} WHERE (`,
           true,
           (sql, origin) =>
-            compileOperatorWrite(db, document, sql, 'delete', origin, false, !!attempt),
+            compileOperatorWrite(
+              db,
+              document,
+              sql,
+              'delete',
+              origin,
+              false,
+              attempt?.publicRuntime ? 'runtime' : !!attempt,
+            ),
         )
       : null;
   if (writeOperation) assertMainWrite(db, document.id, table, 'TableOperator');
@@ -976,16 +1035,19 @@ export function executeTableOperator(
             rowidColumn +
             ' = ?';
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
+      let checkDelete: ReturnType<typeof prepareRuntimeOperatorDelete>['check'];
       const prepareReturning = (sql: string) => {
-        const statement = db.prepare(
-          (attempt ? abortOperatorWriteOnConflict(operation, sql) : sql) + returning,
-        );
-        statement.setReadBigInts(true);
-        return statement;
+        const finalSql = (attempt ? abortOperatorWriteOnConflict(operation, sql) : sql) + returning;
+        const prepared =
+          attempt?.publicRuntime && operation === 'delete' && rowids.length
+            ? prepareRuntimeOperatorDelete(db, finalSql)
+            : { statement: db.prepare(finalSql) };
+        checkDelete = prepared.check;
+        prepared.statement.setReadBigInts(true);
+        return prepared.statement;
       };
-      // Pair each before-image with its per-row RETURNING result. The counter
-      // guards against extra counted DML (e.g. FK cascades), not implicit
-      // REPLACE deletions. Explicit ABORT and trigger admission prevent those.
+      // Pair each before-image with its per-row RETURNING result. Public
+      // retained triggers can contribute counted side effects to a write.
       const location = statementLocation();
       const changedBefore: typeof before = [];
       const changeCount = attempt ? db.prepare('SELECT total_changes() AS n') : undefined;
@@ -1030,9 +1092,19 @@ export function executeTableOperator(
       // target and columns under the installed authorizer. With no rowid to
       // step, a row trigger cannot run; don't apply the trigger write guard.
       const canStep = operation === 'insert' || rowids.length > 0;
-      const rows = attempt && canStep ? withOperatorBusinessWrite(db, writeRows) : writeRows();
-      if (changeCount && changeCount.get()!.n !== initialChanges! + BigInt(rows.length))
-        throw terminalHostError(new Error('TableOperator SQL: 更新対象外の変更を記録できません。'));
+      const rows =
+        attempt && !attempt.publicRuntime && canStep
+          ? withOperatorBusinessWrite(db, writeRows)
+          : writeRows();
+      if (changeCount) {
+        const direct = BigInt(rows.length);
+        const changed = (changeCount.get()!.n as bigint) - initialChanges!;
+        checkDelete?.(direct, changed);
+        if (changed < direct || (changed !== direct && (!attempt?.publicRuntime || !direct)))
+          throw terminalHostError(
+            new Error('TableOperator SQL: 更新対象外の変更を記録できません。'),
+          );
+      }
       businessComplete = true;
       const auditBefore = attempt ? changedBefore : before;
       const after = operation === 'delete' ? [] : rows;

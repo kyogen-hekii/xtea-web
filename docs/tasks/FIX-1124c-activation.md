@@ -15,9 +15,20 @@ Source: `XFTableOperator.java:628–708`, `XFTableEvaluator.java:546–639,778�
 - `table-operator-reads.spec.ts`: previously silent business −1 and new Derby-invalid −1 produce sanitized diagnostics. A later tuple rejection rolls back its earlier tuple and statement metadata; A/B commit, a replacement DELETE takes effect on its actual target, and repeated reply does not add a diagnostic. Positive D16, the audit-write fault, malformed construction, plain WITH and authorization are controls.
 - `table-evaluator.spec.ts`: a real generated unique-constraint rejection returns −1, skips AC, and lets the caller commit both the before-rule write and a later write. Ordinary validation and rule exceptions keep their prior paths.
 
+## Activation review r1
+
+| Finding | Public change and oracle |
+| --- | --- |
+| RV-01 / RV-03 | Before returning a typed rejection, verify the selected DB and installed relation/column grants. The text constructor's display-name extraction cannot select a DB for a raw read. `table-operator-reads.spec.ts` covers the combined DB/duplicate-SET and physical-column/window denials, and the literal `FROM` control. |
+| RV-02 | Check builder lengths/counts before replacement discards stale conditions, including verified replay. Public raw and replay quota cases in `application-table-operator-write.test.ts` keep the target and metadata unchanged. |
+| RV-04 | Keep counted trigger work enlisted with a returned business row. Preserve the legacy INSERT OR REPLACE lowering to normal INSERT; an actual conflict aborts without replacement and uses the statement diagnostic. DELETE has no outer ABORT override: detect possible hidden REPLACE deletes in the installed trigger graph, and reject effects that cannot be reconciled before saving business metadata. No retained SQL is rewritten. The migration plus public start test covers the retained audit trigger, no-conflict inserts/deletes and atomic conflict controls. |
+| RV-05 / RV-06 | Generated VARCHAR overflow uses the same sink after existing validation and numbering. Public RuleExecution UPDATE/DELETE cases preserve before/after caller writes without AU/AD (`table-evaluator.spec.ts`). Real standalone LoginScript, cached list and retained XF310 preview publish existing notices once (`aggregate.test.ts`). |
+
 ## Verification
 
-The 17-file impact run (`--maxWorkers=2`) had 768 passes, two expected failures and the one changed scalar-cardinality expectation. The six-case RV-02/RV-03 group passed after that expectation was updated (769 distinct passes across the two runs). Both changed Playwright specs passed, 10 tests at `--workers=1`. Build, `npm run check` (12 existing warnings), and `git diff --check` passed.
+Initial activation: 769 distinct impact passes, two expected failures and 10 Playwright passes.
+
+Review r1: 847 passes and two expected failures across 18 impact files (`--maxWorkers=2`); five changed write controls also passed on the final source. Both changed Playwright specs passed, 13 tests at `--workers=1`. Build, `npm run check`, and `git diff --check` passed.
 
 ## Not included
 

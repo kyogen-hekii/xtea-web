@@ -123,6 +123,23 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         rejected.scripts[0]!.text = `try { ${sql} } catch(e) {} try {instance.commit();} catch(e) {}`;
         doc.functions.push(rejected);
       }
+      for (const [suffix, sql] of [
+        [
+          'WrongDbBeforeTyping',
+          `const op=instance.createTableOperator('Select','RemoteRecords');
+          op.setSqlText("UPDATE ${f.table.id} SET LABEL='one', LABEL='two' WHERE ID=7"); op.execute();`,
+        ],
+        [
+          'DeniedColumnBeforeTyping',
+          `instance.createTableOperator('SELECT secret AS HIDDEN, ROW_NUMBER() OVER (ORDER BY id) AS N FROM RemoteRecords').execute();`,
+        ],
+      ] as const) {
+        const rejected = structuredClone(root);
+        rejected.id += suffix;
+        rejected.name = suffix;
+        rejected.scripts[0]!.text = `try { ${sql} } catch(e) {} try {instance.commit();} catch(e) {}`;
+        doc.functions.push(rejected);
+      }
       root.scripts[0]!.text = root.scripts[0]!.text.replace(
         "instance.parmMap.put('CONTEXT','keep');",
         `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
@@ -137,6 +154,8 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
          var view=instance.createTableOperator('Select','RemoteView');view.addWhere('id=7');if(!view.next() || view.getValueOf('label')!=='detail row')throw Error('wrong view');
          var raw=instance.createTableOperator('SELECT a.id AS rowid,b.label AS description FROM RemoteRecords a JOIN RemoteMore b ON a.id=b.id');
          if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
+         var literal=instance.createTableOperator("SELECT 'FROM ${f.table.id}' AS LABEL FROM RemoteRecords");
+         if(literal.execute()!==1 || !literal.next() || literal.getValueOf('LABEL')!=='FROM ${f.table.id}') throw Error('literal selected the wrong DB');
          var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}
          if(!cross) throw Error('cross-DB SQL allowed');
          var denied=false;try {instance.createTableOperator('Update','RemoteRecords').execute();} catch(e) {denied=String(e).includes('REMOTE');}
@@ -221,14 +240,20 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         RETURN_MESSAGE: '選択した行: 1',
       },
     });
-    for (const suffix of ['Projection', 'Predicate']) {
+    for (const [suffix, reason] of [
+      ['Projection', '列型を解決できません'],
+      ['Predicate', '列型を解決できません'],
+      ['WrongDbBeforeTyping', '構築時のDBと更新対象DBが一致しません'],
+      ['DeniedColumnBeforeTyping', '定義外の物理項目'],
+    ] as const) {
       const response = await page.request.post(base + '/execute/' + f.root.id + suffix + '/start', {
         data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       });
       expect(response.ok()).toBe(true);
       const refused = await response.json();
       expect(refused).toMatchObject({ status: 'failed', commits: 0 });
-      expect(refused.error).toContain('列型を解決できません');
+      expect(refused.error).toContain(reason);
+      expect(refused.logs).toEqual([]);
       expect(refused.result).toBeUndefined();
     }
     const checked = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {

@@ -29,6 +29,7 @@ import {
   consumeOperatorStatement,
   executeOperatorStatement,
   executeTableOperator,
+  rejectGeneratedOperatorWrite,
   type OperatorRequest,
   type OperatorStatementTurn,
 } from './application-table-operator';
@@ -1110,9 +1111,20 @@ export class TableEvaluators {
           (values[field.id]?.length ?? 0) > field.size,
       )
     )
-      // SQLite has no VARCHAR bound: emulate the SQL constraint result at the
-      // same persistence boundary. XFTableOperator.java:630–648,702–709.
-      return { count: -1, values, generated };
+      // SQLite has no VARCHAR bound: the existing Derby rejection is already
+      // proved here, after validation/numbering and before stepping any DML.
+      return {
+        count: this.statementTurn
+          ? rejectGeneratedOperatorWrite(this.db, this.statementTurn, {
+              kind: 'business-constraint',
+              reason: 'varchar-length',
+              source: 'generated-sql',
+              offset: 0,
+            })
+          : -1,
+        values,
+        generated,
+      };
     const fields: RecordValues = {};
     // DELETE consumes only its guarded PK/current-row snapshot, not an
     // INSERT/UPDATE payload or next counter. Never validate unused native values.

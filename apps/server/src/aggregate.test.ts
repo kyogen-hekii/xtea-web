@@ -1,4 +1,6 @@
 import { mkdtempSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
@@ -7,6 +9,121 @@ import { ProjectStore } from '@xtea/storage';
 import type { AggregateWrite, AppAggregate } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
+
+test('public LoginScript, cached list and retained direct XF310 preview deliver SQL notices', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-statement-notice-'));
+  const store = new ProjectStore(root);
+  const app = createApp(store, ['http://localhost']);
+  try {
+    const id = store.create({ name: 'statement notice' }).id;
+    const definition = headerDetailFixture('NOTICE');
+    const doc = definition.documents[0]!;
+    const header = doc.tables[0]!;
+    const detail = doc.tables[1]!;
+    const list = doc.functions.find((fn) => fn.id === 'NOTICE_LIST')!;
+    const aggregate = doc.functions.find((fn) => fn.id === 'NOTICE_BATCH')!;
+    const reject = (sql: string) =>
+      `if(session.createTableOperator(${JSON.stringify(sql)}).execute()!==-1) throw Error('expected statement rejection');`;
+    const rule = (id: string, event: string, phase: string, text: string) => ({
+      id,
+      name: id,
+      event,
+      phase,
+      text,
+      attributes: {},
+    });
+    doc.scripts.push(
+      rule(
+        'login',
+        'LoginScript',
+        '',
+        reject(`SELECT ROW_NUMBER() OVER (ORDER BY TENANT) FROM ${header.id}`) +
+          "session.setAttribute('continued','yes');",
+      ),
+    );
+    list.scripts.push(
+      rule(
+        'list',
+        'AR',
+        'AR()',
+        reject(`SELECT CAST(TENANT AS DECIMAL(8,0)) FROM ${header.id} ORDER BY 2`),
+      ),
+    );
+    aggregate.details[0]!.scripts.push(
+      rule(
+        'preview',
+        'BC',
+        'BR()',
+        reject(`SELECT ROW_NUMBER() OVER (ORDER BY SEQ) FROM ${detail.id}`) +
+          `${detail.id}_LABEL.value='continued';`,
+      ),
+    );
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, doc.id);
+    const db = new DatabaseSync(join(root, id, 'data.sqlite3'));
+    try {
+      const physical = String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(doc.id, header.id)!.physical,
+      );
+      db.exec(
+        `INSERT INTO "${physical.replaceAll('"', '""')}" (TENANT,CODE,TITLE) VALUES(2026,'A       ','before')`,
+      );
+    } finally {
+      db.close();
+    }
+    const base = '/api/projects/' + id + '/execute';
+    const initial = await app.request(base);
+    expect(initial.status, await initial.clone().text()).toBe(200);
+    expect(initial.headers.get('x-xtea-host-feedback')).toBe('1');
+    expect((await initial.json()).session.attributes).toMatchObject({ continued: 'yes' });
+    const cookie = initial.headers.get('set-cookie')!.split(';')[0]!;
+    const notices = async () =>
+      (await (await app.request(base + '/host-feedback', { headers: { cookie } })).json()).entries;
+    const entry = (reason: string) =>
+      expect.objectContaining({
+        id: expect.any(String),
+        kind: 'message',
+        message: expect.stringContaining(reason),
+      });
+    const login = await notices();
+    expect(login).toEqual([entry('derby-window-form')]);
+    const listUrl = base + '/' + list.id + '/records';
+    const listing = await app.request(listUrl, { headers: { cookie } });
+    expect(listing.status, await listing.clone().text()).toBe(200);
+    expect((await listing.json()).records).toHaveLength(1);
+    const listed = await notices();
+    expect(listed).toEqual([...login, entry('order-column-position')]);
+    expect((await app.request(listUrl, { headers: { cookie } })).status).toBe(200);
+    expect(await notices()).toEqual(listed);
+    const key = { TENANT: '2026', CODE: 'A' };
+    const aggUrl = base + '/' + aggregate.id + '/aggregate';
+    const loaded = await app.request(aggUrl, json(key, cookie));
+    expect(loaded.status, await loaded.clone().text()).toBe(200);
+    const snapshot = (await loaded.json()) as AppAggregate;
+    expect(await notices()).toEqual(listed);
+    const input = {
+      key,
+      revision: snapshot.revision,
+      offerRevision: snapshot.offerRevision,
+      rowId: randomUUID(),
+      version: 1,
+      values: { SEQ: '1', LABEL: 'draft' },
+    };
+    const preview = await app.request(aggUrl + '/row', json(input, cookie));
+    expect(preview.status, await preview.clone().text()).toBe(200);
+    expect((await preview.json()).values[detail.id + '.LABEL']).toBe('continued');
+    const previewed = await notices();
+    expect(previewed).toEqual([...listed, entry('derby-window-form')]);
+    expect(new Set(previewed.map(({ id }: { id: string }) => id)).size).toBe(3);
+    expect((await app.request(aggUrl + '/row', json(input, cookie))).status).toBe(200);
+    expect(await notices()).toEqual(previewed);
+  } finally {
+    await store.closeExecutions();
+    runtimeRootRemover()(root, { recursive: true, force: true });
+  }
+});
 
 const json = (body: unknown, cookie: string, method = 'POST') => ({
   method,

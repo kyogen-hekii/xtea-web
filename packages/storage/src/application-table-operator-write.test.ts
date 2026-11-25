@@ -255,7 +255,7 @@ function setup(
       },
       'owner',
     );
-  return { db, table, document, physical, run, start, store };
+  return { db, table, document, physical, run, start, store, project };
 }
 
 test('FIX-1124c 1b keeps actual business constraints separate from replay text and host metadata', () => {
@@ -2148,6 +2148,174 @@ function decimalRealFixture(imported: boolean) {
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
   return { db, document, table, physical: quote(physicalTable(db, document.id, table.id)) };
 }
+
+test.each(['raw', 'replay'] as const)(
+  'public %s replacement cannot hide an oversized addWhere',
+  async (replacement) => {
+    const f = setup('ReplacementLimit', (table, document) => {
+      const probe = newFunction('QuotaProbe', table, 'XF000');
+      probe.scripts = [
+        {
+          id: 'quota',
+          name: 'quota',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `
+      const a=instance.createTableOperator('Update','${table.id}');
+      a.addWhere(' '.repeat(100001));
+      ${
+        replacement === 'raw'
+          ? `a.setSqlText('DELETE FROM ${table.id} WHERE ID=1');`
+          : `const mint=instance.createTableOperator('Delete','${table.id}'); mint.addKeyValue('ID',1); a.setSqlText(mint.getSqlText());`
+      }
+      try { a.execute(); } catch(e) {}
+      try { instance.commit(); } catch(e) {}
+    `,
+        },
+      ];
+      document.functions.push(probe);
+    });
+    try {
+      f.db.exec(`INSERT INTO ${f.physical} (ID,NOTE) VALUES (1,'keep')`);
+      const done = await f.store.startExecution(
+        f.project,
+        'QuotaProbe',
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+      expect(done).toMatchObject({
+        status: 'failed',
+        commits: 0,
+        logs: [],
+        error: expect.stringContaining('addWhere（位置 100001）'),
+      });
+      expect(f.db.prepare(`SELECT ID,NOTE FROM ${f.physical}`).all()).toEqual([
+        { ID: 1, NOTE: 'keep' },
+      ]);
+      expect(f.db.prepare('SELECT * FROM xtea_app_history').all()).toEqual([]);
+      expect(f.db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual([]);
+    } finally {
+      await f.store.closeExecutions();
+      f.db.close();
+    }
+  },
+);
+
+test('public writes preserve a retained audit trigger and an ordinary INSERT OR REPLACE', async () => {
+  const f = setup('RetainedAudit', (table, document) => {
+    const probe = newFunction('RetainedAuditProbe', table, 'XF000');
+    probe.scripts = [
+      {
+        id: 'write',
+        name: 'write',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      const update=instance.createTableOperator("UPDATE ${table.id} SET NOTE='after' WHERE ID=1").execute();
+      const allowed=instance.createTableOperator("INSERT OR REPLACE INTO ${table.id} (ID,NOTE) VALUES (2,'inserted')").execute();
+      const conflict=instance.createTableOperator("INSERT OR REPLACE INTO ${table.id} (ID,NOTE) VALUES (1,'must not replace')").execute();
+      instance.returnMap.put('COUNTS',[update,allowed,conflict]); instance.commit();
+    `,
+      },
+    ];
+    const remove = newFunction('RetainedDeleteProbe', table, 'XF000');
+    remove.scripts = [
+      {
+        ...probe.scripts[0]!,
+        text: `
+      const first=instance.createTableOperator('DELETE FROM ${table.id} WHERE ID=2').execute();
+      instance.returnMap.put('DELETED',first); instance.commit();
+      try {instance.createTableOperator('DELETE FROM ${table.id} WHERE ID=1').execute();} catch(e) {}
+      try {instance.commit();} catch(e) {}
+    `,
+      },
+    ];
+    document.functions.push(probe, remove);
+  });
+  try {
+    f.db.exec(`INSERT INTO ${f.physical}(ID,NOTE) VALUES(1,'before');
+      CREATE TABLE audit (note TEXT);
+      CREATE TABLE deletion_audit (id INTEGER PRIMARY KEY, note TEXT);
+      INSERT INTO deletion_audit VALUES (1,'protected prior');
+      CREATE TRIGGER kept_audit AFTER UPDATE OF NOTE ON ${f.physical} BEGIN INSERT INTO audit VALUES (NEW.NOTE); END;
+      CREATE TRIGGER kept_delete AFTER DELETE ON ${f.physical} BEGIN
+        INSERT OR /* retained spelling */ REPLACE INTO deletion_audit VALUES (OLD.ID,OLD.NOTE);
+      END;`);
+    const trigger = f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='kept_audit'").get();
+    f.table.fields.find((field) => field.id === 'NOTE')!.attributes.WebDefault = "'default'";
+    f.store.saveApplication(f.project, 1, {
+      formatVersion: 2,
+      documents: [f.document],
+      mappings: [],
+    });
+    f.store.applyApplication(f.project, 2, f.document.id);
+    expect(f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='kept_audit'").get()).toEqual(
+      trigger,
+    );
+    const done = await f.store.startExecution(
+      f.project,
+      'RetainedAuditProbe',
+      { requestId: randomUUID(), definitionRevision: 2, parameters: {} },
+      'owner',
+    );
+    expect(done, done.error).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { COUNTS: [1, 1, -1] },
+      logs: [expect.stringContaining('primary-key')],
+    });
+    expect(f.db.prepare(`SELECT ID,NOTE FROM ${f.physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, NOTE: 'after' },
+      { ID: 2, NOTE: 'inserted' },
+    ]);
+    expect(f.db.prepare('SELECT note FROM audit').all()).toEqual([{ note: 'after' }]);
+    expect(f.db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-update' },
+      { operation: 'operator-insert' },
+    ]);
+    expect(
+      f.db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["2"]' }]);
+    const versions = () =>
+      f.db.prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key').all();
+    const before = versions();
+    const removed = await f.store.startExecution(
+      f.project,
+      'RetainedDeleteProbe',
+      {
+        requestId: randomUUID(),
+        definitionRevision: 2,
+        parameters: {},
+      },
+      'owner',
+    );
+    expect(removed).toMatchObject({
+      status: 'failed',
+      commits: 1,
+      logs: [],
+      error: expect.stringContaining('トリガーによる更新対象外'),
+    });
+    expect(f.db.prepare(`SELECT ID,NOTE FROM ${f.physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, NOTE: 'after' },
+    ]);
+    expect(f.db.prepare('SELECT id,note FROM deletion_audit ORDER BY id').all()).toEqual([
+      { id: 1, note: 'protected prior' },
+      { id: 2, note: 'inserted' },
+    ]);
+    expect(f.db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-update' },
+      { operation: 'operator-insert' },
+      { operation: 'operator-delete' },
+    ]);
+    expect(versions()[0]).toEqual(before[0]);
+    expect(versions()[1]).not.toEqual(before[1]);
+  } finally {
+    await f.store.closeExecutions();
+    f.db.close();
+  }
+});
 
 test('public raw write construction defers a proved Derby rejection to execute', async () => {
   const { db, table, physical, start, store } = setup(

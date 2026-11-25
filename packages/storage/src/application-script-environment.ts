@@ -269,7 +269,7 @@ export function scriptHostEnvironment(
       const evaluator=globalThis.__mintEvaluatorSql, named=globalThis.__mintNamedSql;
       delete globalThis.__mintEvaluatorSql; delete globalThis.__mintNamedSql;
       const plans=new WeakMap(), get=plans.get.bind(plans), set=plans.set.bind(plans);
-      const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify;
+      const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify, keys=Object.keys;
       const unbox=Function.call.bind(String.prototype.valueOf);
       const wrap=info=>{
         if(info==='') return '';
@@ -288,7 +288,9 @@ export function scriptHostEnvironment(
         execute:op=>{
           const info=get(op.sqlText);
           if(!info) throw Error('TableOperator SQL: 診断SQLがありません。');
-          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0));
+          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0,
+            typeof op.additionalWhere==='string'?op.additionalWhere.length:0,
+            typeof op.order==='string'?op.order.length:0,op.keys.length,keys(op.values).length));
         },
       });
     })();

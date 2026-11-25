@@ -3,6 +3,9 @@ import {
   operatorParser as parser,
   operatorLimit,
   operatorRelationKey,
+  operatorRefusal,
+  operatorSqlTokens,
+  operatorStatementRefusal,
   parseOperatorSql,
   withGuestOperatorSql,
   legalUnsupported,
@@ -125,6 +128,122 @@ export function withOperatorBusinessWrite<T>(db: DatabaseSync, run: () => T): T 
       }),
     );
   }
+}
+
+/** DELETE cannot specify OR ABORT. Inspect only its prepared write graph,
+ * and read row counts only if a reached program could hide a REPLACE delete
+ * from total_changes(). Never run a trigger speculatively or alter its SQL. */
+export function prepareRuntimeOperatorDelete(db: DatabaseSync, sql: string) {
+  const targets = new Map<string, { schema: string; table: string; actions: Set<number> }>();
+  const triggers = new Set<string>();
+  const statement = withSqlPolicy(
+    db,
+    (code, table, _column, schema, trigger) => {
+      if (
+        table &&
+        schema &&
+        (code === constants.SQLITE_INSERT ||
+          code === constants.SQLITE_UPDATE ||
+          code === constants.SQLITE_DELETE)
+      ) {
+        // SQLite reports the direct DELETE first. Keep it in the row snapshot,
+        // but exclude it from the set of possible indirect actions.
+        const key = JSON.stringify([schema, table]);
+        const target = targets.get(key) ?? { schema, table, actions: new Set<number>() };
+        if (targets.size || trigger !== null) target.actions.add(code);
+        targets.set(key, target);
+        if (trigger) triggers.add(trigger);
+      }
+      return constants.SQLITE_OK;
+    },
+    () => db.prepare(sql),
+  );
+  const indirect = [...targets.values()].filter((target) => target.actions.size);
+  const mayInsertOrUpdate = indirect.filter(
+    ({ actions }) => actions.has(constants.SQLITE_INSERT) || actions.has(constants.SQLITE_UPDATE),
+  );
+  if (!mayInsertOrUpdate.length) return { statement };
+  const mightReplace = (ddl: unknown) => {
+    const words = operatorSqlTokens(String(ddl ?? ''))
+      .map(({ text }) => text.toUpperCase())
+      .filter((word) => !word.startsWith('--') && !word.startsWith('/*'));
+    return words.some(
+      (word, i) =>
+        word === 'REPLACE' &&
+        (words[i - 1] === 'OR' || words[i - 1] === 'CONFLICT' || words[i + 1] === 'INTO'),
+    );
+  };
+  const tablePolicy = mayInsertOrUpdate.some(({ schema, table }) =>
+    mightReplace(
+      db
+        .prepare(
+          `SELECT sql FROM ${quote(schema)}.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table'`,
+        )
+        .get(table)?.sql,
+    ),
+  );
+  const triggerPolicy = [...triggers].some((trigger) =>
+    ['main', 'temp'].some((schema) =>
+      mightReplace(
+        db
+          .prepare(
+            `SELECT sql FROM ${schema}.sqlite_schema WHERE name=? COLLATE NOCASE AND type='trigger'`,
+          )
+          .get(trigger)?.sql,
+      ),
+    ),
+  );
+  if (!tablePolicy && !triggerPolicy) return { statement };
+  const sizes = [...targets.values()].map(({ schema, table, actions }, index) => {
+    const relation = db.prepare(`PRAGMA ${quote(schema)}.table_list(${quote(table)})`).get();
+    if (relation?.type !== 'table') return undefined;
+    const count = db.prepare(`SELECT COUNT(*) AS n FROM ${quote(schema)}.${quote(table)}`);
+    count.setReadBigInts(true);
+    const before = count.get()!.n as bigint;
+    return {
+      actions,
+      delta: (direct: bigint) => (count.get()!.n as bigint) - before + (index === 0 ? direct : 0n),
+    };
+  });
+  return {
+    statement,
+    check(direct: bigint, changes: bigint) {
+      const indirectChanges = changes - direct;
+      // If no indirect DML ran, there was no REPLACE insert/update. When
+      // there are effects, prove counted appends/deletes by cardinality, or
+      // verify that update-only targets did not lose rows. Opaque/mixed
+      // programs are not evidence that SQLite counted implicit deletes.
+      if (indirectChanges === 0n && sizes.every((size) => !size || size.delta(direct) === 0n))
+        return;
+      if (
+        sizes.every((size) => size !== undefined) &&
+        sizes.every(({ actions }) => actions.size <= 1)
+      ) {
+        let expected = 0n;
+        let updated = false;
+        let inserted = false;
+        let proved = true;
+        for (const { actions, delta } of sizes) {
+          const growth = delta(direct);
+          if (actions.has(constants.SQLITE_INSERT)) {
+            inserted = true;
+            expected += growth;
+            proved &&= growth >= 0n;
+          } else if (actions.has(constants.SQLITE_DELETE)) {
+            expected -= growth;
+            proved &&= growth <= 0n;
+          } else {
+            updated ||= actions.has(constants.SQLITE_UPDATE);
+            proved &&= growth === 0n;
+          }
+        }
+        if (proved && (!inserted || (!updated && expected === indirectChanges))) return;
+      }
+      throw terminalHostError(
+        new Error('TableOperator SQL: トリガーによる更新対象外の変更を確認できません。'),
+      );
+    },
+  };
 }
 
 const expressionLimit = 256;
@@ -288,19 +407,31 @@ export function compileOperatorWrite(
   operation: string | undefined,
   input: SqlInput = { kind: 'write', text },
   lowerDecimalReal = false,
-  statementAdmission = false,
+  statementAdmission: boolean | 'runtime' = false,
 ) {
-  return withGuestOperatorSql(
-    input,
-    () => parseGuestOperatorWrite(db, text, operation),
-    (ast, tokens) => {
-      preflightWriteExpressions(ast);
-      if (statementAdmission)
-        assertStatementWriteColumns(db, document, writeTarget(document, ast), ast);
-      scanParsedWrite(document, text, ast, tokens);
-    },
-    (ast) => compileParsedWrite(db, document, text, operation ?? ast.type, ast, lowerDecimalReal),
-  );
+  let proveInstalled: (() => void) | undefined;
+  try {
+    return withGuestOperatorSql(
+      input,
+      () => parseGuestOperatorWrite(db, text, operation),
+      (ast, tokens) => {
+        preflightWriteExpressions(ast);
+        if (statementAdmission)
+          proveInstalled = assertStatementWriteColumns(
+            db,
+            document,
+            writeTarget(document, ast),
+            ast,
+            statementAdmission === 'runtime',
+          );
+        scanParsedWrite(document, text, ast, tokens);
+      },
+      (ast) => compileParsedWrite(db, document, text, operation ?? ast.type, ast, lowerDecimalReal),
+    );
+  } catch (error) {
+    if (operatorStatementRefusal(error)?.kind === 'source-illegal') proveInstalled?.();
+    throw error;
+  }
 }
 
 function writeTarget(document: ModelDocument, ast: Node): ModelTable {
@@ -329,6 +460,7 @@ function assertStatementWriteColumns(
   document: ModelDocument,
   table: ModelTable,
   ast: Node,
+  runtime: boolean,
 ) {
   // Do not silently drop SQL that the single-root lowering cannot represent.
   if (
@@ -338,24 +470,65 @@ function assertStatementWriteColumns(
   )
     throw terminalHostError(new Error('TableOperator SQL: 更新対象の関係を確認できません。'));
   const columns: string[] = Array.isArray(ast.columns) ? [...ast.columns] : [];
-  for (const set of ast.set ?? []) columns.push(set.column);
+  let opaque = false;
+  for (const set of ast.set ?? []) {
+    columns.push(set.column);
+    if (set.table) opaque = true;
+  }
   const stack = [ast.where, ...(ast.set ?? []).map((set: Node) => set.value), ast.values];
   while (stack.length) {
     const node = stack.pop();
     if (!node || typeof node !== 'object') continue;
-    if (node.ast || node.type === 'select') continue; // The write grammar won't execute these.
-    if (node.type === 'column_ref') columns.push(String(node.column));
+    if (node.ast || node.type === 'select') {
+      opaque = true;
+      continue; // The write grammar won't execute these.
+    }
+    if (node.type === 'column_ref') {
+      columns.push(String(node.column));
+      if ((node.table && name(node.table) !== name(table.id)) || node.collate) opaque = true;
+    }
     if (node.type === 'double_quote_string') columns.push(String(node.value));
     stack.push(...Object.values(node));
   }
   if (ast.type !== 'update' && credentialSqlColumns(db, document.id, table.id).length)
     throw terminalHostError(new Error('TableOperator SQL: 保護されたテーブルは更新できません。'));
-  assertRuntimeReadFields(db, document, table, columns);
   assertMainWrite(db, document.id, table, 'TableOperator SQL');
-  // Do not silently discard a parsed guest INSERT OR modifier. It is not
-  // the retained table policy that the private executor overrides.
-  if (ast.or?.length)
-    throw terminalHostError(new Error('TableOperator SQL: SQLite固有の競合処理は指定できません。'));
+  assertRuntimeReadFields(db, document, table, columns);
+  if (!runtime) {
+    if (ast.or?.length)
+      throw terminalHostError(
+        new Error('TableOperator SQL: SQLite固有の競合処理は指定できません。'),
+      );
+    return;
+  }
+  // The legacy public parser lowered INSERT OR modifiers to ordinary INSERT.
+  // Preserve that syntax; execution supplies ABORT and never grants REPLACE.
+  const implicitColumns = ast.type === 'insert' && ast.columns == null;
+  return () => {
+    if (opaque)
+      operatorRefusal('authorization', 'TableOperator SQL: 更新対象の参照を確認できません。');
+    const physical = physicalTable(db, document.id, table.id);
+    const relation = db.prepare('PRAGMA main.table_list(' + quote(physical) + ')').get();
+    const layout = db.prepare('PRAGMA main.table_xinfo(' + quote(physical) + ')').all();
+    const installed = new Set(layout.map((column) => name(column.name)));
+    const declared = writeFields(table);
+    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+    if (implicitColumns)
+      columns.push(
+        ...layout.filter((column) => !column.hidden).map((column) => String(column.name)),
+      );
+    // No first typed error can mask a later unauthorized target or operand.
+    if (
+      relation?.type !== 'table' ||
+      !layout.length ||
+      columns.some(
+        (id) =>
+          !installed.has(name(id)) ||
+          !(declared.has(name(id)) || (counter !== '*NONE' && name(id) === name(counter))),
+      )
+    )
+      operatorRefusal('authorization', 'TableOperator SQL: 定義外/未適用の更新項目です。');
+  };
 }
 
 function writeFields(table: ModelTable) {

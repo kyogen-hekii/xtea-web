@@ -166,7 +166,7 @@ class TranslatedReadSql {
     text: string,
     input: SqlInput | AdmittedReadCompilation,
     lowerDecimalReal: boolean,
-    statementAdmission: boolean,
+    statementAdmission: boolean | 'runtime',
     selectedDatabase?: string,
   ) {
     return TranslatedReadSql.compile((projection) =>
@@ -183,7 +183,7 @@ class TranslatedReadSql {
                 tokens,
                 0,
                 tree,
-                { db, documentId: document.id, selectedDatabase },
+                { db, document, selectedDatabase, installed: statementAdmission === 'runtime' },
               );
             }
           : undefined,
@@ -246,7 +246,7 @@ export function compileOperatorRead(
   text: string,
   input?: SqlInput,
   lowerDecimalReal?: boolean,
-  statementAdmission?: boolean,
+  statementAdmission?: boolean | 'runtime',
   selectedDatabase?: string,
 ): ReturnType<typeof resolveTranslatedOperatorRead>;
 export function compileOperatorRead(
@@ -255,7 +255,7 @@ export function compileOperatorRead(
   text: string,
   input: SqlInput | AdmittedReadCompilation = { kind: 'read', text },
   lowerDecimalReal = false,
-  statementAdmission = false,
+  statementAdmission: boolean | 'runtime' = false,
   selectedDatabase?: string,
 ) {
   const tables = 'tree' in input ? input.tables : operatorTables(db, document);
@@ -319,10 +319,16 @@ function authorizeOperatorConstruction(
   tokens: readonly SqlToken[],
   leading: number,
   tree?: AdmittedOperatorRead['tree'],
-  statement?: { db: DatabaseSync; documentId: string; selectedDatabase?: string },
+  statement?: {
+    db: DatabaseSync;
+    document: ModelDocument;
+    selectedDatabase?: string;
+    installed: boolean;
+  },
 ) {
-  // Only execute admission checks installed column rights here. Walk masked
-  // and ordinary query nodes together before an early type refusal can be −1.
+  // Walk masked and ordinary query nodes together before an early type refusal can be −1.
+  let selected = statement?.selectedDatabase;
+  const sources = new Set<ModelTable>();
   const restricted = new Set<string>();
   const fields = new Set<string>();
   let implicitJoin = false;
@@ -380,15 +386,17 @@ function authorizeOperatorConstruction(
       const table = tables.get(name);
       if (!table)
         return operatorRefusal('authorization', 'TableOperator SQL: 未許可の参照テーブルです。');
-      if (
-        statement.selectedDatabase !== undefined &&
-        (table.attributes.DB ?? '') !== statement.selectedDatabase
-      )
+      const database = table.attributes.DB ?? '';
+      if (selected !== undefined && database !== selected)
         return operatorRefusal(
           'authorization',
-          'TableOperator SQL: 構築時のDBと参照先DBが一致しません。',
+          statement.selectedDatabase === undefined
+            ? 'TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id
+            : 'TableOperator SQL: 構築時のDBと参照先DBが一致しません。',
         );
-      for (const field of credentialSqlColumns(statement.db, statement.documentId, table.id))
+      if (statement.installed) selected = database;
+      sources.add(table);
+      for (const field of credentialSqlColumns(statement.db, statement.document.id, table.id))
         restricted.add(field);
     },
     (node, source, visit) => {
@@ -467,6 +475,69 @@ function authorizeOperatorConstruction(
     (implicitJoin || fields.has('*') || [...restricted].some((field) => fields.has(field)))
   )
     operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
+  if (statement?.installed) {
+    // A failed typed compile has no SQLite plan to prepare. Prove its base
+    // grants from the installed schema instead. Check authored identifier
+    // tokens too, since frame normalization can erase operands (including
+    // USING names and references inside frame bounds). This is conservative
+    // for ambiguous column/alias spellings, not a grant based on spelling.
+    const identifiers = new Set(
+      tokens.flatMap(({ text }) => (identifier(text) ? [idText(text).toLowerCase()] : [])),
+    );
+    if (!sources.size)
+      operatorRefusal('authorization', 'TableOperator SQL: 定義された参照テーブルが必要です。');
+    if ([...restricted].some((column) => identifiers.has(column)))
+      operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
+    const bindings = new Set<string>();
+    for (const table of sources) {
+      const { db, document } = statement;
+      const remote = table.attributes.DB ? resolveSubDbTable(db, document, table) : undefined;
+      const physical = remote?.physical ?? physicalTable(db, document.id, table.id);
+      const schema = remote?.schema ?? 'main';
+      const binding = JSON.stringify([schema, physical.toLowerCase()]);
+      if (bindings.has(binding))
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 同じ物理表の参照定義が重複しています。',
+        );
+      bindings.add(binding);
+      const relation = db.prepare(`PRAGMA ${quote(schema)}.table_list(${quote(physical)})`).get();
+      const columns = db.prepare(`PRAGMA ${quote(schema)}.table_xinfo(${quote(physical)})`).all();
+      const visible = new Set(
+        table.fields.filter((field) => !field.virtual).map((field) => field.id.toLowerCase()),
+      );
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (counter !== '*NONE') visible.add(counter.toLowerCase());
+      const installed = new Set(columns.map((column) => String(column.name).toLowerCase()));
+      if (
+        !installed.size ||
+        table.fields.some((field) => !field.virtual && !installed.has(field.id.toLowerCase()))
+      )
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 参照テーブルの物理項目を確認できません。',
+        );
+      // A remote view's declared projection has already been authorized by
+      // resolveSubDbTable. A main binding cannot grant a backing view's reads.
+      if (relation?.type !== 'table' && !remote?.view)
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 参照テーブルの物理項目を確認できません。',
+        );
+      for (const column of installed)
+        if (!visible.has(column) && (implicitJoin || fields.has('*') || identifiers.has(column)))
+          operatorRefusal('authorization', 'TableOperator SQL: 定義外の物理項目は参照できません。');
+      if (
+        relation?.type === 'table' &&
+        !relation.wr &&
+        ['rowid', '_rowid_', 'oid'].some((id) => identifiers.has(id) && !visible.has(id))
+      )
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 定義外の物理行識別子は参照できません。',
+        );
+    }
+  }
 }
 
 /** Resource admission and scoped authorization before the native decision.
