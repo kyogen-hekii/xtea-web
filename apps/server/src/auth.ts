@@ -621,7 +621,7 @@ export function ownerAuthRoutes(
         }
         if (input.data.retryId && !workspace.workspaceLogoutStatus(principal.sessionKey))
           return c.json({ error: 'ログアウトを開始してください。' }, 409);
-        settlement = workspace.settleAuthenticatedLogout(
+        settlement = await workspace.settleAuthenticatedLogout(
           principal.sessionKey,
           project,
           input.data.retryId,

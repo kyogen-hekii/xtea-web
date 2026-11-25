@@ -533,7 +533,9 @@ test.each(
         'commit',
         'conflict',
         'eof',
-        ...(bypass ? [] : ['history', 'reclaim', 'revoke', 'shutdown']),
+        ...(bypass
+          ? []
+          : ['history', 'reclaim', 'revoke', 'shutdown', ...(runtime ? ['logout'] : [])]),
       ].map((mode) => ({ runtime, bypass, mode })),
     ),
   ),
@@ -548,7 +550,8 @@ test.each(
     const write = (sql: string) =>
       `if(instance.createTableOperator(${JSON.stringify(sql)}).execute()!==1)throw Error('effect');`;
     const last = bypass ? 2 : 51;
-    const commit = ['commit', 'conflict', 'revoke', 'shutdown'].includes(mode);
+    const conflictMode = ['conflict', 'revoke', 'shutdown', 'logout'].includes(mode);
+    const commit = mode === 'commit' || conflictMode;
     const short = newFunction('W2_SHORT', f.table, 'XF100');
     short.attributes.InitialReadCount = '100';
     if (mode === 'history') {
@@ -643,7 +646,7 @@ test.each(
       using observer = new DatabaseSync(path);
       const data = quoteIdentifier(physicalTable(observer, doc.id, f.table.id));
       const effect = quoteIdentifier(physicalTable(observer, doc.id, effects.id));
-      for (let n = 1; n <= (mode === 'conflict' ? (bypass ? 3 : 101) : last); n++)
+      for (let n = 1; n <= (conflictMode ? (bypass ? 3 : 101) : last); n++)
         observer
           .prepare(`INSERT INTO ${data} (ID,"COUNT",NOTE) VALUES (?,?,?)`)
           .run(n, n, 'row' + n);
@@ -847,8 +850,7 @@ test.each(
         expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
         return;
       }
-      if (['conflict', 'revoke', 'shutdown'].includes(mode))
-        observer.exec(`UPDATE ${effect} SET NOTE='changed' WHERE ID=2`);
+      if (conflictMode) observer.exec(`UPDATE ${effect} SET NOTE='changed' WHERE ID=2`);
       if (mode === 'close') {
         const otherWrite = await rootStart(other, 'write');
         expect(otherWrite.status, await otherWrite.clone().text()).toBe(200);
@@ -864,7 +866,7 @@ test.each(
         expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
         return;
       }
-      if (['conflict', 'revoke', 'shutdown'].includes(mode)) {
+      if (conflictMode) {
         expect(second.status, await second.clone().text()).toBe(409);
         const conflict = await second.json();
         expect(conflict).toMatchObject({
@@ -884,6 +886,37 @@ test.each(
         expect((await get('next', suffix, 'foreign', other)).status).toBe(409);
         expect(snapshot(observer)).toEqual({ ...durable, rows: ['P', 'changed'] });
         expect(receipts()).toEqual([]);
+        if (mode === 'logout') {
+          const logout = (body: object) =>
+            app.request(origin + '/api/auth/logout', json(body, headers));
+          const before = privateImage();
+          const existing = receipts();
+          expect(await (await logout({})).json()).toMatchObject({
+            logout: { sessions: [{ status: 'busy' }] },
+          });
+          expect((await get('next', suffix, randomUUID())).status).toBe(409);
+          const dispose = vi.spyOn(OwnedListInvocation.prototype, 'disposeWorkspace');
+          try {
+            expect(await (await logout({ releaseBusy: true })).json()).toMatchObject({
+              released: 1,
+            });
+            expect(dispose).toHaveBeenCalledOnce();
+            const loan = entry.coordinator.borrow(randomUUID());
+            if (loan.kind !== 'owned') throw new Error('Conflicted list borrow was not returned');
+            try {
+              expect(entry.coordinator.manual(loan.owner, snapshot)).toEqual(before);
+            } finally {
+              expect(entry.coordinator.retire(loan.owner).kind).toBe('returned');
+            }
+            expect(receipts()).toEqual(existing);
+            expect(snapshot(observer)).toEqual({ ...durable, rows: ['P', 'changed'] });
+            observer.exec(`UPDATE ${effect} SET NOTE='X' WHERE ID=2`);
+            expect((await logout({ retryId: randomUUID() })).status).toBe(200);
+          } finally {
+            dispose.mockRestore();
+          }
+          return;
+        }
         if (mode === 'revoke' || mode === 'shutdown') {
           let unblock!: () => void, entered!: () => void;
           const hold = new Promise<void>((resolve) => {

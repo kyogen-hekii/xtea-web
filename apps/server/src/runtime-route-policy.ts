@@ -183,6 +183,7 @@ export function isRuntimeDirectRoute(
   method: string,
   url: string,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): boolean {
   return (
     principal.role === 'runtime' &&
@@ -191,6 +192,7 @@ export function isRuntimeDirectRoute(
       new URL(url).pathname,
       principal.project,
       privateRecordPatch,
+      privateCheckpointRetry,
     )?.kind === 'function'
   );
 }

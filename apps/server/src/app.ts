@@ -135,12 +135,19 @@ function retainedJsonBody<T extends z.ZodType>(
 export function runtimeRetainedGuard(
   service: RuntimePresentationService,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
     if (
       principal.role === 'runtime' &&
-      !isRuntimeDirectRoute(principal, c.req.method, c.req.url, privateRecordPatch)
+      !isRuntimeDirectRoute(
+        principal,
+        c.req.method,
+        c.req.url,
+        privateRecordPatch,
+        privateCheckpointRetry,
+      )
     ) {
       const cookie = getCookie(c, 'xtea-runtime');
       const tab = c.req.header('X-Xtea-Tab');
@@ -373,15 +380,11 @@ export function createApp(
     entry: NonNullable<ReturnType<ProjectStore['workspaceAggregate']>>,
     perform: () => SyncAggregateOutcome,
   ) => {
-    try {
-      const result = perform();
-      const view = ownedAggregateWritePresentation(result, entry.document, entry.fn);
-      return result.kind === 'checkpoint-conflict'
-        ? { ...view, checkpointId: result.conflict.checkpoint.checkpointId }
-        : view;
-    } finally {
-      if (entry.owner.ended) entry.release();
-    }
+    const result = entry.perform(perform);
+    const view = ownedAggregateWritePresentation(result, entry.document, entry.fn);
+    return result.kind === 'checkpoint-conflict'
+      ? { ...view, checkpointId: result.conflict.checkpoint.checkpointId }
+      : view;
   };
   const directAggregate = (c: Context<ApplicationEnvironment>) => {
     if (c.get('principal').role !== 'owner') return;
@@ -720,7 +723,11 @@ export function createApp(
     });
   // The runtime cookie is not an identity. Prove exact tab ownership before
   // allocating/replacing it.
-  const retainedGuard = runtimeRetainedGuard(runtimePresentation, !!options.directRecord);
+  const retainedGuard = runtimeRetainedGuard(
+    runtimePresentation,
+    !!options.directRecord,
+    store.sessionWorkspaceRootsEnabled,
+  );
   app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
   app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
   const standardLimit = bodyLimit({
@@ -1603,8 +1610,8 @@ export function createApp(
         );
       },
     )
-    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
-      return c.json(store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
+    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), async (c) => {
+      return c.json(await store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
     })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
       if (store.sessionWorkspaceRootsEnabled) {

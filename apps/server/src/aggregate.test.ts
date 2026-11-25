@@ -45,16 +45,21 @@ test.each([
   ['stale-row', true],
   ['multi', false],
   ['multi', true],
+  ['release', true],
+  ['alias', true],
+  ['alias-off', true],
 ] as const)('W1c real aggregate %s (imported and runtime=%s)', async (action, runtime) => {
   const root = mkdtempSync(join(tmpdir(), 'w1c-real-aggregate-'));
   let approveRetry = false;
   const store = new ProjectStore(root);
-  store.enableSessionWorkspaceRoots(() => approveRetry);
+  if (action !== 'alias-off') store.enableSessionWorkspaceRoots(() => approveRetry);
   const runtimeSessions = new RuntimeSessions(store);
   try {
     let definition = headerDetailFixture('W1C');
     const source = definition.documents[0]!;
     const fn = source.functions.find(({ type }) => type === 'XF310')!;
+    if (action.startsWith('alias')) fn.id = 'runs';
+    const multi = action === 'multi' || action === 'release';
     const [headerTable, detailTable, notes] = source.tables;
     fn.buttons.push(
       { action: 'CHECK', caption: 'Check' },
@@ -90,8 +95,8 @@ test.each([
         'BD',
         'BR()',
         mark('BD') +
-          (action === 'check' || action === 'multi'
-            ? `var op=instance.createTableOperator('UPDATE','${notes!.id}');op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT',${action === 'multi' ? "'pending '+W1C_TASK_SEQ.value" : "'pending'"});if(op.execute()!==1)throw Error('BD update failed');`
+          (action === 'check' || multi
+            ? `var op=instance.createTableOperator('UPDATE','${notes!.id}');op.addKeyValue('DAY','2026-11-01');op.setValueOf('TEXT',${multi ? "'pending '+W1C_TASK_SEQ.value" : "'pending'"});if(op.execute()!==1)throw Error('BD update failed');`
             : ''),
       ),
     );
@@ -125,7 +130,7 @@ test.each([
       });
     seed('W1C_PROJECT_EDIT', { ...key, TITLE: 'seed' });
     seed('W1C_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' });
-    if (action === 'multi')
+    if (multi)
       seed('W1C_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'second detail' });
     seed('W1C_NOTE_EDIT', { DAY: '2026-11-01', REF: 'A', TEXT: 'seed one' });
     seed('W1C_NOTE_EDIT', { DAY: '2026-11-02', REF: 'A', TEXT: 'seed two' });
@@ -177,6 +182,12 @@ test.each([
     const opened = await send(endpoint, 'POST', key);
     expect(opened.status, await opened.clone().text()).toBe(200);
     const offer: AppAggregate = await opened.json();
+    if (action === 'alias-off') {
+      expect(offer.directWrite).not.toBe(true);
+      expect((await send(endpoint + '/check/approval', 'POST', {})).status).toBe(404);
+      expect((await send(endpoint + '/close', 'POST', {})).status).toBe(404);
+      return;
+    }
     expect(offer.directWrite).toBe(true);
     const attempt = randomUUID();
     const headers = {
@@ -220,7 +231,7 @@ test.each([
         .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
         .all()
         .map(({ body }) => JSON.parse(String(body)));
-    if (action === 'save') {
+    if (action === 'save' || action === 'alias') {
       const checked = await send(endpoint + '/check', 'POST', draft, {
         ...headers,
         'x-xtea-aggregate-attempt': randomUUID(),
@@ -228,6 +239,34 @@ test.each([
       expect(checked.status, await checked.clone().text()).toBe(200);
       const { kind, rowNumber: _row, ...token } = await checked.json();
       expect(kind).toBe('removal-approval');
+      if (action === 'alias') {
+        expect(
+          (
+            await send(
+              endpoint + '/check/approval',
+              'POST',
+              { ...token, approve: true },
+              {
+                ...headers,
+                'x-xtea-aggregate-owner': randomUUID(),
+              },
+            )
+          ).status,
+        ).toBe(404);
+        expect(
+          (
+            await send(
+              endpoint + '/close',
+              'POST',
+              {},
+              {
+                ...headers,
+                'x-xtea-aggregate-owner': randomUUID(),
+              },
+            )
+          ).status,
+        ).toBe(404);
+      }
       const approved = await send(
         endpoint + '/check/approval',
         'POST',
@@ -238,6 +277,12 @@ test.each([
       const outcome = await approved.json();
       expect(outcome.kind).toBe('removal-reviewed');
       draft = outcome.input;
+      if (action === 'alias') {
+        expect(await (await send(endpoint + '/close', 'POST', {}, headers)).json()).toEqual({
+          closed: true,
+        });
+        return;
+      }
     }
     let committed = read(observer);
     if (action === 'dry') {
@@ -252,12 +297,26 @@ test.each([
         definitionRevision: 1,
         parameters: {},
       });
-      expect(same.status).toBe(409);
-      const closed = await send(endpoint + '/close', 'POST', {}, headers);
+      expect(same.status, await same.clone().text()).toBe(200);
+      expect(await same.json()).toMatchObject({ status: 'completed', commits: 1 });
+      const afterRoot = read(observer);
+      const afterReceipts = receipts();
+      expect((await send(endpoint + '/close', 'POST', {}, headers)).status).toBe(404);
+      const reopened = await send(endpoint, 'POST', key);
+      expect(reopened.status, await reopened.clone().text()).toBe(200);
+      const closed = await send(
+        endpoint + '/close',
+        'POST',
+        {},
+        {
+          ...headers,
+          'x-xtea-aggregate-owner': (await reopened.json()).frameId,
+        },
+      );
       expect(closed.status, await closed.clone().text()).toBe(200);
       expect(await closed.json()).toEqual({ closed: true });
-      expect(receipts()).toEqual([]);
-      expect(read(observer)).toEqual(committed);
+      expect(receipts()).toEqual(afterReceipts);
+      expect(read(observer)).toEqual(afterRoot);
       return;
     }
     const sessions = (
@@ -275,7 +334,7 @@ test.each([
     });
     const rewind = vi.spyOn(registration.port, 'rewind');
     let approval: object | undefined;
-    if (action === 'check' || action === 'multi' || action.startsWith('stale')) {
+    if (action === 'check' || multi || action.startsWith('stale')) {
       const reply = await write();
       expect(reply.status, await reply.clone().text()).toBe(200);
       const { kind, rowNumber, ...token } = await reply.json();
@@ -292,7 +351,7 @@ test.each([
       ).toBe(404);
       expect(read(observer)).toEqual(committed);
       expect(receipts()).toEqual([]);
-      if (action === 'multi') {
+      if (multi) {
         const first = await send(endpoint + '/check/approval', 'POST', approval!, headers);
         expect(first.status, await first.clone().text()).toBe(200);
         const { kind: next, rowNumber, ...second } = await first.json();
@@ -307,6 +366,43 @@ test.each([
           ]),
         );
         images.length = 0; // Observe the second checkpoint independently.
+      }
+      if (action === 'release') {
+        const start = await send(base + note.id + '/start', 'POST', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+        expect(start.status).toBe(409); // Live approval, not the idle offer.
+        const logout = (body: object) => send(origin + '/api/auth/logout', 'POST', body);
+        const pending = () => {
+          const loan = registration.port.borrow({
+            session: registration.coordinator.session,
+            ownerId: randomUUID(),
+          });
+          if (loan.kind !== 'borrowed') throw new Error('Unable to inspect parked SQL');
+          try {
+            return read(loan.borrow.view);
+          } finally {
+            expect(registration.port.returnBorrow(loan.borrow).kind).toBe('returned');
+          }
+        };
+        const beforeRelease = pending();
+        const existing = receipts();
+        const initial = await logout({});
+        expect(initial.status).toBe(409);
+        expect(await initial.json()).toMatchObject({ logout: { sessions: [{ status: 'busy' }] } });
+        const released = await logout({ releaseBusy: true });
+        expect(released.status, await released.clone().text()).toBe(409);
+        expect(await released.json()).toMatchObject({ released: 1 });
+        const loan = registration.coordinator.borrow(randomUUID());
+        if (loan.kind !== 'owned') throw new Error('Approval borrow was not returned');
+        expect(registration.coordinator.manual(loan.owner, read)).toEqual(beforeRelease);
+        expect(registration.coordinator.retire(loan.owner).kind).toBe('returned');
+        expect(read(observer)).toEqual(committed);
+        expect(receipts()).toEqual(existing);
+        expect((await logout({ retryId: randomUUID() })).status).toBe(200);
+        return;
       }
     }
     if (action.startsWith('stale')) {

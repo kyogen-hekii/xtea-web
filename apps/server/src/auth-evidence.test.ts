@@ -10,7 +10,9 @@ import {
   physicalTable,
   quoteIdentifier as q,
 } from '../../../packages/storage/src/application-store';
-import { newTable, type ExecutionState } from '@xtea/model';
+import type { ApplicationDefinition, ExecutionState } from '@xtea/model';
+import { workspaceTimerFixture } from '../../../tests/fixtures/workspace-timer';
+import { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/application-session-login-script';
 import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
@@ -31,12 +33,16 @@ const json = (data: unknown, cookie = '') => ({
   body: JSON.stringify(data),
 });
 async function fixture(
-  workspace?: ReturnType<typeof workspaceSessionEndFixture>,
+  workspace?: {
+    definition: ApplicationDefinition;
+    document: ApplicationDefinition['documents'][number];
+  },
   workspaceEnabled = !!workspace,
+  timerClock?: () => number,
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-evidence-'));
-  const store = new ProjectStore(root);
+  const store = new ProjectStore(root, undefined, {}, timerClock);
   const f = workspace ?? executionFixture('AuthEvidence');
   if (workspaceEnabled) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: 'Authentication evidence' }).id;
@@ -418,12 +424,12 @@ test('W5 a retained aggregate PUT cannot run after end conflict, but a peer tab 
       .get('set-cookie')!
       .split(';')[0]!;
     const base = `/api/projects/${h.id}/execute`;
-    const client = () => {
-      const headers = { ...json({}, cookie).headers, 'x-xtea-tab': randomUUID() };
-      return async (path: string, method: string, body: unknown = {}) => {
+    const client = (tab = randomUUID()) => {
+      const headers = { ...json({}, cookie).headers, 'x-xtea-tab': tab };
+      return async (path: string, method: string, body: unknown = {}, extra = {}) => {
         const r = await h.app.request(origin + base + path, {
           method,
-          headers,
+          headers: { ...headers, ...extra },
           ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
         });
         const runtime = r.headers.get('set-cookie')?.split(';')[0];
@@ -432,26 +438,40 @@ test('W5 a retained aggregate PUT cannot run after end conflict, but a peer tab 
         return r;
       };
     };
-    const selected = client(),
+    const selectedTab = randomUUID();
+    const selected = client(selectedTab),
       peer = client();
     const key = { TENANT: '2026', CODE: 'A' },
       path = '/' + aggregate.id + '/aggregate';
-    const offer = await selected(path, 'POST', key);
-    expect(offer.status, await offer.clone().text()).toBe(200);
-    const before = await offer.json();
     const start = (call: typeof selected, parameters = {}) =>
       call('/' + f.root.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
         parameters,
       });
-    for (const res of [await start(selected), await start(peer, { MODE: 'external' })])
-      expect(await res.json()).toMatchObject({ status: 'completed' });
-    expect((await selected('/session', 'DELETE')).status).toBe(409);
+    const local = await start(selected);
+    const pending = await local.json();
+    expect(pending, JSON.stringify(pending)).toMatchObject({ status: 'completed', commits: 0 });
+    const offer = await selected(path, 'POST', key);
+    expect(offer.status, await offer.clone().text()).toBe(200);
+    const before = await offer.json();
+    const external = await start(client(), { MODE: 'external' });
+    expect(await external.json()).toMatchObject({ status: 'completed', commits: 0 });
+    const end = await selected('/session', 'DELETE');
+    expect(end.status).toBe(409);
+    expect(await end.text()).toContain('変更は確定していません');
+    const sessions = Reflect.get(h.store, 'sessions') as Map<string, { id: string }>;
+    const session = [...sessions].find(([key]) => key.includes(selectedTab))?.[1];
+    expect(h.store.sessionWorkspaces.lookup(session!.id)?.endConflict).toBeDefined();
+    const writeHeaders = (frameId: string) => ({
+      'x-xtea-aggregate-owner': frameId,
+      'x-xtea-aggregate-attempt': randomUUID(),
+    });
     const request = {
       key,
       definitionRevision: 1,
       revision: before.revision,
+      offerRevision: before.offerRevision,
       header: { TITLE: 'saved' },
       rows: [],
     };
@@ -463,18 +483,31 @@ test('W5 a retained aggregate PUT cannot run after end conflict, but a peer tab 
           ?.TITLE;
       const audit = () => db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n;
       const baseline = audit();
-      const refused = await selected(path, 'PUT', request);
+      const refused = await selected(path, 'PUT', request, writeHeaders(before.frameId));
       expect(refused.status).toBe(409);
       expect(await refused.text()).toContain('セッション終了の競合');
       expect(runs).not.toHaveBeenCalled();
       expect(row()).toBe('seed');
       expect(audit()).toBe(baseline);
+      const peerStart = await peer('/' + f.child.id + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+      expect(await peerStart.json()).toMatchObject({ status: 'completed' });
       const fresh = await peer(path, 'POST', key);
       expect(fresh.status, await fresh.clone().text()).toBe(200);
-      const saved = await peer(path, 'PUT', {
-        ...request,
-        revision: (await fresh.json()).revision,
-      });
+      const current = await fresh.json();
+      const saved = await peer(
+        path,
+        'PUT',
+        {
+          ...request,
+          revision: current.revision,
+          offerRevision: current.offerRevision,
+        },
+        writeHeaders(current.frameId),
+      );
       expect(saved.status, await saved.clone().text()).toBe(200);
       expect(row()).toBe('saved');
     } finally {
@@ -484,6 +517,169 @@ test('W5 a retained aggregate PUT cannot run after end conflict, but a peer tab 
     await h.close();
   }
 }, 30000);
+
+test.each([false, true])(
+  'W4 independent receipt refreshes the peer W2 cache (frozen=%s)',
+  async (frozen) => {
+    const f = workspaceSessionEndFixture('W4Peer');
+    const list = f.document.functions.find(({ type }) => type === 'XF100')!;
+    const edit = f.document.functions.find(({ type }) => type === 'XF200')!;
+    if (frozen) list.attributes.InitialReadCount = '2';
+    const h = await fixture(f);
+    try {
+      if (frozen)
+        for (const id of ['2', '3', '4'])
+          h.store.writeApplicationRecord(h.id, edit.id, 'create', {
+            definitionRevision: 1,
+            values: { ID: id, COUNT: id, NOTE: 'old ' + id },
+          });
+      const login = await h.login();
+      const base = `${origin}/api/projects/${h.id}/execute`;
+      const tab = () => ({
+        ...json({}, `${login.cookie}; xtea-runtime=${randomUUID()}`).headers,
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': login.body.runtimeLifetime,
+      });
+      const reader = tab(),
+        writer = tab();
+      const search = randomUUID();
+      const get = async (op: string, suffix = '') => {
+        const res = await h.app.request(`${base}/${list.id}/records?refresh=${search}${suffix}`, {
+          headers: { ...reader, 'x-xtea-list-operation': op },
+        });
+        expect(res.status, await res.clone().text()).toBe(200);
+        return res.json();
+      };
+      const notes = (page: { records: { values: Record<string, string> }[] }) =>
+        page.records.map(({ values }) => values[f.table.id + '.NOTE']);
+      const before = await get('initial');
+      expect(notes(before)).toEqual(frozen ? ['old 2', 'old 3'] : []);
+      const start = async (parameters: object) => {
+        const r = await h.app.request(`${base}/${f.root.id}/start`, {
+          ...json({ requestId: randomUUID(), definitionRevision: 1, parameters }),
+          headers: writer,
+        });
+        expect(r.status, await r.clone().text()).toBe(200);
+        expect(await r.json()).toMatchObject({ status: 'completed', commits: 0 });
+      };
+      await start({ MODE: 'external' });
+      expect(await get('initial')).toEqual(before);
+      if (frozen) expect(notes(await get('next', '&more=true&offset=2'))).toEqual(['old 4']);
+      expect(notes(await get('fresh'))).toEqual(frozen ? ['external', 'old 2'] : ['external']);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each(['end', 'logout', 'hidden-conflict'] as const)(
+  'W3 detached Repeat lifecycle over HTTP: %s',
+  async (mode) => {
+    let now = Date.parse('2028-07-15T12:00:10Z');
+    const f = workspaceTimerFixture();
+    const h = await fixture(f, true, () => now);
+    try {
+      for (const id of ['1', '2'])
+        h.store.writeApplicationRecord(h.id, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ID: id, COUNT: id, NOTE: 'seed ' + id },
+        });
+      const login = await h.login();
+      const base = `/api/projects/${h.id}/execute`;
+      const tab = () => ({
+        ...json({}, `${login.cookie}; xtea-runtime=${randomUUID()}`).headers,
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': login.body.runtimeLifetime,
+      });
+      const selected = tab(),
+        peer = tab();
+      const call = (path: string, body: object, headers = selected, method = 'POST') =>
+        h.app.request(origin + path, { method, headers, body: JSON.stringify(body) });
+      const state = async (path: string, body: object, headers = selected) => {
+        const r = await call(base + path, body, headers);
+        expect(r.status, await r.clone().text()).toBe(200);
+        return (await r.json()) as ExecutionState;
+      };
+      const start = (fn: string, parameters: object, headers = selected) =>
+        state(
+          '/' + fn + '/start',
+          {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters,
+          },
+          headers,
+        );
+      const initial = await start(f.root.id, {
+        TIMER_MODE: mode === 'hidden-conflict' ? 'commit' : '',
+      });
+      const reply = (s: ExecutionState, choice: number, values: object) =>
+        state(`/runs/${initial.id}/reply`, {
+          stepId: s.pending!.stepId,
+          choice,
+          values,
+          cancel: false,
+        });
+      const armed = await reply(initial, 0, { repeat: true, runNow: false, runOnOffDays: true });
+      const first = armed.console!.schedule!;
+      now = first.target! + 1;
+      const modal = await reply(armed, 2, { target: first.target, generation: first.generation });
+      expect(modal).toMatchObject({ status: 'completed', commits: 0, result: { MODAL: 'B' } });
+      const sid = String(modal.result!.SESSION);
+      const entry = h.store.sessionWorkspaces.lookup(sid)!;
+      const run = (
+        Reflect.get(h.store, 'executions') as Map<string, { execution: WorkspaceExecution }>
+      ).get(modal.id)!.execution;
+      expect(run.hasDetachedTimer).toBe(true);
+      const retire = vi.spyOn(run, 'retireTimers');
+      const logout = (body: object) => call('/api/auth/logout', body);
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
+      const receipts = () =>
+        db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all();
+      if (mode === 'hidden-conflict') {
+        expect(await start(f.probe.id, { MODE: 'next' })).toMatchObject({ status: 'completed' });
+        expect(await start(f.probe.id, { MODE: 'conflict' }, peer)).toMatchObject({
+          status: 'completed',
+          commits: 1,
+        });
+        now += 180_000;
+        await expect
+          .poll(() => run.state.checkpointConflict ?? run.state.error, { timeout: 5000 })
+          .toMatchObject({ checkpointId: expect.any(String) });
+        expect(await (await logout({})).json()).toMatchObject({
+          logout: {
+            sessions: expect.arrayContaining([
+              { project: h.id, name: expect.any(String), status: 'busy' },
+            ]),
+          },
+        });
+        const before = receipts();
+        expect(await (await logout({ releaseBusy: true })).json()).toMatchObject({ released: 1 });
+        expect(receipts()).toEqual(before); // peer may already have been settled; release writes nothing itself
+        const loan = entry.coordinator.borrow(randomUUID());
+        if (loan.kind !== 'owned') throw new Error('Detached tick still owns its borrow');
+        expect(entry.coordinator.retire(loan.owner).kind).toBe('returned');
+      } else {
+        const result =
+          mode === 'end' ? await call(base + '/session', {}, selected, 'DELETE') : await logout({});
+        expect(result.status, await result.clone().text()).toBe(200);
+        expect(h.store.sessionWorkspaces.lookup(sid)).toBeUndefined();
+        const rows = q(physicalTable(db, f.document.id, f.table.id));
+        expect(db.prepare(`SELECT NOTE FROM ${rows}`).get()?.NOTE).toBe('B');
+      }
+      expect(retire).toHaveBeenCalled();
+      expect(run.hasDetachedTimer).toBe(false);
+      const before = receipts();
+      now += 180_000;
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      expect(receipts()).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
 
 for (const mode of ['revocation', 'shutdown'] as const)
   test(`W5 ${mode} drains later VMs and workspaces after a LoginScript disposal error`, async () => {
