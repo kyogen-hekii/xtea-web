@@ -26,7 +26,11 @@ import {
 } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { recordListCandidates } from './application-record-controls';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
+import { physicalTable, quoteIdentifier, quoteIdentifier as quote } from './application-store';
+import { RuleExecution } from './application-rule-execution';
+import { bindSession, newRuntimeSession } from './application-session';
 
 function script(id: string, event: string, text: string, phase = ''): ModelScript {
   return { id, name: id, event, phase, attributes: {}, text };
@@ -3001,6 +3005,74 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 2: visible BYTEA uses the first function-field companion, including a hidden reference field (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
+  async (imported) => {
+    const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Table extension', 'VARCHAR', 8, true),
+        makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const reference = newTable('FILE_TYPES', 'File types');
+      reference.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 8, true),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'file-type',
+          alias: 'R',
+          target: reference.id,
+          fields: ['REF_ID'],
+          targetFields: ['ID'],
+          displayFields: ['EXT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.fields = [
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
+        { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
+        { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
+        { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
+        { source: 'ATTACHMENTS.REF_ID', caption: 'Reference ID', options: '', visible: true },
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('ATTACH');
+      const submitted = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.REF_ID': '1',
+          'ATTACHMENTS.FILE': 'QVE9PQ==',
+          'ATTACHMENTS.EXT': 'table-extension',
+          'R.EXT': 'reference-extension',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(keyComboDialog(submitted).values).toMatchObject({
+        'R.EXT': 'reference-extension',
+        'ATTACHMENTS.EXT': 'table-extension',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'RV-u4-12: a hidden BC reference-list setter retains the prior linked key (imported=%s; XF200.java:431,466–467,3274–3276,3499–3529)',
   async (imported) => {
     const h = createHarness('U7ScriptedReferenceList' + imported, imported, (document) => {
@@ -3143,7 +3215,7 @@ test.each([
             alias: 'OWNER',
             fields: ['OWNER_CODE'],
             targetFields: ['CODE'],
-            displayFields: ['NAME'],
+            displayFields: ['NAME', 'ALIAS'],
             enforce: true,
             attributes: {},
           },
@@ -3161,7 +3233,8 @@ test.each([
           script(
             'select-owner',
             event,
-            `globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+            `const previousAlias=OWNER_ALIAS.value;
+globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
 if(globalThis.__u7VisibleRuns>1) {
   TASKS_OWNER_CODE.setEditable(false);
   OWNER_NAME.value='Alpha';
@@ -3175,12 +3248,14 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='A') throw Error('Al
 OWNER_NAME.value='Beta';
 if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Repeated Beta key was not set synchronously');
 OWNER_NAME.value='Beta';
-if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Same-label Beta key was not refreshed synchronously');`,
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Same-label Beta key was not refreshed synchronously');
+if(globalThis.__u7VisibleRuns>1 && OWNER_ALIAS.value!==previousAlias) throw Error('Reference-list setter changed its sibling prompt value');`,
           ),
         ];
         owners.fields = [
           makeField('CODE', 'Code', 'CHAR', 8, false),
           makeField('NAME', 'Name', 'VARCHAR', 24, false),
+          makeField('ALIAS', 'Alias', 'VARCHAR', 24, false),
         ];
         owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
         const form = newFunction('FORM', tasks, 'XF200');
@@ -3191,14 +3266,20 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
           options: 'PROMPT_LIST',
           visible: true,
         });
+        form.fields.push({
+          source: 'OWNER.ALIAS',
+          caption: 'Owner alias',
+          options: 'PROMPT_LIST',
+          visible: true,
+        });
         document.tables.push(tasks, owners);
         document.functions.push(form);
       },
     );
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha', ALIAS: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta', ALIAS: 'Beta B' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta', ALIAS: 'Beta C' });
       if (mode === 'EDIT') h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C       ' });
       const state = await h.start(
         'FORM',
@@ -3227,6 +3308,277 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
       const rows = h.rows('TASKS');
       expect(String(rows[rows.length - 1]?.OWNER_CODE).trimEnd()).toBe('B');
     } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  [false, 'edit', 'EDIT'],
+  [false, 'copy', 'COPY'],
+  [true, 'edit', 'EDIT'],
+  [true, 'copy', 'COPY'],
+] as const)(
+  'review: static PROMPT_LIST protection survives %s transition (imported=%s, mode=%s)',
+  async (imported, action, mode) => {
+    const h = createHarness('StaticPromptListProtection' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'edit-list',
+          'BU',
+          "OWNER_NAME.value='Alpha';if(TASKS_OWNER_CODE.value!=='C') throw Error('static edit control overwrote locked key');",
+        ),
+        script(
+          'copy-list',
+          'BC',
+          "OWNER_NAME.value='Alpha';if(TASKS_OWNER_CODE.value!=='C') throw Error('static copy control overwrote locked key');",
+        ),
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.buttons = [
+        { action: 'COPY', caption: 'Copy' },
+        { action: 'EDIT', caption: 'Edit' },
+      ];
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST,NO_EDIT',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Current' });
+      h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C       ' });
+      const state = await h.reply(await h.start('FORM', { 'TASKS.ID': '1' }), { action });
+      const dialog = keyComboDialog(state);
+      expect(dialog.mode).toBe(mode);
+      expect(dialog.controls['OWNER.NAME']?.editable).toBe(false);
+      expect(String(dialog.values['TASKS.OWNER_CODE']).trim()).toBe('C');
+      expect(dialog.values['OWNER.NAME']).toBe('Alpha');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: initialized linked key narrows record candidates before the 1000-row limit (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ReferenceListCandidateLimit' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'initialize-owner',
+          'BC',
+          "TASKS_OWNER_CODE.setEditable(false);TASKS_OWNER_CODE.value='K0000000';",
+        ),
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+      try {
+        const table = quoteIdentifier(physicalTable(db, h.document.id, 'OWNERS'));
+        const insert = db.prepare('INSERT INTO ' + table + ' (CODE, NAME) VALUES (?, ?)');
+        db.exec('BEGIN');
+        for (let index = 0; index < 1000; index++)
+          insert.run('K' + String(index).padStart(7, '0'), 'Owner ' + index);
+        db.exec('COMMIT');
+      } finally {
+        db.close();
+      }
+      const state = await h.start('FORM');
+      const candidates = keyComboDialog(state).recordLists?.['OWNER.NAME'] ?? [];
+      expect(candidates.map((candidate) => candidate.label)).toEqual(['', 'Owner 0']);
+      expect(candidates[1]?.key['TASKS.OWNER_CODE']).toBe('K0000000');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: reference candidates do not project protected unused target fields (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ReferenceListProtectedProjection' + imported, imported, (document) => {
+      document.attributes.UserTable = 'OWNERS';
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+        makeField('TXPASSWORD', 'Password', 'VARCHAR', 64, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    let db: ReturnType<typeof openDatabase> | undefined;
+    try {
+      h.insertDatabaseRow('OWNERS', {
+        CODE: 'A       ',
+        NAME: 'Alpha',
+        TXPASSWORD: 'private-digest',
+      });
+      db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+      bindCredentialSqlPolicy(db, h.document, true);
+      const table = h.document.tables.find((item) => item.id === 'TASKS')!;
+      const form = h.document.functions.find((item) => item.id === 'FORM')!;
+      const candidates = recordListCandidates(
+        db,
+        h.document,
+        table,
+        form,
+        'OWNER.NAME',
+        { 'TASKS.OWNER_CODE': null },
+        {
+          'TASKS.OWNER_CODE': {
+            editable: true,
+            selectable: true,
+            enabled: true,
+            visible: true,
+            warning: '',
+            error: '',
+            color: 'black',
+          },
+        },
+      );
+      expect(candidates.map((candidate) => candidate.label)).toEqual(['', 'Alpha']);
+      expect(candidates[1]).toEqual({ label: 'Alpha', key: { 'TASKS.OWNER_CODE': 'A' } });
+    } finally {
+      db?.close();
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: decimal result-set fixed choices use native scale normalization (imported=%s)',
+  async (imported) => {
+    const h = createHarness('DecimalResultSetChoiceScale' + imported, imported, (document) => {
+      const rates = newTable('RATES', 'Rates');
+      rates.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DECIMAL', 15, true, 2),
+      ];
+      rates.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      document.tables.push(rates);
+      document.functions.push(newFunction('FORM', rates, 'XF200'));
+    });
+    const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+    const rules = new RuleExecution(db, h.document, 'FORM');
+    try {
+      bindSession(db, newRuntimeSession(db, h.document, 1), h.document);
+      const table = h.document.tables.find((item) => item.id === 'RATES')!;
+      const scope = { 'RATES.ID': '1', 'RATES.AMOUNT': '1.20' };
+      rules.configureInsertKeyChoices(
+        {
+          'RATES.AMOUNT': {
+            kind: 'choice',
+            items: [
+              { value: '0.4', code: '0.4' },
+              { value: '1.2', code: '1.2' },
+            ],
+          },
+        },
+        [],
+      );
+      rules.initialize(table, { ID: '1', AMOUNT: '1.20' }, scope);
+      const assigned = rules.loadInsertKeyChoices(
+        table,
+        { ID: '1', AMOUNT: '1.20' },
+        scope,
+        new Set(['RATES.AMOUNT']),
+        'resultSet',
+      );
+      expect(assigned.AMOUNT).toBe('1.2');
+      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('1.2');
+    } finally {
+      rules.close();
+      db.close();
       await h.close();
     }
   },
@@ -3682,6 +4034,147 @@ test.each([false, true])(
         AC_EMPTY: '',
       });
       expect(h.rows('T')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: numeric blank choice uses the native numeric duplicate-probe value (imported=%s)',
+  async (imported) => {
+    const h = createHarness('NumericBlankChoiceProbe' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'INTEGER', 9, true);
+      code.attributes.TypeOptions = 'VALUES(1)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'CODE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('T', { ID: '2', CODE: '0' });
+      const duplicate = await h.reply(await h.start('FORM'), {
+        action: 'check',
+        values: { 'T.ID': '3', 'T.CODE': null },
+        recordChoiceItems: { 'T.CODE': -1 },
+      });
+      expect(keyComboDialog(duplicate).message).toContain('重複');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: FLOAT NO_EDIT and default FLOAT/BOOLEAN null component values (imported=%s)',
+  async (imported) => {
+    const h = createHarness('FloatNoEditBasicTypes' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const amount = makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 2);
+      amount.attributes.TypeOptions = 'NO_EDIT';
+      const floatType = makeField('FLOAT_TYPE', 'Float type', 'FLOAT', 18, true, 2);
+      floatType.virtual = true;
+      floatType.attributes.TypeOptions = 'VIRTUAL';
+      const flag = makeField('FLAG', 'Flag', 'BOOLEAN', 1, true);
+      flag.virtual = true;
+      flag.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), amount, floatType, flag];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `if(T_FLOAT_TYPE.getBasicType()!=='FLOAT'||T_FLOAT_TYPE.getNullValue()!==0||!T_FLOAT_TYPE.isNull()) throw Error('FLOAT null state mismatch');var flagNull=T_FLAG.getNullValue();if(flagNull!=='') throw Error('BOOLEAN null value mismatch');T_FLAG.setValue(flagNull);if(!T_FLAG.isNull()) throw Error('BOOLEAN null state mismatch');T_AMOUNT.setValue('2147483648.00');if(T_AMOUNT.getValue()!==2147483648) throw Error('FLOAT NO_EDIT rejected a valid value');`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());instance.returnMap.put('AC_FLAG_NULL',T_FLAG.isNull());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'AMOUNT');
+      addScreenField(form, table, 'FLOAT_TYPE');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const saved = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result).toMatchObject({
+        RETURN_CODE: '10',
+        AC_AMOUNT: 2147483648,
+        AC_FLAG_NULL: true,
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: BYTEA draft may update its table-only type companion (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ByteaTableOnlyCompanion' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Extension', 'VARCHAR', 20, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'FILE');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const saved = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.FILE': 'AP+A', 'T.EXT': 'png' },
+        binaryInputs: ['T.FILE'],
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result).toMatchObject({ RETURN_CODE: '10' });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, EXT: 'png' }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: fixed local PROMPT_LIST keeps its offered values (imported=%s)',
+  async (imported) => {
+    const h = createHarness('LocalPromptList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'VARCHAR', 8, true);
+      code.attributes.TypeOptions = 'VALUES(A;B)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'CODE', 'PROMPT_LIST');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('FORM');
+      const dialog = keyComboDialog(state);
+      expect(dialog.choices['T.CODE']?.items.map((item) => item.value)).toEqual(['A', 'B']);
     } finally {
       await h.close();
     }

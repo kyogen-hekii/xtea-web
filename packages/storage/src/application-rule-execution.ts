@@ -1136,7 +1136,6 @@ export class RuleExecution {
           input.source,
           input.scope,
           controls,
-          true,
         );
         const requested = driverPromptTrim(input.value);
         const previous = input.previous === null ? '' : driverPromptTrim(input.previous);
@@ -1144,19 +1143,22 @@ export class RuleExecution {
           candidates.find((candidate) => candidate.label === requested) ??
           candidates.find((candidate) => candidate.label === previous) ??
           candidates[0];
+        const sourceControl = controls[input.source];
         const linkedValues =
-          this.scriptedReferenceListVisible && input.editable ? (selected?.key ?? null) : null;
-        const referenceValues = linkedValues ? (selected?.referenceValues ?? null) : null;
+          this.scriptedReferenceListVisible &&
+          input.editable &&
+          sourceControl?.editable !== false &&
+          sourceControl?.enabled !== false
+            ? (selected?.key ?? null)
+            : null;
         if (this.activeScriptScope && selected) {
           this.activeScriptScope[input.source] = selected.label;
           if (linkedValues) Object.assign(this.activeScriptScope, linkedValues);
-          if (referenceValues) Object.assign(this.activeScriptScope, referenceValues);
         }
         return {
           candidates: candidates.map(({ label, key }) => ({ label, key })),
           selectedLabel: selected?.label ?? '',
           linkedValues,
-          referenceValues,
         };
       },
     );
