@@ -2295,6 +2295,77 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'RV-u4-12: PROMPT_CALL return to a reference-list field applies its first matching key (imported=%s; XF200.java:3271–3276,3518–3531,3814–3817,4677–4685)',
+  async (imported) => {
+    const h = createHarness('U7PromptCallReferenceList' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+        makeField('PICK', 'Pick', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.find(({ source }) => source === 'TASKS.PICK')!.options =
+        'PROMPT_CALL(OWNERS_LOOKUP),PROMPT_CALL_TO_GET(OWNERS.CODE;OWNERS.NAME),PROMPT_CALL_TO_GET_TO(TASKS.OWNER_CODE;OWNER.NAME)';
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      const lookup = newFunction('OWNERS_LOOKUP', owners, 'XF100');
+      lookup.attributes.ParmType = 'COLUMNS';
+      lookup.attributes.OrderBy = 'CODE';
+      lookup.columns.push({ source: 'OWNERS.NAME', caption: 'Name', options: '', visible: true });
+      document.tables.push(tasks, owners);
+      document.functions.push(form, lookup);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C', NAME: 'Beta' });
+      let state = await h.start('FORM');
+      state = await h.reply(state, { action: 'prompt', source: 'TASKS.PICK' });
+      const page = h.store.queryExecution(
+        h.projectId,
+        state.id,
+        state.pending!.stepId,
+        { search: 'Beta' },
+        'owner',
+      );
+      state = await h.reply(state, {
+        selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
+      });
+      expect(keyComboDialog(state).values).toMatchObject({
+        'TASKS.OWNER_CODE': 'B',
+        'OWNER.NAME': 'Beta',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test('an unreconstructable INSERT return slot does not veto the write or erase a typed sibling', async () => {
   const h = createHarness('U4FallbackSlots', false, (doc) => {
     const table = newTable('T', 'Record');
