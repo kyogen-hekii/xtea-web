@@ -2932,14 +2932,12 @@ export class BorrowedXf000Execution {
       withView(() => {});
       rules.signalOwnerClose(receiver, { origin: 'native-catch', error: cause });
     };
-    const finish = (update?: string) => {
+    const finish = () => {
       rules.setBatchEditing(false);
-      if (update !== undefined) rules.mergeReturnMap({ RETURN_CODE: '20', RETURN_MESSAGE: update });
-      else if (sublistError()) rules.signalOwnerClose(main, { origin: 'sublist-error' });
+      if (sublistError()) rules.signalOwnerClose(main, { origin: 'sublist-error' });
       return snapshot();
     };
     const checkpoint = async () => {
-      snapshot(); // No fallible guest serialization first discovered after a receipt.
       if (mainClosing()) this.#rewind(frame);
       else await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
       withView(() => {});
@@ -3072,6 +3070,7 @@ export class BorrowedXf000Execution {
           validation.errors.push(cause.message);
         }
         if (checking || validation.errors.length) {
+          snapshot(); // Preflight the live Maps before a continuing CHECK checkpoint.
           await checkpoint();
           if (sublistError() || main.lastSignal || mainClosing()) return finish();
           message =
@@ -3099,13 +3098,20 @@ export class BorrowedXf000Execution {
             return true; // Ignore every returned child Map and its routing.
           },
         );
-        await checkpoint();
-        return finish(
-          `${nav.rows.length}件の${table.name}を更新しました。` +
+        // Reaching UPDATE overrides SubList ERROR. Prepare the parent's final
+        // NEXT reply (including its graph) before settling; no guest work on delivery.
+        rules.setBatchEditing(false);
+        rules.mergeReturnMap({
+          RETURN_CODE: '20',
+          RETURN_MESSAGE:
+            `${nav.rows.length}件の${table.name}を更新しました。` +
             (inserted
               ? `${inserted}件の${grouping.configuration!.table.name}を登録しました。`
               : ''),
-        );
+        });
+        const result = snapshot();
+        await checkpoint();
+        return result;
       }
     } catch (cause) {
       if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
