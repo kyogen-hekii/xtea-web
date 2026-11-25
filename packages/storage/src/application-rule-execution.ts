@@ -52,13 +52,18 @@ import { runtimeApplication, runtimeSession, sessionApi } from './application-se
 import { authorizeConnection } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
+import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
+import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { wire } from './application-record-values';
 import {
+  bindOperatorStatementTurn,
   classifyTableOperatorConstruction,
   dispatchTableOperator,
   executeTableOperator,
   operatorStatementTurn,
+  privateOperatorStatementPolicy,
   type OperatorRequest,
+  type OperatorStatementTurn,
   type TableOperatorConstruction,
   type TableOperatorConstructionRequest,
 } from './application-table-operator';
@@ -114,6 +119,7 @@ type HostSerializationTurn = typeof hostSerializationTurn;
 type ContextWithoutGuestExecution = Omit<QuickJSContext, 'evalCode' | 'callFunction' | 'dump'>;
 
 const ruleBodyErrors = new WeakSet<RuleScriptError>();
+const syncReadProjectionErrors = new WeakSet<RuleScriptError>();
 export function isRuleBodyError(error: unknown): error is RuleScriptError {
   return error instanceof RuleScriptError && ruleBodyErrors.has(error);
 }
@@ -184,11 +190,13 @@ type BorrowedListBinding = BorrowedRuleBinding &
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
+    execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
 
 // The real synchronous owner has no dialog/child driver. Empty cancellation is
 // synchronous and writes the current registered Map, not a guest put override.
 const syncReadEnvironment = `
+      instance.getReferOperator=()=>__transportRefusal('Unported synchronous read getReferOperator');
       instance.cancelWithMessage=function(message) {
         const code=__xteaControl('cancel',String(message));
         if(code!==null) __putHostMapKey(__borrowedMaps().returnMap,'RETURN_CODE',code);
@@ -218,6 +226,46 @@ type ListReferEntry = {
 };
 
 const listSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+// Shared API implementations only; no independent I/O or durable control writes.
+const syncReadSessionMethods = [
+  ...listSessionMethods,
+  'getUserID',
+  'getUserName',
+  'getUserEmployeeNo',
+  'getUserEmailAddress',
+  'getFileFolder',
+  'getFilterValue',
+  'getFilterValueMap',
+  'getUserVariantDescription',
+  'getSystemVariantString',
+  'getSystemVariantInteger',
+  'getSystemVariantFloat',
+  'getTaxAmount',
+  'getAnnualExchangeRate',
+  'getMonthlyExchangeRate',
+  'getToday',
+  'getTodayTime',
+  'formatDate',
+  'getThisMonth',
+  'getTimeStamp',
+  'getOffsetDate',
+  'getOffsetTime',
+  'getOffsetDateTime',
+  'isOffDate',
+  'getDaysBetweenDates',
+  'getOffsetYearMonth',
+  'getMonthsBetweenYearMonths',
+  'getLastDateOfTheYearMonth',
+  'isValidDate',
+  'isValidDateFormat',
+  'isValidTime',
+  'formatTime',
+  'getMinutesBetweenTimes',
+  'getFYearOfDate',
+  'getMSeqOfDate',
+  'getYearMonthOfFYearMSeq',
+  'getErrorOfAccountDate',
+];
 const rawReferKey = (sql: string) => 'native:' + sql;
 
 // Reuse the registered operator transport and strict Map wire. List callFunction
@@ -821,6 +869,7 @@ export class RuleExecution {
       if (!isOfferProjection(db)) TableEvaluators.noteWrite(db, () => this.onWrite?.());
     };
     const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
+    const sessionMethods = this.syncRead ? syncReadSessionMethods : listSessionMethods;
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
         ? vm.true
@@ -1060,11 +1109,7 @@ export class RuleExecution {
     bridge('__session', (input: { name: string; args: unknown[] }) => {
       guardProjected(input.name);
       if (borrowed) {
-        if (
-          !this.ruleBodyTurns ||
-          this.serializationTurns ||
-          !listSessionMethods.includes(input.name)
-        )
+        if (!this.ruleBodyTurns || this.serializationTurns || !sessionMethods.includes(input.name))
           throw terminalHostError(
             new Error(
               borrowedList
@@ -1133,17 +1178,19 @@ export class RuleExecution {
     });
     if (borrowed) {
       const execute = (input: OperatorRequest) =>
-        borrowed.withView((view) => {
-          try {
-            return executeTableOperator(view, this.document, input, this.functionId, {
-              throwWriteFailure: true,
+        this.syncRead
+          ? this.syncRead.execute(input)
+          : borrowed.withView((view) => {
+              try {
+                return executeTableOperator(view, this.document, input, this.functionId, {
+                  throwWriteFailure: true,
+                });
+              } catch (error) {
+                // The separate statement-outcome harness isn't bound to this list
+                // graph. An unclassified SQL/metadata failure must poison commit.
+                throw terminalHostError(error);
+              }
             });
-          } catch (error) {
-            // The separate statement-outcome harness isn't bound to this list
-            // graph. An unclassified SQL/metadata failure must poison commit.
-            throw terminalHostError(error);
-          }
-        });
       bridge(
         '__borrowedXf000',
         (
@@ -1426,7 +1473,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? listSessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead)}
       ${borrowedList ? borrowedListEnvironment : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
@@ -1595,6 +1642,10 @@ export class RuleExecution {
       return this.withSynchronousBudget(() =>
         this.projectOffer(() => evaluate(hostSerializationTurn)),
       );
+    } catch (error) {
+      if (this.syncRead && error instanceof RuleScriptError && !isTerminalHostError(error))
+        syncReadProjectionErrors.add(error);
+      throw error;
     } finally {
       this.serializationTurns--;
     }
@@ -3287,32 +3338,46 @@ export type SyncReadOwner = Readonly<{
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
 }>;
+type SyncReadClosed = {
+  kind: 'closed';
+  parameters: ScriptParameters;
+  returnMap: ScriptParameters;
+  graph: MapTransfer;
+  diagnostics: string[];
+  sublistReply?: 'ERROR' | 'EXIT';
+  receipt?: WorkspaceCommitReceipt;
+};
+type SyncReadCloseConflict = {
+  kind: 'checkpoint-conflict';
+  conflict: WorkspaceMergeConflict;
+  retry: () => SyncReadClosed | SyncReadCloseConflict;
+};
 export type SyncReadResult<T> =
   | { kind: 'read'; value: T; diagnostics: string[] }
-  | {
-      kind: 'closed';
-      parameters: ScriptParameters;
-      returnMap: ScriptParameters;
-      graph: MapTransfer;
-      diagnostics: string[];
-      sublistReply?: 'ERROR' | 'EXIT';
-    };
+  | SyncReadClosed
+  | SyncReadCloseConflict;
 export type SyncReadEnding = Readonly<{
   isClosed: () => boolean;
   isClosing: () => boolean;
   onFault: (error: RuleScriptError) => void;
-  missing: () => void;
+  missing: (diagnostic: string) => void;
 }>;
 
 /** 7c's one-shot withRules driver. Borrow an existing Session as a root or a
- * child; returning a result (including a native close) never settles it. The
- * synchronous readers hold the test port's stable view only for this call. */
-export function withOwnedReadRules<T>(
+ * child; only the source-backed XF300 missing-key close nominates a commit.
+ * The synchronous readers hold the test port's stable view only for this call. */
+export function withOwnedReadRules<T, Prepared>(
   ownership: SyncReadOwner,
   functionId: string,
   batch: boolean,
   parameters: () => ScriptParameters,
-  run: (db: DatabaseSync, rules: RuleExecution, ending: SyncReadEnding) => T | undefined,
+  prepare: (db: DatabaseSync) => Prepared,
+  run: (
+    db: DatabaseSync,
+    rules: RuleExecution,
+    ending: SyncReadEnding,
+    prepared: Prepared,
+  ) => T | undefined,
 ): SyncReadResult<T> {
   const { coordinator, parent, authorize } = ownership;
   authorize(functionId);
@@ -3345,41 +3410,51 @@ export function withOwnedReadRules<T>(
   let rules: RuleExecution | undefined;
   let closed = false;
   let closing = false;
+  let commitMissing = false;
+  let admissionRefusal = false;
+  let inputRefusal = false;
   let sublistReply: 'ERROR' | 'EXIT' | undefined;
   const diagnostics: string[] = [];
   const log = (message: string) => {
     if (message) diagnostics.push(message.slice(0, 16_384));
     if (diagnostics.length > 200) diagnostics.shift();
   };
-  const withView = <T>(read: (db: DatabaseSync) => T) => {
+  const assertView = (db: DatabaseSync) => {
     try {
-      authorize(functionId);
-      if (!coordinator.activeEpoch(owner)) throw new Error('Sync read has no active owner.');
+      authorizeConnection(db);
+      const live = runtimeSession(db);
+      if (
+        !db.isOpen ||
+        !db.isTransaction ||
+        (pinned && db !== pinned) ||
+        live.id !== session.sessionId ||
+        live.document !== session.definitionId ||
+        live.revision !== session.definitionRevision ||
+        TableEvaluators.inOperation(db) ||
+        isTransactionCheckpointProhibited(db) ||
+        isOfferProjection(db) ||
+        operatorStatementTurn(db)
+      )
+        throw new Error('Sync read has an invalid transaction or Session view.');
     } catch (cause) {
       throw terminalHostError(cause);
     }
+  };
+  const inspect = <V>(read: (db: DatabaseSync) => V) => {
+    if (!coordinator.activeEpoch(owner))
+      throw terminalHostError(new Error('Sync read has no active owner.'));
     return coordinator.manual(owner, (db) => {
-      try {
-        authorizeConnection(db);
-        const live = runtimeSession(db);
-        if (
-          !db.isOpen ||
-          !db.isTransaction ||
-          (pinned && db !== pinned) ||
-          live.id !== session.sessionId ||
-          live.document !== session.definitionId ||
-          live.revision !== session.definitionRevision ||
-          TableEvaluators.inOperation(db) ||
-          isTransactionCheckpointProhibited(db) ||
-          isOfferProjection(db) ||
-          operatorStatementTurn(db)
-        )
-          throw new Error('Sync read has an invalid transaction or Session view.');
-      } catch (cause) {
-        throw terminalHostError(cause);
-      }
+      assertView(db);
       return read(db);
     });
+  };
+  const withView = <V>(read: (db: DatabaseSync) => V) => {
+    try {
+      authorize(functionId);
+    } catch (cause) {
+      throw terminalHostError(cause);
+    }
+    return inspect(read);
   };
   const rewind = () => {
     withView(assertTransactionCheckpointAllowed);
@@ -3398,15 +3473,49 @@ export function withOwnedReadRules<T>(
     if (result.kind !== 'returned') throw failure('return', result);
   };
   try {
-    const { db, document, fn } = withView((db) => {
-      const { document } = runtimeApplication(db);
-      const fn = document.functions.find((item) => item.id === functionId);
-      if (!fn) throw new StorageError('機能が見つかりません。', 404);
-      if (!(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type)))
-        throw new StorageError('この機能タイプの同期読取は未対応です。', 422);
-      return { db, document, fn };
+    // Authorization may expire during borrow. Return an admitted right before
+    // any rule or SQL input; a denial later in a running rule is terminal.
+    try {
+      authorize(functionId);
+    } catch (error) {
+      admissionRefusal = true;
+      throw error;
+    }
+    const { db, document, fn, prepared, input } = inspect((db) => {
+      try {
+        const { document } = runtimeApplication(db);
+        const fn = document.functions.find((item) => item.id === functionId);
+        if (!fn) throw new StorageError('機能が見つかりません。', 404);
+        if (!(batch ? fn.type === 'XF110' : ['XF200', 'XF300', 'XF310'].includes(fn.type)))
+          throw new StorageError('この機能タイプの同期読取は未対応です。', 422);
+        return {
+          db,
+          document,
+          fn,
+          prepared: prepare(db),
+          input: readCallWireParameters(parameters()),
+        };
+      } catch (error) {
+        inputRefusal = error instanceof StorageError && !isTerminalHostError(error);
+        throw error;
+      }
     });
     pinned = db;
+    let attempt = 0;
+    const statement: OperatorStatementTurn = {
+      policy: privateOperatorStatementPolicy(db),
+      record: {
+        nextAttempt: () => ++attempt,
+        append: (ordinal, refusal) => ({
+          id: randomUUID(),
+          attempt: ordinal,
+          reason: refusal.reason,
+          position: refusal.offset + 1,
+          source: refusal.source,
+        }),
+      },
+      onDiagnostic: (entry) => log(formatStatementDiagnostic(entry)),
+    };
     const noteSignal = (signal: OwnerCloseSignal) => {
       if (signal.origin === 'operator-constructor') log(signal.diagnostic);
       if (signal.origin === 'native-catch') log(signal.error.message);
@@ -3434,7 +3543,6 @@ export function withOwnedReadRules<T>(
           binding,
         )
       : undefined;
-    const input = readCallWireParameters(parameters());
     const projection = new RegisteredOfferProjection(coordinator, owner, document);
     rules = new RuleExecution(
       db,
@@ -3457,6 +3565,22 @@ export function withOwnedReadRules<T>(
             throw terminalHostError(error);
           }
         },
+        execute: (request) =>
+          withView((view) => {
+            const unbind = bindOperatorStatementTurn(view, statement);
+            try {
+              return dispatchTableOperator(
+                view,
+                document,
+                request,
+                functionId,
+                () => {},
+                statement,
+              );
+            } finally {
+              unbind();
+            }
+          }),
         control: ({ action, args }) => {
           withView(() => {});
           switch (action) {
@@ -3493,18 +3617,20 @@ export function withOwnedReadRules<T>(
         rewind();
         rules!.signalOwnerClose(sublist ?? main, { origin: 'native-catch', error });
       },
-      missing: () => {
+      missing: (diagnostic) => {
+        log(diagnostic);
         closed = true;
         if (sublist) sublistReply = 'ERROR';
         else {
           closing = true;
           rules!.mergeReturnMap({ RETURN_CODE: '01' });
+          commitMissing = fn.type === 'XF300';
         }
       },
     };
     let value: T | undefined;
     try {
-      value = run(db, rules, ending);
+      value = run(db, rules, ending, prepared);
     } catch (error) {
       if (!isOrdinaryScriptFault(error)) throw error;
       ending.onFault(error);
@@ -3517,6 +3643,48 @@ export function withOwnedReadRules<T>(
       const maps = rules.snapshotMaps(true);
       result = { kind: 'closed', ...maps, diagnostics, ...(sublistReply && { sublistReply }) };
       validateReturnMap(result.returnMap, functionId);
+      if (commitMissing) {
+        const closedResult = result;
+        const settle = (
+          outcome: ReturnType<typeof coordinator.checkpoint>,
+        ): SyncReadClosed | SyncReadCloseConflict => {
+          if (outcome.kind === 'merge-conflict') {
+            return {
+              kind: 'checkpoint-conflict',
+              conflict: outcome,
+              retry: () => {
+                authorize(functionId);
+                return settle(
+                  coordinator.retryCheckpoint(owner, randomUUID(), outcome, (view) => {
+                    assertView(view);
+                    return true;
+                  }),
+                );
+              },
+            };
+          }
+          if (outcome.kind !== 'committed') {
+            const error = failure('native close checkpoint', outcome);
+            if (outcome.kind === 'terminal' && outcome.receipt)
+              Object.assign(error, { receipt: outcome.receipt });
+            throw error;
+          }
+          try {
+            retire();
+          } catch (error) {
+            throw Object.assign(terminalHostError(error), { receipt: outcome.receipt });
+          }
+          return { ...closedResult, receipt: outcome.receipt };
+        };
+        withView(assertTransactionCheckpointAllowed);
+        dispose(); // no guest reads or other fallible projection after the merge
+        return settle(
+          coordinator.checkpoint(owner, randomUUID(), {
+            kind: 'native-automatic',
+            decision: 'commit',
+          }),
+        );
+      }
     } else {
       if (value === undefined)
         throw terminalHostError(new Error('Sync read finished without an outcome.'));
@@ -3526,13 +3694,14 @@ export function withOwnedReadRules<T>(
     return result;
   } catch (cause) {
     if (
-      !isTerminalHostError(cause) &&
-      cause instanceof StorageError &&
-      !(cause instanceof RuleScriptError) &&
-      (cause.status === 404 || cause.status === 409 || cause.status === 422) &&
+      (admissionRefusal ||
+        inputRefusal ||
+        (cause instanceof RuleScriptError &&
+          syncReadProjectionErrors.has(cause) &&
+          !isTerminalHostError(cause))) &&
       coordinator.activeEpoch(owner)
     ) {
-      // Definition/key/revision refusal, not a native close or terminal fault.
+      // Before guest dispatch, or a normal guest exception from isolated 4b serialization.
       retire();
       throw cause;
     }
@@ -3541,7 +3710,7 @@ export function withOwnedReadRules<T>(
       if (failed.kind === 'terminal' && failed.cleanup !== undefined)
         throw failure('discard', failed);
     }
-    throw cause;
+    throw terminalHostError(cause);
   } finally {
     dispose();
   }

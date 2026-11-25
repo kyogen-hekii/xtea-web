@@ -25,7 +25,7 @@ import {
 import { RuleExecution, type SyncReadResult } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
-import { isTerminalHostError } from './errors';
+import { isTerminalHostError, StorageError } from './errors';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { openDatabase } from './sqlite';
 
@@ -67,7 +67,13 @@ const script = (id: string, event: string, phase: string, text: string): ModelSc
   attributes: {},
 });
 
-function fixture(imported: boolean, place?: Place, body = '', tail = '') {
+function fixture(
+  imported: boolean,
+  place?: Place,
+  body = '',
+  tail = '',
+  extra: { tab?: string; standalone?: string } = {},
+) {
   const authored = headerDetailFixture('S7');
   const model = authored.documents[0]!;
   const logTable = newTable(log, 'Read effects');
@@ -82,6 +88,10 @@ function fixture(imported: boolean, place?: Place, body = '', tail = '') {
     newFunction(batch, model.tables[0]!, 'XF110'),
   );
   const fn = (name: string) => model.functions.find((item) => item.id === name)!;
+  if (extra.tab) fn(inquiry).details[0]!.scripts.push(script('continuation', 'BR', '', extra.tab));
+  fn('S7_LIST').attributes.InitialReadCount = '2'; // public standalone, not a cached lease
+  if (extra.standalone)
+    fn('S7_LIST').scripts.push(script('standalone', 'AR', 'AR()', extra.standalone));
   if (place === 'record')
     fn(record).scripts.push(
       script('body', 'BR', '', body),
@@ -530,7 +540,10 @@ for (const imported of [false, true]) {
             query: {},
           }),
         ).toThrow(expect.objectContaining({ status: 404 }));
-        expect(f.port.commits).toEqual([]);
+        expect(f.port.commits.map(({ reason }) => reason)).toEqual([
+          'native-automatic',
+          'native-automatic',
+        ]);
         expect(f.rewinds).toEqual([]);
       } finally {
         await f.close();
@@ -622,6 +635,379 @@ for (const imported of [false, true]) {
         expect(f.committed()).toEqual(durable);
         expect(f.port.receipts).toHaveLength(1);
         f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    '7c ordinary statement rejection returns -1, preserves A and reaches B: ' + imported,
+    async () => {
+      const f = fixture(
+        imported,
+        'record',
+        `${a}
+      const rejected = instance.createTableOperator("INSERT INTO ${log} (ID, NOTE) VALUES (5, 'rejected'), (1, 'duplicate')");
+      session.setAttribute('result', String(rejected.execute()));
+      ${b}`,
+      );
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'P');
+        const receipt = f.commit(parent, 'P');
+        const durable = f.committed();
+        const result = f.store.applicationReadOnOwner(
+          f.id,
+          f.authority(parent),
+          f.request('record'),
+        );
+        expect(result).toMatchObject({
+          kind: 'read',
+          diagnostics: [expect.stringMatching(/TableOperator SQL: .*primary-key.*診断/)],
+        });
+        expect(f.session.attributes.result).toBe('-1');
+        const pending = f.pending();
+        expect(pending.rows.map(({ NOTE }) => NOTE)).toEqual(['A', 'P', 'B']);
+        expect(pending.audit.slice(durable.audit.length)).toEqual([
+          effect(record, 'update', 1, 'first', 'A'),
+          effect(record, 'delete', 2, 'second', null),
+          effect(record, 'insert', 4, null, 'B'),
+        ]);
+        expect(pending.versions).toEqual({
+          '["1"]': expect.any(String),
+          '["2"]': expect.any(String),
+          '["3"]': durable.versions['["3"]'],
+          '["4"]': expect.any(String),
+        });
+        expect(pending.versions['["1"]']).not.toBe(durable.versions['["1"]']);
+        expect(pending.versions['["2"]']).not.toBe(durable.versions['["2"]']);
+        expect(f.committed()).toEqual(durable);
+        expect(f.rewinds).toEqual([]);
+        expect(f.port.receipts).toEqual([receipt]);
+        f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test('7c invalid detail input is refused before header BR: ' + imported, async () => {
+    const f = fixture(imported, 'header', `${a}${trace('must not run')}`);
+    try {
+      const parent = f.own();
+      f.write(parent, 3, 'parent tail');
+      const parentState = f.pending();
+      const detail = f.request('tab');
+      if (detail.kind !== 'detail') throw Error('Expected detail request');
+      for (const filters of ['{broken', '{"0":7}', '{"99":"unknown filter"}']) {
+        expect(() =>
+          f.store.applicationReadOnOwner(f.id, f.authority(parent), {
+            ...detail,
+            query: { filters },
+          }),
+        ).toThrow(/検索条件/);
+        expect(f.pending()).toEqual(parentState);
+        expect(f.committed()).toEqual(f.initial);
+      }
+      expect(f.session.attributes.trace).toBeUndefined();
+      expect(f.port.turns).toEqual([
+        'borrow',
+        'borrow',
+        'return',
+        'borrow',
+        'return',
+        'borrow',
+        'return',
+      ]);
+      expect(f.commit(parent, 'valid parent').auditRows).toBe(1);
+      expect(f.committed()).toEqual(parentState);
+      f.authority().coordinator.retire(parent);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(
+    '7c projection exception drops only its scratch DB, not A or parent work: ' + imported,
+    async () => {
+      const f = fixture(
+        imported,
+        'record',
+        a,
+        `
+      Object.defineProperty(S7_PROJECT_TITLE,'warning',{get(){
+        ${b}
+        const op=instance.createTableOperator('SELECT COUNT(*) FROM ${log} WHERE ID=4');
+        if(op.execute()!==1) throw Error('scratch row missing');
+        throw Error('ordinary warning getter');
+      }});`,
+      );
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'parent tail');
+        const parentState = f.pending();
+        let refusal: unknown;
+        try {
+          f.store.applicationReadOnOwner(f.id, f.authority(parent), f.request('record'));
+        } catch (error) {
+          refusal = error;
+        }
+        expect(refusal).toMatchObject({
+          message: expect.stringContaining('ordinary warning getter'),
+        });
+        expect(isTerminalHostError(refusal)).toBe(false);
+        const pending = f.pending();
+        expect(pending.rows.map(({ NOTE }) => NOTE)).toEqual(['A', 'parent tail']);
+        expect(pending.audit.slice(parentState.audit.length)).toEqual([
+          effect(record, 'update', 1, 'first', 'A'),
+          effect(record, 'delete', 2, 'second', null),
+        ]);
+        expect(pending.versions).toEqual({
+          '["1"]': expect.any(String),
+          '["2"]': expect.any(String),
+          '["3"]': parentState.versions['["3"]'],
+        });
+        expect(pending.versions['["1"]']).not.toBe(parentState.versions['["1"]']);
+        expect(pending.versions['["2"]']).not.toBe(parentState.versions['["2"]']);
+        expect(f.committed()).toEqual(f.initial);
+        expect(f.port.calls).toEqual(['trial']);
+        expect(f.commit(parent, 'parent still active').auditRows).toBe(3);
+        expect(f.committed()).toEqual(pending);
+        f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test.each([false, true])(
+    '7c missing XF300 key commits once at native close; conflict=%s imported=' + imported,
+    async (conflict) => {
+      const f = fixture(imported, 'header', `${a}${trace('BR;')}`);
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'P');
+        f.commit(parent, 'P');
+        const durable = f.committed();
+        if (conflict) f.port.conflicts.remaining = 1;
+        const missing = {
+          kind: 'record',
+          functionId: inquiry,
+          key: { ...key, CODE: 'ABSENT' },
+        } as const;
+        let result = f.store.applicationReadOnOwner(f.id, f.authority(parent), missing);
+        if (conflict) {
+          expect(result.kind).toBe('checkpoint-conflict');
+          expect(result).not.toHaveProperty('returnMap');
+          expect(f.committed()).toEqual(durable);
+          expect(f.pending().rows.map(({ NOTE }) => NOTE)).toEqual(['A', 'P']);
+          expect(f.port.receipts).toHaveLength(1);
+          if (result.kind !== 'checkpoint-conflict') throw Error('Expected retry capability');
+          result = result.retry();
+        }
+        const ended = closed(result);
+        expect(ended.returnMap.RETURN_CODE).toBe('01');
+        expect(ended.diagnostics).toEqual(['見出しレコードが見つかりません。']);
+        expect(ended.receipt).toMatchObject({ reason: 'native-automatic', auditRows: 2 });
+        expect(f.port.receipts).toHaveLength(2);
+        expect(ended.receipt).toBe(f.port.receipts[1]);
+        const after = f.committed();
+        expect(after).toEqual(f.pending());
+        expect(after.rows.map(({ NOTE }) => NOTE)).toEqual(['A', 'P']);
+        expect(after.audit.slice(durable.audit.length)).toEqual([
+          effect(inquiry, 'update', 1, 'first', 'A'),
+          effect(inquiry, 'delete', 2, 'second', null),
+        ]);
+        expect(after.versions['["1"]']).not.toBe(durable.versions['["1"]']);
+        expect(after.versions['["2"]']).not.toBe(durable.versions['["2"]']);
+        expect(after.versions['["3"]']).toBe(durable.versions['["3"]']);
+        expect(f.session.attributes.trace).toBe('BR;');
+        expect(f.rewinds).toEqual([]);
+        expect(f.authority().coordinator.retire(parent).kind).toBe('returned');
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    '7c XF300 header AR catch reaches the tab with the fetched values: ' + imported,
+    async () => {
+      const f = fixture(
+        imported,
+        'header',
+        `${a}${trace('BR;')}`,
+        `
+      if (String(S7_PROJECT_TITLE.getValue()).trim()!=='Header') throw Error('wrong header');
+      ${trace('AR;')} throw Error('header AR fault');`,
+        {
+          tab: `
+      if (String(S7_PROJECT_TITLE.getValue()).trim()!=='Header') throw Error('lost header');
+      ${observeSignal}${b}${trace('detail BR;')}`,
+        },
+      );
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'P');
+        f.commit(parent, 'P');
+        const durable = f.committed();
+        const result = closed(
+          f.store.applicationReadOnOwner(f.id, f.authority(parent), f.request('tab')),
+        );
+        expect(result.returnMap.RETURN_CODE).toBe('99');
+        expect(result.diagnostics).toEqual([expect.stringContaining('header AR fault')]);
+        expect(f.session.attributes).toMatchObject({
+          trace: 'BR;AR;detail BR;',
+          atSignal: 'first',
+        });
+        expect(f.rewinds).toHaveLength(2);
+        expect(f.rewinds[0]!.before.audit.slice(durable.audit.length)).toEqual([
+          effect(inquiry, 'update', 1, 'first', 'A'),
+          effect(inquiry, 'delete', 2, 'second', null),
+        ]);
+        expect(f.rewinds[0]!.after).toEqual(durable);
+        expect(f.pending().audit.slice(durable.audit.length)).toEqual([
+          effect(inquiry, 'insert', 4, null, 'B'),
+        ]);
+        expect(f.pending().rows.map(({ NOTE }) => NOTE)).toEqual(['first', 'second', 'P', 'B']);
+        expect(f.pending().versions).toEqual({ ...durable.versions, '["4"]': expect.any(String) });
+        expect(f.committed()).toEqual(durable);
+        expect(f.port.receipts).toHaveLength(1);
+        f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    '7c shared safe Session APIs match public values, not guest fallbacks: ' + imported,
+    async () => {
+      const f = fixture(
+        imported,
+        'record',
+        '',
+        `
+      let value='fallback';
+      try { value = session.getToday() + '/' + session.getOffsetDate('2026-11-25',1,0); } catch {}
+      S7_PROJECT_TITLE.setValue(value);`,
+      );
+      try {
+        const legacy = f.store.applicationRecord(f.id, record, key);
+        expect(legacy.values['S7_PROJECT.TITLE']).toMatch(/^\d{4}-\d{2}-\d{2}\/2026-11-26$/);
+        expect(
+          f.store.applicationReadOnOwner(f.id, f.authority(), {
+            kind: 'record',
+            functionId: record,
+            key,
+          }),
+        ).toEqual({ kind: 'read', value: legacy, diagnostics: [] });
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test.each([
+    ['numbering', "session.getNextNumber('N')"],
+    ['file', "instance.getSession().existsFile('denied')"],
+    ['Session TableOperator', `session.createTableOperator('Select','${log}')`],
+    ['refer cache', "instance.getReferOperator('SELECT ID FROM S7_LOG')"],
+  ])(
+    '7c unported %s is terminal despite guest catch; definition still saves: ' + imported,
+    async (label, call) => {
+      const f = fixture(
+        imported,
+        'record',
+        `${a} try { ${call}; } catch(e) {} try { ${b} } catch(e) {}`,
+      );
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'P');
+        f.commit(parent, 'P');
+        const durable = f.committed();
+        let refusal: unknown;
+        try {
+          f.store.applicationReadOnOwner(f.id, f.authority(parent), f.request('record'));
+        } catch (error) {
+          refusal = error;
+        }
+        expect(isTerminalHostError(refusal), label).toBe(true);
+        expect((refusal as Error).message).toMatch(/unported/i);
+        expect(f.pending()).toEqual(durable);
+        expect(f.committed()).toEqual(durable);
+        expect(f.port.calls).toEqual(['commit', 'rebase', 'discard']);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    '7c expired admission returns the borrow without discarding parent SQL: ' + imported,
+    async () => {
+      const f = fixture(imported, 'record', `${a}${trace('unreached')}`);
+      try {
+        const parent = f.own();
+        f.write(parent, 3, 'parent tail');
+        const pending = f.pending();
+        const denied = new StorageError('Fixture authorization expired', 401);
+        let checks = 0;
+        const authority = {
+          ...f.authority(parent),
+          authorize() {
+            if (++checks === 2) throw denied;
+          },
+        };
+        expect(() => f.store.applicationReadOnOwner(f.id, authority, f.request('record'))).toThrow(
+          denied,
+        );
+        expect(f.port.turns).toEqual(['borrow', 'borrow', 'return']);
+        expect(f.pending()).toEqual(pending);
+        expect(f.committed()).toEqual(f.initial);
+        expect(f.session.attributes.trace).toBeUndefined();
+        expect(f.commit(parent, 'authorized parent').auditRows).toBe(1);
+        expect(f.committed()).toEqual(pending);
+        f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(
+    '7c public standalone and picker keep their DTO and real read diagnostics: ' + imported,
+    async () => {
+      const f = fixture(imported, 'record', "throw Error('picker ran BR');", '', {
+        standalone: `S7_PROJECT_TITLE.setValue('standalone AR');`,
+      });
+      try {
+        const pick = f.store.applicationPicker(f.id, record, {});
+        const list = f.store.applicationList(f.id, 'S7_LIST', {});
+        expect(pick).toMatchObject({
+          total: 1,
+          records: [{ key, values: { 'S7_PROJECT.TITLE': 'Header' } }],
+        });
+        expect(list).toMatchObject({
+          total: 1,
+          limit: 2,
+          records: [{ key, values: { 'S7_PROJECT.TITLE': 'standalone AR' } }],
+        });
+        for (const page of [pick, list]) {
+          expect(page).not.toHaveProperty('kind');
+          expect(page).not.toHaveProperty('diagnostics');
+        }
+        for (const read of [
+          () => f.store.applicationPicker(f.id, record, { filters: '{' }),
+          () => f.store.applicationList(f.id, 'S7_LIST', { filters: '{' }),
+        ]) {
+          expect(read).toThrow(
+            expect.objectContaining({ status: 422, message: '検索条件の形式を確認してください。' }),
+          );
+        }
+        expect(f.pending()).toEqual(f.initial);
+        expect(f.committed()).toEqual(f.initial);
       } finally {
         await f.close();
       }

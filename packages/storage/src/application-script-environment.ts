@@ -261,6 +261,7 @@ export function scriptHostEnvironment(
   borrowedXf000 = false,
   aggregateLoadCancel = false,
   ownerEvaluator = false,
+  strictSessionApi = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -866,6 +867,7 @@ export function scriptHostEnvironment(
     __installOwnerCloseSetter(instance,__ownerClose);`
         : ''
     }
+    ${strictSessionApi ? 'const __sessionOwn=Object.hasOwn;' : ''}
     const session = new Proxy({ createTableOperator: ${
       borrowedXf000
         ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
@@ -874,7 +876,9 @@ export function scriptHostEnvironment(
           : 'instance.createTableOperator'
     } }, {
       get(target, name) {
-        if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));
+        if (!${strictSessionApi ? '__sessionOwn' : 'Object.hasOwn'}(target, name)) {
+          ${strictSessionApi ? "__transportRefusal('Unported synchronous read Session API: ' + (typeof name==='string' ? name : '(symbol)'));" : "throw new Error('未対応のSession APIです: ' + String(name));"}
+        }
         return target[name];
       }
     });

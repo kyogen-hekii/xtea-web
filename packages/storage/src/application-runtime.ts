@@ -1011,7 +1011,7 @@ function* batchReadSteps(
       );
     } catch (error) {
       if (!ending || !(error instanceof RecordReadMiss)) throw error;
-      ending.missing();
+      ending.missing(error.message);
       continue;
     }
     if (item.revision !== offer.revision)
@@ -2061,7 +2061,7 @@ function readApplicationRecord(
     );
   } catch (error) {
     if (!ending || !(error instanceof RecordReadMiss)) throw error;
-    ending.missing();
+    ending.missing(error.message);
     return;
   }
   for (const field of table.fields.filter((field) => field.virtual))
@@ -3390,9 +3390,20 @@ type HeaderLoadArgs = [
 function loadHeader(...args: HeaderLoadArgs): AppRecord {
   return runRuleSteps(args[1], loadHeaderSteps(...args));
 }
+function headerReadKeys(fn: ModelFunction, table: ModelTable, key: RecordValues) {
+  const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
+  if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
+    fail('見出しのキーを入力してください。');
+  return keys;
+}
+
+type NativeHeaderLoad = Pick<NativeAggregateLoad, 'isClosing'> & {
+  isClosed?: () => boolean;
+  onFetchedFault?: (error: RuleScriptError) => void;
+};
 function loadHeaderSteps(...args: HeaderLoadArgs): RuleSteps<AppRecord>;
 function loadHeaderSteps(
-  ...args: [...Required<HeaderLoadArgs>, native: Pick<NativeAggregateLoad, 'isClosing'> | undefined]
+  ...args: [...Required<HeaderLoadArgs>, native: NativeHeaderLoad | undefined]
 ): RuleSteps<AppRecord | typeof NO_HEADER_ROW>;
 function* loadHeaderSteps(
   db: DatabaseSync,
@@ -3403,11 +3414,9 @@ function* loadHeaderSteps(
   key: RecordValues,
   readEvents = 'AR',
   scope: RecordValues = {},
-  native?: Pick<NativeAggregateLoad, 'isClosing'>,
+  native?: NativeHeaderLoad,
 ): RuleSteps<AppRecord | typeof NO_HEADER_ROW> {
-  const keys = fn.headerKeys.length ? fn.headerKeys : primaryKey(table);
-  if (Object.keys(key).length !== keys.length || keys.some((field) => key[field] == null))
-    fail('見出しのキーを入力してください。');
+  const keys = headerReadKeys(fn, table, key);
   const prepared = yield [
     table,
     fn,
@@ -3472,18 +3481,28 @@ function* loadHeaderSteps(
   const item = record(db, document, table, rows[0]!);
   for (const field of table.fields.filter((field) => field.virtual))
     item.values[field.id] = prepared[field.id] ?? null;
-  const values = yield* readValueSteps(
-    db,
-    rules,
-    document,
-    table,
-    fn,
-    item.values,
-    undefined,
-    scope,
-    readEvents,
-  );
-  if (native?.isClosing()) return { ...item, values };
+  let values: RecordValues;
+  try {
+    values = yield* readValueSteps(
+      db,
+      rules,
+      document,
+      table,
+      fn,
+      item.values,
+      undefined,
+      scope,
+      readEvents,
+    );
+  } catch (error) {
+    if (!native?.onFetchedFault || !isOrdinaryScriptFault(error)) throw error;
+    // XF300's header helper returns after its catch, not the enclosing tab
+    // reader. Keep the actual fetched/assigned header values across rewind.
+    native.onFetchedFault(error);
+    rules.collectAfterScriptError(table, item.values, scope);
+    return { ...item, values: scope };
+  }
+  if (native?.isClosing() || native?.isClosed?.()) return { ...item, values };
   const displayValues = rules.binaryDisplayValues(scope);
   return {
     ...item,
@@ -5667,42 +5686,81 @@ export function applicationSyncRead(
     request.functionId,
     request.kind === 'batch',
     () => ('key' in request ? request.key : {}),
-    (db, rules, ending) => {
-      const { document, fn, table } = rules.listReadView(db, (view) =>
-        context(view, request.functionId),
-      );
+    (db) => {
+      const ctx = context(db, request.functionId);
+      const { document, fn, table } = ctx;
+      if ('query' in request) {
+        const query = request.query;
+        if (
+          'readSnapshot' in query ||
+          'pagedRead' in query ||
+          'more' in query ||
+          'remember' in query
+        )
+          throw new StorageError('同期読取に保持済み一覧の操作は指定できません。', 422);
+      }
+      let detail: ReturnType<typeof detailContext> | undefined;
+      switch (request.kind) {
+        case 'picker':
+          compileQuery(db, document, table, fn, request.query);
+          break;
+        case 'record':
+          if (fn.type !== 'XF200') headerReadKeys(fn, table, request.key);
+          break;
+        case 'detail':
+          detail = detailContext(db, fn.id, request.detailId);
+          headerReadKeys(fn, table, request.key);
+          // Validate all submitted filters before header or detail BR can write.
+          // The actual read still compiles with its live header/Session values.
+          compileQuery(
+            db,
+            document,
+            detail.table,
+            detailFunction(fn, detail.detail),
+            request.query,
+          );
+          break;
+        case 'aggregate':
+          aggregateContext(db, fn.id);
+          headerReadKeys(fn, table, request.key);
+          break;
+      }
+      return { ...ctx, detail };
+    },
+    (db, rules, ending, { document, fn, table, detail }) => {
       const readHeader = (key: RecordValues) => {
         const item = runRuleSteps(
           rules,
-          loadHeaderSteps(db, rules, document, table, fn, key, 'AR', {}, ending),
+          loadHeaderSteps(
+            db,
+            rules,
+            document,
+            table,
+            fn,
+            key,
+            'AR',
+            {},
+            {
+              ...ending,
+              onFetchedFault: fn.type === 'XF300' ? ending.onFault : undefined,
+            },
+          ),
         );
-        if (item === NO_HEADER_ROW) {
-          ending.missing();
-          return;
-        }
-        if (!ending.isClosing()) return item;
+        if (item === NO_HEADER_ROW) ending.missing('見出しレコードが見つかりません。');
+        else if (!ending.isClosing()) return item;
       };
-      const query = 'query' in request ? request.query : {};
-      if ('readSnapshot' in query || 'pagedRead' in query || 'more' in query || 'remember' in query)
-        throw new StorageError('同期読取に保持済み一覧の操作は指定できません。', 422);
       switch (request.kind) {
         case 'picker':
-          if (!['XF200', 'XF300', 'XF310'].includes(fn.type))
-            fail('単票・見出しの選択機能を指定してください。');
           return runRuleSteps(
             rules,
             applicationListSteps(db, fn.id, request.query, rules, false, true),
           );
         case 'record':
           if (fn.type === 'XF300' || fn.type === 'XF310') return readHeader(request.key);
-          if (fn.type !== 'XF200') fail('単票または見出しの機能を指定してください。');
           return readApplicationRecord(db, rules, document, table, fn, request.key, ending);
         case 'detail': {
-          const detail = rules.listReadView(db, (view) =>
-            detailContext(view, fn.id, request.detailId),
-          );
           const header = readHeader(request.key);
-          if (header) return readApplicationDetailPage(db, rules, detail, header, request.query);
+          if (header) return readApplicationDetailPage(db, rules, detail!, header, request.query);
           return;
         }
         case 'aggregate': {
@@ -5711,7 +5769,7 @@ export function applicationSyncRead(
             loadAggregateSteps(db, rules, fn.id, request.key, undefined, undefined, ending),
           );
           if (result === NO_HEADER_ROW) {
-            ending.missing();
+            ending.missing('見出しレコードが見つかりません。');
             return;
           }
           return result;
