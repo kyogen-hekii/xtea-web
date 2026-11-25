@@ -186,7 +186,7 @@ type BorrowedRuleBinding = Readonly<{
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
 }>;
-type BorrowedListBinding = BorrowedRuleBinding &
+export type BorrowedInvocationBinding = BorrowedRuleBinding &
   Readonly<{ takeDispatchError: () => Error | undefined }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
@@ -271,7 +271,7 @@ const rawReferKey = (sql: string) => 'native:' + sql;
 
 // Reuse the registered operator transport and strict Map wire. List callFunction
 // only adopts the child Map (XF100:870 / XF110:802), without XF000 routing/latch.
-const borrowedListEnvironment = `
+const borrowedInvocationCall = `
       instance.callFunction=function(id) {
         const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
           if(this!==instance) __transportRefusal('Incorrect list call receiver');
@@ -286,7 +286,8 @@ const borrowedListEnvironment = `
             __restoreMapObject(child.parameters,child.graph,'parameters');
           __wireDefine(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')});
         });
-      };
+      };`;
+const borrowedListRefer = `
       let __listReferObjects=new Map();
       const __newReferMap=Map, __referTickets=new WeakMap();
       const __clearListReferObjects=()=>{__listReferObjects=new __newReferMap();};
@@ -367,9 +368,9 @@ export class RuleExecution {
   private ruleBodyTurns = 0;
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
-  private readonly borrowedList?: BorrowedListBinding;
+  private readonly borrowedList?: BorrowedInvocationBinding;
   private get borrowedRules() {
-    return this.borrowedList ?? this.syncRead;
+    return this.borrowedList ?? this.syncRead ?? this.borrowedHeader;
   }
   get ownedSyncRead() {
     return this.syncRead !== undefined;
@@ -384,8 +385,9 @@ export class RuleExecution {
   }
 
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
-    if (this.syncRead && legacy === this.db && !this.closed && !this.terminalHostFailure)
-      return this.syncRead.withView(read);
+    const fixed = this.syncRead ?? this.borrowedHeader;
+    if (fixed && legacy === this.db && !this.closed && !this.terminalHostFailure)
+      return fixed.withView(read);
     if (legacy && !this.borrowedRules) return read(legacy);
     if (!legacy && this.borrowedList && !this.closed && !this.terminalHostFailure)
       return this.borrowedList.withView(read);
@@ -759,9 +761,19 @@ export class RuleExecution {
     private initialReturn?: InitialReturnEdits,
     ownerClose?: OwnerCloseReceivers,
     private readonly registeredProjection?: RegisteredOfferProjection,
-    borrowedList?: BorrowedListBinding,
+    borrowedList?: BorrowedInvocationBinding,
     private readonly syncRead?: SyncReadBinding,
+    private readonly borrowedHeader?: BorrowedInvocationBinding,
   ) {
+    if (
+      borrowedHeader &&
+      (!db ||
+        borrowedList ||
+        syncRead ||
+        !registeredProjection ||
+        ownerClose?.main?.kind !== 'XF300')
+    )
+      throw terminalHostError(new Error('Invalid borrowed header binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
       throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {
@@ -777,8 +789,8 @@ export class RuleExecution {
     } else if (!db) throw terminalHostError(new Error('Missing rule connection.'));
     registeredProjection?.assertReceiver(ownerClose?.main, db);
     this.statementTurn = db && operatorStatementTurn(db);
-    if (syncRead && this.statementTurn)
-      throw terminalHostError(new Error('Mixed synchronous read statement policy.'));
+    if ((syncRead || borrowedHeader) && this.statementTurn)
+      throw terminalHostError(new Error('Mixed read-owner statement policy.'));
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -1281,7 +1293,7 @@ export class RuleExecution {
               return rows;
             }
             case 'dispatchCatch': {
-              const error = borrowedList?.takeDispatchError();
+              const error = (borrowedList ?? this.borrowedHeader)?.takeDispatchError();
               if (!error) break;
               this.signalOwnerClose(this.ownerClose!.main!, { origin: 'native-catch', error });
               return null;
@@ -1490,7 +1502,8 @@ export class RuleExecution {
         return binding.run(text,names);
       }
       ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead)}
-      ${borrowedList ? borrowedListEnvironment : this.syncRead ? syncReadEnvironment : ''}
+      ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
+      ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
@@ -2173,7 +2186,13 @@ export class RuleExecution {
     if (owner?.type === 'XF390') {
       this.reportBinding = scopeId;
       this.dynamicTab = this.reportDetailScopes.has(scope) ? String(scopeId) : null;
-    } else if (owner?.type === 'XF300' && table.id === owner.table) this.dynamicTab = null;
+    } else if (!this.borrowedHeader && owner?.type === 'XF300' && table.id === owner.table) {
+      this.dynamicTab = null;
+    }
+    const header300 = this.borrowedHeader && owner?.type === 'XF300' ? owner : undefined;
+    const header300Phase = !!header300 && this.dynamicTab === null;
+    const header300Table =
+      header300 && this.document.tables.find((item) => item.id === header300.table);
     const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
     if (owner?.type === 'XF310') {
@@ -2193,7 +2212,7 @@ export class RuleExecution {
             db,
             this.document,
             scopeTable,
-            ...(headerTable ? [headerTable] : []),
+            ...((headerTable ?? header300Table) ? [(headerTable ?? header300Table)!] : []),
           ),
           runtimeTableFields(db, this.document, table),
         ] as const,
@@ -2227,8 +2246,14 @@ export class RuleExecution {
             : sourceField(this.document, scopeTable, source);
         const isHeader =
           (!!headerField && (!localField || (scopeTable.id === owner?.table && !reportDetail))) ||
-          (owner?.type === 'XF300' && alias === owner.table);
-        const resolved = localField || headerField;
+          (header300 && header300Table
+            ? !!sourceField(this.document, header300Table, source) &&
+              (header300Phase || !localField)
+            : owner?.type === 'XF300' && alias === owner.table);
+        const resolved =
+          localField ||
+          headerField ||
+          (header300Table && sourceField(this.document, header300Table, source));
         const target = resolved?.table ?? this.document.tables.find((item) => item.id === alias);
         const definition = resolved?.field ?? target?.fields.find((field) => field.id === fieldId);
         if (!definition || !target) return [];
@@ -2273,7 +2298,11 @@ export class RuleExecution {
                         : owner?.type === 'XF110'
                           ? 'detail110'
                           : owner?.type === 'XF300'
-                            ? table.id === owner.table || alias === owner.table
+                            ? (
+                                header300
+                                  ? isHeader
+                                  : table.id === owner.table || alias === owner.table
+                              )
                               ? 'static-header'
                               : 'column'
                             : owner?.type === 'XF310' && !isHeader
@@ -2311,7 +2340,9 @@ export class RuleExecution {
                 );
               })(),
               header: isHeader,
-              headerOwner: isHeader && scopeTable.id === owner?.table && !reportDetail,
+              headerOwner:
+                isHeader &&
+                (header300 ? header300Phase : scopeTable.id === owner?.table && !reportDetail),
               value,
               // Binding a nullable reference placeholder is not a result-set
               // read. A successful lookup explicitly marks the physical read;

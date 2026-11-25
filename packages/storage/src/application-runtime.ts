@@ -3565,6 +3565,14 @@ export class HeaderInvocation {
   private ownsKeyInputMap = false;
   closedAtEntry = false;
 
+  get hasHeader() {
+    return !!this.header;
+  }
+
+  private get headerValues() {
+    return this.native ? this.headerScope : this.header.values;
+  }
+
   /** XF300.java:1184–1190: script cancellation closes this owner. The guest
    * owns the immediate01 mutation, including any subsequent script override. */
   requestClose() {
@@ -3578,6 +3586,10 @@ export class HeaderInvocation {
     transfer?: MapTransfer,
     private checkRead?: (offer: HeaderReadDialog) => Promise<ExecutionReply>,
     private inputKeys?: (offer: ScriptDialog, fields: ModelField[]) => Promise<ExecutionReply>,
+    private readonly native?: Readonly<{
+      rules: () => RuleExecution;
+      onFault: (error: RuleScriptError) => void;
+    }>,
   ) {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
@@ -3595,7 +3607,8 @@ export class HeaderInvocation {
     const supplied = suppliedHeaderKeys(table, headerKeyFields(fn, table), parameters);
     this.key = supplied.key;
     this.initialKeys = supplied;
-    this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
+    this.rules = native?.rules() ?? new RuleExecution(db, document, fn.id, parameters, transfer);
+    if (native) this.tabs = headerRestrictions(fn, {}).tabs;
   }
 
   close() {
@@ -3607,10 +3620,31 @@ export class HeaderInvocation {
   private async readHeader() {
     const { document, fn, table } = this.ctx;
     this.rules.setDynamicTab(null);
-    this.header = await runRuleStepsAsync(
+    let fetchedFault = false;
+    const loaded = await runRuleStepsAsync(
       this.rules,
-      loadHeaderSteps(this.db, this.rules, document, table, fn, this.key, 'AR', this.headerScope),
+      loadHeaderSteps(
+        this.db,
+        this.rules,
+        document,
+        table,
+        fn,
+        this.key,
+        'AR',
+        this.headerScope,
+        this.native && {
+          isClosing: () => this.closedAtEntry,
+          onFetchedFault: (error) => {
+            fetchedFault = true;
+            this.native!.onFault(error);
+          },
+        },
+      ),
     );
+    if (loaded === NO_HEADER_ROW) throw new StorageError('見出しレコードが見つかりません。', 404);
+    this.header = loaded;
+    // The fetched helper's catch exits before it consumes the tab/button controls.
+    if (fetchedFault) return;
     const controls = headerRestrictions(fn, this.rules.parameterMap());
     this.tabs = controls.tabs;
     this.disabled = controls.disabledButtons;
@@ -3683,6 +3717,10 @@ export class HeaderInvocation {
         await this.readHeader();
         return;
       } catch (error) {
+        if (this.native && isOrdinaryScriptFault(error)) {
+          this.native.onFault(error);
+          return;
+        }
         if (!(error instanceof StorageError) || error.status !== 404) throw error;
         if (!supplied.required) {
           this.closeEntry();
@@ -3695,7 +3733,7 @@ export class HeaderInvocation {
 
   async open() {
     await this.read();
-    if (this.closedAtEntry) return '';
+    if (this.closedAtEntry || (this.native && !this.header)) return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -4112,7 +4150,7 @@ export class HeaderInvocation {
     fail('このボタンには呼出先がありません。');
   }
 
-  async query(query: ExecuteQuery): Promise<AppPage> {
+  async query(query: ExecuteQuery) {
     this.validateFilterQuery(query);
     // Browser/API searches remain forbidden for disabled tabs. Internal original-driver flows use
     // listTab instead because processRow lists its selected tab without an enabled check.
@@ -4120,7 +4158,19 @@ export class HeaderInvocation {
     return this.queryCurrentTab(query);
   }
 
-  private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage> {
+  private async queryCurrentTab(query: ExecuteQuery): Promise<AppPage | undefined> {
+    try {
+      return await this.readCurrentTab(query);
+    } catch (error) {
+      if (!this.native || !isOrdinaryScriptFault(error)) throw error;
+      this.native.onFault(error);
+      this.clearTab(this.tab);
+    } finally {
+      if (this.native) this.rules.setDynamicTab(null);
+    }
+  }
+
+  private async readCurrentTab(query: ExecuteQuery): Promise<AppPage> {
     query = {
       ...query,
       // Omitted identity is an existing owner/page request, not an implicit search.
@@ -4196,7 +4246,7 @@ export class HeaderInvocation {
         table,
         detailFunction(fn, detail),
         { ...query, offset: 0, more: undefined },
-        detailCondition(headerTable, table, detail, this.header.values),
+        detailCondition(headerTable, table, detail, this.headerValues),
         true,
       ).retainedOrder;
       const sorted = { ...all, records: selectEvaluated(all.records, ordering, 0, -1).records };
@@ -4231,9 +4281,7 @@ export class HeaderInvocation {
         'BR',
         '',
         undefined,
-        {
-          ...this.header.values,
-        },
+        { ...this.headerValues },
         undefined,
         true,
         'QUERY',
@@ -4263,7 +4311,7 @@ export class HeaderInvocation {
     let fromRow = continuation ? all!.readCount! : 0;
     let records: AppRecord[] = continuation ? [...all!.records] : [];
     let page!: AppPage;
-    const condition = detailCondition(headerTable, table, detail, this.header.values);
+    const condition = detailCondition(headerTable, table, detail, this.headerValues);
     if (!continuation) {
       this.readSnapshots.get(this.tab)?.clear();
       this.readSnapshots.set(this.tab, new ListReadSnapshot());
@@ -4290,7 +4338,7 @@ export class HeaderInvocation {
           scoped,
           { ...readQuery, offset: fromRow },
           condition,
-          this.header.values,
+          this.headerValues,
           false,
           countUnit || -1,
           false,
@@ -4339,11 +4387,11 @@ export class HeaderInvocation {
       await this.rules.evaluateAsync(
         headerTable,
         fn,
-        localValues(headerTable, this.header.values),
+        localValues(headerTable, this.headerValues),
         'AR',
         'AS()',
         undefined,
-        this.header.values,
+        this.headerValues,
       );
     // XF300:1719–1733: AS precedes the working-row sort. Physical OrderBy remains
     // the original SQL order, even if AR changed those cells' displayed values.

@@ -671,6 +671,8 @@ type BorrowedXf000Options = Readonly<{
   ) => TableOperatorConstruction;
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** Explicit host registration for the retained XF300 owner (direct or nested). */
+  header?: (turn: Readonly<{ stepId: string; dialog: ScriptDialog }>) => Promise<ExecutionReply>;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -1097,7 +1099,11 @@ export class BorrowedXf000Execution {
     if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
-    if ((selection && adapter) || (fn.type !== 'XF000' && !selection && (!parent || !adapter)))
+    const header = fn.type === 'XF300' && this.#options.header;
+    if (
+      ((selection || header) && adapter) ||
+      (fn.type !== 'XF000' && !selection && !header && (!parent || !adapter))
+    )
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
@@ -1132,9 +1138,11 @@ export class BorrowedXf000Execution {
         return await this.#openConsole(frame, fn, timer.kind, input, transfer);
       const result = await (selection
         ? this.#selection(frame, fn, input, transfer, selection)
-        : adapter
-          ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
-          : this.#frame(frame, fn, input, transfer));
+        : header
+          ? this.#header(frame, fn, input, transfer, header)
+          : adapter
+            ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+            : this.#frame(frame, fn, input, transfer));
       validateReturnMap(result.returnMap, fn.id);
       this.#returnBorrow(frame);
       return result;
@@ -2111,6 +2119,239 @@ export class BorrowedXf000Execution {
       throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
     wait.epoch = undefined;
     if (outcome.kind !== 'resumed') return this.#outcomeError('console admission', outcome);
+  }
+
+  async #header(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['header']>,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const db = this.#manual(frame, (view) => view);
+    const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
+    const withView = <T>(read: (view: DatabaseSync) => T) => {
+      this.#authorize('dispatch', fn.id);
+      return this.#manual(bound, (view) => {
+        try {
+          authorizeConnection(view);
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+        return read(view);
+      });
+    };
+    withView((view) => this.#assertCommitView(view));
+    let closeSignalled = false;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const close = new OwnerClose(
+      'XF300',
+      (signal) => {
+        if (signal.origin === 'operator-constructor') append(this.#diagnostics, signal.diagnostic);
+        if (signal.origin === 'native-catch') append(this.#diagnostics, signal.error.message);
+        // XF300:1147–1182 hides and rewinds but leaves isClosing unchanged.
+        this.#rewind(bound);
+        closeSignalled = true;
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    let header: HeaderInvocation | undefined;
+    const wait = async (dialog: ScriptDialog) => {
+      withView(() => {});
+      const stepId = randomUUID();
+      const waiting = coordinator.wait(frame.owner, { stepId });
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('header wait', waiting);
+      const step = { stepId, epoch: waiting.retained.epoch };
+      let reply: ExecutionReply;
+      try {
+        reply = await present({ stepId, dialog: structuredClone(dialog) });
+        this.#authorize('dispatch', fn.id);
+      } catch (cause) {
+        const error = this.#terminal(cause);
+        const resumed = coordinator.resume(frame.owner, step);
+        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+        else if (resumed.kind === 'terminal') this.#outcomeError('header wait failure', resumed);
+        throw error;
+      }
+      const resumed = coordinator.resume(frame.owner, step);
+      if (resumed.kind !== 'resumed') throw this.#outcomeError('header resume', resumed);
+      withView(() => {});
+      if (reply.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
+      return reply;
+    };
+    try {
+      const invocation = (header = new HeaderInvocation(
+        db,
+        fn.id,
+        parameters,
+        transfer,
+        wait,
+        wait,
+        {
+          rules: () =>
+            new RuleExecution(
+              db,
+              document,
+              fn.id,
+              parameters,
+              transfer,
+              undefined,
+              { main: close },
+              projection,
+              undefined,
+              undefined,
+              {
+                withView,
+                classify: (view, request) => classifyOperator(view, document, request),
+                takeDispatchError: () => {
+                  const error = dispatchError;
+                  dispatchError = undefined;
+                  return error;
+                },
+              },
+            ),
+          onFault: (error) => {
+            this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind
+            header!.rules.signalOwnerClose(close, { origin: 'native-catch', error });
+          },
+        },
+      ));
+      const { rules } = invocation;
+      rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+      const snapshot = (): BorrowedReturn => {
+        withView(() => {});
+        const maps = rules.snapshotMaps(true);
+        const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+        return { ...maps, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
+      };
+      const finish = async (exit = false) => {
+        if (exit) rules.mergeReturnMap({ RETURN_TO: '' });
+        const maps = snapshot();
+        if (!maps.normalErrorReturn)
+          await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        return maps;
+      };
+      // Do not inherit the CHECK-only child restriction from the fixed-view guard.
+      const child = (id: string, input: ScriptParameters, graph?: MapTransfer) =>
+        this.#invoke(id, () => input, frame, graph);
+      await rules.enableAsync(async ({ action, args }) => {
+        try {
+          withView(() => {});
+          switch (action) {
+            case 'call':
+            case 'sessionCall':
+              try {
+                return await child(
+                  String(args[0]),
+                  readCallWireParameters(args[1]),
+                  args[2] as MapTransfer,
+                );
+              } catch (error) {
+                if (action !== 'call' || !(error instanceof NativeFunctionDispatchError))
+                  throw error;
+                dispatchError = error; // apply the setter on the resumed guest stack
+                return null;
+              }
+            case 'commit':
+              snapshot();
+              await this.#commit(bound);
+              return null;
+            case 'rollback':
+              this.#rewind(bound);
+              return null;
+            case 'cancel':
+              invocation.requestClose();
+              if (args[0]) append(this.#logs, String(args[0]));
+              return null;
+            case 'log':
+            case 'status':
+              append(this.#logs, String(args[0] ?? ''));
+              return null;
+            default:
+              throw unportedBorrow('XF300 ' + action);
+          }
+        } catch (error) {
+          if (error instanceof NativeFunctionDispatchError) throw error;
+          throw this.#terminal(error);
+        }
+      });
+      let message = await invocation.open();
+      if (invocation.closedAtEntry) return await finish();
+      // A replaced code can reach the first show with initialized data. A hide
+      // after show ends that modal turn; it never becomes another offer.
+      for (let first = true; ; first = false) {
+        if (invocation.closedAtEntry) return await finish();
+        const maps = snapshot();
+        if (!invocation.hasHeader || (closeSignalled && (!first || maps.normalErrorReturn)))
+          return maps;
+        closeSignalled = false;
+        const reply = await wait(invocation.dialog(message));
+        if (reply.cancel) return await finish(true);
+        if (reply.action === 'headerTab') {
+          await invocation.selectTab(reply.source!);
+          message = '';
+        } else if (reply.action === 'headerQuery') {
+          await invocation.query(reply.query!);
+          message = '';
+        } else if (reply.action === 'headerCheck' && reply.selection) {
+          invocation.toggleCheck(reply.selection);
+        } else if (reply.action === 'headerRows' && reply.selections) {
+          if (invocation.rowsReturn(reply.selections)) return await finish();
+        } else {
+          const activeGraph = rules.mapGraph();
+          const button =
+            reply.action === 'headerButton' ? invocation.button(reply.source!) : undefined;
+          if (button?.action === 'EXIT') return await finish(true);
+          const row =
+            reply.action === 'headerRow' && reply.selection
+              ? invocation.rowAction(reply.selection)
+              : undefined;
+          if (row && !row.call) return await finish();
+          const linked =
+            reply.action === 'headerLink' && reply.selection
+              ? invocation.linkedAction(reply.source!, reply.selection)
+              : undefined;
+          const prompt =
+            reply.action === 'headerPrompt'
+              ? invocation.filterPrompt(reply.source!, reply.values)
+              : undefined;
+          const target = row?.call ?? linked ?? prompt ?? (button && invocation.target(button.id));
+          if (!target) throw new StorageError('Invalid XF300 header reply.', 422);
+          if (prompt) invocation.retainFilterInput(prompt);
+          const shared = button?.action === 'ADD';
+          const returned = await child(target.functionId, target.parameters, {
+            ...activeGraph,
+            parametersMapId: shared ? activeGraph.parametersMapId : undefined,
+          });
+          if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
+            rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
+          else rules.applyGraph(returned.graph);
+          if (returned.normalErrorReturn && !prompt) continue;
+          const shouldClose = row
+            ? await invocation.afterRowChild(returned.returnMap, returned.graph)
+            : linked
+              ? invocation.afterLinkedChild(returned.returnMap)
+              : prompt
+                ? invocation.applyFilterPrompt(prompt, returned.returnMap)
+                : await invocation.afterChild(button!.action, returned.returnMap);
+          if (closeSignalled) return snapshot();
+          if (shouldClose) return await finish();
+          if (!linked) message = listChildMessage(returned.returnMap);
+        }
+      }
+    } finally {
+      try {
+        projection.close();
+      } finally {
+        header?.close();
+      }
+    }
   }
 
   async #selection(
