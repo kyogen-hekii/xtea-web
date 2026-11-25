@@ -128,7 +128,10 @@ type FieldState = {
   valueList: string[] | null;
 };
 
-export type InsertKeyChoice = { value: string | null; code: string };
+export type InsertKeySelector = {
+  kind: 'choice' | 'checkbox' | 'fyear' | 'mseq' | 'ymonth';
+  items: { value: string | null; code: string }[];
+};
 
 type BindingEntry = {
   definition: ModelField;
@@ -662,8 +665,11 @@ export class RuleExecution {
           const inherited=spec.header && !spec.headerOwner && __headerCells[key] && __headerCells[key]!==cell;
           if (!cell) {
             cell=cells[key]=inherited ? __headerCells[key] : new ScriptField(spec.definition,spec.table,spec.alias,spec.kind,spec.locked,spec.permanent,spec.controls);
-            const insertChoices=__insertKeyChoices[spec.alias+'.'+spec.definition.id];
+            const insertSource=spec.alias+'.'+spec.definition.id;
+            const insertChoices=__insertKeyChoices[insertSource];
             if(insertChoices) __initInsertKeyCombo(cell,insertChoices);
+            if(__recordKeyTextSources[insertSource]) __weakSetAdd(__recordKeyText,cell);
+            if(__recordKeyListLinks[insertSource]) __weakMapSet(__unretainedListKeySetter,cell,insertSource);
             // Native byte snapshots must be captured after owner/report flags
             // and the current object have been initialized, not from wire text.
             if (!inherited && !__arrayIncludes(['BYTEA','BINARY','VARBINARY','BLOB','CLOB'],spec.definition.type)) cell.capturePrevious(spec.previous,spec.read ?? true);
@@ -1561,31 +1567,18 @@ export class RuleExecution {
     }`).dispose();
   }
 
-  /** Configured only by the retained XF200 owner for its static INSERT key controls. */
-  configureInsertKeyChoices(choices: Record<string, InsertKeyChoice[]>, editing: boolean) {
-    if (!Object.keys(choices).length) return;
+  /** Retained XF200 only: configure before the first binding of the fields. */
+  configureInsertKeyChoices(
+    choices: Record<string, InsertKeySelector>,
+    textKeys: string[],
+    listKeyLinks: string[],
+  ) {
+    if (!Object.keys(choices).length && !textKeys.length && !listKeyLinks.length) return;
+    const textSources = Object.fromEntries(textKeys.map((source) => [source, true]));
+    const listSources = Object.fromEntries(listKeyLinks.map((source) => [source, true]));
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.trustedExpression`(__insertKeyChoices=${choices},__insertKeyEditing=${editing})`.dispose();
-  }
-
-  /** COPY uses the same components as DISPLAY; promote their selected values
-   * to the editable draft without re-selecting via a raw-text rebind. */
-  beginInsertKeyChoiceEditing(scope: RecordValues) {
-    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const selected = this.stringResult(
-      () => this.trustedExpression`(()=> {
-      __insertKeyEditing=true;
-      const cells=__scopes[${this.id(scope)}], values=Object.create(null);
-      const sources=Object.keys(__insertKeyChoices);
-      for(let i=0;i<sources.length;i++) {
-        const source=sources[i],cell=cells?.[source.replace('.','_')];
-        const selected=cell && __weakMapGet(__insertKeyCombos,cell)?.selected;
-        if(selected)values[source]=cell.raw=selected.value;
-      }
-      return __hostWireJSON(values);
-    })()`,
-    );
-    Object.assign(scope, JSON.parse(selected) as RecordValues);
+    this
+      .trustedExpression`(__insertKeyChoices=${choices},__recordKeyTextSources=${textSources},__recordKeyListLinks=${listSources})`.dispose();
   }
 
   /** XF200.fetchTableRecord explicitly assigns arguments before BR and
@@ -1609,7 +1602,7 @@ export class RuleExecution {
     const assigned = this.applyInsertKeyChoices(
       scope,
       Object.fromEntries(fields.map(({ id }) => [table.id + '.' + id, values[id] ?? null])),
-      from === 'parameters' ? 'assignment' : 'resultSet',
+      from === 'parameters' ? 'argument' : 'resultSet',
     );
     return {
       ...values,
@@ -1625,7 +1618,7 @@ export class RuleExecution {
   applyInsertKeyChoices(
     scope: RecordValues,
     values: RecordValues,
-    origin: 'selection' | 'assignment' | 'resultSet',
+    origin: 'selection' | 'assignment' | 'argument' | 'resultSet' | 'default' | 'internal',
   ): RecordValues {
     const entries = Object.entries(values).map(([source, value]) => [
       source,
@@ -1637,18 +1630,27 @@ export class RuleExecution {
     const selected = this.stringResult(
       () => this.trustedExpression`(()=> {
       const cells=__scopes[${this.id(scope)}], entries=${entries}, values=Object.create(null);
-      const direct=${origin === 'selection'}, resultSet=${origin === 'resultSet'};
+      const origin=${origin};
       for(let i=0;i<entries.length;i++) {
         const entry=entries[i], cell=cells?.[entry[1]];
         const combo=cell && __weakMapGet(__insertKeyCombos,cell);
-        if(!combo)continue;
-        if(cell.valueList) {
-          combo.selected=undefined;
-          cell.raw=entry[2];
-        } else if(direct)__selectInsertKeyCombo(cell,combo,entry[2]);
-        else __assignInsertKeyCombo(cell,combo,entry[2],resultSet);
-        if(resultSet)cell.ruleAssigned=false;
-        if(__insertKeyEditing)values[entry[0]]=cell.raw;
+        if(!combo) {
+          if(cell && __activeRecordKeyText(cell)) {
+            const value=entry[2];
+            if(origin!=='selection' || value===cell.raw || !cell.valueList?.length || __arrayIncludes(cell.valueList,value))
+              values[entry[0]]=cell.raw=origin==='selection' ? value : cell.detailTrim(value ?? '');
+          }
+          continue;
+        }
+        if(origin==='default')__resetInsertKeyCombo(cell,combo);
+        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2]);
+        else {
+          const value=origin==='internal' ? combo.selected?.code ?? ''
+            : origin==='argument' && entry[2]===null ? cell.getNullValue() : entry[2];
+          __assignInsertKeyCombo(cell,combo,value,origin==='resultSet');
+        }
+        if(origin==='resultSet')cell.ruleAssigned=false;
+        values[entry[0]]=cell.raw;
       }
       return __hostWireJSON(values);
     })()`,
@@ -1669,6 +1671,11 @@ export class RuleExecution {
         const source=sources[i],cell=cells?.[source.replace('.','_')];
         const combo=cell && __weakMapGet(__insertKeyCombos,cell);
         result[source]=combo?.selected?.code ?? null;
+      }
+      const text=Object.keys(__recordKeyTextSources);
+      for(let i=0;i<text.length;i++) {
+        const source=text[i],cell=cells?.[source.replace('.','_')];
+        if(cell && __activeRecordKeyText(cell))result[source]=cell.raw ?? '';
       }
       return __hostWireJSON(result);
     })()`,

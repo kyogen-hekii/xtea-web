@@ -934,7 +934,9 @@ test.each(['XF100', 'XF110', 'XF300'] as const)(
       });
       state = await h.reply(state, {
         action: 'save',
-        values: { 'CHILD.NEGZERO': '-0.0', 'CHILD.INF': 'Infinity' },
+        // These are actual checkbox choices, not numeric setters (the latter
+        // filter a declared NaN false code to empty text during initialization).
+        values: { 'CHILD.NEGZERO': '-0.0', 'CHILD.NAN': 'NaN', 'CHILD.INF': 'Infinity' },
       });
       expect(state.status, state.error).toBe('waiting');
       expect(state.commits).toBe(1);
@@ -994,13 +996,13 @@ test.each([false, true])(
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
-        script('set-code', 'BC', `if(CODES_ID.getValue()===1) CODES_KU.setValue(' B ');`),
+        script('set-code', 'BC', `if(CODES_ID.getValue()===1) CODES_KU.setValue(' B\u00a0 ');`),
         script(
           'check',
           'AC',
           `
         var r=instance.returnMap;
-        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ' || r.get('KU')!=='B')
+        if(r.get('YR')!=='9999' || r.get('PICK')!=='B' || r.get('SPACE')!=='A ' || r.get('KU')!=='B\u00a0')
           throw Error('changed selected code');
       `,
         ),
@@ -1014,7 +1016,7 @@ test.each([false, true])(
     try {
       for (const [code, label, order] of [
         ['A', 'First', '1'],
-        ['B', 'Second', '2'],
+        ['B\u00a0', 'Second', '2'],
       ] as const)
         h.store.writeApplicationRecord(h.projectId, 'SEED_VARIANTS', 'create', {
           definitionRevision: 1,
@@ -1040,8 +1042,9 @@ test.each([false, true])(
         YR: '9999',
         PICK: 'B',
         SPACE: 'A ',
-        KU: 'B',
+        KU: 'B\u00a0',
       });
+      expect(h.rows('CODES')[0]?.KU).toBe('B\u00a0');
     } finally {
       await h.close();
     }
@@ -1119,7 +1122,7 @@ test.each([
       if (picked === undefined) {
         h.store.writeApplicationRecord(h.projectId, 'CODE_FORM', 'create', {
           definitionRevision: 1,
-          values: { ID: '2', SPACE: 'A ' },
+          values: { ID: '2', SPACE: 'A' },
         });
         state = await h.start('CALLER', { ID: 2, SPACE: 'A ' });
         state = await h.reply(state, { action: 'copy' });
@@ -1159,6 +1162,189 @@ function keyComboDialog(state: ExecutionState): RecordDialog {
 }
 
 const comboDraft = { 'T.ID': '1', 'T.CODE': ' A' };
+
+function comboCaller(table: ModelTable) {
+  const root = newFunction('CALLER', table, 'XF000');
+  root.table = '';
+  root.scripts = [
+    script(
+      'call',
+      'execute',
+      `
+    instance.callFunction('FORM');
+    instance.returnMap.put('CALLER_CODE', instance.returnMap.get('CODE'));
+  `,
+    ),
+  ];
+  return root;
+}
+
+test.each([
+  {
+    name: 'VALUES default keeps its leading blank',
+    options: '',
+    picked: undefined,
+    expected: ' A',
+  },
+  {
+    name: 'PROMPT_LIST initialization re-selects',
+    options: 'PROMPT_LIST',
+    picked: undefined,
+    expected: 'A',
+  },
+  {
+    name: 'a later direct selection is not reinitialized',
+    options: 'PROMPT_LIST',
+    picked: ' A',
+    expected: ' A',
+  },
+  {
+    name: 'NBSP survives the initialization setter',
+    options: 'PROMPT_LIST',
+    picked: undefined,
+    expected: '\u00a0A',
+    first: '\u00a0A',
+  },
+])('RV-u4-08: $name', async ({ options, picked, expected, first = ' A' }) => {
+  const h = createHarness('U4InitCombo', true, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+    code.attributes.TypeOptions = `VALUES(${first};A;A\u00a0)`;
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID', 'CODE'] }];
+    table.scripts = [
+      script(
+        'initial',
+        'BC',
+        `if(T_ID.getValue()===0) instance.returnMap.put('INITIAL_CODE', T_CODE.getValue());`,
+        'BR()',
+      ),
+      script(
+        'after',
+        'AC',
+        `
+        instance.returnMap.put('PUBLISHED', instance.returnMap.get('CODE'));
+        instance.returnMap.put('AC_CODE', T_CODE.getValue());
+        instance.returnMap.put('CODE', T_CODE.getValue());
+      `,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.fields.find(({ source }) => source === 'T.CODE')!.options = options;
+    doc.tables.push(table);
+    doc.functions.push(form, comboCaller(table));
+  });
+  try {
+    const state = await h.start('CALLER');
+    const initial = options && first === ' A' ? 'A' : first;
+    expect(keyComboDialog(state).values['T.CODE']).toBe(initial);
+    const done = await h.reply(state, {
+      action: 'save',
+      values: { 'T.ID': '1', ...(picked === undefined ? {} : { 'T.CODE': picked }) },
+    });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      INITIAL_CODE: initial,
+      CODE: expected,
+      PUBLISHED: expected,
+      AC_CODE: expected,
+      CALLER_CODE: expected,
+    });
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: expected.padEnd(8) }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([
+  { name: 'DISPLAY and COPY', args: { CODE: ' A' }, mode: 'copy', expected: 'A' },
+  {
+    name: 'qualified fetch wins over initial unqualified setter',
+    args: { CODE: 'A', 'T.CODE': '\u00a0A' },
+    mode: 'copy',
+    expected: '\u00a0A',
+  },
+  {
+    name: 'direct EDIT',
+    args: { CODE: ' A', INSTANCE_MODE: 'EDIT' },
+    mode: 'update',
+    expected: 'A',
+  },
+  { name: 'DISPLAY and DELETE', args: { CODE: ' A' }, mode: 'delete', expected: 'A' },
+] as const)(
+  'RV-u4-09: $name looks up the component-selected row',
+  async ({ args, mode, expected }) => {
+    const h = createHarness('U4FetchCombo', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A;\u00a0A)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('NOTE', 'Note')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID', 'CODE'] }];
+      table.scripts = [
+        script('before', 'BR', `instance.returnMap.put('BR_CODE', T_CODE.getValue());`),
+        script('read', 'AR', `instance.returnMap.put('AR_CODE', T_CODE.getValue());`, 'AR()'),
+        ...['AC', 'AU', 'AD'].map((event) =>
+          script(
+            'end' + event,
+            event,
+            `
+        instance.returnMap.put('END_CODE', T_CODE.getValue());
+        instance.returnMap.put('END_NOTE', T_NOTE.getValue());
+      `,
+          ),
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'), comboCaller(table));
+    });
+    try {
+      for (const code of ['A', ' A', '\u00a0A'])
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { ID: '1', CODE: code, NOTE: JSON.stringify(code) },
+        });
+      let state = await h.start('CALLER', { ID: 1, ...args });
+      expect(keyComboDialog(state).values).toMatchObject({
+        'T.CODE': expected,
+        'T.NOTE': JSON.stringify(expected),
+      });
+      if (mode === 'copy') {
+        state = await h.reply(state, { action: 'copy' });
+        expect(keyComboDialog(state).values['T.NOTE']).toBe(JSON.stringify(expected));
+        state = await h.reply(state, { action: 'save', values: { 'T.ID': '2' } });
+      } else if (mode === 'update') {
+        state = await h.reply(state, { action: 'save', values: { 'T.NOTE': 'updated' } });
+      } else {
+        state = await h.reply(state, { action: 'delete' });
+        expect(state.pending?.dialog.kind).toBe('option');
+        state = await h.reply(state, { choice: 0 });
+      }
+      expect(state.status, state.error ?? state.pending?.dialog.message).toBe('completed');
+      expect(state.result).toMatchObject({
+        RETURN_CODE: mode === 'copy' ? '10' : mode === 'update' ? '20' : '30',
+        BR_CODE: expected,
+        AR_CODE: expected,
+        END_CODE: expected,
+        END_NOTE: mode === 'update' ? 'updated' : JSON.stringify(expected),
+        CALLER_CODE: mode === 'copy' ? expected : args.CODE,
+      });
+      const rows = h.rows('T');
+      expect(rows.find((row) => row.ID === 1n && row.CODE === ' A'.padEnd(8))?.NOTE).toBe(
+        JSON.stringify(' A'),
+      );
+      if (mode === 'copy')
+        expect(rows.find((row) => row.ID === 2n)).toMatchObject({
+          CODE: expected.padEnd(8),
+          NOTE: JSON.stringify(expected),
+        });
+      else if (mode === 'update')
+        expect(rows.find((row) => row.CODE === 'A'.padEnd(8))?.NOTE).toBe('updated');
+      else expect(rows.some((row) => row.CODE === 'A'.padEnd(8))).toBe(false);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test.each([
   'INSERT and AC',
@@ -1322,7 +1508,7 @@ test.each([
     if (point === 'BC reference phases' || point === 'BC assignment')
       seed('REF_SEED', { ID: '1', LABEL: 'read during BC' });
     if (point === 'BU/AU in EDIT') {
-      seed('FORM', { ID: '2', CODE: ' A' });
+      seed('FORM', { ID: '2', CODE: 'A' });
       let state = await h.start('CALLER', { ID: 2, CODE: ' A' });
       state = await h.reply(state, { action: 'edit' });
       expect(keyComboDialog(state).controls['T.CODE']?.editable).toBe(false);
@@ -1461,6 +1647,296 @@ test('RV-u4-07: generated keys assign their combo before INSERT and reset explic
     await h.close();
   }
 });
+
+test('XF200 duplicate check reads the function-key combo, not the argument or physical PK', async () => {
+  const h = createHarness('U4SelectorDuplicates', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const code = makeField('CODE', 'Code', 'VARCHAR', 8, false);
+    code.attributes.TypeOptions = 'VALUES(A; A;A ;A\u00a0)';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script('bc', 'BC', `if(T_ID.getValue()===2) T_CODE.setValue(' A');`),
+      script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'CODE';
+    doc.tables.push(table);
+    doc.functions.push(form, comboCaller(table));
+  });
+  try {
+    h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+      definitionRevision: 1,
+      values: { ID: '1', CODE: 'A' },
+    });
+    let state = await h.start('CALLER');
+    state = await h.reply(state, { action: 'check', values: { 'T.ID': '2', 'T.CODE': ' A' } });
+    expect(keyComboDialog(state).message).toContain('重複');
+    expect(keyComboDialog(state).values['T.CODE']).toBe('A');
+    state = await h.reply(state, { action: 'save' });
+    expect(keyComboDialog(state).message).toContain('重複');
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: 'A' }]);
+    const done = await h.reply(state, { action: 'save', values: { 'T.ID': '3', 'T.CODE': 'A ' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      RETURN_CODE: '10',
+      CODE: 'A ',
+      AC_CODE: 'A ',
+      CALLER_CODE: 'A ',
+    });
+    expect(h.rows('T')).toMatchObject([
+      { ID: 1n, CODE: 'A' },
+      { ID: 3n, CODE: 'A ' },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each(['checkbox', 'text list'] as const)(
+  'XF200 %s distinguishes the backing value from programmatic combo selection',
+  async (kind) => {
+    const h = createHarness('U4SelectorBackingText', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      if (kind === 'checkbox') code.attributes.TypeOptions = 'BOOLEAN(A; A)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          kind === 'checkbox'
+            ? `if(T_ID.getValue()===1) { T_CODE.setValueList(['not an XFTextField']); T_CODE.setValue(' A '); }`
+            : `if(T_ID.getValue()===0) T_CODE.setValueList([' A','A','A ','A\\u00a0']);
+           if(T_ID.getValue()===2) {T_CODE.setValueList(null); T_CODE.setValue(' A ');}`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      doc.tables.push(table);
+      doc.functions.push(form, comboCaller(table));
+    });
+    try {
+      const state = await h.start('CALLER');
+      expect(keyComboDialog(state).values['T.CODE']).toBe(' A');
+      const done = await h.reply(state, {
+        action: 'save',
+        values: { 'T.ID': '1', ...(kind === 'text list' ? { 'T.CODE': 'A ' } : {}) },
+      });
+      const value = kind === 'checkbox' ? ' A ' : 'A ';
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '10',
+        CODE: value,
+        AC_CODE: value,
+        CALLER_CODE: value,
+      });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: value.padEnd(8) }]);
+      if (kind === 'text list') {
+        const reset = await h.reply(await h.start('CALLER'), {
+          action: 'save',
+          values: { 'T.ID': '2', 'T.CODE': 'A\u00a0' },
+        });
+        expect(reset.status, reset.error ?? reset.pending?.dialog.message).toBe('completed');
+        expect(reset.result).toMatchObject({ CODE: 'A', AC_CODE: 'A', CALLER_CODE: 'A' });
+      }
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test('XF200 calendar setters update the actual FYEAR/YMONTH/MSEQ key components', async () => {
+  const h = createHarness('U4CalendarSelectors', false, (doc) => {
+    const table = newTable('T', 'Record');
+    const year = makeField('YR', 'Fiscal year', 'CHAR', 4, false);
+    const month = makeField('YM', 'Year/month', 'CHAR', 6, false);
+    const seq = makeField('SEQ', 'Month sequence', 'INTEGER', 4, false);
+    year.attributes.TypeOptions = 'FYEAR';
+    month.attributes.TypeOptions = 'YMONTH';
+    seq.attributes.TypeOptions = 'MSEQ';
+    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), year, month, seq];
+    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+    table.scripts = [
+      script(
+        'bc',
+        'BC',
+        `if(T_ID.getValue()===1) { T_YR.setValue(' 9999 '); T_YM.setValue(' ２０２６02 '); T_SEQ.setValue('02'); }`,
+      ),
+      script(
+        'ac',
+        'AC',
+        `instance.returnMap.put('READS', [T_YR.getValue(),T_YM.getValue(),T_SEQ.getValue()]);`,
+      ),
+    ];
+    const form = newFunction('FORM', table, 'XF200');
+    form.attributes.KeyFields = 'ID;YR;YM;SEQ';
+    doc.tables.push(table);
+    doc.functions.push(form);
+  });
+  try {
+    const done = await h.reply(await h.start('FORM'), { action: 'save', values: { 'T.ID': '1' } });
+    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+    expect(done.result).toMatchObject({
+      YR: '9999',
+      YM: '202602',
+      SEQ: 2,
+      READS: ['9999', '202602', 2],
+    });
+    expect(h.rows('T')).toMatchObject([{ ID: 1n, YR: '9999', YM: '202602', SEQ: 2n }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test.each([' A', 'A\u00a0', null])(
+  'XF200 PROMPT_CALL setter passes %j to a distinct fixed key only on a present 00 reply',
+  async (replyCode) => {
+    const h = createHarness('U4PromptKeySetter', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A;A\u00a0)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, newField('ASK', 'Ask')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('ac', 'AC', `instance.returnMap.put('AC_CODE', T_CODE.getValue());`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;CODE';
+      form.fields.find(({ source }) => source === 'T.ASK')!.options =
+        'PROMPT_CALL(ANSWER),PROMPT_CALL_TO_GET(CODE),PROMPT_CALL_TO_GET_TO(T.CODE)';
+      const child = newFunction('ANSWER', table, 'XF000');
+      child.table = '';
+      child.scripts = [
+        script(
+          'answer',
+          'execute',
+          `instance.returnMap.put('CODE', ${JSON.stringify(replyCode)});instance.returnMap.put('RETURN_CODE','00');`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, child, comboCaller(table));
+    });
+    try {
+      const pending = await h.reply(await h.start('CALLER'), {
+        action: 'prompt',
+        source: 'T.ASK',
+        values: comboDraft,
+      });
+      const value = replyCode === null ? ' A' : replyCode === ' A' ? 'A' : replyCode;
+      expect(keyComboDialog(pending).values['T.CODE']).toBe(value);
+      const done = await h.reply(pending, { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ CODE: value, AC_CODE: value, CALLER_CODE: value });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: value.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'XF200 reference list uses linked setters only with reconstructable selection (scripted=%s)',
+  async (scripted) => {
+    const h = createHarness('U4SelectorListLink', false, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'CHAR', 8, false);
+      code.attributes.TypeOptions = 'VALUES(A; A)';
+      const link = makeField('LINK', 'Linked code', 'CHAR', 8, false);
+      link.attributes.TypeOptions = 'VALUES(A; A;A\u00a0)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code, link];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `
+      instance.returnMap.put('AC_CODE', T_CODE.getValue());
+      instance.returnMap.put('AC_LINK', T_LINK.getValue());
+    `,
+        ),
+      ];
+      if (scripted)
+        table.scripts.push(
+          script(
+            'set-list',
+            'BC',
+            `if(T_ID.getValue()===1) R_LABEL.setValue('row\u00a0');`,
+            'AR(R)',
+          ),
+        );
+      const ref = newTable('LOOKUP', 'Lookup');
+      ref.fields = [makeField('ID', 'ID', 'CHAR', 8, false), newField('LABEL', 'Label')];
+      ref.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'ref',
+          alias: 'R',
+          target: ref.id,
+          fields: ['LINK'],
+          targetFields: ['ID'],
+          displayFields: ['LABEL'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = scripted ? 'ID;CODE;LINK' : 'ID;CODE';
+      form.fields.push({
+        source: 'R.LABEL',
+        caption: 'List',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      doc.tables.push(table, ref);
+      doc.functions.push(form, comboCaller(table), newFunction('REF_SEED', ref, 'XF200'));
+    });
+    try {
+      for (const [key, label] of [
+        ['A', 'normal'],
+        [' A', ' row\u00a0 '],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'REF_SEED', 'create', {
+          definitionRevision: 1,
+          values: { ID: key, LABEL: label },
+        });
+      let state = await h.start('CALLER');
+      if (scripted) {
+        const done = await h.reply(state, { action: 'save', values: comboDraft });
+        expect(done.status).toBe('failed');
+        expect(done.error).toContain(
+          'R.LABEL: programmatic reference-list selection cannot retain its linked key (D16(a))',
+        );
+        expect(done.commits).toBe(0);
+        expect(h.rows('T')).toEqual([]);
+        return;
+      }
+      const items = keyComboDialog(state).recordLists?.['R.LABEL'] ?? [];
+      const index = items.findIndex(({ label }) => label === 'row\u00a0');
+      expect(index).toBeGreaterThan(0);
+      expect(items[index]?.key['T.LINK']).toBe(' A');
+      state = await h.reply(state, {
+        action: 'recordList',
+        source: 'R.LABEL',
+        choice: index,
+        values: { ...comboDraft, 'T.LINK': ' A' },
+      });
+      expect(keyComboDialog(state).values).toMatchObject({ 'T.CODE': ' A', 'T.LINK': 'A' });
+      const done = await h.reply(state, { action: 'save' });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        RETURN_CODE: '10',
+        CODE: ' A',
+        AC_CODE: ' A',
+        AC_LINK: 'A',
+        CALLER_CODE: ' A',
+      });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: ' A'.padEnd(8), LINK: 'A'.padEnd(8) }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test('an indistinguishable combo choice is refused before INSERT and AC and rolls back caller writes', async () => {
   const h = createHarness('U4UnrestorableCombo', false, (doc) => {

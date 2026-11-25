@@ -2,12 +2,14 @@ import {
   createJavaNumericInput,
   javaDoubleString,
   createInputNumericText,
+  sqlTemporalDigits,
   unpadChar,
 } from '@xtea/model';
 
 /** Guest objects keep raw NULL/exact decimals separate from the script-facing value. */
 export const fieldEnvironment = `
   const __unpadChar=(${unpadChar.toString()});
+  const __javaDigits=(${sqlTemporalDigits.toString()});
   const __javaNumeric=(${createJavaNumericInput.toString()})((value)=>(${javaDoubleString.toString()})(value,__stringIncludes),__stringIncludes);
   const __reportNumericText=(${createInputNumericText.toString()})(__javaNumeric);
   const __base64Alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -240,11 +242,19 @@ export const fieldEnvironment = `
     setTypeField(field) { this.typeField_=field;this.type_=String(field.getValue()); }
     getTypeField() { return this.typeField_; }
   }
-  // Only registered XF200 INSERT key combos have component state. Keep it
-  // separate from raw wire values and out of ScriptField's transferable slots.
+  // XF200 component selection lives here, not in a SQL/draft string. This
+  // applies in DISPLAY and EDIT as well as ADD/COPY (notably before BR).
   const __insertKeyCombos=new WeakMap();
-  let __insertKeyChoices=Object.create(null), __insertKeyEditing=false;
-  const __initInsertKeyCombo=(cell,items)=> {
+  let __insertKeyChoices=Object.create(null), __recordKeyTextSources=Object.create(null), __recordKeyListLinks=Object.create(null);
+  const __recordKeyText=new WeakSet(), __recordKeyTextInUse=new WeakSet(), __unretainedListKeySetter=new WeakMap();
+  const __activeRecordKeyText=cell=>__weakSetHas(__recordKeyTextInUse,cell);
+  const __setInsertKeyItem=(cell,combo,item)=> {
+    combo.selected=item;
+    if(item)cell.raw=item.value;
+  };
+  const __resetInsertKeyCombo=(cell,combo)=>__setInsertKeyItem(cell,combo,combo.items[0]);
+  const __initInsertKeyCombo=(cell,spec)=> {
+    const {items,kind}=spec;
     // Use the wire value only as an identifier for an actual reply. Ambiguous
     // values have no such identifier, even if the same text was offered before.
     const byValue=new Map();
@@ -253,8 +263,9 @@ export const fieldEnvironment = `
       if(prior===undefined) __mapSet(byValue,item.value,item);
       else if(prior && prior.code!==item.code) __mapSet(byValue,item.value,null);
     }
-    __weakMapSet(__insertKeyCombos,cell,{__proto__:null,items,byValue,selected:items[0]});
-    if(__insertKeyEditing)cell.raw=items[0]?.value ?? null;
+    const combo={__proto__:null,kind,items,byValue,selected:undefined};
+    __weakMapSet(__insertKeyCombos,cell,combo);
+    __resetInsertKeyCombo(cell,combo);
   };
   // XF200_ComboBox.setValue finds the first exact item after Java trim;
   // a failed search does not deselect the previous item (XF200:3499–3516).
@@ -262,7 +273,7 @@ export const fieldEnvironment = `
   const __insertKeySetterText=(cell,value)=> {
     if(value==null || value==='')return value==null && cell.definition.type==='DATE' ? undefined : '';
     if(!__arrayIncludes(['string','number','boolean'],typeof value) && !__isLongBox(value))return undefined;
-    if(!cell.detailNumeric())return cell.detailTrim(value);
+    if(!cell.detailNumeric())return String(value);
     // The field setter first applies XFUtility's numeric adapter. The combo
     // sees Long/Double.toString(), not the SQL-normalized draft.
     const integer=__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],cell.definition.type);
@@ -276,16 +287,50 @@ export const fieldEnvironment = `
     if(exact<-9223372036854775808n || exact>9223372036854775807n)throw Error('数値範囲を確認してください: '+String(value));
     return String(exact);
   };
+  const __comboCode= (value)=>({__proto__:null,value,code:value});
+  const __validYearMonth=text=>/^\\d{4}(?:0[1-9]|1[0-2])$/.test(text);
   const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
-    // A real XF200_Field.setValueOfResultSet passes the primary row text
-    // straight to the combo (XF200:2868–2912), unlike a field assignment.
-    const text=resultSet ? cell.detailTrim(value ?? '') : __insertKeySetterText(cell,value);
-    combo.selected=text===undefined ? undefined : __matchInsertKeyCombo(combo,text);
-    if(__insertKeyEditing && combo.selected)cell.raw=combo.selected.value;
+    // XF200:2868–2912 passes primary row text to the component, not through
+    // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
+    const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
+      : __insertKeySetterText(cell,value);
+    if(input===undefined) { combo.selected=undefined; return; }
+    let item;
+    if(combo.kind==='checkbox') {
+      // XFUtility:6380–6389 stores even a literal that matches neither button code.
+      item=__arrayFind(combo.items,c=>c.code===input) ?? __comboCode(input);
+    } else if(combo.kind==='mseq') {
+      // Integer.parseInt (no trim of its own) selects month index or 0 on a parse error.
+      const digits=__javaDigits(input), number=/^[-+]?\\d+$/.test(digits) ? Number(digits) : 0;
+      const index=number>=-2147483648 && number<=2147483647 ? number : 0;
+      item=combo.items[index];
+    } else {
+      const text=cell.detailTrim(input);
+      if(combo.kind==='fyear')
+        item=text.length===4 ? __mapGet(combo.byValue,text) ?? combo.items[0] : text ? combo.selected : combo.items[0];
+      else if(combo.kind==='ymonth') {
+        const digits=__javaDigits(text.slice(0,4))+text.slice(4);
+        item=__validYearMonth(digits) ? __comboCode(digits) : combo.items[0];
+      } else item=__matchInsertKeyCombo(combo,text);
+    }
+    __setInsertKeyItem(cell,combo,item);
   };
   const __selectInsertKeyCombo=(cell,combo,value)=> {
-    combo.selected=__mapGet(combo.byValue,value) ?? undefined;
-    cell.raw=value;
+    const item=combo.kind==='mseq' && value===null ? combo.items[0]
+      : combo.kind==='ymonth' && typeof value==='string' && __validYearMonth(value)
+        ? __comboCode(value) : __mapGet(combo.byValue,value);
+    combo.selected=item ?? undefined;
+    cell.raw=item ? item.value : value;
+  };
+  const __insertKeyPublicValue=(cell,text)=> {
+    if(!cell.detailNumeric())return text;
+    if(!__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],cell.definition.type)) {
+      try { return __javaNumeric.parseDouble(text); } catch(error) { if(!(error instanceof SyntaxError))throw error;return 0; }
+    }
+    const digits=__javaDigits(text), exact=/^[-+]?\\d+$/.test(digits) ? BigInt(digits) : 0n;
+    if(exact<-9223372036854775808n || exact>9223372036854775807n)return 0;
+    const number=Number(exact);
+    return Number.isSafeInteger(number) ? number : new LongBox(String(exact));
   };
   class ScriptField {
     #brand;
@@ -337,8 +382,8 @@ export const fieldEnvironment = `
       }
     }
     get value() {
-      const selected=__insertKeyEditing && !this.valueList && __weakMapGet(__insertKeyCombos,this)?.selected;
-      if(selected)return this.scriptValue(selected.code,false);
+      const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
+      if(selected)return __insertKeyPublicValue(this,selected.code);
       if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
     }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
@@ -351,6 +396,8 @@ export const fieldEnvironment = `
       return this.binaryValue;
     }
     set value(value) {
+      const unretainedList=__weakMapGet(__unretainedListKeySetter,this);
+      if(unretainedList) __refuseAdapter('XF200 '+unretainedList+': programmatic reference-list selection cannot retain its linked key (D16(a))');
       // XFTextField has no BINARY branch. Only XF200 constructs XFBlobField.
       if(this.binaryTextComponent())return;
       if(this.byteaTextComponent()) {
@@ -376,9 +423,10 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
-      const combo=!this.valueList && __weakMapGet(__insertKeyCombos,this);
+      const combo=__weakMapGet(__insertKeyCombos,this);
       if(combo) __assignInsertKeyCombo(this,combo,value);
-      if(!combo || !__insertKeyEditing) this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
+      else if(__activeRecordKeyText(this))this.raw=this.detailTrim(value ?? '');
+      else this.raw=this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
@@ -679,6 +727,8 @@ export const fieldEnvironment = `
     getOldValue() { return this.oldValue; } setOldValue(value) { this.oldValue=value; }
     isValueChanged() { return this.valueChanged; }
     getNullValue() {
+      const combo=__weakMapGet(__insertKeyCombos,this);
+      if(combo?.kind==='checkbox')return combo.items[1].code;
       if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
       return __arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type) ? 0 : null;
     }
@@ -687,6 +737,8 @@ export const fieldEnvironment = `
       // have the BINARY basic type, not BYTEA (XFUtility.java:859–870).
       if(__arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return false;
       if(this.isBytea()) return !__isNativeByteArray(this.value);
+      const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
+      if(selected)return this.detailNumeric() ? __arrayIncludes(['','0','0.0'],selected.code) : selected.code==='';
       // Reports test the component's internal value, not their throwing numeric getter.
       const value=this.report ? this.detailNumeric() ? this.reportComponentNumber(this.raw) : this.scriptValue(this.raw,false) : this.value;
       // XFUtility.isNullValue tests numeric sentinels by toString(), including
@@ -773,14 +825,17 @@ export const fieldEnvironment = `
     }
     getValueList() { return __arrayIncludes(['evaluator','column','static-header'],this.kind) ? [] : this.candidateReplacement ? null : this.valueList; }
     setValueList(value) {
-      if (__arrayIncludes(['evaluator','column','static-header'],this.kind)) return;
+      // XF200_Field#setValueList (2790–2793) only delegates to XFTextField,
+      // not to a dedicated combo/checkbox component.
+      if (__weakMapGet(__insertKeyCombos,this) || __arrayIncludes(['evaluator','column','static-header'],this.kind)) return;
       // Distribution XF200 swaps its text component; the 1.3.34 pin does not.
       // W01 version map + W12 fieldControls select the distribution contract.
       const replacement=this.kind==='screen' && !this.report && __functionType==='XF200' &&
         __arrayIncludes(['STRING','INTEGER','FLOAT'],this.getBasicType()) &&
         !__arraySome(this.getTypeOptionList(),option=>/^(?:BOOLEAN|VALUES|KUBUN|PROMPT_LIST|FYEAR|YMONTH|MSEQ|IMAGE|BINARY)(?:\\(|$)/.test(option));
+      const nativeKeyText=__weakSetHas(__recordKeyText,this);
       if (value===null) {
-        if(replacement) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
+        if(replacement && !nativeKeyText) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
         this.valueList=null; return;
       }
       // Native XF110 keeps the passed String[] (SubList:6627–6632). The
@@ -798,7 +853,14 @@ export const fieldEnvironment = `
         }
         return choices;
       });
-      if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
+      if(nativeKeyText) {
+        // XFTextField keeps its backing text independently of the combo model.
+        // Only an empty text is filled by the first item during list setup.
+        if(this.valueList.length) {
+          __weakSetAdd(__recordKeyTextInUse,this);
+          if(this.raw==null || this.raw==='')this.raw=this.valueList[0];
+        }
+      } else if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
     }
     initializeCurrent() {
       this.load(this.getNullValue(),false);
@@ -812,7 +874,7 @@ export const fieldEnvironment = `
       // Rule activation may pass a normalized SQL value (e.g. CHAR padding)
       // for this same component. That is not a native setter: keep the item
       // and its draft, even when the incoming string is different.
-      if(__insertKeyEditing && !this.valueList && __weakMapGet(__insertKeyCombos,this)) return;
+      if(__weakMapGet(__insertKeyCombos,this) || __activeRecordKeyText(this)) return;
       // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
       // branch. These text components stay empty; their setters are no-ops too.
       if(this.report && __arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return;
