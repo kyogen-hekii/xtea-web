@@ -1220,6 +1220,10 @@ export class BorrowedXf000Execution {
       { main, sublist },
       projection,
     );
+    rules.onEvaluatorStatementDiagnostic = (message) => {
+      this.#logs.push(boundedConsoleText(message).text);
+      if (this.#logs.length > 200) this.#logs.shift();
+    };
     let active = false;
     let closed = false;
     let aggregateRetained = false;
@@ -3161,6 +3165,8 @@ export async function loadBorrowedAggregateInvocation(
       projection,
     );
     rules.onGeneratedReadFailure = (message) => diagnostics.push(message);
+    rules.onEvaluatorStatementDiagnostic = (message) =>
+      diagnostics.push(boundedConsoleText(message).text);
     await rules.enableAsync(
       async (input) => {
         if (input.action !== 'status')

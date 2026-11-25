@@ -62,6 +62,7 @@ import { bindTransactionGuard } from './connection-authorization';
 import { FieldValidationError, isTerminalHostError, StorageError } from './errors';
 import {
   bindOperatorStatementTurn,
+  bindRuntimeOperatorStatements,
   classifyTableOperatorConstruction,
   executeTableOperator,
   privateOperatorStatementPolicy,
@@ -970,6 +971,206 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
     expect(saved.status, saved.error).toBe('completed');
     expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
     expect(f.session().child).toBe('saved');
+  }
+});
+
+test.each([
+  [false, 'syntax'],
+  [true, 'syntax'],
+  [false, 'unique'],
+  [true, 'unique'],
+] as const)('3b r1 registered XF310 Evaluator: imported=%s %s', async (imported, mode) => {
+  const prefix = 'EVREGISTERED';
+  const note = prefix + '_NOTE',
+    aggregate = prefix + '_BATCH',
+    rootId = prefix + '_Root';
+  const fault = mode === 'syntax';
+  const statement = (day: string, value: string) =>
+    `instance.createTableOperator("INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-10-${day}','A','${value}')").execute()`;
+  let definition = headerDetailFixture(prefix);
+  let document = definition.documents[0]!;
+  const root = newFunction(rootId, document.tables[0]!, 'XF000');
+  root.scripts = [
+    script(`
+    if(${statement('01', 'P')}!==1) throw Error('prefix'); instance.commit();
+    if(${statement('02', 'A')}!==1) throw Error('A');
+    const result=session.executeFunction('${aggregate}',null);
+    instance.returnMap.put('COUNT',result.get('COUNT'));
+    instance.returnMap.put('MARKER',result.get('MARKER'));
+    if(${statement('04', 'B')}!==1) throw Error('B'); instance.commit();
+  `),
+  ];
+  document.functions.push(root);
+  document.tables.find(({ id }) => id === note)!.scripts = [
+    ...(fault ? [script("ev.evalScript('dynamic BC','var x = ;');", 'BC', 'BR()')] : []),
+    script("instance.returnMap.put('AC','unexpected');", 'AC'),
+  ];
+  if (imported) {
+    const { bundle, sources } = importLegacyFiles({
+      name: prefix,
+      files: [
+        {
+          name: 'evaluator.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(document)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+    );
+    document = definition.documents[0]!;
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-xf310-evaluator-r1-'));
+  const store = new ProjectStore(dir);
+  try {
+    const projectId = store.create({ name: prefix }).id;
+    store.saveApplication(projectId, 0, definition);
+    store.applyApplication(projectId, 1, document.id);
+    const path = join(dir, projectId, 'data.sqlite3');
+    using db = openDatabase(path);
+    using observer = new DatabaseSync(path, { readOnly: true });
+    const table = quote(physicalTable(db, document.id, note));
+    db.exec(`CREATE UNIQUE INDEX ev_registered_unique ON ${table} (TEXT)`);
+    const session = newRuntimeSession(db, document, 1);
+    bindSession(db, session, document);
+    const identity = {
+      projectId,
+      sessionId: session.id,
+      definitionId: document.id,
+      definitionRevision: 1,
+    };
+    const workspace = testApplicationWorkspacePort(db, identity);
+    const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
+    const notices: string[] = [];
+    const unbind = bindRuntimeOperatorStatements(db, (message) => notices.push(message));
+    const image = (view: DatabaseSync) => ({
+      rows: view.prepare(`SELECT DAY,TEXT FROM ${table} ORDER BY DAY`).all(),
+      audit: view
+        .prepare(
+          'SELECT function_id,operation,before_json,after_json FROM xtea_app_history ORDER BY rowid',
+        )
+        .all(),
+      versions: view
+        .prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key')
+        .all(),
+    });
+    let prior: ReturnType<typeof image> | undefined;
+    let closeSignals = 0;
+    try {
+      const run = new BorrowedXf000Execution(
+        {
+          document,
+          coordinator: tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          childAdapters: {
+            XF310: (fn, { owner }, _input, _transfer, register) => {
+              prior = image(observer);
+              const before = tx.manual(owner, image);
+              expect(before.rows).toEqual([...prior.rows, { DAY: '2026-10-02', TEXT: 'A' }]);
+              const receiver = new OwnerClose(
+                'XF310',
+                (signal) => {
+                  closeSignals++;
+                  expect(signal).toMatchObject({
+                    origin: 'native-catch',
+                    error: { message: expect.stringContaining('dynamic BC: Unexpected token') },
+                  });
+                  expect(tx.manual(owner, image)).toEqual(prior);
+                },
+                { coordinator: tx, owner },
+              );
+              const { rules } = register(receiver);
+              rules.run(
+                [
+                  script(`
+            var ev=instance.createTableEvaluator('${note}');
+            ev.setValueOf('${note}_DAY','2026-10-03');
+            ev.setValueOf('${note}_REF','A'); ev.setValueOf('${note}_TEXT','A');
+            instance.returnMap.put('COUNT',ev.insert());
+            instance.returnMap.put('MARKER',true);
+          `),
+                ],
+                'registered XF310 Evaluator',
+              );
+              const maps = rules.snapshotMaps(true);
+              expect(maps.returnMap).toEqual({
+                RETURN_CODE: fault ? '99' : '00',
+                COUNT: fault ? 0 : -1,
+                MARKER: true,
+              });
+              expect(tx.manual(owner, image)).toEqual(fault ? prior : before);
+              expect(image(observer)).toEqual(prior);
+              expect(fn.id).toBe(aggregate);
+              return { ...maps, normalErrorReturn: fault };
+            },
+          },
+        },
+        rootId,
+      );
+      const result = await run.start();
+      expect(result, result.kind === 'failed' ? result.error.message : '').toMatchObject({
+        kind: 'returned',
+        diagnostics: [],
+        result: { returnMap: { COUNT: fault ? 0 : -1, MARKER: true } },
+        logs: fault ? [] : [expect.stringContaining('unique')],
+      });
+      expect(notices).toEqual([]);
+      expect(closeSignals).toBe(fault ? 1 : 0);
+      expect(workspace.calls).toEqual([
+        'commit',
+        'rebase',
+        ...(fault ? ['rewind'] : []),
+        'commit',
+        'rebase',
+      ]);
+      expect(result.receipts).toEqual(workspace.receipts);
+      expect(result.receipts.map(({ auditRows }) => auditRows)).toEqual([1, fault ? 1 : 2]);
+      const final = image(observer);
+      expect(final.rows).toEqual([
+        { DAY: '2026-10-01', TEXT: 'P' },
+        ...(!fault ? [{ DAY: '2026-10-02', TEXT: 'A' }] : []),
+        { DAY: '2026-10-04', TEXT: 'B' },
+      ]);
+      expect(final.audit.slice(0, 1)).toEqual(prior!.audit);
+      expect(
+        final.audit.slice(1).map(({ function_id, operation, before_json, after_json }) => ({
+          function_id,
+          operation,
+          before: JSON.parse(String(before_json)),
+          after: JSON.parse(String(after_json)),
+        })),
+      ).toEqual(
+        (fault
+          ? [['04', 'B']]
+          : [
+              ['02', 'A'],
+              ['04', 'B'],
+            ]
+        ).map(([day, text]) => ({
+          function_id: rootId,
+          operation: 'operator-insert',
+          before: { table: note, rows: [] },
+          after: {
+            table: note,
+            rows: [{ DAY: `2026-10-${day}`, REF: 'A       ', TEXT: text, UPDCOUNTER: '0' }],
+          },
+        })),
+      );
+      expect(final.versions).toEqual([
+        ...prior!.versions,
+        ...(!fault ? [{ record_key: '["2026-10-02"]', token: expect.any(String) }] : []),
+        { record_key: '["2026-10-04"]', token: expect.any(String) },
+      ]);
+      expect(image(db)).toEqual(final);
+      expect(await run.start()).toBe(result);
+    } finally {
+      unbind();
+    }
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

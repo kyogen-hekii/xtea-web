@@ -56,6 +56,7 @@ import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './applicati
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { wire } from './application-record-values';
 import {
+  bindOperatorStatementLog,
   bindOperatorStatementTurn,
   classifyTableOperatorConstruction,
   dispatchTableOperator,
@@ -68,6 +69,7 @@ import {
   type TableOperatorConstructionRequest,
 } from './application-table-operator';
 import { operatorInputLimit } from './application-operator-input';
+import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import {
   callGuestAsync,
   guestIntrinsics,
@@ -693,6 +695,7 @@ export class RuleExecution {
   private timerPreviewFailure?: TimerPreviewBoundaryError;
   generatedReadFailures = 0;
   onGeneratedReadFailure?: (message: string) => void;
+  onEvaluatorStatementDiagnostic?: (message: string) => void;
 
   logGeneratedReadFailure(error: Error) {
     this.generatedReadFailures++;
@@ -1064,7 +1067,21 @@ export class RuleExecution {
       }
     };
     bridge('__evaluator', (input: EvaluatorRequest) => {
-      if (nativeEvaluator) return evaluatorTurn(() => nativeEvaluator.request(input));
+      if (nativeEvaluator)
+        return evaluatorTurn(() => {
+          const log = this.onEvaluatorStatementDiagnostic;
+          const release =
+            input.action === 'persistWrite' && this.statementTurn && log
+              ? bindOperatorStatementLog(this.statementTurn, (entry) =>
+                  log(formatStatementDiagnostic(entry)),
+                )
+              : undefined;
+          try {
+            return nativeEvaluator.request(input);
+          } finally {
+            release?.();
+          }
+        });
       legacyOnly('Evaluator');
       return evaluators!.request(input);
     });
