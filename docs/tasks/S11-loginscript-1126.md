@@ -23,7 +23,7 @@ This module is not wired into `ProjectStore`, logout, HTTP routes, expiry, or re
 ## Tests and commands
 
 - Environment: NVM Node `v24.22.2`, npm `10.8.3`; Node satisfies the package range `>=24.19.0 <25`. `npm ci` installed 233 packages.
-- `npm run check` — PASS (exit 0); final output: `Found 0 errors and 12 warnings in 1540 files (479ms, 8 threads)`.
+- `npm run check` — PASS (exit 0); final output: `Found 0 errors and 12 warnings in 1540 files`.
 - `npx vitest run packages/storage/src/application-session-login-script.test.ts packages/storage/src/application-report-error-return.test.ts packages/storage/src/application-frame-transactions.test.ts packages/storage/src/application-evaluator-cleanup.test.ts packages/storage/src/application-control-budget.test.ts packages/storage/src/application-terminal-host-origin.test.ts` — PASS (`Test Files 6 passed (6)`, `Tests 388 passed (388)`).
 - `npx vitest run apps/server/src/legacy-auth-compat.test.ts` — PASS (`Test Files 1 passed (1)`, `Tests 75 passed (75)`).
 - Review regressions: an XF110 return map with `RETURN_CODE: null` previously notified the close observer before `invokeTracked` rejected it; the test now asserts rejection, no notification, and no sticky error judgment. The retained-evaluation budget test runs 600 `session.getToday()` calls at startup and 600 at explicit end; it failed when the ownerless counter reset was removed and passes with the reset. The reset remains ownerless-only.
