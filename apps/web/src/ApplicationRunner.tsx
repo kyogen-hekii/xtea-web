@@ -14,7 +14,7 @@ import {
   type MenuPreparation,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { api, errorMessage, readResponse } from './api';
+import { api, errorMessage, ListClosedError, readResponse } from './api';
 import { Icon, Loading, Notice } from './components';
 import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
 import { AggregateEditor } from './AggregateEditor';
@@ -612,6 +612,15 @@ export function FunctionRunner({
   const [readToken, setReadToken] = useState(() => crypto.randomUUID());
   const [declinedMore, setDeclinedMore] = useState(false);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const delivery = useRef(0);
+  const listError = (cause: unknown, generation: number) => {
+    if (generation !== delivery.current) return;
+    if (cause instanceof ListClosedError) {
+      delivery.current++;
+      setPage(undefined);
+    }
+    setError(errorMessage(cause));
+  };
   const [searched, setSearched] = useState(fn.type !== 'XF100' || xf100ListsOnOpen(fn));
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<
@@ -633,6 +642,7 @@ export function FunctionRunner({
     setError('');
     setPage(undefined);
     setDeclinedMore(false);
+    const generation = ++delivery.current;
     const cancel = activityTimeout(() => {
       const endpoint = api.api.projects[':id'].execute[':functionId'];
       void (fn.type === 'XF200' ? endpoint.picker : endpoint.records)
@@ -650,14 +660,15 @@ export function FunctionRunner({
         })
         .then(readResponse)
         .then((result) => {
-          if (live) setPage(result);
+          if (live && generation === delivery.current) setPage(result);
         })
         .catch((error) => {
-          if (live) setError(errorMessage(error));
+          if (live) listError(error, generation);
         });
     }, 180);
     return () => {
       live = false;
+      delivery.current++;
       cancel();
     };
   }, [
@@ -914,6 +925,7 @@ export function FunctionRunner({
               type="button"
               className="button secondary"
               onClick={async () => {
+                const generation = delivery.current;
                 try {
                   const next = await api.api.projects[':id'].execute[':functionId'].records
                     .$get({
@@ -931,12 +943,13 @@ export function FunctionRunner({
                       },
                     })
                     .then(readResponse);
+                  if (generation !== delivery.current) return;
                   // Offset changes run the cached-page effect. Do not expose a
                   // transient actionable page that the effect immediately clears.
                   if (next.offset === offset) setPage(next);
                   else setOffset(next.offset);
                 } catch (error) {
-                  setError(errorMessage(error));
+                  listError(error, generation);
                 }
               }}
             >
@@ -953,6 +966,7 @@ export function FunctionRunner({
                   setDeclinedMore(true);
                   return;
                 }
+                const generation = delivery.current;
                 try {
                   const next = await api.api.projects[':id'].execute[':functionId'].records
                     .$get({
@@ -969,6 +983,7 @@ export function FunctionRunner({
                       },
                     })
                     .then(readResponse);
+                  if (generation !== delivery.current) return;
                   if (next.pagedRead) {
                     if (next.offset === offset) setPage(next);
                     else setOffset(next.offset);
@@ -980,7 +995,7 @@ export function FunctionRunner({
                       readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
                     });
                 } catch (error) {
-                  setError(errorMessage(error));
+                  listError(error, generation);
                 }
               }}
             >

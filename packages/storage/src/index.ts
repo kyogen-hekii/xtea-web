@@ -94,6 +94,7 @@ import {
   applicationRecord,
   applicationDetail,
   applicationSyncRead,
+  openSyncAggregateOwner,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -151,7 +152,14 @@ export type ExecutionFrameContext = {
   aggregateOwner?: { functionId: string; key: RecordValues };
 };
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
-import { ListInvocation } from './application-list-invocation';
+import {
+  ListInvocation,
+  OwnedListInvocation,
+  type BypassListControls,
+  type CachedListOwner,
+  type CachedListReply,
+  type CachedListRequest,
+} from './application-list-invocation';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
@@ -182,6 +190,7 @@ export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
+export type { SyncAggregateOutcome } from './application-runtime';
 
 export {
   checkScriptSyntax,
@@ -532,6 +541,20 @@ export class ProjectStore {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  // Host-injected 7a cache. Public HTTP cache and expiry remain independent.
+  private readonly ownedListingCache = new Map<
+    CachedListOwner['coordinator'],
+    {
+      searchId: string;
+      reader: OwnedListInvocation;
+      inFlight?: Promise<CachedListReply>;
+    }
+  >();
+  private readonly ownedListingSearches = new WeakMap<
+    CachedListOwner['coordinator'],
+    Set<string>
+  >();
+
   /** Expiry/eviction must not turn a redraw into silent BR/AR replay. */
   private readonly retiredListings = new Map<string, { project: string; client: string }>();
   private retireListing(key: string) {
@@ -2044,11 +2067,17 @@ export class ProjectStore {
       } catch {
         /* drainOwners reports sticky proof after draining all owners */
       }
+    const ownedLists = [...this.ownedListingCache.entries()];
     this.hostFeedbackJournal.clear();
     const consoles = [...this.consoleJobs.values()];
     for (const job of consoles) job.controller.abort();
-    await Promise.all([
-      Promise.allSettled(consoles.map((job) => job.work)),
+    const results = await Promise.allSettled([
+      Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
+      ...ownedLists.map(async ([coordinator, entry]) => {
+        await entry.inFlight?.catch(() => {});
+        entry.reader.close();
+        this.ownedListingCache.delete(coordinator);
+      }),
       this.drainOwners(
         [...this.executions.values()].map((entry) => entry.execution),
         [...this.aggregateFrames.keys()],
@@ -2056,6 +2085,10 @@ export class ProjectStore {
         'shutdown',
       ),
     ]);
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length) throw new AggregateError(failures, 'Runtime shutdown drains failed.');
   }
   executionOutput(
     id: string,
@@ -2246,6 +2279,111 @@ export class ProjectStore {
       }
     });
   }
+  /** Host-owned positive-block reader. It retains only the VM/position and the
+   * last delivery; neither the public list cache nor the 7a cache is consulted. */
+  openApplicationListBypassOnOwner(
+    id: string,
+    ownership: CachedListOwner,
+    functionId: string,
+    initialQuery: CachedListRequest['query'],
+    controls: BypassListControls = {},
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('一覧のプロジェクトが一致しません。', 409);
+    ownership.authorize(functionId);
+    const reader = new OwnedListInvocation(
+      ownership.coordinator,
+      functionId,
+      structuredClone(initialQuery),
+      Object.freeze({ ...controls }),
+    );
+    let closed = false;
+    let busy = false;
+    return Object.freeze({
+      functionId,
+      query: async (query: CachedListRequest['query'], operationId: string) => {
+        this.assertAcceptingWork();
+        if (closed || busy) throw new StorageError('一覧の読取状態が変更されました。', 409);
+        if (!operationId || operationId.length > 256)
+          throw new StorageError('一覧の操作IDを確認してください。', 422);
+        busy = true;
+        try {
+          return await reader.query(structuredClone(query), operationId, ownership);
+        } finally {
+          busy = false;
+        }
+      },
+      close: () => {
+        if (busy) throw new StorageError('一覧を読取中です。', 409);
+        reader.close();
+        closed = true;
+      },
+    });
+  }
+  /** Trusted admission for a single cached search on an injected Session. A
+   * different search ID explicitly replaces the previous cursor, not its SQL. */
+  async applicationCachedListOnOwner(
+    id: string,
+    ownership: CachedListOwner,
+    request: CachedListRequest,
+  ) {
+    this.assertAcceptingWork();
+    const { coordinator, authorize } = ownership;
+    if (coordinator.session.projectId !== id)
+      throw new StorageError('一覧のプロジェクトが一致しません。', 409);
+    const { functionId, searchId, operationId } = request;
+    authorize(functionId);
+    if (
+      ![searchId, operationId].every(
+        (value) => typeof value === 'string' && value.length && value.length <= 256,
+      )
+    )
+      throw new StorageError('一覧の操作IDを確認してください。', 422);
+    const query = structuredClone(request.query);
+    let entry = this.ownedListingCache.get(coordinator);
+    if (entry?.inFlight) throw new StorageError('一覧を読取中です。', 409);
+    if (entry?.searchId !== searchId) {
+      let used = this.ownedListingSearches.get(coordinator);
+      if (used?.has(searchId) || query.more !== undefined || Number(query.offset ?? 0) !== 0)
+        throw new StorageError(
+          '一覧の保持期間が終了しました。新しい検索で読み直してください。',
+          409,
+        );
+      if ((!entry && this.ownedListingCache.size >= 8) || (used && used.size >= 1000))
+        throw new StorageError('保持中の一覧数の上限です。', 409);
+      if (entry) {
+        authorize(entry.reader.functionId);
+        entry.reader.close();
+      }
+      if (!used) this.ownedListingSearches.set(coordinator, (used = new Set()));
+      used.add(searchId);
+      entry = { searchId, reader: new OwnedListInvocation(coordinator, functionId, query) };
+      this.ownedListingCache.set(coordinator, entry);
+    }
+    if (entry.reader.functionId !== functionId)
+      throw new StorageError('一覧の機能が一致しません。', 409);
+    const flight = entry.reader.query(query, operationId, ownership);
+    entry.inFlight = flight;
+    try {
+      return await flight;
+    } finally {
+      entry.inFlight = undefined;
+      if (entry.reader.failed && !entry.reader.needsReturn)
+        this.ownedListingCache.delete(coordinator);
+    }
+  }
+  evictCachedListOnOwner(id: string, ownership: CachedListOwner, searchId: string) {
+    const { coordinator, authorize } = ownership;
+    if (coordinator.session.projectId !== id)
+      throw new StorageError('一覧のプロジェクトが一致しません。', 409);
+    const entry = this.ownedListingCache.get(coordinator);
+    if (!entry || entry.searchId !== searchId) return;
+    authorize(entry.reader.functionId);
+    if (entry.inFlight) throw new StorageError('一覧を読取中です。', 409);
+    entry.reader.close();
+    this.ownedListingCache.delete(coordinator);
+  }
   applicationPicker(
     id: string,
     functionId: string,
@@ -2268,6 +2406,18 @@ export class ProjectStore {
     if (ownership.coordinator.session.projectId !== id)
       throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
     return applicationSyncRead(ownership, request);
+  }
+  /** Host-only 10c registration, independent of the retained /reply owner. */
+  openApplicationAggregateOnOwner(
+    id: string,
+    ownership: SyncReadOwner,
+    functionId: string,
+    key: RecordValues,
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('一括編集のプロジェクトが一致しません。', 409);
+    return openSyncAggregateOwner(ownership, functionId, key);
   }
   applicationFieldOptions(id: string, functionId: string, client?: string, parameters = '') {
     return this.withRuntime(id, client, (db) =>

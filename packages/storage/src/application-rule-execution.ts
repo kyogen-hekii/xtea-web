@@ -56,6 +56,7 @@ import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './applicati
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { wire } from './application-record-values';
 import {
+  bindOperatorStatementLog,
   bindOperatorStatementTurn,
   classifyTableOperatorConstruction,
   dispatchTableOperator,
@@ -190,8 +191,8 @@ type BorrowedRuleBinding = Readonly<{
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
 }>;
-type BorrowedListBinding = BorrowedRuleBinding &
-  Readonly<{ takeDispatchError: () => Error | undefined }>;
+export type BorrowedInvocationBinding = BorrowedRuleBinding &
+  Readonly<{ takeDispatchError: () => Error | undefined; sublist?: true }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
@@ -275,7 +276,7 @@ const rawReferKey = (sql: string) => 'native:' + sql;
 
 // Reuse the registered operator transport and strict Map wire. List callFunction
 // only adopts the child Map (XF100:870 / XF110:802), without XF000 routing/latch.
-const borrowedListEnvironment = `
+const borrowedInvocationCall = `
       instance.callFunction=function(id) {
         const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
           if(this!==instance) __transportRefusal('Incorrect list call receiver');
@@ -290,7 +291,8 @@ const borrowedListEnvironment = `
             __restoreMapObject(child.parameters,child.graph,'parameters');
           __wireDefine(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')});
         });
-      };
+      };`;
+const borrowedListRefer = `
       let __listReferObjects=new Map();
       const __newReferMap=Map, __referTickets=new WeakMap();
       const __clearListReferObjects=()=>{__listReferObjects=new __newReferMap();};
@@ -371,9 +373,9 @@ export class RuleExecution {
   private ruleBodyTurns = 0;
   private readonly ownerClose?: OwnerCloseReceivers;
   private ownerCloseBridge?: OwnerCloseBridge;
-  private readonly borrowedList?: BorrowedListBinding;
+  private readonly borrowedList?: BorrowedInvocationBinding;
   private get borrowedRules() {
-    return this.borrowedList ?? this.syncRead;
+    return this.borrowedList ?? this.syncRead ?? this.borrowedHeader;
   }
   get ownedSyncRead() {
     return this.syncRead !== undefined;
@@ -388,10 +390,16 @@ export class RuleExecution {
   }
 
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
-    if (this.syncRead && legacy === this.db && !this.closed && !this.terminalHostFailure)
-      return this.syncRead.withView(read);
+    const fixed = this.syncRead ?? this.borrowedHeader;
+    if (fixed && legacy === this.db && !this.closed && !this.terminalHostFailure)
+      return fixed.withView(read);
     if (legacy && !this.borrowedRules) return read(legacy);
-    if (!legacy && this.borrowedList && !this.closed && !this.terminalHostFailure)
+    if (
+      this.borrowedList &&
+      (!legacy || (this.borrowedList.sublist && legacy === this.db)) &&
+      !this.closed &&
+      !this.terminalHostFailure
+    )
       return this.borrowedList.withView(read);
     throw (
       this.terminalHostFailure ??
@@ -422,7 +430,7 @@ export class RuleExecution {
       const signal = { origin: 'operator-constructor', diagnostic: result.diagnostic } as const;
       // XF110 SubList delegates both factories to its main. Temporarily select
       // that specific host receiver, never the guest setter on the SubList.
-      if (this.syncRead && this.batchEditing) {
+      if (this.batchEditing) {
         this.#syncMainSignal = true;
         try {
           this.signalOwnerClose(this.ownerClose!.main!, signal);
@@ -698,6 +706,7 @@ export class RuleExecution {
   private timerPreviewFailure?: TimerPreviewBoundaryError;
   generatedReadFailures = 0;
   onGeneratedReadFailure?: (message: string) => void;
+  onEvaluatorStatementDiagnostic?: (message: string) => void;
 
   logGeneratedReadFailure(error: Error) {
     this.generatedReadFailures++;
@@ -744,7 +753,7 @@ export class RuleExecution {
   /** XF110 main/sublist bindings are separate; retain their objects in the shared VM. */
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
-    if (editing && this.borrowedList)
+    if (editing && this.borrowedList && !this.borrowedList.sublist)
       throw terminalHostError(new Error('Owner close: unported borrowed XF110 SubList.'));
     this.batchEditing = editing;
     if (this.vm) {
@@ -762,17 +771,28 @@ export class RuleExecution {
     private initialReturn?: InitialReturnEdits,
     ownerClose?: OwnerCloseReceivers,
     private readonly registeredProjection?: RegisteredOfferProjection,
-    borrowedList?: BorrowedListBinding,
+    borrowedList?: BorrowedInvocationBinding,
     private readonly syncRead?: SyncReadBinding,
+    private readonly borrowedHeader?: BorrowedInvocationBinding,
   ) {
+    if (
+      borrowedHeader &&
+      (!db ||
+        borrowedList ||
+        syncRead ||
+        !registeredProjection ||
+        ownerClose?.main?.kind !== 'XF300')
+    )
+      throw terminalHostError(new Error('Invalid borrowed header binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
       throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {
       if (
-        db ||
         !registeredProjection ||
         !ownerClose?.main ||
-        ownerClose.sublist ||
+        (borrowedList.sublist
+          ? !db || ownerClose.main.kind !== 'XF110' || !ownerClose.sublist
+          : !!db || !!ownerClose.sublist) ||
         (ownerClose.main.kind !== 'XF100' && ownerClose.main.kind !== 'XF110')
       )
         throw terminalHostError(new Error('Owner close: invalid borrowed list binding.'));
@@ -780,8 +800,8 @@ export class RuleExecution {
     } else if (!db) throw terminalHostError(new Error('Missing rule connection.'));
     registeredProjection?.assertReceiver(ownerClose?.main, db);
     this.statementTurn = db && operatorStatementTurn(db);
-    if (syncRead && this.statementTurn)
-      throw terminalHostError(new Error('Mixed synchronous read statement policy.'));
+    if ((syncRead || borrowedHeader) && this.statementTurn)
+      throw terminalHostError(new Error('Mixed read-owner statement policy.'));
     if (ownerClose) {
       const kind = document.functions.find((fn) => fn.id === functionId)?.type;
       if (
@@ -886,10 +906,9 @@ export class RuleExecution {
       this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main;
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
-    // Borrowed list and sync-read turns construct no TableEvaluators, so they
-    // never take the native Evaluator boundary.
+    // Only the explicitly registered SubList extends the borrowed list with Evaluators.
     const coordinatedEvaluator =
-      !borrowed &&
+      (!borrowed || borrowedList?.sublist) &&
       !!db &&
       !!this.registeredProjection &&
       evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
@@ -900,24 +919,26 @@ export class RuleExecution {
           }
         : undefined;
     this.hasOwnerEvaluator = coordinatedEvaluator !== undefined;
-    const evaluators = borrowed
-      ? undefined
-      : new TableEvaluators(
-          coordinatedEvaluator ?? db,
-          this.document,
-          this.functionId,
-          noteWrite,
-          (message) =>
-            !this.terminalHostFailure &&
-            !this.vmFailure &&
-            !!this.recoverBatchEvaluatorInsert?.(message),
-          this.statementTurn,
-        );
+    const evaluators =
+      borrowed && !coordinatedEvaluator
+        ? undefined
+        : new TableEvaluators(
+            coordinatedEvaluator ?? db,
+            this.document,
+            this.functionId,
+            noteWrite,
+            (message) =>
+              !this.terminalHostFailure &&
+              !this.vmFailure &&
+              !!this.recoverBatchEvaluatorInsert?.(message),
+            this.statementTurn,
+          );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
     const assertEvaluatorTurn = () => {
       if (
         this.closed ||
+        (borrowedList?.sublist && !this.batchEditing) ||
         !this.ruleBodyTurns ||
         this.serializationTurns ||
         this.pendingHostControls ||
@@ -1069,7 +1090,21 @@ export class RuleExecution {
       }
     };
     bridge('__evaluator', (input: EvaluatorRequest) => {
-      if (nativeEvaluator) return evaluatorTurn(() => nativeEvaluator.request(input));
+      if (nativeEvaluator)
+        return evaluatorTurn(() => {
+          const log = this.onEvaluatorStatementDiagnostic;
+          const release =
+            input.action === 'persistWrite' && this.statementTurn && log
+              ? bindOperatorStatementLog(this.statementTurn, (entry) =>
+                  log(formatStatementDiagnostic(entry)),
+                )
+              : undefined;
+          try {
+            return nativeEvaluator.request(input);
+          } finally {
+            release?.();
+          }
+        });
       legacyOnly('Evaluator');
       return evaluators!.request(input);
     });
@@ -1270,9 +1305,12 @@ export class RuleExecution {
               return rows;
             }
             case 'dispatchCatch': {
-              const error = borrowedList?.takeDispatchError();
+              const error = (borrowedList ?? this.borrowedHeader)?.takeDispatchError();
               if (!error) break;
-              this.signalOwnerClose(this.ownerClose!.main!, { origin: 'native-catch', error });
+              this.signalOwnerClose(
+                this.batchEditing ? this.ownerClose!.sublist! : this.ownerClose!.main!,
+                { origin: 'native-catch', error },
+              );
               return null;
             }
           }
@@ -1479,7 +1517,8 @@ export class RuleExecution {
         return binding.run(text,names);
       }
       ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead)}
-      ${borrowedList ? borrowedListEnvironment : this.syncRead ? syncReadEnvironment : ''}
+      ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
+      ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
@@ -2166,7 +2205,13 @@ export class RuleExecution {
     if (owner?.type === 'XF390') {
       this.reportBinding = scopeId;
       this.dynamicTab = this.reportDetailScopes.has(scope) ? String(scopeId) : null;
-    } else if (owner?.type === 'XF300' && table.id === owner.table) this.dynamicTab = null;
+    } else if (!this.borrowedHeader && owner?.type === 'XF300' && table.id === owner.table) {
+      this.dynamicTab = null;
+    }
+    const header300 = this.borrowedHeader && owner?.type === 'XF300' ? owner : undefined;
+    const header300Phase = !!header300 && this.dynamicTab === null;
+    const header300Table =
+      header300 && this.document.tables.find((item) => item.id === header300.table);
     const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
     if (owner?.type === 'XF310') {
@@ -2186,7 +2231,7 @@ export class RuleExecution {
             db,
             this.document,
             scopeTable,
-            ...(headerTable ? [headerTable] : []),
+            ...((headerTable ?? header300Table) ? [(headerTable ?? header300Table)!] : []),
           ),
           runtimeTableFields(db, this.document, table),
         ] as const,
@@ -2220,8 +2265,14 @@ export class RuleExecution {
             : sourceField(this.document, scopeTable, source);
         const isHeader =
           (!!headerField && (!localField || (scopeTable.id === owner?.table && !reportDetail))) ||
-          (owner?.type === 'XF300' && alias === owner.table);
-        const resolved = localField || headerField;
+          (header300 && header300Table
+            ? !!sourceField(this.document, header300Table, source) &&
+              (header300Phase || !localField)
+            : owner?.type === 'XF300' && alias === owner.table);
+        const resolved =
+          localField ||
+          headerField ||
+          (header300Table && sourceField(this.document, header300Table, source));
         const target = resolved?.table ?? this.document.tables.find((item) => item.id === alias);
         const definition = resolved?.field ?? target?.fields.find((field) => field.id === fieldId);
         if (!definition || !target) return [];
@@ -2266,7 +2317,11 @@ export class RuleExecution {
                         : owner?.type === 'XF110'
                           ? 'detail110'
                           : owner?.type === 'XF300'
-                            ? table.id === owner.table || alias === owner.table
+                            ? (
+                                header300
+                                  ? isHeader
+                                  : table.id === owner.table || alias === owner.table
+                              )
                               ? 'static-header'
                               : 'column'
                             : owner?.type === 'XF310' && !isHeader
@@ -2304,7 +2359,9 @@ export class RuleExecution {
                 );
               })(),
               header: isHeader,
-              headerOwner: isHeader && scopeTable.id === owner?.table && !reportDetail,
+              headerOwner:
+                isHeader &&
+                (header300 ? header300Phase : scopeTable.id === owner?.table && !reportDetail),
               value,
               // Binding a nullable reference placeholder is not a result-set
               // read. A successful lookup explicitly marks the physical read;
@@ -3478,8 +3535,9 @@ export type SyncReadOwner = Readonly<{
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
+  authorizeApproval?: (functionId: string) => void;
 }>;
-type SyncReadClosed = {
+export type SyncReadClosed = {
   kind: 'closed';
   parameters: ScriptParameters;
   returnMap: ScriptParameters;
@@ -3488,7 +3546,7 @@ type SyncReadClosed = {
   sublistReply?: 'ERROR' | 'EXIT';
   receipt?: WorkspaceCommitReceipt;
 };
-type SyncReadCloseConflict = {
+export type SyncReadCloseConflict = {
   kind: 'checkpoint-conflict';
   conflict: WorkspaceMergeConflict;
   retry: () => SyncReadClosed | SyncReadCloseConflict;
@@ -3497,12 +3555,41 @@ export type SyncReadResult<T> =
   | { kind: 'read'; value: T; diagnostics: string[] }
   | SyncReadClosed
   | SyncReadCloseConflict;
+export type SyncOwnedActionResult<T> =
+  | SyncReadClosed
+  | { kind: 'action'; value: T; diagnostics: string[]; receipt?: WorkspaceCommitReceipt }
+  | {
+      kind: 'checkpoint-conflict';
+      conflict: WorkspaceMergeConflict;
+      retry: () => SyncOwnedActionResult<T>;
+    };
+export type SyncOwnedLease = Readonly<{
+  authorize: () => void;
+  act: <Input, T>(
+    prepare: () => Input,
+    run: (input: Input) => {
+      value?: T;
+      checkpoint?: boolean;
+      retire?: boolean;
+      step?: import('./application-workspace-port').WorkspaceStep;
+    },
+    approval?: import('./application-workspace-port').WorkspaceStep,
+  ) => SyncOwnedActionResult<T>;
+  dispose: () => void;
+}>;
 export type SyncReadEnding = Readonly<{
   isClosed: () => boolean;
   isClosing: () => boolean;
   onFault: (error: RuleScriptError) => void;
   missing: (diagnostic: string) => void;
 }>;
+type SyncActionEnding = SyncReadEnding &
+  Readonly<{
+    rewind: () => void;
+    close: () => void;
+    log: (message: string) => void;
+    hold: () => SyncOwnedLease;
+  }>;
 
 /** 7c's one-shot withRules driver. Borrow an existing Session as a root or a
  * child; only the source-backed XF300 missing-key close nominates a commit.
@@ -3516,9 +3603,10 @@ export function withOwnedReadRules<T, Prepared>(
   run: (
     db: DatabaseSync,
     rules: RuleExecution,
-    ending: SyncReadEnding,
+    ending: SyncActionEnding,
     prepared: Prepared,
   ) => T | undefined,
+  retainXf310 = false,
 ): SyncReadResult<T> {
   const { coordinator, parent, authorize } = ownership;
   authorize(functionId);
@@ -3548,6 +3636,13 @@ export function withOwnedReadRules<T, Prepared>(
   const session = coordinator.session;
   const binding = { coordinator, owner };
   let pinned: DatabaseSync | undefined;
+  let held = false;
+  let ended = false;
+  let wait:
+    | (import('./application-workspace-port').WorkspaceStep & {
+        epoch: import('./application-workspace-port').WorkspaceEpoch;
+      })
+    | undefined;
   let rules: RuleExecution | undefined;
   let closed = false;
   let closing = false;
@@ -3611,7 +3706,18 @@ export function withOwnedReadRules<T, Prepared>(
   const retire = () => {
     dispose();
     const result = coordinator.retire(owner);
+    ended = true;
     if (result.kind !== 'returned') throw failure('return', result);
+  };
+  const failAction = (cause: unknown): never => {
+    ended = true;
+    dispose();
+    if (coordinator.activeEpoch(owner)) {
+      const outcome = coordinator.failOwner(owner, { kind: 'failed', cause });
+      if (outcome.kind === 'terminal' && outcome.cleanup !== undefined)
+        throw failure('discard', outcome);
+    }
+    throw terminalHostError(cause);
   };
   try {
     // Authorization may expire during borrow. Return an admitted right before
@@ -3750,7 +3856,134 @@ export function withOwnedReadRules<T, Prepared>(
     );
     rules.onGeneratedReadFailure = log;
     if (sublist) rules.setBatchEditing(true);
-    const ending: SyncReadEnding = {
+    const closedValue = (): SyncReadClosed => {
+      const maps = rules!.snapshotMaps(true);
+      validateReturnMap(maps.returnMap, functionId);
+      return {
+        kind: 'closed',
+        ...maps,
+        diagnostics: [...diagnostics],
+        ...(sublistReply && { sublistReply }),
+      };
+    };
+    const park = (
+      step: import('./application-workspace-port').WorkspaceStep = { stepId: randomUUID() },
+    ) => {
+      const outcome = coordinator.wait(owner, step);
+      if (outcome.kind !== 'waiting') throw failure('wait', outcome);
+      wait = { ...step, epoch: outcome.retained.epoch };
+    };
+    const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
+      authorize: () => authorize(functionId),
+      act: (prepare, run, approval) => {
+        authorize(functionId);
+        if (
+          !wait ||
+          ended ||
+          wait.approvalId !== approval?.approvalId ||
+          (approval && (wait.stepId !== approval.stepId || wait.revision !== approval.revision))
+        )
+          throw new StorageError('一括編集の操作は既に終了しています。', 409);
+        const waiting = wait;
+        const resumed = coordinator.resume(owner, waiting);
+        if (resumed.kind === 'refused')
+          throw new StorageError('一括編集の操作を再開できません。', 409);
+        wait = undefined;
+        if (resumed.kind !== 'resumed') return failAction(failure('resume', resumed));
+        let input;
+        try {
+          // Recheck authority after the borrow, before inspecting the input.
+          authorize(functionId);
+          input = inspect(prepare);
+        } catch (error) {
+          if (isTerminalHostError(error)) return failAction(error);
+          try {
+            park(waiting);
+          } catch (cause) {
+            return failAction(cause);
+          }
+          throw error;
+        }
+        try {
+          const decision = run(input);
+          withView(() => {});
+          const result =
+            closed && !decision.step
+              ? closedValue()
+              : { kind: 'action' as const, value: decision.value!, diagnostics: [...diagnostics] };
+          const finish = () => {
+            if (decision.step) park(decision.step);
+            else if (closed || decision.retire) retire();
+            else park();
+          };
+          if (!decision.checkpoint) {
+            finish();
+            return result;
+          }
+          const settle = (
+            outcome: ReturnType<typeof coordinator.checkpoint>,
+          ): SyncOwnedActionResult<NonNullable<typeof decision.value>> => {
+            if (outcome.kind === 'merge-conflict')
+              return {
+                kind: 'checkpoint-conflict',
+                conflict: outcome,
+                retry: () => {
+                  authorize(functionId);
+                  if (ended) throw new StorageError('一括編集の操作は既に終了しています。', 409);
+                  return settle(
+                    coordinator.retryCheckpoint(owner, randomUUID(), outcome, (view) => {
+                      authorize(functionId);
+                      assertView(view);
+                      return true;
+                    }),
+                  );
+                },
+              };
+            if (outcome.kind !== 'committed') {
+              if (outcome.kind === 'refused')
+                throw new StorageError('一括編集の確定を再開できません。', 409);
+              const error = failure('native action checkpoint', outcome);
+              if (outcome.kind === 'terminal' && outcome.receipt)
+                Object.assign(error, { receipt: outcome.receipt });
+              return failAction(error);
+            }
+            try {
+              withView(() => {});
+              finish();
+            } catch (error) {
+              return failAction(
+                Object.assign(terminalHostError(error), { receipt: outcome.receipt }),
+              );
+            }
+            return { ...result, receipt: outcome.receipt };
+          };
+          withView(assertTransactionCheckpointAllowed);
+          return settle(
+            coordinator.checkpoint(owner, randomUUID(), {
+              kind: 'native-automatic',
+              decision: 'commit',
+            }),
+          );
+        } catch (error) {
+          return failAction(error);
+        }
+      },
+      dispose: () => {
+        if (!ended) retire();
+      },
+    });
+    const ending: SyncActionEnding = {
+      rewind,
+      close: () => {
+        closed = true;
+      },
+      log,
+      hold: () => {
+        if (!retainXf310 || fn.type !== 'XF310' || parent || closed || held)
+          throw terminalHostError(new Error('Invalid sync XF310 registration.'));
+        held = true;
+        return lease;
+      },
       isClosed: () => closed,
       isClosing: () => closing,
       onFault: (error) => {
@@ -3781,9 +4014,7 @@ export function withOwnedReadRules<T, Prepared>(
     withView(() => {});
     let result: SyncReadResult<T>;
     if (closed) {
-      const maps = rules.snapshotMaps(true);
-      result = { kind: 'closed', ...maps, diagnostics, ...(sublistReply && { sublistReply }) };
-      validateReturnMap(result.returnMap, functionId);
+      result = closedValue();
       if (commitMissing) {
         const closedResult = result;
         const settle = (
@@ -3831,9 +4062,11 @@ export function withOwnedReadRules<T, Prepared>(
         throw terminalHostError(new Error('Sync read finished without an outcome.'));
       result = { kind: 'read', value, diagnostics };
     }
-    retire();
+    if (held && !closed) park();
+    else retire();
     return result;
   } catch (cause) {
+    held = false;
     if (
       (admissionRefusal ||
         inputRefusal ||
@@ -3853,7 +4086,7 @@ export function withOwnedReadRules<T, Prepared>(
     }
     throw terminalHostError(cause);
   } finally {
-    dispose();
+    if (!held) dispose();
   }
 }
 

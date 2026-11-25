@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { StatementRefusal } from './application-operator-input';
+import { sqlitePath } from './sqlite-path';
 
 export type StatementDiagnostic = Readonly<{
   id: string;
@@ -16,7 +17,7 @@ export type StatementDiagnostic = Readonly<{
 export class StatementDiagnosticStore {
   readonly #db: DatabaseSync;
   constructor(path: string) {
-    this.#db = new DatabaseSync(path);
+    this.#db = new DatabaseSync(sqlitePath(path));
     try {
       this.#db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS statement_diagnostics (

@@ -32,6 +32,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test('a typed continuation close removes the former rows and selection', async () => {
+  vi.useFakeTimers();
+  const document = newDocument('runtime', 'Closed', 'Closed');
+  const table = newTable('Rows', 'Rows');
+  table.fields = [{ ...newField('ID', 'ID'), nullable: false }];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  const fn = newFunction('List', table, 'XF100');
+  document.tables = [table];
+  document.functions = [fn];
+  vi.stubGlobal('navigator', {
+    locks: { request: vi.fn(async (_name, _options, callback) => callback({})) },
+  });
+  const read = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    return url.pathname.endsWith('/records')
+      ? Response.json({ kind: 'closed', error: 'List closed' }, { status: 409 })
+      : Response.json({});
+  });
+  vi.stubGlobal('fetch', read);
+  const selected = vi.fn();
+  const view = render(
+    <FunctionPrompt
+      id="project"
+      document={document}
+      fn={fn}
+      table={table}
+      parameters={{}}
+      initialPage={{
+        records: [{ key: { ID: 'old row' }, revision: 'r', values: { 'Rows.ID': 'old row' } }],
+        total: 2,
+        offset: 0,
+        limit: 1,
+        pagedRead: true,
+        hasMore: true,
+        readCount: 1,
+        loadedCount: 1,
+      }}
+      onClose={() => {}}
+      onReturn={selected}
+    />,
+  );
+  expect(view.getByRole('cell', { name: 'old row' })).toBeDefined();
+  await act(async () => {
+    fireEvent.click(view.getByRole('button', { name: '続きを読む' }));
+  });
+  expect(view.getByText('List closed')).toBeDefined();
+  expect(view.queryByRole('cell', { name: 'old row' })).toBeNull();
+  expect(view.queryByText('データがありません。')).toBeNull();
+  expect(selected).not.toHaveBeenCalled();
+});
+
 test('non-retained prompt transport uses retained HTTP pages without concatenating or losing read-all', async () => {
   vi.useFakeTimers();
   const document = newDocument('runtime', 'Paged', 'Paged'),

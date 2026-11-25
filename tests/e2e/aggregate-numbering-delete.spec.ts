@@ -1,6 +1,21 @@
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from '@playwright/test';
-import { newField, newFunction } from '@xtea/model';
+import {
+  newField,
+  newFunction,
+  retainedAggregateCheckRequestSchema,
+  retainedAggregateRemovalReplySchema,
+} from '@xtea/model';
+import {
+  borrowedRemovalFixture,
+  borrowedRemovalState,
+} from '../fixtures/borrowed-aggregate-removal';
+import {
+  borrowedRemovalPresentation,
+  ownedAggregateWritePresentation,
+} from '../../apps/server/src/runtime-execution-presentation';
+import { syncAggregateFixture } from '../fixtures/sync-aggregate-owner';
+import { aggregateWriteSchema, ownedAggregateApprovalReplySchema } from '@xtea/model';
 import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
 import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -12,7 +27,7 @@ import {
   aggregateNumberingDeleteFixture,
   aggregateNumberingDeleteXml,
 } from '../fixtures/aggregate-numbering-delete';
-import { reloadSettled, settled } from './support/settle';
+import { chooseFiles, reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
 
 for (const alternate of [false, true])
@@ -122,6 +137,447 @@ for (const alternate of [false, true])
         );
       }
     });
+
+test('11b private retained CHECK replies approve two ordered rows without replay', async ({
+  page,
+}) => {
+  const f = borrowedRemovalFixture('batch-fatal');
+  try {
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: '11b retained approval' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const present = (state: Parameters<typeof borrowedRemovalPresentation>[0]) =>
+      borrowedRemovalPresentation(state, f.document);
+    await page.route(`**${base}/execute/${f.root.id}/start`, async (route) => {
+      const state = await f.start();
+      const dialog = state.pending!.dialog;
+      if (dialog.kind !== 'aggregate') throw Error('Expected private retained editor');
+      // Restore an editor draft containing the embedded intents, as opposed to
+      // sending the separate selected REMOVE_ROW gesture for each row.
+      const { snapshot } = dialog;
+      dialog.input = {
+        definitionRevision: snapshot.definitionRevision,
+        key: snapshot.header.key,
+        revision: snapshot.revision,
+        offerRevision: snapshot.offerRevision,
+        header: {},
+        rows: snapshot.rows.map(({ key, revision }) => ({
+          key,
+          revision,
+          operation: 'delete',
+          values: {},
+        })),
+      };
+      await route.fulfill({ json: present(state) });
+    });
+    const replies: string[] = [];
+    await page.route(`**${base}/execute/runs/${f.launchId}/reply`, async (route) => {
+      const body: unknown = route.request().postDataJSON();
+      const check = retainedAggregateCheckRequestSchema.safeParse(body);
+      const outcome = check.success
+        ? await f.remove(check.data)
+        : await (async () => {
+            const choice = retainedAggregateRemovalReplySchema.parse(body);
+            expect(replies).not.toContain(choice.approvalId);
+            expect(choice.approve).toBe(true);
+            replies.push(choice.approvalId);
+            return f.run.replyRemovalApproval(choice);
+          })();
+      await route.fulfill({ json: present(borrowedRemovalState(f.launchId, f.root.id, outcome)) });
+    });
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: /U3 private host.*U3_ROOT/ }).click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true });
+    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+    const approval = page.getByRole('dialog', { name: '明細行削除の確認', exact: true });
+    const yes = approval.getByRole('button', { name: '行を削除する', exact: true });
+    await expect(yes).toBeEnabled();
+    expect(f.read()).toEqual(f.prefix());
+    const first = f.live();
+    const nextApproval = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/runs/${f.launchId}/reply`) &&
+        response.request().postDataJSON().approve === true,
+    );
+    await yes.click();
+    const next = await (await nextApproval).json();
+    expect(next.pending.dialog).toMatchObject({
+      kind: 'aggregateRemovalApproval',
+      rowKind: 'current',
+    });
+    await expect(yes).toBeEnabled();
+    expect(f.read()).toEqual(first);
+    expect(f.live().marks).toContainEqual(expect.objectContaining({ ID: 5, TEXT: 'later B' }));
+    await yes.click();
+    await expect(approval).toHaveCount(0);
+    await expect(editor).toHaveCount(0);
+    expect(replies).toHaveLength(2);
+    expect(f.phases.filter((phase) => phase === 'header BD AS')).toHaveLength(2);
+    expect(f.rewinds).toHaveLength(1);
+    expect(f.read()).toEqual(first);
+  } finally {
+    await f.dispose();
+  }
+});
+
+for (const scenario of [
+  'check',
+  'save',
+  'lost CHECK',
+  'conflict',
+  'removal Yes',
+  'removal No',
+] as const)
+  test(`10c standalone ${scenario}: private outcome and replay`, async ({ page }) => {
+    const action = scenario === 'save' ? 'save' : 'check';
+    const loss = scenario === 'lost CHECK';
+    const conflict = scenario === 'conflict';
+    const removal = scenario.startsWith('removal');
+    const f = syncAggregateFixture(false, removal ? 'removal' : undefined);
+    try {
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: '10c standalone action' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const owned = f.open({ ...f.key, TENANT: '02026' });
+      if (conflict) f.workspace.conflicts.remaining = 1;
+      const durable = f.durable();
+      const originalOffer = owned.offer().offerRevision;
+      // Mount the actual legacy standalone consumer, without activating a
+      // workspace adapter in the browser's public server.
+      await page.route('**' + base + '/execute', async (route) => {
+        const response = await route.fetch();
+        const value = await response.json();
+        await route.fulfill({
+          response,
+          json: {
+            ...value,
+            execution: {
+              aggregateOwner: { functionId: f.fn.id, key: { ...f.key, TENANT: '02026' } },
+            },
+          },
+        });
+      });
+      let reads = 0;
+      const outcomes: unknown[] = [];
+      const attempts: { id: string; body: string | null }[] = [];
+      let rowRequests = 0;
+      const choices: boolean[] = [];
+      await page.route('**' + base + '/execute/' + f.fn.id + '/aggregate**', async (route) => {
+        const request = route.request();
+        if (request.url().endsWith('/aggregate') && request.method() === 'POST') {
+          reads++;
+          await route.fulfill({ json: owned.offer(request.postDataJSON()) });
+        } else if (request.url().endsWith('/aggregate/check/approval')) {
+          const reply = ownedAggregateApprovalReplySchema.parse(request.postDataJSON());
+          choices.push(reply.approve);
+          await route.fulfill({
+            json: ownedAggregateWritePresentation(owned.resume(reply), f.document, f.fn),
+          });
+        } else if (request.url().endsWith('/aggregate/check') || request.method() === 'PUT') {
+          const id = request.headers()['x-xtea-aggregate-attempt'];
+          expect(id).toMatch(/^[a-f0-9-]{36}$/);
+          const operation = request.method() === 'PUT' ? 'save' : 'check';
+          expect(operation).toBe(action);
+          attempts.push({ id: id!, body: request.postData() });
+          const draft = aggregateWriteSchema.parse(request.postDataJSON());
+          expect(draft.key).toEqual(f.key);
+          const result = ownedAggregateWritePresentation(
+            owned.run(operation, id!, draft),
+            f.document,
+            f.fn,
+          );
+          outcomes.push(result);
+          if (loss && attempts.length === 1) await route.abort('failed');
+          else
+            await route.fulfill({
+              json: result,
+              status: result.kind === 'checkpoint-conflict' ? 409 : 200,
+            });
+        } else {
+          rowRequests++;
+          await route.continue();
+        }
+      });
+      await page.goto('/#/projects/' + project.id + '/run');
+      const editor = page.locator('.aggregate-editor');
+      const title = editor.getByLabel('プロジェクト名', { exact: true });
+      await title.fill(
+        removal
+          ? scenario === 'removal Yes'
+            ? 'fatal'
+            : 'open'
+          : loss
+            ? 'replay'
+            : conflict
+              ? 'open'
+              : 'close',
+      );
+      await expect(
+        editor.getByText(
+          'この同期編集では行追加・プロンプト操作は未対応です。行の削除は入力確認で承認します。',
+        ),
+      ).toBeVisible();
+      await expect(editor.getByRole('button', { name: '行を追加', exact: true })).toBeDisabled();
+      if (removal) {
+        await editor
+          .getByRole('region', { name: '明細行 1', exact: true })
+          .getByRole('button', { name: '行を削除', exact: true })
+          .click();
+        if (scenario === 'removal Yes')
+          await editor
+            .getByRole('region', { name: '明細行 2', exact: true })
+            .getByRole('button', { name: '行を削除', exact: true })
+            .click();
+      }
+      await editor
+        .getByRole('button', {
+          name: action === 'check' ? '入力を確認' : 'まとめて保存',
+          exact: true,
+        })
+        .click();
+      if (removal) {
+        const approval = page.getByRole('dialog', { name: '明細行削除の確認' });
+        await expect(approval).toBeVisible();
+        expect(f.durable()).toEqual(durable);
+        expect(f.pending().marks.map(({ ID }) => ID)).toEqual([1, 2, 11]);
+        if (scenario === 'removal No') {
+          await approval.getByRole('button', { name: '削除しない' }).click();
+          await expect(approval).toHaveCount(0);
+          await expect(editor.getByText('明細行の削除を取り消しました。')).toBeVisible();
+          await expect(
+            editor.getByRole('region', { name: '明細行 1', exact: true }).getByLabel('作業名'),
+          ).toHaveValue('before');
+          expect(f.durable()).toEqual(durable);
+          expect(f.workspace.receipts).toHaveLength(0);
+          expect(choices).toEqual([false]);
+        } else {
+          const second = page.waitForResponse((response) =>
+            response.url().endsWith('/check/approval'),
+          );
+          await approval.getByRole('button', { name: '行を削除する' }).click();
+          expect(await (await second).json()).toMatchObject({ kind: 'removal-approval' });
+          const prefix = f.durable();
+          expect(prefix.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 21]);
+          await approval.getByRole('button', { name: '行を削除する' }).click();
+          await expect(
+            page.getByRole('alert').filter({ hasText: '一括編集を終了しました（99）' }),
+          ).toBeVisible();
+          expect(choices).toEqual([true, true]);
+          expect(f.durable()).toEqual(prefix);
+          expect(f.pending()).toEqual(prefix);
+          expect(f.workspace.receipts).toHaveLength(1);
+        }
+        expect(attempts).toHaveLength(1);
+        expect(rowRequests).toBe(0);
+        return;
+      }
+      if (loss) {
+        const recover = editor.getByRole('button', { name: '同じ操作の結果を確認' });
+        await expect(recover).toBeEnabled();
+        await expect(title).toBeDisabled();
+        expect(reads).toBe(1);
+        const published = f.durable();
+        expect(published.marks).toContainEqual({ ID: 3 });
+        expect(owned.offer().offerRevision).not.toBe(originalOffer);
+        await expect(title).toHaveValue('replay');
+        await recover.click();
+        await expect(
+          editor.getByText('入力内容を確認しました。まだ保存していません。', { exact: true }),
+        ).toBeVisible();
+        await expect(title).toHaveValue('calculated by CHECK');
+        expect(attempts).toEqual([attempts[0], attempts[0]]);
+        expect(reads).toBe(2);
+        expect(f.workspace.receipts).toHaveLength(1);
+        expect(f.durable()).toEqual(published);
+        expect(rowRequests).toBe(0);
+        return;
+      }
+      if (conflict) {
+        await expect(
+          page.getByRole('alert').filter({ hasText: '未確定の変更は保持されています' }),
+        ).toBeVisible();
+        await expect(editor).toHaveCount(0);
+        expect(reads).toBe(1);
+        expect(f.workspace.receipts).toHaveLength(0);
+        expect(f.durable()).toEqual(durable);
+        return;
+      }
+      const code = action === 'check' ? '21' : '20';
+      await expect(
+        page.getByRole('alert').filter({ hasText: '一括編集を終了しました（' + code + '）' }),
+      ).toBeVisible();
+      await expect(editor).toHaveCount(0);
+      await expect(
+        page.getByText('入力内容を確認しました。まだ保存していません。', { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByText('見出しと明細をまとめて保存しました。', { exact: true }),
+      ).toHaveCount(0);
+      expect(outcomes).toEqual([
+        expect.objectContaining({
+          kind: 'closed',
+          result: expect.objectContaining({ RETURN_CODE: code }),
+        }),
+      ]);
+      expect(reads).toBe(1);
+      expect(f.durable()).toEqual(durable);
+      expect(f.pending()).toEqual(durable);
+    } finally {
+      await f.dispose();
+    }
+  });
+
+test('11b recovers the latest draft after a later row refusal and retries CHECK', async ({
+  page,
+}) => {
+  const f = borrowedRemovalFixture('batch-correct');
+  try {
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: '11b recover draft' } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const present = (state: Parameters<typeof borrowedRemovalPresentation>[0]) =>
+      borrowedRemovalPresentation(state, f.document);
+    let revision: string | undefined;
+    let recoveredRevision: string | undefined;
+    let recovered = false;
+    await page.route(`**${base}/execute/${f.root.id}/start`, async (route) => {
+      const state = await f.start();
+      const dialog = state.pending!.dialog;
+      if (dialog.kind !== 'aggregate') throw Error('Expected private editor');
+      const { snapshot } = dialog;
+      revision = snapshot.offerRevision;
+      dialog.input = {
+        key: snapshot.header.key,
+        definitionRevision: snapshot.definitionRevision,
+        revision: snapshot.revision,
+        offerRevision: revision,
+        header: {},
+        rows: [
+          { operation: 'create', rowId: f.newRowId, values: { SEQ: '3', LABEL: 'new draft' } },
+          ...snapshot.rows.map(({ key, revision }) => ({
+            key,
+            revision,
+            operation: 'update' as const,
+            values: {},
+          })),
+        ],
+      };
+      await route.fulfill({ json: present(state) });
+    });
+    await page.route(`**${base}/execute/runs/${f.launchId}/reply`, async (route) => {
+      const body: unknown = route.request().postDataJSON();
+      const check = retainedAggregateCheckRequestSchema.safeParse(body);
+      const finish = (outcome: Awaited<ReturnType<typeof f.remove>>) =>
+        present(borrowedRemovalState(f.launchId, f.root.id, outcome));
+      if (check.success && !recovered) {
+        // The relay supplies the embedded gestures; the actual editor sends
+        // the binary control input and later submits the recovered draft.
+        expect(check.data.aggregate.rows[2]!.binaryInputs).toEqual(['PAYLOAD']);
+        check.data.aggregate.rows[2]!.operation = 'delete';
+        await route.fulfill({
+          json: finish(await f.remove({ ...check.data, removeNewRows: [0] })),
+        });
+      } else if (check.success) {
+        expect(check.data.aggregate.offerRevision).toBe(recoveredRevision);
+        expect(check.data.aggregate.rows).toHaveLength(2);
+        expect(check.data.aggregate.rows[1]).toMatchObject({
+          operation: 'update',
+          values: { LABEL: 'corrected B' },
+        });
+        expect(check.data.aggregate.rows[1]).not.toHaveProperty('binaryInputs');
+        f.retry(check.data);
+        await route.fulfill({ json: finish(await answered!) });
+      } else {
+        answered = f.run.replyRemovalApproval(retainedAggregateRemovalReplySchema.parse(body));
+        const state = await Promise.race([f.editor, answered.then(finish)]);
+        const dialog = state.pending?.dialog;
+        if (dialog?.kind !== 'aggregate') throw Error('Expected a correctable editor');
+        recovered = true;
+        recoveredRevision = dialog.input?.offerRevision;
+        expect(recoveredRevision).toBe(dialog.snapshot.offerRevision);
+        expect(recoveredRevision).not.toBe(revision);
+        expect(dialog.snapshot.previews?.[f.newRowId]).toBeUndefined();
+        expect(dialog.input?.rows).toHaveLength(2);
+        await route.fulfill({ json: present(state) });
+      }
+    });
+    let answered: ReturnType<typeof f.run.replyRemovalApproval> | undefined;
+    await page.goto('/#/projects/' + project.id + '/run');
+    await page.getByRole('button', { name: /U3 private host.*U3_ROOT/ }).click();
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: 'プロジェクトと作業を一括編集', exact: true });
+    const row = (n: number) => editor.getByRole('region', { name: `明細行 ${n}`, exact: true });
+    await chooseFiles(row(3).getByLabel('Attachmentを選択'), {
+      name: 'payload.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from([1, 2, 3]),
+    });
+    const check = editor.getByRole('button', { name: '入力を確認', exact: true });
+    await check.click();
+    const approval = page.getByRole('dialog', { name: '明細行削除の確認', exact: true });
+    await approval.getByRole('button', { name: '行を削除する', exact: true }).click();
+    await expect(approval).toHaveCount(0);
+    await expect(editor.getByText('変更できないバイナリ項目です: U3_TASK.PAYLOAD')).toBeVisible();
+    await expect(row(3)).toHaveCount(0);
+    await expect(row(2).getByLabel('Attachmentを選択')).toBeDisabled();
+    expect(f.workspace.receipts).toHaveLength(2);
+    const settled = f.read();
+    await row(2).getByLabel('作業名', { exact: true }).fill('corrected B');
+    await check.click();
+    await expect(editor).toHaveCount(0);
+    expect(f.workspace.receipts).toHaveLength(3);
+    expect(f.phases.filter((phase) => phase === 'header BD AS')).toHaveLength(1);
+    expect(f.read()).toEqual(settled);
+  } finally {
+    await f.dispose();
+  }
+});
 
 test('RV-03 DELETE veto visibly refuses DELETE retry before confirmation', async ({ page }) => {
   const f = aggregateNumberingDeleteFixture();

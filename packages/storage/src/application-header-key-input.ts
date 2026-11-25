@@ -50,8 +50,21 @@ export function missingHeaderKey(field: Pick<ModelField, 'type'>, value: unknown
   return value === '';
 }
 
+/** Only this admission fault belongs to the native fetch catch. Other validation
+ * failures are still Web refusals, and the public adapter still propagates 422. */
+export class NullHeaderKey extends StorageError {
+  constructor(field: string) {
+    super('見出しキーにNULLは指定できません: ' + field, 422, field);
+  }
+}
+
+/** XF300's initialized key cells are independent of the supplied argument Map. */
+export function initializedHeaderKey(field: ModelField) {
+  return numeric(field) ? '0' : '';
+}
+
 /** Qualified PRESENCE wins, including explicit NULL. Native XF300 dereferences
- * NULL in equals; fail the invocation instead of silently selecting another row. */
+ * NULL in equals; never silently select using the bare value. */
 export function suppliedHeaderKeys(
   table: ModelTable,
   fields: ModelField[],
@@ -62,8 +75,7 @@ export function suppliedHeaderKeys(
   for (const field of fields) {
     const source = table.id + '.' + field.id;
     const value = Object.hasOwn(parameters, source) ? parameters[source] : parameters[field.id];
-    if (value === null)
-      throw new StorageError('見出しキーにNULLは指定できません: ' + field.id, 422, field.id);
+    if (value === null) throw new NullHeaderKey(field.id);
     if (missingHeaderKey(field, value)) {
       required = true;
       continue;
