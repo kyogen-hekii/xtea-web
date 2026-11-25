@@ -321,7 +321,9 @@ export const fieldEnvironment = `
     const item=index>=0 ? combo.items[index+__recordChoiceOffset(combo)]
       : combo.kind==='mseq' && value===null ? combo.items[0]
       : combo.kind==='ymonth' && typeof value==='string' && __validYearMonth(value)
-        ? __comboCode(value) : __mapGet(combo.byValue,value);
+        ? __comboCode(value)
+        : combo.kind==='fyear' ? __mapGet(combo.byValue,value) ?? combo.items[0]
+        : __mapGet(combo.byValue,value);
     combo.selected=item ?? undefined;
     cell.raw=item ? item.value : value;
   };

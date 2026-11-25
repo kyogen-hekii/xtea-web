@@ -174,6 +174,37 @@ function numberedForm(doc: ModelDocument, table: ModelTable) {
   return form;
 }
 
+test.each([false, true])(
+  'U7 row 8: a native FYEAR setter miss returns the selected blank item (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
+  async (imported) => {
+    const h = createHarness('U7FYearSetterMiss' + imported, imported, (doc) => {
+      const table = newTable('YEAR_ROW', 'Year');
+      const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, true);
+      fiscal.attributes.TypeOptions = 'FYEAR';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('bc', 'BC', `YEAR_ROW_YEAR_KEY.setValue('1000');`),
+        script('ac', 'AC', `instance.returnMap.put('AC_YEAR',YEAR_ROW_YEAR_KEY.getValue());`),
+      ];
+      const form = newFunction('YEAR_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;YEAR_KEY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('YEAR_FORM'), {
+        action: 'save',
+        values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': String(new Date().getFullYear()) },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ YEAR_KEY: '', AC_YEAR: '' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
 test.each([
   { imported: false, api: 'instance' as const },
   { imported: true, api: 'instance' as const },
@@ -2421,56 +2452,50 @@ test.each([false, true])(
   },
 );
 
-test('an out-of-window fiscal-year scalar retains the pre-U4 SAVE and caller transaction', async () => {
-  const h = createHarness('U4RefusedKey', false, (doc) => {
-    const table = newTable('YEAR_ROW', 'Year');
-    const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
-    fiscal.attributes.TypeOptions = 'FYEAR';
-    table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
-    table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
-    table.scripts = [
-      script('ac', 'AC', `instance.returnMap.put('AC_YEAR', YEAR_ROW_YEAR_KEY.getValue());`),
-    ];
-    const form = newFunction('YEAR_FORM', table, 'XF200');
-    form.attributes.KeyFields = 'ID;YEAR_KEY';
-    const caller = newFunction('YEAR_CALLER', table, 'XF000');
-    caller.table = '';
-    caller.scripts = [
-      script(
-        'call',
-        'execute',
-        `
+test.each([false, true])(
+  'U7 row 8: an out-of-window FYEAR browser value uses the native blank-item setter (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
+  async (imported) => {
+    const h = createHarness('U7FYearHttp' + imported, imported, (doc) => {
+      const table = newTable('YEAR_ROW', 'Year');
+      const fiscal = makeField('YEAR_KEY', 'Fiscal year', 'CHAR', 4, false);
+      fiscal.attributes.TypeOptions = 'FYEAR';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), fiscal];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_YEAR', YEAR_ROW_YEAR_KEY.getValue());`),
+      ];
+      const form = newFunction('YEAR_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;YEAR_KEY';
+      const caller = newFunction('YEAR_CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `
       var op=instance.createTableOperator('Insert','YEAR_ROW');
       op.addValue('ID', 50);op.addValue('YEAR_KEY','2026');op.execute();
       instance.callFunction('YEAR_FORM');
       instance.returnMap.put('CALLER_YEAR', instance.returnMap.get('YEAR_KEY'));
     `,
-      ),
-    ];
-    doc.tables.push(table);
-    doc.functions.push(form, caller);
-  });
-  try {
-    const done = await h.reply(await h.start('YEAR_CALLER'), {
-      action: 'save',
-      values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '1000' },
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form, caller);
     });
-    expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-    expect(done.commits).toBe(1);
-    expect(done.result).toMatchObject({
-      ID: 1,
-      YEAR_KEY: '1000',
-      AC_YEAR: '1000',
-      CALLER_YEAR: '1000',
-    });
-    expect(h.rows('YEAR_ROW')).toMatchObject([
-      { ID: 1n, YEAR_KEY: '1000' },
-      { ID: 50n, YEAR_KEY: '2026' },
-    ]);
-  } finally {
-    await h.close();
-  }
-});
+    try {
+      const done = await h.reply(await h.start('YEAR_CALLER'), {
+        action: 'save',
+        values: { 'YEAR_ROW.ID': '1', 'YEAR_ROW.YEAR_KEY': '1000' },
+      });
+      expect(done.status).toBe('waiting');
+      expect(done.pending?.dialog.message).toBe('Fiscal yearを入力してください。');
+      expect(done.commits).toBe(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test.each([
   { visible: false, imported: false },
