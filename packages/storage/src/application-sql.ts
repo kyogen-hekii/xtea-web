@@ -81,40 +81,58 @@ export function registerQueryFunctions(db: DatabaseSync) {
   registerDerbyQueryAggregates(db);
   registered.add(db);
 }
-/** Check original guest text, not the lowered SQL that legitimately calls these
- * functions. Use SQLite's registration metadata rather than duplicating the
- * predicate, aggregate and native function names here. */
-export function assertGuestOperatorFunctions(db: DatabaseSync, text: string) {
+/** Run the public lexical check on authored SQL. The admitted-tree compiler
+ * supplies an existing metadata snapshot instead of registering on the DB. */
+export function assertGuestOperatorFunctions(
+  db: DatabaseSync,
+  text: string,
+  functionNames?: ReadonlySet<string>,
+) {
   const parts = [
     ...text.matchAll(
       /--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|\(|[^\s]/gu,
     ),
   ].filter(([token]) => !token.startsWith('--') && !token.startsWith('/*'));
-  const calls = parts.filter((_, index) => parts[index + 1]?.[0] === '(');
-  if (!calls.length) return;
-  registerQueryFunctions(db);
-  const registered = new Set(
+  const calls = parts.flatMap(([token], index) => {
+    if (parts[index + 1]?.[0] !== '(') return [];
+    const name = /^['"`[]/.test(token)
+      ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!)
+      : token;
+    return [{ name, offset: parts[index]!.index }];
+  });
+  const refusal = guestOperatorFunctionRefusal(calls, () => {
+    if (functionNames) return functionNames;
+    registerQueryFunctions(db);
+    return guestOperatorFunctionNames(db);
+  });
+  if (refusal) throw terminalHostError(new Error(refusal));
+}
+
+/** Read only existing connection metadata; never prepare the guest SQL. */
+export function guestOperatorFunctionNames(db: DatabaseSync): ReadonlySet<string> {
+  return new Set(
     db
       .prepare('PRAGMA function_list')
       .all()
       .filter((row) => Number(row.builtin) === 0)
       .map((row) => String(row.name).toUpperCase()),
   );
-  for (const call of calls) {
-    const token = call[0];
-    const unquoted = /^['"`[]/.test(token)
-      ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!)
-      : token;
-    const name = unquoted.toUpperCase();
+}
+
+export function guestOperatorFunctionRefusal(
+  calls: readonly { name: string; offset: number }[],
+  registeredNames: () => ReadonlySet<string>,
+): string | undefined {
+  if (!calls.length) return undefined;
+  const registered = registeredNames();
+  for (const { name, offset } of calls) {
+    const key = name.toUpperCase();
     // The namespace is also reserved for compiler markers and functions that
     // may be registered only inside a bounded read worker.
-    if (registered.has(name) || name.startsWith('XTEA_'))
-      throw terminalHostError(
-        new Error(
-          `TableOperator SQL: 内部関数 ${unquoted} は指定できません（位置 ${call.index + 1}）。`,
-        ),
-      );
+    if (registered.has(key) || key.startsWith('XTEA_'))
+      return `TableOperator SQL: 内部関数 ${name} は指定できません（位置 ${offset + 1}）。`;
   }
+  return undefined;
 }
 export function bindQueryValue(field: ModelField, input: string): SQLInputValue {
   if (virtualFloatingField(field)) return virtualFloatingValue(field, input);

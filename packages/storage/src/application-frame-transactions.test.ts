@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -16,10 +17,57 @@ import {
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
-import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import {
+  borrowedAuditDelta,
+  borrowedAuditEntry,
+  borrowedIds,
+  borrowedRead,
+  borrowedVersionTokens,
+  borrowedXf000Fixture,
+  borrowedXf000Routes,
+  deleteBorrowed,
+  insertBorrowed,
+  updateBorrowed,
+} from '../../../tests/fixtures/owner-close-xf000';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import {
+  ApplicationTransactionCoordinator,
+  type CheckpointPreparation,
+} from './application-transaction-coordinator';
+import {
+  AggregateFrame,
+  currentApplicationRevision,
+  loadAggregateAsync,
+  planApplicationAggregateTrial,
+  type PreparedWrite,
+} from './application-runtime';
+import { bindSession, newRuntimeSession } from './application-session';
+import { RuleExecution } from './application-rule-execution';
+import {
+  BorrowedXf000Execution,
+  createXf000VmOwner,
+  ScriptExecution,
+} from './application-execution';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { OwnerClose } from './application-owner-close';
+import { bindTransactionGuard } from './connection-authorization';
+import { FieldValidationError, isTerminalHostError, StorageError } from './errors';
+import {
+  bindOperatorStatementTurn,
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+  privateOperatorStatementPolicy,
+  type OperatorStatementEffect,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
 const script = (text: string, event = 'execute', phase = ''): ModelScript => ({
   id: randomUUID(),
@@ -182,6 +230,305 @@ for (const operation of ['commit', 'rollback'] as const)
       });
     });
 
+test.each([
+  'recovery',
+  'sql',
+  'ownership',
+  'commit',
+  'rollback',
+  'dialog',
+  'I/O',
+  'numbering',
+  'setter',
+  'session named',
+  'session SQL',
+  'deferred FK',
+  'preflight',
+  'preflight commit',
+] as const)(
+  '4b imported XF000 snapshot: %s never lends the real commit lane to a getter',
+  async (scenario) => {
+    const xml = `<System Name="RecoveryScope">
+      <Table ID="H" Name="Rows"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/></Table>
+      <Table ID="D" Name="Child"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="PARENT" Type="INTEGER" Size="4" Nullable="F"/><Key Type="PK" Fields="ID"/></Table>
+      <Function ID="Edit" Type="XF200" PrimaryTable="H"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/></Function>
+      <Function ID="Root" Type="XF000"/>
+    </System>`;
+    const { bundle, sources } = importLegacyFiles({
+      name: 'recovery.xeaf',
+      files: [{ name: 'recovery.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    });
+    const definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+    );
+    const document = definition.documents[0]!;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-projection-recovery-')));
+    const id = store.create({ name: '4b projection' }).id;
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, 'Edit', 'create', {
+      definitionRevision: 1,
+      values: { ID: '1', TITLE: 'P' },
+    });
+    const path = join(store.root, id, 'data.sqlite3');
+    const db = openDatabase(path);
+    const observer = new DatabaseSync(path, { readOnly: true });
+    const vm = await newAsyncContext();
+    const header = quote(physicalTable(db, document.id, 'H'));
+    const detail = quote(physicalTable(db, document.id, 'D'));
+    const snapshot = (view: DatabaseSync) => ({
+      rows: view.prepare(`SELECT * FROM ${header}`).all(),
+      details: view.prepare(`SELECT * FROM ${detail}`).all(),
+      audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+    });
+    let boot: ReturnType<typeof createXf000VmOwner> | undefined;
+    try {
+      if (scenario === 'sql')
+        db.exec(`CREATE TRIGGER fault BEFORE UPDATE ON ${header}
+        WHEN NEW.TITLE='getter' BEGIN SELECT RAISE(ROLLBACK,'scratch transaction lost'); END;`);
+      if (scenario === 'deferred FK') {
+        // Physical fixture constraint, not a generated application relation.
+        db.exec(`DROP TABLE ${detail}; CREATE TABLE ${detail}(ID INTEGER PRIMARY KEY,
+          PARENT INTEGER NOT NULL REFERENCES ${header}(ID) DEFERRABLE INITIALLY DEFERRED);`);
+      }
+      const prefix = snapshot(observer);
+      const identity = {
+        sessionId: 'projection-session',
+        projectId: id,
+        definitionId: document.id,
+        definitionRevision: 1,
+      };
+      const { port, calls, receipts } = testApplicationWorkspacePort(db, identity);
+      let preflight: ((borrow: CheckpointPreparation<DatabaseSync>) => void) | undefined;
+      const tx = new ApplicationTransactionCoordinator(port, identity, {
+        prepare: (_, borrow) => preflight?.(borrow),
+      });
+      const admitted = tx.borrow('Root');
+      if (admitted.kind !== 'owned') throw Error('workspace admission');
+      const { owner } = admitted;
+      const projection = new RegisteredOfferProjection(tx, owner, document);
+      let hostFailure: Error | undefined;
+      let legacyCalls = 0;
+      const close = new OwnerClose('XF000', () => {}, { coordinator: tx, owner });
+      const unwrap = (result: ReturnType<QuickJSContext['evalCode']>) => vm.unwrapResult(result);
+      using unused = vm.newFunction('never', () => {
+        legacyCalls++;
+        throw Error('legacy bridge called');
+      });
+      boot = createXf000VmOwner(
+        vm,
+        'Root',
+        ['existsFile', 'getNextNumber'],
+        {},
+        undefined,
+        Array<QuickJSHandle>(9).fill(unused),
+        unwrap,
+        {
+          db,
+          projection,
+          receiver: () => close,
+          guard: () => {},
+          failure: () => hostFailure,
+          rememberFailure: (error) => {
+            hostFailure ??= error;
+          },
+        },
+      );
+      const setTitle = (title: string) =>
+        tx.manual(owner, (view) =>
+          expect(
+            executeTableOperator(view, document, {
+              operation: 'update',
+              table: 'H',
+              sqlConstructor: true,
+              order: '',
+              fields: '',
+              distinct: false,
+              keys: [],
+              sqlText: `UPDATE H SET TITLE='${title}' WHERE ID=1`,
+            }),
+          ).toBe(1),
+        );
+      setTitle('A');
+      const pending = tx.manual(owner, snapshot);
+      const operation = {
+        recovery: "throw Error('ordinary recovery failure');",
+        sql: '',
+        ownership: '',
+        commit: 'instance.commit();',
+        rollback: 'instance.rollback();',
+        dialog: "const d=session.getOptionDialog();d.addOption('one');d.request('getter');",
+        'I/O': "session.existsFile('do-not-open');",
+        numbering: "session.getNextNumber('PLAIN');",
+        setter: 'instance.setErrorAndCloseFunction();',
+        'session named':
+          "const op=session.createTableOperator('Select','H');if(op.next())held.put('LEAK',op.getValueOf('TITLE'));",
+        'session SQL': `const op=instance.getSession().createTableOperator("SELECT TITLE FROM H WHERE ID=1");if(op.next())held.put('LEAK',op.getValueOf('TITLE'));`,
+        'deferred FK': `
+          if(instance.createTableOperator('INSERT INTO D(ID,PARENT) VALUES (1,9)').execute()!==1) throw Error('deferred child insert');
+          const child=instance.createTableOperator('SELECT PARENT FROM D WHERE ID=1');
+          if(!child.next() || child.getValueOf('PARENT')!=='9') throw Error('bounded read missed uncommitted child');
+          if(instance.createTableOperator("INSERT INTO H(ID,TITLE) VALUES (9,'getter parent')").execute()!==1) throw Error('deferred parent insert');
+          held.put('DEFERRED',true);`,
+        preflight: "held.put('PREPARED',true);",
+        'preflight commit': 'instance.commit();',
+      }[scenario];
+      const fromPrepare = scenario === 'preflight' || scenario === 'preflight commit';
+      const sessionFactory = scenario === 'session named' || scenario === 'session SQL';
+      const simpleGetter = fromPrepare || sessionFactory || scenario === 'setter';
+      const source = `
+        globalThis.held=instance.returnMap;globalThis.caught=false;let armed=true;
+        Object.defineProperty(instance,'returnMap',{configurable:true,get(){
+          if(armed){armed=false;try {
+            ${
+              simpleGetter
+                ? ''
+                : `const sel=instance.createTableOperator('Select','H');
+            if(!sel.next() || sel.getValueOf('TITLE')!=='A') throw Error('pending row missing');
+            if(instance.createTableOperator("UPDATE H SET TITLE='getter' WHERE ID=1").execute()!==1) throw Error('getter write failed');
+            held.put('AFTER_GETTER',true);`
+            }
+            ${operation}
+          } catch(error) {
+            caught=true;
+            ${
+              scenario === 'recovery' || scenario === 'deferred FK'
+                ? 'throw error;'
+                : scenario === 'setter' || sessionFactory
+                  ? '' // no second refusal may stand in for this one
+                  : 'try{instance.commit();}catch(denial){}'
+            }
+          }}
+          return held;
+        }});`;
+      unwrap(await vm.evalCodeAsync(source)).dispose();
+      const granted = new StorageError('workspace grant lost during getter SQL', 401);
+      if (scenario === 'ownership') {
+        let checks = 0;
+        bindTransactionGuard(db, () => {
+          if (++checks > 1) throw granted;
+        });
+      }
+      const read = boot.snapshot!;
+      const checkpoint = () =>
+        tx.checkpoint(owner, 'continuation', { kind: 'explicit', permitted: true });
+      if (fromPrepare) {
+        let prepared: ReturnType<typeof read> | undefined;
+        let expired: CheckpointPreparation<DatabaseSync> | undefined;
+        preflight = (borrow) => {
+          expired = borrow;
+          expect(tx.activeEpoch(owner)).toBeUndefined();
+          expect(tx.checkpoint(owner, 'reentrant', { kind: 'explicit', permitted: true })).toEqual({
+            kind: 'refused',
+            reason: 'stale',
+          });
+          expect(() => tx.manual(owner, snapshot)).toThrow('No active manual');
+          if (scenario === 'preflight') prepared = projection.preflight(borrow, read);
+          // Even an upstream host handler cannot turn the caught guest refusal into a merge.
+          else expect(() => projection.preflight(borrow, read)).toThrow('control');
+        };
+        if (scenario === 'preflight') {
+          expect(checkpoint()).toMatchObject({
+            kind: 'committed',
+            receipt: { auditRows: 1, outputIds: [] },
+          });
+          expect(prepared?.returnMap).toEqual({ RETURN_CODE: '00', PREPARED: true });
+          expect(snapshot(observer)).toEqual(pending);
+          expect(calls).toEqual(['commit', 'rebase']);
+          expect(receipts).toHaveLength(1);
+        } else {
+          expect(checkpoint()).toMatchObject({
+            kind: 'terminal',
+            fault: { kind: 'failed', cause: projection.failure },
+          });
+          expect(isTerminalHostError(projection.failure)).toBe(true);
+          expect(snapshot(db)).toEqual(prefix);
+          expect(snapshot(observer)).toEqual(prefix);
+          expect(calls).toEqual(['discard']);
+          expect(receipts).toEqual([]);
+        }
+        expect(() => expired!.read(snapshot)).toThrow('No active checkpoint preparation borrow');
+      } else if (scenario === 'deferred FK') {
+        expect(read().returnMap).toMatchObject({ AFTER_GETTER: true, DEFERRED: true });
+        expect(tx.manual(owner, snapshot)).toEqual(pending);
+        expect(snapshot(observer)).toEqual(prefix);
+        expect(checkpoint()).toMatchObject({
+          kind: 'committed',
+          receipt: { auditRows: 1, outputIds: [] },
+        });
+        expect(snapshot(observer)).toEqual(pending);
+        expect(calls).toEqual(['trial', 'commit', 'rebase']);
+        expect(receipts).toHaveLength(1);
+      } else if (scenario === 'recovery') {
+        expect(read).toThrow('ordinary recovery failure');
+        expect(projection.failure).toBeUndefined();
+        expect(tx.manual(owner, snapshot)).toEqual(pending);
+        expect(snapshot(observer)).toEqual(prefix);
+        unwrap(
+          vm.evalCode(
+            `Object.defineProperty(instance,'returnMap',{value:held,writable:true,configurable:true});`,
+          ),
+        ).dispose();
+        boot.close!.signal(close, {
+          origin: 'native-catch',
+          error: new Error('ordinary native failure'),
+        });
+        expect(read().returnMap).toEqual({ RETURN_CODE: '99', AFTER_GETTER: true });
+        unwrap(vm.evalCode(`if(held!==instance.returnMap) throw Error('lost map');`)).dispose();
+        setTitle('B');
+        const expected = tx.manual(owner, snapshot);
+        expect(expected.audit.slice(prefix.audit.length).map((row) => row.operation)).toEqual([
+          'operator-update',
+          'operator-update',
+        ]);
+        expect(checkpoint()).toMatchObject({
+          kind: 'committed',
+          receipt: { auditRows: 2, outputIds: [] },
+        });
+        expect(snapshot(observer)).toEqual(expected);
+        expect(calls).toEqual(['trial', 'commit', 'rebase']);
+        expect(receipts).toHaveLength(1);
+        projection.close();
+        expect(tx.retire(owner).kind).toBe('returned');
+      } else {
+        expect(read).toThrow();
+        expect(isTerminalHostError(projection.failure)).toBe(true);
+        if (scenario === 'sql')
+          expect(projection.failure?.message).toMatch(/savepoint|transaction lost/);
+        if (scenario === 'ownership') expect(projection.failure).toBe(granted);
+        if (scenario === 'setter')
+          expect(projection.failure?.message).toContain('not allowed during serialization');
+        if (sessionFactory) {
+          expect(projection.failure?.message).toContain('Session TableOperator factory');
+          unwrap(
+            vm.evalCode("if(held.containsKey('LEAK'))throw Error('pending row disclosed');"),
+          ).dispose();
+        }
+        using caught = vm.getProp(vm.global, 'caught');
+        expect(vm.eq(caught, vm.true)).toBe(true);
+        expect(checkpoint()).toEqual({ kind: 'refused', reason: 'stale' });
+        expect(snapshot(observer)).toEqual(prefix);
+        expect(snapshot(db)).toEqual(prefix);
+        expect(calls).toEqual(
+          scenario === 'ownership' || simpleGetter ? ['discard'] : ['trial', 'discard'],
+        );
+        expect(receipts).toEqual([]);
+      }
+      expect(legacyCalls).toBe(0);
+    } finally {
+      boot?.close?.dispose();
+      boot?.command.dispose();
+      vm.dispose();
+      observer.close();
+      db.close();
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('R13 RV-01: XF200 successor XF310 AR commit then pending write/exception keeps registration, successor checkpoint and parent code 10', async () => {
   const prefix = 'SuccessorAggregateCheckpoint';
   const f = aggregateSetup(prefix, (definition) => {
@@ -292,6 +639,163 @@ test('R13 RV-01: XF310 caller to XF200 commits registration before its successor
   expect(f.session()).toMatchObject({ registered: 'yes', successor: 'kept', parent: 'kept' });
   expect(f.session().pending).toBe('discard');
 });
+
+test.each(['resume', 'commit', 'rollback'] as const)(
+  'FIX-1124c 1c2 XF310 AR effective DELETE survives the dirty wait (%s)',
+  async (mode) => {
+    const prefix = 'ParkReplacement';
+    const noteTable = prefix + '_NOTE';
+    const day = '2026-10-01';
+    const f = aggregateSetup(prefix, (definition) => {
+      const doc = definition.documents[0]!;
+      const fn = doc.functions.find((item) => item.type === 'XF310')!;
+      fn.scripts.push(
+        script(
+          `
+      const op=session.createTableOperator('Update','${doc.tables[0]!.id}');
+      op.setSqlText("DELETE FROM ${noteTable} WHERE DAY='${day}'");
+      if(op.execute()!==1) throw Error('Expected effective DELETE');
+    `,
+          'AR',
+          'AR()',
+        ),
+      );
+      if (mode === 'commit')
+        fn.scripts.push(
+          script(
+            `
+      if (${prefix}_PROJECT_TITLE.value==='resumed') { instance.commit(); throw Error('Close after the explicit checkpoint'); }
+    `,
+            'BU',
+            'AR()',
+          ),
+        );
+    });
+    f.store.writeApplicationRecord(f.id, prefix + '_NOTE_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { DAY: day, REF: 'A', TEXT: 'delete me' },
+    });
+    const path = join(f.store.root, f.id, 'data.sqlite3');
+    const view = openDatabase(path);
+    const reader = openDatabase(path, true);
+    const diagnosticStore = new StatementDiagnosticStore(path + '.statement-test');
+    const record = diagnosticStore.createRecord();
+    const session = newRuntimeSession(view, f.document, 1);
+    const committedSession = newRuntimeSession(reader, f.document, 1);
+    committedSession.principalRole = 'runtime';
+    bindSession(reader, committedSession, f.document);
+    const identity = {
+      projectId: f.id,
+      sessionId: session.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const { port } = testApplicationWorkspacePort(view, identity);
+    const coordinator = new ApplicationTransactionCoordinator(port, identity);
+    const borrow = coordinator.borrow(f.fn.id);
+    if (borrow.kind !== 'owned') throw new Error('No borrowed Session view.');
+    // The real legacy run opens the (currently empty) transaction on this view
+    // and owns the legacy checkpoints; the private test port owns view admission.
+    // No Workspace/legacy publication reroute and no production checkpoint hook.
+    view.exec('ROLLBACK');
+    const effects: OperatorStatementEffect[] = [];
+    const turn = Object.freeze({
+      policy: privateOperatorStatementPolicy(view),
+      record,
+      onEffect: (effect: OperatorStatementEffect) => effects.push(effect),
+      assertActive: () => {
+        if (!coordinator.activeEpoch(borrow.owner) || !view.isTransaction)
+          throw new Error('No statement right.');
+      },
+    });
+    const detach = bindOperatorStatementTurn(view, turn);
+    const sqlNote = quote(physicalTable(view, f.document.id, noteTable));
+    const capture = (conn: DatabaseSync) => ({
+      rows: conn.prepare(`SELECT DAY,TEXT FROM ${sqlNote} ORDER BY DAY`).all(),
+      history: conn
+        .prepare('SELECT operation,before_json,after_json FROM xtea_app_history ORDER BY rowid')
+        .all(),
+      version: conn
+        .prepare('SELECT token FROM xtea_app_versions WHERE table_id=? AND record_key=?')
+        .get(noteTable, JSON.stringify([day]))?.token,
+    });
+    try {
+      const before = capture(reader);
+      expect(before.rows).toEqual([{ DAY: day, TEXT: 'delete me' }]);
+      expect(before.version).toEqual(expect.any(String));
+      const run = new ScriptExecution(
+        view,
+        f.document,
+        session,
+        f.fn.id,
+        { TENANT: '2026', CODE: 'A' },
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
+      const waiting = await run.start();
+      expect(waiting, waiting.error).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'aggregate' } },
+      });
+      expect(run.runtimeIdleAggregate).toBe(false); // parkAggregate cannot drop a real pending write.
+      const pending = coordinator.manual(borrow.owner, capture);
+      expect(pending.rows).toEqual([]);
+      expect(pending.version).toEqual(expect.any(String));
+      expect(pending.version).not.toBe(before.version);
+      expect(pending.history).toEqual([
+        ...before.history,
+        expect.objectContaining({ operation: 'operator-delete' }),
+      ]);
+      expect(JSON.parse(String(pending.history.at(-1)!.before_json))).toMatchObject({
+        table: noteTable,
+        rows: [{ DAY: day, TEXT: 'delete me' }],
+      });
+      expect(capture(reader)).toEqual(before);
+      const reply: ExecutionReply =
+        mode === 'rollback'
+          ? { stepId: waiting.pending!.stepId, cancel: true, values: {} }
+          : {
+              stepId: waiting.pending!.stepId,
+              cancel: false,
+              values: {},
+              action: 'save',
+              aggregate: f.input(waiting, 'resumed'),
+            };
+      const completed = await run.reply(reply);
+      expect(completed, completed.error).toMatchObject({
+        status: 'completed',
+        commits: mode === 'rollback' ? 0 : 1,
+      });
+      if (mode === 'commit') {
+        expect(completed.errorDiagnostics).toEqual([
+          expect.stringContaining('Close after the explicit checkpoint'),
+        ]);
+        expect(capture(reader)).toEqual(pending);
+      } else if (mode === 'rollback') expect(capture(reader)).toEqual(before);
+      else {
+        const after = capture(reader);
+        expect(after.rows).toEqual([]);
+        expect(after.version).toBe(pending.version);
+        expect(after.history.slice(0, pending.history.length)).toEqual(pending.history);
+        expect(after.history.filter((row) => row.operation === 'operator-delete')).toHaveLength(1);
+      }
+      expect(await run.reply(reply)).toEqual(completed);
+      expect(effects).toEqual([{ operation: 'delete', count: 1, tables: [noteTable], lane: view }]);
+      expect(diagnosticStore.read(record.id)).toEqual([]);
+    } finally {
+      detach();
+      coordinator.retire(borrow.owner);
+      diagnosticStore.close();
+      reader.close();
+      view.close();
+    }
+  },
+);
 
 test('parking XF310 is not a DB checkpoint: ordinary cancel retains read-rule Session memory without SQL writes', async () => {
   const f = aggregateSetup('ParkSession', (definition) =>
@@ -469,6 +973,584 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
   }
 });
 
+for (const imported of [false, true])
+  for (const ending of [
+    'open',
+    'closing',
+    'field error open',
+    'field error closing',
+    'explicit child',
+    'automatic conflict',
+    'unported',
+    'input refusal',
+    'recovery',
+    'rule fault',
+    'rule fault + ordinary getter',
+    'rule fault + terminal getter',
+    'terminal getter',
+  ] as const)
+    test(`4c retained XF310 CHECK ${ending}, imported=${imported}`, async () => {
+      const prefix = 'CheckTail';
+      let definition = headerDetailFixture(prefix);
+      let document = definition.documents[0]!;
+      const fnId = prefix + '_BATCH';
+      const headerId = prefix + '_PROJECT';
+      const detailId = prefix + '_TASK';
+      const noteId = prefix + '_NOTE';
+      const rootId = prefix + '_Root';
+      const childId = prefix + '_Rewind';
+      const commitId = prefix + '_Commit';
+      const key = { TENANT: '2026', CODE: 'A' };
+      const fieldError = ending.startsWith('field error');
+      const inputRefusal = ending === 'input refusal';
+      const nativeClose = ending.endsWith('closing');
+      const bodyFault = ending.startsWith('rule fault');
+      const terminalGetter = ending.endsWith('terminal getter');
+      const recoveryGetter = ending.startsWith('rule fault +');
+      const start = (id: string, text: string) => {
+        const fn = newFunction(id, document.tables[0]!, 'XF000');
+        fn.scripts = [script(text)];
+        document.functions.push(fn);
+      };
+      start(
+        rootId,
+        `const result=session.executeFunction('${fnId}',instance.getParmMap());
+        instance.getReturnMap().put('CHECK_CODE',result.get('RETURN_CODE'));
+        if (result.containsKey('RECOVERY_SAW_B')) instance.getReturnMap().put('RECOVERY_SAW_B',result.get('RECOVERY_SAW_B'));
+        session.setAttribute('caller','resumed');`,
+      );
+      start(
+        childId,
+        `${ending === 'explicit child' ? "session.rollback(); instance.getReturnMap().put('RETURN_CODE','99');" : 'instance.setErrorAndCloseFunction();'}
+        instance.getReturnMap().put('AFTER_REWIND',true);`,
+      );
+      start(commitId, `instance.commit(); session.setAttribute('explicit','resumed');`);
+      document.tables[0]!.scripts = [
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.getReturnMap().put('RETURN_CODE',instance.setStatusMessage('child'));
+          ${nativeClose ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
+          instance.getReturnMap().put('HEADER_DONE',true);
+        }`,
+          'BU',
+          'AR()',
+        ),
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.setStatusMessage('summary');
+          instance.getReturnMap().put('SUMMARY_DONE',true);
+          ${
+            recoveryGetter || terminalGetter
+              ? `Object.defineProperty(${headerId}_TITLE,'warning',{get(){
+            ${
+              recoveryGetter
+                ? `const read=instance.createTableOperator('Select','${noteId}');
+              read.addKeyValue('DAY','2026-10-02');
+              instance.getReturnMap().put('RECOVERY_SAW_B',read.next());`
+                : ''
+            }
+            ${terminalGetter ? "try { instance.commit(); } catch(e) {} return '';" : "throw Error('ordinary CHECK recovery getter');"}
+          }});`
+              : ''
+          }
+          ${bodyFault ? "throw Error('native CHECK rule fault');" : ''}
+        }`,
+          'BU',
+          'AS()',
+        ),
+      ];
+      document.tables[1]!.scripts = [
+        script(
+          `
+        if (${headerId}_TITLE.getValue()==='checked') {
+          instance.setStatusMessage('detail');
+          ${fieldError ? `${detailId}_LABEL.setError('native CHECK field error');` : ''}
+        }`,
+          'BU',
+          'AR()',
+        ),
+      ];
+      if (imported) {
+        const { bundle, sources } = importLegacyFiles({
+          name: prefix,
+          files: [
+            {
+              name: 'check.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(document)).toString('base64'),
+            },
+          ],
+        });
+        definition = applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+        );
+        document = definition.documents[0]!;
+      }
+      const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-check-tail-')));
+      let cleanup: (() => void) | undefined;
+      try {
+        const id = store.create({ name: prefix }).id;
+        store.saveApplication(id, 0, definition);
+        store.applyApplication(id, 1, document.id);
+        store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { ...key, TITLE: 'before' },
+        });
+        store.writeApplicationRecord(id, prefix + '_TASK_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+        });
+        const path = join(store.root, id, 'data.sqlite3');
+        const db = openDatabase(path);
+        const observer = new DatabaseSync(path, { readOnly: true });
+        cleanup = () => {
+          observer.close();
+          db.close();
+        };
+        const session = newRuntimeSession(db, document, 1);
+        bindSession(db, session, document);
+        const identity = {
+          sessionId: session.id,
+          projectId: id,
+          definitionId: document.id,
+          definitionRevision: 1,
+        };
+        const snapshot = (view: DatabaseSync) => ({
+          tables: [headerId, detailId, noteId].map((table) =>
+            view
+              .prepare(
+                'SELECT * FROM ' + quote(physicalTable(view, document.id, table)) + ' ORDER BY 1,2',
+              )
+              .all(),
+          ),
+          audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: view
+            .prepare(
+              'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+            )
+            .all(),
+        });
+        const durable = snapshot(observer);
+        let trialRows: ReturnType<typeof snapshot> | undefined;
+        const workspace = testApplicationWorkspacePort(db, identity, (scratch) => {
+          trialRows = snapshot(scratch);
+        });
+        const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
+        const trace: string[] = [];
+        let projected = 0;
+        let caughtBody: string | undefined;
+        let pendingB: ReturnType<typeof snapshot> | undefined;
+        const run = new BorrowedXf000Execution(
+          {
+            document,
+            coordinator: tx,
+            classifyOperator: classifyTableOperatorConstruction,
+            authorize: () => {},
+            childAdapters: {
+              XF310: async (fn, { owner }, _parameters, _transfer, registerCheck) => {
+                let closing = false;
+                const receiver = new OwnerClose(
+                  'XF310',
+                  (signal) => {
+                    closing = true;
+                    if (signal.origin === 'native-catch') {
+                      caughtBody = signal.error.message;
+                      expect(tx.manual(owner, snapshot)).toEqual(durable);
+                    }
+                  },
+                  { coordinator: tx, owner },
+                );
+                const { rules, run: check, close } = registerCheck(receiver);
+                const live = () => tx.manual(owner, snapshot);
+                const insert = (day: string, text: string) =>
+                  tx.manual(owner, (view) =>
+                    expect(
+                      executeTableOperator(
+                        view,
+                        document,
+                        {
+                          operation: 'insert',
+                          table: noteId,
+                          keys: [],
+                          order: '',
+                          fields: '',
+                          distinct: false,
+                          sqlConstructor: true,
+                          sqlText: `INSERT INTO ${noteId} (DAY,REF,TEXT) VALUES ('2026-10-${day}','A','${text}')`,
+                        },
+                        fn.id,
+                      ),
+                    ).toBe(1),
+                  );
+                const writeB = () => {
+                  expect(live()).toEqual(durable);
+                  insert('02', 'B');
+                  pendingB = live();
+                };
+                let control: Parameters<Parameters<typeof check>[0]['validate']>[0] | undefined;
+                try {
+                  // 4c registers the retained tail, not new table-rule VM dispatch.
+                  // A fixture hook calls the real 2c child from the original BU turn.
+                  await rules.enableAsync(async ({ action, args }) => {
+                    expect(action).toBe('status');
+                    const phase = String(args[0]);
+                    trace.push(phase);
+                    const dispatch = control!;
+                    if (phase === 'child') {
+                      expect(live().tables[2]).toMatchObject([{ TEXT: 'A' }]);
+                      const before = tx.activeEpoch(owner);
+                      const child = await dispatch.callXf000(childId);
+                      expect(child.returnMap).toMatchObject({
+                        RETURN_CODE: '99',
+                        AFTER_REWIND: true,
+                      });
+                      expect(tx.activeEpoch(owner)).not.toBe(before);
+                      expect(live()).toEqual(durable);
+                      expect(snapshot(observer)).toEqual(durable);
+                      if (inputRefusal) writeB(); // Header BU ran before the missing-row preflight.
+                      // 2c tests the actual adoption/alias wire. Leave its code in
+                      // the parent CHECK's real Map without setting the parent's flag.
+                      return child.returnMap.RETURN_CODE;
+                    }
+                    if (phase === 'detail') {
+                      writeB();
+                      return null;
+                    }
+                    expect(phase).toBe('summary');
+                    expect(live()).toEqual(pendingB);
+                    expect(snapshot(observer)).toEqual(durable);
+                    if (ending === 'explicit child') await dispatch.callXf000(commitId);
+                    if (ending === 'automatic conflict') workspace.conflicts.remaining = 1;
+                    if (ending === 'unported') await dispatch.callXf000(prefix + '_NOTE_EDIT');
+                    return null;
+                  });
+                  const loaded = await loadAggregateAsync(db, rules, fn.id, key);
+                  const retained = new AggregateFrame(db, fn.id, key, { rules, snapshot: loaded });
+                  insert('01', 'A');
+                  const input: AggregateWrite = {
+                    definitionRevision: loaded.definitionRevision,
+                    revision: loaded.revision,
+                    key,
+                    header: { TITLE: 'checked' },
+                    rows: inputRefusal
+                      ? []
+                      : loaded.rows.map((row) => ({
+                          operation: 'update',
+                          key: row.key,
+                          revision: row.revision,
+                          values: { LABEL: 'draft label' },
+                        })),
+                  };
+                  const checked = await check({
+                    isClosing: () => closing,
+                    validate: async (controls) => {
+                      control = controls;
+                      await controls.validateAggregate(retained, input);
+                      if (ending !== 'open') return;
+                      // Exercise the optional physical probe before the native tail,
+                      // with detached edits against the post-rewind borrowed view.
+                      const header: PreparedWrite = {
+                        table: document.tables[0]!,
+                        fn,
+                        operation: 'update',
+                        event: 'U',
+                        before: { ...loaded.header, values: { ...key, TITLE: 'before' } },
+                        values: { ...key, TITLE: 'checked' },
+                        scope: {},
+                        scopeWrites: {},
+                      };
+                      expect(
+                        planApplicationAggregateTrial(
+                          tx,
+                          owner,
+                          document,
+                          header,
+                          [],
+                        ).probeConstraints(),
+                      ).toEqual({ kind: 'validated' });
+                      expect(trialRows!.tables[0]).toMatchObject([{ TITLE: 'checked' }]);
+                      expect(trialRows!.tables[2]).toEqual(live().tables[2]);
+                      expect(live()).toEqual(pendingB);
+                    },
+                    offer: () => {
+                      projected++;
+                      if (ending === 'recovery')
+                        throw new StorageError('ordinary recovery refusal', 422);
+                      return retained.restore();
+                    },
+                  });
+                  expect(checked.kind).toBe(
+                    nativeClose || bodyFault
+                      ? 'closed'
+                      : fieldError || inputRefusal || ending === 'recovery'
+                        ? 'refused'
+                        : 'checked',
+                  );
+                  if (checked.kind === 'closed') return checked.result;
+                  if (checked.kind === 'checked') {
+                    expect(checked.offer.header.values[headerId + '.TITLE']).toBe('checked');
+                    expect(checked.offer.rows[0]!.values[detailId + '.LABEL']).toBe('draft label');
+                  } else
+                    expect(checked.error.message).toBe(
+                      fieldError
+                        ? 'native CHECK field error'
+                        : inputRefusal
+                          ? '読み込んだ明細が不足しています。削除する行は削除として指定してください。'
+                          : 'ordinary recovery refusal',
+                    );
+                  return { ...rules.snapshotMaps(true), normalErrorReturn: true };
+                } finally {
+                  close();
+                }
+              },
+            },
+          },
+          rootId,
+        );
+        let outcome = await run.start();
+        if (ending === 'automatic conflict') {
+          expect(outcome.kind).toBe('merge-conflict');
+          if (outcome.kind !== 'merge-conflict') throw Error('missing conflict');
+          expect(outcome.receipts).toEqual([]);
+          expect(snapshot(db)).toEqual(pendingB);
+          expect(snapshot(observer)).toEqual(durable);
+          expect(session.attributes.caller).toBeUndefined();
+          expect(await run.start()).toBe(outcome);
+          outcome = await run.retryCheckpoint('CHECK retry', outcome.conflict);
+        }
+        const failed = ending === 'unported' || terminalGetter;
+        const diagnostics = bodyFault ? [expect.stringContaining('native CHECK rule fault')] : [];
+        expect(outcome.diagnostics).toEqual(diagnostics);
+        if (bodyFault) expect(caughtBody).toContain('native CHECK rule fault');
+        else expect(caughtBody).toBeUndefined();
+        if (failed) {
+          expect(outcome.kind).toBe('failed');
+          if (outcome.kind !== 'failed') throw Error('expected terminal CHECK');
+          expect(isTerminalHostError(outcome.error)).toBe(true);
+          if (terminalGetter) expect(outcome.error.message).toContain('commit');
+          if (recoveryGetter)
+            expect(workspace.calls.slice(-3)).toEqual(['rewind', 'trial', 'discard']);
+          expect(session.attributes.caller).toBeUndefined();
+        } else {
+          if (outcome.kind === 'failed') throw outcome.error;
+          expect(outcome).toMatchObject({
+            kind: 'returned',
+            result: { returnMap: { CHECK_CODE: nativeClose ? '00' : '99' } },
+          });
+          if (recoveryGetter) {
+            expect(outcome.kind === 'returned' && outcome.result.returnMap.RECOVERY_SAW_B).toBe(
+              false,
+            );
+            expect(workspace.calls.slice(-2)).toEqual(['rewind', 'trial']);
+          }
+          expect(session.attributes.caller).toBe('resumed');
+        }
+        expect(trace).toEqual(inputRefusal ? ['child'] : ['child', 'detail', 'summary']);
+        const commits =
+          ending === 'explicit child'
+            ? 2
+            : ['open', 'field error open', 'automatic conflict'].includes(ending)
+              ? 1
+              : 0;
+        expect(outcome.receipts).toEqual(workspace.receipts);
+        expect(outcome.receipts).toHaveLength(commits);
+        expect(session.attributes.explicit).toBe(
+          ending === 'explicit child' ? 'resumed' : undefined,
+        );
+        for (const [index, receipt] of outcome.receipts.entries()) {
+          const request = workspace.commits.at(index - commits)!;
+          expect(receipt).toMatchObject({
+            session: tx.session,
+            checkpointId: request.checkpointId,
+            ownerId: request.ownerId,
+            epoch: request.use.epoch,
+            id: `sql-receipt-${index + 1}`,
+          });
+        }
+        expect(
+          outcome.receipts.map(({ reason, auditRows, outputIds }) => ({
+            reason,
+            auditRows,
+            outputIds,
+          })),
+        ).toEqual([
+          ...(ending === 'explicit child'
+            ? [{ reason: 'explicit', auditRows: 1, outputIds: [] }]
+            : []),
+          ...(commits
+            ? [
+                {
+                  reason: 'native-automatic',
+                  auditRows: ending === 'explicit child' ? 0 : 1,
+                  outputIds: [],
+                },
+              ]
+            : []),
+        ]);
+        const liveB = pendingB!;
+        expect(liveB.tables).toMatchObject([durable.tables[0], durable.tables[1], [{ TEXT: 'B' }]]);
+        expect(liveB.audit.slice(durable.audit.length)).toEqual([
+          expect.objectContaining({
+            operation: 'operator-insert',
+            before_json: JSON.stringify({ table: noteId, rows: [] }),
+            after_json: JSON.stringify({
+              table: noteId,
+              rows: [{ DAY: '2026-10-02', REF: 'A       ', TEXT: 'B', UPDCOUNTER: '0' }],
+            }),
+          }),
+        ]);
+        expect(liveB.versions.filter((row) => row.table_id !== noteId)).toEqual(durable.versions);
+        expect(liveB.versions.filter((row) => row.table_id === noteId)).toEqual([
+          expect.objectContaining({ record_key: '["2026-10-02"]', token: expect.any(String) }),
+        ]);
+        expect(snapshot(observer)).toEqual(commits ? liveB : durable);
+        expect(snapshot(db)).toEqual(
+          commits || inputRefusal || ending === 'recovery' ? liveB : durable,
+        );
+        expect(workspace.calls.filter((call) => call === 'rewind')).toHaveLength(
+          nativeClose || bodyFault ? 3 : 2,
+        );
+        expect(workspace.calls.filter((call) => call === 'discard')).toHaveLength(failed ? 1 : 0);
+        expect(projected).toBe(
+          nativeClose || bodyFault || fieldError || inputRefusal || failed ? 0 : 1,
+        );
+      } finally {
+        cleanup?.();
+        await store.closeExecutions();
+        rmSync(store.root, { recursive: true, force: true });
+      }
+    });
+
+test.each(['record', 'SubList error', 'main closing', 'field count'] as const)(
+  '4c %s reaches only the owner-specific CHECK tail',
+  async (scenario) => {
+    const record = scenario === 'record';
+    const target = record ? 'BORROWED_Edit' : borrowedIds.child;
+    const f = borrowedXf000Fixture(
+      'authored',
+      `
+      ${insertBorrowed(3, 'real CHECK SQL')}
+      const r=session.executeFunction('${target}',null);
+      instance.getReturnMap().put('CHECK_TAIL',r.get('CHECK_TAIL'));
+    `,
+      '',
+      '',
+      'XF110',
+    );
+    type Adapter = NonNullable<
+      NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['childAdapters']>['XF110']
+    >;
+    let pending: ReturnType<typeof f.pending> | undefined;
+    let offerCalls = 0;
+    let mainError = false;
+    const adapter: Adapter = async (fn, { owner }, _parameters, _transfer, register) => {
+      pending = f.tx.manual(owner, f.pending);
+      const binding = { coordinator: f.tx, owner };
+      const main = new OwnerClose(
+        fn.type,
+        (signal) => {
+          expect(signal.origin).toBe('sublist-error');
+          expect(f.committed()).toEqual(pending); // NEXT happens after the CHECK commit.
+          expect(f.workspace.receipts).toHaveLength(1);
+          mainError = true;
+        },
+        binding,
+      );
+      let sublistError = false;
+      const sublist = record
+        ? undefined
+        : new OwnerClose(
+            'XF110_SubList',
+            () => {
+              sublistError = true;
+            },
+            binding,
+          );
+      const { rules, run } = register(main, sublist);
+      await rules.enableAsync(async () => {
+        throw Error('unexpected control');
+      });
+      rules.setBatchEditing(!record);
+      const result = await run({
+        isClosing: () => scenario === 'main closing',
+        validate: async () => {
+          await rules.evaluateAsync(
+            f.document.tables[0]!,
+            {
+              ...fn,
+              scripts: [
+                script(
+                  scenario === 'SubList error' ? 'instance.setErrorAndCloseFunction();' : '',
+                  'BU',
+                  'AR()',
+                ),
+              ],
+            },
+            {},
+            'BU',
+            'AR()',
+          );
+          expect(f.tx.manual(owner, f.pending)).toEqual(pending);
+          expect(f.committed()).toEqual(f.seed);
+          expect(sublistError).toBe(scenario === 'SubList error');
+          if (scenario === 'field count') throw new FieldValidationError('ordinary field error');
+        },
+        offer: () => {
+          offerCalls++;
+          return { checked: true };
+        },
+      });
+      expect(result.kind).toBe(
+        scenario === 'main closing' || scenario === 'SubList error'
+          ? 'closed'
+          : scenario === 'field count'
+            ? 'refused'
+            : 'checked',
+      );
+      if (scenario === 'SubList error')
+        expect(result).toMatchObject({
+          kind: 'closed',
+          result: { normalErrorReturn: true, returnMap: { RETURN_CODE: '99' } },
+        });
+      if (result.kind === 'closed') return result.result;
+      if (result.kind === 'refused') expect(result.error.message).toBe('ordinary field error');
+      rules.mergeReturnMap({ CHECK_TAIL: result.kind });
+      return { ...rules.snapshotMaps(true), normalErrorReturn: false };
+    };
+    try {
+      const run = new BorrowedXf000Execution(
+        {
+          document: f.document,
+          coordinator: f.tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          childAdapters: { [record ? 'XF200' : 'XF110']: adapter },
+        },
+        borrowedIds.root,
+      );
+      const outcome = await run.start();
+      if (outcome.kind === 'failed') throw outcome.error;
+      expect(outcome.kind).toBe('returned');
+      expect(offerCalls).toBe(record ? 1 : 0);
+      expect(mainError).toBe(scenario === 'SubList error');
+      const committed = !record && scenario !== 'main closing';
+      expect(f.workspace.calls).toEqual(
+        record ? [] : committed ? ['commit', 'rebase'] : ['rewind'],
+      );
+      expect(outcome.receipts).toEqual(f.workspace.receipts);
+      expect(outcome.receipts.map(({ reason, auditRows }) => ({ reason, auditRows }))).toEqual(
+        committed ? [{ reason: 'native-automatic', auditRows: 1 }] : [],
+      );
+      expect(f.committed()).toEqual(committed ? pending : f.seed);
+      expect(f.pending()).toEqual(scenario === 'main closing' ? f.seed : pending);
+    } finally {
+      await f.close();
+    }
+  },
+);
+
 test('XF310 after-event commit keeps every persisted row/audit/revision when the owner closes on a fault', async () => {
   const prefix = 'AfterCheckpoint';
   const f = aggregateSetup(prefix, (definition) =>
@@ -592,6 +1674,239 @@ test('XF310 CHECK does not reserve numbers; real child checkpoint and later pare
   const control = f.store.applicationRecord(f.id, 'ControlEdit', { IDNUMBER: 'PLAIN' });
   expect(control.values[numbers.numbers.id + '.NRCURRENT']).toBe('10');
 });
+
+function checkScratchNumbering(rejectAt: 'insert' | 'check' | 'abort' | 'rollback') {
+  const xml = `<System Name="TrialFrames" NumberingTable="N">
+    <Table ID="H" Name="H"><Field ID="ID" Type="INTEGER" Size="4" Nullable="F"/><Field ID="TITLE" Type="VARCHAR" Size="32"/><Key Type="PK" Fields="ID"/>
+      <Script Name="Prepare" EventP="BU" EventR="AS()" Text="session.setAttribute('BU',String(Number(session.getAttribute('BU') || 0)+1));H_TITLE.value='trial title';"/>
+      <Script Name="After" EventP="AU" Text="session.setAttribute('AU','unexpected');"/>
+    </Table>
+    <Table ID="D" Name="D" DetailRowNumberAuto="T"><Field ID="PARENT" Type="INTEGER" Size="4" Nullable="F"/><Field ID="POS" Type="INTEGER" Size="4" Nullable="F"/><Field ID="SERIAL" Type="CHAR" Size="8" Nullable="F" TypeOptions="AUTO_NUMBER(PLAIN)"/><Key Type="PK" Fields="PARENT;POS"/></Table>
+    <Table ID="N" Name="N"><Field ID="IDNUMBER" Type="CHAR" Size="16" Nullable="F"/><Field ID="NRCURRENT" Type="INTEGER" Size="10" Nullable="F"/><Field ID="NRNUMDIGIT" Type="INTEGER" Size="10" Nullable="F"/><Field ID="TXPREFIX" Type="VARCHAR" Size="8" Nullable="F"/><Field ID="FGWITHCD" Type="CHAR" Size="1" Nullable="F"/><Key Type="PK" Fields="IDNUMBER"/></Table>
+    <Function ID="Editor" Type="XF310" HeaderTable="H" HeaderKeyFields="ID" DetailTable="D" DetailKeyFields="PARENT;POS"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/><Column DataSource="D.PARENT"/><Column DataSource="D.POS"/><Column DataSource="D.SERIAL"/></Function>
+    <Function ID="SeedHeader" Type="XF200" PrimaryTable="H"><Field DataSource="H.ID"/><Field DataSource="H.TITLE"/></Function>
+    <Function ID="SeedControl" Type="XF200" PrimaryTable="N"><Field DataSource="N.IDNUMBER"/><Field DataSource="N.NRCURRENT"/><Field DataSource="N.NRNUMDIGIT"/><Field DataSource="N.TXPREFIX"/><Field DataSource="N.FGWITHCD"/></Function>
+  </System>`;
+  const { bundle, sources } = importLegacyFiles({
+    name: 'trials',
+    files: [{ name: 'trials.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const definition = applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  );
+  const document = definition.documents[0]!;
+  const [h, d, n] = document.tables;
+  const fn = document.functions.find((item) => item.id === 'Editor')!;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-trial-frame-')));
+  const id = store.create({ name: document.id }).id;
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, document.id);
+  const key = { ID: '1' };
+  store.writeApplicationRecord(id, 'SeedHeader', 'create', {
+    definitionRevision: 1,
+    values: { ...key, TITLE: 'P' },
+  });
+  store.writeApplicationRecord(id, 'SeedControl', 'create', {
+    definitionRevision: 1,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '8', NRNUMDIGIT: '4', TXPREFIX: 'P', FGWITHCD: 'F' },
+  });
+  const path = join(store.root, id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const observer = new DatabaseSync(path, { readOnly: true });
+  const log = new DatabaseSync(path + '.numbers', { readOnly: true });
+  const journal = () => log.prepare('SELECT * FROM events ORDER BY sequence').all();
+  const session = newRuntimeSession(db, document, 1);
+  bindSession(db, session, document);
+  const rules = new RuleExecution(db, document, fn.id);
+  const [header, detail, control] = [h!, d!, n!].map((t) =>
+    quote(physicalTable(db, document.id, t.id)),
+  );
+  const snapshot = (view: DatabaseSync) => ({
+    header: view.prepare(`SELECT * FROM ${header}`).all(),
+    detail: view.prepare(`SELECT * FROM ${detail} ORDER BY POS`).all(),
+    control: view.prepare(`SELECT * FROM ${control}`).all(),
+    audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+  });
+  try {
+    const controlRefusal = 'trial numbering control UPDATE refused';
+    if (rejectAt === 'insert') {
+      db.exec(`CREATE TRIGGER number_probe BEFORE INSERT ON ${detail}
+        WHEN NEW.POS=3 AND rtrim(NEW.SERIAL)='P0009' BEGIN
+          SELECT RAISE(ABORT,'trial constraint after two provisional allocations');
+        END;`);
+    } else if (rejectAt === 'check') {
+      db.exec(`ALTER TABLE ${control} ADD COLUMN TRIAL_LIMIT INTEGER CHECK (NRCURRENT < 10)`);
+    } else {
+      db.exec(`CREATE TRIGGER number_probe BEFORE UPDATE OF NRCURRENT ON ${control}
+        WHEN NEW.NRCURRENT=10 BEGIN
+          SELECT RAISE(${rejectAt === 'abort' ? 'ABORT' : 'ROLLBACK'},'${controlRefusal}');
+        END;`);
+    }
+    const prefix = snapshot(observer);
+    const events = journal();
+    const identity = {
+      sessionId: session.id,
+      projectId: id,
+      definitionId: document.id,
+      definitionRevision: 1,
+    };
+    const scratchImages: ReturnType<typeof snapshot>[] = [];
+    const { port, calls, receipts } = testApplicationWorkspacePort(db, identity, (scratch) => {
+      scratchImages.push(snapshot(scratch));
+    });
+    const tx = new ApplicationTransactionCoordinator(port, identity);
+    const borrowed = tx.borrow(fn.id);
+    if (borrowed.kind !== 'owned') throw new Error('Expected test owner.');
+    const { owner } = borrowed;
+    const real = () => tx.manual(owner, snapshot);
+    const manual = (text: string) => tx.manual(owner, () => rules.run([script(text)], 'real'));
+    const update = (title: string) =>
+      `if(instance.createTableOperator("UPDATE H SET TITLE='${title}' WHERE ID=1").execute()!==1) throw Error('real update');`;
+    const insert = (pos: number, serial: string) =>
+      `if(instance.createTableOperator("INSERT INTO D(PARENT,POS,SERIAL) VALUES (1,${pos},'${serial}')").execute()!==1) throw Error('real insert');`;
+    manual(update('A') + insert(1, 'real A'));
+    const headerWrite = (values: PreparedWrite['values'], title: string): PreparedWrite => ({
+      table: h!,
+      fn,
+      values,
+      operation: 'update',
+      event: 'U',
+      scope: {},
+      scopeWrites: {},
+      before: {
+        key,
+        values: { ...key, TITLE: title },
+        revision: tx.manual(owner, (view) => currentApplicationRevision(view, 'SeedHeader', key)!),
+      },
+    });
+    const create = (position: string): PreparedWrite => ({
+      table: d!,
+      fn,
+      values: { PARENT: '1', POS: position, SERIAL: null },
+      operation: 'create',
+      event: 'C',
+      scope: {},
+      scopeWrites: {},
+      before: null,
+    });
+    const before = { ...key, TITLE: 'A' };
+    const entry = headerWrite(
+      tx.manual(owner, () => rules.evaluate(h!, fn, before, 'BU', 'AS()', before)),
+      'A',
+    );
+    const draft = planApplicationAggregateTrial(tx, owner, document, entry, [
+      create('2'),
+      create('3'),
+    ]);
+    const pending = real();
+    expect(draft.validate()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual([]);
+    expect(pending.header).toMatchObject([{ TITLE: 'A' }]);
+    expect(pending.detail.map((row) => [row.POS, String(row.SERIAL).trimEnd()])).toEqual([
+      [1, 'real A'],
+    ]);
+    expect(pending.versions.find((row) => row.table_id === 'H')!.token).not.toBe(
+      prefix.versions.find((row) => row.table_id === 'H')!.token,
+    );
+    const result = draft.probeConstraints();
+    const checkpoint = () =>
+      tx.checkpoint(owner, 'explicit', { kind: 'explicit', permitted: true });
+    if (rejectAt === 'rollback') {
+      expect(result).toMatchObject({
+        kind: 'terminal',
+        fault: { kind: 'failed', cause: { message: controlRefusal } },
+      });
+      expect(checkpoint()).toEqual({ kind: 'refused', reason: 'stale' });
+      expect(calls).toEqual(['trial', 'discard']);
+      expect(receipts).toEqual([]);
+      expect(snapshot(db)).toEqual(prefix);
+      expect(snapshot(observer)).toEqual(prefix);
+      expect(journal()).toEqual(events);
+      return;
+    }
+    expect(result).toMatchObject({
+      kind: 'rejected',
+      error: {
+        status: 422,
+        message: expect.stringContaining(
+          rejectAt === 'insert'
+            ? 'trial constraint after two provisional allocations'
+            : rejectAt === 'check'
+              ? 'CHECK constraint failed'
+              : controlRefusal,
+        ),
+      },
+    });
+    expect(scratchImages[0]!.header).toMatchObject([{ TITLE: 'trial title' }]);
+    expect(scratchImages[0]!.detail.map((row) => [row.POS, String(row.SERIAL).trimEnd()])).toEqual([
+      [1, 'real A'],
+      [2, 'P0008'],
+    ]);
+    expect(scratchImages[0]!.control).toMatchObject([
+      { NRCURRENT: rejectAt === 'insert' ? 10 : 9 },
+    ]);
+    expect(real()).toEqual(pending);
+    expect(snapshot(observer)).toEqual(prefix);
+    expect(journal()).toEqual(events);
+    expect(receipts).toEqual([]);
+    expect(session.attributes).toEqual({ BU: '1' });
+
+    const withB = rejectAt === 'insert';
+    if (withB) manual(insert(2, 'real B') + update('B'));
+    // For both ordinary numbering-UPDATE refusals the first explicit commit
+    // must contain only A, with its exact pending audit and version tokens.
+    const expected = withB ? real() : pending;
+    expect(expected.audit.slice(prefix.audit.length).map((row) => row.operation)).toEqual([
+      'operator-update',
+      'operator-insert',
+      ...(withB ? ['operator-insert', 'operator-update'] : []),
+    ]);
+    expect(expected.control).toEqual(prefix.control);
+    expect(expected.versions.filter((v) => v.table_id === 'D').map((v) => v.record_key)).toEqual(
+      withB ? ['["1","1"]', '["1","2"]'] : ['["1","1"]'],
+    );
+    expect(checkpoint()).toEqual({
+      kind: 'committed',
+      receipt: expect.objectContaining({
+        epoch: borrowed.epoch,
+        reason: 'explicit',
+        auditRows: withB ? 4 : 2,
+        outputIds: [],
+      }),
+    });
+    expect(snapshot(observer)).toEqual(expected);
+    expect(journal()).toEqual(events);
+    const beforeRewind = planApplicationAggregateTrial(
+      tx,
+      owner,
+      document,
+      headerWrite({ ...key, TITLE: 'not saved' }, withB ? 'B' : 'A'),
+      [],
+    );
+    expect(beforeRewind.validate()).toEqual({ kind: 'validated' });
+    manual(update('rewound tail'));
+    expect(real().header).toMatchObject([{ TITLE: 'rewound tail' }]);
+    expect(snapshot(observer)).toEqual(expected);
+    expect(tx.rewind(owner).kind).toBe('rewound');
+    expect(beforeRewind.probeConstraints()).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(calls).toEqual(['trial', 'commit', 'rebase', 'rewind']);
+    expect(real()).toEqual(expected);
+    expect(snapshot(observer)).toEqual(expected);
+    expect(session.attributes).toEqual({ BU: '1' });
+  } finally {
+    rules.close();
+    log.close();
+    observer.close();
+    db.close();
+  }
+}
+
+test.each(['insert', 'check', 'abort', 'rollback'] as const)(
+  '4a XML-imported scratch numbering and next explicit checkpoint (%s)',
+  checkScratchNumbering,
+);
 
 for (const type of ['XF110', 'XF310'] as const)
   test(`${type} imported and Web-edited definitions checkpoint composite-key business/history/version state through the same frame`, async () => {
@@ -806,3 +2121,560 @@ test('XF110 ordinary close never commits, but UPDATE checkpoints the parent and 
     } else expect(after).toEqual(before);
   }
 });
+
+for (const definition of borrowedXf000Routes) {
+  for (const target of [borrowedIds.root, 'MENU', 'OTHER'] as const)
+    for (const prior of [false, true])
+      test(`2c ${definition}: child99 routes ${target} with prior latch=${prior} before final close`, async () => {
+        const f = borrowedXf000Fixture(
+          definition,
+          `
+          ${updateBorrowed(1, 'P')} instance.commit();
+          ${prior ? "instance.cancelWithMessage('prior latch');" : ''}
+          ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+          const old=instance.returnMap, childMap=session.executeFunction('${borrowedIds.child}',null);
+          instance.parmMap.put('CHILD_MAP',childMap); instance.parmMap.put('NULL_VALUE',null);
+          instance.callFunction('${borrowedIds.child}');
+          if (old===instance.returnMap || childMap!==instance.returnMap) throw Error('did not adopt the actual child Map');
+          session.setAttribute('atRoute',note(1)+':'+note(2));
+          session.setAttribute('childCode',instance.returnMap.get('RETURN_CODE'));
+          instance.executeScript("instance.returnMap.put('DYNAMIC',dynamicTail());");
+          ${insertBorrowed(3, 'B')} session.commit();
+          ${insertBorrowed(4, 'C')}
+          childMap.put('RETURN_CODE','00');
+          childMap.put('TAIL',childMap.get('NULL_VALUE')===null && !old.containsKey('DYNAMIC'));
+          ${borrowedRead}
+        `,
+          `
+          if(instance.parmMap.containsKey('CHILD_MAP')) {
+            instance.returnMap=instance.parmMap.get('CHILD_MAP');
+            instance.returnMap.put('NULL_VALUE',instance.parmMap.get('NULL_VALUE'));
+            instance.returnMap.put('RETURN_CODE','99');
+            instance.returnMap.put('RETURN_TO','${target}');
+          }
+        `,
+          '\nfunction dynamicTail(){ return true; }',
+          'XF110',
+        );
+        try {
+          const run = f.run();
+          const outcome = await run.start();
+          expect(outcome).toMatchObject({
+            kind: 'returned',
+            diagnostics: [],
+            result: {
+              normalErrorReturn: true,
+              returnMap: { RETURN_CODE: '99', NULL_VALUE: null, DYNAMIC: true, TAIL: true },
+            },
+          });
+          if (outcome.kind !== 'returned') throw Error('Expected returned Map');
+          expect(outcome.result.graph.parametersMapId).toBeDefined();
+          expect(outcome.result.returnMap.RETURN_TO).toBe(
+            target === borrowedIds.root ? undefined : target,
+          );
+          expect(outcome.result.parameters.CHILD_MAP).toEqual(outcome.result.returnMap);
+          if (target === borrowedIds.root)
+            expect(outcome.result.returnMap).not.toHaveProperty('RETURN_TO');
+          const routedRewind = prior && target !== borrowedIds.root;
+          expect(f.session.attributes).toMatchObject({
+            atRoute: routedRewind ? 'P:seed 2' : 'A:missing',
+            childCode: '99',
+          });
+          expect(f.workspace.calls).toEqual([
+            'commit',
+            'rebase',
+            ...(routedRewind ? ['rewind'] : []),
+            'commit',
+            'rebase',
+            'rewind',
+          ]);
+          const [prefix, checkpoint] = f.images.filter(({ kind }) => kind === 'commit');
+          const [childReturn] = f.images.filter(({ kind }) => kind === 'returnBorrow');
+          expect(borrowedAuditDelta(f.seed, prefix!.durable)).toEqual([
+            borrowedAuditEntry('update', 1, 'seed 1', 'P'),
+          ]);
+          const seedVersions = borrowedVersionTokens(f.seed);
+          const prefixVersions = borrowedVersionTokens(prefix!.durable);
+          expect(prefixVersions).toEqual({ ...seedVersions, '["1"]': expect.any(String) });
+          expect(prefixVersions['["1"]']).not.toBe(seedVersions['["1"]']);
+          expect(childReturn!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+          expect(borrowedAuditDelta(prefix!.durable, childReturn!.before)).toEqual([
+            borrowedAuditEntry('update', 1, 'P', 'A'),
+            borrowedAuditEntry('delete', 2, 'seed 2', null),
+          ]);
+          const aVersions = borrowedVersionTokens(childReturn!.before);
+          expect(aVersions).toEqual({ '["1"]': expect.any(String), '["2"]': expect.any(String) });
+          expect(aVersions['["1"]']).not.toBe(prefixVersions['["1"]']);
+          expect(aVersions['["2"]']).not.toBe(prefixVersions['["2"]']);
+          expect(childReturn!.durable).toEqual(prefix!.durable);
+          if (routedRewind) {
+            const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+            expect(rewind.before).toEqual(childReturn!.before);
+            expect(rewind.after).toEqual(prefix!.durable);
+          }
+          expect(checkpoint!.durable.rows).toEqual(
+            routedRewind
+              ? [
+                  { ID: 1, NOTE: 'P' },
+                  { ID: 2, NOTE: 'seed 2' },
+                  { ID: 3, NOTE: 'B' },
+                ]
+              : [
+                  { ID: 1, NOTE: 'A' },
+                  { ID: 3, NOTE: 'B' },
+                ],
+          );
+          const base = routedRewind ? prefix!.durable : childReturn!.before;
+          expect(checkpoint!.before).toEqual(checkpoint!.durable);
+          expect(checkpoint!.durable.audit.slice(0, base.audit.length)).toEqual(base.audit);
+          expect(borrowedAuditDelta(base, checkpoint!.durable)).toEqual([
+            borrowedAuditEntry('insert', 3, null, 'B'),
+          ]);
+          const bVersions = borrowedVersionTokens(checkpoint!.durable);
+          expect(bVersions).toEqual({
+            ...(routedRewind ? prefixVersions : aVersions),
+            '["3"]': expect.any(String),
+          });
+          const final = f.images.filter(({ kind }) => kind === 'rewind').at(-1)!;
+          expect(final.before.rows).toEqual([...checkpoint!.durable.rows, { ID: 4, NOTE: 'C' }]);
+          expect(final.before.audit.slice(0, checkpoint!.durable.audit.length)).toEqual(
+            checkpoint!.durable.audit,
+          );
+          expect(borrowedAuditDelta(checkpoint!.durable, final.before)).toEqual([
+            borrowedAuditEntry('insert', 4, null, 'C'),
+          ]);
+          expect(borrowedVersionTokens(final.before)).toEqual({
+            ...bVersions,
+            '["4"]': expect.any(String),
+          });
+          expect(final.after).toEqual(checkpoint!.durable);
+          expect(f.committed()).toEqual(checkpoint!.durable);
+          expect(f.pending()).toEqual(f.committed());
+          expect(await run.start()).toBe(outcome);
+          expect(f.workspace.receipts).toHaveLength(2);
+          expect(outcome.receipts).toEqual(f.workspace.receipts);
+        } finally {
+          await f.close();
+        }
+      });
+
+  test(`2c ${definition}: child Map adoption and final rewind do not use guest defineProperty`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      const original=Object.defineProperty, old=instance.returnMap;
+      var hooks=0;
+      Object.defineProperty=function(target,key,descriptor){
+        if(target===instance && key==='returnMap'){hooks++;return target;}
+        return original(target,key,descriptor);
+      };
+      instance.callFunction('${borrowedIds.child}');
+      Object.defineProperty=original;
+      instance.returnMap.put('HOOKS',hooks);
+      instance.returnMap.put('ADOPTED',instance.returnMap!==old);
+      session.setAttribute('AT_ROUTE',note(1));
+      ${insertBorrowed(3, 'tail')}
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_TO','MENU');instance.returnMap.put('CHILD_MARKER',true);`,
+      '',
+      'XF110',
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            RETURN_TO: 'MENU',
+            CHILD_MARKER: true,
+            HOOKS: 0,
+            ADOPTED: true,
+          },
+        },
+        receipts: [],
+      });
+      expect(f.session.attributes).toEqual({ AT_ROUTE: 'A' }); // no prior latch at routing
+      expect(f.workspace.calls).toEqual(['rewind']);
+      const rewind = f.images.find(({ kind }) => kind === 'rewind')!;
+      expect(borrowedAuditDelta(f.seed, rewind.before)).toEqual([
+        borrowedAuditEntry('update', 1, 'seed 1', 'A'),
+        borrowedAuditEntry('insert', 3, null, 'tail'),
+      ]);
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: after a setter, healthy child00 is live until sticky final close`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')} instance.setErrorAndCloseFunction();
+      if(instance.returnMap.get('RETURN_CODE')!=='99') throw Error('setter not immediate');
+      ${insertBorrowed(3, 'before routed child00')}
+      instance.callFunction('${borrowedIds.child}');
+      instance.returnMap.put('ROUTED_CODE', instance.returnMap.get('RETURN_CODE'));
+      instance.returnMap.put('AT_ROUTE',note(3));
+      ${insertBorrowed(3, 'B')} instance.commit(); ${insertBorrowed(4, 'C')}
+      instance.callFunction('${borrowedIds.child}');
+      instance.returnMap.put('LIVE_CODE',instance.returnMap.get('RETURN_CODE'));
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('HEALTHY',true); if(!instance.parmMap.get('ONCE')) { instance.returnMap.put('RETURN_TO','MENU');instance.parmMap.put('ONCE',true); }`,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: { RETURN_CODE: '99', HEALTHY: true, LIVE_CODE: '00' },
+        },
+      });
+      const [initial, routing, final] = f.images.filter(({ kind }) => kind === 'rewind');
+      expect(initial!.before.rows[0]!.NOTE).toBe('A');
+      expect(initial!.after).toEqual(f.seed);
+      expect(routing!.before.rows.at(-1)).toEqual({ ID: 3, NOTE: 'before routed child00' });
+      expect(routing!.after).toEqual(f.seed);
+      expect(final!.before.rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+      expect(final!.after).toEqual(f.committed());
+      expect(f.committed().rows).toEqual([...f.seed.rows, { ID: 3, NOTE: 'B' }]);
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'commit', 'rebase', 'rewind']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: Session child99 is not adopted; the next owner can commit the returned borrow's pending epoch`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      if(instance.parmMap.get('PROBE')) {
+        instance.returnMap.put('VISIBLE',note(1)+':'+note(2));instance.commit();
+      } else {
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        const old=instance.returnMap; old.put('RETURN_TO','owner stays');
+        const reply=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+        instance.returnMap.put('SAME',old===instance.returnMap && old!==reply);
+        instance.returnMap.put('CHILD_CODE',reply.get('RETURN_CODE'));
+        instance.returnMap.put('CHILD_ROUTE',reply.get('RETURN_TO'));
+        instance.returnMap.put('PENDING',note(1)+':'+note(2));
+      }
+      ${borrowedRead}
+    `,
+      `instance.returnMap.put('RETURN_CODE','99');instance.returnMap.put('RETURN_TO','${borrowedIds.root}');instance.parmMap.put('SHARED',null);`,
+      '',
+      'XF110',
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: {
+          parameters: { SHARED: null },
+          normalErrorReturn: false,
+          returnMap: {
+            RETURN_CODE: '00',
+            RETURN_TO: 'owner stays',
+            SAME: true,
+            CHILD_CODE: '99',
+            CHILD_ROUTE: borrowedIds.root,
+            PENDING: 'A:missing',
+          },
+        },
+      });
+      const pending = f.pending();
+      expect(f.committed()).toEqual(f.seed);
+      expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'return', 'return']);
+      expect(f.workspace.calls).toEqual([]);
+      expect(pending.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+      expect(pending.audit.slice(f.seed.audit.length).map(({ operation }) => operation)).toEqual([
+        'operator-update',
+        'operator-delete',
+      ]);
+      expect(pending.versions[0]).not.toEqual(f.seed.versions[0]);
+      expect(pending.versions[1]).not.toEqual(f.seed.versions[1]);
+      expect(await f.run(undefined, borrowedIds.root, { PROBE: true }).start()).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { VISIBLE: 'A:missing' } },
+        receipts: [{ reason: 'explicit' }],
+      });
+      expect(f.committed()).toEqual(pending);
+      expect(f.pending()).toEqual(pending);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: XF000 latches script-assigned 99 at runScript return, not at assignment`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      instance.returnMap.put('RETURN_CODE','99');
+      instance.returnMap.put('VISIBLE',note(1));
+      ${borrowedRead}
+    `,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: '99', VISIBLE: 'A' } },
+      });
+      expect(f.workspace.calls).toEqual(['rewind']);
+      expect(f.images[0]!.before.rows[0]!.NOTE).toBe('A');
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: a native XF000 child rewinds the shared epoch; Session does not latch its normal 99`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+      const first=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+      const after=note(1)+':'+note(2);
+      ${insertBorrowed(3, 'B')}
+      const second=session.executeFunction('${borrowedIds.child}',instance.parmMap);
+      instance.returnMap.put('TRACE',first.get('RETURN_CODE')+':'+after+':'+second.get('RETURN_CODE'));
+      instance.commit();
+      ${insertBorrowed(4, 'C')}
+      ${borrowedRead}
+    `,
+      `
+      if(!instance.parmMap.get('ENTERED')) {
+        instance.parmMap.put('ENTERED',true);
+        if(instance.createTableOperator('Select','MISSING')!==null) throw Error('not null');
+        instance.returnMap.put('AFTER_SIGNAL',true);
+      }
+    `,
+    );
+    try {
+      const done = await f.run().start();
+      expect(done).toMatchObject({
+        kind: 'returned',
+        diagnostics: [expect.stringContaining('MISSING')],
+        result: {
+          returnMap: { RETURN_CODE: '00', TRACE: '99:seed 1:seed 2:00' },
+          parameters: { ENTERED: true },
+        },
+      });
+      const [immediate, close, explicit] = f.images.filter(({ kind }) => kind !== 'returnBorrow');
+      expect(immediate!.before.rows).toEqual([{ ID: 1, NOTE: 'A' }]);
+      expect(immediate!.after).toEqual(f.seed);
+      expect(close!.after).toEqual(f.seed);
+      expect(explicit!.durable.rows).toEqual([...f.seed.rows, { ID: 3, NOTE: 'B' }]);
+      expect(f.committed()).toEqual(explicit!.durable);
+      expect(f.pending().rows.at(-1)).toEqual({ ID: 4, NOTE: 'C' });
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'commit', 'rebase']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`2c ${definition}: native instance dispatch catch routes its old Map; Session exposes the dispatch exception`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${updateBorrowed(1, 'A')}
+      try { session.executeFunction('MISSING',null); } catch (e) { instance.returnMap.put('SESSION_CATCH',true); }
+      const held=instance.returnMap; held.put('RETURN_TO','${borrowedIds.root}');
+      instance.callFunction('MISSING');
+      instance.returnMap.put('INSTANCE_AFTER',held===instance.returnMap && !held.containsKey('RETURN_TO'));
+      instance.returnMap.put('VISIBLE',note(1));
+      ${borrowedRead}
+    `,
+    );
+    try {
+      expect(await f.run().start()).toMatchObject({
+        kind: 'returned',
+        diagnostics: [expect.stringContaining('MISSING')],
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            SESSION_CATCH: true,
+            INSTANCE_AFTER: true,
+            VISIBLE: 'seed 1',
+          },
+        },
+      });
+      expect(f.workspace.calls).toEqual(['rewind', 'rewind']);
+      expect(f.committed()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  for (const receiver of ['instance', 'session'] as const)
+    test(`2c ${definition}: ${receiver} child parks explicit commit with no catches and retries only the checkpoint`, async () => {
+      const call =
+        receiver === 'instance'
+          ? `instance.callFunction('${borrowedIds.child}')`
+          : `session.executeFunction('${borrowedIds.child}',instance.parmMap)`;
+      const f = borrowedXf000Fixture(
+        definition,
+        `
+        ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+        try { ${call}; session.setAttribute('PARENT_AFTER','1'); }
+        catch(e) { session.setAttribute('PARENT_CATCH','1'); }
+        finally { session.setAttribute('PARENT_FINALLY','1'); }
+        ${insertBorrowed(4, 'C')}
+      `,
+        `
+        ${insertBorrowed(3, 'B')}
+        session.setAttribute('ENTER',String(Number(session.getAttribute('ENTER')||0)+1));
+        try { ${receiver}.commit(); session.setAttribute('CHILD_AFTER','1'); }
+        catch (e) { session.setAttribute('CHILD_CATCH','1'); }
+        finally { session.setAttribute('CHILD_FINALLY','1'); }
+      `,
+      );
+      let permitRetry = false;
+      const authority: string[] = [];
+      const run = f.run((phase, id, conflict) => {
+        if (phase === 'retry') {
+          if (
+            !permitRetry ||
+            id !== borrowedIds.child ||
+            conflict?.checkpoint.session !== f.tx.session
+          )
+            throw Error('retry not authorized');
+          authority.push(conflict.checkpoint.checkpointId);
+        }
+      });
+      try {
+        f.workspace.conflicts.remaining = 1;
+        const blocked = await run.start();
+        expect(blocked).toMatchObject({
+          kind: 'merge-conflict',
+          message: expect.stringContaining('Not committed; pending work retained'),
+          diagnostics: [],
+          receipts: [],
+        });
+        if (blocked.kind !== 'merge-conflict') throw Error('Expected conflict');
+        const pending = f.pending();
+        expect(blocked).not.toHaveProperty('result');
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        expect(pending.rows).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 3, NOTE: 'B' },
+        ]);
+        expect(pending.audit.slice(0, f.seed.audit.length)).toEqual(f.seed.audit);
+        expect(borrowedAuditDelta(f.seed, pending)).toEqual([
+          borrowedAuditEntry('update', 1, 'seed 1', 'A'),
+          borrowedAuditEntry('delete', 2, 'seed 2', null),
+          borrowedAuditEntry('insert', 3, null, 'B', borrowedIds.child),
+        ]);
+        const versions = borrowedVersionTokens(pending);
+        const seedVersions = borrowedVersionTokens(f.seed);
+        expect(versions).toEqual({
+          '["1"]': expect.any(String),
+          '["2"]': expect.any(String),
+          '["3"]': expect.any(String),
+        });
+        expect(versions['["1"]']).not.toBe(seedVersions['["1"]']);
+        expect(versions['["2"]']).not.toBe(seedVersions['["2"]']);
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.workspace.calls).toEqual(['commit', 'wait']);
+        expect(f.workspace.turns).toEqual(['borrow', 'borrow', 'wait']);
+        expect(await run.start()).toBe(blocked);
+        expect(() => run.retryCheckpoint('denied', blocked.conflict)).toThrow(
+          'retry not authorized',
+        );
+        expect(() => run.retryCheckpoint('forged', { ...blocked.conflict })).toThrow('Stale');
+        expect(f.workspace.calls).toEqual(['commit', 'wait']);
+        permitRetry = true;
+        // The host has resolution authority but the reacquired view denies commit.
+        // The next port commit would succeed if the connection guard were omitted.
+        const connectionChecks: string[] = [];
+        bindTransactionGuard(f.db, () => {
+          connectionChecks.push(f.workspace.calls.at(-1)!);
+          throw new StorageError('connection grant lost during conflict', 401);
+        });
+        expect(() => run.retryCheckpoint('connection-denied', blocked.conflict)).toThrow(
+          'unauthorized',
+        );
+        expect(connectionChecks).toEqual(['resume']);
+        expect(f.workspace.calls).toEqual(['commit', 'wait', 'resume', 'wait']);
+        expect(f.workspace.commits).toHaveLength(1);
+        expect(f.workspace.receipts).toEqual([]);
+        expect(f.pending()).toEqual(pending);
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        expect(await run.start()).toBe(blocked);
+        bindTransactionGuard(f.db);
+        f.workspace.conflicts.remaining = 1;
+        const again = await run.retryCheckpoint('retry-1', blocked.conflict);
+        expect(again).toMatchObject({ kind: 'merge-conflict', diagnostics: [], receipts: [] });
+        if (again.kind !== 'merge-conflict') throw Error('Expected repeated conflict');
+        expect(await run.retryCheckpoint('retry-1', blocked.conflict)).toBe(again);
+        expect(f.pending()).toEqual(pending);
+        expect(f.committed()).toEqual(f.seed);
+        expect(f.session.attributes).toEqual({ ENTER: '1' });
+        const done = await run.retryCheckpoint('retry-2', again.conflict);
+        expect(done).toMatchObject({
+          kind: 'returned',
+          diagnostics: [],
+          receipts: [
+            {
+              checkpointId: blocked.conflict.checkpoint.checkpointId,
+              reason: 'explicit',
+              auditRows: 3,
+              epoch: blocked.conflict.epoch,
+            },
+          ],
+          result: { returnMap: { RETURN_CODE: '00' } },
+        });
+        expect(await run.start()).toBe(blocked);
+        expect(await run.retryCheckpoint('retry-2', again.conflict)).toBe(done);
+        expect(() => run.retryCheckpoint('stale', again.conflict)).toThrow('Stale');
+        expect(authority).toEqual(Array(3).fill(blocked.conflict.checkpoint.checkpointId));
+        expect(done.receipts).toHaveLength(1);
+        expect(done.receipts[0]).toBe(f.workspace.receipts[0]);
+        expect(f.session.attributes).toEqual({
+          ENTER: '1',
+          CHILD_AFTER: '1',
+          CHILD_FINALLY: '1',
+          PARENT_AFTER: '1',
+          PARENT_FINALLY: '1',
+        });
+        expect(f.committed()).toEqual(pending);
+        const tail = f.pending();
+        expect(tail.rows).toEqual([...pending.rows, { ID: 4, NOTE: 'C' }]);
+        expect(tail.audit.slice(0, pending.audit.length)).toEqual(pending.audit);
+        expect(borrowedAuditDelta(pending, tail)).toEqual([
+          borrowedAuditEntry('insert', 4, null, 'C'),
+        ]);
+        expect(borrowedVersionTokens(tail)).toEqual({ ...versions, '["4"]': expect.any(String) });
+        expect(f.workspace.calls).toEqual([
+          'commit',
+          'wait',
+          'resume',
+          'wait',
+          'resume',
+          'commit',
+          'wait',
+          'resume',
+          'commit',
+          'rebase',
+        ]);
+        expect(f.workspace.turns).toEqual([
+          'borrow',
+          'borrow',
+          'wait',
+          'resume',
+          'wait',
+          'resume',
+          'wait',
+          'resume',
+          'return',
+          'return',
+        ]);
+      } finally {
+        await f.close();
+      }
+    });
+}

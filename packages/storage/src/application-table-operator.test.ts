@@ -8,7 +8,16 @@ import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import { compileOperatorRead, observeUnparsedDecimalReads } from './application-operator-sql';
+import {
+  compileOperatorRead,
+  observeUnparsedDecimalReads,
+  renderOperatorReadExpression,
+} from './application-operator-sql';
+import {
+  bindOperatorStatementTurn,
+  privateOperatorStatementPolicy,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
 function fixture(prefix = 'LEDGER') {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-')));
@@ -72,6 +81,108 @@ function fixture(prefix = 'LEDGER') {
   };
   return { db, run, insert, document, table, companion, physical, reference };
 }
+
+test('FIX-1124c 1c read rejection retains relation and retries only the selected SQL', () => {
+  const { db, run, table } = fixture('TypedRead');
+  const path = String(db.prepare('PRAGMA database_list').get()!.file) + '.diagnostics';
+  const store = new StatementDiagnosticStore(path);
+  const record = store.createRecord();
+  const unbind = bindOperatorStatementTurn(
+    db,
+    Object.freeze({ policy: privateOperatorStatementPolicy(db), record }),
+  );
+  try {
+    expect(
+      run(`
+      const id='${table.id}';
+      const bad='SELECT ID FROM '+id+' ORDER BY 99';
+      const invalid=session.createTableOperator(bad);
+      const rejected=invalid.execute(), next=invalid.next();
+      const retained=instance.createTableOperator('Select',id); retained.setSqlText('SELECT ID FROM '+id+' ORDER BY ID');
+      retained.execute(); retained.setSqlText(bad);
+      const retainedCount=retained.execute(), oldNext=retained.next(), kept=retained.getValueOf('ID');
+      const count=instance.createTableOperator('Count',id); count.setSqlText(bad);
+      const e=instance.createTableEvaluator(id); e.setOrderBy('ABSENT_COLUMN');
+      const ec=e.select(); e.setOrderBy('ID'); const en=e.next();
+      session.setAttribute('Result',JSON.stringify([rejected,next, retainedCount,oldNext,kept,count.execute(),count.next(),ec,en]));
+    `),
+    ).toEqual([-1, false, -1, true, '1', -1, false, -1, false]);
+    const history = store.read(record.id);
+    expect(history.map(({ reason }) => reason)).toEqual([
+      ...Array(4).fill('order-column-position'),
+      ...Array(2).fill('order-column-not-found'),
+      'order-column-position',
+    ]);
+    expect(new Set(history.map(({ id }) => id)).size).toBe(7);
+    expect(store.read(record.id, history[2]!.attempt)).toEqual(history.slice(3));
+    transaction(db, () => {
+      expect(
+        run(`
+        const e=instance.createTableEvaluator('${table.id}'); e.addKeyValue('ID',5);
+        const before=e.select();
+        instance.createTableOperator("UPDATE ${table.id} SET NOTE='fresh' WHERE ID=5").execute();
+        const found=e.next(), label=e.getFieldOf('${table.id}_NOTE').getValue(), exhausted=e.next();
+        session.setAttribute('Result',JSON.stringify([before,found,label,exhausted]));
+      `),
+      ).toEqual([1, true, 'fresh', false]);
+      expect(
+        run(`
+        const e=instance.createTableEvaluator('${table.id}'); e.addKeyValue('ID',6);
+        const before=e.select(), empty=e.next();
+        instance.createTableOperator("INSERT INTO ${table.id} (ID,CATEGORY,AMOUNT,NOTE) VALUES (6,'A',0,'inserted')").execute();
+        const found=e.next(), label=e.getFieldOf('${table.id}_NOTE').getValue(), exhausted=e.next();
+        session.setAttribute('Result',JSON.stringify([before,empty,found,label,exhausted]));
+      `),
+      ).toEqual([0, false, true, 'inserted', false]);
+    });
+  } finally {
+    unbind();
+    db.close();
+    store.close();
+  }
+});
+
+test('FIX-1124c 1c r1: a private Count distinguishes no result row from a zero aggregate', () => {
+  const { db, run, table } = fixture('CountReplacement');
+  const store = new StatementDiagnosticStore(':memory:');
+  const record = store.createRecord();
+  const id = table.id;
+  const probe = (replay: boolean) =>
+    run(`
+    const count=session.createTableOperator('Count','${id}');
+    count.setSqlText('SELECT ID FROM ${id} WHERE 1=0');
+    const missing=count.execute();
+    count.setSqlText('SELECT COUNT(*) FROM ${id} WHERE 1=0');
+    const zero=count.execute();
+    const values=[missing,zero,count.next()];
+    ${
+      replay
+        ? `
+      const source=instance.createTableOperator('Select','${id}');
+      source.setSelectFields('ID'); source.addWhere('1=0');
+      count.setSqlText(source.getSqlText()); values.push(count.execute());
+    `
+        : ''
+    }
+    session.setAttribute('Result',JSON.stringify(values));
+  `);
+  try {
+    expect(probe(false)).toEqual([0, 0, false]); // Legacy oracle.
+    const unbind = bindOperatorStatementTurn(
+      db,
+      Object.freeze({ policy: privateOperatorStatementPolicy(db), record }),
+    );
+    try {
+      expect(probe(true)).toEqual([-1, 0, false, -1]);
+      expect(store.read(record.id)).toEqual([]);
+    } finally {
+      unbind();
+    }
+  } finally {
+    db.close();
+    store.close();
+  }
+});
 
 test('main-only operator reads remain authorized in a mixed document without reading an imported sub-DB copy', () => {
   const { db, run, document, table, companion, physical, reference } = fixture('Mixed');
@@ -1091,6 +1202,73 @@ test('parser-only aggregate and query markers do not rename untranslated project
   } finally {
     db.close();
   }
+});
+
+test('legacy name decisions and scoped final rendering keep exact expression keys', () => {
+  const { db, run, table, companion, document, physical, reference } = fixture('NameView');
+  try {
+    const cases = [
+      ['min( note )', `FROM ${table.id}`, 'MIN ( NOTE )', false],
+      ['MIN("NOTE")', `FROM ${table.id}`, 'MIN("NOTE")', true],
+      [`MIN(${table.id}.NOTE)`, `FROM ${table.id}`, `MIN ( ${physical} . NOTE )`, false],
+      ['MIN(d.NOTE)', `FROM ${table.id} d`, 'MIN ( D . NOTE )', true],
+      ['DISTINCT MIN(NOTE)', `FROM ${table.id}`, 'MIN("NOTE")', true],
+      ['MAX(DISTINCT NOTE)', `FROM ${table.id}`, 'MAX(DISTINCT NOTE)', true],
+      ['MIN(DAY)', `FROM ${table.id}`, 'MIN ( DAY )', false],
+      [
+        `MAX(CASE WHEN EXISTS (SELECT 1 FROM ${companion.id}) THEN NOTE ELSE 'z' END)`,
+        `FROM ${table.id}`,
+        `MAX ( CASE WHEN EXISTS ( SELECT 1 FROM ${reference} ) THEN "NOTE" ELSE 'z' END )`,
+        false,
+      ],
+    ] as const;
+    for (const [projection, from, key, as] of cases) {
+      const sql = `SELECT ${projection} ${from}`;
+      const compiled = compileOperatorRead(db, document, sql).sql;
+      expect(compiled.includes(' AS '), compiled).toBe(as);
+      expect(
+        db
+          .prepare(compiled)
+          .columns()
+          .map((column) => column.name),
+        sql,
+      ).toEqual([key]);
+      expect(
+        run(`op.setSqlText(${JSON.stringify(sql)}); op.next();
+        session.setAttribute('Result',JSON.stringify(typeof op.getValueOf(${JSON.stringify(key)})));`),
+        sql,
+      ).toBe('string');
+    }
+  } finally {
+    db.close();
+  }
+
+  const remote = { root: '"attached"."p_R"', implicitQualifier: '"R"' };
+  const resolve = (name: string) => {
+    if (name === 'R') return remote;
+    if (name === 'T') return { root: '"p_T"' };
+    throw Error(`unexpected route: ${name}`);
+  };
+  const outer = [{ names: new Map([['T', '"p_T"']]), ctes: new Set<string>() }];
+  expect(
+    renderOperatorReadExpression(
+      `CASE WHEN EXISTS (SELECT 1 FROM R WHERE R.ID = T.ID) THEN T.ID ELSE 'T.ID' END`,
+      resolve,
+      outer,
+    ),
+  ).toBe(
+    `CASE WHEN EXISTS ( SELECT 1 FROM "attached"."p_R" AS "R" WHERE "R" . ID = "p_T" . ID ) THEN "p_T" . ID ELSE 'T.ID' END`,
+  );
+  expect(renderOperatorReadExpression(`EXISTS (SELECT T.ID FROM T AS T)`, resolve, outer)).toBe(
+    `EXISTS ( SELECT T . ID FROM "p_T" AS T )`,
+  );
+  expect(
+    renderOperatorReadExpression(
+      `EXISTS (WITH T AS (SELECT 1 AS ID) SELECT T.ID FROM T)`,
+      resolve,
+      outer,
+    ),
+  ).toBe(`EXISTS ( WITH T AS ( SELECT 1 AS ID ) SELECT T . ID FROM T )`);
 });
 
 test('SQLite window frames retain exact decimal aggregation and numeric partition semantics', () => {

@@ -107,6 +107,21 @@ test('this checkout: known file readers are selected for their inputs', () => {
       'packages/storage/src/dormant-attributes-boundary.test.ts',
     ),
   );
+  // FIX-1124b 1a (review r1): the origin classifier's no-production-caller scan
+  // names every production root by an explicit literal, so a new caller in any
+  // storage/apps source file selects the scan, not only a changed bridge file.
+  for (const changed of [
+    'packages/storage/src/new-file.ts',
+    'packages/storage/src/deep/nested/new-file.tsx',
+    'packages/model/src/new-file.ts',
+    'packages/legacy-import/src/new-file.ts',
+    'apps/server/src/new-file.ts',
+    'apps/web/src/new-file.tsx',
+  ])
+    assert.ok(
+      real([changed]).includes('packages/storage/src/application-table-operator-origin.test.ts'),
+      changed,
+    );
   assert.ok(
     real(['docs/inventory/capabilities.json']).includes('packages/model/src/o01-evidence.test.ts'),
   );
@@ -121,10 +136,13 @@ test('this checkout: known file readers are selected for their inputs', () => {
   // This file names the record itself; no unit module or fixture reads it.
   const record = real(['docs/adr/0007-web-numbers-without-java-boxing.md']);
   assert.deepEqual(record, ['tools/gate-file-readers.test.mjs']);
-  // An ordinary component change adds only the source scan, never a config module.
+  // An ordinary component change adds only the source scans, never a config module.
   assert.deepEqual(
     real(['apps/web/src/AggregateEditor.tsx']).filter((path) => !path.startsWith('tools/')),
-    ['packages/storage/src/dormant-attributes-boundary.test.ts'],
+    [
+      'packages/storage/src/application-table-operator-origin.test.ts',
+      'packages/storage/src/dormant-attributes-boundary.test.ts',
+    ],
   );
   // Vitest's globalSetup is outside its graph and its rerun triggers: the config selects it.
   assert.ok(real(['tools/unit-temp-setup.mjs']).includes('vite.config.ts'));

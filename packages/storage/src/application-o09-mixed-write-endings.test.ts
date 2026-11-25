@@ -24,8 +24,16 @@ import removal from '../../../docs/inventory/driver-removal-endings-1118-referen
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { ProjectStore } from './index';
-import { ScriptExecution } from './application-execution';
-import { newRuntimeSession } from './application-session';
+import { BorrowedXf000Execution, ScriptExecution } from './application-execution';
+import { bindSession, newRuntimeSession } from './application-session';
+import { AggregateFrame, loadBorrowedAggregateAsync } from './application-runtime';
+import { OwnerClose } from './application-owner-close';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import {
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+} from './application-table-operator';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { onTransactionRollback, openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 type Case = (
@@ -874,6 +882,216 @@ test('W03 XF310 removal BD AS qualifies in both originals', () => {
   expect(removal.binary.removalEndings.map((item) => item.case)).toEqual(expected);
   expect(semantic(removal.binary.removalEndings)).toEqual(semantic(removal.pinned.removalEndings));
 });
+// Private host injection: the one SQL effect in the captured BD/AS body
+// is enlisted at that exact phase, without enabling unported guest operators.
+async function observeBorrowedRemoval(imported: boolean, item: Removal) {
+  const f = model(imported, {
+    ...item,
+    definitionXml: item.definitionXml.replace(
+      'instance.createTableOperator(&quot;INSERT INTO MW_AUDIT (ID) VALUES(2)&quot;).execute();',
+      "instance.setStatusMessage(String(instance.getVariant('trace')));",
+    ),
+  });
+  const path = mkdtempSync(join(tmpdir(), 'o09-borrowed-removal-'));
+  const store = new ProjectStore(path);
+  try {
+    const id = store.create({ name: 'Borrowed removal' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const filename = join(path, id, 'data.sqlite3');
+    using db = openDatabase(filename);
+    using observer = new DatabaseSync(filename, { readOnly: true });
+    for (const table of f.document.tables)
+      for (const row of item.before[
+        roles[table.id as keyof typeof roles] as keyof typeof item.before
+      ]) {
+        const columns = Object.keys(row);
+        db.prepare(
+          `INSERT INTO ${q(physicalTable(db, f.document.id, table.id))}(${columns.map(q).join(',')}) VALUES(${columns.map(() => '?').join(',')})`,
+        ).run(...Object.values(row));
+      }
+    const read = (view: DatabaseSync) => ({
+      data: Object.fromEntries(
+        f.document.tables.map((table) => [
+          roles[table.id as keyof typeof roles],
+          view
+            .prepare(
+              `SELECT ${table.fields
+                .filter((field) => !field.virtual)
+                .map(({ id }) => q(id))
+                .join(
+                  ',',
+                )} FROM ${q(physicalTable(view, f.document.id, table.id))} ORDER BY ${table.keys[0]!.fields.map(q).join(',')}`,
+            )
+            .all(),
+        ]),
+      ),
+      audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
+    });
+    const session = newRuntimeSession(db, f.document, 1);
+    bindSession(db, session, f.document);
+    const identity = {
+      sessionId: session.id,
+      projectId: id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const workspace = testApplicationWorkspacePort(db, identity);
+    const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
+    let prefix!: ReturnType<typeof read>;
+    let traceBeforeChoice = '';
+    let delivered = false;
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        childAdapters: {
+          XF310: async (fn, { owner }, parameters, _transfer, register) => {
+            let closing = false;
+            prefix = read(observer);
+            const { rules, retainAggregate } = register(
+              new OwnerClose(
+                'XF310',
+                () => {
+                  closing = true;
+                },
+                { coordinator: tx, owner },
+              ),
+            );
+            await rules.enableAsync(
+              async ({ action, args }) => {
+                expect(action).toBe('status');
+                expect(
+                  tx.manual(owner, (view) =>
+                    executeTableOperator(
+                      view,
+                      f.document,
+                      {
+                        operation: 'insert',
+                        table: '',
+                        sqlConstructor: true,
+                        sqlText: 'INSERT INTO MW_AUDIT (ID) VALUES(2)',
+                        keys: [],
+                        fields: '',
+                        order: '',
+                        distinct: false,
+                      },
+                      fn.id,
+                    ),
+                  ),
+                ).toBe(1);
+                traceBeforeChoice = String(args[0]);
+                return null;
+              },
+              undefined,
+              undefined,
+              () => {
+                closing = true;
+              },
+            );
+            rules.mergeReturnMap({ RETURN_CODE: '21' });
+            const key = { ID: String(parameters.ID) };
+            const load = await loadBorrowedAggregateAsync(db, rules, fn.id, key, {
+              isClosing: () => closing,
+              onFault: (e) => {
+                throw e;
+              },
+            });
+            if (load.kind !== 'loaded') throw Error('Expected retained XF310 load');
+            const frame = new AggregateFrame(db, fn.id, key, { rules, snapshot: load.snapshot });
+            const snapshot = frame.restore();
+            const act = retainAggregate(frame, () => closing);
+            const result = await act({
+              kind: 'remove',
+              input: () => ({
+                rowIndex: 0,
+                aggregate: {
+                  key,
+                  definitionRevision: 1,
+                  revision: snapshot.revision,
+                  offerRevision: snapshot.offerRevision,
+                  header: {},
+                  rows: snapshot.rows.map(({ key, revision }) => ({
+                    key,
+                    revision,
+                    operation: 'update',
+                    values: {},
+                  })),
+                },
+              }),
+            });
+            delivered = true;
+            if (result.kind === 'closed') return result.result;
+            expect(result).toMatchObject({ kind: 'removal', approved: true });
+            const exited = await act({ kind: 'exit' });
+            if (exited.kind !== 'closed') throw Error('Expected XF310 exit');
+            return exited.result;
+          },
+        },
+      },
+      'MW_ROOT',
+      item.parameters,
+    );
+    const pending = await run.start();
+    if (pending.kind === 'failed') throw pending.error;
+    if (pending.kind !== 'removal-approval')
+      throw Error('Expected native removal approval: ' + pending.kind);
+    expect(delivered).toBe(false);
+    expect(pending.pending.dialog).toMatchObject({ rowNumber: 1, rowKind: 'current' });
+    const parts = item.callerReturn.TRACE.split('H/BD/AS()|');
+    expect(traceBeforeChoice).toBe(parts[0] + 'H/BD/AS()|');
+    const atChoice = read(db);
+    expect(atChoice.data.audit).toEqual([{ ID: 2 }]);
+    expect(read(observer)).toEqual(prefix);
+    expect(pending.receipts.map(({ reason }) => reason)).toEqual(
+      item.checkpoint ? ['explicit'] : [],
+    );
+    const {
+      stepId,
+      dialog: { approvalId, revision },
+    } = pending.pending;
+    const final = await run.replyRemovalApproval({ stepId, approvalId, revision, approve: true });
+    if (final.kind === 'failed') throw final.error;
+    if (final.kind !== 'returned') throw Error('Expected caller return: ' + final.kind);
+    return {
+      final,
+      prefix,
+      atChoice,
+      durable: read(observer),
+      writer: read(db),
+      reads: workspace.calls,
+    };
+  } finally {
+    await store.closeExecutions();
+    rmSync(path, { recursive: true, force: true });
+  }
+}
+
+for (const item of removal.binary.removalEndings)
+  test.each([false, true])(
+    `11a borrowed U3 native approval CHECK ${item.case} imported=%s`,
+    async (imported) => {
+      const r = await observeBorrowedRemoval(imported, item);
+      const publishes = item.action === 'normal' || item.action === 'return99';
+      expect(r.final.result.returnMap).toEqual(item.callerReturn);
+      expect(r.durable.data).toEqual(item.durable);
+      expect(r.writer).toEqual(r.durable);
+      expect(r.final.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+        ...(item.checkpoint ? [['explicit', 1]] : []),
+        ...(publishes ? [['native-automatic', item.checkpoint ? 1 : 2]] : []),
+      ]);
+      expect(r.durable.audit).toEqual(publishes ? r.atChoice.audit : r.prefix.audit);
+      expect(r.durable.versions).toEqual(publishes ? r.atChoice.versions : r.prefix.versions);
+      const callerRewinds = item.callerReturn.RETURN_CODE === '99' ? 2 : 1; // Explicit rollback plus XF000's own error close.
+      expect(r.reads.filter((call) => call === 'rewind')).toHaveLength(
+        callerRewinds + (publishes ? 0 : 1),
+      );
+    },
+  );
+
 const removals = new Map<string, ReturnType<typeof observe>>();
 function removed(imported: boolean, item: Removal) {
   const key = item.case + imported;

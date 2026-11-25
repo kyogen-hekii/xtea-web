@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,27 @@ import { bindSession, newRuntimeSession, runtimeSession } from './application-se
 import { evaluateLoginScript } from './application-rules';
 import { TableEvaluators } from './application-table-evaluator';
 import { poisonGuestIntrinsics } from '../../../tests/fixtures/retained-script-boundaries';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { isTerminalHostError } from './errors';
+import {
+  bindOperatorStatementTurn,
+  bindRuntimeOperatorStatements,
+  privateOperatorStatementPolicy,
+} from './application-table-operator';
+import { StatementDiagnosticStore } from './application-statement-diagnostics';
+import {
+  borrowedAuditDelta,
+  borrowedAuditEntry,
+  borrowedIds,
+  borrowedRead,
+  borrowedVersionTokens,
+  borrowedXf000Fixture,
+  borrowedXf000Routes,
+  deleteBorrowed,
+  insertBorrowed,
+  updateBorrowed,
+} from '../../../tests/fixtures/owner-close-xf000';
 
 function setup(
   prefix = 'PROBE_ROWS',
@@ -160,6 +182,147 @@ test('Evaluator rechecks DB ownership before a write savepoint and again before 
     f.db.close();
   }
 });
+
+test.each(['release after rewind', 'activation after commit'] as const)(
+  'private Evaluator cleanup is fenced on failed %s and never leaks a savepoint',
+  (failure) => {
+    const f = setup('ScopeFailure');
+    const observer = new DatabaseSync(f.db.location()!, { readOnly: true });
+    const identity = {
+      sessionId: f.state.id,
+      projectId: 'scope-failure',
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const { port, calls, receipts } = testApplicationWorkspacePort(f.db, identity);
+    const tx = new ApplicationTransactionCoordinator(port, identity);
+    const explicit = { kind: 'explicit', permitted: true } as const;
+    const snapshot = (db: DatabaseSync) => ({
+      rows: db.prepare(`SELECT * FROM ${f.physical} ORDER BY ID`).all(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    });
+    const borrowed = tx.borrow('owner');
+    if (borrowed.kind !== 'owned') throw new Error('Missing test owner');
+    const { owner } = borrowed;
+    const registry = new TableEvaluators({ coordinator: tx, owner }, f.document, 'owner');
+    const { id } = registry.request({ action: 'create', args: [f.table.id] }) as { id: number };
+    const request = (action: string, ...args: unknown[]) => registry.request({ id, action, args });
+    const begin = () => request('beginWrite', false, 'insert');
+    const persist = (token: unknown, ID: string) =>
+      request('persistWrite', token, { ID, QUANTITY: '1', LABEL: ID }, false);
+    const actualExec = f.db.exec.bind(f.db);
+    const exec = vi.spyOn(f.db, 'exec');
+    try {
+      const prefixToken = begin();
+      expect(persist(prefixToken, 'P')).toMatchObject({ count: 1 });
+      request('finish', prefixToken);
+      expect(tx.checkpoint(owner, 'P', explicit)).toMatchObject({ kind: 'committed' });
+      const prefix = snapshot(observer);
+      expect(prefix.versions).toHaveLength(1);
+      const token = begin();
+      expect(persist(token, 'A')).toMatchObject({ count: 1 });
+      const pending = tx.manual(owner, snapshot);
+      expect(pending.versions).toHaveLength(2);
+      expect(snapshot(observer)).toEqual(prefix);
+      if (failure === 'release after rewind') {
+        expect(tx.rewind(owner)).toMatchObject({ kind: 'rewound' });
+        expect(tx.manual(owner, snapshot)).toEqual(prefix);
+        const savepoint = exec.mock.calls
+          .map(([sql]) => sql)
+          .filter((sql) => sql.startsWith('SAVEPOINT evaluator_'))
+          .at(-1)!
+          .slice('SAVEPOINT '.length);
+        // Invalidate the rebased physical handle; the host must fence the owner
+        // and expose a non-handle-bearing terminal error, never return success.
+        f.db.exec('RELEASE ' + savepoint);
+        try {
+          request('finish', token);
+          expect.unreachable('vanished savepoint was released');
+        } catch (error) {
+          expect(isTerminalHostError(error)).toBe(true);
+          expect(String(error)).toContain('保存点の復旧に失敗しました');
+          expect(String(error)).not.toContain(savepoint);
+        }
+        expect(receipts).toHaveLength(1);
+        expect(snapshot(observer)).toEqual(prefix);
+      } else {
+        exec.mockImplementation((sql) => {
+          if (sql.startsWith('SAVEPOINT evaluator_'))
+            throw new Error('injected scope activation failure');
+          return actualExec(sql);
+        });
+        const terminal = tx.checkpoint(owner, 'A', explicit);
+        expect(terminal).toMatchObject({
+          kind: 'terminal',
+          receipt: { changedRows: 1, auditRows: 1 },
+        });
+        expect(receipts).toHaveLength(2);
+        expect(snapshot(observer)).toEqual(pending);
+        exec.mockRestore();
+      }
+      expect(calls.at(-1)).toBe('discard');
+      expect(tx.checkpoint(owner, 'catch-commit', explicit)).toEqual({
+        kind: 'refused',
+        reason: 'stale',
+      });
+      const successor = tx.borrow('next');
+      if (successor.kind !== 'owned') throw new Error('Missing successor');
+      const next = new TableEvaluators(
+        { coordinator: tx, owner: successor.owner },
+        f.document,
+        'next',
+      );
+      try {
+        const committed = snapshot(observer);
+        const { id: nextId } = next.request({ action: 'create', args: [f.table.id] }) as {
+          id: number;
+        };
+        const c = next.request({ id: nextId, action: 'beginWrite', args: [false, 'insert'] });
+        const view = tx.manual(successor.owner, snapshot);
+        request('abort', token);
+        registry.abortPending();
+        expect(registry.hasPendingOperations).toBe(false);
+        expect(tx.activeScopeDepth(successor.owner)).toBe(1);
+        expect(tx.manual(successor.owner, snapshot)).toEqual(view);
+        expect(() => next.request({ id: nextId, action: 'finish', args: [token] })).toThrow(
+          '処理順序',
+        );
+        expect(
+          next.request({
+            id: nextId,
+            action: 'persistWrite',
+            args: [c, { ID: 'C', QUANTITY: '2', LABEL: 'new' }, false],
+          }),
+        ).toMatchObject({ count: 1 });
+        next.abortPending();
+        expect(tx.manual(successor.owner, snapshot)).toEqual(committed);
+        expect(tx.retire(successor.owner)).toEqual({ kind: 'returned' });
+        const retained = tx.borrow('same pending epoch');
+        if (retained.kind !== 'owned') throw new Error('Missing retained transaction');
+        expect(retained.epoch).toBe(successor.epoch);
+        expect(tx.retire(retained.owner)).toEqual({ kind: 'returned' });
+        f.db.exec('ROLLBACK'); // End the test port's empty transaction between borrows.
+        const fresh = tx.borrow('fresh root transaction');
+        if (fresh.kind !== 'owned') throw new Error('Missing fresh transaction');
+        expect(fresh.epoch).not.toBe(retained.epoch);
+        expect(tx.manual(fresh.owner, snapshot)).toEqual(committed);
+        expect(tx.retire(fresh.owner)).toEqual({ kind: 'returned' });
+      } finally {
+        next.close();
+      }
+    } finally {
+      exec.mockRestore();
+      try {
+        registry.close();
+      } finally {
+        tx.forceDiscard('expiry');
+        observer.close();
+        f.db.close();
+      }
+    }
+  },
+);
 
 test('Evaluator uses the BINARY basic type and no NULL predicate branch for virtual BINARY aliases', () => {
   const { db, run } = setup('BinaryEvaluator', '', (_document, table) => {
@@ -811,38 +974,79 @@ test('Evaluator diagnostic SQL is executable by the guest TableOperator with typ
   }
 });
 
-test('Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement', () => {
-  const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
-    table.fields.push({ ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true });
-  });
-  try {
-    const seed = db.prepare(`INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`);
-    for (const [id, value] of [
-      ['A', null],
-      ['B', 'a '],
-      ['C', 'a\t'],
-      ['D', 'a'],
-    ] as const)
-      seed.run(id.padEnd(8), value);
-    expect(
-      run(`
+test.each(['legacy', 'statement'] as const)(
+  'D-07 %s Evaluator diagnostic replay uses Derby padded VARCHAR ordering and NULL placement',
+  (mode) => {
+    const { db, physical, run } = setup('DiagnosticOrder', '*NONE', (_document, table) => {
+      table.fields.push(
+        { ...newField('SORT', 'Sort'), type: 'VARCHAR', size: 12, nullable: true },
+        { ...newField('BYTES', 'Bytes'), type: 'VARBINARY', size: 12, nullable: true },
+      );
+    });
+    const diagnostics = new StatementDiagnosticStore(':memory:');
+    const record = diagnostics.createRecord();
+    const unbind =
+      mode === 'statement'
+        ? bindOperatorStatementTurn(db, { policy: privateOperatorStatementPolicy(db), record })
+        : undefined;
+    try {
+      const seed = db.prepare(
+        `INSERT INTO ${physical}(ID,QUANTITY,LABEL,SORT) VALUES(?,1,'row',?)`,
+      );
+      for (const [id, value] of [
+        ['A', null],
+        ['B', 'a '],
+        ['C', 'a\t'],
+        ['D', 'a'],
+      ] as const)
+        seed.run(id.padEnd(8), value);
+      expect(
+        run(`
       const ordered=[];
       for (const order of ['SORT,ID','SORT(D),ID']) {
         ev.setOrderBy(order);
-        const op=instance.createTableOperator(ev.getSQLToSelect()), ids=[];
+        const sql=ev.getSQLToSelect();
+        const op=instance.createTableOperator(sql), ids=[];
         op.execute(); while(op.next())ids.push(op.getValueOf('ID'));
-        ordered.push(ids);
+        ordered.push({sql:String(sql),ids,boxed:typeof sql});
       }
       session.setAttribute('Result',JSON.stringify(ordered));
     `),
-    ).toEqual([
-      ['C', 'B', 'D', 'A'],
-      ['A', 'B', 'D', 'C'],
-    ]);
-  } finally {
-    db.close();
-  }
-});
+      ).toEqual([
+        {
+          ids: ['C', 'B', 'D', 'A'],
+          boxed: 'object',
+          sql: expect.stringContaining(
+            `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") ASC NULLS LAST`,
+          ),
+        },
+        {
+          ids: ['A', 'B', 'D', 'C'],
+          boxed: 'object',
+          sql: expect.stringContaining(
+            `FROM ${physical} ORDER BY xtea_query_order('string', -1, "SORT") DESC NULLS FIRST`,
+          ),
+        },
+      ]);
+      const prepare = vi.spyOn(db, 'prepare');
+      try {
+        expect(() => run(`ev.setOrderBy('ID,BYTES');ev.getSQLToSelect();`)).toThrow(
+          /ORDER BY.*位置 4/,
+        );
+        expect(
+          prepare.mock.calls.some(([sql]) => sql.startsWith('SELECT') && sql.includes(physical)),
+        ).toBe(false);
+      } finally {
+        prepare.mockRestore();
+      }
+      expect(diagnostics.read(record.id)).toEqual([]);
+    } finally {
+      unbind?.();
+      diagnostics.close();
+      db.close();
+    }
+  },
+);
 
 test('detail/SK SQL diagnostics use the parent key and reject injected identifiers', () => {
   const { db, physical, run, rows } = setup('DiagnosticDetail', '*NONE', (_document, table) => {
@@ -944,7 +1148,7 @@ test('close requested by an after-event rolls back the Evaluator savepoint befor
   }
 });
 
-test('checkOnly, field rejection and caught after-event errors undo rule writes and their audit entries', () => {
+test('ownerless checkOnly and field rejection undo generated and rule writes without an owner close', () => {
   const { db, table, rows, run, state } = setup('Atomic');
   table.scripts.push({
     id: 'before-side-effect',
@@ -957,14 +1161,6 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
     const op=instance.createTableOperator('Insert','Atomic'); op.addValue('ID','side'); op.addValue('QUANTITY',1); op.addValue('LABEL','side'); op.execute();
     if (Atomic_LABEL.value==='reject') Atomic_LABEL.setError('業務検査で拒否');
   `,
-  });
-  table.scripts.push({
-    id: 'late-error',
-    name: '',
-    event: 'AC',
-    phase: '',
-    attributes: {},
-    text: "if (Atomic_LABEL.value==='late') throw new Error('後処理失敗');",
   });
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -981,17 +1177,420 @@ test('checkOnly, field rejection and caught after-event errors undo rule writes 
       ),
     ).toEqual({ count: 0, error: '業務検査で拒否' });
     expect(rows()).toEqual([]);
-    expect(
-      run(
-        `ev.setValueOf('Atomic_ID','A'); ev.setValueOf('Atomic_QUANTITY',1); ev.setValueOf('Atomic_LABEL','late'); let error=''; try { ev.insert(); } catch(e) {error=e.message;} session.setAttribute('Result',JSON.stringify(error));`,
-      ),
-    ).toBe('後処理失敗');
-    expect(rows()).toEqual([]);
     expect(state.attributes.Effect).toBe('changed');
     expect(db.prepare('SELECT COUNT(*) AS n FROM xtea_app_history').get()!.n).toBe(0);
     expect(db.isTransaction).toBe(true);
   } finally {
     db.exec('ROLLBACK');
+    db.close();
+  }
+});
+
+const evTable = borrowedIds.table;
+const evCreate = `var ev=instance.createTableEvaluator('${evTable}');`;
+const evInsert = `ev.setValueOf('${evTable}_ID',3); ev.setValueOf('${evTable}_COUNT',3); ev.setValueOf('${evTable}_NOTE','generated');`;
+const evRead = `ev.addKeyValue('ID',1); if(!ev.next()) throw Error('target missing');`;
+const evRule = (name: string, event: string, phase: string, text: string): ModelScript => ({
+  id: name,
+  name,
+  event,
+  phase,
+  text,
+  attributes: {},
+});
+const evFixture = (
+  route: (typeof borrowedXf000Routes)[number],
+  text: string,
+  scripts: ModelScript[],
+) =>
+  borrowedXf000Fixture(
+    route,
+    text,
+    '',
+    '',
+    'XF000',
+    undefined,
+    scripts.map((script) => ({
+      ...script,
+      // Seed rows through the normal XF200 setup without taking the test's
+      // Evaluator-only event branch (the fixture has both owners on this table).
+      text: `if(instance.getFunctionID()==='${borrowedIds.root}') { ${script.text}\n}`,
+    })),
+  );
+type EvalOwnerFixture = ReturnType<typeof evFixture>;
+function evPrefix(f: EvalOwnerFixture) {
+  const p = f.images.find(({ kind }) => kind === 'commit')!.durable;
+  expect(p.rows).toEqual([{ ID: 1, NOTE: 'P' }, f.seed.rows[1]]);
+  expect(p.audit.slice(0, f.seed.audit.length)).toEqual(f.seed.audit);
+  expect(borrowedAuditDelta(f.seed, p)).toEqual([borrowedAuditEntry('update', 1, 'seed 1', 'P')]);
+  const seed = borrowedVersionTokens(f.seed),
+    versions = borrowedVersionTokens(p);
+  expect(versions).toEqual({ ...seed, '["1"]': expect.any(String) });
+  expect(versions['["1"]']).not.toBe(seed['["1"]']);
+  return p;
+}
+
+for (const route of borrowedXf000Routes) {
+  test.each([
+    { event: 'BR', phase: '', call: 'select()', result: 0 },
+    { event: 'BR', phase: '', call: 'next()', result: true },
+    { event: 'AR', phase: 'BR()', call: 'next()', result: true },
+    { event: 'BC', phase: 'BR()', call: 'insert()', result: 0 },
+    { event: 'BC', phase: 'BR()', call: 'insert(true)', result: 0 },
+    { event: 'AC', phase: '', call: 'insert()', result: 1 },
+    { event: 'AU', phase: '', call: 'update()', result: 1 },
+    { event: 'AD', phase: '', call: 'delete()', result: 1 },
+    { event: 'AC', phase: '', call: 'insert()', result: 1, setter: true },
+  ])(
+    `3b ${route}: $event/$phase $call returns $result (direct setter=$setter) and can commit after shared rewind`,
+    async ({ event, phase, call, result, setter }) => {
+      const f = evFixture(
+        route,
+        `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+      ${evCreate}
+      ${call.startsWith('insert') ? evInsert : ''}
+      ${call === 'update()' || call === 'delete()' ? evRead : "ev.addKeyValue('ID',1);"}
+      ${call === 'update()' ? `ev.setValueOf('${evTable}_NOTE','generated');` : ''}
+      const count=ev.${call};
+      session.setAttribute('AFTER_METHOD',note(1)+':'+note(2)+':'+note(3)+':'+note(4));
+      instance.returnMap.put('RESULT',count);
+      instance.returnMap.put('FIELD',ev.getValueOf('${evTable}_NOTE'));
+      instance.returnMap.put('CODE_AT_RETURN',instance.returnMap.get('RETURN_CODE'));
+      ${insertBorrowed(5, 'B')} instance.commit();
+      ${insertBorrowed(6, 'C')}
+      ${borrowedRead}
+    `,
+        [
+          evRule(
+            'fault',
+            event,
+            phase,
+            `
+        ${insertBorrowed(4, 'rule')}
+        session.setAttribute('RULE',note(1)+':'+note(2)+':'+note(3));
+        ${setter ? "ev.setErrorAndCloseFunction(); session.setAttribute('RULE_TAIL','ran');" : `throw Error('ordinary ${event}');`}
+      `,
+          ),
+          ...(event === 'AR'
+            ? [evRule('skip tail', 'AR', 'AR()', "session.setAttribute('AR_TAIL','unexpected');")]
+            : []),
+        ],
+      );
+      try {
+        const run = f.run();
+        const ended = await run.start();
+        expect(ended, ended.kind === 'failed' ? ended.error.message : '').toMatchObject({
+          kind: 'returned',
+          diagnostics: setter ? [] : [expect.stringContaining('ordinary ' + event)],
+          result: { returnMap: { RESULT: result, CODE_AT_RETURN: '99', RETURN_CODE: '99' } },
+        });
+        if (event === 'AR') expect(ended).toMatchObject({ result: { returnMap: { FIELD: 'A' } } });
+        if (event === 'BR' && call === 'next()')
+          expect(ended).toMatchObject({ result: { returnMap: { FIELD: 'P' } } });
+        expect(f.session.attributes).toMatchObject({ AFTER_METHOD: 'P:seed 2:missing:missing' });
+        expect(f.session.attributes.RULE_TAIL).toBe(setter ? 'ran' : undefined);
+        expect(f.session.attributes).not.toHaveProperty('AR_TAIL');
+        const p = evPrefix(f);
+        const rewinds = f.images.filter(({ kind }) => kind === 'rewind');
+        const a = rewinds[0]!.before;
+        const generated =
+          event === 'AC'
+            ? borrowedAuditEntry('insert', 3, null, 'generated')
+            : event === 'AU'
+              ? borrowedAuditEntry('update', 1, 'A', 'generated')
+              : event === 'AD'
+                ? borrowedAuditEntry('delete', 1, 'A', null)
+                : undefined;
+        if (event === 'AU') generated!.after.rows[0]!.UPDCOUNTER = '1';
+        expect(a.rows).toEqual([
+          ...(event === 'AD' ? [] : [{ ID: 1, NOTE: event === 'AU' ? 'generated' : 'A' }]),
+          ...(event === 'AC' ? [{ ID: 3, NOTE: 'generated' }] : []),
+          { ID: 4, NOTE: 'rule' },
+        ]);
+        expect(a.audit.slice(0, p.audit.length)).toEqual(p.audit);
+        expect(borrowedAuditDelta(p, a)).toEqual([
+          borrowedAuditEntry('update', 1, 'P', 'A'),
+          borrowedAuditEntry('delete', 2, 'seed 2', null),
+          ...(generated ? [generated] : []),
+          borrowedAuditEntry('insert', 4, null, 'rule'),
+        ]);
+        const pendingVersions = borrowedVersionTokens(a),
+          priorVersions = borrowedVersionTokens(p);
+        expect(pendingVersions).toEqual({
+          '["1"]': expect.any(String),
+          '["2"]': expect.any(String),
+          ...(event === 'AC' && { '["3"]': expect.any(String) }),
+          '["4"]': expect.any(String),
+        });
+        expect(pendingVersions['["1"]']).not.toBe(priorVersions['["1"]']);
+        expect(pendingVersions['["2"]']).not.toBe(priorVersions['["2"]']);
+        expect(rewinds[0]!.durable).toEqual(p);
+        expect(rewinds[0]!.after).toEqual(p);
+        if (!setter) expect(rewinds[1]).toMatchObject({ before: p, after: p, durable: p });
+        const b = f.committed();
+        expect(b.rows).toEqual([...p.rows, { ID: 5, NOTE: 'B' }]);
+        expect(b.audit.slice(0, p.audit.length)).toEqual(p.audit);
+        expect(borrowedAuditDelta(p, b)).toEqual([borrowedAuditEntry('insert', 5, null, 'B')]);
+        expect(borrowedVersionTokens(b)).toEqual({ ...priorVersions, '["5"]': expect.any(String) });
+        const final = rewinds.at(-1)!;
+        expect(final.before.rows).toEqual([...b.rows, { ID: 6, NOTE: 'C' }]);
+        expect(final.before.audit.slice(0, b.audit.length)).toEqual(b.audit);
+        expect(borrowedAuditDelta(b, final.before)).toEqual([
+          borrowedAuditEntry('insert', 6, null, 'C'),
+        ]);
+        expect(borrowedVersionTokens(final.before)).toEqual({
+          ...borrowedVersionTokens(b),
+          '["6"]': expect.any(String),
+        });
+        expect(final.after).toEqual(b);
+        expect(f.pending()).toEqual(b);
+        expect(f.workspace.calls).toEqual([
+          'commit',
+          'rebase',
+          'rewind',
+          ...(setter ? [] : ['rewind']),
+          'commit',
+          'rebase',
+          'rewind',
+        ]);
+        expect(ended.receipts).toEqual(f.workspace.receipts);
+        expect(ended.receipts.map(({ auditRows }) => auditRows)).toEqual([1, 1]);
+        expect(await run.start()).toBe(ended);
+        expect(f.committed()).toEqual(b);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test(`3b ${route}: the shipped XF000 owner still rethrows AC to the calling script`, async () => {
+    const f = evFixture(
+      route,
+      `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      ${updateBorrowed(1, 'A')}
+      ${evCreate} ${evInsert}
+      try { ev.insert(); instance.returnMap.put('UNEXPECTED',true); }
+      catch (error) { instance.returnMap.put('CAUGHT',error.message); }
+      instance.returnMap.put('AT_RETURN',note(1)+':'+note(3)+':'+note(4));
+      ${insertBorrowed(5, 'B')} instance.commit();
+      ${borrowedRead}
+    `,
+      [evRule('late error', 'AC', '', `${insertBorrowed(4, 'rule')} throw Error('ordinary AC');`)],
+    );
+    try {
+      expect(f.tx.forceDiscard('recovery')).toMatchObject({ kind: 'discarded' });
+      const ended = await f.store.startExecution(
+        f.id,
+        borrowedIds.root,
+        {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        },
+        'owner',
+      );
+      expect(ended).toMatchObject({
+        status: 'completed',
+        commits: 2,
+        result: { CAUGHT: 'ordinary AC', AT_RETURN: 'A:missing:missing', RETURN_CODE: '00' },
+      });
+      expect(ended.result).not.toHaveProperty('UNEXPECTED');
+      const saved = f.committed();
+      expect(saved.rows).toEqual([{ ID: 1, NOTE: 'A' }, f.seed.rows[1], { ID: 5, NOTE: 'B' }]);
+      expect(borrowedAuditDelta(f.seed, saved)).toEqual([
+        borrowedAuditEntry('update', 1, 'seed 1', 'P'),
+        borrowedAuditEntry('update', 1, 'P', 'A'),
+        borrowedAuditEntry('insert', 5, null, 'B'),
+      ]);
+      expect(borrowedVersionTokens(saved)).toEqual({
+        ...borrowedVersionTokens(f.seed),
+        '["1"]': expect.any(String),
+        '["5"]': expect.any(String),
+      });
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const route of borrowedXf000Routes) {
+  test.each(['insert', 'update', 'delete'] as const)(
+    `3b ${route}: generated %s rejection is a statement result, not an owner catch`,
+    async (kind) => {
+      const event = { insert: 'C', update: 'U', delete: 'D' }[kind];
+      const f = evFixture(
+        route,
+        `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      ${updateBorrowed(1, 'A')}
+      ${evCreate} ${kind === 'insert' ? evInsert : evRead}
+      ${kind !== 'delete' ? `ev.setValueOf('${evTable}_NOTE','seed 2');` : ''}
+      const count=ev.${kind}();
+      instance.returnMap.put('COUNT',count);
+      session.setAttribute('AFTER_REJECTION',note(1)+':'+note(2)+':'+note(3)+':'+note(4));
+      ${insertBorrowed(5, 'B')} instance.commit();
+      ${borrowedRead}
+    `,
+        [
+          evRule(
+            'before',
+            'B' + event,
+            'BR()',
+            `${insertBorrowed(4, 'rule')} session.setAttribute('BEFORE','ran');`,
+          ),
+          evRule(
+            'forbidden after',
+            'A' + event,
+            '',
+            "session.setAttribute('AFTER_RULE','unexpected'); throw Error('unexpected after');",
+          ),
+        ],
+      );
+      const unbind = bindRuntimeOperatorStatements(f.db, () => {
+        throw Error('expected owner process log');
+      });
+      try {
+        const physical = quote(physicalTable(f.db, f.document.id, evTable));
+        f.db.exec(
+          kind === 'delete'
+            ? `CREATE TABLE evaluator_pin(ID INTEGER REFERENCES ${physical}(ID)); INSERT INTO evaluator_pin VALUES(1);`
+            : `CREATE UNIQUE INDEX evaluator_unique_note ON ${physical}(NOTE);`,
+        );
+        const run = f.run();
+        const done = await run.start();
+        expect(done, done.kind === 'failed' ? done.error.message : '').toMatchObject({
+          kind: 'returned',
+          diagnostics: [],
+          result: { returnMap: { RETURN_CODE: '00', COUNT: -1 } },
+          logs: [expect.stringContaining(kind === 'delete' ? 'foreign-key' : 'unique')],
+        });
+        expect(f.session.attributes).toEqual({
+          BEFORE: 'ran',
+          AFTER_REJECTION: 'A:seed 2:missing:rule',
+        });
+        const p = evPrefix(f),
+          b = f.committed();
+        expect(b.rows).toEqual([
+          { ID: 1, NOTE: 'A' },
+          f.seed.rows[1],
+          { ID: 4, NOTE: 'rule' },
+          { ID: 5, NOTE: 'B' },
+        ]);
+        expect(b.audit.slice(0, p.audit.length)).toEqual(p.audit);
+        expect(borrowedAuditDelta(p, b)).toEqual([
+          borrowedAuditEntry('update', 1, 'P', 'A'),
+          borrowedAuditEntry('insert', 4, null, 'rule'),
+          borrowedAuditEntry('insert', 5, null, 'B'),
+        ]);
+        const pVersions = borrowedVersionTokens(p),
+          versions = borrowedVersionTokens(b);
+        expect(versions).toEqual({
+          ...pVersions,
+          '["1"]': expect.any(String),
+          '["4"]': expect.any(String),
+          '["5"]': expect.any(String),
+        });
+        expect(versions['["1"]']).not.toBe(pVersions['["1"]']);
+        expect(f.pending()).toEqual(b);
+        expect(f.workspace.calls).toEqual(['commit', 'rebase', 'commit', 'rebase']);
+        expect(done.receipts).toEqual(f.workspace.receipts);
+        expect(done.receipts.map(({ auditRows }) => auditRows)).toEqual([1, 3]);
+        expect(await run.start()).toBe(done);
+        expect(f.committed()).toEqual(b);
+      } finally {
+        unbind();
+        await f.close();
+      }
+    },
+  );
+
+  test.each(['audit', 'version', 'cleanup'] as const)(
+    `3b ${route}: %s failure cannot be normalized or caught into an explicit commit`,
+    async (fault) => {
+      const f = evFixture(
+        route,
+        `
+      ${updateBorrowed(1, 'P')} instance.commit();
+      ${updateBorrowed(1, 'A')} ${deleteBorrowed(2)}
+      ${evCreate} ${evInsert}
+      try { ev.insert(); instance.returnMap.put('RETURNED',true); } catch (error) {}
+      try { instance.commit(); } catch (error) {}
+    `,
+        [evRule('AC', 'AC', '', "session.setAttribute('AC','ran');")],
+      );
+      const unbind = bindRuntimeOperatorStatements(f.db, () => {});
+      const exec = f.db.exec.bind(f.db);
+      const spy = vi.spyOn(f.db, 'exec');
+      try {
+        if (fault === 'audit')
+          f.db.exec(`CREATE TRIGGER evaluator_bad_audit BEFORE INSERT ON xtea_app_history
+        WHEN NEW.operation='operator-insert' BEGIN SELECT RAISE(ABORT,'audit fault'); END;`);
+        if (fault === 'version')
+          f.db.exec(`CREATE TRIGGER evaluator_bad_version BEFORE INSERT ON xtea_app_versions
+        WHEN NEW.record_key='["3"]' BEGIN SELECT RAISE(ABORT,'version fault'); END;`);
+        if (fault === 'cleanup')
+          spy.mockImplementation((sql) => {
+            if (sql.startsWith('RELEASE evaluator_')) throw Error('cleanup fault');
+            return exec(sql);
+          });
+        const run = f.run();
+        const done = await run.start();
+        expect(done).toMatchObject({ kind: 'failed', diagnostics: [], logs: [] });
+        if (done.kind !== 'failed') throw Error('Expected terminal failure');
+        expect(isTerminalHostError(done.error)).toBe(true);
+        expect(done.error.message).toContain(
+          fault === 'cleanup' ? '保存点の復旧に失敗' : fault + ' fault',
+        );
+        expect(f.session.attributes.AC).toBe(fault === 'cleanup' ? 'ran' : undefined);
+        const p = evPrefix(f);
+        expect(f.workspace.calls).toEqual(['commit', 'rebase', 'discard']);
+        expect(f.workspace.borrowers()).toEqual({ active: [], parked: [] });
+        expect(f.pending()).toEqual(p);
+        expect(f.committed()).toEqual(p);
+        expect(done.receipts).toEqual(f.workspace.receipts);
+        expect(done.receipts).toHaveLength(1);
+        expect(await run.start()).toBe(done);
+      } finally {
+        spy.mockRestore();
+        unbind();
+        await f.close();
+      }
+    },
+  );
+}
+
+test('an inherited reply field cannot opt a public Evaluator into private scope settlement', () => {
+  const { db, run, rows } = setup('PublicSettlement', '*NONE', (_document, table) => {
+    table.scripts.push({
+      id: 'validation',
+      name: '',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `
+        const op=instance.createTableOperator('Insert','PublicSettlement');
+        op.addValue('ID','side'); op.addValue('QUANTITY',1); op.addValue('LABEL','before');
+        if(op.execute()!==1) throw Error('before write');
+        PublicSettlement_LABEL.setError('reject');`,
+    });
+  });
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    expect(
+      run(`
+      Object.defineProperty(Object.prototype,'keepRuleWrites',{value:true,configurable:true});
+      ev.setValueOf('$TABLE_ID','A'); ev.setValueOf('$TABLE_QUANTITY',1); ev.setValueOf('$TABLE_LABEL','draft');
+      session.setAttribute('Result',JSON.stringify(ev.insert()));
+    `),
+    ).toBe(0);
+    expect(rows()).toEqual([]);
+    expect(db.prepare('SELECT * FROM xtea_app_history').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM xtea_app_versions').all()).toEqual([]);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
     db.close();
   }
 });

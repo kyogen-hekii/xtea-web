@@ -3,7 +3,10 @@ import { operatorSqlTokens, type SqlNode as Node } from './application-operator-
 /** Complete the SQLite PEG parser's partial locations at the parse boundary.
  * Match the AST's expression edges to the original token stream, not to
  * regenerated SQL (which loses repeated literals, parentheses and spelling). */
-export function locateWriteExpressions(ast: Node, text: string) {
+function expressionLocator(
+  text: string,
+  observe?: (node: Node, start: number, end: number) => void,
+) {
   const tokens = operatorSqlTokens(text);
   const closing = new Map<number, number>();
   const opens: number[] = [];
@@ -20,8 +23,16 @@ export function locateWriteExpressions(ast: Node, text: string) {
     return true;
   };
   const offset = () => tokens[index]?.offset ?? text.length;
-  const mark = (node: Node) => {
-    node.sourceOffset = offset();
+  const start = new WeakMap<Node, number>();
+  const mark = (node: Node, position = offset()) => {
+    if (observe) start.set(node, position);
+    else node.sourceOffset = position;
+  };
+  const finish = (node: Node) => {
+    const from = start.get(node);
+    const last = tokens[index - 1];
+    if (from !== undefined)
+      observe?.(node, from, Math.max(from, last ? last.offset + last.text.length : from));
   };
   function skipParentheses() {
     let depth = 1;
@@ -36,6 +47,14 @@ export function locateWriteExpressions(ast: Node, text: string) {
     if (node.ast) {
       mark(node);
       if (take('(')) skipParentheses();
+      else if (observe && ['SELECT', 'WITH'].includes(peek())) {
+        // EXISTS's argument list already consumed the open parenthesis.
+        while (index < tokens.length && peek() !== ')') {
+          if (take('(')) skipParentheses();
+          else index++;
+        }
+      }
+      finish(node);
       return;
     }
     let wrappers = 0;
@@ -53,14 +72,14 @@ export function locateWriteExpressions(ast: Node, text: string) {
     switch (node.type) {
       case 'binary_expr': {
         locate(node.left);
-        node.sourceOffset = node.left.sourceOffset;
+        mark(node, start.get(node.left) ?? node.left.sourceOffset);
         const operator = word(node.operator);
         for (const part of operator.split(' ')) take(part);
         locate(node.right, operator === 'BETWEEN' || operator === 'NOT BETWEEN');
         break;
       }
       case 'unary_expr':
-        take(word(node.operator));
+        for (const part of word(node.operator).split(' ')) take(part);
         locate(node.expr);
         break;
       case 'cast':
@@ -125,6 +144,7 @@ export function locateWriteExpressions(ast: Node, text: string) {
     while (wrappers-- && take(')')) {
       /* consume grouping around this node */
     }
+    finish(node);
   }
   function seek(clause: string) {
     while (index < tokens.length) {
@@ -133,6 +153,31 @@ export function locateWriteExpressions(ast: Node, text: string) {
       else index++;
     }
   }
+  function locateAt(node: Node, offset: number) {
+    let lo = 0;
+    let hi = tokens.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tokens[mid]!.offset < offset) lo = mid + 1;
+      else hi = mid;
+    }
+    index = lo;
+    locate(node);
+  }
+  return { seek, take, locate, locateAt };
+}
+
+/** Locate authored read roots in the same lexer/AST edge matching used by
+ * writes. Keep the spans in a sidecar instead of touching the execution AST. */
+export function locateReadExpressions(
+  text: string,
+  observe: (node: Node, start: number, end: number) => void,
+) {
+  return expressionLocator(text, observe).locateAt;
+}
+
+export function locateWriteExpressions(ast: Node, text: string) {
+  const { take, seek, locate } = expressionLocator(text);
   if (Array.isArray(ast.set) && ast.set.length) {
     seek('SET');
     for (const assignment of ast.set) {

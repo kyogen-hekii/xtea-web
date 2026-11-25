@@ -1,14 +1,30 @@
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
+import { executionFixture } from '../fixtures/execution';
 import { settled, startAndSettle } from './support/settle';
-import { newField, newTable, type ApplicationDefinition } from '@xtea/model';
+import { newField, newTable, type ApplicationDefinition, type ExecutionState } from '@xtea/model';
+import { borrowedIds, borrowedXf000Fixture, updateBorrowed } from '../fixtures/owner-close-xf000';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
+const refusedQueryCases = [
+  "ATTACH DATABASE ':memory:' AS other",
+  'PRAGMA writable_schema=ON',
+] as const;
+const refusedOperatorProbe = `
+  var rejectedOp, factoryCaught=false, factoryNull=false, derefCaught=false;
+  try { rejectedOp=instance.createTableOperator(refusedQuery); factoryNull=rejectedOp===null; }
+  catch(e) { factoryCaught=true; }
+  if(!factoryCaught) try { rejectedOp.execute(); } catch(e) { derefCaught=true; }
+  instance.parmMap.put('FACTORY_CAUGHT',factoryCaught);
+  instance.parmMap.put('FACTORY_NULL',factoryNull);
+  instance.parmMap.put('DEREF_CAUGHT',derefCaught);
+`;
 
 test('generated and raw script operators read a bound WAL snapshot and enforce isolation in a retained browser workflow', async ({
   page,
@@ -107,12 +123,29 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         rejected.scripts[0]!.text = `try { ${sql} } catch(e) {} try {instance.commit();} catch(e) {}`;
         doc.functions.push(rejected);
       }
+      for (const [suffix, sql] of [
+        [
+          'WrongDbBeforeTyping',
+          `const op=instance.createTableOperator('Select','RemoteRecords');
+          op.setSqlText("UPDATE ${f.table.id} SET LABEL='one', LABEL='two' WHERE ID=7"); op.execute();`,
+        ],
+        [
+          'DeniedColumnBeforeTyping',
+          `instance.createTableOperator('SELECT secret AS HIDDEN, ROW_NUMBER() OVER (ORDER BY id) AS N FROM RemoteRecords').execute();`,
+        ],
+      ] as const) {
+        const rejected = structuredClone(root);
+        rejected.id += suffix;
+        rejected.name = suffix;
+        rejected.scripts[0]!.text = `try { ${sql} } catch(e) {} try {instance.commit();} catch(e) {}`;
+        doc.functions.push(rejected);
+      }
       root.scripts[0]!.text = root.scripts[0]!.text.replace(
         "instance.parmMap.put('CONTEXT','keep');",
         `var refusedQuery=instance.parmMap.get('REFUSED_QUERY');
          if(refusedQuery){
-           var refusedQueryCaught=false;try {instance.createTableOperator(refusedQuery).execute();} catch(e) {refusedQueryCaught=true;}
-           if(!refusedQueryCaught) throw Error('unsafe SQL allowed');
+           ${refusedOperatorProbe}
+           if(!factoryCaught && !derefCaught) throw Error('unsafe SQL allowed');
            instance.commit();
          }
          var remote=instance.createTableOperator('Select','RemoteRecords');
@@ -121,6 +154,8 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
          var view=instance.createTableOperator('Select','RemoteView');view.addWhere('id=7');if(!view.next() || view.getValueOf('label')!=='detail row')throw Error('wrong view');
          var raw=instance.createTableOperator('SELECT a.id AS rowid,b.label AS description FROM RemoteRecords a JOIN RemoteMore b ON a.id=b.id');
          if(!raw.next() || raw.getValueOf('description')!=='detail row') throw Error('wrong raw SQL');
+         var literal=instance.createTableOperator("SELECT 'FROM ${f.table.id}' AS LABEL FROM RemoteRecords");
+         if(literal.execute()!==1 || !literal.next() || literal.getValueOf('LABEL')!=='FROM ${f.table.id}') throw Error('literal selected the wrong DB');
          var cross=false;try {instance.createTableOperator('SELECT a.id FROM RemoteRecords a JOIN ${f.table.id} b ON a.id=b.ID').execute();} catch(e) {cross=String(e).includes('異なるDB');}
          if(!cross) throw Error('cross-DB SQL allowed');
          var denied=false;try {instance.createTableOperator('Update','RemoteRecords').execute();} catch(e) {denied=String(e).includes('REMOTE');}
@@ -147,11 +182,9 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
       .click();
     await expect(page.getByRole('status')).toContainText('行を返信せずに戻りました。');
     await settled(page);
-    // Native parity (ADR 0008 D16(a) category 2): an invalid TableOperator
-    // statement is an ordinary catchable script exception, as Derby rejects
-    // ATTACH/PRAGMA with an SQLException the rule can branch on. The catch
-    // keeps the run alive and the function still reaches its selection.
-    for (const sql of ["ATTACH DATABASE ':memory:' AS other", 'PRAGMA writable_schema=ON']) {
+    // Until stage 12 the shipped constructor still throws *before* dereference.
+    // Both that branch and the native-null branch reach a later selection.
+    const startRefused = async (sql: string) => {
       const response = await page.request.post(base + '/execute/' + f.root.id + '/start', {
         data: {
           requestId: randomUUID(),
@@ -160,25 +193,67 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
         },
       });
       expect(response.ok()).toBe(true);
-      const waiting = await response.json();
+      const waiting = (await response.json()) as ExecutionState;
       expect(waiting).toMatchObject({
         status: 'waiting',
         pending: { dialog: { kind: 'selection' } },
       });
+      return waiting;
+    };
+    for (const sql of refusedQueryCases) {
+      const waiting = await startRefused(sql);
       const reply = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
-        data: { stepId: waiting.pending.stepId, cancel: true, values: {} },
+        data: { stepId: waiting.pending!.stepId, cancel: true, values: {} },
       });
       expect(reply.ok(), await reply.text()).toBe(true);
-      expect(await reply.json()).toMatchObject({ status: 'completed' });
+      expect(await reply.json()).toMatchObject({
+        status: 'completed',
+        result: { FACTORY_CAUGHT: true, FACTORY_NULL: false, DEREF_CAUGHT: false },
+      });
     }
-    for (const suffix of ['Projection', 'Predicate']) {
+    const selected = await startRefused(refusedQueryCases[0]);
+    const url = base + '/execute/runs/' + selected.id;
+    const searched = await page.request.post(url + '/reply', {
+      data: { stepId: selected.pending!.stepId, action: 'selectionQuery', query: {}, values: {} },
+    });
+    expect(searched.ok(), await searched.text()).toBe(true);
+    const offered = (await searched.json()) as ExecutionState;
+    const dialog = offered.pending!.dialog;
+    if (dialog.kind !== 'selection') throw Error('Expected a live selection');
+    const { key, revision } = dialog.page!.records[0]!;
+    const reply = await page.request.post(url + '/reply', {
+      data: {
+        stepId: offered.pending!.stepId,
+        action: 'returnRows',
+        selections: [{ key, revision }],
+        values: {},
+      },
+    });
+    expect(reply.ok(), await reply.text()).toBe(true);
+    expect(await reply.json()).toMatchObject({
+      status: 'completed',
+      result: {
+        RETURN_CODE: '10',
+        FACTORY_CAUGHT: true,
+        FACTORY_NULL: false,
+        DEREF_CAUGHT: false,
+        RETURN_MESSAGE: '選択した行: 1',
+      },
+    });
+    for (const [suffix, reason] of [
+      ['Projection', '列型を解決できません'],
+      ['Predicate', '列型を解決できません'],
+      ['WrongDbBeforeTyping', '構築時のDBと更新対象DBが一致しません'],
+      ['DeniedColumnBeforeTyping', '定義外の物理項目'],
+    ] as const) {
       const response = await page.request.post(base + '/execute/' + f.root.id + suffix + '/start', {
         data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       });
       expect(response.ok()).toBe(true);
       const refused = await response.json();
       expect(refused).toMatchObject({ status: 'failed', commits: 0 });
-      expect(refused.error).toContain('列型を解決できません');
+      expect(refused.error).toContain(reason);
+      expect(refused.logs).toEqual([]);
       expect(refused.result).toBeUndefined();
     }
     const checked = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'), {
@@ -193,6 +268,215 @@ test('generated and raw script operators read a bound WAL snapshot and enforce i
   } finally {
     writer.close();
     rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('private owner-close oracle: native null, caught dereference, and sticky XF000 99 after selection return', async () => {
+  const f = borrowedXf000Fixture(
+    'authored',
+    `
+    const refusedQuery=instance.parmMap.get('REFUSED_QUERY');
+    ${updateBorrowed(1, 'pending before null')}
+    ${refusedOperatorProbe}
+    instance.callFunction('${borrowedIds.child}');
+    instance.returnMap.put('SELECTION_CODE',instance.returnMap.get('RETURN_CODE'));
+    ${updateBorrowed(2, 'pending after selection')}
+  `,
+    `instance.returnMap.put('RETURN_CODE','10');instance.returnMap.put('RETURN_TO','${borrowedIds.root}');instance.returnMap.put('SELECTED','1');`,
+    '',
+    'XF100',
+  );
+  try {
+    for (const sql of refusedQueryCases) {
+      // The injected XF100 fixture is the successful child return boundary only.
+      // The public case above still exercises the actual selection and reply UI route.
+      const done = await f.run(undefined, borrowedIds.root, { REFUSED_QUERY: sql }).start();
+      expect(done).toMatchObject({
+        kind: 'returned',
+        result: {
+          returnMap: {
+            RETURN_CODE: '99',
+            FACTORY_CAUGHT: false,
+            FACTORY_NULL: true,
+            DEREF_CAUGHT: true,
+            SELECTION_CODE: '10',
+            SELECTED: '1',
+          },
+        },
+      });
+      expect(f.pending()).toEqual(f.seed);
+      expect(f.committed()).toEqual(f.seed);
+    }
+    expect(f.workspace.calls).toEqual(['rewind', 'rewind', 'rewind', 'rewind']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('public TableOperator continues after raw and replay rejections across start and reply', async ({
+  page,
+}) => {
+  const f = executionFixture('StatementReply');
+  f.table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 12, scale: 2 });
+  const other = newTable('OtherRows', 'Different constructor target');
+  other.fields = structuredClone(f.table.fields);
+  other.keys = structuredClone(f.table.keys);
+  f.document.tables.push(other);
+  f.root.scripts[0]!.text = `
+    const t='${f.table.id}';
+    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
+    const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
+    const first=partial.execute();
+    const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
+    const replay=instance.createTableOperator('Insert',t);
+    replay.setValueOf('ID',1); replay.setValueOf('COUNT',99); replay.setSqlText(replay.getSqlText());
+    const bad=instance.createTableOperator('SELECT ROW_NUMBER() OVER (ORDER BY ID) FROM '+t);
+    instance.returnMap.put('RESULTS',[first, replay.execute(), bad.execute()]);
+    const cast=instance.createTableOperator('SELECT CAST(AMOUNT AS REAL) AS R FROM '+t+' WHERE ID=1');
+    const n=cast.execute();
+    instance.returnMap.put('REAL',[n, cast.next(), Number(cast.getValueOf('R'))]);
+    const withRead=session.createTableOperator('WITH Q(V) AS (SELECT ID FROM '+t+') SELECT V FROM Q WHERE V=1');
+    instance.returnMap.put('WITH_COUNT',withRead.execute());
+    const replacement=instance.createTableOperator('Update','${other.id}');
+    replacement.addKeyValue('MISSING',99);
+    replacement.setSqlText('DELETE FROM '+t+' WHERE ID=9');
+    instance.returnMap.put('DELETED',replacement.execute());
+    session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
+  `;
+  f.table.scripts.push({
+    id: 'statementNotice',
+    name: 'statementNotice',
+    phase: '',
+    event: 'BR',
+    attributes: {},
+    text: `const op=session.createTableOperator('SELECT ROW_NUMBER() OVER (ORDER BY ID) FROM ${f.table.id}');
+      if(op.execute()!==-1) throw Error('expected standalone rejection');`,
+  });
+  f.child.scripts[0]!.text = `
+    const t='${f.table.id}';
+    const sql=instance.parmMap.get('D16')
+      ? 'SELECT NOTE FROM '+t+' UNION DISTINCT SELECT NOTE FROM '+t
+      : 'INSERT INTO '+t+' (ID,"COUNT") VALUES (40,40)';
+    try { instance.createTableOperator(sql).execute(); } catch(e) {}
+    try { instance.commit(); } catch(e) {}
+  `;
+  const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
+  expect(created.ok()).toBe(true);
+  const { project } = await created.json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const dbPath = join(e2eDataRoot(), project.id, 'data.sqlite3');
+  const fixtureDb = new DatabaseSync(dbPath);
+  const physical =
+    '"' +
+    String(
+      fixtureDb
+        .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+        .get(f.document.id, f.table.id)!.physical,
+    ).replaceAll('"', '""') +
+    '"';
+  try {
+    fixtureDb.exec(`INSERT INTO ${physical} (ID,"COUNT") VALUES (9,90)`);
+  } finally {
+    fixtureDb.close();
+  }
+  const start = async (fn: string, parameters = {}) => {
+    const response = await page.request.post(base + '/execute/' + fn + '/start', {
+      data: { requestId: randomUUID(), parameters, definitionRevision: 1 },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as ExecutionState;
+  };
+  const waiting = await start(f.root.id);
+  expect(waiting).toMatchObject({ status: 'waiting', commits: 0 });
+  expect(waiting.logs).toEqual([expect.stringContaining('primary-key')]);
+  const data = { stepId: waiting.pending!.stepId, cancel: false, choice: 0, values: {} };
+  const reply = async () => {
+    const response = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
+      data,
+    });
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const done = await reply();
+  expect(done).toMatchObject({
+    status: 'completed',
+    commits: 1,
+    result: { RESULTS: [-1, -1, -1], REAL: [1, true, 16777216], WITH_COUNT: 1, DELETED: 1 },
+    logs: [
+      waiting.logs[0],
+      expect.stringContaining('primary-key'),
+      expect.stringContaining('derby-window-form'),
+    ],
+  });
+  expect(new Set(done.logs).size).toBe(3);
+  expect(await reply()).toEqual(done);
+  const d16 = await start(f.child.id, { D16: true });
+  expect(d16).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('文字列の集合演算'),
+  });
+  expect(d16.logs).toEqual([]);
+  const auditDb = new DatabaseSync(dbPath);
+  try {
+    auditDb.exec(`CREATE TRIGGER broken_audit BEFORE INSERT ON xtea_app_history
+      BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`);
+  } finally {
+    auditDb.close();
+  }
+  const hostFault = await start(f.child.id);
+  expect(hostFault).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('audit unavailable'),
+  });
+  expect(hostFault.logs).toEqual([]);
+  const url = base + '/execute';
+  expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({ entries: [] });
+  const record = await page.request.post(url + '/' + f.document.id + '_Edit/record', {
+    data: { ID: '1' },
+  });
+  expect(record.ok(), await record.text()).toBe(true);
+  expect(await record.json()).toMatchObject({ key: { ID: '1' } });
+  expect(record.headers()['x-xtea-host-feedback']).toBe('1');
+  expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({
+    entries: [
+      expect.objectContaining({
+        kind: 'message',
+        message: expect.stringContaining('derby-window-form'),
+      }),
+    ],
+  });
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    expect(db.prepare(`SELECT ID,"COUNT" FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, COUNT: 10 },
+      { ID: 3, COUNT: 30 },
+    ]);
+    expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-insert' },
+      { operation: 'operator-delete' },
+      { operation: 'operator-insert' },
+    ]);
+    expect(
+      db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }, { record_key: '["9"]' }]);
+  } finally {
+    db.close();
   }
 });
 

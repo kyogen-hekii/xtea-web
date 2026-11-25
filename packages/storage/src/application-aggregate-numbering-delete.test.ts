@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,14 +15,34 @@ import {
   type ExecutionState,
   type ModelScript,
 } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { aggregateNumberingDeleteFixture } from '../../../tests/fixtures/aggregate-numbering-delete';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { RuleExecution } from './application-rule-execution';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { AggregateFrame, stageAggregateAddition } from './application-runtime';
+import {
+  AggregateFrame,
+  currentApplicationRevision,
+  loadBorrowedAggregateAsync,
+  planApplicationAggregateTrial,
+  stageAggregateAddition,
+  type PreparedWrite,
+} from './application-runtime';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import {
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+} from './application-table-operator';
+import { BorrowedXf000Execution } from './application-execution';
+import { OwnerClose } from './application-owner-close';
 import { bindSession, newRuntimeSession } from './application-session';
 import { isTerminalHostError } from './errors';
 import { numberingJournalPath } from './numbering-journal';
@@ -116,6 +136,842 @@ function draftFromSnapshot(snapshot: AppAggregate): AggregateWrite {
     })),
   };
 }
+
+for (const imported of [false, true])
+  test.each([
+    'save open',
+    'save conflict',
+    'save closing',
+    'save BU catch',
+    'save NEW BC catch',
+    'save validation open',
+    'save validation closing',
+    'save invalid queue',
+    'save AU throw',
+    'save oversized wire',
+    'save header count',
+    'save detail update count',
+    'save detail insert count',
+    'save generated duplicate',
+    'save insert metadata fault',
+    'save transaction lost',
+    'delete No',
+    'delete AD close',
+    'delete header count',
+    'delete AD throw',
+    'delete conflict',
+    'delete invalid wire',
+    'delete oversized wire',
+    'veto open',
+    'veto retry',
+    'veto EXIT',
+    'veto MENU',
+    'veto DELETE',
+    'veto UPDATE',
+    'veto CHECK',
+    'veto REMOVE_ROW',
+  ] as const)('10b retained XF310 %s, imported=' + imported, async (scenario) => {
+    const f = aggregateNumberingDeleteFixture();
+    const deleting = !scenario.startsWith('save');
+    const veto = scenario.startsWith('veto');
+    const retryVeto = scenario === 'veto retry';
+    const closeOnly = veto && scenario !== 'veto open' && !retryVeto;
+    const localBC = scenario === 'save NEW BC catch';
+    const validation = scenario.startsWith('save validation');
+    const validationClosing = scenario === 'save validation closing';
+    const invalidQueue = scenario === 'save invalid queue';
+    const declined = scenario === 'delete No';
+    const rejectDelete = scenario === 'delete header count';
+    const duplicate = scenario === 'save generated duplicate';
+    const metadata = scenario === 'save insert metadata fault';
+    const oversized = scenario.endsWith('oversized wire');
+    const saveConflict = scenario === 'save conflict';
+    const reverseQueue = scenario === 'delete conflict';
+    const conflictExpected = saveConflict || reverseQueue;
+    const largeReturn = `var shared={text:'x'.repeat(512)};
+      for(var i=0;i<18;i++) shared={left:shared,right:shared};
+      instance.getReturnMap().put('HUGE',shared);`;
+    const rejectDetailUpdate = scenario === 'save detail update count';
+    const rejectDetailInsert = scenario === 'save detail insert count';
+    const rejectHeader = scenario === 'save header count';
+    const localBU = scenario === 'save BU catch';
+    const loseTransaction = scenario === 'save transaction lost';
+    const invalidWire = scenario === 'delete invalid wire';
+    const tail = newTable('WRITE_TAIL', 'Borrowed write marks');
+    tail.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 6, nullable: false }];
+    tail.keys = [{ type: 'PK', fields: ['ID'] }];
+    const root = newFunction('WriteParent', f.header, 'XF000');
+    root.scripts = [
+      script(
+        'call',
+        'execute',
+        '',
+        `
+      instance.createTableOperator('INSERT INTO WRITE_TAIL (ID) VALUES (1)').execute(); instance.commit();
+      instance.createTableOperator('INSERT INTO WRITE_TAIL (ID) VALUES (2)').execute();
+      session.setAttribute('write turn','entered');
+      const returned=session.executeFunction('Aggregate',instance.getParmMap());
+      instance.getReturnMap().put('CODE',returned.get('RETURN_CODE'));
+      instance.getReturnMap().put('END',returned.get('END'));
+      instance.getReturnMap().put('ROUTE',returned.get('RETURN_TO'));
+      ${localBC ? "instance.getReturnMap().put('BC',returned.get('BC'));" : ''}
+      ${
+        scenario === 'delete conflict'
+          ? `var alias=instance.getParmMap().get('child alias');
+        instance.getReturnMap().put('ALIAS_OK',alias===returned && alias.get('RETURN_CODE')==='30');`
+          : ''
+      }`,
+      ),
+    ];
+    f.document.tables.push(tail);
+    f.document.functions.push(root);
+    f.header.scripts = [
+      script(
+        'before-update',
+        'BU',
+        'BR()',
+        `if(Documents_TITLE.value==='draft') {
+        instance.setStatusMessage('H/BU');
+        ${scenario === 'save closing' ? "instance.setErrorAndCloseFunction(); instance.getReturnMap().put('RETURN_CODE','00');" : ''}
+        ${localBU ? "throw Error('local BU fault');" : ''}
+        ${validation ? "Documents_TITLE.setError('validation veto');" : ''}
+        ${validationClosing ? 'instance.setErrorAndCloseFunction();' : ''}
+      }`,
+      ),
+      ...(validation
+        ? [
+            script(
+              'summary-validation',
+              'BU',
+              'AS()',
+              `if(Documents_TITLE.value==='draft') {
+        instance.setStatusMessage('H/AS'); instance.getReturnMap().put('END','after validation');
+      }`,
+            ),
+          ]
+        : []),
+      script(
+        'after-update',
+        'AU',
+        '',
+        `
+        instance.setStatusMessage('H/AU'); instance.getReturnMap().put('END','after AU');
+        Documents_TITLE.setError('AU count ignored');
+        ${scenario === 'save AU throw' ? "throw Error('outer AU fault');" : "instance.getReturnMap().put('RETURN_CODE','99');"}
+        ${saveConflict ? "instance.getReturnMap().remove('RETURN_CODE');" : ''}
+        ${!deleting && oversized ? largeReturn : ''}`,
+      ),
+      script(
+        'before-delete',
+        'BD',
+        '',
+        `
+        instance.setStatusMessage('H/BD'); instance.getReturnMap().put('END','header BD');
+        ${veto ? `${retryVeto ? "if(Documents_TITLE.value!=='retry') " : ''} Documents_TITLE.setError('header veto');` : ''}`,
+      ),
+      script(
+        'after-delete',
+        'AD',
+        '',
+        `
+        instance.setStatusMessage('H/AD'); instance.getReturnMap().put('END','after AD');
+        Documents_TITLE.setError('AD count ignored');
+        ${scenario === 'delete AD close' ? 'instance.setErrorAndCloseFunction();' : ''}
+        ${scenario === 'delete AD throw' ? "throw Error('outer AD fault');" : ''}
+        ${deleting && oversized ? largeReturn : ''}
+        ${scenario === 'delete conflict' ? "instance.getParmMap().put('child alias',instance.getReturnMap());" : ''}
+        ${
+          invalidWire
+            ? `Object.defineProperty(instance.getReturnMap().data, 'ILLEGAL', {
+          enumerable:true, configurable:true,
+          get() { session.setAttribute('illegal getter', 'ran'); return 'unsupported'; },
+        });`
+            : ''
+        }`,
+      ),
+    ];
+    f.line.scripts = [
+      script(
+        'detail-update',
+        'AU',
+        '',
+        `
+        instance.setStatusMessage('D/AU'+String(Entries_POS.value));
+        Entries_TEXT.setError('AU count ignored');`,
+      ),
+      ...(localBC
+        ? [
+            script(
+              'new-bc-fault',
+              'BC',
+              'BR()',
+              `if (Entries_TEXT.value==='bc fault') {
+          instance.setStatusMessage('D/BC'); instance.getReturnMap().put('BC','kept');
+          Entries_TEXT.value='BC edited'; throw Error('local NEW BC fault');
+        }`,
+            ),
+            script(
+              'new-bc-unreached',
+              'BC',
+              'AR()',
+              `if(Entries_TEXT.value==='BC edited') instance.setStatusMessage('D/BC AR');`,
+            ),
+          ]
+        : []),
+      script(
+        'detail-create',
+        'AC',
+        '',
+        `
+        if(Entries_TEXT.value==='new detail' || Entries_TEXT.value==='BC edited')
+          instance.setStatusMessage('D/AC '+Entries_TEXT.value);`,
+      ),
+      script('queued-only', 'BD', 'BR()', "throw Error('replayed removal admission');"),
+      script(
+        'detail-delete',
+        'AD',
+        '',
+        `
+        instance.setStatusMessage('D/AD'+String(Entries_POS.value)); Entries_TEXT.setError('AD count ignored');
+        ${closeOnly ? "instance.cancelWithMessage('');" : ''}`,
+      ),
+    ];
+    const definition = (() => {
+      if (!imported) return f.definition;
+      const { bundle, sources } = importLegacyFiles({
+        name: 'Retained write',
+        files: [
+          {
+            name: 'write.xeaf',
+            base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+          },
+        ],
+      });
+      return applicationFromLegacy(
+        bundle,
+        Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+      );
+    })();
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-borrowed-write-')));
+    try {
+      const document = definition.documents[0]!;
+      const id = store.create({ name: 'Borrowed write' }).id;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, document.id);
+      for (const key of [f.key, f.otherKey]) {
+        store.writeApplicationRecord(id, 'HeaderEdit', 'create', {
+          definitionRevision: 1,
+          values: { ...key, TITLE: 'before' },
+        });
+        for (const POS of ['1', '2'])
+          store.writeApplicationRecord(id, 'LineEdit', 'create', {
+            definitionRevision: 1,
+            values: { ...f.rowLinks(key), POS, TEXT: 'before ' + POS },
+          });
+      }
+      const path = join(store.root, id, 'data.sqlite3');
+      using db = openDatabase(path);
+      using observer = new DatabaseSync(path, { readOnly: true });
+      const session = newRuntimeSession(db, document, 1);
+      bindSession(db, session, document);
+      const table = (name: string) => quote(physicalTable(db, document.id, name));
+      if (rejectHeader || loseTransaction)
+        db.exec(`CREATE TRIGGER skip_h BEFORE UPDATE ON ${table('Documents')}
+        WHEN NEW.TITLE='draft' BEGIN SELECT RAISE(${loseTransaction ? "ROLLBACK,'write lost its transaction'" : 'IGNORE'}); END;`);
+      if (rejectDetailUpdate || rejectDetailInsert)
+        db.exec(`CREATE TRIGGER skip_d BEFORE ${rejectDetailUpdate ? 'UPDATE' : 'INSERT'} ON ${table('Entries')}
+        WHEN NEW.TEXT='${rejectDetailUpdate ? 'draft 1' : 'new detail'}' BEGIN SELECT RAISE(ABORT,'native count rejection'); END;`);
+      if (rejectDelete)
+        db.exec(`CREATE TRIGGER skip_delete BEFORE DELETE ON ${table('Documents')}
+        WHEN OLD.REGION='north' BEGIN SELECT RAISE(IGNORE); END;`);
+      if (metadata)
+        db.exec(`CREATE TRIGGER fail_version BEFORE INSERT ON xtea_app_versions
+        WHEN NEW.table_id='Entries' AND NEW.record_key='["north","A","3"]'
+        BEGIN SELECT RAISE(ABORT,'version write failed'); END;`);
+      const read = (view: DatabaseSync) => ({
+        rows: ['Documents', 'Entries', 'WRITE_TAIL'].map((name) =>
+          view
+            .prepare(`SELECT * FROM ${table(name)} ORDER BY 1,2${name === 'Entries' ? ',3' : ''}`)
+            .all(),
+        ),
+        audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: view
+          .prepare(
+            'SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id,record_key',
+          )
+          .all(),
+      });
+      const initial = read(observer);
+      const identity = {
+        sessionId: session.id,
+        projectId: id,
+        definitionId: document.id,
+        definitionRevision: 1,
+      };
+      const workspace = testApplicationWorkspacePort(db, identity);
+      const rewinds: ReturnType<typeof read>[] = [];
+      const replacements: ReturnType<typeof read>[] = [];
+      const tx = new ApplicationTransactionCoordinator(
+        {
+          ...workspace.port,
+          rewind: (use) => {
+            rewinds.push(read(db));
+            const outcome = workspace.port.rewind(use);
+            if (outcome.kind === 'borrowed') replacements.push(read(db));
+            return outcome;
+          },
+        },
+        identity,
+      );
+      const phases: string[] = [];
+      let durable!: ReturnType<typeof read>;
+      const admissions: string[] = [];
+      let refusedInput = 0;
+      let actionDelivered = false;
+      let projectionCount = () => 0;
+      let conflictedView: ReturnType<typeof read> | undefined;
+      const deleteOrder = reverseQueue ? [2, 1] : [1, 2];
+      const run = new BorrowedXf000Execution(
+        {
+          document,
+          coordinator: tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          childAdapters: {
+            XF310: async (fn, { owner }, _parameters, _transfer, register) => {
+              let closing = false;
+              const receiver = new OwnerClose(
+                'XF310',
+                () => {
+                  closing = true;
+                },
+                { coordinator: tx, owner },
+              );
+              const { rules, run: check, retainAggregate } = register(receiver);
+              const live = () => tx.manual(owner, read);
+              durable = read(observer);
+              const projectionSpy = vi.spyOn(rules, 'projectOffer');
+              projectionCount = () => projectionSpy.mock.calls.length;
+              expect(durable.rows[2]).toEqual([{ ID: 1, UPDCOUNTER: 0 }]);
+              expect(live().rows[2]!.map((row) => row.ID)).toEqual([1, 2]);
+              await rules.enableAsync(
+                async ({ action, args }) => {
+                  if (action !== 'status') throw Error('Unexpected retained write control');
+                  const phase = String(args[0]);
+                  phases.push(phase);
+                  expect(read(observer)).toEqual(durable);
+                  const insert = (sqlText: string) =>
+                    expect(
+                      tx.manual(owner, (view) =>
+                        executeTableOperator(
+                          view,
+                          document,
+                          {
+                            operation: 'insert',
+                            table: '',
+                            keys: [],
+                            fields: '',
+                            order: '',
+                            distinct: false,
+                            sqlConstructor: true,
+                            sqlText,
+                          },
+                          fn.id,
+                        ),
+                      ),
+                    ).toBe(1);
+                  if ((phase === 'H/AD' && reverseQueue) || (phase === 'H/AU' && saveConflict))
+                    workspace.conflicts.remaining = 1;
+                  if (phase === 'D/AU1' && duplicate)
+                    insert(
+                      `INSERT INTO "Entries" (AREA,BOOK,POS,TEXT) VALUES ('north','A',3,'from AU')`,
+                    );
+                  if (phase === 'D/AU2' && duplicate) {
+                    expect(live().rows[2]).toEqual(durable.rows[2]);
+                    expect(live().rows[1]!.some((row) => row.TEXT === 'from AU')).toBe(false);
+                  }
+                  if (phase === 'H/BD' || phase === 'H/AU' || phase === 'H/AS')
+                    insert('INSERT INTO WRITE_TAIL(ID) VALUES (3)');
+                  return null;
+                },
+                undefined,
+                undefined,
+                () => {
+                  closing = true;
+                },
+              );
+              rules.mergeReturnMap({ RETURN_CODE: '21' });
+              const loaded = await loadBorrowedAggregateAsync(db, rules, fn.id, f.key, {
+                isClosing: () => closing,
+                onFault: (error) => {
+                  throw error;
+                },
+              });
+              if (loaded.kind !== 'loaded') throw Error('expected editable aggregate');
+              const frame = new AggregateFrame(db, fn.id, f.key, {
+                rules,
+                snapshot: loaded.snapshot,
+              });
+              const act = retainAggregate(frame, () => closing);
+              const draft = draftFromSnapshot(frame.restore());
+              if (deleting || invalidQueue) {
+                const entries = [...frame.snapshot.rows.entries()];
+                if (reverseQueue) entries.reverse();
+                for (const [index, row] of invalidQueue ? entries.slice(0, 1) : entries) {
+                  // Trusted existing CURRENT queue: stage 11 owns its admission.
+                  // DELETE must consume it without rerunning its BD references/AS.
+                  const table = document.tables.find(({ id }) => id === 'Entries')!;
+                  const values = Object.fromEntries(
+                    table.fields.map(({ id }) => [id, row.values['Entries.' + id] ?? null]),
+                  );
+                  const key = JSON.stringify([row.key.AREA, row.key.BOOK, row.key.POS]);
+                  frame.removedRows.set(key, {
+                    signature: JSON.stringify([row.revision, values]),
+                    entry: {
+                      table,
+                      fn,
+                      operation: 'delete',
+                      event: 'D',
+                      before: row,
+                      values,
+                      scope: row.values,
+                      scopeWrites: {},
+                    },
+                  });
+                  if (deleting) draft.rows[index]!.operation = 'delete';
+                }
+              }
+              if (!deleting) {
+                draft.header.TITLE = 'draft';
+                for (const [index, row] of draft.rows.entries())
+                  row.values.TEXT = 'draft ' + (index + 1);
+                if (rejectDetailInsert || localBC)
+                  draft.rows.unshift({
+                    operation: 'create',
+                    values: { TEXT: localBC ? 'bc fault' : 'new detail' },
+                  });
+                if (duplicate || metadata)
+                  draft.rows.splice(1, 0, { operation: 'create', values: { TEXT: 'new detail' } });
+                if (invalidQueue) draft.rows[1]!.operation = 'delete';
+              }
+              const before = live();
+              const queue = structuredClone([...frame.removedRows]);
+              const submit = (current: AggregateWrite) => {
+                const readInput = () => {
+                  admissions.push('input');
+                  return () => current;
+                };
+                return deleting
+                  ? act({
+                      // Preserve the lazy input slot even when confirming No.
+                      get input() {
+                        return readInput();
+                      },
+                      kind: 'delete',
+                      confirm: async () => {
+                        admissions.push('confirm');
+                        const step = {
+                          stepId: 'confirm-delete-' + admissions.length,
+                          revision: frame.snapshot.revision,
+                        };
+                        const parked = tx.wait(owner, step);
+                        if (parked.kind !== 'waiting') throw Error('could not park DELETE');
+                        expect(read(observer)).toEqual(durable);
+                        expect(
+                          tx.resume(owner, { ...step, epoch: parked.retained.epoch }).kind,
+                        ).toBe('resumed');
+                        return !declined;
+                      },
+                    })
+                  : act({
+                      kind: 'save',
+                      get input() {
+                        return readInput();
+                      },
+                    });
+              };
+              let result = await submit(draft);
+              actionDelivered = true;
+              if (declined || invalidQueue || (validation && !validationClosing)) {
+                if (declined) expect(result).toEqual({ kind: 'declined' });
+                else
+                  expect(result).toMatchObject({
+                    kind: 'refused',
+                    error: {
+                      message: invalidQueue
+                        ? '明細削除には現在の行の承認が必要です。'
+                        : 'validation veto',
+                    },
+                  });
+                expect([...frame.removedRows]).toEqual(queue);
+                if (!validation) expect(live()).toEqual(before);
+                else expect(live()).toEqual(read(observer));
+                result = await act({ kind: 'exit' });
+              }
+              if (veto) {
+                expect(result).toMatchObject({
+                  kind: 'vetoed',
+                  error: { message: 'header veto' },
+                  closeOnly,
+                });
+                expect(live()).toEqual(durable);
+                expect(read(observer)).toEqual(durable);
+                expect(workspace.receipts).toHaveLength(1);
+                expect([...frame.removedRows]).toEqual(queue);
+                if (retryVeto) {
+                  if (result.kind !== 'vetoed') throw Error('expected a retryable offer');
+                  const corrected = draftFromSnapshot(result.offer);
+                  corrected.header.TITLE = 'retry';
+                  for (const row of corrected.rows) row.operation = 'delete';
+                  const saved = await submit(corrected);
+                  if (saved.kind !== 'closed')
+                    throw Error('expected successful retry, got ' + saved.kind);
+                  return saved.result;
+                }
+                if (scenario === 'veto DELETE') {
+                  await act({
+                    kind: 'delete',
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto draft inspected');
+                    },
+                    get confirm(): never {
+                      refusedInput++;
+                      throw Error('post-veto confirmation requested');
+                    },
+                  });
+                }
+                if (scenario === 'veto UPDATE')
+                  await act({
+                    kind: 'save',
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto UPDATE inspected');
+                    },
+                  });
+                if (scenario === 'veto REMOVE_ROW')
+                  await act({
+                    kind: 'remove',
+                    get source(): never {
+                      refusedInput++;
+                      throw Error('post-veto button inspected');
+                    },
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto removal input inspected');
+                    },
+                  });
+                if (scenario === 'veto CHECK')
+                  await check({
+                    isClosing: () => closing,
+                    validate: async () => {
+                      refusedInput++;
+                    },
+                    offer: () => {
+                      throw Error('post-veto offer');
+                    },
+                  });
+                const exit = await act({ kind: scenario === 'veto MENU' ? 'menu' : 'exit' });
+                if (exit.kind !== 'closed') throw Error('expected passive exit');
+                return exit.result;
+              }
+              if (result.kind !== 'closed')
+                throw Error('expected closed write, got ' + result.kind);
+              return result.result;
+            },
+          },
+        },
+        root.id,
+        f.key,
+      );
+      let result = await run.start();
+      if (conflictExpected) {
+        if (result.kind !== 'merge-conflict')
+          throw Error('Expected write conflict, got ' + result.kind);
+        expect(actionDelivered).toBe(false);
+        expect(workspace.receipts).toHaveLength(1);
+        expect(read(observer)).toEqual(durable);
+        conflictedView = read(db);
+        expect(
+          conflictedView.rows[0]!.filter(({ REGION }) => REGION === 'north').map(
+            ({ TITLE }) => TITLE,
+          ),
+        ).toEqual(saveConflict ? ['draft'] : []);
+        const serialized = projectionCount();
+        expect(await run.start()).toBe(result);
+        const conflict = result.conflict;
+        result = await run.retryCheckpoint('retry write', conflict);
+        expect(await run.retryCheckpoint('retry write', conflict)).toBe(result);
+        expect(projectionCount()).toBe(serialized);
+        expect(workspace.commits.map(({ checkpointId }) => checkpointId).slice(1)).toEqual([
+          conflict.checkpoint.checkpointId,
+          conflict.checkpoint.checkpointId,
+        ]);
+      }
+      const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK', 'veto REMOVE_ROW'].includes(
+        scenario,
+      );
+      if (refused || loseTransaction || invalidWire || oversized || metadata) {
+        expect(result.kind).toBe('failed');
+        if (result.kind !== 'failed') throw Error('expected refusal');
+        expect(isTerminalHostError(result.error)).toBe(true);
+        if (scenario === 'veto REMOVE_ROW') expect(result.error.message).toContain('REMOVE_ROW');
+        if (oversized) {
+          expect(result.error.message).toMatch(/memory|interrupt|上限|中断/i);
+          expect(workspace.commits).toHaveLength(1); // No merge request after failed preflight.
+        } else
+          expect(result.error.message).toContain(
+            refused
+              ? '終了待ち状態'
+              : loseTransaction
+                ? 'write lost its transaction'
+                : metadata
+                  ? 'version write failed'
+                  : 'property ILLEGAL',
+          );
+      } else {
+        if (result.kind === 'failed') throw result.error;
+        const code =
+          rejectHeader ||
+          rejectDelete ||
+          validationClosing ||
+          ['save AU throw', 'delete AD close', 'delete AD throw'].includes(scenario)
+            ? '99'
+            : (veto && !retryVeto) || declined || validation || invalidQueue
+              ? '21'
+              : deleting
+                ? '30'
+                : '20';
+        const end = validation
+          ? 'after validation'
+          : declined || rejectHeader || invalidQueue
+            ? null
+            : (veto && !retryVeto) || rejectDelete
+              ? 'header BD'
+              : deleting
+                ? 'after AD'
+                : 'after AU';
+        expect(result, JSON.stringify(result.diagnostics)).toMatchObject({
+          kind: 'returned',
+          result: {
+            returnMap: {
+              CODE: code,
+              ROUTE: scenario === 'veto MENU' ? 'MENU' : null,
+              END: end,
+              ...(reverseQueue ? { ALIAS_OK: true } : {}),
+              ...(localBC ? { BC: 'kept' } : {}),
+            },
+          },
+        });
+      }
+      expect(refusedInput).toBe(0);
+      expect(session.attributes['write turn']).toBe('entered');
+      expect(session.attributes).not.toHaveProperty('illegal getter');
+      expect(admissions).toEqual(
+        deleting
+          ? declined
+            ? ['confirm']
+            : retryVeto
+              ? ['confirm', 'input', 'confirm', 'input']
+              : ['confirm', 'input']
+          : ['input'],
+      );
+      const deletePrefix = [...deleteOrder.map((pos) => 'D/AD' + pos), 'H/BD'];
+      expect(phases).toEqual(
+        deleting
+          ? declined
+            ? []
+            : retryVeto
+              ? [...deletePrefix, ...deletePrefix, 'H/AD']
+              : [...deletePrefix, ...(veto || rejectDelete ? [] : ['H/AD'])]
+          : invalidQueue
+            ? []
+            : [
+                'H/BU',
+                ...(validation
+                  ? ['H/AS']
+                  : [
+                      ...(localBC ? ['D/BC', 'D/AC BC edited'] : []),
+                      ...(rejectHeader || loseTransaction
+                        ? []
+                        : [
+                            ...(rejectDetailUpdate ? [] : ['D/AU1']),
+                            ...(metadata ? [] : ['D/AU2', 'H/AU']),
+                          ]),
+                    ]),
+              ],
+      );
+      const committed = [
+        'save open',
+        'save conflict',
+        'save validation open',
+        'delete AD close',
+        'delete conflict',
+        'veto retry',
+      ].includes(scenario);
+      const actual = read(observer);
+      if (!declined && !invalidQueue) expect(read(db)).toEqual(actual);
+      if (conflictedView) expect(actual).toEqual(conflictedView);
+      expect(result.receipts).toEqual(workspace.receipts);
+      expect(result.receipts.map(({ reason, auditRows }) => [reason, auditRows])).toEqual([
+        ['explicit', 1],
+        ...(committed ? [['native-automatic', validation ? 2 : retryVeto ? 4 : 5]] : []),
+      ]);
+      expect(durable.audit.slice(0, initial.audit.length)).toEqual(initial.audit);
+      expect(durable.audit.at(-1)).toMatchObject({
+        operation: 'operator-insert',
+        after_json: '{"table":"WRITE_TAIL","rows":[{"ID":"1","UPDCOUNTER":"0"}]}',
+      });
+      if (!committed) expect(actual).toEqual(durable);
+      const assertTail = (
+        written: ReturnType<typeof read>,
+        marks: number[],
+        header: boolean,
+        detail: number[],
+        created?: 'from AU' | 'BC edited',
+      ) => {
+        const operation = deleting ? 'delete' : 'update';
+        const key3 = { ...f.rowLinks(f.key), POS: '3' };
+        const row3 = { ...key3, TEXT: created, UPDCOUNTER: '0' };
+        const newAudit =
+          created === 'BC edited'
+            ? ['create', undefined, expect.objectContaining({ ...key3, TEXT: created })]
+            : [
+                'operator-insert',
+                { table: f.line.id, rows: [] },
+                { table: f.line.id, rows: [row3] },
+              ];
+        const details = durable.rows[1]!.flatMap((row) => {
+          if (row.AREA !== 'north' || !detail.includes(Number(row.POS))) return [row];
+          return deleting
+            ? []
+            : [{ ...row, TEXT: 'draft ' + row.POS, UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
+        });
+        if (created) details.splice(2, 0, { ...row3, TEXT: created, POS: 3, UPDCOUNTER: 0 });
+        expect(written.rows).toEqual([
+          durable.rows[0]!.flatMap((row) => {
+            if (!header || row.REGION !== 'north') return [row];
+            return deleting
+              ? []
+              : [{ ...row, TITLE: 'draft', UPDCOUNTER: Number(row.UPDCOUNTER) + 1 }];
+          }),
+          details,
+          [...durable.rows[2]!, ...marks.map((ID) => ({ ID, UPDCOUNTER: 0 }))],
+        ]);
+        const mark = (ID: number) => [
+          'operator-insert',
+          { table: tail.id, rows: [] },
+          {
+            table: tail.id,
+            rows: [{ ID: String(ID), UPDCOUNTER: '0' }],
+          },
+        ];
+        const title = [
+          operation,
+          f.key,
+          deleting ? null : expect.objectContaining({ ...f.key, TITLE: 'draft' }),
+        ];
+        const rows = detail.map((pos) => {
+          const key = { ...f.rowLinks(f.key), POS: String(pos) };
+          return [
+            operation,
+            key,
+            deleting ? null : expect.objectContaining({ ...key, TEXT: 'draft ' + pos }),
+          ];
+        });
+        expect(written.audit.slice(0, durable.audit.length)).toEqual(durable.audit);
+        expect(
+          written.audit
+            .slice(durable.audit.length)
+            .map(({ operation, before_json, after_json }) => {
+              const before = before_json === null ? null : JSON.parse(String(before_json));
+              const after = after_json === null ? null : JSON.parse(String(after_json));
+              return operation === 'operator-insert'
+                ? [operation, before, after]
+                : [operation, before?.key, after?.values ?? null];
+            }),
+        ).toEqual([
+          ...(marks.includes(2) ? [mark(2)] : []),
+          ...(!deleting && header ? [title] : []),
+          ...(created === 'BC edited' ? [newAudit] : []),
+          ...rows,
+          ...(created === 'from AU' ? [newAudit] : []),
+          ...(marks.includes(3) ? [mark(3)] : []),
+          ...(deleting && header ? [title] : []),
+        ]);
+        expect(written.versions).toHaveLength(
+          durable.versions.length + marks.length + (created ? 1 : 0),
+        );
+        if (created)
+          expect(written.versions).toContainEqual({
+            table_id: f.line.id,
+            record_key: '["north","A","3"]',
+            token: expect.any(String),
+          });
+        for (const ID of marks)
+          expect(written.versions).toContainEqual({
+            table_id: tail.id,
+            record_key: JSON.stringify([String(ID)]),
+            token: expect.any(String),
+          });
+        for (const previous of durable.versions) {
+          const current = written.versions.find(
+            ({ table_id, record_key }) =>
+              table_id === previous.table_id && record_key === previous.record_key,
+          );
+          const key = JSON.parse(String(previous.record_key));
+          const changed =
+            key[0] === 'north' &&
+            (previous.table_id === f.header.id ? header : detail.includes(Number(key[2])));
+          if (changed) {
+            expect(current?.token).toEqual(expect.any(String));
+            expect(current?.token).not.toBe(previous.token);
+          } else expect(current).toEqual(previous);
+        }
+      };
+      const twoRewinds =
+        localBU || localBC || rejectHeader || rejectDetailUpdate || rejectDetailInsert || duplicate;
+      const pending = declined || invalidQueue;
+      const terminal = invalidWire || loseTransaction || oversized || metadata;
+      expect(rewinds).toHaveLength(
+        (committed && !retryVeto) || pending || terminal ? 0 : twoRewinds ? 2 : 1,
+      );
+      expect(replacements).toEqual(rewinds.map(() => durable));
+      if (twoRewinds)
+        assertTail(
+          rewinds[0]!,
+          [2],
+          rejectDetailUpdate || rejectDetailInsert || duplicate,
+          duplicate ? [1] : [],
+          duplicate ? 'from AU' : undefined,
+        );
+      if (retryVeto) assertTail(rewinds[0]!, [2, 3], false, deleteOrder);
+      if (pending) assertTail(read(db), [2], false, []);
+      else if (!terminal)
+        assertTail(
+          committed ? actual : rewinds.at(-1)!,
+          rejectHeader ? [] : twoRewinds || retryVeto ? [3] : [2, 3],
+          (!veto || retryVeto) &&
+            !rejectHeader &&
+            !rejectDelete &&
+            !rejectDetailUpdate &&
+            !rejectDetailInsert &&
+            !duplicate &&
+            !validation,
+          deleting
+            ? deleteOrder
+            : rejectHeader || validation
+              ? []
+              : rejectDetailUpdate || duplicate
+                ? [2]
+                : [1, 2],
+          localBC ? 'BC edited' : undefined,
+        );
+    } finally {
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    }
+  });
 
 test.each([false, true])(
   'RV-11 explicit CHECK publishes with an already queued removal (sync=%s)',
@@ -308,6 +1164,211 @@ test('aggregate write and delete preflight unbound incoming graphs before header
   } finally {
     if (db.isTransaction) db.exec('ROLLBACK');
     frame.close();
+  }
+});
+
+test('4a validates an immutable XF310 draft on real pending rows and never commits overlapping trial writes', () => {
+  const f = setup();
+  f.line.keys.push({ type: 'SK', fields: ['AREA', 'TEXT'] });
+  f.aggregate.scripts.push(
+    script(
+      'once',
+      'BU',
+      'AS()',
+      `
+      session.setAttribute('BU',String(Number(session.getAttribute('BU') || 0)+1));
+      Documents_TITLE.value='trial from BU';`,
+    ),
+    script('no-after', 'AU', '', `session.setAttribute('AU','unexpected');`),
+  );
+  const definitionRevision = f.apply();
+  const db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'));
+  const session = newRuntimeSession(db, f.document, definitionRevision);
+  bindSession(db, session, f.document);
+  const rules = new RuleExecution(db, f.document, f.aggregate.id);
+  const headerTable = quote(physicalTable(db, f.document.id, f.header.id));
+  const lines = quote(physicalTable(db, f.document.id, f.line.id));
+  const snapshot = (view: DatabaseSync) => ({
+    header: view.prepare(`SELECT * FROM ${headerTable}`).all(),
+    rows: view.prepare(`SELECT * FROM ${lines}`).all(),
+    history: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+  });
+  const prefix = f.raw();
+  const identity = {
+    sessionId: session.id,
+    projectId: f.id,
+    definitionId: f.document.id,
+    definitionRevision,
+  };
+  const scratchImages: ReturnType<typeof snapshot>[] = [];
+  const { port, calls, receipts } = testApplicationWorkspacePort(db, identity, (scratch) => {
+    scratchImages.push(snapshot(scratch));
+  });
+  const publish = vi.fn();
+  const tx = new ApplicationTransactionCoordinator(port, identity, { publish });
+  const borrow = tx.borrow(f.aggregate.id);
+  if (borrow.kind !== 'owned') throw new Error('Expected test owner.');
+  const { owner, epoch } = borrow;
+  const real = () => tx.manual(owner, snapshot);
+  const write = (operation: string, table: string, sqlText: string) =>
+    tx.manual(owner, (view) =>
+      expect(
+        executeTableOperator(view, f.document, {
+          operation,
+          table,
+          sqlText,
+          sqlConstructor: true,
+          keys: [],
+          order: '',
+          fields: '',
+          distinct: false,
+        }),
+      ).toBe(1),
+    );
+  const entry = (
+    operation: PreparedWrite['operation'],
+    values: PreparedWrite['values'],
+    edit: 'HeaderEdit' | 'LineEdit',
+    beforeKey?: PreparedWrite['values'],
+    beforeValues = values,
+  ): PreparedWrite => ({
+    table: edit === 'HeaderEdit' ? f.header : f.line,
+    fn: f.aggregate,
+    operation,
+    values,
+    event: '',
+    scope: {},
+    scopeWrites: {},
+    before: beforeKey
+      ? {
+          key: beforeKey,
+          values: beforeValues,
+          revision: tx.manual(owner, (view) => currentApplicationRevision(view, edit, beforeKey)!),
+        }
+      : null,
+  });
+  try {
+    // Even if physical DML performs audit/version side effects, they can only
+    // land in its own image. Use the very same keys as the caller's real tail.
+    tx.manual(owner, (view) =>
+      view.exec(`CREATE TRIGGER trial_audit AFTER UPDATE ON ${headerTable}
+      WHEN NEW.TITLE='trial from BU' BEGIN
+        INSERT INTO xtea_app_history VALUES ('trial-audit','Invoices','Aggregate','trial-update','now',
+          json_object('TITLE',OLD.TITLE),json_object('TITLE',NEW.TITLE));
+        UPDATE xtea_app_versions SET token='trial-token'
+          WHERE document='Invoices' AND table_id='Documents' AND record_key='["north","A"]';
+      END;`),
+    );
+    write(
+      'update',
+      f.header.id,
+      "UPDATE Documents SET TITLE='pending A' WHERE REGION='north' AND DOC='A'",
+    );
+    const before = { ...f.key, TITLE: 'pending A' };
+    const header = entry(
+      'update',
+      tx.manual(owner, () => rules.evaluate(f.header, f.aggregate, before, 'BU', 'AS()', before)),
+      'HeaderEdit',
+      f.key,
+      before,
+    );
+    const links = f.rowLinks(f.key);
+    const update = entry('update', { ...links, POS: '1', TEXT: 'trial row' }, 'LineEdit', {
+      ...links,
+      POS: '1',
+    });
+    const remove = entry('delete', { ...links, POS: '2', TEXT: 'row 2' }, 'LineEdit', {
+      ...links,
+      POS: '2',
+    });
+    const insert = entry('create', { ...links, POS: '3', TEXT: 'reserved by draft' }, 'LineEdit');
+    const draft = planApplicationAggregateTrial(tx, owner, f.document, header, [
+      update,
+      remove,
+      insert,
+    ]);
+    header.values.TITLE = 'mutated after capture';
+    insert.values.TEXT = 'mutated after capture';
+    expect(draft.validate()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual([]);
+
+    write(
+      'insert',
+      f.line.id,
+      "INSERT INTO Entries(AREA,BOOK,POS,TEXT) VALUES ('north','A',4,'reserved by draft')",
+    );
+    const withCollision = real();
+    expect(draft.probeConstraints()).toMatchObject({
+      kind: 'rejected',
+      error: { message: 'キーが重複しています。' },
+    });
+    expect(calls).toEqual([]);
+    expect(real()).toEqual(withCollision);
+    expect(f.raw()).toEqual(prefix);
+    write('delete', f.line.id, "DELETE FROM Entries WHERE AREA='north' AND BOOK='A' AND POS=4");
+    const pending = real();
+    expect(draft.probeConstraints()).toEqual({ kind: 'validated' });
+    expect(calls).toEqual(['trial']);
+    expect(scratchImages[0]!.header.find((row) => row.REGION === 'north')!.TITLE).toBe(
+      'trial from BU',
+    );
+    expect(
+      scratchImages[0]!.rows
+        .filter((row) => row.AREA === 'north')
+        .map(({ POS, TEXT }) => [POS, TEXT]),
+    ).toEqual([
+      [1, 'trial row'],
+      [3, 'reserved by draft'],
+    ]);
+    expect(scratchImages[0]!.history.at(-1)).toMatchObject({
+      id: 'trial-audit',
+      before_json: '{"TITLE":"pending A"}',
+      after_json: '{"TITLE":"trial from BU"}',
+    });
+    expect(scratchImages[0]!.versions).toContainEqual({
+      document: f.document.id,
+      table_id: f.header.id,
+      record_key: '["north","A"]',
+      token: 'trial-token',
+    });
+    expect(real()).toEqual(pending);
+    expect(f.raw()).toEqual(prefix);
+    expect(publish).not.toHaveBeenCalled();
+    expect(receipts).toEqual([]);
+    expect(session.attributes).toEqual({ BU: '1' });
+
+    write(
+      'update',
+      f.header.id,
+      "UPDATE Documents SET TITLE='real B' WHERE REGION='north' AND DOC='A'",
+    );
+    const expected = real();
+    expect(draft.probeConstraints()).toMatchObject({ kind: 'rejected', error: { status: 409 } });
+    expect(calls).toEqual(['trial']);
+    expect(expected.history.slice(prefix.history.length).map((row) => row.operation)).toEqual([
+      'operator-update',
+      'operator-insert',
+      'operator-delete',
+      'operator-update',
+    ]);
+    expect(tx.checkpoint(owner, 'explicit-B', { kind: 'explicit', permitted: true })).toEqual({
+      kind: 'committed',
+      receipt: expect.objectContaining({
+        epoch,
+        reason: 'explicit',
+        auditRows: 4,
+        outputIds: [],
+      }),
+    });
+    expect(f.raw()).toEqual(expected);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(receipts[0]);
+    expect(draft.probeConstraints()).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(calls).toEqual(['trial', 'commit', 'rebase']);
+    expect(session.attributes).toEqual({ BU: '1' });
+  } finally {
+    rules.close();
+    db.close();
   }
 });
 
@@ -2788,7 +3849,7 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       try {
         ${
           sql
-            ? `instance.createTableOperator(${JSON.stringify(sql)}).execute();`
+            ? `instance.returnMap.put('SQL_COUNT',instance.createTableOperator(${JSON.stringify(sql)}).execute());`
             : kind === 'ordinary'
               ? 'JSON.stringify({n:1n},["n"]);'
               : `var actual=JSON.stringify({n:${kind === 'root' ? 'instance.parmMap.get("EXACT")' : '{toJSON:function(){return instance.parmMap.get("EXACT");}}'}},["n"]);
@@ -2822,12 +3883,21 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       draft.rows[0]!.operation = 'delete';
       state = await f.reply(state, { action: 'check', aggregate: draft });
     }
-    if (!sql) {
+    if (!sql || kind === 'SELECT') {
       if (kind === 'retained') {
         expect(dialog(state).message).toContain('まだ保存');
         await f.reply(state, { cancel: true });
       } else expect(state.status, state.error).toBe('completed');
       const after = f.raw();
+      if (kind === 'SELECT') {
+        expect(state).toMatchObject({
+          commits: 1,
+          result: { SQL_COUNT: -1 },
+          logs: [expect.stringContaining('scalar-cardinality')],
+        });
+        expect(after.header).toEqual(baseline.header);
+        expect(after.rows).toEqual(baseline.rows);
+      }
       expect(after.versions.filter((row) => row.table_id === log.id)).toHaveLength(
         kind === 'ordinary' ? 2 : 1,
       );
@@ -2840,7 +3910,7 @@ for (const kind of ['root', 'retained', 'ordinary', 'SELECT', 'UPDATE', 'DELETE'
       expect(state).toMatchObject({
         status: 'failed',
         commits: 0,
-        error: expect.stringContaining(kind === 'SELECT' ? '複数行' : '単一表'),
+        error: expect.stringContaining('単一表'),
       });
       expect(f.raw()).toEqual(baseline);
     }

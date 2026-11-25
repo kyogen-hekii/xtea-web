@@ -8,6 +8,7 @@ import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
 import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
+import { bindRuntimeOperatorStatements } from './application-table-operator';
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
 export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
 import { HostChooser, type HostChooserInput } from './host-chooser';
@@ -92,6 +93,8 @@ import {
   applicationFieldOptions,
   applicationRecord,
   applicationDetail,
+  applicationSyncRead,
+  type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
   referenceOptions,
@@ -122,6 +125,7 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import type { SyncReadOwner } from './application-rule-execution';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import {
   legacyRuntimeAccount,
@@ -363,17 +367,29 @@ export class ProjectStore {
       this.authenticatedContext(project, client);
       if ((this.hostFeedbackGenerations.get(project) ?? 0) !== generation)
         throw new StorageError('実行定義が変更されたため外部処理を停止しました。', 409);
+    };
+    const authorizeExternal = () => {
+      authorize();
       this.hostFeedbackJournal.assertAvailable(project, client);
     };
-    authorize();
+    authorizeExternal();
     presentHostAccess(
       db,
       (item) => {
-        authorize();
+        authorizeExternal();
         this.hostFeedbackJournal.add(project, client, item);
       },
-      authorize,
+      authorizeExternal,
     );
+    bindRuntimeOperatorStatements(db, (message) => {
+      authorize();
+      try {
+        this.hostFeedbackJournal.add(project, client, { message });
+      } catch (error) {
+        // Existing notice delivery is best-effort after the statement rolled back.
+        if (!(error instanceof StorageError) || error.status !== 503) throw error;
+      }
+    });
   }
   hasHostFeedback(project: string, client: string) {
     return this.hostFeedbackJournal.list(project, client).length > 0;
@@ -2240,6 +2256,18 @@ export class ProjectStore {
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
     return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
+  }
+  /** Host-only 7c admission. The caller supplies an already registered Session
+   * workspace, never a connection opened by a public read/write wrapper. */
+  applicationReadOnOwner<R extends ApplicationSyncRead>(
+    id: string,
+    ownership: SyncReadOwner,
+    request: R,
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
+    return applicationSyncRead(ownership, request);
   }
   applicationFieldOptions(id: string, functionId: string, client?: string, parameters = '') {
     return this.withRuntime(id, client, (db) =>

@@ -2,10 +2,14 @@ import type { ModelDocument } from '@xtea/model';
 import type { DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import {
+  assertOperatorStatementTurn,
+  dispatchTableOperator,
   evaluatorReadReplay,
   executeTableOperator,
   type OperatorReplay,
   type OperatorRequest,
+  type OperatorStatementTurn,
+  type PrivateOperatorStatementPolicy,
 } from './application-table-operator';
 import type { TableEvaluators, EvaluatorRequest } from './application-table-evaluator';
 
@@ -17,18 +21,25 @@ export function installSqlReplay(
   functionId: string,
   evaluators: TableEvaluators,
   turn: (run: () => QuickJSHandle) => QuickJSHandle,
+  statementTurn?: OperatorStatementTurn,
+  namedPolicy?: PrivateOperatorStatementPolicy,
 ) {
+  // The old layout-only harness never overrides the admitted statement turn.
+  const layoutHarness = statementTurn ? undefined : namedPolicy;
   // Attach the compiled plan to a GC-owned host function, not to a string-key
   // cache. Only the private VM WeakMap can find the function for a SQL value.
-  const publishSql = (text: string, plan: OperatorReplay) => {
+  const publishSql = (
+    text: string,
+    plan: OperatorReplay,
+    statementPolicy?: PrivateOperatorStatementPolicy,
+  ) => {
     const result = vm.newArray();
-    const replay = vm.newFunction('replaySql', (operation, table, constructor) => {
-      return turn(() => {
-        evaluators.assertActive();
-        const output = executeTableOperator(
-          db,
-          document,
-          {
+    const replay = vm.newFunction(
+      'replaySql',
+      (operation, table, constructor, where, order, keys, values) => {
+        return turn(() => {
+          evaluators.assertActive();
+          const input: OperatorRequest = {
             operation: vm.getString(operation),
             table: vm.getString(table),
             sqlConstructor: vm.getNumber(constructor) === 1,
@@ -36,14 +47,31 @@ export function installSqlReplay(
             fields: '',
             order: '',
             distinct: false,
-          },
-          functionId,
-          { replay: plan },
-        );
-        if ('write' in plan && typeof output === 'number' && output > 0) evaluators.noteWrite();
-        return vm.newString(JSON.stringify(output ?? null));
-      });
-    });
+          };
+          const output = statementPolicy
+            ? executeTableOperator(db, document, input, functionId, {
+                replay: plan,
+                statementPolicy,
+              })
+            : dispatchTableOperator(
+                db,
+                document,
+                input,
+                functionId,
+                () => evaluators.noteWrite(),
+                statementTurn,
+                plan,
+                {
+                  addWhere: vm.getNumber(where),
+                  order: vm.getNumber(order),
+                  keys: vm.getNumber(keys),
+                  values: vm.getNumber(values),
+                },
+              );
+          return vm.newString(JSON.stringify(output ?? null));
+        });
+      },
+    );
     try {
       for (const [index, value] of [text, plan.operation, plan.table].entries()) {
         const handle = vm.newString(value);
@@ -66,6 +94,7 @@ export function installSqlReplay(
     const handle = vm.newFunction(name, (request, display) => {
       return turn(() => {
         evaluators.assertActive();
+        if (statementTurn) assertOperatorStatementTurn(db, statementTurn);
         return run(JSON.parse(vm.getString(request)) as T, display ? vm.getString(display) : '');
       });
     });
@@ -74,7 +103,9 @@ export function installSqlReplay(
   };
   sqlBridge('__mintEvaluatorSql', (input: EvaluatorRequest) => {
     const sql = evaluators.diagnostic(input);
-    return sql.text ? publishSql(sql.text, evaluatorReadReplay(sql)) : vm.newString('');
+    return sql.text
+      ? publishSql(sql.text, evaluatorReadReplay(sql, statementTurn))
+      : vm.newString('');
   });
   sqlBridge('__mintNamedSql', (input: OperatorRequest, display) => {
     let plan: OperatorReplay | undefined;
@@ -84,12 +115,13 @@ export function installSqlReplay(
       { ...input, sqlText: undefined, renderSql: true },
       functionId,
       {
+        statementPolicy: statementTurn?.policy ?? layoutHarness,
         capture: (compiled) => {
           plan = compiled;
         },
       },
     );
     if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
-    return publishSql(typeof text === 'string' ? text : display, plan);
+    return publishSql(typeof text === 'string' ? text : display, plan, layoutHarness);
   });
 }

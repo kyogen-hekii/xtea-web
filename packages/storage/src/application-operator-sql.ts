@@ -2,19 +2,58 @@ import { constants, type DatabaseSync } from 'node:sqlite';
 import { withSqlPolicy } from './connection-sql-policy';
 import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { terminalHostError } from './errors';
 import { resolveSubDbTable, subDbSchema } from './subdb';
 import {
+  operatorReadRelationOffsets,
+  compileTypedOperatorLayout,
+  parseTypedOperatorTree,
   transformGeneratedOperatorRead,
   transformTypedOperatorSql,
+  type AdmittedOperatorRead,
+  type AuthoredOperatorCall,
+  type AuthoredOperatorQuery,
 } from './application-operator-typed-sql';
-import type { SqlInput } from './application-operator-input';
-import { assertGuestOperatorFunctions } from './application-sql';
+import {
+  operatorDefinitionTables,
+  operatorRefusal,
+  operatorRefusalKind,
+  operatorRelationKey,
+  operatorStatementRefusal,
+  OperatorSqlSyntax,
+  rejectOperatorSyntax,
+  visitOperatorStatement,
+  withGuestOperatorSql,
+  type SqlInput,
+  type SqlNode,
+  type SqlToken,
+} from './application-operator-input';
+import {
+  assertGuestOperatorFunctions,
+  guestOperatorFunctionNames,
+  guestOperatorFunctionRefusal,
+} from './application-sql';
+import {
+  compileDefinitionOperatorWrite,
+  parseOperatorWrite,
+  preflightWriteExpressions,
+} from './application-operator-write-sql';
 import { sqlNativeFunctionNames } from './sql-native-functions';
 import { sqlQueryAggregateNames } from './sql-query-aggregates';
-import { terminalHostError } from './errors';
+import { credentialSqlColumns } from './connection-sql-policy';
+import type { BoundOperatorRead } from './application-operator-bound';
+import {
+  fromSpelling,
+  type OperatorFromRoute,
+  type OperatorRenderScope,
+} from './application-operator-layout';
+
+function rejectReadText(message: string): never {
+  throw new Error(message);
+}
 
 /** Lex and transform a SELECT relation graph; SQLite validates expressions and resolves columns. */
-function tokenize(text: string): string[] {
+function tokenize(text: string, refuse = rejectReadText): string[] {
   const tokens: string[] = [];
   const token =
     /\s+|[xX]'[0-9a-fA-F]*'|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|<=|>=|<>|!=|\|\||[-+*/%<>=(),.]|./gu;
@@ -27,7 +66,7 @@ function tokenize(text: string): string[] {
       value === '/*' ||
       value === '*/'
     )
-      throw new Error('TableOperator SQL: 複数文・コメント・外部パラメータは使用できません。');
+      return refuse('TableOperator SQL: 複数文・コメント・外部パラメータは使用できません。');
     tokens.push(value);
   }
   if (
@@ -43,7 +82,7 @@ function tokenize(text: string): string[] {
           ((value === '-' && tokens[i + 1] === '-') || (value === '/' && tokens[i + 1] === '*')),
       )
     )
-      throw new Error('TableOperator SQL: コメントは使用できません。');
+      return refuse('TableOperator SQL: コメントは使用できません。');
   }
   return tokens;
 }
@@ -56,6 +95,12 @@ const identifier = (token: string | undefined) =>
     /^\[.*\]$/.test(token));
 const idText = (token: string) =>
   /^["`[]/.test(token) ? token.slice(1, -1).replaceAll(token[0]! + token[0]!, token[0]!) : token;
+
+function validateOperatorRead(text: string, refuse = rejectReadText) {
+  const tokens = tokenize(text.trim(), refuse);
+  if (!['SELECT', 'WITH'].includes(word(tokens[0])))
+    refuse('TableOperator SQL: SELECT読取のみ対応します。');
+}
 
 /** The named APIs deliberately accept a column list, not SQL expressions.
  * Parse the guest fragment for limits and byte provenance before applying
@@ -96,6 +141,11 @@ export function preflightOperatorOrder(
   });
 }
 
+type AdmittedReadCompilation = AdmittedOperatorRead & {
+  tables: ReadonlyMap<string, ModelTable>;
+  functionNames: ReadonlySet<string>;
+};
+
 /** Only the shared type translator can produce this plan input. */
 class TranslatedReadSql {
   private constructor(
@@ -123,17 +173,34 @@ class TranslatedReadSql {
     document: ModelDocument,
     tables: ReadonlyMap<string, ModelTable>,
     text: string,
-    input: SqlInput,
+    input: SqlInput | AdmittedReadCompilation,
+    lowerDecimalReal: boolean,
+    statementAdmission: boolean | 'runtime',
+    selectedDatabase?: string,
   ) {
     return TranslatedReadSql.compile((projection) =>
       transformTypedOperatorSql(document, text, tables, false, undefined, {
-        input,
+        ...('tree' in input ? { admitted: input } : { input }),
         projection,
+        lowerDecimalReal,
+        inspect: statementAdmission
+          ? (tree, tokens) => {
+              authorizeOperatorConstruction(
+                () => guestOperatorFunctionNames(db),
+                tree.ast,
+                tables,
+                tokens,
+                0,
+                tree,
+                { db, document, selectedDatabase, installed: statementAdmission === 'runtime' },
+              );
+            }
+          : undefined,
         validate: () => {
-          assertGuestOperatorFunctions(db, text);
-          const tokens = tokenize(text.trim());
-          if (!['SELECT', 'WITH'].includes(word(tokens[0])))
-            throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
+          // Newly registered query helpers all use the reserved XTEA_
+          // namespace. A snapshot plus that namespace gives the same check.
+          assertGuestOperatorFunctions(db, text, 'tree' in input ? input.functionNames : undefined);
+          validateOperatorRead(text);
         },
       }),
     );
@@ -151,17 +218,15 @@ class TranslatedReadSql {
 export type OperatorRemoteRead = { schema: string; physical: string; fields: string[] };
 type ResolvedRemoteRead = OperatorRemoteRead & { table: ModelTable };
 
-function operatorTables(db: DatabaseSync, document: ModelDocument) {
+/** Definition + installed binding aliases for public read typing. */
+function operatorTables(
+  db: DatabaseSync,
+  document: ModelDocument,
+): ReadonlyMap<string, ModelTable> {
   // Bind installed physical names to the same definition as logical table IDs.
   // Evaluator diagnostic SQL uses the physical name; both routes must receive
   // identical DECIMAL typing before either SQLite preparation or execution.
-  const tables = new Map<string, ModelTable>();
-  for (const table of document.tables) {
-    const key = table.id.toUpperCase();
-    if (tables.has(key))
-      throw new Error('TableOperator SQL: テーブルIDが重複しています: ' + table.id);
-    tables.set(key, table);
-  }
+  const tables = operatorDefinitionTables(document, 'reject');
   for (const row of db
     .prepare('SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?')
     .all(document.id) as { table_id: string; physical: string }[]) {
@@ -177,21 +242,44 @@ function operatorTables(db: DatabaseSync, document: ModelDocument) {
   return tables;
 }
 
+/** The admitted-tree caller supplies catalog snapshots and stops before physical resolution. */
 export function compileOperatorRead(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  input: SqlInput = { kind: 'read', text },
+  admitted: AdmittedReadCompilation,
+): void;
+export function compileOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input?: SqlInput,
+  lowerDecimalReal?: boolean,
+  statementAdmission?: boolean | 'runtime',
+  selectedDatabase?: string,
+): ReturnType<typeof resolveTranslatedOperatorRead>;
+export function compileOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input: SqlInput | AdmittedReadCompilation = { kind: 'read', text },
+  lowerDecimalReal = false,
+  statementAdmission: boolean | 'runtime' = false,
+  selectedDatabase?: string,
 ) {
-  const tables = operatorTables(db, document);
-  // User SQL must pass the typed transformation. Unparsed SQL never reaches
-  // SQLite, even when its physical tables would otherwise be authorized.
-  return resolveTranslatedOperatorRead(
+  const tables = 'tree' in input ? input.tables : operatorTables(db, document);
+  const translated = TranslatedReadSql.guest(
     db,
     document,
-    TranslatedReadSql.guest(db, document, tables, text, input),
     tables,
+    text,
+    input,
+    lowerDecimalReal,
+    statementAdmission,
+    selectedDatabase,
   );
+  if ('tree' in input) return;
+  return resolveTranslatedOperatorRead(db, document, translated, tables);
 }
 
 export function compileGeneratedOperatorRead(
@@ -208,14 +296,366 @@ export function compileGeneratedOperatorRead(
   };
 }
 
-function resolveTranslatedOperatorRead(
+function protectedOperatorRoot(name: string) {
+  return /^(?:sqlite|xtea)_/i.test(name);
+}
+
+export function assertOperatorDefinitionRoot(name: string, resolved: boolean, offset?: number) {
+  if (!resolved && protectedOperatorRoot(name))
+    operatorRefusal(
+      'authorization',
+      'TableOperator SQL: 保護された内部表 ' +
+        name +
+        ' は指定できません' +
+        (offset === undefined ? '。' : `（位置 ${offset + 1}）。`),
+    );
+}
+
+type AuthorizationSource = {
+  original: (offset: number) => number;
+  tree?: AdmittedOperatorRead['tree'];
+  span?: AuthoredOperatorQuery;
+  fromOffsets?: WeakMap<SqlNode, number>;
+};
+
+/** Relations and calls are proved by AST nodes/scopes or by the normalizer
+ * that masked an authored call. Tokens just supply spelling and offsets for
+ * the remaining AST calls; compiler-inserted markers are not authored calls. */
+function authorizeOperatorConstruction(
+  registeredFunctions: () => ReadonlySet<string>,
+  ast: SqlNode,
+  tables: ReadonlyMap<string, ModelTable>,
+  tokens: readonly SqlToken[],
+  leading: number,
+  tree?: AdmittedOperatorRead['tree'],
+  statement?: {
+    db: DatabaseSync;
+    document: ModelDocument;
+    selectedDatabase?: string;
+    installed: boolean;
+    derbyLayout?: true;
+  },
+) {
+  // Snapshot fallback evidence from the unmodified authored tree. A complete
+  // Derby layout instead authorizes its occurrence-scoped physical read set.
+  const inspectFields = !!statement;
+  const implicitLayoutJoin =
+    statement?.derbyLayout &&
+    [...(tree?.source.layoutBlocks.values() ?? [])].some(({ joins }) =>
+      joins.some(({ natural }) => natural),
+    );
+  let selected = statement?.selectedDatabase;
+  const sources = new Set<ModelTable>();
+  const restricted = new Set<string>();
+  const fields = new Set<string>();
+  let implicitJoin = !!implicitLayoutJoin;
+  let layoutDatabase: string | undefined;
+  const locations = new Map<string, { name: string; offset: number }[]>();
+  const atOffset = new Map<number, { name: string; offset: number }>();
+  for (const [i, token] of tokens.entries()) {
+    if (tokens[i + 1]?.text !== '(') continue;
+    const name = token.text.startsWith("'")
+      ? token.text.slice(1, -1).replaceAll("''", "'")
+      : idText(token.text);
+    const call = { name, offset: token.offset };
+    const key = operatorRelationKey(name);
+    const offsets = locations.get(key);
+    if (offsets) offsets.push(call);
+    else locations.set(key, [call]);
+    atOffset.set(token.offset, call);
+  }
+  const calls = new Map<number, AuthoredOperatorCall>();
+  const rememberCalls = (source: AuthorizationSource) => {
+    const base = source.span?.offset ?? 0;
+    for (const { name, offset } of source.tree?.source.maskedCalls ?? [])
+      calls.set(base + offset, { name, offset: base + offset });
+  };
+  const inSpan = (offset: number, span?: AuthoredOperatorQuery) =>
+    !span || (offset >= span.offset && offset < span.offset + span.text.length);
+  const relationOffset = (relation: SqlNode, source: AuthorizationSource) => {
+    if (!source.span) return undefined; // Preserve the existing whole-statement diagnostics.
+    const offset = source.fromOffsets?.get(relation);
+    return offset === undefined ? source.span.offset : source.span.offset + offset;
+  };
+  const root: AuthorizationSource = {
+    original: (offset) => (tree ? tree.source.original(offset) : leading + offset),
+    tree,
+  };
+  rememberCalls(root);
+  visitOperatorStatement(
+    ast,
+    root,
+    (relation, cte, source) => {
+      if (relation.db != null) {
+        const offset = relationOffset(relation, source);
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます' +
+            (offset === undefined ? '。' : `（位置 ${offset + 1}）。`),
+        );
+      }
+      const name = operatorRelationKey(relation.table);
+      if (!cte && !tables.has(name) && protectedOperatorRoot(name))
+        assertOperatorDefinitionRoot(name, false, relationOffset(relation, source));
+      if (!statement) return;
+      if (inspectFields && typeof relation.join === 'string' && relation.join.includes('NATURAL'))
+        implicitJoin = true;
+      if (cte) return;
+      const table = tables.get(name);
+      if (!table)
+        return operatorRefusal('authorization', 'TableOperator SQL: 未許可の参照テーブルです。');
+      const database = table.attributes.DB ?? '';
+      if (statement.derbyLayout) {
+        if (layoutDatabase !== undefined && database !== layoutDatabase)
+          throw crossDatabaseRead(table);
+        layoutDatabase = database;
+      } else if (selected !== undefined && database !== selected)
+        return operatorRefusal(
+          'authorization',
+          statement.selectedDatabase === undefined
+            ? 'TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id
+            : 'TableOperator SQL: 構築時のDBと参照先DBが一致しません。',
+        );
+      if (statement.installed) selected = database;
+      sources.add(table);
+      if (inspectFields)
+        for (const field of credentialSqlColumns(statement.db, statement.document.id, table.id))
+          restricted.add(field);
+    },
+    (node, source, visit) => {
+      if (inspectFields) {
+        const field =
+          node.type === 'column_ref'
+            ? node.column
+            : node.type === 'double_quote_string' || node.type === 'default'
+              ? node.value
+              : undefined;
+        if (typeof field === 'string') fields.add(field.toLowerCase());
+      }
+      if (node.type !== 'function' && node.type !== 'aggr_func') return;
+      const name = operatorRelationKey(node.name?.name?.at(-1)?.value ?? node.name);
+      const normalized = source.tree?.source;
+      for (const query of normalized?.maskedFrameQueries?.get(name) ?? []) {
+        const offset = (source.span?.offset ?? 0) + query.offset;
+        // The original statement was already byte/depth guarded. Parse only
+        // this erased operand, never the complete statement a second time.
+        let fragment;
+        try {
+          fragment = parseTypedOperatorTree(
+            query.text,
+            undefined,
+            (error) => rejectOperatorSyntax(error.message),
+            [],
+          );
+          if (Array.isArray(fragment.ast) || fragment.ast.type !== 'select')
+            rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
+        } catch (error) {
+          if (!(error instanceof OperatorSqlSyntax)) throw error;
+          // Execute cannot map a typed refusal across an opaque query span.
+          // Construction has no execute outcome; continue inspecting its
+          // admitted outer tree and follow the first public compiler refusal.
+          if (statement)
+            operatorRefusal(
+              'authorization',
+              `TableOperator SQL: 窓枠の副問合せの参照を確認できません（位置 ${offset + 1}）。`,
+            );
+          continue;
+        }
+        const child: AuthorizationSource = {
+          tree: fragment,
+          span: { text: query.text, offset },
+          fromOffsets: operatorReadRelationOffsets(fragment),
+          original: (at) => offset + fragment.source.original(at),
+        };
+        rememberCalls(child);
+        visit(fragment.ast, child); // Inherit the marker's CTE scope, not a new root.
+      }
+      if (normalized?.maskedAggregateNodes?.has(node)) return;
+      const candidates = locations.get(name);
+      if (!candidates) return;
+      const start = node.loc?.start.offset;
+      const from = source.fromOffsets?.get(node);
+      const offset = Number.isInteger(start)
+        ? source.original(start)
+        : from === undefined
+          ? undefined
+          : (source.span?.offset ?? 0) + from;
+      const at = offset === undefined ? undefined : atOffset.get(offset);
+      const call =
+        at && operatorRelationKey(at.name) === name
+          ? at
+          : candidates.find(({ offset }) => inSpan(offset, source.span));
+      if (call) calls.set(call.offset, call);
+    },
+  );
+  if (
+    statement?.derbyLayout &&
+    statement.selectedDatabase !== undefined &&
+    layoutDatabase !== undefined &&
+    layoutDatabase !== statement.selectedDatabase
+  )
+    throw new Error('TableOperator SQL: 構築時のDBと参照先DBが一致しません。');
+  const refusal = guestOperatorFunctionRefusal(
+    [...calls.values()].sort((a, b) => a.offset - b.offset),
+    registeredFunctions,
+  );
+  if (refusal) operatorRefusal('authorization', refusal);
+  function authorizeFields(installed: boolean) {
+    if (!statement) return;
+    if (
+      restricted.size &&
+      (implicitJoin || fields.has('*') || [...restricted].some((field) => fields.has(field)))
+    )
+      operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
+    if (!installed) return;
+    // A failed typed compile has no SQLite plan to prepare. Prove its base
+    // grants from the installed schema instead. Check authored identifier
+    // tokens too, since frame normalization can erase operands (including
+    // USING names and references inside frame bounds). This is conservative
+    // for ambiguous column/alias spellings, not a grant based on spelling.
+    const identifiers = new Set(
+      tokens.flatMap(({ text }) => (identifier(text) ? [idText(text).toLowerCase()] : [])),
+    );
+    if (!sources.size)
+      operatorRefusal('authorization', 'TableOperator SQL: 定義された参照テーブルが必要です。');
+    if ([...restricted].some((column) => identifiers.has(column)))
+      operatorRefusal('authorization', 'TableOperator SQL: 保護された項目は指定できません。');
+    const bindings = new Set<string>();
+    for (const table of sources) {
+      const { db, document } = statement;
+      const remote = table.attributes.DB ? resolveSubDbTable(db, document, table) : undefined;
+      const physical = remote?.physical ?? physicalTable(db, document.id, table.id);
+      const schema = remote?.schema ?? 'main';
+      const binding = JSON.stringify([schema, physical.toLowerCase()]);
+      if (bindings.has(binding))
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 同じ物理表の参照定義が重複しています。',
+        );
+      bindings.add(binding);
+      const relation = db.prepare(`PRAGMA ${quote(schema)}.table_list(${quote(physical)})`).get();
+      const columns = db.prepare(`PRAGMA ${quote(schema)}.table_xinfo(${quote(physical)})`).all();
+      const visible = new Set(
+        table.fields.filter((field) => !field.virtual).map((field) => field.id.toLowerCase()),
+      );
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (counter !== '*NONE') visible.add(counter.toLowerCase());
+      const installed = new Set(columns.map((column) => String(column.name).toLowerCase()));
+      if (
+        !installed.size ||
+        table.fields.some((field) => !field.virtual && !installed.has(field.id.toLowerCase()))
+      )
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 参照テーブルの物理項目を確認できません。',
+        );
+      // A remote view's declared projection has already been authorized by
+      // resolveSubDbTable. A main binding cannot grant a backing view's reads.
+      if (relation?.type !== 'table' && !remote?.view)
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 参照テーブルの物理項目を確認できません。',
+        );
+      for (const column of installed)
+        if (!visible.has(column) && (implicitJoin || fields.has('*') || identifiers.has(column)))
+          operatorRefusal('authorization', 'TableOperator SQL: 定義外の物理項目は参照できません。');
+      if (
+        relation?.type === 'table' &&
+        !relation.wr &&
+        ['rowid', '_rowid_', 'oid'].some((id) => identifiers.has(id) && !visible.has(id))
+      )
+        operatorRefusal(
+          'authorization',
+          'TableOperator SQL: 定義外の物理行識別子は参照できません。',
+        );
+    }
+  }
+  if (statement?.derbyLayout) return () => authorizeFields(true);
+  authorizeFields(!!statement?.installed);
+}
+
+/** Resource admission and scoped authorization before the native decision.
+ * Only a constructor success feeds the already-parsed tree to public typing. */
+export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   db: DatabaseSync,
   document: ModelDocument,
-  translated: TranslatedReadSql,
-  tables = operatorTables(db, document),
+  text: string,
+  construct: () => T,
+): T {
+  // SQL whitespace, not the Java constructor's exact space-delimited prefix.
+  const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1]?.toLowerCase();
+  const leading = text.length - text.trimStart().length;
+  let functionNames: ReadonlySet<string> | undefined;
+  const registeredFunctions = () => (functionNames ??= guestOperatorFunctionNames(db));
+  let constructed: T | undefined;
+  try {
+    return withGuestOperatorSql(
+      { kind: write ? 'write' : 'read', text },
+      (tokens) => {
+        if (write) return { ast: parseOperatorWrite(text, write, rejectOperatorSyntax), tokens };
+        validateOperatorRead(text, rejectOperatorSyntax);
+        const parsed = parseTypedOperatorTree(
+          text,
+          undefined,
+          () => rejectOperatorSyntax('TableOperator SQL: SQL式を解析できません。'),
+          [],
+        );
+        if (Array.isArray(parsed.ast) || parsed.ast.type !== 'select')
+          rejectOperatorSyntax('TableOperator SQL: SELECT読取のみ対応します。');
+        return { ast: parsed.ast, parsed, tokens };
+      },
+      ({ ast, parsed }, tokens) => {
+        if (write) preflightWriteExpressions(ast);
+        authorizeOperatorConstruction(
+          registeredFunctions,
+          ast,
+          operatorDefinitionTables(document, 'last'),
+          tokens,
+          leading,
+          parsed,
+        );
+      },
+      ({ ast, parsed, tokens }) => {
+        const native = construct();
+        if (native.outcome !== 'constructed') return native;
+        constructed = native;
+        if (parsed) {
+          // Use the public alias binding, then supply metadata only. The
+          // admitted public compiler does not use the connection at all.
+          const tables = operatorTables(db, document);
+          compileOperatorRead(db, document, text, {
+            tree: parsed,
+            tokens,
+            tables,
+            functionNames: tokens.some((token) => token.text === '(')
+              ? registeredFunctions()
+              : new Set(),
+          });
+        } else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
+        return native;
+      },
+    );
+  } catch (error) {
+    if (error instanceof OperatorSqlSyntax) return construct();
+    // Only a marked first refusal is constructor evidence. The shared stack
+    // guard has already tagged any resource error; never search past an error.
+    if (constructed && error instanceof Error && !operatorRefusalKind(error)) return constructed;
+    throw error;
+  }
+}
+
+type OperatorRouteResolver = (name: string) => OperatorFromRoute;
+
+// This is the same pass used for a statement and for a render-only legacy
+// expression. FROM sites and the qualifier chains never travel in SQL data.
+function renderReadTokens(
+  text: string,
+  resolve: OperatorRouteResolver,
+  outer: readonly OperatorRenderScope[],
+  statement: boolean,
 ) {
-  const tokens = tokenize(translated.text);
-  if (!['SELECT', 'WITH'].includes(word(tokens[0])))
+  const tokens = tokenize(text);
+  if (statement && !['SELECT', 'WITH'].includes(word(tokens[0])))
     throw new Error('TableOperator SQL: SELECT読取のみ対応します。');
   const ctes = new Set<string>();
   // A WITH item is name [(output columns)] AS [NOT MATERIALIZED] (query).
@@ -251,9 +691,6 @@ function resolveTranslatedOperatorRead(
     }
     return names;
   }
-  const sources: string[] = [];
-  const remote: ResolvedRemoteRead[] = [];
-  let connection: string | undefined;
   const scopes: {
     from: boolean;
     expect: boolean;
@@ -261,7 +698,7 @@ function resolveTranslatedOperatorRead(
     ctes: Set<string>;
     joinGroup?: boolean;
   }[] = [{ from: false, expect: false, names: new Map(), ctes: new Set() }];
-  const qualifiers: { index: number; scopes: typeof scopes }[] = [];
+  const qualifiers: { index: number; scopes: readonly OperatorRenderScope[] }[] = [];
   const ends = new Set([
     'WHERE',
     'GROUP',
@@ -331,48 +768,16 @@ function resolveTranslatedOperatorRead(
       scope.expect = true;
       continue;
     }
-    if (tokens[i + 1] === '.' && identifier(t)) qualifiers.push({ index: i, scopes: [...scopes] });
+    if (tokens[i + 1] === '.' && identifier(t))
+      qualifiers.push({ index: i, scopes: [...outer, ...scopes] });
     if (!scope.expect) continue;
     if (!identifier(t) || tokens[i + 1] === '.')
       throw new Error('TableOperator SQL: 定義された単一DBのテーブルIDのみ指定できます。');
     const name = idText(t).toUpperCase();
-    let replacement: string | null = null;
-    let implicitQualifier: string | null = null;
-    if (!scopes.some((query) => query.ctes.has(name))) {
-      const table = tables.get(name);
-      if (!table)
-        throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + idText(t));
-      const target = table.attributes.DB || '';
-      if (connection !== undefined && connection !== target)
-        throw new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
-      connection = target;
-      sources.push(table.id);
-      if (target) {
-        let resolved = remote.find((item) => item.table.id === table.id);
-        if (!resolved) {
-          const ref = resolveSubDbTable(db, document, table);
-          if (
-            remote.some(
-              (item) =>
-                item.schema === ref.schema &&
-                item.physical.toLowerCase() === ref.physical.toLowerCase(),
-            )
-          )
-            throw new Error(
-              'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
-            );
-          const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
-          const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-          if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
-            fields.push(counter);
-          resolved = { schema: ref.schema, physical: ref.physical, fields, table };
-          remote.push(resolved);
-        }
-        replacement = quote(resolved.schema) + '.' + quote(resolved.physical);
-        implicitQualifier = quote(table.id);
-      } else replacement = quote(physicalTable(db, document.id, table.id));
-      tokens[i] = replacement;
-    }
+    const route =
+      scopes.some((query) => query.ctes.has(name)) || outer.some((query) => query.ctes.has(name))
+        ? undefined
+        : resolve(idText(t));
     // SQLite hides the original table name when an alias is supplied. A CTE or
     // alias with the same name must mask a physical table, including in subqueries.
     let aliasAt = i + 1;
@@ -398,9 +803,9 @@ function resolveTranslatedOperatorRead(
     // schema.table.*. Give implicit remote relations their logical table name as
     // an alias, so both wildcards and ordinary qualifiers survive physical-name
     // collisions with other relations' aliases. Explicit aliases are unchanged.
-    if (!alias && implicitQualifier && replacement)
-      tokens[i] = replacement + ' AS ' + implicitQualifier;
-    scope.names.set(alias ?? name, alias ? null : (implicitQualifier ?? replacement));
+    const rendered = route && fromSpelling(route, !!alias);
+    if (rendered) tokens[i] = rendered.root;
+    scope.names.set(alias ?? name, rendered?.qualifier ?? null);
     scope.expect = false;
   }
   if (scopes.length !== 1 || scopes[0]!.expect)
@@ -418,12 +823,233 @@ function resolveTranslatedOperatorRead(
       }
     }
   }
-  const main = tokens.find((t) => word(t) === 'SELECT');
-  if (!main) throw new Error('TableOperator SQL: SELECTが必要です。');
+  if (statement && !tokens.some((token) => word(token) === 'SELECT'))
+    throw new Error('TableOperator SQL: SELECTが必要です。');
+  return { sql: tokens.join(' '), ctes: [...ctes] };
+}
+
+/** Render-only adapter. The caller supplies the enclosing FROM bindings. */
+export function renderOperatorReadExpression(
+  text: string,
+  resolve: OperatorRouteResolver,
+  outer: readonly OperatorRenderScope[],
+) {
+  return renderReadTokens(text, resolve, outer, false).sql;
+}
+
+function operatorReadRoutes(
+  db: DatabaseSync,
+  document: ModelDocument,
+  tables: ReadonlyMap<string, ModelTable>,
+) {
+  const sources: string[] = [];
+  const remote: ResolvedRemoteRead[] = [];
+  let connection: string | undefined;
+  const resolve = (name: string) => {
+    const table = tables.get(name.toUpperCase());
+    if (!table)
+      throw new Error('TableOperator SQL: 定義されていないテーブル/外部依存です: ' + name);
+    const target = table.attributes.DB || '';
+    if (connection !== undefined && connection !== target) throw crossDatabaseRead(table);
+    connection = target;
+    sources.push(table.id);
+    if (!target) {
+      const physical = physicalTable(db, document.id, table.id);
+      return { root: quote(physical), schema: 'main', physical };
+    }
+    let resolved = remote.find((item) => item.table.id === table.id);
+    if (!resolved) {
+      const ref = resolveSubDbTable(db, document, table);
+      if (
+        remote.some(
+          (item) =>
+            item.schema === ref.schema &&
+            item.physical.toLowerCase() === ref.physical.toLowerCase(),
+        )
+      )
+        throw new Error(
+          'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
+        );
+      const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
+      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
+      if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
+        fields.push(counter);
+      resolved = { schema: ref.schema, physical: ref.physical, fields, table };
+      remote.push(resolved);
+    }
+    return {
+      root: quote(resolved.schema) + '.' + quote(resolved.physical),
+      implicitQualifier: quote(table.id),
+      schema: resolved.schema,
+      physical: resolved.physical,
+    };
+  };
+  return { resolve, sources, remote };
+}
+
+function crossDatabaseRead(table: ModelTable) {
+  return new Error('TableOperator SQL: 異なるDBを含む問合せは実行できません: ' + table.id);
+}
+
+function resolveTranslatedOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  translated: TranslatedReadSql,
+  tables = operatorTables(db, document),
+) {
+  const { resolve, sources, remote } = operatorReadRoutes(db, document, tables);
+  const rendered = renderReadTokens(translated.text, resolve, [], true);
   if (!sources.length) throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
-  const sql = tokens.join(' ');
   const { decimalByName, decimalByPosition } = translated;
-  return { sql, sources, ctes: [...ctes], remote, decimalByName, decimalByPosition };
+  return { ...rendered, sources, remote, decimalByName, decimalByPosition };
+}
+
+/** Unexposed layout compiler. Release only an authorized plan or a
+ * source-proven diagnostic, never executable SQL for a rejected layout. */
+export function compileDerbyOperatorRead(
+  db: DatabaseSync,
+  document: ModelDocument,
+  text: string,
+  input: SqlInput = { kind: 'read', text },
+  inspection?: BoundOperatorRead,
+  statement?: { selectedDatabase?: string; lowerDecimalReal?: boolean; verifyAll?: boolean },
+) {
+  const tables = operatorTables(db, document);
+  const routes = operatorReadRoutes(db, document, tables);
+  const physical = new Map<ModelTable, OperatorFromRoute>();
+  const reads = new Map<OperatorFromRoute, Set<string>>();
+  const route = (name: string) => {
+    const table = tables.get(name.toUpperCase());
+    const known = table && physical.get(table);
+    if (known) return known;
+    const target = routes.resolve(name);
+    const columns = db
+      .prepare(`PRAGMA ${quote(target.schema)}.table_xinfo(${quote(target.physical)})`)
+      .all()
+      .filter((column) => Number(column.hidden) !== 1)
+      .map((column) => String(column.name));
+    if (!columns.length) throw Error('TableOperator SQL: 読取りスキーマを解決できません。');
+    const installed = { ...target, columns };
+    physical.set(table!, installed);
+    return installed;
+  };
+  // The render-only legacy view can refer to a differently exposed alias;
+  // it is not part of the set of reads authorized for execution.
+  const legacy = operatorReadRoutes(db, document, tables);
+  const legacyHost = {
+    route,
+    legacyRoute: legacy.resolve,
+    renderName: (expr: string, scopes: readonly OperatorRenderScope[]) =>
+      renderOperatorReadExpression(expr, legacy.resolve, scopes),
+    read: (target: OperatorFromRoute, fields: readonly string[]) => {
+      const requested = reads.get(target) ?? new Set<string>();
+      for (const field of fields) requested.add(field);
+      reads.set(target, requested);
+    },
+  };
+  const authorizeReads = () => {
+    // Trusted metadata-only probes check installed fields, view dependencies
+    // and credentials. No target SQL is prepared, even for invalid queries.
+    if (!reads.size) return;
+    try {
+      withOperatorReadAuthorization(
+        db,
+        document,
+        () => {
+          for (const [target, fields] of reads)
+            db.prepare(
+              `SELECT ${[...fields].map((field) => 'source.' + quote(field)).join(', ') || '1'} FROM ${target.root} AS source`,
+            );
+        },
+        [],
+        undefined,
+        routes.remote,
+      );
+    } catch (error) {
+      if (!statement) throw error;
+      // Failed proof of authority outranks a bound lookup/layout diagnostic.
+      throw terminalHostError(
+        new Error(
+          `TableOperator SQL: 列型を解決できません: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        ),
+      );
+    }
+  };
+  const names = new Set<string>();
+  const positions: boolean[] = [];
+  let layout;
+  let authorizeIncompleteRead: (() => void) | undefined;
+  try {
+    layout = compileTypedOperatorLayout(
+      text,
+      input,
+      tables,
+      legacyHost,
+      () => {
+        assertGuestOperatorFunctions(db, text);
+        validateOperatorRead(text);
+      },
+      (tree, tokens) => {
+        authorizeIncompleteRead = authorizeOperatorConstruction(
+          () => guestOperatorFunctionNames(db),
+          tree.ast,
+          tables,
+          tokens,
+          0,
+          tree,
+          statement && {
+            db,
+            document,
+            selectedDatabase: statement.selectedDatabase,
+            installed: false,
+            derbyLayout: true,
+          },
+        );
+        // Keep T1's fail-closed admission for an early refusal or a shape
+        // whose normalization removes potential reads from the layout view.
+        if (tree.source.erasesReadOperands) {
+          authorizeIncompleteRead?.();
+          authorizeIncompleteRead = undefined;
+        }
+      },
+      (named, ordinal) => {
+        for (const [name, kind] of named) if (kind === 'decimal') names.add(name);
+        for (const kind of ordinal) positions.push(kind === 'decimal');
+      },
+      inspection,
+      statement && {
+        verifyAll: statement.verifyAll ?? true,
+        lowerDecimalReal: statement.lowerDecimalReal,
+      },
+    );
+    if (layout.incompleteReadSet) authorizeIncompleteRead?.();
+  } catch (error) {
+    if (operatorStatementRefusal(error)?.kind === 'source-illegal') authorizeIncompleteRead?.();
+    throw error;
+  } finally {
+    authorizeReads();
+  }
+  if (!routes.sources.length)
+    throw new Error('TableOperator SQL: 定義された参照テーブルが必要です。');
+  if (layout.diagnostic)
+    return {
+      kind: 'source-illegal',
+      diagnostic: layout.diagnostic,
+      ordinals: layout.ordinals,
+    } as const;
+  const rendered = renderReadTokens(layout.text, route, [], true);
+  return {
+    kind: 'query',
+    query: {
+      ...rendered,
+      sources: routes.sources,
+      remote: routes.remote,
+      decimalByName: names,
+      decimalByPosition: positions,
+    },
+    ordinals: layout.ordinals,
+  } as const;
 }
 
 export function observeUnparsedDecimalReads(

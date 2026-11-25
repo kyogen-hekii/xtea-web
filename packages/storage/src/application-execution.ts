@@ -3,6 +3,7 @@ import {
   type EvaluatorProgramRequest,
   type EvaluatorRequest,
 } from './application-table-evaluator';
+import { ownerEvaluatorBoundary } from './application-evaluator-environment';
 import { randomUUID } from 'node:crypto';
 import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
@@ -23,6 +24,7 @@ import {
   inputPromptParameters,
   applyInputPrompt,
   xf100SelectionMode,
+  xf100ListsOnOpen,
   xf100ReturnTo,
   isLongTransfer,
   optionTokens,
@@ -47,10 +49,15 @@ import {
   sourceField,
   reportDefinition,
   type BatchDialog,
+  type AppAggregate,
+  type AggregateWrite,
+  type AggregateRemovalApprovalDialog,
+  type RetainedAggregateRemovalReply,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
   type ModelDocument,
+  type ModelFunction,
   type ScriptParameters,
   type ScriptDialog,
   type ModelField,
@@ -61,17 +68,45 @@ import {
   xf000Environment,
   type InitialReturnEdits,
 } from './application-script-environment';
+import { OwnerClose, OwnerCloseBridge, type OwnerCloseRoute } from './application-owner-close';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionCheckpointAuthority,
+  TransactionCheckpointOutcome,
+  TransactionFault,
+  TransactionOwner,
+} from './application-transaction-coordinator';
+import type {
+  WorkspaceCommitReceipt,
+  WorkspaceMergeConflict,
+  WorkspaceEpoch,
+} from './application-workspace-port';
+import { authorizeConnection } from './connection-authorization';
+import { operatorInputLimit } from './application-operator-input';
 import { xf000TimerProgram } from './application-script-syntax';
 import {
   functionStartIssues,
   scriptFunctionsText,
   startScriptSource,
 } from './application-script-source';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  bindOperatorStatementLog,
+  dispatchTableOperator,
+  executeTableOperator,
+  operatorStatementTurn,
+  type OperatorRequest,
+  type OperatorStatementTurn,
+  type TableOperatorConstruction,
+  type TableOperatorConstructionRequest,
+  type TableOperatorConstructionReceiver,
+} from './application-table-operator';
+import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { missingReferenceValue } from './application-record-values';
 import { validateHeaderKeyDialogValue } from './application-header-key-input';
 import {
   bindSession,
+  runtimeApplication,
+  runtimeSession,
   sessionApi,
   restoreRuntimeSession,
   type RuntimeSession,
@@ -90,6 +125,8 @@ import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
   applicationListAsync,
+  applicationBorrowedListAsync,
+  type BorrowedListCursor,
   applicationBatchRows,
   applicationValidateBatchRows,
   applicationPersistBatchRow,
@@ -101,8 +138,11 @@ import {
   RecordInvocation,
   HeaderInvocation,
   AggregateFrame,
+  AggregateDeleteVeto,
   AggregateStorageWriteError,
+  isAggregateCheckDiagnostic,
   loadAggregateAsync,
+  loadBorrowedAggregateAsync,
   applicationFieldOptions,
   validateAggregateAdditionDraft,
   aggregateSqlChanges,
@@ -114,17 +154,20 @@ import {
   isTransactionCheckpointProhibited,
   beginTransactionPreview,
   beginRejectedWriteTail,
+  projectRetainedCheck,
 } from './application-transaction-preview';
 import {
   isOfferProjection,
   primitiveGuestString,
   projectOffer,
   readGuestError,
+  RegisteredOfferProjection,
 } from './application-offer-projection';
 import { CheckList } from './application-check-list';
 import { ProtectedFieldReadError } from './application-reference-table';
 import {
   isRuleBodyError,
+  ListReferReadError,
   RuleExecution,
   RuleScriptError,
   RuleVMError,
@@ -213,6 +256,2944 @@ export type ExecutionFrameObserver = {
   leave: (frame: ExecutionFrame) => void;
 };
 
+function readXf000Snapshot(
+  db: DatabaseSync | undefined,
+  vm: QuickJSContext,
+  command: (action: string) => QuickJSHandle,
+  updates: readonly string[],
+  projection?: RegisteredOfferProjection,
+) {
+  const read = () => {
+    for (const update of updates) if (update) command(update).dispose();
+    using result = command('result');
+    return JSON.parse(primitiveGuestString(vm, result));
+  };
+  if (projection) return projection.run(read);
+  if (!db) throw terminalHostError(new Error('Missing XF000 snapshot registration.'));
+  return projectOffer(db, read);
+}
+
+type BorrowedXf000Bridges = Readonly<{
+  session: QuickJSHandle;
+  dynamic: QuickJSHandle;
+  control: QuickJSHandle;
+  dispatch: QuickJSHandle;
+  evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
+}>;
+
+/** The XF000 VM bootstrap is also a private host construction seam. No ScriptExecution
+ * entry configures owner-close yet; the harness can exercise it without a legacy root run. */
+export function createXf000VmOwner(
+  vm: QuickJSContext,
+  functionId: string,
+  methods: string[],
+  parameters: ScriptParameters,
+  transfer: MapTransfer | undefined,
+  bridges: readonly QuickJSHandle[],
+  unwrap: (result: ReturnType<QuickJSContext['evalCode']>, label: string) => QuickJSHandle,
+  route?: OwnerCloseRoute & {
+    projection?: RegisteredOfferProjection | (() => RegisteredOfferProjection | undefined);
+  },
+  replay?: Readonly<{
+    db: DatabaseSync;
+    document: ModelDocument;
+    evaluators: TableEvaluators;
+    turn: Parameters<typeof installSqlReplay>[5];
+    statementTurn?: Parameters<typeof installSqlReplay>[6];
+  }>,
+  borrowed?: BorrowedXf000Bridges,
+) {
+  const boundOwner = route?.receiver();
+  const projection = () =>
+    typeof route?.projection === 'function' ? route.projection() : route?.projection;
+  if (
+    borrowed &&
+    (boundOwner?.kind !== 'XF000' ||
+      !boundOwner.transaction ||
+      !route?.withConnection ||
+      !projection() ||
+      replay)
+  )
+    throw terminalHostError(new Error('Invalid borrowed XF000 bridge registration.'));
+  projection()?.assertReceiver(boundOwner, route?.db);
+  const receiver = () => {
+    const live = route?.receiver();
+    if (live !== boundOwner || (live && live.kind !== 'XF000'))
+      throw terminalHostError(new Error('Owner close: incorrect XF000 receiver.'));
+    return live;
+  };
+  const rememberFailure = (error: Error) => {
+    const failure = projection()?.poison(error) ?? error;
+    route?.rememberFailure(failure);
+    return failure;
+  };
+  const close =
+    route &&
+    new OwnerCloseBridge(vm, {
+      ...route,
+      serialization: () => projection()?.serializing === true || route.serialization?.() === true,
+      failure: () => projection()?.failure ?? route.failure?.(),
+      rememberFailure,
+      guard: (signal) => {
+        route.guard(signal);
+        // The borrowed connection check is itself within coordinator.manual.
+        // Do not try to open a second use of the same lease from inside it.
+        if (!route.withConnection) projection()?.authorize();
+      },
+      receiver,
+    });
+  let command: QuickJSHandle | undefined;
+  const privateBridges: QuickJSHandle[] = [];
+  try {
+    const refuse = (operation: string): never => {
+      const error =
+        projection()?.failure ??
+        route?.failure?.() ??
+        terminalHostError(
+          new Error(
+            (projection()
+              ? 'Webの画面表示中・未登録の処理では実行できません: '
+              : 'Owner close: unported bridge: ') + operation,
+          ),
+        );
+      throw rememberFailure(error);
+    };
+    const own = (handle: QuickJSHandle) => {
+      privateBridges.push(handle);
+      return handle;
+    };
+    // Both mint and already issued replay callbacks must pass the construction
+    // policy. The private path never captures the caller's legacy replay turn.
+    if (replay)
+      installSqlReplay(
+        vm,
+        replay.db,
+        replay.document,
+        functionId,
+        replay.evaluators,
+        route ? () => refuse('SQL replay') : replay.turn,
+        route ? undefined : replay.statementTurn,
+      );
+    else if (route)
+      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
+        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
+    else throw new Error('Missing XF000 SQL replay registration.');
+
+    const setters = [...bridges];
+    if (route) {
+      if (setters.length !== 9) throw new Error('Incorrect private XF000 bridge set.');
+      for (const [index, name] of [
+        [0, 'Session'],
+        [2, 'Evaluator'],
+        [3, 'Evaluator compile'],
+        [4, 'executeScript'],
+        [5, 'control'],
+        [8, 'Evaluator recovery'],
+      ] as const)
+        setters[index] = own(vm.newFunction(name, () => refuse(name)));
+      // The private probe cannot use legacy dispatch. Each ported bridge
+      // requires an explicit binding to this borrowed owner.
+      if (borrowed) {
+        setters[0] = borrowed.session;
+        setters[4] = borrowed.dynamic;
+        setters[5] = borrowed.control;
+        if (borrowed.evaluator) {
+          setters[2] = borrowed.evaluator.request;
+          setters[3] = borrowed.evaluator.compile;
+        }
+      }
+      setters[1] = own(
+        vm.newFunction('__table', (request) => {
+          // 4b registers only this synchronous dispatch, on the scratch image.
+          const registered = projection();
+          if (!registered?.serializing) return refuse('TableOperator');
+          try {
+            registered.assertReceiver(receiver());
+            const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
+            return vm.newString(JSON.stringify(registered.table(input, functionId) ?? null));
+          } catch (cause) {
+            throw rememberFailure(terminalHostError(cause));
+          }
+        }),
+      );
+      if (projection()) {
+        setters[6] = own(
+          vm.newFunction('__refuseGuestTransport', (detail) => {
+            return refuse('transport: ' + primitiveGuestString(vm, detail));
+          }),
+        );
+        setters[7] = own(
+          vm.newFunction('__adapterRefusal', (error) => {
+            rememberFailure(terminalHostError(adapterTransferError(vm, error)));
+          }),
+        );
+      }
+    }
+    using factory = unwrap(
+      vm.evalCode(
+        xf000Environment(
+          functionId,
+          methods,
+          parameters,
+          transfer,
+          !!close,
+          !!borrowed,
+          !!borrowed?.evaluator,
+        ),
+      ),
+      'environment',
+    );
+    using setter = close?.createFunction(boundOwner);
+    using refuseSessionTableOperator =
+      close &&
+      vm.newFunction('__refuseSessionTableOperator', () => {
+        const failure = projection()?.failure ?? route?.failure?.();
+        if (failure) throw rememberFailure(failure);
+        // 2c only ports construction classification on a running owner turn.
+        // No private projection may use a Session factory, even to coerce its arguments.
+        const registered = projection();
+        if (borrowed && registered && !registered.serializing) return;
+        throw rememberFailure(
+          terminalHostError(new Error('Owner close: unported Session TableOperator factory.')),
+        );
+      });
+    command = unwrap(
+      vm.callFunction(factory, vm.global, [
+        ...setters,
+        ...(setter ? [setter, refuseSessionTableOperator!] : []),
+        ...(borrowed ? [borrowed.dispatch] : []),
+      ]),
+      'environment',
+    );
+    if (close) {
+      using action = vm.newString('ownerCloseMapWriter');
+      close.bindMapWriter(unwrap(vm.callFunction(command, vm.undefined, action), 'environment'));
+    }
+    const snapshot =
+      route?.projection &&
+      ((...updates: string[]) => {
+        const registered = projection();
+        if (!registered) return refuse('snapshot outside its turn');
+        registered.assertReceiver(receiver());
+        const failure = route.failure?.();
+        if (failure) throw registered.poison(failure);
+        return readXf000Snapshot(
+          route.db,
+          vm,
+          (action) => {
+            using name = vm.newString(action);
+            const result = vm.callFunction(command!, vm.undefined, name);
+            // Some transport callbacks report failures without throwing. Refuse
+            // in this same snapshot, even if the getter caught the guest error.
+            const failure = registered.failure ?? route.failure?.();
+            if (failure) {
+              (result.error ?? result.value).dispose();
+              throw registered.poison(failure);
+            }
+            return unwrap(result, action);
+          },
+          updates,
+          registered,
+        );
+      });
+    return { command, close, snapshot };
+  } catch (error) {
+    command?.dispose();
+    close?.dispose();
+    throw error;
+  } finally {
+    for (const handle of privateBridges) handle.dispose();
+  }
+}
+
+type BorrowedReturn = {
+  parameters: ScriptParameters;
+  returnMap: ScriptParameters;
+  graph: MapTransfer;
+  normalErrorReturn: boolean;
+};
+
+type BorrowedFrame = Readonly<{
+  id: string;
+  owner: TransactionOwner;
+  functionId: string;
+  depth: number;
+  /** A retained CHECK cannot rebind its live field VM to another SQLite connection yet. */
+  checkView?: DatabaseSync;
+  /** XF000 admission pins the view's statement policy, including its absence. */
+  statements?: Readonly<{ turn?: OperatorStatementTurn }>;
+}>;
+type RetainedCheckControls = Readonly<{
+  validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
+  callXf000: (
+    functionId: string,
+    parameters?: ScriptParameters,
+    transfer?: MapTransfer,
+  ) => Promise<BorrowedReturn>;
+  commit: () => Promise<void>;
+  rewind: () => void;
+}>;
+type RetainedCheckProgram<T> = Readonly<{
+  /** XF110 supplies the main flag, not the SubList reply; never derive it from a Map. */
+  isClosing: () => boolean;
+  validate: (controls: RetainedCheckControls) => Promise<void>;
+  offer: () => T;
+}>;
+type RetainedCheckResult<T> =
+  | { kind: 'checked'; offer: T }
+  | { kind: 'closed'; result: BorrowedReturn }
+  | { kind: 'refused'; error: StorageError };
+type RetainedAggregateAction =
+  | { kind: 'save'; input: () => AggregateWrite }
+  | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
+  | {
+      kind: 'remove';
+      source?: string;
+      input: () => { aggregate: AggregateWrite; rowIndex: number };
+    }
+  | { kind: 'exit' }
+  | { kind: 'menu' };
+type RetainedAggregateActionResult =
+  | { kind: 'closed'; result: BorrowedReturn }
+  | { kind: 'declined' }
+  | { kind: 'refused'; error: StorageError }
+  | {
+      kind: 'removal';
+      approved: boolean;
+      offer: AppAggregate;
+      input: AggregateWrite;
+      error?: StorageError;
+    }
+  | { kind: 'vetoed'; error: AggregateDeleteVeto; closeOnly: boolean; offer: AppAggregate };
+
+type RegisterRetainedCheck = (
+  main: OwnerClose,
+  sublist?: OwnerClose,
+) => Readonly<{
+  rules: RuleExecution;
+  run: <T>(program: RetainedCheckProgram<T>) => Promise<RetainedCheckResult<T>>;
+  retainAggregate: (
+    frame: AggregateFrame,
+    isClosing: () => boolean,
+  ) => (action: RetainedAggregateAction) => Promise<RetainedAggregateActionResult>;
+  close: () => void;
+}>;
+type BorrowedConsoleMode = 'console' | 'now' | 'schedule';
+type BorrowedConsoleClock = Readonly<{ now: () => number; timeZone: string }>;
+type BorrowedTimerAction =
+  | Readonly<{
+      kind: 'start';
+      time?: string;
+      repeat?: boolean;
+      runNow?: boolean;
+      runOnOffDays?: boolean;
+    }>
+  | Readonly<{ kind: 'due'; generation: number; target: number }>
+  | Readonly<{ kind: 'stop' | 'exit' | 'menu' | 'window' }>;
+
+/** Test-port presentation/transport, never a public execution reply. The
+ * offer object identifies an exact console and step, not a function ID. */
+export type BorrowedConsoleOffer = Readonly<{
+  id: string;
+  functionId: string;
+  stepId: string;
+  mode: BorrowedConsoleMode;
+  title: string;
+  visible: boolean;
+  executed: boolean;
+  canStart: boolean;
+  lines: readonly string[];
+  schedule?: Readonly<ConsoleSchedule>;
+}>;
+type BorrowedConsole = {
+  mode: BorrowedConsoleMode;
+  clock: BorrowedConsoleClock;
+  modal: ReturnType<typeof deferred<BorrowedReturn>>;
+  calendar: Pick<RuntimeSession, 'calendarConfigured' | 'offDates'>;
+  visible: boolean;
+  executed: boolean;
+  canStart: boolean;
+  lines: string[];
+  schedule?: ConsoleSchedule;
+};
+type TimerStep = Readonly<{ action: BorrowedTimerAction; schedule?: ConsoleSchedule }>;
+/** Host-only wait registration. The offer stays stable when an idle console
+ * lends its turn; the port's retained epoch does not. */
+type ConsoleWait = { frame: BorrowedFrame; stepId: string; epoch?: WorkspaceEpoch };
+type ParkedConsole = Readonly<{
+  offer: BorrowedConsoleOffer;
+  wait?: ConsoleWait;
+  prepare: (action: BorrowedTimerAction) => TimerStep;
+  admit: (lender?: ConsoleWait) => Error | undefined;
+  next: ReturnType<typeof deferred<TimerStep | undefined>>;
+}>;
+type BorrowedChildAdapter = (
+  fn: ModelFunction,
+  frame: BorrowedFrame,
+  parameters: ScriptParameters,
+  transfer: MapTransfer | undefined,
+  registerRetainedCheck: RegisterRetainedCheck,
+) => BorrowedReturn | Promise<BorrowedReturn>;
+type BorrowedControl = { action: string; args: unknown[] };
+type SelectionQuery = Omit<
+  Parameters<typeof applicationList>[2],
+  'readSnapshot' | 'initialFilters' | 'parameters' | 'pagedRead'
+>;
+type BorrowedSelectionReply =
+  | { action: 'search'; operationId: string; query: SelectionQuery }
+  | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'close' };
+
+type BorrowedSelectionTurn = Readonly<{
+  functionId: string;
+  stepId: string;
+  phase: 'initial-read-more' | 'main';
+  metadata: ReturnType<typeof applicationFilterMetadata>;
+  page?: ReturnType<typeof applicationList>;
+  message?: string;
+  diagnostic?: string;
+  selectable: readonly Pick<AppRecord, 'key' | 'revision'>[];
+}>;
+type BorrowedRequest =
+  | { action: 'construct'; request: TableOperatorConstructionRequest }
+  | { action: 'execute'; receiver: TableOperatorConstructionReceiver; request: OperatorRequest }
+  | { action: 'order'; length: number }
+  | { action: 'routeClose' | 'latch' | 'dispatchCatch' };
+
+type BorrowedXf000Options = Readonly<{
+  document: ModelDocument;
+  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  classifyOperator: (
+    view: DatabaseSync,
+    document: ModelDocument,
+    request: TableOperatorConstructionRequest,
+  ) => TableOperatorConstruction;
+  /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
+  selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
+  childAdapters?: Readonly<
+    Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
+  >;
+  /** Host-only clock/due transport. A borrowed graph without it cannot open a timer. */
+  consoleClock?: BorrowedConsoleClock;
+  /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
+  authorize: (
+    phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer' | 'approval',
+    functionId: string,
+    conflict?: WorkspaceMergeConflict,
+  ) => void;
+}>;
+
+type BorrowedTurnOutcome =
+  | { kind: 'returned'; result: BorrowedReturn }
+  | { kind: 'console'; console: BorrowedConsoleOffer }
+  | { kind: 'timer-finished'; consoleId: string }
+  | {
+      kind: 'removal-approval';
+      pending: { stepId: string; dialog: AggregateRemovalApprovalDialog };
+    }
+  | { kind: 'merge-conflict'; conflict: WorkspaceMergeConflict; message: string }
+  | { kind: 'failed'; error: Error };
+
+export type BorrowedXf000Outcome = Readonly<BorrowedTurnOutcome> & {
+  readonly diagnostics: readonly string[];
+  readonly logs: readonly string[];
+  readonly receipts: readonly WorkspaceCommitReceipt[];
+};
+
+type BorrowedDelivery = Readonly<{
+  outcome: BorrowedXf000Outcome;
+  functions: readonly string[];
+  conflictFunction?: string;
+}>;
+
+type ParkedXf000Checkpoint = {
+  frame: BorrowedFrame;
+  conflict: WorkspaceMergeConflict;
+  continuation: ReturnType<typeof deferred<void>>;
+};
+
+/** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
+class NativeFunctionDispatchError extends Error {}
+
+const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const unportedBorrow = (api: string) =>
+  terminalHostError(new Error('Owner close: unported borrowed XF000 bridge: ' + api));
+
+/** Private XF000 owner turns. Neither ScriptExecution nor any store/HTTP entry
+ * constructs this graph. The coordinator owns rights/epochs; the live VM stack
+ * owns the continuation. A modal return may leave a dormant timer VM but
+ * never an active borrow, and does not end the Session. */
+export class BorrowedXf000Execution {
+  readonly #options: BorrowedXf000Options;
+  readonly #initial = deferred<BorrowedDelivery>();
+  #next = this.#initial;
+  #started = false;
+  #rootFinished = false;
+  #parked?: ParkedXf000Checkpoint;
+  #removalApproval?: Readonly<{
+    frame: BorrowedFrame;
+    step: { stepId: string; approvalId: string; revision: string; epoch: WorkspaceEpoch };
+    current: () => boolean;
+    continuation: ReturnType<typeof deferred<boolean>>;
+  }>;
+  #consoles = new Map<string, ParkedConsole>();
+  #consoleReplies = new Map<
+    BorrowedConsoleOffer,
+    { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
+  >();
+  // A returned Map can incorporate an adopted child Map, and the common
+  // logs/receipts can include earlier owners. Snapshot the contributor set at
+  // emission, not at replay (when more children may have run).
+  readonly #contentFunctions = new Set<string>();
+  #timerGeneration = 0;
+  #retries = new Map<
+    string,
+    {
+      frame: BorrowedFrame;
+      conflict: WorkspaceMergeConflict;
+      result: Promise<BorrowedDelivery>;
+    }
+  >();
+  #failure?: Error;
+  #cleanupFailure?: Error;
+  #operations = 0;
+  #diagnostics: string[] = [];
+  #logs: string[] = [];
+  #receipts: WorkspaceCommitReceipt[] = [];
+  #preparedAggregateReturns = new WeakMap<object, string>();
+  readonly #parameters: ScriptParameters;
+
+  constructor(
+    options: BorrowedXf000Options,
+    private readonly functionId: string,
+    parameters: ScriptParameters = {},
+  ) {
+    this.#options = Object.freeze({
+      ...options,
+      consoleClock: options.consoleClock && Object.freeze({ ...options.consoleClock }),
+      childAdapters: Object.freeze({ ...options.childAdapters }),
+    });
+    this.#parameters = readCallWireParameters(parameters);
+  }
+
+  start() {
+    if (this.#started) this.#options.authorize('replay', this.functionId);
+    else {
+      this.#started = true;
+      void this.#run();
+    }
+    return this.#deliver(this.#initial.promise, this.functionId);
+  }
+
+  #deliver(
+    pending: Promise<BorrowedDelivery>,
+    functionId: string,
+    requestConflict?: WorkspaceMergeConflict,
+  ) {
+    return pending.then(({ outcome, functions, conflictFunction }) => {
+      const { authorize } = this.#options;
+      // Delivery is separately authorized, even when the request was admitted
+      // before a revoke. Denying the reader does not poison or resume the VM.
+      if (requestConflict) authorize('replay', functionId, requestConflict);
+      const ids = new Set([functionId, ...functions]);
+      for (const id of ids)
+        authorize(
+          'replay',
+          id,
+          outcome.kind === 'merge-conflict' && id === conflictFunction
+            ? outcome.conflict
+            : undefined,
+        );
+      return outcome;
+    });
+  }
+
+  consoleOffers() {
+    const offers = [...this.#consoles.values()].filter(({ wait }) => !wait || wait.epoch);
+    if (offers.length) {
+      this.#options.authorize('replay', this.functionId);
+      for (const id of this.#contentFunctions)
+        if (id !== this.functionId) this.#options.authorize('replay', id);
+    }
+    return offers.map(({ offer }) => offer);
+  }
+
+  replyConsole(offer: BorrowedConsoleOffer, input: BorrowedTimerAction) {
+    const prior = this.#consoleReplies.get(offer);
+    const waiting = this.#consoles.get(offer.id);
+    if (!prior && waiting?.offer !== offer)
+      throw new StorageError('Stale XF000 console step.', 409);
+    this.#options.authorize(prior ? 'replay' : 'timer', offer.functionId);
+    if (prior) {
+      if (!isDeepStrictEqual(prior.action, input))
+        throw new StorageError('Reused XF000 console step.', 409);
+      return this.#deliver(prior.result, offer.functionId);
+    }
+    if (this.#failure) throw this.#failure;
+    const lender = !offer.visible
+      ? [...this.#consoles.values()].find(({ wait }) => wait?.epoch)?.wait
+      : undefined;
+    if (!offer.visible && !lender && !this.#rootFinished)
+      throw new StorageError('XF000 console turn is busy.', 409);
+    if (lender) this.#options.authorize('dispatch', lender.frame.functionId);
+    const action = Object.freeze({ ...input });
+    const step = waiting!.prepare(action);
+    // Admission and authorization precede input and guest code. A competing
+    // Session turn cannot consume this offer, even if the clock is already due.
+    const failure = waiting!.admit(lender);
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
+    this.#consoleReplies.set(offer, { action, result });
+    // An older reply can contain the next offer. A WeakMap would still keep
+    // the entire resulting chain alive through the initial, replayable reply.
+    if (this.#consoleReplies.size > 64)
+      this.#consoleReplies.delete(this.#consoleReplies.keys().next().value!);
+    this.#consoles.delete(offer.id);
+    if (failure) waiting!.next.reject(failure);
+    else waiting!.next.resolve(step);
+    return this.#deliver(result, offer.functionId);
+  }
+
+  /** Private reply to the exact one-shot owner/row/epoch offer. No draft is
+   * adopted at this boundary, even if a stale caller submits a fresh one. */
+  replyRemovalApproval(reply: RetainedAggregateRemovalReply) {
+    const pending = this.#removalApproval;
+    if (
+      !pending ||
+      this.#failure ||
+      reply.stepId !== pending.step.stepId ||
+      reply.approvalId !== pending.step.approvalId ||
+      reply.revision !== pending.step.revision ||
+      !pending.current()
+    )
+      throw new StorageError('明細削除の確認は終了したか、版が変更されています。', 409);
+    this.#options.authorize('approval', pending.frame.functionId);
+    // Schema output is data-only. Do not invoke a choice getter while the
+    // epoch is parked, including on an otherwise matching stale reply.
+    const approve = Object.getOwnPropertyDescriptor(reply, 'approve')?.value as unknown;
+    if (typeof approve !== 'boolean')
+      throw new StorageError('明細削除の確認を選択してください。', 422);
+    const resumed = this.#options.coordinator.resume(pending.frame.owner, pending.step);
+    if (resumed.kind === 'refused')
+      throw new StorageError('明細削除の確認を再開できません: ' + resumed.reason, 409);
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
+    this.#removalApproval = undefined;
+    if (resumed.kind === 'resumed') pending.continuation.resolve(approve);
+    else pending.continuation.reject(this.#outcomeError('removal approval', resumed));
+    return this.#deliver(result, pending.frame.functionId);
+  }
+
+  retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
+    // Unauthorized readers/retries must not consume the continuation or poison
+    // the legitimate owner's VM. An opaque stored conflict alone grants nothing.
+    const prior = this.#retries.get(retryId);
+    const parked = this.#parked;
+    if (prior) {
+      if (prior.conflict !== conflict) throw new StorageError('Reused XF000 retry ID.', 409);
+      this.#options.authorize('replay', prior.frame.functionId, conflict);
+      return this.#deliver(prior.result, prior.frame.functionId, conflict);
+    }
+    if (!parked || parked.conflict !== conflict)
+      throw new StorageError('Stale XF000 checkpoint retry.', 409);
+    this.#options.authorize('retry', parked.frame.functionId, conflict);
+    const outcome = this.#options.coordinator.retryCheckpoint(
+      parked.frame.owner,
+      retryId,
+      conflict,
+      (view) => {
+        // Resolution authority isn't commit authority and the port may have
+        // reacquired a different view. Don't enter a guest turn on denial.
+        this.#options.authorize('commit', parked.frame.functionId);
+        this.#assertFrameView(parked.frame, view);
+        this.#assertCommitView(view);
+        return true;
+      },
+    );
+    if (outcome.kind === 'refused')
+      throw new StorageError(
+        'XF000 checkpoint retry refused: ' + outcome.reason,
+        outcome.reason === 'unauthorized' ? 401 : 409,
+      );
+    const result = (this.#next = deferred<BorrowedDelivery>()).promise;
+    this.#retries.set(retryId, { frame: parked.frame, conflict, result });
+    if (outcome.kind === 'merge-conflict') this.#park({ ...parked, conflict: outcome });
+    else {
+      this.#parked = undefined;
+      try {
+        this.#committed(outcome);
+        parked.continuation.resolve();
+      } catch (error) {
+        parked.continuation.reject(this.#terminal(error));
+      }
+    }
+    return this.#deliver(result, parked.frame.functionId, conflict);
+  }
+
+  #emit(outcome: BorrowedTurnOutcome, conflictFunction?: string) {
+    if (outcome.kind === 'failed') {
+      // The failed use-right (including a lent console stack) has been
+      // retired by the coordinator. End the waiters, not their guest rules.
+      for (const waiting of this.#consoles.values()) {
+        if (waiting.wait) waiting.next.reject(outcome.error);
+        else waiting.next.resolve(undefined);
+      }
+      this.#consoles.clear();
+    }
+    this.#next.resolve({
+      outcome: Object.freeze({
+        ...outcome,
+        diagnostics: Object.freeze([...this.#diagnostics]),
+        logs: Object.freeze([...this.#logs]),
+        receipts: Object.freeze([...this.#receipts]),
+      }),
+      functions: [this.functionId, ...this.#contentFunctions],
+      conflictFunction,
+    });
+  }
+
+  #park(parked: ParkedXf000Checkpoint) {
+    this.#parked = parked;
+    this.#emit(
+      {
+        kind: 'merge-conflict',
+        conflict: parked.conflict,
+        message: 'Not committed; pending work retained. ' + parked.conflict.reason,
+      },
+      parked.frame.functionId,
+    );
+  }
+
+  async #run() {
+    try {
+      const result = await this.#invoke(this.functionId, () => this.#parameters);
+      this.#rootFinished = true;
+      this.#emit({ kind: 'returned', result });
+    } catch (error) {
+      this.#rootFinished = true;
+      this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? this.#terminal(error) });
+    }
+  }
+
+  #terminal(error: unknown) {
+    return (this.#failure ??= terminalHostError(error));
+  }
+
+  #outcomeError(action: string, outcome: TransactionFault | { kind: string; reason?: string }) {
+    if ('fault' in outcome) {
+      const { fault, cleanup, receipt } = outcome;
+      if (receipt) this.#receipts.push(receipt);
+      const error = this.#terminal(
+        fault.kind === 'failed'
+          ? fault.cause
+          : new Error('Borrowed XF000 ' + action + ': ownership lost.'),
+      );
+      if (cleanup !== undefined) this.#recordCleanupFailure(error, cleanup);
+      return error;
+    }
+    return this.#terminal(
+      new Error('Borrowed XF000 ' + action + ' refused: ' + (outcome.reason ?? outcome.kind)),
+    );
+  }
+
+  #recordCleanupFailure(error: Error, cleanup: unknown) {
+    this.#cleanupFailure ??= terminalHostError(
+      new AggregateError([error, cleanup], 'Borrowed XF000 fault cleanup failed.'),
+    );
+  }
+
+  #committed(outcome: TransactionCheckpointOutcome) {
+    if (outcome.kind !== 'committed') throw this.#outcomeError('checkpoint', outcome);
+    this.#receipts.push(outcome.receipt);
+  }
+
+  #authorize(phase: 'dispatch' | 'commit', functionId: string) {
+    if (this.#failure) throw this.#failure;
+    try {
+      this.#options.authorize(phase, functionId);
+    } catch (error) {
+      throw this.#terminal(error);
+    }
+  }
+
+  #assertWorkspaceView(view: DatabaseSync) {
+    const { session } = this.#options.coordinator;
+    const state = runtimeSession(view);
+    if (
+      state.id !== session.sessionId ||
+      runtimeApplication(view).document !== this.#options.document ||
+      state.revision !== session.definitionRevision
+    )
+      throw new Error('Borrowed XF000 workspace binding mismatch.');
+  }
+
+  #manual<T>(frame: BorrowedFrame, operation: (view: DatabaseSync) => T) {
+    return this.#options.coordinator.manual(frame.owner, (view) => {
+      this.#assertFrameView(frame, view);
+      return operation(view);
+    });
+  }
+
+  #assertFrameView(frame: BorrowedFrame, view: DatabaseSync) {
+    this.#assertWorkspaceView(view);
+    if (frame.checkView && (frame.checkView !== view || !view.isOpen || !view.isTransaction))
+      throw terminalHostError(new Error('Retained CHECK lost its bound view.'));
+    if (frame.statements && operatorStatementTurn(view) !== frame.statements.turn)
+      throw unportedBorrow('changed XF000 statement policy');
+  }
+
+  async #invoke(
+    functionId: string,
+    parameters: () => ScriptParameters,
+    parent?: BorrowedFrame,
+    transfer?: MapTransfer,
+  ): Promise<BorrowedReturn> {
+    this.#authorize('dispatch', functionId);
+    const { coordinator, document } = this.#options;
+    if (coordinator.session.definitionId !== document.id)
+      throw this.#terminal(new Error('Borrowed XF000 definition mismatch.'));
+    const depth = parent ? parent.depth + 1 : 0;
+    if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
+    const fn = document.functions.find((item) => item.id === functionId);
+    if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
+    this.#contentFunctions.add(fn.id);
+    if (parent?.checkView && fn.type !== 'XF000') throw unportedBorrow('retained CHECK child');
+    const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
+    const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
+    if ((selection && adapter) || (fn.type !== 'XF000' && !selection && (!parent || !adapter)))
+      throw unportedBorrow(fn.type + ' mixed or unregistered frame');
+    const timer =
+      fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
+    // 4c owns the live CHECK lane; it does not admit another modal owner.
+    if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
+      throw unportedBorrow('XF000 console');
+    const issues = functionStartIssues(fn, document);
+    if (issues.length)
+      throw this.#terminal(
+        new Error(issues.map(({ target, message }) => `${target}: ${message}`).join('\n')),
+      );
+    const id = randomUUID();
+    const admission = coordinator.borrow(id, parent?.owner);
+    if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
+    let frame: BorrowedFrame = Object.freeze({
+      id,
+      owner: admission.owner,
+      functionId,
+      depth,
+      checkView: parent?.checkView,
+    });
+    try {
+      const turn = this.#manual(frame, (view) => {
+        if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
+          throw unportedBorrow('legacy transaction scope');
+        authorizeConnection(view);
+        return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
+      });
+      if (fn.type === 'XF000') frame = Object.freeze({ ...frame, statements: { turn } });
+      const input = parameters();
+      if (timer && timer.kind !== 'none')
+        return await this.#openConsole(frame, fn, timer.kind, input, transfer);
+      const result = await (selection
+        ? this.#selection(frame, fn, input, transfer, selection)
+        : adapter
+          ? this.#invokeRetainedAdapter(adapter, fn, frame, input, transfer)
+          : this.#frame(frame, fn, input, transfer));
+      validateReturnMap(result.returnMap, fn.id);
+      this.#returnBorrow(frame);
+      return result;
+    } catch (cause) {
+      const error = this.#terminal(cause);
+      // A coordinator fault may have retired this entire stack already.
+      this.#failFrame(frame, error);
+      throw error;
+    }
+  }
+
+  #failFrame(frame: BorrowedFrame, error: Error) {
+    const { coordinator } = this.#options;
+    if (coordinator.activeEpoch(frame.owner)) {
+      const failed = coordinator.failOwner(frame.owner, { kind: 'failed', cause: error });
+      if (failed.kind === 'terminal' && failed.cleanup !== undefined)
+        this.#recordCleanupFailure(error, failed.cleanup);
+    }
+  }
+
+  #returnBorrow(frame: BorrowedFrame) {
+    const returned = this.#options.coordinator.retire(frame.owner);
+    if (returned.kind !== 'returned') throw this.#outcomeError('return', returned);
+  }
+
+  #rewind(frame: BorrowedFrame) {
+    if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
+    const outcome = this.#options.coordinator.rewind(frame.owner);
+    if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+    if (frame.checkView) this.#manual(frame, authorizeConnection);
+  }
+
+  #assertCommitView(view: DatabaseSync) {
+    assertTransactionCheckpointAllowed(view);
+    authorizeConnection(view);
+  }
+
+  async #commit(
+    frame: BorrowedFrame,
+    authority: TransactionCheckpointAuthority = { kind: 'explicit', permitted: true },
+  ) {
+    this.#authorize('commit', frame.functionId);
+    this.#manual(frame, (view) => this.#assertCommitView(view));
+    const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), authority);
+    if (outcome.kind !== 'merge-conflict') {
+      this.#committed(outcome);
+      return;
+    }
+    const continuation = deferred<void>();
+    this.#park({ frame, conflict: outcome, continuation });
+    // This promise is the original Asyncify control. Do not return, reject or
+    // enter an owner helper at conflict; even an ancestor remains suspended.
+    await continuation.promise;
+  }
+
+  async #invokeRetainedAdapter(
+    adapter: BorrowedChildAdapter,
+    fn: ModelFunction,
+    frame: BorrowedFrame,
+    input: ScriptParameters,
+    transfer?: MapTransfer,
+  ) {
+    let registration: ReturnType<RegisterRetainedCheck> | undefined;
+    let admitting = true;
+    try {
+      return await adapter(fn, frame, input, transfer, (main, sublist) => {
+        if (!admitting || registration)
+          throw terminalHostError(new Error('Retained CHECK frame already registered or expired.'));
+        return (registration = this.#registerRetainedCheck(
+          frame,
+          fn,
+          input,
+          transfer,
+          main,
+          sublist,
+        ));
+      });
+    } finally {
+      admitting = false;
+      registration?.close();
+    }
+  }
+
+  /** One registered rule VM for the lifetime of a retained CHECK adapter.
+   * The caller cannot supply an unrelated/legacy VM as the CHECK program. */
+  #registerRetainedCheck(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    input: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    main: OwnerClose,
+    sublist?: OwnerClose,
+  ): ReturnType<RegisterRetainedCheck> {
+    const { coordinator, document } = this.#options;
+    const owns = (receiver: OwnerClose, kind: OwnerClose['kind']) =>
+      receiver.kind === kind &&
+      receiver.transaction?.coordinator === coordinator &&
+      receiver.transaction.owner === frame.owner;
+    if (
+      !['XF200', 'XF110', 'XF310'].includes(fn.type) ||
+      !owns(main, fn.type) ||
+      (fn.type === 'XF110' ? !sublist || !owns(sublist, 'XF110_SubList') : !!sublist)
+    )
+      throw this.#terminal(new Error('Unregistered retained CHECK owner.'));
+    const db = this.#manual(frame, (view) => {
+      this.#assertCommitView(view);
+      if (!view.isTransaction || TableEvaluators.inOperation(view))
+        throw unportedBorrow('retained CHECK on a legacy SQL scope');
+      return view;
+    });
+    const bound = Object.freeze({ ...frame, checkView: db });
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const rules = new RuleExecution(
+      db,
+      document,
+      fn.id,
+      input,
+      transfer,
+      undefined,
+      { main, sublist },
+      projection,
+    );
+    let active = false;
+    let closed = false;
+    let aggregateRetained = false;
+    let aggregateEnded = false;
+    let closeOnly = false;
+    const idle = () => {
+      if (closed || active || aggregateEnded) {
+        const error = new Error('Retained owner is not idle.');
+        throw aggregateRetained ? this.#terminal(error) : terminalHostError(error);
+      }
+    };
+    const assertNotVetoed = (action: string) => {
+      if (closeOnly)
+        throw this.#terminal(
+          new StorageError(
+            `Web では XF310 の見出し削除が拒否された後の終了待ち状態で ${action} は実行できません。未確定の変更を取り消します。`,
+            422,
+          ),
+        );
+    };
+    return Object.freeze({
+      rules,
+      run: async <T>(program: RetainedCheckProgram<T>) => {
+        idle();
+        assertNotVetoed('CHECK');
+        active = true;
+        try {
+          const result = await this.#retainedCheck(
+            bound,
+            db,
+            rules,
+            projection,
+            main,
+            sublist,
+            program,
+          );
+          if (aggregateRetained && result.kind === 'closed') aggregateEnded = true;
+          return result;
+        } finally {
+          active = false;
+        }
+      },
+      retainAggregate: (aggregate, isClosing) => {
+        idle();
+        if (
+          aggregateRetained ||
+          main.kind !== 'XF310' ||
+          aggregate.rules !== rules ||
+          aggregate.db !== db ||
+          aggregate.functionId !== fn.id ||
+          isClosing()
+        )
+          throw this.#terminal(new Error('Invalid retained XF310 action frame.'));
+        this.#manual(bound, authorizeConnection);
+        aggregateRetained = true;
+        return async (action) => {
+          idle();
+          if (action.kind !== 'exit' && action.kind !== 'menu')
+            assertNotVetoed(
+              action.kind === 'save'
+                ? 'UPDATE'
+                : action.kind === 'remove'
+                  ? 'REMOVE_ROW'
+                  : 'DELETE',
+            );
+          active = true;
+          try {
+            const result =
+              action.kind === 'remove'
+                ? await this.#retainedRemove(
+                    bound,
+                    fn,
+                    aggregate,
+                    projection,
+                    main,
+                    isClosing,
+                    action,
+                  )
+                : await this.#retainedAggregateAction(
+                    bound,
+                    aggregate,
+                    projection,
+                    main,
+                    isClosing,
+                    action,
+                  );
+            if (result.kind === 'closed') aggregateEnded = true;
+            else if (result.kind === 'vetoed') closeOnly = result.closeOnly;
+            return result;
+          } catch (error) {
+            throw this.#terminal(error);
+          } finally {
+            active = false;
+          }
+        };
+      },
+      close: () => {
+        if (closed) return;
+        if (active) throw this.#terminal(new Error('Cannot close an active retained CHECK.'));
+        closed = true;
+        try {
+          projection.close();
+        } finally {
+          rules.close();
+        }
+      },
+    });
+  }
+
+  /** XF310 action tail. The registered frame, not the return code, supplies the
+   * native closing flag. Returning a closed Map never itself settles the SQL. */
+  async #retainedAggregateAction(
+    bound: BorrowedFrame,
+    frame: AggregateFrame,
+    projection: RegisteredOfferProjection,
+    receiver: OwnerClose,
+    isClosing: () => boolean,
+    action: Exclude<RetainedAggregateAction, { kind: 'remove' }>,
+  ): Promise<RetainedAggregateActionResult> {
+    const { db, rules, functionId } = frame;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+    };
+    const rewind = () => {
+      this.#rewind(bound);
+      authorize();
+    };
+    const commit = async () => {
+      await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+      authorize();
+    };
+    const onFault = (error: Error) => {
+      rewind();
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+      this.#diagnostics.push(boundedConsoleText(error.message).text);
+    };
+    const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
+      const maps = projectRetainedCheck(db, projection, () => {
+        const snapshot = rules.snapshotMaps(true, edits);
+        validateReturnMap(snapshot.returnMap, functionId);
+        return snapshot;
+      });
+      return {
+        kind: 'closed',
+        result: { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' },
+      };
+    };
+    authorize();
+    if (action.kind === 'exit' || action.kind === 'menu')
+      return close(action.kind === 'menu' ? { RETURN_TO: 'MENU' } : undefined);
+    if (action.kind === 'delete') {
+      const confirmed = await action.confirm();
+      authorize();
+      if (!confirmed) return { kind: 'declined' };
+    }
+    let recover: (() => void) | undefined;
+    let reachedWrite = false;
+    let statementRejected = false;
+    let ending: Awaited<ReturnType<AggregateFrame['writeRetained']>>;
+    try {
+      const input = action.input();
+      authorize();
+      ending = await frame.writeRetained(
+        action.kind,
+        input,
+        {
+          beforePersistence: () => {
+            reachedWrite = true;
+          },
+          onReferenceFault: (error) => {
+            if (!isRuleBodyError(error) || isTerminalHostError(error) || projection.failure)
+              throw error;
+            onFault(error);
+          },
+          onStatementRejected: (error) => {
+            statementRejected = true;
+            onFault(error);
+          },
+        },
+        (work) => {
+          recover = work;
+        },
+      );
+    } catch (error) {
+      if (this.#failure || projection.failure || isTerminalHostError(error))
+        throw this.#failure ?? projection.failure ?? error;
+      authorize();
+      if (error instanceof AggregateDeleteVeto && action.kind === 'delete') {
+        // XF310:1942–1946: the veto discards detail AD and prior pending
+        // caller SQL but is not an owner return. Only new actions are gated.
+        rewind();
+        const offer = projectRetainedCheck(db, projection, () => {
+          recover?.();
+          return frame.restore();
+        });
+        return { kind: 'vetoed', error, closeOnly: isClosing() || statementRejected, offer };
+      }
+      if (isRuleBodyError(error)) {
+        // No offer reconciliation is run for an ended owner.
+        onFault(error);
+        return close();
+      }
+      if (reachedWrite || !(error instanceof StorageError) || ![409, 422].includes(error.status))
+        throw error;
+      const diagnostic = isAggregateCheckDiagnostic(error);
+      if (isClosing()) {
+        if (!diagnostic) throw error; // A Web admission refusal is not a native action tail.
+        rewind();
+        return close();
+      }
+      projectRetainedCheck(db, projection, () => recover?.());
+      if (diagnostic) {
+        projectRetainedCheck(db, projection, () =>
+          validateReturnMap(rules.snapshotMaps(true).returnMap, functionId),
+        );
+        await commit(); // Native update validation can reach the tail without any generated write.
+      }
+      return { kind: 'refused', error };
+    }
+    authorize();
+    if (ending === 'head-rejected') {
+      // UPDATE's count branch rewound and set closing; its enclosing tail
+      // also rolls back. DELETE ends at its count branch (1756/1764 vs 1942).
+      if (action.kind === 'save') rewind();
+      return close();
+    }
+    // :1752 stamps 20 once AU has returned, even if :1764 rolls back.
+    // DELETE instead always checkpoints when AD returns, then closes (:1934).
+    if (ending === 'updated' && (isClosing() || statementRejected)) {
+      rewind();
+      return close({ RETURN_CODE: '20' });
+    }
+    const result = projectRetainedCheck(db, projection, () =>
+      this.#prepareAggregateWriteReturn(rules, functionId, ending),
+    );
+    await commit();
+    // Never enter the retiring VM or re-encode its Maps after commit. Applying
+    // the prepared graph in the caller is the first observable close-time edit.
+    return { kind: 'closed', result };
+  }
+
+  #prepareAggregateWriteReturn(
+    rules: RuleExecution,
+    functionId: string,
+    ending: 'updated' | 'deleted',
+  ): BorrowedReturn {
+    using packet = rules.trustedExpression`((deleting) => {
+      const mapSlot = (key) => {
+        const slot = __wireDescriptor(instance, key);
+        if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
+          __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
+        return slot.value;
+      };
+      const maps = {__proto__:null, parmMap:mapSlot('parmMap'), returnMap:mapSlot('returnMap')};
+      const map = maps.returnMap, data = __mapBacking(map), key = 'RETURN_CODE';
+      const prior = __wireDescriptor(data, key);
+      const epoch = __wireDescriptor(map, 'version');
+      let staged = false;
+      try {
+        // Strict inspection runs before the finalizer. Only the capture sees
+        // the temporary own-slot edit, including any aliases to this Map.
+        const snapshot = __snapshotMaps(() => maps, () => {
+          if (deleting) {
+            const code = prior && __wireHasOwn(prior, 'value') ? prior.value : undefined;
+            const long = __isLongBox(code);
+            if (code == null || (typeof code === 'number' && !__wireFinite(code)) ||
+                (!__arrayIncludes(['string', 'number', 'boolean'], typeof code) && !long))
+              __transportRefusal('RETURN_CODE must be a non-null scalar (key missing, null or invalid).');
+            if (code === '99' || (long && __wireDescriptor(code, 'text').value === '99')) return;
+          }
+          __putHostMapKey(map, key, deleting ? '30' : '20');
+          staged = true;
+        }, true);
+        return __hostWireJSON({__proto__:null, ...snapshot,
+          normalErrorReturn:snapshot.returnMap.RETURN_CODE === '99'});
+      } finally {
+        if (staged) {
+          if (prior) __wireDefine(data, key, {__proto__:null, ...prior});
+          else {
+            delete data[key];
+            __wireDefine(map, 'version', {__proto__:null, value:epoch.value});
+          }
+        }
+      }
+    })(${ending === 'deleted'})`;
+    const vm = packet.owner?.context;
+    if (!vm) throw terminalHostError(new Error('Missing retained write transfer context.'));
+    const text = primitiveGuestString(vm, packet);
+    // The exact expanded packet, not just the deduplicated graph, must fit
+    // within the VM's transfer budget before requesting the checkpoint.
+    if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
+      throw webLimitRefusal('一括編集の戻り値が転送上限を超えました。');
+    const result = JSON.parse(text) as BorrowedReturn;
+    validateReturnMap(result.returnMap, functionId);
+    this.#preparedAggregateReturns.set(result, text);
+    return result;
+  }
+
+  /** One selected native removal. The local CLOSE mark never abandons the
+   * source-reached confirmation or its affirmative CHECK continuation. */
+  async #retainedRemove(
+    bound: BorrowedFrame,
+    fn: ModelFunction,
+    frame: AggregateFrame,
+    projection: RegisteredOfferProjection,
+    receiver: OwnerClose,
+    isClosing: () => boolean,
+    action: Extract<RetainedAggregateAction, { kind: 'remove' }>,
+  ): Promise<RetainedAggregateActionResult> {
+    const { db, rules, functionId } = frame;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+      frame.assertDefinition();
+    };
+    const maps = () =>
+      projectRetainedCheck(db, projection, () => {
+        const result = rules.snapshotMaps(true);
+        validateReturnMap(result.returnMap, functionId);
+        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+      });
+    const fault = (phase: 'reference' | 'summary', error: RuleScriptError) => {
+      if (phase === 'reference') this.#rewind(bound);
+      authorize();
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+      this.#diagnostics.push(boundedConsoleText(error.message).text);
+    };
+    authorize();
+    const { parameters } = maps();
+    const { document, coordinator } = this.#options;
+    if (
+      !aggregateOperations(document, fn, parameters).remove ||
+      (action.source !== undefined &&
+        !aggregateButtons(document, fn, parameters).some(
+          (button) =>
+            button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
+        ))
+    )
+      return {
+        kind: 'refused',
+        error: new StorageError('この一括編集では REMOVE_ROW を実行できません。', 422),
+      };
+    const input = structuredClone(action.input());
+    authorize();
+    let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+    try {
+      prepared = await frame.prepareRetainedRemoval(input.aggregate, input.rowIndex, fault);
+    } catch (error) {
+      if (this.#failure || projection.failure || isTerminalHostError(error))
+        throw this.#failure ?? projection.failure ?? error;
+      if (error instanceof StorageError && [409, 422].includes(error.status) && !isClosing())
+        return { kind: 'refused', error };
+      throw error;
+    }
+    if (!prepared.diagnostic) {
+      authorize();
+      const offerRevision = frame.offerRevision;
+      const rowNumber = input.aggregate.rows
+        .slice(0, input.rowIndex + 1)
+        .filter(({ operation }) => operation !== 'delete').length;
+      const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
+        kind: 'aggregateRemovalApproval',
+        functionId,
+        approvalId: randomUUID(),
+        revision: prepared.revision,
+        rowNumber,
+        rowKind: prepared.rowKind,
+        title: '明細行削除の確認',
+        message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
+        options: [],
+        fields: [],
+      });
+      const step = {
+        stepId: randomUUID(),
+        approvalId: dialog.approvalId,
+        revision: dialog.revision,
+      };
+      if (this.#removalApproval)
+        throw terminalHostError(new Error('A removal approval is already waiting.'));
+      const waiting = coordinator.wait(bound.owner, step);
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
+      const continuation = deferred<boolean>();
+      this.#removalApproval = {
+        frame: bound,
+        step: { ...step, epoch: waiting.retained.epoch },
+        current: () => frame.offerRevision === offerRevision,
+        continuation,
+      };
+      this.#emit({
+        kind: 'removal-approval',
+        pending: Object.freeze({ stepId: step.stepId, dialog }),
+      });
+      const approve = await continuation.promise;
+      authorize();
+      if (approve) {
+        let admitted: ReturnType<typeof prepared.approve>;
+        try {
+          admitted = prepared.approve(isClosing());
+        } catch (error) {
+          if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error))
+            return { kind: 'refused', error };
+          throw error;
+        }
+        const { input: next, check } = admitted;
+        const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
+        const result = await this.#retainedCheck(
+          bound,
+          db,
+          rules,
+          projection,
+          receiver,
+          undefined,
+          {
+            isClosing,
+            validate: (controls) => controls.validateAggregate(frame, next),
+            offer,
+          },
+          check,
+        );
+        if (result.kind === 'closed') return result;
+        return result.kind === 'checked'
+          ? { kind: 'removal', approved: true, ...result.offer }
+          : { kind: 'removal', approved: true, ...offer(), error: result.error };
+      }
+    }
+    // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
+    // In the AS catch case B is still real pending work for the caller.
+    if (isClosing()) return { kind: 'closed', result: maps() };
+    return {
+      kind: 'removal',
+      approved: false,
+      ...projectRetainedCheck(db, projection, prepared.reconcile),
+      error: prepared.diagnostic,
+    };
+  }
+
+  /** Retained record, SubList and aggregate CHECK share the transaction seam,
+   * but only SubList and XF310 nominate a normal automatic checkpoint. */
+  async #retainedCheck<T>(
+    bound: BorrowedFrame,
+    db: DatabaseSync,
+    rules: RuleExecution,
+    projection: RegisteredOfferProjection,
+    main: OwnerClose,
+    sublist: OwnerClose | undefined,
+    { isClosing, validate, offer }: RetainedCheckProgram<T>,
+    removal?: Parameters<AggregateFrame['validateRetainedCheck']>[2],
+  ): Promise<RetainedCheckResult<T>> {
+    const receiver = sublist ?? main;
+    const { functionId } = bound;
+    const { document } = this.#options;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+    };
+    const maps = (): BorrowedReturn => {
+      const result = rules.snapshotMaps(true);
+      validateReturnMap(result.returnMap, functionId);
+      return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+    };
+    let validating = true;
+    let recoverAggregate: (() => void) | undefined;
+    let validatedAggregate = false;
+    const reconcile = () => {
+      const recover = recoverAggregate;
+      recoverAggregate = undefined;
+      recover?.();
+    };
+    const isRecoverable = (error: unknown): error is StorageError =>
+      error instanceof StorageError && (error.status === 409 || error.status === 422);
+    const closed = (): RetainedCheckResult<T> => {
+      // An ordinary recovery getter cannot replace a native close. Still run
+      // recovery on the replacement epoch, where a terminal refusal stays fatal.
+      try {
+        if (recoverAggregate) projectRetainedCheck(db, projection, reconcile);
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        if (!isRecoverable(error)) throw error;
+      }
+      if (sublist?.lastSignal) {
+        // SubList CHECK does not overwrite ERROR with UPDATE. NEXT consumes
+        // ERROR on the main receiver only after the SubList's SQL tail.
+        rules.setBatchEditing(false);
+        rules.signalOwnerClose(main, { origin: 'sublist-error' });
+      }
+      return { kind: 'closed', result: projectRetainedCheck(db, projection, maps) };
+    };
+    const guestTurn = () => {
+      if (!validating) throw terminalHostError(new Error('Expired retained CHECK rule turn.'));
+      try {
+        if (projection.serializing) throw new Error('Not an active retained CHECK rule turn.');
+        authorize();
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    const controls: RetainedCheckControls = Object.freeze({
+      validateAggregate: async (frame, input) => {
+        guestTurn();
+        if (
+          receiver.kind !== 'XF310' ||
+          validatedAggregate ||
+          frame.rules !== rules ||
+          frame.db !== db ||
+          frame.functionId !== functionId
+        )
+          throw this.#terminal(new Error('Invalid retained aggregate CHECK frame.'));
+        validatedAggregate = true;
+        await frame.validateRetainedCheck(
+          input,
+          (recover) => {
+            recoverAggregate = recover;
+          },
+          removal,
+        );
+      },
+      callXf000: async (functionId, parameters = {}, transfer) => {
+        guestTurn();
+        try {
+          if (
+            !document.functions.some((child) => child.id === functionId && child.type === 'XF000')
+          )
+            throw unportedBorrow('retained CHECK child');
+          const result = await this.#invoke(
+            functionId,
+            () => readCallWireParameters(parameters),
+            bound,
+            transfer,
+          );
+          authorize();
+          return result;
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+      commit: async () => {
+        guestTurn();
+        try {
+          projectRetainedCheck(db, projection, maps);
+          await this.#commit(bound);
+          authorize();
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+      rewind: () => {
+        guestTurn();
+        try {
+          this.#rewind(bound);
+          authorize();
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+      },
+    });
+    try {
+      authorize();
+      if ((receiver.kind === 'XF110_SubList') !== rules.inBatchEditing)
+        throw new Error('Retained CHECK does not own the active rule receiver.');
+      let bodyFault: RuleScriptError | undefined;
+      let diagnostic: StorageError | undefined;
+      let refusal: StorageError | undefined;
+      try {
+        await validate(controls);
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        if (isRuleBodyError(error)) bodyFault = error;
+        // XF310 wraps genuine native validation exits. A general input or
+        // serializer refusal does not nominate a normal CHECK checkpoint.
+        else if (
+          (receiver.kind === 'XF310' && isAggregateCheckDiagnostic(error)) ||
+          (receiver.kind !== 'XF310' && error instanceof FieldValidationError)
+        )
+          diagnostic = error;
+        else if (isRecoverable(error)) refusal = error;
+        else throw error;
+      } finally {
+        validating = false;
+      }
+      authorize();
+      if (bodyFault) {
+        // XF310:1771–1776. Rewind before recovery (which may itself refuse).
+        this.#rewind(bound);
+        authorize();
+        rules.signalOwnerClose(receiver, { origin: 'native-catch', error: bodyFault });
+        this.#diagnostics.push(boundedConsoleText(bodyFault.message).text);
+        return closed();
+      }
+      if (!refusal && isClosing()) {
+        // XF200 CHECK is not the AC/AU tail (:1581,1684).
+        if (receiver.kind !== 'XF200') this.#rewind(bound);
+        authorize();
+        return closed();
+      }
+      const sublistError = !!sublist?.lastSignal;
+      let result: RetainedCheckResult<T> | { kind: 'sublist-error' };
+      try {
+        result = projectRetainedCheck(db, projection, () => {
+          reconcile();
+          if (refusal) return { kind: 'refused', error: refusal };
+          maps(); // Validate live Maps before requesting a checkpoint.
+          if (sublistError) return { kind: 'sublist-error' };
+          if (diagnostic) return { kind: 'refused', error: diagnostic };
+          const ready = offer();
+          if (ready instanceof Promise)
+            throw terminalHostError(new Error('Asynchronous CHECK offer.'));
+          return { kind: 'checked', offer: ready };
+        });
+      } catch (error) {
+        if (this.#failure || projection.failure || isTerminalHostError(error))
+          throw this.#failure ?? projection.failure ?? error;
+        if (isRecoverable(error)) {
+          authorize();
+          return { kind: 'refused', error };
+        }
+        throw error;
+      }
+      authorize();
+      if (!refusal && receiver.kind !== 'XF200') {
+        // XF310:1764–1769; XF110_SubList:1449–1452. Main's closing flag
+        // (not Map99 or SubList ERROR) decides the reached CHECK checkpoint.
+        await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        authorize();
+      }
+      return result.kind === 'sublist-error' ? closed() : result;
+    } catch (cause) {
+      throw this.#terminal(cause);
+    } finally {
+      validating = false;
+    }
+  }
+
+  #openConsole(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    mode: BorrowedConsoleMode,
+    parameters: ScriptParameters,
+    transfer?: MapTransfer,
+  ) {
+    const clock = this.#options.consoleClock!;
+    const modal = deferred<BorrowedReturn>();
+    const calendar = this.#manual(frame, (view) => {
+      const { calendarConfigured, offDates } = runtimeSession(view);
+      return { calendarConfigured, offDates: [...offDates] };
+    });
+    const console: BorrowedConsole = {
+      mode,
+      clock,
+      modal,
+      calendar,
+      visible: true,
+      executed: false,
+      canStart: true,
+      lines: [
+        boundedConsoleText(
+          fn.attributes.TimerMessage ||
+            (mode === 'schedule'
+              ? '指定時刻に実行します。開始を押してください。'
+              : '開始を押すと処理を実行します。'),
+        ).text,
+      ],
+      schedule:
+        mode === 'schedule'
+          ? {
+              time: fn.attributes.TimerOption!,
+              repeat: true,
+              runNow: false,
+              runOnOffDays: false,
+              armed: false,
+              generation: ++this.#timerGeneration,
+              serverNow: clock.now(),
+            }
+          : undefined,
+    };
+    // A single task retains the VM. The ordinary call awaits only its modal
+    // result; the task may still park a future firing after releasing it.
+    void this.#frame(frame, fn, parameters, transfer, console).catch(modal.reject);
+    return modal.promise;
+  }
+
+  #waitConsole(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    console: BorrowedConsole,
+    emit: boolean,
+    target: (schedule: ConsoleSchedule) => number,
+    admit: (wait?: ConsoleWait, lender?: ConsoleWait) => Error | undefined,
+  ) {
+    const stepId = randomUUID();
+    const { schedule, clock } = console;
+    const offer: BorrowedConsoleOffer = Object.freeze({
+      id: frame.id,
+      functionId: fn.id,
+      stepId,
+      mode: console.mode,
+      title: fn.name,
+      visible: console.visible,
+      executed: console.executed,
+      canStart: console.visible && console.canStart,
+      lines: Object.freeze([...console.lines]),
+      schedule: schedule && Object.freeze({ ...schedule, serverNow: clock.now() }),
+    });
+    const wait = console.visible ? { frame, stepId } : undefined;
+    if (wait) this.#parkConsole(wait);
+    const next = deferred<TimerStep | undefined>();
+    this.#consoles.set(frame.id, {
+      offer,
+      wait,
+      next,
+      admit: (lender) => admit(wait, lender),
+      prepare: (action) => {
+        const invalid = (reason: string): never => {
+          throw new StorageError(reason, 409);
+        };
+        switch (action.kind) {
+          case 'start': {
+            if (!offer.canStart || schedule?.armed) invalid('XF000 console cannot start.');
+            if (!schedule) return { action };
+            const {
+              time = schedule.time,
+              repeat = schedule.repeat,
+              runNow = schedule.runNow,
+              runOnOffDays = schedule.runOnOffDays,
+            } = action;
+            if (
+              typeof time !== 'string' ||
+              typeof repeat !== 'boolean' ||
+              typeof runNow !== 'boolean' ||
+              typeof runOnOffDays !== 'boolean'
+            )
+              invalid('Invalid XF000 timer settings.');
+            const configured = {
+              ...schedule,
+              time,
+              repeat: !runNow && repeat,
+              runNow,
+              runOnOffDays,
+              armed: !runNow,
+              target: undefined,
+            };
+            return {
+              action,
+              schedule: { ...configured, target: runNow ? undefined : target(configured) },
+            };
+          }
+          case 'due':
+            if (
+              !schedule?.armed ||
+              schedule.generation !== action.generation ||
+              schedule.target !== action.target ||
+              !(clock.now() >= action.target)
+            )
+              invalid('XF000 timer target is early or stale.');
+            return { action };
+          case 'stop':
+            if (!schedule?.armed) invalid('XF000 timer is already stopped.');
+            return { action };
+          case 'exit':
+          case 'menu':
+          case 'window':
+            return { action };
+          default:
+            return invalid('Unknown XF000 console action.');
+        }
+      },
+    });
+    if (emit) this.#emit({ kind: 'console', console: offer });
+    return next.promise;
+  }
+
+  #parkConsole(wait: ConsoleWait) {
+    const waiting = this.#options.coordinator.wait(wait.frame.owner, { stepId: wait.stepId });
+    if (waiting.kind !== 'waiting') throw this.#outcomeError('console wait', waiting);
+    wait.epoch = waiting.retained.epoch;
+  }
+
+  #resumeConsole(wait: ConsoleWait) {
+    const { frame, stepId, epoch } = wait;
+    if (!epoch) throw new StorageError('XF000 console turn is busy.', 409);
+    const outcome = this.#options.coordinator.resume(frame.owner, { stepId, epoch });
+    if (outcome.kind === 'refused')
+      throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
+    wait.epoch = undefined;
+    if (outcome.kind !== 'resumed') return this.#outcomeError('console admission', outcome);
+  }
+
+  async #selection(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer: MapTransfer | undefined,
+    present: NonNullable<BorrowedXf000Options['selection']>,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document, classifyOperator } = this.#options;
+    const ownerKind = fn.type === 'XF100' ? 'XF100' : 'XF110';
+    const xf100 = ownerKind === 'XF100';
+    const withView = <T>(read: (db: DatabaseSync) => T) => {
+      this.#authorize('dispatch', frame.functionId);
+      if (!coordinator.activeEpoch(frame.owner))
+        throw this.#terminal(new Error('Borrowed list has no active use-right.'));
+      return coordinator.manual(frame.owner, (db) => {
+        try {
+          this.#assertWorkspaceView(db);
+          authorizeConnection(db);
+          if (
+            !db.isOpen ||
+            !db.isTransaction ||
+            isOfferProjection(db) ||
+            TableEvaluators.inOperation(db) ||
+            isTransactionCheckpointProhibited(db)
+          )
+            throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
+          if (operatorStatementTurn(db)) throw unportedBorrow('mixed list statement policy');
+        } catch (error) {
+          throw this.#terminal(error);
+        }
+        return read(db);
+      });
+    };
+    let shown = false;
+    let hidden = false;
+    let isClosing = false;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    const append = (sink: string[], message: string) => {
+      if (message) sink.push(boundedConsoleText(message).text);
+      if (sink.length > 200) sink.shift();
+    };
+    const diagnose = (message: string) => append(this.#diagnostics, message);
+    const receiver = new OwnerClose(
+      ownerKind,
+      (signal) => {
+        if (signal.origin === 'operator-constructor') diagnose(signal.diagnostic);
+        if (signal.origin === 'native-catch') diagnose(signal.error.message);
+        // OwnerClose has already written Map99. XF100's setter rewinds now;
+        // XF110's only hides, even if its Map subsequently becomes child00.
+        if (xf100) {
+          this.#rewind(frame);
+          isClosing = true;
+        }
+        hidden = true;
+      },
+      { coordinator, owner: frame.owner },
+    );
+    const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+    const rules = new RuleExecution(
+      undefined,
+      document,
+      fn.id,
+      parameters,
+      transfer,
+      xf100 ? undefined : { put: { RETURN_CODE: '21' }, remove: [] },
+      { main: receiver },
+      projection,
+      {
+        withView,
+        classify: (db, request) => classifyOperator(db, document, request),
+        takeDispatchError: () => {
+          const error = dispatchError;
+          dispatchError = undefined;
+          return error;
+        },
+      },
+    );
+    rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
+    const snapshot = (): BorrowedReturn => {
+      const maps = rules.snapshotMaps(true);
+      const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+      return {
+        parameters: readCallWireParameters(maps.parameters),
+        returnMap,
+        graph: maps.graph,
+        normalErrorReturn: returnMap.RETURN_CODE === '99',
+      };
+    };
+    const cursor: BorrowedListCursor = { image: new ListReadSnapshot() };
+    const clearCursor = () => {
+      cursor.image.clear();
+      cursor.fields = undefined;
+    };
+    const rowKey = (key: RecordValues) => JSON.stringify(Object.entries(key).sort());
+    const offers = new Map<string, AppRecord>();
+    type Page = ReturnType<typeof applicationList>;
+    let page: Page | undefined;
+    let lastQuery: SelectionQuery | undefined;
+    const searchOperations = new Set<string>();
+    let nextOffset = 0;
+    let diagnostic: string | undefined;
+    let message: string | undefined;
+    const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
+    const mode = xf100 ? xf100SelectionMode(fn) : 'none';
+    const clearOffers = () => {
+      offers.clear();
+      clearCursor();
+      rules.releasePrivateListColumns();
+    };
+    const canPresent = (maps: BorrowedReturn) =>
+      shown ? !hidden : !isClosing && (xf100 || maps.returnMap.RETURN_CODE !== '99');
+    const close = async (selection?: AppRecord) => {
+      if (selection) {
+        const table = document.tables.find((table) => table.id === fn.table)!;
+        const edits = selectionReturn(fn, table, selection, {}, document);
+        rules.mergeReturnMap(edits);
+        const refs = rules.nativeColumnObjects(selection.values);
+        const returned = Object.fromEntries(
+          Object.entries(refs).filter(([key]) => Object.hasOwn(edits, key)),
+        );
+        if (fn.attributes.ParmType === 'COLUMNS' && Object.keys(returned).length)
+          rules.mergeReturnMap(
+            Object.fromEntries(Object.keys(returned).map((key) => [key, { $xteaByteArray: true }])),
+            { t: 'props', v: returned },
+          );
+      }
+      const maps = snapshot();
+      if (xf100 && !hidden && !isClosing && maps.returnMap.RETURN_CODE !== '99')
+        await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
+      return maps;
+    };
+    try {
+      await rules.enableAsync(async ({ action, args }) => {
+        this.#authorize('dispatch', fn.id);
+        if (!Array.isArray(args))
+          throw this.#terminal(new Error('Invalid borrowed list control arguments.'));
+        switch (action) {
+          case 'call':
+          case 'sessionCall':
+            try {
+              return await this.#invoke(
+                String(args[0]),
+                () => readCallWireParameters(args[1]),
+                frame,
+                args[2] as MapTransfer,
+              );
+            } catch (error) {
+              if (action !== 'call' || !(error instanceof NativeFunctionDispatchError)) throw error;
+              // Signal on the resumed VM stack, not inside its Asyncify host call.
+              dispatchError = error;
+              return null;
+            }
+          case 'commit':
+            // Fallible Map/graph and policy preflight before any settlement.
+            try {
+              snapshot();
+              withView(assertTransactionCheckpointAllowed);
+              await this.#commit(frame);
+            } catch (error) {
+              throw this.#terminal(error);
+            }
+            return null;
+          case 'rollback':
+            withView(assertTransactionCheckpointAllowed);
+            this.#rewind(frame);
+            return null;
+          case 'cancel':
+            if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
+            if (args[0]) diagnose(String(args[0]));
+            return null;
+          case 'status':
+          case 'log':
+            append(this.#logs, String(args[0] ?? ''));
+            return null;
+          default:
+            throw unportedBorrow('list ' + action);
+        }
+      });
+      const filters = Object.fromEntries(
+        fn.filters.flatMap(({ source }) => {
+          if (!Object.hasOwn(parameters, source)) return [];
+          const value = parameters[source];
+          if (
+            value == null ||
+            isLongTransfer(value) ||
+            ['string', 'number', 'boolean'].includes(typeof value)
+          )
+            return [
+              [
+                source,
+                value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
+              ],
+            ];
+          throw new StorageError('検索条件への引数が不正です: ' + source, 422);
+        }),
+      );
+      const metadata = withView((db) =>
+        applicationFilterMetadata(db, fn.id, JSON.stringify(filters)),
+      );
+      if (
+        !xf100 &&
+        fn.filters.some(
+          (filter) =>
+            !optionTokens(filter.options).some((token) =>
+              ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+            ),
+        )
+      ) {
+        message = consumeInitialMessage({ ...parameters });
+        if (message !== undefined) rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
+      }
+      const queryKey = ({
+        offset: _offset,
+        more: _more,
+        readAll: _readAll,
+        ...query
+      }: SelectionQuery) => query;
+      const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
+        withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
+      const search = async (query: SelectionQuery) => {
+        const requested = query;
+        const readAll = query.readAll === true || query.readAll === 'true';
+        if (
+          pagedRead &&
+          readAll &&
+          query.more === undefined &&
+          page?.hasMore &&
+          lastQuery &&
+          isDeepStrictEqual(queryKey(query), queryKey(lastQuery))
+        )
+          query = { ...query, more: true, offset: nextOffset };
+        if (query.more !== undefined) {
+          if (
+            !page?.hasMore ||
+            query.offset !== nextOffset ||
+            !lastQuery ||
+            !isDeepStrictEqual(queryKey(query), queryKey(lastQuery))
+          ) {
+            diagnostic = '続きの読取位置が変わりました。再検索してください。';
+            return;
+          }
+          if (!query.more) {
+            page = { ...page, hasMore: false };
+            clearCursor();
+            lastQuery = requested;
+            return;
+          }
+        } else {
+          clearOffers();
+          page = undefined;
+          lastQuery = undefined;
+          nextOffset = 0;
+          rules.resetListReferOperators();
+        }
+        try {
+          const read = await applicationBorrowedListAsync(
+            fn.id,
+            {
+              ...query,
+              offset: query.more ? nextOffset : 0,
+              parameters: JSON.stringify(filters),
+              initialFilters: metadata.filterDefaults,
+              pagedRead,
+            },
+            rules,
+            cursor,
+          );
+          if (!read.hasMore) clearCursor();
+          // The list tail still owns this Map mutation even after a setter.
+          const maps = snapshot();
+          if (xf100 && (read.records.length || (query.more && page?.records.length))) {
+            const initial = consumeInitialMessage(maps.parameters, false);
+            if (initial !== undefined) {
+              message = initial;
+              rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
+              rules.removeMapKeys('returnMap', ['INITIAL_MESSAGE']);
+            }
+          }
+          // Keep the unfinished reader state independently of main visibility.
+          nextOffset += read.readCount ?? read.records.length;
+          const rows = query.more ? [...(page?.records ?? []), ...read.records] : read.records;
+          const records = query.more
+            ? withView((db) =>
+                orderApplicationRows(
+                  db,
+                  fn.id,
+                  {
+                    ...query,
+                    parameters: JSON.stringify(filters),
+                    initialFilters: metadata.filterDefaults,
+                  },
+                  rows,
+                  true,
+                ),
+              )
+            : rows;
+          page = {
+            ...read,
+            records,
+            offset: 0,
+            readCount: nextOffset,
+            ...(read.pagedRead
+              ? { loadedCount: records.length, total: read.hasMore ? read.total : records.length }
+              : {}),
+          };
+          lastQuery = requested;
+        } catch (error) {
+          if (isTerminalHostError(error)) throw error;
+          if (isRuleBodyError(error) || error instanceof ListReferReadError) {
+            // Native list helpers rewind BEFORE calling the setter. XF100's
+            // setter then rewinds again; XF110's setter has no checkpoint.
+            withView(assertTransactionCheckpointAllowed);
+            this.#rewind(frame);
+            rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+            clearOffers();
+            page = lastQuery = undefined;
+          } else if (error instanceof StorageError && error.status === 422 && !hidden) {
+            clearOffers();
+            page = lastQuery = undefined;
+            diagnostic = error.message;
+          } else throw error;
+        }
+      };
+      const initialListing =
+        (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
+      if (initialListing) await search({ offset: 0 });
+      for (;;) {
+        // XF110:1098–1118 waits for the next block within selectRowsAndList,
+        // even with Map99. Only the completed read reaches the first-show guard.
+        // An already-shown list never regains first admission after being hidden.
+        const firstReadMore = !shown && !isClosing && initialListing && !!page?.hasMore;
+        offers.clear();
+        if (!firstReadMore) {
+          const maps = snapshot();
+          if (!canPresent(maps)) return maps;
+          for (const row of page?.records ?? [])
+            if (liveOffer(row)) offers.set(rowKey(row.key), row);
+          if (
+            mode === 'single' &&
+            fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+            page?.records.length === 1 &&
+            !page.hasMore
+          ) {
+            const row = offers.get(rowKey(page.records[0]!.key));
+            if (row) return await close(row);
+          }
+          if (!shown) {
+            hidden = false;
+            shown = true;
+          }
+        }
+        const stepId = randomUUID();
+        const wait = coordinator.wait(frame.owner, { stepId });
+        if (wait.kind !== 'waiting') throw this.#outcomeError('list wait', wait);
+        const waiting = { stepId, epoch: wait.retained.epoch };
+        let reply: BorrowedSelectionReply;
+        try {
+          reply = await present(
+            structuredClone({
+              functionId: fn.id,
+              stepId,
+              phase: firstReadMore ? 'initial-read-more' : 'main',
+              metadata,
+              page,
+              message,
+              diagnostic,
+              selectable:
+                !firstReadMore && mode === 'single'
+                  ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
+                  : [],
+            }),
+          );
+          this.#authorize('dispatch', frame.functionId);
+        } catch (cause) {
+          const error = this.#terminal(cause);
+          // Retirement is a normal return, not a fault discard. Reacquire only
+          // this exact parked right for cleanup; never touch a successor epoch.
+          const resumed = coordinator.resume(frame.owner, waiting);
+          if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+          else if (resumed.kind === 'terminal') this.#outcomeError('list wait failure', resumed);
+          throw error;
+        }
+        const resumed = coordinator.resume(frame.owner, waiting);
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
+        if (reply.action === 'close') return await close();
+        if (reply.action === 'search') {
+          const { operationId } = reply;
+          if (typeof operationId !== 'string' || !operationId || operationId.length > 256)
+            throw terminalHostError(new Error('Invalid borrowed list search operation ID.'));
+          if (searchOperations.has(operationId)) continue; // re-deliver the current turn without requerying
+          if (searchOperations.size >= 10_000)
+            throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
+          searchOperations.add(operationId);
+          diagnostic = undefined;
+          await search(reply.query);
+        } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
+          const chosen = offers.get(rowKey(reply.key));
+          if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
+            return await close(chosen);
+          diagnostic = '対象レコードが変更されました。再検索してください。';
+        } else throw unportedBorrow('list action');
+      }
+    } finally {
+      offers.clear();
+      clearCursor();
+      rules.close();
+    }
+  }
+
+  async #frame(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    parameters: ScriptParameters,
+    transfer?: MapTransfer,
+    console?: BorrowedConsole,
+  ): Promise<BorrowedReturn> {
+    const { document, coordinator } = this.#options;
+    const shared = scriptFunctionsText(document.scripts);
+    const source = startScriptSource(
+      fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T'),
+      shared,
+    );
+    // The coordinator finishes this exact receiver's scope on return and
+    // rebinds it on rewind/commit. It has no guest or SQL effects of its own.
+    let projection: RegisteredOfferProjection | undefined = new RegisteredOfferProjection(
+      coordinator,
+      frame.owner,
+      document,
+    );
+    const repeatedScript =
+      console?.mode === 'schedule' && source !== undefined ? xf000TimerProgram(source) : undefined;
+    const vm = await newAsyncContext();
+    vm.runtime.setMemoryLimit(16 * 1024 * 1024);
+    vm.runtime.setMaxStackSize(256 * 1024);
+    let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    let hostPending = false;
+    vm.runtime.setInterruptHandler(() => !hostPending && Date.now() > deadline);
+    const onGuestTurn = () => {
+      if (hostPending || !projection || projection.serializing)
+        throw new Error('Borrowed XF000 is not on its guest turn.');
+      if (Date.now() > deadline) throw new RuleVMError('スクリプトエンジンを中断しました。');
+      if (++this.#operations > 10000)
+        throw webLimitRefusal('処理のAPI呼出回数が上限を超えました。');
+      this.#authorize('dispatch', frame.functionId);
+    };
+    const checkConnection = (view: DatabaseSync) => {
+      if (isOfferProjection(view))
+        throw new Error('Borrowed XF000 bridge is not allowed during serialization.');
+      authorizeConnection(view);
+    };
+    const guard = () => {
+      onGuestTurn();
+      this.#manual(frame, checkConnection);
+    };
+    const host = <T>(work: () => T) => {
+      try {
+        guard();
+        return work();
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    let latch = false;
+    let cancelMessage = '';
+    let modalReturned = false;
+    let borrowedUnder: ConsoleWait | undefined;
+    let consoleResult: BorrowedReturn | undefined;
+    let dispatchError: NativeFunctionDispatchError | undefined;
+    let boot: ReturnType<typeof createXf000VmOwner> | undefined;
+    let errorReader: QuickJSHandle | undefined;
+    const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
+      if (this.#failure) {
+        (result.error ?? result.value).dispose();
+        throw this.#failure;
+      }
+      if (!result.error) return result.value;
+      using error = result.error;
+      const detail = errorReader && readGuestError(vm, errorReader, error);
+      if (detail?.name === 'InternalError' || Date.now() > deadline)
+        throw new RuleVMError(detail?.message ?? 'スクリプトエンジンを中断しました。');
+      throw new Error(fn.id + ' / ' + label + ': ' + (detail?.message ?? 'スクリプトエラー'));
+    };
+    const command = (name: string) => {
+      using action = vm.newString(name);
+      return unwrap(vm.callFunction(boot!.command, vm.undefined, action), name);
+    };
+    const snapshot = (...updates: string[]): BorrowedReturn => {
+      try {
+        // The transfer snapshot is still descriptor-only. Its preflight must
+        // stay on the registered lane, rather than the legacy savepoint.
+        const raw = boot!.snapshot!(...updates);
+        const returnMap = validateReturnMap(readCallWireParameters(raw.returnMap), fn.id);
+        return {
+          parameters: readCallWireParameters(raw.parameters),
+          returnMap,
+          graph: raw.graph,
+          normalErrorReturn: returnMap.RETURN_CODE === '99',
+        };
+      } catch (error) {
+        throw this.#terminal(error);
+      }
+    };
+    const closeMessage = (map: ScriptParameters) => {
+      if (map.RETURN_MESSAGE != null && map.RETURN_MESSAGE !== '') appendLog(listChildMessage(map));
+      if (console) console.visible = false;
+    };
+    const nativeClose = (maps: BorrowedReturn) => {
+      if (latch) {
+        // Validate before writing sticky 99 to the live Map, never to a wire copy.
+        using updated = command('returnCode');
+        if (!vm.eq(updated, vm.true))
+          throw terminalHostError(new Error('Owner close: registered return Map update refused.'));
+        this.#rewind(frame);
+      }
+      closeMessage(maps.returnMap);
+    };
+    const receiver = new OwnerClose(
+      'XF000',
+      (signal) => {
+        latch = true;
+        this.#rewind(frame);
+        const diagnostic =
+          signal.origin === 'operator-constructor'
+            ? signal.diagnostic
+            : 'error' in signal
+              ? signal.error.message
+              : undefined;
+        if (diagnostic) {
+          this.#diagnostics.push(boundedConsoleText(diagnostic).text);
+          if (this.#diagnostics.length > 200) this.#diagnostics.shift();
+        }
+        closeMessage(snapshot().returnMap);
+      },
+      console ? undefined : { coordinator, owner: frame.owner },
+    );
+    if (console) {
+      // The guest setter stays bound to one exact receiver across modal hide.
+      // Only its host-only transaction binding follows an admitted tick borrow.
+      Object.defineProperty(receiver, 'transaction', {
+        get: () => projection && Object.freeze({ coordinator, owner: frame.owner }),
+        configurable: false,
+      });
+    }
+    const wire = (value: unknown) => {
+      const prepared =
+        value && typeof value === 'object' ? this.#preparedAggregateReturns.get(value) : undefined;
+      return vm.newString(prepared ?? JSON.stringify(value ?? null));
+    };
+    const unavailable = (name: string) =>
+      vm.newFunction(name, () =>
+        host(() => {
+          throw unportedBorrow(name);
+        }),
+      );
+    const appendLog = (text: string) => {
+      if (text) this.#logs.push(boundedConsoleText(text).text);
+      if (this.#logs.length > 200) this.#logs.shift();
+    };
+    const consoleLine = (text: string, replace = false) => {
+      if (!console || !text) return;
+      if (replace) console.lines.pop();
+      console.lines.push(boundedConsoleText(text).text);
+      if (console.lines.length > 200) console.lines.shift();
+    };
+    const target = (schedule: ConsoleSchedule) => {
+      const parsed = parseTimerOption(schedule.time);
+      if (parsed.kind !== 'schedule') throw new Error('TimerOption: 時刻を指定してください。');
+      const next = nextTimerTarget(parsed.schedule, {
+        timeZone: console!.clock.timeZone,
+        now: console!.clock.now(),
+        repeat: schedule.repeat,
+        alreadyRun: false,
+        runOnOffDays: schedule.runOnOffDays,
+        calendar: {
+          configured: console!.calendar.calendarConfigured,
+          offDates: console!.calendar.offDates,
+        },
+      });
+      if (next === undefined) throw new Error('次のタイマー時刻がありません。');
+      return next;
+    };
+    const stop = () => {
+      if (!console?.schedule?.armed) return;
+      console.schedule = {
+        ...console.schedule,
+        armed: false,
+        generation: ++this.#timerGeneration,
+        target: undefined,
+      };
+      console.canStart = true;
+      consoleLine('タイマーを停止しました。');
+    };
+    const admit = (wait?: ConsoleWait, lender?: ConsoleWait) => {
+      if (wait) {
+        const failure = this.#resumeConsole(wait);
+        if (failure) return failure;
+      } else {
+        // A hidden task has no right of its own while idle. At a visible
+        // console wait, reclaim that exact turn without resuming its guest,
+        // then borrow as its leaf. Checkpoint rebase now covers both scopes.
+        const depth = lender ? lender.frame.depth + 1 : 0;
+        if (depth >= 16) throw new StorageError('XF000 console turn is busy.', 409);
+        if (lender) {
+          const failure = this.#resumeConsole(lender);
+          if (failure) return failure;
+        }
+        const outcome = coordinator.borrow(frame.id, lender?.frame.owner);
+        if (outcome.kind === 'refused') {
+          if (lender) {
+            try {
+              this.#parkConsole(lender);
+            } catch (cause) {
+              const error = this.#terminal(cause);
+              this.#failFrame(lender.frame, error);
+              return error;
+            }
+          }
+          throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
+        }
+        if (outcome.kind !== 'owned') return this.#outcomeError('console admission', outcome);
+        frame = Object.freeze({ ...frame, owner: outcome.owner, depth });
+        borrowedUnder = lender;
+      }
+      try {
+        this.#authorize('dispatch', frame.functionId);
+        this.#manual(frame, checkConnection);
+        if (!wait) projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+      } catch (error) {
+        return this.#terminal(error);
+      }
+    };
+    const statementTurn = frame.statements?.turn;
+    // 3b ports the stable 2c owner. A detached timer's changing turn token
+    // cannot yet carry a retained Evaluator registry across re-borrow.
+    const evaluators = console
+      ? undefined
+      : new TableEvaluators(
+          { coordinator, owner: frame.owner },
+          document,
+          fn.id,
+          undefined,
+          undefined,
+          statementTurn,
+        );
+    const nativeEvaluator =
+      evaluators &&
+      ownerEvaluatorBoundary(
+        evaluators,
+        () => receiver,
+        (owner, signal) => boot!.close!.signal(owner, signal),
+        () => {
+          this.#manual(frame, (view) => this.#assertCommitView(view));
+          snapshot();
+        },
+      );
+    try {
+      using sessionBridge = vm.newFunction('__session', (request) =>
+        host(() => {
+          const { name, args } = JSON.parse(primitiveGuestString(vm, request)) as {
+            name: string;
+            args: unknown[];
+          };
+          if (!borrowedSessionMethods.includes(name)) throw unportedBorrow(name);
+          return wire(this.#manual(frame, (view) => sessionApi(view, document)[name]!(...args)));
+        }),
+      );
+      using evaluator = nativeEvaluator
+        ? vm.newFunction('__evaluator', (request) =>
+            host(() => {
+              const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
+              const release =
+                input.action === 'persistWrite' && statementTurn
+                  ? bindOperatorStatementLog(statementTurn, (entry) =>
+                      appendLog(formatStatementDiagnostic(entry)),
+                    )
+                  : undefined;
+              try {
+                return wire(nativeEvaluator.request(input));
+              } finally {
+                release?.();
+              }
+            }),
+          )
+        : unavailable('TableEvaluator');
+      using evaluatorCompile = nativeEvaluator
+        ? vm.newFunction('__evaluatorCompile', (request) =>
+            host(() =>
+              wire(
+                nativeEvaluator.program(
+                  JSON.parse(primitiveGuestString(vm, request)) as EvaluatorProgramRequest,
+                ),
+              ),
+            ),
+          )
+        : unavailable('TableEvaluator compile');
+      using table = unavailable('legacy TableOperator');
+      using dynamic = vm.newFunction('__dynamicProgram', (request) =>
+        host(() =>
+          wire({ text: (JSON.parse(primitiveGuestString(vm, request)) as string) + shared }),
+        ),
+      );
+      using refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
+        throw this.#terminal(
+          new Error(
+            'Webのスクリプト転送ではこの値を読み取れません: ' + primitiveGuestString(vm, detail),
+          ),
+        );
+      });
+      using adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
+        this.#terminal(adapterTransferError(vm, error));
+      });
+      using borrowed = vm.newFunction('__borrowedXf000', (request) =>
+        host(() => {
+          const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedRequest;
+          switch (input.action) {
+            case 'construct': {
+              const result = this.#manual(frame, (view) =>
+                this.#options.classifyOperator(view, document, input.request),
+              );
+              if (result.outcome === 'refusal') throw result.error;
+              if (result.outcome === 'constructor-failure') {
+                if (result.receiver === 'owner')
+                  boot!.close!.signal(receiver, {
+                    origin: 'operator-constructor',
+                    diagnostic: result.diagnostic,
+                  });
+                return wire(null);
+              }
+              return wire(result);
+            }
+            case 'order':
+              // Neutral admission only, before the operator's mutable order is set.
+              operatorInputLimit('setOrderBy', input.length);
+              return wire(null);
+            case 'execute':
+              if (input.receiver !== 'owner')
+                throw unportedBorrow('independent Session TableOperator');
+              return wire(
+                this.#manual(frame, (view) => {
+                  const turn = frame.statements?.turn;
+                  if (!turn)
+                    return executeTableOperator(view, document, input.request, fn.id, {
+                      throwWriteFailure: true,
+                    });
+                  // Bind diagnostics only during this lexical statement, not
+                  // across a wait or when the connection is lent to a child.
+                  const release = bindOperatorStatementLog(turn, (entry) =>
+                    appendLog(formatStatementDiagnostic(entry)),
+                  );
+                  try {
+                    // The workspace owns row/audit/version effects; the shared
+                    // bridge still reports the actual statement effect to turn.
+                    return dispatchTableOperator(
+                      view,
+                      document,
+                      input.request,
+                      fn.id,
+                      () => {},
+                      turn,
+                    );
+                  } finally {
+                    release();
+                  }
+                }),
+              );
+            case 'routeClose':
+              nativeClose(snapshot());
+              return wire(null);
+            case 'latch':
+              latch = true;
+              return wire(null);
+            case 'dispatchCatch': {
+              const error = dispatchError;
+              dispatchError = undefined;
+              if (!error) throw new Error('No native XF000 dispatch exception.');
+              boot!.close!.signal(receiver, { origin: 'native-catch', error });
+              return wire(null);
+            }
+            default:
+              throw unportedBorrow('owner routing');
+          }
+        }),
+      );
+      using control = vm.newAsyncifiedFunction('__control', (kind, request) => {
+        const input = host((): BorrowedControl => {
+          const action = primitiveGuestString(vm, kind);
+          const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
+          if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
+          if (evaluators?.inOperation && (action === 'commit' || action === 'rollback'))
+            throw unportedBorrow('explicit checkpoint inside an Evaluator write');
+          if (action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
+          return { action, args };
+        });
+        const began = Date.now();
+        hostPending = true;
+        return (async () => {
+          try {
+            let result: unknown;
+            switch (input.action) {
+              case 'call':
+              case 'sessionCall':
+                result = await this.#invoke(
+                  String(input.args[0]),
+                  () => readCallWireParameters(input.args[1]),
+                  frame,
+                  input.args[2] as MapTransfer,
+                );
+                break;
+              case 'commit':
+                await this.#commit(frame);
+                break;
+              case 'rollback':
+                this.#rewind(frame);
+                break;
+              case 'cancel':
+                latch = true; // cancelWithMessage is only a latch (XF000:571–577)
+                if (input.args[0]) cancelMessage = String(input.args[0]);
+                appendLog(String(input.args[0] ?? ''));
+                break;
+              case 'status':
+                if (console?.visible)
+                  consoleLine(String(input.args[0] ?? ''), input.args[1] === true);
+                else appendLog(String(input.args[0] ?? ''));
+                break;
+              case 'log':
+                appendLog(String(input.args[0] ?? ''));
+                break;
+              default:
+                throw unportedBorrow(input.action);
+            }
+            this.#authorize('dispatch', frame.functionId);
+            // Rebase/child return can supply a different view and right.
+            this.#manual(frame, checkConnection);
+            deadline += Date.now() - began;
+            return wire(result);
+          } catch (error) {
+            if (error instanceof NativeFunctionDispatchError) {
+              if (input.action !== 'call') throw error;
+              // Use the VM only after Asyncify returns to its own guest stack.
+              dispatchError = error;
+              return wire(null);
+            }
+            throw this.#terminal(error);
+          } finally {
+            hostPending = false;
+          }
+        })();
+      });
+      boot = createXf000VmOwner(
+        vm,
+        fn.id,
+        borrowedSessionMethods,
+        parameters,
+        transfer,
+        [
+          sessionBridge,
+          table,
+          evaluator,
+          evaluatorCompile,
+          dynamic,
+          control,
+          refuseTransport,
+          adapterRefusal,
+          vm.undefined,
+        ],
+        unwrap,
+        {
+          receiver: () => receiver,
+          withConnection: (check) => this.#manual(frame, check),
+          projection: console ? () => projection : projection,
+          guard: onGuestTurn,
+          failure: () => this.#failure,
+          rememberFailure: (error) => {
+            this.#terminal(error);
+          },
+        },
+        undefined,
+        {
+          session: sessionBridge,
+          dynamic,
+          control,
+          dispatch: borrowed,
+          evaluator: nativeEvaluator
+            ? { request: evaluator, compile: evaluatorCompile }
+            : undefined,
+        },
+      );
+      errorReader = command('errorReader');
+      if (console) {
+        for (;;) {
+          const releasing = !console.visible && !modalReturned;
+          const handoff = () => {
+            modalReturned = true;
+            console.modal.resolve(consoleResult!);
+          };
+          if (!console.visible) {
+            // Handoff is only retirement + wire capture at the safe turn tail.
+            // The close site already applied the old latch (if any).
+            if (projection) {
+              this.#returnBorrow(frame);
+              projection = undefined;
+              if (borrowedUnder) {
+                // Keep the same logical offer. Park the parent under the
+                // current epoch, without applying input or dispatching it.
+                this.#parkConsole(borrowedUnder);
+                borrowedUnder = undefined;
+              }
+            }
+            if (!console.schedule?.armed) {
+              if (releasing) handoff();
+              else this.#emit({ kind: 'timer-finished', consoleId: frame.id });
+              return consoleResult!;
+            }
+          }
+          // Register a hidden offer before the parent continues, but do not
+          // deliver it instead of the parent's eventual action/return reply.
+          const waiting = this.#waitConsole(frame, fn, console, !releasing, target, admit);
+          if (releasing) handoff();
+          const step = await waiting;
+          if (!step) return consoleResult!; // A dormant task was retired on terminal failure.
+          const { action, schedule } = step;
+          if (action.kind === 'stop') {
+            stop();
+            continue;
+          }
+          deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+          this.#operations = 0;
+          if (action.kind === 'exit' || action.kind === 'menu' || action.kind === 'window') {
+            stop(); // A real user close first fences the schedule.
+            const updates = [
+              ...(action.kind === 'menu' ? ['returnToMenu'] : []),
+              ...(action.kind === 'exit' && console.mode === 'console' && !console.executed
+                ? ['consoleBeforeStartExit']
+                : []),
+            ];
+            // Do not repair a malformed Map on Exit, any more than on a tick.
+            const maps = snapshot();
+            const closed = updates.length ? snapshot(...updates) : maps;
+            nativeClose(closed);
+            consoleResult = latch ? snapshot() : closed;
+            continue;
+          }
+          if (action.kind === 'start') {
+            console.executed = true;
+            console.canStart = false;
+            if (schedule) {
+              console.schedule = { ...schedule, generation: ++this.#timerGeneration };
+              if (schedule.armed) {
+                consoleLine('次回の実行予定: ' + new Date(schedule.target!).toISOString());
+                continue;
+              }
+            }
+          }
+          const firedGeneration = action.kind === 'due' ? action.generation : undefined;
+          // Adapter preflight is not part of the authored task's native catch.
+          if (repeatedScript) command('timerBindings').dispose();
+          consoleLine('処理を開始しました。');
+          try {
+            if (repeatedScript) {
+              unwrap(
+                await callGuestAsync(
+                  vm,
+                  boot.command,
+                  ['timer', repeatedScript.text, repeatedScript.names],
+                  'timer script',
+                ),
+                'timer script',
+              ).dispose();
+            } else if (source !== undefined) {
+              unwrap(await vm.evalCodeAsync(source, 'console script'), 'console script').dispose();
+            }
+          } catch (error) {
+            if (this.#failure || isTerminalHostError(error) || error instanceof RuleVMError)
+              throw this.#failure ?? error;
+            guard();
+            snapshot();
+            // TimerTaskScript's exception helper rolls back and closes; it
+            // does not get to the successful Stop/rearm branch (1166–1187).
+            this.#rewind(frame);
+            boot.close!.signal(receiver, {
+              origin: 'native-catch',
+              error: error instanceof Error ? error : new Error(String(error)),
+            });
+            stop();
+            consoleResult = snapshot();
+            continue;
+          }
+          guard();
+          consoleResult = snapshot();
+          if (source !== undefined) {
+            const { returnMap } = consoleResult;
+            if (returnMap.RETURN_CODE === '99') latch = true;
+            if (console.visible) {
+              if (returnMap.RETURN_MESSAGE != null && returnMap.RETURN_MESSAGE !== '') {
+                consoleLine(listChildMessage(returnMap));
+                consoleResult = snapshot('removeMessage');
+              } else {
+                consoleLine(
+                  latch
+                    ? ['処理は異常終了しました。', cancelMessage].filter(Boolean).join(' ')
+                    : '処理は正常に完了しました。',
+                );
+              }
+            }
+          }
+          const current = console.schedule;
+          if (current?.armed && current.generation === firedGeneration) {
+            if (current.repeat) {
+              const next = target(current);
+              console.schedule = { ...current, target: next };
+              consoleLine('次回の実行予定: ' + new Date(next).toISOString());
+            } else stop();
+          }
+        }
+      }
+      try {
+        if (source !== undefined)
+          unwrap(await vm.evalCodeAsync(source, 'execute script'), 'execute script').dispose();
+      } catch (error) {
+        if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+        guard();
+        snapshot();
+        // XF000:579–601: the outer native helper rolls back, then invokes the
+        // setter (which closes/rewinds again). No normal execute close follows.
+        this.#rewind(frame);
+        boot.close!.signal(receiver, {
+          origin: 'native-catch',
+          error: error instanceof Error ? error : new Error(String(error)),
+        });
+        return snapshot();
+      }
+      guard();
+      const maps = snapshot();
+      // XF000.runScript:752–769 latches a 99 left by the successful body,
+      // independently of any earlier setter or instance-child return.
+      if (source !== undefined && maps.returnMap.RETURN_CODE === '99') latch = true;
+      nativeClose(maps);
+      return latch ? snapshot() : maps;
+    } catch (cause) {
+      if (!modalReturned) throw cause;
+      const error = this.#terminal(cause);
+      this.#failFrame(frame, error);
+      if (borrowedUnder) this.#failFrame(borrowedUnder.frame, error);
+      this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? error });
+      return consoleResult!;
+    } finally {
+      try {
+        evaluators?.close();
+      } finally {
+        errorReader?.dispose();
+        boot?.close?.dispose();
+        boot?.command.dispose();
+        vm.dispose();
+      }
+    }
+  }
+}
+
+/** Private XF310 invocation load on a host-admitted borrow. No public entry selects
+ * this path. Key input and retained edit actions still belong to their own stages. */
+export async function loadBorrowedAggregateInvocation(
+  tx: ApplicationTransactionCoordinator<DatabaseSync>,
+  owner: TransactionOwner,
+  functionId: string,
+  key: RecordValues,
+  parameters: ScriptParameters,
+  options: Readonly<{
+    transfer?: MapTransfer;
+    onStatus?: (text: string) => void;
+  }> = {},
+) {
+  const diagnostics: string[] = [];
+  let closing = false;
+  let rules: RuleExecution | undefined;
+  let projection: RegisteredOfferProjection | undefined;
+  const close = new OwnerClose(
+    'XF310',
+    () => {
+      closing = true;
+    },
+    { coordinator: tx, owner },
+  );
+  try {
+    const { sessionId, definitionRevision, definitionId } = tx.session;
+    const { db, document } = tx.manual(owner, (view) => {
+      const bound = runtimeApplication(view);
+      if (
+        !view.isTransaction ||
+        runtimeSession(view).id !== sessionId ||
+        bound.revision !== definitionRevision ||
+        bound.document.id !== definitionId ||
+        !bound.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF310')
+      )
+        throw new Error('Invalid borrowed XF310 load binding.');
+      authorizeConnection(view);
+      return { db: view, document: bound.document };
+    });
+    const assertView = () =>
+      tx.manual(owner, (view) => {
+        // The unported connection-switch path cannot run a phase on a stale view.
+        if (view !== db || !view.isOpen || !view.isTransaction)
+          throw new Error('XF310 load lost its bound view.');
+        authorizeConnection(view);
+      });
+    projection = new RegisteredOfferProjection(tx, owner, document);
+    rules = new RuleExecution(
+      db,
+      document,
+      functionId,
+      parameters,
+      options.transfer,
+      { put: { RETURN_CODE: '21' }, remove: [] },
+      { main: close },
+      projection,
+    );
+    rules.onGeneratedReadFailure = (message) => diagnostics.push(message);
+    await rules.enableAsync(
+      async (input) => {
+        if (input.action !== 'status')
+          throw terminalHostError(new Error('Unported XF310 load control: ' + input.action));
+        try {
+          assertView();
+          options.onStatus?.(String(input.args[0] ?? ''));
+          assertView();
+        } catch (error) {
+          throw terminalHostError(error);
+        }
+        return null;
+      },
+      undefined,
+      undefined,
+      () => {
+        assertView();
+        // XF310:1086–1092 sets the flag without settling or stopping the
+        // current helper; the guest adapter sets 21 in the live Map on return.
+        closing = true;
+      },
+    );
+    assertView();
+    const result = await loadBorrowedAggregateAsync(db, rules, functionId, key, {
+      isClosing: () => closing,
+      onFault: (error) => {
+        diagnostics.push(error.message);
+        assertView();
+        const rewound = tx.rewind(owner);
+        if (rewound.kind !== 'rewound')
+          throw terminalHostError(
+            rewound.kind === 'terminal' && rewound.fault.kind === 'failed'
+              ? rewound.fault.cause
+              : new Error('XF310 load could not rewind the Session.'),
+          );
+        assertView();
+        rules!.signalOwnerClose(close, { origin: 'native-catch', error });
+      },
+    });
+    assertView();
+    if (result.kind !== 'loaded') {
+      const maps = rules.snapshotMaps(
+        true,
+        result.kind === 'not-found' ? { RETURN_CODE: '01' } : undefined,
+      );
+      validateReturnMap(maps.returnMap, functionId);
+      return {
+        kind: 'closed',
+        ...maps,
+        normalErrorReturn: maps.returnMap.RETURN_CODE === '99',
+        diagnostics,
+      } as const;
+    }
+    return { ...result, diagnostics } as const;
+  } catch (cause) {
+    const error = terminalHostError(cause);
+    if (tx.activeEpoch(owner)) tx.failOwner(owner, { kind: 'failed', cause: error });
+    throw error;
+  } finally {
+    try {
+      projection?.close();
+    } finally {
+      rules?.close();
+    }
+  }
+}
+
 type Boundary = {
   name: string;
   session: RuntimeSession;
@@ -245,6 +3226,8 @@ export class ScriptExecution {
   /** Whole-transaction loss is fatal to every frame sharing this connection. */
   private transactionFailure?: Error;
   private terminalHostFailure?: Error;
+  private readonly statementTurn;
+  private releaseStatementLog?: () => void;
   /** Native catches show an error independently of their returned Map99. */
   private readonly exceptionDiagnostics = new Set<string>();
   private assertTransactionOwner() {
@@ -1147,6 +4130,7 @@ export class ScriptExecution {
       commits: 0,
       logs: [],
     };
+    this.statementTurn = operatorStatementTurn(db);
     this.checkpoint = structuredClone(session);
     if (authorizationHook) bindTransactionGuard(db, () => this.authorize('commit'));
     bindSession(db, session, this.document, preparation);
@@ -1157,6 +4141,12 @@ export class ScriptExecution {
   }
 
   start(): Promise<ExecutionState> {
+    if (this.statementTurn)
+      this.releaseStatementLog = bindOperatorStatementLog(this.statementTurn, (entry) => {
+        this.appendLog(formatStatementDiagnostic(entry));
+        if (!this.state.console && !this.retainedConsoleRecord)
+          while (this.state.logs.length > 200) this.deleteLog(0);
+      });
     this.attachHostAccess();
     const result = this.next.promise;
     this.resetTimerExpiry();
@@ -4747,6 +7737,8 @@ export class ScriptExecution {
         error: failure instanceof Error ? failure.message : '処理に失敗しました。',
       };
     } finally {
+      // A direct aggregate frame can reuse the connection after its child exits.
+      this.releaseStatementLog?.();
       this.releaseHostAccess();
       clearTimeout(this.timer);
       if (this.outputs.size) setTimeout(() => this.outputs.clear(), 600000).unref();
@@ -6050,7 +9042,14 @@ export class ScriptExecution {
       if (!isOfferProjection(this.db)) this.markWrite();
     };
     const methods = sessionApi(this.db, this.document, undefined, noteWrite);
-    const evaluators = new TableEvaluators(this.db, this.document, functionId, noteWrite);
+    const evaluators = new TableEvaluators(
+      this.db,
+      this.document,
+      functionId,
+      noteWrite,
+      undefined,
+      this.statementTurn,
+    );
     // Only the original protected-field denial escaping the rule is terminal.
     let protectedRead: QuickJSHandle | undefined;
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
@@ -6103,25 +9102,23 @@ export class ScriptExecution {
         return response;
       }),
     );
-    installSqlReplay(vm, this.db, this.document, functionId, evaluators, (run) =>
-      this.hostTurn(() => {
-        this.guard();
-        return run();
-      }),
-    );
     const tableBridge = vm.newFunction('__table', (request) =>
       this.hostTurn(() => {
         this.guard();
         evaluators.assertActive();
         const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
-        const result = executeTableOperator(this.db, this.document, input, functionId);
-        if (
-          ['insert', 'update', 'delete'].includes(input.operation.toLowerCase()) &&
-          typeof result === 'number' &&
-          result > 0
-        )
-          evaluators.noteWrite();
-        return vm.newString(JSON.stringify(result));
+        return vm.newString(
+          JSON.stringify(
+            dispatchTableOperator(
+              this.db,
+              this.document,
+              input,
+              functionId,
+              () => evaluators.noteWrite(),
+              this.statementTurn,
+            ),
+          ),
+        );
       }),
     );
     const evaluatorCompileBridge = vm.newFunction('__evaluatorCompile', (source) =>
@@ -6218,8 +9215,8 @@ export class ScriptExecution {
       controlBridge,
       refuseTransport,
       adapterRefusal,
-      vm.newFunction('__nativeEvaluatorInsertAC', () => vm.false),
-    ];
+      vm.undefined, // Legacy AC recovery is only installed in the shipped SubList VM.
+    ] as const;
     let errorReader: QuickJSHandle | undefined;
     let owner: QuickJSHandle | undefined;
     try {
@@ -6266,11 +9263,27 @@ export class ScriptExecution {
         return result.value;
       };
       try {
-        using factory = unwrap(
-          vm.evalCode(xf000Environment(functionId, Object.keys(methods), parameters, transfer)),
-          'environment',
-        );
-        owner = unwrap(vm.callFunction(factory, vm.global, bridges), 'environment');
+        owner = createXf000VmOwner(
+          vm,
+          functionId,
+          Object.keys(methods),
+          parameters,
+          transfer,
+          bridges,
+          unwrap,
+          undefined,
+          {
+            db: this.db,
+            document: this.document,
+            evaluators,
+            statementTurn: this.statementTurn,
+            turn: (run) =>
+              this.hostTurn(() => {
+                this.guard();
+                return run();
+              }),
+          },
+        ).command;
         using errorCommand = vm.newString('errorReader');
         errorReader = unwrap(vm.callFunction(owner, vm.undefined, errorCommand), 'environment');
         using protectedCommand = vm.newString('protectedRead');
@@ -6286,11 +9299,7 @@ export class ScriptExecution {
         return unwrap(vm.callFunction(owner!, vm.undefined, action), name);
       };
       const readSnapshot = (...updates: string[]) =>
-        projectOffer(this.db, () => {
-          for (const update of updates) if (update) command(update).dispose();
-          using result = command('result');
-          return JSON.parse(primitiveGuestString(vm, result));
-        });
+        readXf000Snapshot(this.db, vm, command, updates);
       let stickyError = false;
       for (;;) {
         // A clean parent can carry an uncommitted in-memory session draft into a

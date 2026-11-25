@@ -1,7 +1,12 @@
-import { sqlTypeBinary, type ModelTable } from '@xtea/model';
+import { sqlTypeBinary, sqlTypeFamily, type ModelTable } from '@xtea/model';
+import { derbyComputedByteRefusal, derbyHexType } from './application-derby-compare';
 import { operatorComparisonRefusal } from './application-sql';
-import type { SqlNode as Node, SqlToken } from './application-operator-input';
-import { terminalHostError } from './errors';
+import {
+  operatorRefusal,
+  type SqlNode as Node,
+  type SqlToken,
+  type StatementSource,
+} from './application-operator-input';
 
 const key = (value: unknown) => (typeof value === 'string' ? value.toUpperCase() : '');
 const identifier = (value: string) => key(value.replace(/^["`[]|["`\]]$/g, ''));
@@ -50,7 +55,10 @@ export function generatesOperatorBinaryFunction(
   );
 }
 
-type ByteColumn = { name: string; bytes: boolean };
+export const forwardsOperatorBinary = (name: string) =>
+  ['MIN', 'MAX', 'LEAD', 'LAG', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].includes(name);
+
+type ByteColumn = { name: string; bytes: boolean; derbyType?: string };
 type Scope = {
   parent?: Scope;
   ctes: Map<string, ByteColumn[]>;
@@ -66,8 +74,10 @@ export function scanOperatorBinary(
   tables: ReadonlyMap<string, ModelTable>,
   tokens: SqlToken[],
   original: (offset: number) => number,
+  source: StatementSource = 'raw-sql',
 ) {
-  function reject(node: Node): never {
+  const derbyTypes = new WeakMap<Node, string>();
+  function reject(node: Node, left?: string, right?: string): never {
     let leaf = node;
     while (leaf.left) leaf = leaf.left;
     const token =
@@ -90,51 +100,58 @@ export function scanOperatorBinary(
     const offset = Number.isInteger(node.loc?.start.offset)
       ? original(node.loc.start.offset)
       : (tokens[index]?.offset ?? tokens[0]?.offset ?? 0);
-    throw terminalHostError(
-      new Error(
-        `TableOperator SQL: D16(a)区分3 SQL式: computed binary の生成は許可されません（位置 ${offset + 1}）。`,
-      ),
+    return operatorRefusal(
+      'd16',
+      `TableOperator SQL: D16(a)区分3 SQL式: computed binary の生成は許可されません（位置 ${offset + 1}）。`,
+      { ...derbyComputedByteRefusal(node.operator ?? node.type, left, right), offset, source },
     );
   }
   function functionName(node: Node): string {
     return key(node.name?.name?.map((part: Node) => part.value).join('.') ?? node.name);
   }
-  function isColumnBytes(
-    scope: Scope,
-    name: string,
-    qualifier?: string,
-    preferAlias = false,
-  ): boolean {
+  function columnType(scope: Scope, name: string, qualifier?: string, preferAlias = false) {
     for (let current: Scope | undefined = scope; current; current = current.parent) {
       if (qualifier) {
         const columns = current.relations.get(key(qualifier));
-        if (columns) return columns.find((column) => column.name === name)?.bytes ?? false;
+        if (columns) return resolvedColumn(columns, name);
         continue;
       }
-      const alias = current.aliases.find((column) => column.name === name);
-      if (preferAlias && alias) return alias.bytes;
-      if (current.using.has(name)) return current.using.get(name)!;
+      const alias = resolvedColumn(current.aliases, name);
+      if (preferAlias && alias) return alias;
+      if (current.using.has(name)) return { name, bytes: current.using.get(name)! };
       const columns = [...current.relations.values()].flatMap((relation) =>
         relation.filter((column) => column.name === name),
       );
-      if (columns.length) return columns.length === 1 && columns[0]!.bytes;
-      if (alias) return alias.bytes;
+      if (columns.length) return columns.length === 1 ? columns[0] : undefined;
+      if (alias) return alias;
     }
-    return false;
+    return undefined;
+  }
+  function resolvedColumn(columns: ByteColumn[], name: string): ByteColumn | undefined {
+    const matches = columns.filter((column) => column.name === name);
+    const first = matches[0];
+    return first && matches.length > 1 ? { name, bytes: first.bytes } : first;
+  }
+  function remember(node: Node, derbyType: string | undefined) {
+    if (derbyType) derbyTypes.set(node, derbyType);
   }
   function expr(node: Node | undefined, scope: Scope, preferAlias = false): boolean {
     if (!node || typeof node !== 'object') return false;
     if (node.ast) {
       const columns = query(node.ast, scope);
+      if (columns.length === 1) remember(node, columns[0]!.derbyType);
       return columns.length === 1 && columns[0]!.bytes;
     }
     const visit = (child: Node | undefined) => expr(child, scope, preferAlias);
     switch (node.type) {
       case 'column_ref':
-        return isColumnBytes(scope, key(node.column), node.table, preferAlias);
-      case 'double_quote_string':
-        return isColumnBytes(scope, key(node.value), undefined, preferAlias);
+      case 'double_quote_string': {
+        const type = columnType(scope, key(node.column ?? node.value), node.table, preferAlias);
+        remember(node, type?.derbyType);
+        return type?.bytes ?? false;
+      }
       case 'hex_string':
+        remember(node, derbyHexType(node.value, node.prefix));
         return true;
       case 'unary_expr':
         if (visit(node.expr)) reject(node);
@@ -142,11 +159,14 @@ export function scanOperatorBinary(
       case 'binary_expr': {
         const left = visit(node.left);
         const right = visit(node.right);
-        if ((left || right) && !operatorPredicateComparisons.has(key(node.operator))) reject(node);
+        if ((left || right) && !operatorPredicateComparisons.has(key(node.operator)))
+          reject(node, derbyTypes.get(node.left), derbyTypes.get(node.right));
         return false;
       }
       case 'cast': {
-        if (visit(node.expr) || sqlTypeBinary(key(node.target?.[0]?.dataType))) reject(node);
+        const target = key(node.target?.[0]?.dataType);
+        if (visit(node.expr) || sqlTypeBinary(target))
+          reject(node, derbyTypes.get(node.expr), target);
         return false;
       }
       case 'expr_list':
@@ -178,10 +198,7 @@ export function scanOperatorBinary(
           reject(node);
         walk(node.over, scope, preferAlias);
         // Existing plain MIN/MAX and navigation results retain input provenance.
-        return (
-          bytes &&
-          ['MIN', 'MAX', 'LEAD', 'LAG', 'FIRST_VALUE', 'LAST_VALUE', 'NTH_VALUE'].includes(name)
-        );
+        return bytes && forwardsOperatorBinary(name);
       }
       default:
         walk(Object.values(node), scope, preferAlias);
@@ -209,6 +226,7 @@ export function scanOperatorBinary(
         .map((field) => ({
           name: key(field.id),
           bytes: sqlTypeBinary(field.type) && !operatorComparisonRefusal(field.type, '='),
+          derbyType: sqlTypeFamily(field.type),
         })) ?? []
     );
   }
@@ -235,6 +253,7 @@ export function scanOperatorBinary(
               ? item.columns.map((col: Node, i: number) => ({
                   name: key(col.column),
                   bytes: columns[i]?.bytes ?? false,
+                  derbyType: columns[i]?.derbyType,
                 }))
               : columns,
           );
@@ -249,7 +268,7 @@ export function scanOperatorBinary(
         const name = key(using.value);
         scope.using.set(
           name,
-          isColumnBytes(scope, name) ||
+          columnType(scope, name)?.bytes === true ||
             columns.some((column) => column.name === name && column.bytes),
         );
       }
@@ -273,6 +292,7 @@ export function scanOperatorBinary(
               entry.as ?? value.column ?? (value.type === 'double_quote_string' ? value.value : ''),
             ),
             bytes: expr(value, scope),
+            derbyType: derbyTypes.get(value),
           });
       }
     scope.aliases = output;
@@ -296,6 +316,8 @@ export function scanOperatorBinary(
       });
       output.forEach((column, i) => {
         column.bytes ||= other[i]?.bytes === true;
+        if (output.length !== other.length || column.derbyType !== other[i]?.derbyType)
+          column.derbyType = undefined;
       });
       publish?.(output);
     }

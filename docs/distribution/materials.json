@@ -7677,6 +7677,16 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Pure SQL byte-provenance preflight for the Web runtime's typed operator adapter."
     },
+    "packages/storage/src/application-operator-bound.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Host-only bound expression sidecar and source-backed Derby grouping and ORDER verification."
+    },
+    "packages/storage/src/application-operator-layout.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Host-only typed join layout and render metadata for the Web TableOperator compiler."
+    },
     "packages/storage/src/application-operator-sql.ts": {
       "classification": "ported",
       "originals": [
@@ -7831,6 +7841,26 @@
       "classification": "ported",
       "originals": ["XeadDriver/LICENSE"],
       "change": "Project-authored bounded host-key retention for the original materialized list read semantics; no verbatim Java. Conservative original-compatibility mapping."
+    },
+    "packages/storage/src/application-owner-close.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFScriptable.java"],
+      "change": "Private host/VM signal wiring for owner error-close with no guest rollout or copied Java bodies."
+    },
+    "packages/storage/src/application-workspace-port.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only Session workspace contract for native checkpoint and operator compatibility; no Java bodies copied or production routing changed."
+    },
+    "packages/storage/src/application-transaction-coordinator.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Private Web coordinator for epoch ownership, native checkpoints and durable receipt delivery; no Java bodies copied."
+    },
+    "packages/storage/src/application-statement-diagnostics.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
+      "change": "Private runtime diagnostic storage and projection; no verbatim Java."
     },
     "packages/storage/src/application-list-invocation.ts": {
       "classification": "ported",

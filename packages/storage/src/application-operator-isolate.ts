@@ -4,22 +4,34 @@ import { oneShotOperatorBootstrap, oneShotOperatorSource } from './application-o
 import { callSQLiteHelper } from './sqlite-helper';
 import { credentialSqlRules } from './connection-sql-policy';
 import { SqliteResourceRefusal, terminalHostError } from './errors';
+import type { PredicateCardinalityReason } from './application-derby-compare';
+import { markOperatorStatementRefusal, type StatementLocation } from './application-operator-input';
 
 type ReadResult = {
   rows?: Record<string, string | null>[];
   error?: string;
   resourceRefusal?: { message: string };
+  statementRefusal?: { reason: PredicateCardinalityReason; message: string };
 };
 
-function assertReadBudget(result: ReadResult) {
+function finishRead(result: ReadResult, completed: boolean, location?: StatementLocation) {
   if (typeof result.resourceRefusal?.message === 'string')
     throw new SqliteResourceRefusal(result.resourceRefusal.message);
-  const diagnostic = result.error?.replace(/^Error: /, '');
-  if (
-    diagnostic === 'TableOperator SQL: スカラー副問合せが複数行を返しました。' ||
-    diagnostic === '固定検索条件: DISTINCTスカラー副問合せが複数の異なる値を返しました。'
-  )
-    throw terminalHostError(new Error(result.error));
+  if (result.error) throw new Error(result.error);
+  if (completed && result.statementRefusal) {
+    const { reason, message } = result.statementRefusal;
+    if (
+      typeof message === 'string' &&
+      (reason === 'scalar-cardinality' || reason === 'distinct-scalar-cardinality')
+    ) {
+      const error = terminalHostError(new Error(message));
+      // Only the private statement executor supplies an attempt location.
+      throw location
+        ? markOperatorStatementRefusal(error, { kind: 'source-runtime', reason }, location)
+        : error;
+    }
+  } else if (completed && result.rows) return result.rows;
+  throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
 }
 function snapshotLimit() {
   return terminalHostError(
@@ -58,6 +70,7 @@ export function runBoundedOperatorRead(
   sql: string,
   params: SQLInputValue[] = [],
   schemas: readonly string[] = [],
+  location?: StatementLocation,
 ): Record<string, string | null>[] {
   const present = new Set(
     db
@@ -111,13 +124,8 @@ export function runBoundedOperatorRead(
   };
   const persistent = callSQLiteHelper('read', input);
   if (persistent.kind === 'deadline') throw readDeadline();
-  if (persistent.kind === 'reply') {
-    const result = JSON.parse(persistent.body) as ReadResult;
-    assertReadBudget(result);
-    if (result.error) throw new Error(result.error);
-    if (!result.rows) throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
-    return result.rows;
-  }
+  if (persistent.kind === 'reply')
+    return finishRead(JSON.parse(persistent.body) as ReadResult, true, location);
   const child = spawnSync(process.execPath, ['-e', oneShotOperatorBootstrap], {
     input: JSON.stringify({ source: oneShotOperatorSource, input }),
     encoding: 'utf8',
@@ -143,9 +151,5 @@ export function runBoundedOperatorRead(
       'TableOperator SQL: SQLite隔離実行が終了しました: ' + (child.stderr || child.signal),
     );
   }
-  assertReadBudget(result);
-  if (result.error) throw new Error(result.error);
-  if (!result.rows || child.status !== 0)
-    throw new Error('TableOperator SQL: SQLite隔離実行が異常終了しました。');
-  return result.rows;
+  return finishRead(result, child.status === 0, location);
 }

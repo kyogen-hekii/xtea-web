@@ -5,6 +5,7 @@ import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 import { newField, newFunction, newTable, type ApplicationDefinition } from '@xtea/model';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -218,6 +219,216 @@ test('definition-driven Evaluator runs from browser with range, preview, conflic
   });
   expect(errors).toEqual([]);
 });
+
+test('mapped Evaluator INSERT returns −1 without AC or rolling back before-rule work', async ({
+  page,
+}) => {
+  const f = executionFixture('EvaluatorStatement');
+  const t = f.table.id;
+  f.table.scripts = [
+    {
+      id: 'before',
+      name: 'before',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `instance.createTableOperator(${JSON.stringify(`INSERT INTO ${t} (ID,"COUNT",NOTE) VALUES (1,10,'before')`)}).execute();`,
+    },
+    {
+      id: 'after',
+      name: 'after',
+      event: 'AC',
+      phase: '',
+      attributes: {},
+      text: "throw Error('unexpected AC');",
+    },
+  ];
+  f.root.scripts[0]!.text = `
+    const e=instance.createTableEvaluator('${t}');
+    e.setValueOf('${t}_ID',2); e.setValueOf('${t}_COUNT',20); e.setValueOf('${t}_NOTE','taken');
+    instance.returnMap.put('COUNT',e.insert());
+    const d=session.getOptionDialog(); d.addOption('Commit'); d.request('Commit surviving work');
+    const b=session.createTableOperator('INSERT INTO ${t} (ID,"COUNT") VALUES (3,30)');
+    instance.returnMap.put('B',b.execute()); instance.commit();
+  `;
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: f.document.id } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+  try {
+    const physical =
+      '"' +
+      String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(f.document.id, t)!.physical,
+      ).replaceAll('"', '""') +
+      '"';
+    db.exec(
+      `CREATE UNIQUE INDEX actual_note ON ${physical}(NOTE); INSERT INTO ${physical}(ID,"COUNT",NOTE) VALUES (9,90,'taken');`,
+    );
+    const start = await page.request.post(base + '/execute/' + f.root.id + '/start', {
+      data: { requestId: randomUUID(), parameters: {}, definitionRevision: 1 },
+    });
+    expect(start.ok()).toBe(true);
+    const waiting = await start.json();
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      commits: 0,
+      logs: [expect.stringContaining('unique')],
+    });
+    expect(db.prepare(`SELECT ID FROM ${physical} ORDER BY ID`).all()).toEqual([{ ID: 9 }]);
+    const reply = await page.request.post(base + '/execute/runs/' + waiting.id + '/reply', {
+      data: { stepId: waiting.pending.stepId, cancel: false, choice: 0, values: {} },
+    });
+    expect(reply.ok()).toBe(true);
+    expect(await reply.json()).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      logs: waiting.logs,
+      result: { COUNT: -1, B: 1 },
+    });
+    expect(db.prepare(`SELECT ID,NOTE FROM ${physical} ORDER BY ID`).all()).toEqual([
+      { ID: 1, NOTE: 'before' },
+      { ID: 3, NOTE: null },
+      { ID: 9, NOTE: 'taken' },
+    ]);
+    expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+      { operation: 'operator-insert' },
+      { operation: 'operator-insert' },
+    ]);
+    expect(
+      db.prepare('SELECT record_key FROM xtea_app_versions ORDER BY record_key').all(),
+    ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }]);
+  } finally {
+    db.close();
+  }
+});
+
+for (const reason of ['unique', 'foreign-key', 'varchar-length'] as const) {
+  test(`public table rule keeps work around generated ${reason} rejection`, async ({ page }) => {
+    const f = executionFixture('RuleStatement');
+    const outer = f.table.id;
+    const target = newTable('EvaluatedRows', 'Evaluated rows');
+    target.fields = structuredClone(f.table.fields);
+    target.fields[2]!.type = 'VARCHAR';
+    target.fields[2]!.size = 12;
+    target.keys = structuredClone(f.table.keys);
+    f.document.tables.push(target);
+    target.scripts = [
+      {
+        id: 'before',
+        name: 'before',
+        event: 'BU,BD',
+        phase: 'BR()',
+        attributes: {},
+        text: `var a=instance.createTableOperator('INSERT INTO ${outer} (ID,"COUNT") VALUES (1,10)'); if(a.execute()!==1) throw Error('earlier write failed');`,
+      },
+      {
+        id: 'after',
+        name: 'after',
+        event: 'AU,AD',
+        phase: '',
+        attributes: {},
+        text: "throw Error('after-event must not run');",
+      },
+    ];
+    f.table.scripts.push({
+      id: 'probe',
+      name: 'probe',
+      event: 'BC',
+      phase: 'BR()',
+      attributes: {},
+      text: `const e=instance.createTableEvaluator('${target.id}'); e.addKeyValue('ID',7);
+        if(!e.next()) throw Error('missing evaluator target');
+        ${reason === 'foreign-key' ? '' : `e.setValueOf('${target.id}_NOTE','${reason === 'unique' ? 'taken' : 'too long for Derby'}');`}
+        const count=e.${reason === 'foreign-key' ? 'delete' : 'update'}();
+        if(count!==-1) throw Error('expected generated rejection, got '+count);
+        var b=session.createTableOperator('INSERT INTO ${outer} (ID,"COUNT") VALUES (3,30)'); if(b.execute()!==1) throw Error('later write failed');`,
+    });
+    const { project } = await (
+      await page.request.post('/api/projects', { data: { name: reason } })
+    ).json();
+    const base = '/api/projects/' + project.id;
+    expect(
+      (
+        await page.request.put(base + '/application', {
+          data: { revision: 0, definition: f.definition },
+        })
+      ).ok(),
+    ).toBe(true);
+    expect(
+      (
+        await page.request.post(base + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        })
+      ).ok(),
+    ).toBe(true);
+    const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+    try {
+      const physical = (table: string) =>
+        '"' +
+        String(
+          db
+            .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+            .get(f.document.id, table)!.physical,
+        ).replaceAll('"', '""') +
+        '"';
+      const evaluated = physical(target.id);
+      db.exec(`CREATE UNIQUE INDEX actual_note ON ${evaluated}(NOTE);
+        INSERT INTO ${evaluated}(ID,"COUNT",NOTE) VALUES(7,70,'keep'),(9,90,'taken');
+        CREATE TABLE actual_child(PARENT INTEGER NOT NULL REFERENCES ${evaluated}(ID));
+        INSERT INTO actual_child VALUES (7);`);
+      const response = await page.request.post(
+        base + '/execute/' + f.document.id + '_Edit/records',
+        {
+          data: { definitionRevision: 1, values: { ID: '4', COUNT: '40' } },
+        },
+      );
+      expect(response.status(), await response.text()).toBe(201);
+      const feedback = await (await page.request.get(base + '/execute/host-feedback')).json();
+      expect(feedback.entries).toEqual([
+        expect.objectContaining({ kind: 'message', message: expect.stringContaining(reason) }),
+      ]);
+      expect(db.prepare(`SELECT ID,"COUNT",NOTE FROM ${evaluated} ORDER BY ID`).all()).toEqual([
+        { ID: 7, COUNT: 70, NOTE: 'keep' },
+        { ID: 9, COUNT: 90, NOTE: 'taken' },
+      ]);
+      expect(db.prepare(`SELECT ID FROM ${physical(outer)} ORDER BY ID`).all()).toEqual([
+        { ID: 1 },
+        { ID: 3 },
+        { ID: 4 },
+      ]);
+      expect(
+        db.prepare('SELECT table_id,record_key FROM xtea_app_versions ORDER BY record_key').all(),
+      ).toEqual(
+        ['1', '3', '4'].map((id) => ({ table_id: outer, record_key: JSON.stringify([id]) })),
+      );
+      expect(db.prepare('SELECT operation FROM xtea_app_history ORDER BY rowid').all()).toEqual([
+        { operation: 'operator-insert' },
+        { operation: 'operator-insert' },
+        { operation: 'create' },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+}
 
 for (const outcome of ['preview', 'save', 'lateFailure'] as const)
   test(`Evaluator rule suspends into child VM after reload: ${outcome}`, async ({ page }) => {

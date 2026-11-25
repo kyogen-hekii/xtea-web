@@ -25,7 +25,14 @@ import {
   ProtectedFieldReadError,
 } from './application-reference-table';
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  consumeOperatorStatement,
+  executeOperatorStatement,
+  executeTableOperator,
+  rejectGeneratedOperatorWrite,
+  type OperatorRequest,
+  type OperatorStatementTurn,
+} from './application-table-operator';
 import {
   boundValue,
   normalizeFieldValue,
@@ -39,7 +46,15 @@ import {
   wire,
 } from './application-record-values';
 import { runtimeSession, restoreRuntimeSession, type RuntimeSession } from './application-session';
-import { StorageError, terminalHostError, webLimitRefusal } from './errors';
+import { StorageError, isTerminalHostError, terminalHostError, webLimitRefusal } from './errors';
+import { authorizeConnection } from './connection-authorization';
+import { operatorStatementRefusal } from './application-operator-input';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionFault,
+  TransactionOwner,
+  TransactionScope,
+} from './application-transaction-coordinator';
 import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
@@ -74,12 +89,13 @@ type Entry = {
   currentVersion: string;
   deniedFields: Record<string, string>;
   referenceDraft: RecordValues | null;
+  selected?: Pick<OperatorRequest, 'keys' | 'order'>;
+  fetched?: boolean;
 };
-type Operation = {
-  id: number;
-  savepoint: string;
-  checkOnly: boolean;
-  kind?: WriteKind;
+type WriteStart = { id: number; checkOnly: boolean; kind?: WriteKind };
+type LegacyOperation = WriteStart & {
+  mode: 'legacy';
+  token: string;
   session: RuntimeSession;
   changed: boolean;
   inserted: boolean;
@@ -87,13 +103,37 @@ type Operation = {
   rollbacks: (() => void)[];
   endNumberingPreview?: () => void;
 };
+type CoordinatedOperation = WriteStart & {
+  mode: 'coordinated';
+  token: string;
+  scope: TransactionScope;
+  persisted?: true;
+};
+type Operation = LegacyOperation | CoordinatedOperation;
 
-// Evaluator writes may suspend into another function/VM on the same connection.
-// The atomic owner is connection-scoped, not the guest registry or frame stack.
-const atomicOperations = new WeakMap<DatabaseSync, Operation[]>();
+/** Host injection only. The binding has no cached connection or physical handle. */
+export type EvaluatorTransaction = Readonly<{
+  coordinator: Pick<
+    ApplicationTransactionCoordinator<DatabaseSync>,
+    | 'session'
+    | 'manual'
+    | 'activeScopeDepth'
+    | 'scopeState'
+    | 'openScope'
+    | 'finishScope'
+    | 'abortScope'
+    | 'failOwner'
+  >;
+  owner: TransactionOwner;
+}>;
+
+// The unchanged public path can suspend into another VM on the same connection.
+// Private scopes are owned by the coordinator and never join this stack.
+const atomicOperations = new WeakMap<DatabaseSync, LegacyOperation[]>();
 export type EvaluatorRequest = { id?: number; action: string; args: unknown[] };
 type WriteKind = 'insert' | 'update' | 'delete';
 const writeEvents = { insert: 'C', update: 'U', delete: 'D' } as const;
+const savepointRecovery = 'TableEvaluatorの保存点の復旧に失敗しました。';
 
 /** XFUtility.isNullValue compares basic-type component sentinels, not SQL NULL
  * alone. This predicate uses Node's saved metadata and the latest draft data. */
@@ -156,21 +196,91 @@ export class TableEvaluators {
     return program;
   }
   private ended = new Set<string>();
+  #closedTokens = new Map<string, number>();
+  #legacyDb?: DatabaseSync;
+  #transaction?: EvaluatorTransaction;
+  #view?: DatabaseSync;
+  #failure?: Error;
   private fatal: string | null = null;
   get failure() {
-    return this.fatal;
+    return this.#failure?.message ?? this.fatal;
   }
   assertActive() {
+    if (this.#failure) throw this.#failure;
     if (this.fatal) throw new Error(this.fatal);
   }
   constructor(
-    private db: DatabaseSync,
+    source: DatabaseSync | EvaluatorTransaction,
     private document: ModelDocument,
     private functionId: string,
     private changed = () => {},
     private onInsertScriptError?: (message: string) => boolean,
+    private statementTurn?: OperatorStatementTurn,
   ) {
+    if ('coordinator' in source) {
+      if (source.coordinator.session.definitionId !== document.id)
+        throw terminalHostError(new Error('TableEvaluator: workspace definition does not match.'));
+      this.#transaction = Object.freeze({ ...source });
+    } else this.#legacyDb = source;
     this.shared = scriptFunctionsText(document.scripts);
+  }
+
+  private get db() {
+    const db = this.#view ?? this.#legacyDb;
+    if (!db) throw terminalHostError(new Error('TableEvaluator: no active workspace view.'));
+    return db;
+  }
+
+  #fault(outcome: TransactionFault | { kind: 'refused'; reason: string }): never {
+    const error =
+      outcome.kind === 'terminal' && outcome.fault.kind === 'failed'
+        ? outcome.fault.cause
+        : new Error(
+            'TableEvaluator: workspace ' +
+              (outcome.kind === 'refused' ? outcome.reason : 'ownership lost') +
+              '.',
+          );
+    throw (this.#failure ??= terminalHostError(error));
+  }
+
+  #withView<T>(run: () => T): T {
+    const binding = this.#transaction;
+    if (!binding) return run();
+    this.assertActive();
+    const { coordinator, owner } = binding;
+    if (coordinator.activeScopeDepth(owner) === undefined)
+      throw terminalHostError(new Error('TableEvaluator: no active workspace owner.'));
+    try {
+      return coordinator.manual(owner, (db) => {
+        try {
+          authorizeConnection(db);
+          if (!db.isTransaction)
+            throw new Error('TableEvaluator: workspace transaction is missing.');
+          if (atomicOperations.has(db)) throw new Error('TableEvaluator: mixed transaction mode.');
+        } catch (error) {
+          throw terminalHostError(error);
+        }
+        this.#view = db;
+        try {
+          return run();
+        } finally {
+          this.#view = undefined;
+        }
+      });
+    } catch (error) {
+      // The 1b business-step marker is not a cleanup or infrastructure fault.
+      // 3b will consume it for native return handling, not this scope adapter.
+      if (
+        isTerminalHostError(error) ||
+        (error instanceof StorageError && error.status === 500) ||
+        (error instanceof Error &&
+          'code' in error &&
+          error.code === 'ERR_SQLITE_ERROR' &&
+          operatorStatementRefusal(error)?.kind !== 'business-constraint')
+      )
+        this.#fault(coordinator.failOwner(owner, { kind: 'failed', cause: error }));
+      throw error;
+    }
   }
   static inOperation(db: DatabaseSync) {
     return !!atomicOperations.get(db)?.length;
@@ -189,16 +299,58 @@ export class TableEvaluators {
     else publish();
   }
   get inOperation() {
-    return TableEvaluators.inOperation(this.db);
+    return this.#transaction ? this.hasPendingOperations : TableEvaluators.inOperation(this.db);
   }
   get checking() {
-    return !!atomicOperations.get(this.db)?.some((op) => op.checkOnly);
+    return this.#transaction
+      ? this.operations.some((op) => op.checkOnly)
+      : !!atomicOperations.get(this.db)?.some((op) => op.checkOnly);
   }
   get hasPendingOperations() {
     return this.operations.length > 0;
   }
   noteWrite() {
-    TableEvaluators.noteWrite(this.db, this.changed);
+    // A private writer's data effects are already part of the workspace epoch.
+    if (!this.#transaction) TableEvaluators.noteWrite(this.db, this.changed);
+  }
+
+  /** The minimal public switch covers generated DML, not generated SELECT/first fetch. */
+  private get selectedReadTurn() {
+    return this.statementTurn?.notice ? undefined : this.statementTurn;
+  }
+
+  private readSelected(entry: Entry, query: Pick<OperatorRequest, 'keys' | 'order'>) {
+    const request: OperatorRequest = {
+      operation: 'select',
+      table: entry.table.id,
+      keys: query.keys,
+      order: query.order,
+      fields: '',
+      distinct: false,
+    };
+    const options = { literalValues: true, rawRows: true };
+    const turn = this.selectedReadTurn;
+    const rows = turn
+      ? consumeOperatorStatement(
+          executeOperatorStatement(this.db, this.document, request, this.functionId, turn, options),
+          turn,
+          () => {},
+        )
+      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    if (turn && rows === -1) return -1;
+    if (
+      !Array.isArray(rows) ||
+      rows.some((row) =>
+        Object.values(row).some((value) => value !== null && typeof value !== 'string'),
+      )
+    )
+      throw new Error('取得結果が不正です。');
+    const rawRows = rows as RecordValues[];
+    entry.rows = rawRows;
+    entry.versions = rawRows.map((row) => this.version(entry.table, row));
+    entry.index = -1;
+    entry.current = null;
+    return rawRows.length;
   }
 
   private from(table: ModelTable) {
@@ -241,17 +393,17 @@ export class TableEvaluators {
         .get(this.document.id, table.id, key)?.token ?? '',
     );
   }
-  private finish(abort: boolean) {
-    const op = this.operations.at(-1)!;
+  private finish(op: Operation, abort: boolean) {
+    if (op.mode === 'coordinated') return this.#settleScope(op, abort);
     const shared = atomicOperations.get(this.db)!;
     if (shared.at(-1) !== op) throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
     let released = false;
     try {
       if (abort || op.checkOnly) {
-        this.db.exec('ROLLBACK TO ' + op.savepoint);
+        this.db.exec('ROLLBACK TO ' + op.token);
         restoreRuntimeSession(runtimeSession(this.db), op.session);
       }
-      this.db.exec('RELEASE ' + op.savepoint);
+      this.db.exec('RELEASE ' + op.token);
       released = true;
     } catch (error) {
       this.fatal = 'TableEvaluatorの保存点の復旧に失敗しました: ' + String(error);
@@ -268,7 +420,7 @@ export class TableEvaluators {
       } else {
         for (const restore of op.rollbacks) TableEvaluators.onRollback(this.db, restore);
       }
-      this.ended.add(op.savepoint);
+      this.ended.add(op.token);
       try {
         op.endNumberingPreview?.();
       } finally {
@@ -278,13 +430,77 @@ export class TableEvaluators {
     if (!abort && !op.checkOnly && op.changed) TableEvaluators.noteWrite(this.db, op.publish);
     return null;
   }
+  #openScope(start: WriteStart) {
+    const { coordinator, owner } = this.#transaction!;
+    // New physical handle on every bind, including replacement epochs. No DB,
+    // Session snapshot, guest state, or publication is retained by the binding.
+    const token = randomUUID();
+    const opened = coordinator.openScope(owner, () => {
+      const savepoint = 'evaluator_' + randomUUID().replaceAll('-', '');
+      const execute = (db: DatabaseSync, sql: string) => {
+        try {
+          db.exec(sql);
+        } catch (cause) {
+          // Rebase failures also reach the checkpoint caller, not just the
+          // Evaluator bridge. Preserve the handle only in the host-side cause.
+          throw new Error(savepointRecovery, { cause });
+        }
+      };
+      return {
+        activate(db) {
+          authorizeConnection(db);
+          if (!db.isTransaction)
+            throw new Error('TableEvaluator: workspace transaction is missing.');
+          execute(db, 'SAVEPOINT ' + savepoint);
+        },
+        finish(db) {
+          authorizeConnection(db);
+          execute(db, 'RELEASE ' + savepoint);
+        },
+        abort(db) {
+          execute(db, 'ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
+        },
+      };
+    });
+    if (opened.kind === 'terminal') return this.#scopeFault(opened);
+    if (opened.kind !== 'opened') return this.#fault(opened);
+    this.operations.push({ ...start, mode: 'coordinated', token, scope: opened.scope });
+    return token;
+  }
+
+  #scopeFault(outcome: TransactionFault): never {
+    // SQLite savepoint failures can name the physical handle. Keep the
+    // original coordinator outcome in the host cause, never in the VM wire.
+    throw (this.#failure ??= terminalHostError(new Error(savepointRecovery, { cause: outcome })));
+  }
+
+  #settleScope(op: CoordinatedOperation, abort: boolean) {
+    const { coordinator, owner } = this.#transaction!;
+    const state = coordinator.scopeState(owner, op.scope);
+    if (state === 'busy' || state === 'foreign')
+      throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
+    const closed =
+      state === 'ended'
+        ? undefined
+        : abort
+          ? coordinator.abortScope(owner, op.scope)
+          : coordinator.finishScope(owner, op.scope);
+    if (closed?.kind === 'refused') return this.#fault(closed);
+    this.operations.pop();
+    this.#closedTokens.set(op.token, op.id);
+    if (closed?.kind === 'terminal') return this.#scopeFault(closed);
+    if (!abort && closed?.kind !== 'closed')
+      return this.#fault({ kind: 'refused', reason: 'stale' });
+    return null;
+  }
+
   /** Host cleanup does not depend on guest catch/finally, API quota or VM liveness. */
   abortPending() {
     const errors: unknown[] = [];
     while (this.operations.length) {
       const previous = this.operations.length;
       try {
-        this.finish(true);
+        this.finish(this.operations.at(-1)!, true);
       } catch (error) {
         errors.push(error);
         // Do not pop an operation owned by another suspended VM out of order.
@@ -315,6 +531,10 @@ export class TableEvaluators {
   }
 
   diagnostic(input: EvaluatorRequest) {
+    return this.#withView(() => this.diagnosticOnView(input));
+  }
+
+  private diagnosticOnView(input: EvaluatorRequest) {
     this.assertActive();
     const entry = input.id == null ? undefined : this.entries[input.id];
     if (!entry) throw new Error('TableEvaluatorが見つかりません。');
@@ -327,6 +547,75 @@ export class TableEvaluators {
   }
 
   request(input: EvaluatorRequest): unknown {
+    const binding = this.#transaction;
+    if (binding) {
+      if (input.action === 'abort' || input.action === 'finish') {
+        const token = input.args[0];
+        if (
+          input.action === 'abort' &&
+          typeof token === 'string' &&
+          input.id !== undefined &&
+          this.#closedTokens.get(token) === input.id
+        )
+          return null;
+        const op = this.#coordinatedOperation(input.id, token);
+        if (input.action === 'finish') this.assertActive();
+        return this.#settleScope(op, input.action === 'abort');
+      }
+      if (input.action === 'begin' || input.action === 'persist')
+        throw new Error('TableEvaluator: an admitted write token is required.');
+      if (input.action === 'beginWrite') {
+        const depth = binding.coordinator.activeScopeDepth(binding.owner);
+        const start = this.#withView(() => this.writeStart(input, this.entry(input).table, depth!));
+        return this.#openScope(start);
+      }
+      const token = input.action === 'persistWrite' ? input.args[0] : input.args[1];
+      if (
+        input.action === 'persistWrite' ||
+        (input.action === 'referencePhase' && token !== null)
+      ) {
+        const op = this.#coordinatedOperation(input.id, token);
+        if (binding.coordinator.scopeState(binding.owner, op.scope) !== 'active')
+          throw new Error('TableEvaluatorの処理順序が不正です。');
+      }
+    }
+    return this.#withView(() => this.requestOnView(input));
+  }
+
+  #coordinatedOperation(id: number | undefined, token: unknown) {
+    const operation = this.operations.at(-1);
+    if (operation?.mode !== 'coordinated' || operation.id !== id || token !== operation.token)
+      throw new Error('TableEvaluatorの処理順序が不正です。');
+    return operation;
+  }
+
+  private entry(input: EvaluatorRequest) {
+    const entry = input.id == null ? undefined : this.entries[input.id];
+    if (!entry) throw new Error('TableEvaluatorが見つかりません。');
+    return entry;
+  }
+
+  private writeStart(input: EvaluatorRequest, table: ModelTable, depth: number): WriteStart {
+    const [checkOnly, kind] = input.args;
+    if (typeof checkOnly !== 'boolean') throw new Error('TableEvaluatorの確認モードが不正です。');
+    if (
+      (input.action === 'beginWrite' || kind !== undefined) &&
+      kind !== 'insert' &&
+      kind !== 'update' &&
+      kind !== 'delete'
+    )
+      throw new Error('更新操作を確認してください。');
+    assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
+    if (kind === 'delete') preflightDeleteGraph(this.db, this.document, table);
+    if (!this.db.isTransaction)
+      throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
+    if (depth >= 16) throw webLimitRefusal('TableEvaluatorの呼出が深すぎます。');
+    if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
+      throw new Error('このテーブルは更新禁止です。');
+    return { id: input.id!, checkOnly, kind: kind as WriteKind | undefined };
+  }
+
+  private requestOnView(input: EvaluatorRequest): unknown {
     if (input.action === 'transportRefusal')
       throw terminalHostError(new StorageError(String(input.args[0]), 422));
     if (input.action === 'close') {
@@ -392,8 +681,7 @@ export class TableEvaluators {
         },
       };
     }
-    const entry = input.id == null ? undefined : this.entries[input.id];
-    if (!entry) throw new Error('TableEvaluatorが見つかりません。');
+    const entry = this.entry(input);
     const { table } = entry;
     const [arg] = input.args;
     if (
@@ -403,7 +691,7 @@ export class TableEvaluators {
     )
       throw new ProtectedFieldReadError(entry.deniedFields[arg]!);
     if (input.action === 'compile') throw new Error('未対応のTableEvaluator操作です: compile');
-    if (input.action === 'diagnostic') return this.diagnostic(input).text;
+    if (input.action === 'diagnostic') return this.diagnosticOnView(input).text;
     if (input.action === 'log') {
       console.error('[TableEvaluator] ' + String(arg));
       return null;
@@ -467,49 +755,41 @@ export class TableEvaluators {
       entry.rows = null;
       entry.index = -1;
       entry.current = null;
+      entry.selected = undefined;
+      entry.fetched = false;
       return null;
     }
     if (input.action === 'select') {
       const query = arg as Pick<OperatorRequest, 'keys' | 'order'>;
-      const rows = executeTableOperator(
-        this.db,
-        this.document,
-        {
-          operation: 'select',
-          table: table.id,
-          keys: query.keys,
-          order: query.order,
-          fields: '',
-          distinct: false,
-        },
-        this.functionId,
-        { literalValues: true, rawRows: true },
-      );
-      if (
-        !Array.isArray(rows) ||
-        rows.some((row) =>
-          Object.values(row).some((value) => value !== null && typeof value !== 'string'),
-        )
-      )
-        throw new Error('取得結果が不正です。');
-      const rawRows = rows as RecordValues[];
-      entry.rows = rawRows;
-      entry.versions = rawRows.map((row) => this.version(table, row));
-      entry.index = -1;
-      entry.current = null;
-      return rawRows.length;
+      if (this.selectedReadTurn) {
+        entry.selected = structuredClone(query);
+        entry.fetched = false;
+        entry.rows = null;
+        entry.current = null;
+        entry.index = -1;
+      }
+      return this.readSelected(entry, query);
     }
     if (input.action === 'next') {
-      if (!entry.rows) throw new Error('selectを先に実行してください。');
+      if (this.selectedReadTurn && entry.selected && !entry.fetched)
+        this.readSelected(entry, entry.selected);
+      if (!entry.rows) {
+        if (this.selectedReadTurn && entry.selected) return null;
+        throw new Error('selectを先に実行してください。');
+      }
       entry.index = Math.min(entry.index + 1, entry.rows.length);
       const row = entry.rows[entry.index];
       if (!row) return null;
+      entry.fetched = true;
       entry.current = { ...row };
       entry.currentVersion = entry.versions[entry.index]!;
       return row;
     }
     if (input.action === 'readPhase') {
-      if (arg === 'select' || (arg === 'next' && entry.rows === null))
+      if (
+        arg === 'select' ||
+        (arg === 'next' && (this.selectedReadTurn ? !entry.selected : entry.rows === null))
+      )
         return { event: 'BR', phase: '' };
       return null;
     }
@@ -521,7 +801,7 @@ export class TableEvaluators {
           ? entry.current === null
             ? null
             : 'AR'
-          : op && op.id === input.id && op.savepoint === token && op.kind
+          : op && op.id === input.id && op.token === token && op.kind
             ? 'B' + writeEvents[op.kind]
             : null;
       if (!event) throw new Error('TableEvaluatorの参照処理順序が不正です。');
@@ -560,7 +840,7 @@ export class TableEvaluators {
       }
       if (stage !== 'lookup') throw new Error('TableEvaluatorの参照処理順序が不正です。');
       entry.referenceDraft = this.referenceValues(draft);
-      const row = this.request({
+      const row = this.requestOnView({
         id: input.id,
         action: 'reference',
         args: [{ index, values: entry.referenceDraft }],
@@ -632,57 +912,48 @@ export class TableEvaluators {
         : null;
     }
     if (input.action === 'begin' || input.action === 'beginWrite') {
-      if (typeof arg !== 'boolean') throw new Error('TableEvaluatorの確認モードが不正です。');
-      const kind = input.args[1];
-      if (
-        (input.action === 'beginWrite' || kind !== undefined) &&
-        kind !== 'insert' &&
-        kind !== 'update' &&
-        kind !== 'delete'
-      )
-        throw new Error('更新操作を確認してください。');
-      assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
-      if (input.args[1] === 'delete') preflightDeleteGraph(this.db, this.document, table);
-      if (!this.db.isTransaction)
-        throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
-      if ((atomicOperations.get(this.db)?.length ?? 0) >= 16)
-        throw webLimitRefusal('TableEvaluatorの呼出が深すぎます。');
-      if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
-        throw new Error('このテーブルは更新禁止です。');
-      const savepoint = 'evaluator_' + randomUUID().replaceAll('-', '');
-      this.db.exec('SAVEPOINT ' + savepoint);
-      const operation: Operation = {
-        id: input.id!,
-        savepoint,
-        checkOnly: arg,
-        kind: kind as WriteKind | undefined,
+      const shared = atomicOperations.get(this.db) ?? [];
+      const start = this.writeStart(input, table, shared.length);
+      const token = 'evaluator_' + randomUUID().replaceAll('-', '');
+      this.db.exec('SAVEPOINT ' + token);
+      const operation: LegacyOperation = {
+        ...start,
+        mode: 'legacy',
+        token,
         session: structuredClone(runtimeSession(this.db)),
         changed: false,
         inserted: false,
         publish: this.changed,
         rollbacks: [],
-        endNumberingPreview: arg === true ? beginNumberingPreview(this.db) : undefined,
+        endNumberingPreview: start.checkOnly ? beginNumberingPreview(this.db) : undefined,
       };
       this.operations.push(operation);
-      const shared = atomicOperations.get(this.db) ?? [];
       shared.push(operation);
       atomicOperations.set(this.db, shared);
-      return savepoint;
+      return token;
     }
     if (input.action === 'persistWrite') {
       const op = this.operations.at(-1);
-      if (!op || op.id !== input.id || op.savepoint !== arg || !op.kind)
+      if (!op || op.id !== input.id || op.token !== arg || !op.kind)
         throw new Error('TableEvaluatorの処理順序が不正です。');
       const invalid = input.args[2];
       if (typeof invalid !== 'boolean') throw new Error('TableEvaluatorの検証結果が不正です。');
-      if (invalid) return { count: 0, abort: true, after: null };
-      const result = this.request({
+      if (op.mode === 'coordinated') {
+        if (op.persisted) throw new Error('TableEvaluatorの処理順序が不正です。');
+        op.persisted = true;
+      }
+      // On the workspace, a validation result is not a rewind. Any actual
+      // before-rule writes belong to the Session, not to generated trial DML.
+      const validation = op.mode === 'coordinated' ? { keepRuleWrites: true } : {};
+      if (invalid) return { count: 0, abort: true, after: null, ...validation };
+      const result = this.requestOnView({
         id: input.id,
         action: 'persist',
         args: [{ kind: op.kind, values: this.referenceValues(input.args[1]) }],
       }) as { count: number };
       return {
         ...result,
+        ...validation,
         after:
           !op.checkOnly && result.count === 1
             ? { event: 'A' + writeEvents[op.kind], phase: '' }
@@ -693,12 +964,16 @@ export class TableEvaluators {
     if (input.action === 'abort' && this.ended.has(String(arg))) return null;
     if (!operation || operation.id !== input.id)
       throw new Error('TableEvaluatorの処理順序が不正です。');
-    if ((input.action === 'abort' || input.action === 'finish') && arg !== operation.savepoint)
+    if ((input.action === 'abort' || input.action === 'finish') && arg !== operation.token)
       throw new Error('TableEvaluatorの終了対象が一致しません。');
     if (input.action === 'abort' || input.action === 'finish') {
-      const recover = input.action === 'abort' && operation.inserted && input.args[1] === true;
+      const recover =
+        input.action === 'abort' &&
+        operation.mode === 'legacy' &&
+        operation.inserted &&
+        input.args[1] === true;
       const diagnostic = input.args[2];
-      const completed = this.finish(input.action === 'abort' || this.fatal !== null);
+      const completed = this.finish(operation, input.action === 'abort' || this.fatal !== null);
       this.assertActive();
       // The local scope must be gone before the caller can do a shared rollback.
       if (
@@ -836,9 +1111,20 @@ export class TableEvaluators {
           (values[field.id]?.length ?? 0) > field.size,
       )
     )
-      // SQLite has no VARCHAR bound: emulate the SQL constraint result at the
-      // same persistence boundary. XFTableOperator.java:630–648,702–709.
-      return { count: -1, values, generated };
+      // SQLite has no VARCHAR bound: the existing Derby rejection is already
+      // proved here, after validation/numbering and before stepping any DML.
+      return {
+        count: this.statementTurn
+          ? rejectGeneratedOperatorWrite(this.db, this.statementTurn, {
+              kind: 'business-constraint',
+              reason: 'varchar-length',
+              source: 'generated-sql',
+              offset: 0,
+            })
+          : -1,
+        values,
+        generated,
+      };
     const fields: RecordValues = {};
     // DELETE consumes only its guarded PK/current-row snapshot, not an
     // INSERT/UPDATE payload or next counter. Never validate unused native values.
@@ -877,31 +1163,45 @@ export class TableEvaluators {
         fields[counter] = String(value);
       }
     }
-    const count = executeTableOperator(
-      this.db,
-      this.document,
-      {
-        operation: kind,
-        table: table.id,
-        keys:
-          kind === 'insert'
-            ? []
-            : primaryKey(table).map((id, index) => ({
-                field: id,
-                value: before![id]!,
-                prefix: index ? 'AND' : '',
-                postfix: '',
-              })),
-        values: fields,
-        order: '',
-        fields: '',
-        distinct: false,
-      },
-      this.functionId,
-      { literalValues: true, throwWriteFailure: true },
-    );
-    operation.changed = true;
-    operation.inserted = kind === 'insert' && count === 1;
+    const request: OperatorRequest = {
+      operation: kind,
+      table: table.id,
+      keys:
+        kind === 'insert'
+          ? []
+          : primaryKey(table).map((id, index) => ({
+              field: id,
+              value: before![id]!,
+              prefix: index ? 'AND' : '',
+              postfix: '',
+            })),
+      values: fields,
+      order: '',
+      fields: '',
+      distinct: false,
+    };
+    const options = { literalValues: true, throwWriteFailure: true };
+    const count = this.statementTurn
+      ? consumeOperatorStatement(
+          executeOperatorStatement(
+            this.db,
+            this.document,
+            request,
+            this.functionId,
+            this.statementTurn,
+            options,
+          ),
+          this.statementTurn,
+          () => {
+            // Coordinated writes are already tracked by the workspace epoch.
+            if (operation.mode === 'legacy') operation.changed = true;
+          },
+        )
+      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    if (operation.mode === 'legacy') {
+      if (!this.statementTurn) operation.changed = true;
+      operation.inserted = kind === 'insert' && count === 1;
+    }
     return { count, values, generated };
   }
 }

@@ -111,12 +111,15 @@ export function xf000Environment(
   methods: string[],
   parameters: Record<string, unknown>,
   transfer: MapTransfer | undefined,
+  privateOwnerClose = false,
+  borrowedXf000 = false,
+  ownerEvaluator = false,
 ) {
   return `
-    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC) {
+    (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -147,12 +150,35 @@ export function xf000Environment(
       const protectedRead=(error,message)=>message===undefined ? __weakMapGet(deniedReads,error) : __weakMapSet(deniedReads,error,message) && undefined;
       const owner = {
         protectedRead:()=>protectedRead,
+        ${privateOwnerClose ? 'ownerCloseMapWriter:()=>__writeOwnerCloseCode,' : ''}
+        ${
+          borrowedXf000
+            ? `timerBindings() {
+          const refuse=()=>__transportRefusal('D16(a): XF000 timer requires an extensible global and rebindable instance/session slots.');
+          // Asyncify needs a temporary turn entry on the global. Check now,
+          // before applying either descriptor or entering authored code.
+          if(!Object.isExtensible(host)) return refuse();
+          const plan=(key,value)=>{
+            const slot=__wireDescriptor(host,key);
+            if(!slot) return {__proto__:null,value,writable:true,configurable:true};
+            if(hasOwn(slot,'value')) {
+              if(!slot.writable && !slot.configurable && slot.value!==value) return refuse();
+              return {__proto__:null,value}; // leave every existing data attribute intact
+            }
+            if(!slot.configurable) return refuse();
+            return {__proto__:null,value,writable:true}; // preserve enumerable/configurable, never call setter
+          };
+          const receiver=plan('instance',instance), sessionSlot=plan('session',session);
+          __wireDefine(host,'instance',receiver);
+          __wireDefine(host,'session',sessionSlot);
+        },`
+            : ''
+        }
         timer(text,names) {
           for(let i=0;i<names.length;i++) {
             const name=names[i]; if(!hasOwn(bindings,name)) bindings[name]=host[name];
           }
-          host.instance=instance;
-          host.session=session;
+          ${borrowedXf000 ? '' : 'host.instance=instance; host.session=session;'}
           if(hasOwn(bindings,'instance')) bindings.instance=instance;
           if(hasOwn(bindings,'session')) bindings.session=session;
           entering=true;
@@ -160,9 +186,10 @@ export function xf000Environment(
           finally {entering=false;}
         },
         result:()=>__hostRuntimeSnapshot(),
-        returnCode:()=>__putHostMapKey(instance.returnMap,'RETURN_CODE','99'),
-        removeMessage:()=>__deleteHostMapKey(instance.returnMap,'RETURN_MESSAGE'),
-        returnToMenu:()=>__putHostMapKey(instance.returnMap,'RETURN_TO','MENU'),
+        returnCode:${borrowedXf000 ? '__writeOwnerCloseCode' : "()=>__putHostMapKey(instance.returnMap,'RETURN_CODE','99')"},
+        removeMessage:()=>__deleteHostMapKey(${borrowedXf000 ? '__borrowedMaps().returnMap' : 'instance.returnMap'},'RETURN_MESSAGE'),
+        returnToMenu:()=>__putHostMapKey(${borrowedXf000 ? '__borrowedMaps().returnMap' : 'instance.returnMap'},'RETURN_TO','MENU'),
+        ${borrowedXf000 ? "consoleBeforeStartExit:()=>__putHostMapKey(__borrowedMaps().returnMap,'RETURN_CODE','01')," : ''}
         errorReader:()=>__readGuestError,
       };
       return (method,...args)=>call(owner[method],owner,args);
@@ -172,6 +199,57 @@ export function xf000Environment(
 
 export type InitialReturnEdits = { put: Record<string, unknown>; remove: string[] };
 
+// No SQL replay or independent Session execution is selected by this factory.
+// Pin the construction receiver and binding; changing guest properties cannot
+// turn a Session operator, or a forged object, into a manual operator.
+const borrowedOperatorBinding = `
+    const __operatorToken={}, __operatorBindings=new WeakMap();
+    const __borrowedRequest=value=>__adapterBridge(__borrowedXf000,()=>__hostWireJSON(value),__nativeParse);
+    const __makeBorrowedOperator=(receiver,operation,table)=>{
+      const form=table===undefined ? {kind:'sql',text:String(operation)} : {kind:'named',operation:String(operation),tableId:String(table)};
+      const binding=__borrowedRequest({action:'construct',request:{receiver,form}});
+      return binding===null ? null : new TableOperator(__operatorToken,{...binding,form});
+    };
+    const __executeBorrowedOperator=op=>{
+      const binding=__weakMapGet(__operatorBindings,op);
+      if(!binding) __transportRefusal('Unregistered TableOperator');
+      const receiver=binding.receiver;
+      const request=__adapterWire(()=>{
+        const {keys,order,fields,distinct,additionalWhere,values}=__operatorPayload(op);
+        const sqlText=op.sqlText;
+        if(sqlText!=='' && (binding.form.kind!=='sql' || binding.form.text!==sqlText))
+          __transportRefusal('Unported borrowed TableOperator SQL replacement');
+        return {operation:binding.operation,table:binding.tableId,sqlConstructor:binding.form.kind==='sql',keys,order,fields,distinct,additionalWhere,values,sqlText};
+      });
+      return __borrowedRequest({action:'execute',receiver,request});
+    };`;
+
+// Inspect owned data slots only. In particular, preflight and final close must
+// not call a guest Map getter, a method override or an authored toString.
+const borrowedXf000Routing = `
+    const __borrowedMaps=(adopting=false)=>{
+      const own=__wireDescriptor, parm=own(instance,'parmMap'), ret=own(instance,'returnMap');
+      if(!parm || !__wireHasOwn(parm,'value') || !__isScriptMap(parm.value) ||
+         !ret || !__wireHasOwn(ret,'value') || !__isScriptMap(ret.value) || adopting && !ret.writable)
+        __transportRefusal('XF000 requires registered parameter and return Map slots');
+      return {parmMap:parm.value,returnMap:ret.value};
+    };
+    const __routeBorrowedReturn=()=>{
+      const {returnMap}=__borrowedMaps();
+      const data=__mapBacking(returnMap);
+      const route=__wireDescriptor(data,'RETURN_TO')?.value;
+      if(route!=null) {
+        const target=__transportText(route), functionId=__borrowedFunctionId;
+        if(target===functionId) __deleteHostMapKey(returnMap,'RETURN_TO');
+        else if(target!=='') {
+          if(target==='MENU') __putHostMapKey(returnMap,'RETURN_TO','MENU');
+          __borrowedRequest({action:'routeClose'});
+        }
+      }
+      // Read the adopted Map after routing (which can have written 99).
+      if(__wireDescriptor(data,'RETURN_CODE')?.value==='99') __borrowedRequest({action:'latch'});
+    };`;
+
 export function scriptHostEnvironment(
   functionId: string,
   methods: string[],
@@ -179,6 +257,11 @@ export function scriptHostEnvironment(
   functionType = 'XF000',
   transfer?: MapTransfer,
   initialReturn?: InitialReturnEdits,
+  privateOwnerClose = false,
+  borrowedXf000 = false,
+  aggregateLoadCancel = false,
+  ownerEvaluator = false,
+  strictSessionApi = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -189,7 +272,7 @@ export function scriptHostEnvironment(
       const evaluator=globalThis.__mintEvaluatorSql, named=globalThis.__mintNamedSql;
       delete globalThis.__mintEvaluatorSql; delete globalThis.__mintNamedSql;
       const plans=new WeakMap(), get=plans.get.bind(plans), set=plans.set.bind(plans);
-      const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify;
+      const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify, keys=Object.keys;
       const unbox=Function.call.bind(String.prototype.valueOf);
       const wrap=info=>{
         if(info==='') return '';
@@ -208,10 +291,13 @@ export function scriptHostEnvironment(
         execute:op=>{
           const info=get(op.sqlText);
           if(!info) throw Error('TableOperator SQL: 診断SQLがありません。');
-          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0));
+          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0,
+            typeof op.additionalWhere==='string'?op.additionalWhere.length:0,
+            typeof op.order==='string'?op.order.length:0,op.keys.length,keys(op.values).length));
         },
       });
     })();
+    const __evaluatorHasOwner = ${ownerEvaluator};
     ${evaluatorEnvironment}
     let __deniedFieldBindings=Object.create(null);
     const __deniedFieldGlobals=new Map();
@@ -260,8 +346,19 @@ export function scriptHostEnvironment(
       }
       return value;
     }));
+    ${borrowedXf000 ? borrowedOperatorBinding : ''}
     class TableOperator {
-      constructor(operation, table) { this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; } this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false; }
+      constructor(operation, table) {
+        ${
+          borrowedXf000
+            ? `if(operation!==__operatorToken) __transportRefusal('Use the registered TableOperator factory');
+        __weakMapSet(__operatorBindings,this,table);
+        this.operation=table.operation; this.table=table.tableId;
+        this.sqlConstructor=table.form.kind==='sql'; this.sqlText=this.sqlConstructor?table.form.text:'';`
+            : `this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; }`
+        }
+        this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false;
+      }
       addKeyValue(...args) {
         this.sqlText='';
         if (args.length === 2) this.keys.push({field:String(args[0]),value:args[1] instanceof LongBox?args[1].toString():args[1],prefix:this.keys.length ? 'AND' : '',postfix:''});
@@ -270,13 +367,14 @@ export function scriptHostEnvironment(
       }
       setValueOf(key,value) { this.sqlText=''; this.values[key]=value instanceof LongBox?value.toString():value; }
       addValue(key,value) { this.setValueOf(key,value); }
-      setOrderBy(value) { this.sqlText=''; this.order=String(value); }
+      setOrderBy(value) { ${borrowedXf000 ? "const order=String(value); __borrowedRequest({action:'order',length:order.length});this.sqlText='';this.order=order;" : "this.sqlText=''; this.order=String(value);"} }
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
-      setSqlText(value) { this.sqlText=__sqlReplay.has(value)?value:String(value); }
+      setSqlText(value) { ${borrowedXf000 ? "__transportRefusal('Unported borrowed TableOperator SQL replacement');" : 'this.sqlText=__sqlReplay.has(value)?value:String(value);'} }
       getSqlText() {
         if (this.sqlText) return this.sqlText;
+        ${borrowedXf000 ? "__transportRefusal('Unported borrowed TableOperator SQL replay');" : ''}
         if (__arrayIncludes(['insert','update','delete'],String(this.operation).toLowerCase()))
           return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),'');
         const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*';
@@ -292,8 +390,8 @@ export function scriptHostEnvironment(
         const display='select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:'');
         return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),display);
       }
-      execute() { const result=__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse); if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
-      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
+      execute() { const result=${borrowedXf000 ? '__executeBorrowedOperator(this)' : '__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse)'}; if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
+      next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); if (!this.rows) return false; this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
       setCursorAt(index) { if (this.rows) this.index=Number.isInteger(index)?index:-1; }
@@ -305,6 +403,7 @@ export function scriptHostEnvironment(
     ${mapEnvironment}
     const __variants = new ScriptMap();
     const __functionType = ${JSON.stringify(functionType)};
+    ${borrowedXf000 ? `const __borrowedFunctionId=${JSON.stringify(functionId)};` : ''}
     // XF100/XF110 main cache their first successful Internal Script. XF110 SubList
     // evaluates fresh text (XF110_SubList:2732–2745); XF300 caches one
     // per detail tab, but not for the header. All evaluations use the current VM/bindings.
@@ -616,10 +715,11 @@ export function scriptHostEnvironment(
     })();
     const __hostMapJSON=map=>__hostWireJSON(__hostMapValues(map));
     const __hostRuntimeSnapshot = () => {
+      ${borrowedXf000 ? 'const maps=__borrowedMaps();' : 'const maps=instance;'}
       return __hostWireJSON({
-        graph:__exportGraph(instance.parmMap,instance.returnMap),
-        parameters:__hostMapValues(instance.parmMap),
-        returnMap:__hostMapValues(instance.returnMap),
+        graph:__exportGraph(maps.parmMap,maps.returnMap${borrowedXf000 ? ',true' : ''}),
+        parameters:__hostMapValues(maps.parmMap),
+        returnMap:__hostMapValues(maps.returnMap),
       });
     };
     const __mapNonce=${JSON.stringify(randomUUID())};
@@ -629,20 +729,27 @@ export function scriptHostEnvironment(
     __restoreGraph(__incomingGraph);
     const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
     const __parameters=__mapBacking(__parameterMap);
-    // A checkpoint envelope has no guest data and must not call guest JSON hooks.
-    const __controlWire = (action, makeArgs) => __adapterBridge(__control,()=>{
-      const envelope={action,args:makeArgs()};
-      return action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);
-    },__parse);
+    // The borrowed adapter supplies its control kind separately from the
+    // argument payload; guest JSON hooks cannot choose an owner operation.
+    const __sendControl = ${
+      borrowedXf000
+        ? '(action,makeArgs,parse)=>__adapterBridge(wire=>__control(action,wire),()=>__hostWireJSON(makeArgs()),parse)'
+        : `(action,makeArgs,parse,strict)=>__adapterBridge(__control,()=>{
+        const envelope={action,args:makeArgs()};
+        // Checkpoints and call wire must not call guest JSON hooks.
+        return strict || action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);
+      },parse)`
+    };
+    const __controlWire = (action, makeArgs) => __sendControl(action,makeArgs,__parse);
     const __xteaControl = (action,...args) => __controlWire(action,()=>args);
     const __callControl = (action,id,parameters,returned) => {
       if(!__isScriptMap(parameters) || returned!==undefined && !__isScriptMap(returned))
         __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
-      return __adapterBridge(__control,()=>{
+      return __sendControl(action,()=>{
         const graph=__exportGraph(parameters,returned??{},true);
         graph.callWire=true;
-        return __hostWireJSON({action,args:[id,__hostMapValues(parameters),graph]});
-      },__nativeParse);
+        return [id,__hostMapValues(parameters),graph];
+      },__nativeParse,true);
     };
     const __initialReturn = new ScriptMap({...__parameters,RETURN_CODE:'00'});
     ${
@@ -664,11 +771,17 @@ export function scriptHostEnvironment(
       getUserValueOf: (source) => session.getFilterValue(${JSON.stringify(functionId)},String(source)),
       setUserValueOf: (source,value) => session.setFilterValue(${JSON.stringify(functionId)},String(source),value == null ? null : String(value)),
       getParmMap() { return this.parmMap; }, getReturnMap() { return this.returnMap; },
-      createTableOperator: (operation,table) => new TableOperator(operation,table),
+      createTableOperator: (operation,table) => ${borrowedXf000 ? "__makeBorrowedOperator('owner',operation,table)" : 'new TableOperator(operation,table)'},
       createTableEvaluator: (table) => new TableEvaluator(table),
       cancelWithMessage: (message) => {
         try {
-          __xteaControl('cancel',String(message));
+          ${
+            aggregateLoadCancel
+              ? `const text=String(message);
+          if(text==='') __cancelAggregateLoad();
+          else __xteaControl('cancel',text);`
+              : "__xteaControl('cancel',String(message));"
+          }
           // Mutate the live guest Map before returning to the script, not when
           // the frame later closes: subsequent writes/callFunction may replace it.
           // XF110 main:779–784; SubList:973–982 does not change the Map.
@@ -683,30 +796,95 @@ export function scriptHostEnvironment(
       executeScript: (text) => { __runDynamicScript(text); },
       callFunction(id) {
         const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
-          const parameters=this.parmMap;
-          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned:this.returnMap,functionId:String(id)};
+          ${
+            borrowedXf000
+              ? `if(this!==instance) __transportRefusal('Incorrect XF000 call receiver');
+          const functionId=String(id), {parmMap:parameters,returnMap:returned}=__borrowedMaps(true);
+          return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned,functionId};`
+              : 'const parameters=this.parmMap; return {parameters,parameterId:__wireWeakGet(__objectIds,parameters),returned:this.returnMap,functionId:String(id)};'
+          }
         });
         const child=__callControl('call',functionId,parameters,returned);
+        ${borrowedXf000 ? `if(child===null) __borrowedRequest({action:'dispatchCatch'}); else __adapterWire(()=>{` : ''}
         __restoreGraph(child.graph);
         // A native owner may rebind its parameter reference (XF300 key input).
         // Restore shared objects, but never copy a different Map into our retained one.
         if(!child.graph?.parametersMapId || child.graph.parametersMapId===(parameterId??__wireWeakGet(__objectIds,parameters)))
           child.graph?.parametersMapId ? __restoreMapObject(child.parameters,child.graph,'parameters') :
             __replaceMapData(parameters,__restoreMap(child.parameters,null));
-        this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');
+        ${borrowedXf000 ? "__wireDefine(instance,'returnMap',{__proto__:null,value:__restoreMapObject(child.returnMap,child.graph,'returned')}); }); __routeBorrowedReturn();" : "this.returnMap=__restoreMapObject(child.returnMap,child.graph,'returned');"}
       },
-      setProcessLog: (text) => typeof __processLog === 'function'
-        ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text)),
+      setProcessLog: (text) => ${
+        borrowedXf000
+          ? "__xteaControl('log',String(text))"
+          : `typeof __processLog === 'function'
+        ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text))`
+      },
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
     };
-    const session = new Proxy({ createTableOperator: instance.createTableOperator }, {
+    ${borrowedXf000 ? borrowedXf000Routing : ''}
+    ${
+      privateOwnerClose
+        ? `
+    // Reflect only on ordinary objects allocated and registered by the adapter.
+    // Rejection is a primitive result, not a guest Error, accessor or proxy trap.
+    const __writeOwnerCloseCode=(()=>{
+      const own=Object.getOwnPropertyDescriptor, has=Object.hasOwn, extensible=Object.isExtensible;
+      const define=Object.defineProperty, proto=Object.getPrototypeOf, integer=Number.isSafeInteger;
+      const plain=Object.prototype, mapProto=ScriptMap.prototype, arrayProto=Array.prototype;
+      const sameSlot=(object,key,value)=>{
+        const slot=own(object,key);
+        return slot && has(slot,'value') && slot.value===value;
+      };
+      return ()=>{
+        const slot=own(instance,'returnMap');
+        if(!slot || !has(slot,'value')) return false;
+        const map=slot.value, backing=__allocatedMapBacking(map);
+        if(!backing || proto(map)!==mapProto || proto(mapProto)!==plain) return false;
+        const {data,extra,entries}=backing;
+        if(!sameSlot(map,'data',data) || !sameSlot(map,'extra',extra) || !sameSlot(extra,'entries',entries)) return false;
+        if((proto(data)!==null && proto(data)!==plain) || (proto(entries)!==null && proto(entries)!==arrayProto)) return false;
+        const code=own(data,'RETURN_CODE');
+        // Never normalize an illegal descriptor into a valid one on owner close.
+        if(code && (!has(code,'value') || !code.writable || !code.configurable || !code.enumerable)) return false;
+        ${borrowedXf000 ? 'const {parmMap,returnMap}=__borrowedMaps(); __validateCallWire(parmMap,returnMap);' : ''}
+        if(code) define(data,'RETURN_CODE',{__proto__:null,value:'99'});
+        else {
+          const epoch=own(map,'version');
+          if(!extensible(data) || !epoch || !has(epoch,'value') || !epoch.writable || !integer(epoch.value) || epoch.value<0) return false;
+          define(map,'version',{__proto__:null,value:epoch.value+1});
+          define(data,'RETURN_CODE',{__proto__:null,value:'99',writable:true,configurable:true,enumerable:true});
+        }
+        return true;
+      };
+    })();
+    const __installOwnerCloseSetter=(receiver,signal)=>{
+      receiver.setErrorAndCloseFunction=function setErrorAndCloseFunction() {
+        'use strict';
+        signal(this===receiver);
+      };
+    };
+    __installOwnerCloseSetter(instance,__ownerClose);`
+        : ''
+    }
+    ${strictSessionApi ? 'const __sessionOwn=Object.hasOwn;' : ''}
+    const session = new Proxy({ createTableOperator: ${
+      borrowedXf000
+        ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
+        : privateOwnerClose
+          ? '() => __refuseSessionTableOperator()'
+          : 'instance.createTableOperator'
+    } }, {
       get(target, name) {
-        if (!Object.hasOwn(target, name)) throw new Error('未対応のSession APIです: ' + String(name));
+        if (!${strictSessionApi ? '__sessionOwn' : 'Object.hasOwn'}(target, name)) {
+          ${strictSessionApi ? "__transportRefusal('Unported synchronous read Session API: ' + (typeof name==='string' ? name : '(symbol)'));" : "throw new Error('未対応のSession APIです: ' + String(name));"}
+        }
         return target[name];
       }
     });
     instance.getSession = () => session;
     Object.defineProperty(instance,'session',{get:()=>session});
+    ${borrowedXf000 ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
     for (const name of ${JSON.stringify(methods)}) {
       // Request state stays in this VM, not in a process-global handle registry.
       // The host receives only validated values when execute performs the effect.
@@ -738,11 +916,13 @@ export function scriptHostEnvironment(
       __assertTransportObject(map);
       if(!__isScriptMap(map)) __transportRefusal('Session.executeFunction requires a registered Map or null');
       const child=__callControl('sessionCall',String(id),map);
+      ${borrowedXf000 ? 'return __adapterWire(()=>{' : ''}
       __restoreGraph(child.graph);
       if(!child.graph?.parametersMapId || child.graph.parametersMapId===__wireWeakGet(__objectIds,map))
         child.graph?.parametersMapId ? __restoreMapObject(child.parameters,child.graph,'parameters') :
           __replaceMapData(map,__restoreMap(child.parameters,null));
       return __restoreMapObject(child.returnMap,child.graph,'returned');
+      ${borrowedXf000 ? '});' : ''}
     };
     Object.defineProperties(session, {
       today: { get: () => session.getToday() },
@@ -754,5 +934,22 @@ export function scriptHostEnvironment(
       userEmployeeNo: { get: () => session.getUserEmployeeNo() },
       userEmailAddress: { get: () => session.getUserEmailAddress() },
     });
+    ${
+      privateOwnerClose && functionType === 'XF110'
+        ? `
+    // XF110_SubList.java:534–541,937–938,969–970: its own receiver,
+    // sharing the main dialog's live parameter and return Maps.
+    const __showOwnerReceiver=((host,define)=>{
+      const sublist=Object.create(Object.getPrototypeOf(instance),Object.getOwnPropertyDescriptors(instance));
+      for(const slot of ['parmMap','returnMap']) define(sublist,slot,{
+        __proto__:null,get:()=>instance[slot],set:value=>{instance[slot]=value;},enumerable:true,configurable:true,
+      });
+      __installOwnerCloseSetter(sublist,__ownerCloseSublist);
+      return editing=>define(host,'instance',{
+        __proto__:null,value:editing?sublist:instance,writable:true,configurable:true,enumerable:false,
+      });
+    })(globalThis,Object.defineProperty);`
+        : ''
+    }
   `;
 }

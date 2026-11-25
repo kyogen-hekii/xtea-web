@@ -8,7 +8,7 @@ import { wire } from './application-record-values';
 import { applicationSqlValue } from './application-physical-values';
 import type { SQLInputValue } from 'node:sqlite';
 import { z } from 'zod';
-import { StorageError, terminalHostError } from './errors';
+import { isTerminalHostError, StorageError, terminalHostError } from './errors';
 import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
 import { withSqlPolicy } from './connection-sql-policy';
 import { authorizeConnection } from './connection-authorization';
@@ -28,6 +28,11 @@ const keyMigrationTable = 'xtea_numbering_key_migrations';
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 const checkpointTable = 'xtea_numbering_checkpoint';
 const identityTable = 'xtea_numbering_identity';
+const trialNumbering = new WeakSet<DatabaseSync>();
+function assertNumberingPublicationAllowed(db: DatabaseSync) {
+  if (trialNumbering.has(db))
+    throw terminalHostError(new Error('検査用のDBでは独立確定・回復を実行できません。'));
+}
 const failure = (message: string): never => {
   throw new StorageError('独立確定: ' + message, 409);
 };
@@ -39,6 +44,7 @@ const location = (db: DatabaseSync) => {
 export const numberingJournalPath = (db: DatabaseSync) => sqlitePath(location(db) + '.numbers');
 /** Provision the journal before publishing a numbered application definition. */
 export function ensureNumberingJournal(db: DatabaseSync): string {
+  assertNumberingPublicationAllowed(db);
   // Serialize provisioners in the same main-before-journal lock order as reservations.
   const own = !db.isTransaction;
   if (own) db.exec('BEGIN IMMEDIATE');
@@ -425,10 +431,37 @@ function read(db: DatabaseSync, target: NumberTarget): NumberState {
 }
 const same = (a: NumberState, b: NumberState) => columns.every((key) => a[key] === b[key]);
 function mirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
-  const result = db
-    .prepare('UPDATE ' + quote(target.physical) + ' SET NRCURRENT=?,UPDCOUNTER=? WHERE IDNUMBER=?')
-    .run(state.NRCURRENT, state.UPDCOUNTER, target.key);
-  if (result.changes !== 1) failure('制御行への反映に失敗しました。');
+  const statement = db.prepare(
+    'UPDATE ' + quote(target.physical) + ' SET NRCURRENT=?,UPDCOUNTER=? WHERE IDNUMBER=?',
+  );
+  const trial = trialNumbering.has(db);
+  const hadTransaction = trial && db.isTransaction;
+  let changes: number | bigint;
+  try {
+    changes = statement.run(state.NRCURRENT, state.UPDCOUNTER, target.key).changes;
+  } catch (error) {
+    // Interpret a statement constraint only inside the disposable lane. A
+    // lost scratch transaction (e.g. RAISE(ROLLBACK)), auth/IO, and failures
+    // outside the UPDATE itself must still reach the coordinator as faults.
+    if (
+      trial &&
+      !isTerminalHostError(error) &&
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_SQLITE_ERROR' &&
+      'errcode' in error &&
+      typeof error.errcode === 'number' &&
+      (error.errcode & 0xff) === 19 &&
+      db.isOpen &&
+      (!hadTransaction || db.isTransaction)
+    ) {
+      const refusal = new StorageError('確認用の仮採番が制約に違反しました: ' + error.message, 422);
+      refusal.cause = error;
+      throw refusal;
+    }
+    throw error;
+  }
+  if (changes !== 1) failure('制御行への反映に失敗しました。');
 }
 function replay(db: DatabaseSync, log: DatabaseSync, id: string) {
   trackNumberingChanges(db, () => replayEvents(db, log, id));
@@ -504,6 +537,7 @@ function activeNumbering(db: DatabaseSync, attribute = 'NumberingTable'): boolea
 }
 
 export function recoverNumbering(db: DatabaseSync, readOnly = false) {
+  assertNumberingPublicationAllowed(db);
   if (!db.location()) return;
   // Identity, checkpoint and active definition must describe one main-DB snapshot.
   // Separate autocommit reads can straddle a concurrent first apply and falsely
@@ -805,6 +839,7 @@ export function reserveIndependentRecord(
   change: () => void,
 ): null {
   assertOfferAllowsIndependentWrite(db);
+  assertNumberingPublicationAllowed(db);
   authorizeConnection(db);
   if (!db.isTransaction) failure('システム変数更新にはトランザクションが必要です。');
   trackNumberingChanges(db, () => {
@@ -986,6 +1021,25 @@ export function beginNumberingPreview(db: DatabaseSync, mode: 'mirror' | 'revers
   };
 }
 
+/** The coordinator's disposable image may see provisional counters, including
+ * multiple allocations in statement order. Its entire image is thrown away;
+ * no restoration, journal recovery or independent publication is permitted. */
+export function withTrialNumbering(db: DatabaseSync, probe: () => void) {
+  if (previews.has(db)) throw new Error('採番検査のモードが混在しています。');
+  const end = beginNumberingPreview(db);
+  trialNumbering.add(db);
+  try {
+    const result: unknown = probe();
+    if (result instanceof Promise) throw new Error('Asynchronous numbering trial.');
+  } finally {
+    try {
+      end(false);
+    } finally {
+      trialNumbering.delete(db);
+    }
+  }
+}
+
 /** Main DB's writer lock serializes callers; a separate FULL-synchronous DB commits the number. */
 export function reserveNumber<T>(
   db: DatabaseSync,
@@ -1025,6 +1079,7 @@ export function reserveNumber<T>(
     preview.states.set(key, next.state);
     return next.result;
   }
+  assertNumberingPublicationAllowed(db);
   const own = !db.isTransaction;
   if (own) db.exec('BEGIN IMMEDIATE');
   let log: DatabaseSync | undefined;
