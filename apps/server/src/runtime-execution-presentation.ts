@@ -32,6 +32,22 @@ export function runtimeExecutionPresentation(
   return runtimeProjection(state, document, secrets) as ExecutionState;
 }
 
+/** Only the host-injected borrowed owner may present REMOVE_ROW approval.
+ * No public handler calls this projector or accepts its reply schema. */
+export function borrowedRemovalPresentation(
+  state: ExecutionState,
+  document: ModelDocument,
+  secrets: readonly string[] = [],
+): ExecutionState {
+  return runtimeProjection(
+    state,
+    document,
+    secrets,
+    undefined,
+    'borrowed-removal',
+  ) as ExecutionState;
+}
+
 /** The same explicit record/page projection applies to a standalone selection
  * query; it must not bypass the retained dialog's structural boundary. */
 export function runtimeExecutionPagePresentation(
@@ -148,6 +164,7 @@ function runtimeProjection(
         value: ReturnType<ProjectStore['applicationFieldOptions']>;
         fn: ModelFunction;
       },
+  policy?: 'borrowed-removal',
 ): ExecutionState | AppPage | ReturnType<ProjectStore['applicationFieldOptions']> {
   const text = z.string().transform((value) => runtimeDisplayText(value, secrets));
   const str = z.string();
@@ -595,6 +612,25 @@ function runtimeProjection(
             .parse(raw);
           break;
         }
+        case 'aggregateRemovalApproval':
+          if (policy !== 'borrowed-removal' || fn?.type !== 'XF310' || state.status !== 'waiting')
+            throw fail();
+          z.uuid().parse(pending.stepId);
+          projected = z
+            .object({
+              kind: z.literal('aggregateRemovalApproval'),
+              functionId: str,
+              title: text,
+              message: text,
+              approvalId: z.uuid(),
+              revision: str.regex(/^[0-9a-f]{64}$/),
+              rowNumber: num.int().min(1).max(1000),
+              rowKind: z.enum(['current', 'new']),
+              options: z.tuple([]),
+              fields: z.tuple([]),
+            })
+            .parse(raw);
+          break;
         case 'aggregate': {
           const rowTable =
             fn?.details.find((item) => item.id === raw.snapshot.detailId)?.table ?? detail;
@@ -651,6 +687,9 @@ function runtimeProjection(
               input: write(table, rowTable).optional(),
               previews: dynamicRecord(record(rowTable)),
               previewIntent: z.object({ rowId: str, version: num }).optional(),
+              ...(policy === 'borrowed-removal' && fn?.type === 'XF310'
+                ? { removalApproval: z.literal(true).optional() }
+                : {}),
               closingAfterDeleteVeto: bool.optional(),
               choices: z.object({
                 // applicationFieldOptions also supplies the applied revision;

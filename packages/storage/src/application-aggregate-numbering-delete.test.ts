@@ -169,6 +169,7 @@ for (const imported of [false, true])
     'veto DELETE',
     'veto UPDATE',
     'veto CHECK',
+    'veto REMOVE_ROW',
   ] as const)('10b retained XF310 %s, imported=' + imported, async (scenario) => {
     const f = aggregateNumberingDeleteFixture();
     const deleting = !scenario.startsWith('save');
@@ -648,6 +649,18 @@ for (const imported of [false, true])
                       throw Error('post-veto UPDATE inspected');
                     },
                   });
+                if (scenario === 'veto REMOVE_ROW')
+                  await act({
+                    kind: 'remove',
+                    get source(): never {
+                      refusedInput++;
+                      throw Error('post-veto button inspected');
+                    },
+                    get input(): never {
+                      refusedInput++;
+                      throw Error('post-veto removal input inspected');
+                    },
+                  });
                 if (scenario === 'veto CHECK')
                   await check({
                     isClosing: () => closing,
@@ -695,11 +708,14 @@ for (const imported of [false, true])
           conflict.checkpoint.checkpointId,
         ]);
       }
-      const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK'].includes(scenario);
+      const refused = ['veto DELETE', 'veto UPDATE', 'veto CHECK', 'veto REMOVE_ROW'].includes(
+        scenario,
+      );
       if (refused || loseTransaction || invalidWire || oversized || metadata) {
         expect(result.kind).toBe('failed');
         if (result.kind !== 'failed') throw Error('expected refusal');
         expect(isTerminalHostError(result.error)).toBe(true);
+        if (scenario === 'veto REMOVE_ROW') expect(result.error.message).toContain('REMOVE_ROW');
         if (oversized) {
           expect(result.error.message).toMatch(/memory|interrupt|上限|中断/i);
           expect(workspace.commits).toHaveLength(1); // No merge request after failed preflight.

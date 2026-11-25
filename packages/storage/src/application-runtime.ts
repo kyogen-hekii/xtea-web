@@ -574,7 +574,7 @@ function* referenceSteps(
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
   assignedSources: string[] = [],
   terminalEmpty = true,
-  onValidationStage?: (scope: RecordValues) => void,
+  onValidationStage?: (scope: RecordValues, phase?: string) => void,
   deferredSources: string[] = [],
   validateReferenceStages = false,
   initialRecordReferences = false,
@@ -610,7 +610,7 @@ function* referenceSteps(
       observeRuleBody,
     ];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
-    onValidationStage?.(result);
+    onValidationStage?.(result, phase);
   };
   // XF390 initializes references before BR, not here or after BR(alias).
   if (fn?.type !== 'XF390') view((db) => initializeReferenceFields(db, document, table, result));
@@ -6293,16 +6293,52 @@ export class AggregateFrame {
 
   /** Private retained CHECK: hand reconciliation to the owner before any
    * guest getter can run. The borrowed action settles a native body fault first. */
-  async validateRetainedCheck(input: AggregateWrite, deferRecovery: (recover: () => void) => void) {
+  async validateRetainedCheck(
+    input: AggregateWrite,
+    deferRecovery: (recover: () => void) => void,
+    removal?: RetainedRemovalCheck,
+  ) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
-    if (input.rows.some((row) => row.operation === 'delete'))
+    if (!removal && input.rows.some((row) => row.operation === 'delete'))
       throw terminalHostError(new Error('Unported retained CHECK removal.'));
-    const accepted = structuredClone(this.accepted);
+    const accepted = removal?.accepted ?? structuredClone(this.accepted);
     deferRecovery(() => this.retainWriteOffer(accepted, true, false));
     await runRuleStepsAsync(
       this.rules,
-      aggregateWriteSteps(this.db, this.functionId, input, this, accepted, true),
+      aggregateWriteSteps(
+        this.db,
+        this.functionId,
+        input,
+        this,
+        accepted,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        removal,
+      ),
     );
+  }
+
+  /** Single selected REMOVE_ROW gesture (11a). No SQL savepoint and no rules
+   * in the approval reply. The owner decides when to park and settle CHECK. */
+  async prepareRetainedRemoval(
+    draft: AggregateWrite,
+    rowIndex: number,
+    fault: (phase: 'reference' | 'summary', error: RuleScriptError) => void,
+  ) {
+    const accepted = structuredClone(this.accepted);
+    const prepared = await runRuleStepsAsync(
+      this.rules,
+      retainedRemovalSteps(this, draft, rowIndex, accepted, fault),
+    );
+    const reconcile = () => {
+      this.retainWriteOffer(accepted, true, false);
+      return { offer: this.restore(), input: this.restoreDraft(draft) };
+    };
+    return { ...prepared, reconcile };
   }
 
   /** Private retained write handoff. No implicit recovery or transaction wrapper:
@@ -6608,9 +6644,10 @@ function* aggregateAdditionSourceSteps(
 export function validateAggregateAdditionDraft(
   frame: AggregateFrame,
   draft: AggregateAdditionDraft,
+  observeRow?: (row: AppRecord) => void,
 ) {
   const { fn, table, headerTable, detail } = aggregateContext(frame.db, frame.functionId);
-  assertAggregateFresh(frame.db, frame);
+  assertAggregateFresh(frame.db, frame, observeRow);
   assertOfferedFields(headerTable, fn.fields, frame.offer.header, draft.header);
   const links = Object.fromEntries(
     detailKeyMapping(headerTable, table, detail).map((p) => [
@@ -6987,6 +7024,279 @@ function aggregateCheckNumbering(db: DatabaseSync) {
   };
 }
 
+type VerifiedRemovalRows = { header: AppRecord; rows: Map<string, AppRecord> };
+type RetainedRemovalCheck = Readonly<{
+  accepted: AppAggregate;
+  /** Header input is already bound. Do not overwrite edits made by BD/AS. */
+  header: RecordValues;
+  /** A closing CHECK still visits the admitted grid even if BD changed or
+   * rewound its SQL image. It may not use that grid to authorize a write. */
+  closingImage?: VerifiedRemovalRows;
+  onReferenceFault: (error: unknown) => void;
+}>;
+
+const aggregateRowIdentity = (table: ModelTable, key: RecordValues) =>
+  JSON.stringify(
+    primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
+  );
+
+/** XF310:2176–2197: validate only the selected removal, then hand the
+ * admitted CURRENT/NEW row to the owner without running UPDATE/CHECK yet. */
+function* retainedRemovalSteps(
+  frame: AggregateFrame,
+  draft: AggregateWrite,
+  rowIndex: number,
+  accepted: AppAggregate,
+  fault: (phase: 'reference' | 'summary', error: RuleScriptError) => void,
+): RuleSteps<{
+  rowKind: 'current' | 'new';
+  revision: string;
+  diagnostic?: FieldValidationError;
+  approve: (closing: boolean) => { input: AggregateWrite; check: RetainedRemovalCheck };
+}> {
+  const { db, rules, functionId } = frame;
+  const { document, fn, table, headerTable, detail, revision } = aggregateContext(db, functionId);
+  const identity = (key: RecordValues) => aggregateRowIdentity(table, key);
+  const selected = draft.rows[rowIndex];
+  if (!selected || selected.operation === 'delete') fail('削除する明細行を選んでください。');
+  if (
+    draft.definitionRevision !== revision ||
+    draft.revision !== frame.snapshot.revision ||
+    draft.offerRevision !== frame.offerRevision ||
+    aggregateRowIdentity(headerTable, draft.key) !==
+      aggregateRowIdentity(headerTable, frame.snapshot.header.key)
+  )
+    throw new StorageError('一括編集の版が変更されています。', 409);
+  assertMainWrite(db, document.id, table, fn.type);
+  const headerEdits = aggregateInputEdits(
+    headerTable,
+    frame.offer.header,
+    frame.accepted.header,
+    draft.header,
+    true,
+    draft.headerBinaryInputs,
+  );
+  assertAggregateBinaryInputs(
+    headerTable,
+    fn.fields,
+    draft.header,
+    draft.headerBinaryInputs,
+    frame.offer.header,
+  );
+  const positions = new Map(frame.offer.rows.map((row, index) => [identity(row.key), index]));
+  const edits = draft.rows.map((row) => {
+    const index = row.key ? positions.get(identity(row.key)) : undefined;
+    const before = index === undefined ? undefined : frame.offer.rows[index];
+    const preview = row.rowId ? frame.rowPreviews.get(row.rowId) : undefined;
+    if (row.operation === 'create' ? row.key || row.revision : row.rowId)
+      fail('表示された明細を読み直してください。');
+    assertAggregateBinaryInputs(
+      table,
+      detail.columns,
+      row.values,
+      row.binaryInputs,
+      preview?.offer ?? before,
+      row.operation === 'create',
+    );
+    const values = preview
+      ? aggregateInputEdits(
+          table,
+          preview.offer,
+          preview.accepted,
+          row.values,
+          true,
+          row.binaryInputs,
+        )
+      : index !== undefined
+        ? aggregateInputEdits(
+            table,
+            before!,
+            frame.accepted.rows[index]!,
+            row.values,
+            true,
+            row.binaryInputs,
+          )
+        : row.values;
+    const key = row.key && identity(row.key);
+    const queued = key && frame.removedRows.get(key);
+    if (row.operation === 'delete') {
+      const staged = index === undefined ? undefined : structuredClone(accepted.rows[index]!);
+      if (staged) stageAcceptedInput(table, staged, values);
+      if (
+        !queued ||
+        !staged ||
+        queued.signature !== JSON.stringify([row.revision, localValues(table, staged.values)])
+      )
+        fail('明細削除には現在の行の承認が必要です。');
+    } else if (queued) fail('承認済みの明細行はこの操作で変更できません。');
+    return { ...row, values };
+  });
+  const rows = new Map<string, AppRecord>();
+  validateAggregateAdditionDraft(frame, { header: headerEdits, rows: edits }, (row) =>
+    rows.set(identity(row.key), row),
+  );
+  const verified: VerifiedRemovalRows = {
+    header: record(
+      db,
+      document,
+      headerTable,
+      rawRecord(db, document, headerTable, frame.snapshot.header.key, fn),
+    ),
+    rows,
+  };
+  stageAcceptedInput(headerTable, accepted.header, headerEdits);
+  const header = aggregateAdditionHeaderScope(frame, headerEdits);
+  const rowKey = selected.key && identity(selected.key);
+  const index = rowKey === undefined ? undefined : positions.get(rowKey);
+  const before = rowKey === undefined ? undefined : verified.rows.get(rowKey);
+  const preview = selected.rowId ? frame.rowPreviews.get(selected.rowId) : undefined;
+  const source = index === undefined ? preview?.scope : frame.snapshot.rows[index]!.values;
+  const rowValues = edits[rowIndex]!.values;
+  if (index !== undefined) stageAcceptedInput(table, accepted.rows[index]!, rowValues);
+  else if (preview) stageAcceptedInput(table, preview.accepted, rowValues);
+  const values = before
+    ? { ...localValues(table, frame.offer.rows[index!]!.values), ...rowValues }
+    : {
+        ...localValues(table, preview?.offer.values ?? {}),
+        ...rowValues,
+        ...Object.fromEntries(
+          detailKeyMapping(headerTable, table, detail).map(({ header: id, detail: key }) => [
+            key,
+            header[headerTable.id + '.' + id] ?? null,
+          ]),
+        ),
+      };
+  const scope = { ...source, ...nonlocalValues(document, table, header) };
+  const boundDetail = detailFunction(fn, detail);
+  if (source) rules.transferScope(source, scope);
+  const initialized = !!before || !!preview?.initialized;
+  if (!initialized) {
+    Object.assign(values, frame.newRowNumber(draft.rows, selected.rowId));
+    // NEW receives the same initial cell/old-value sentinels it has in the grid.
+    rules.initialize(table, values, scope);
+    rules.initializeOldForCreate(scope, table);
+    if (preview) {
+      rules.transferScope(scope, preview.scope);
+      preview.initialized = true;
+    }
+  }
+  rules.clearErrors(scope, rules.sharedHeaderSources(scope));
+  let diagnostic: FieldValidationError | undefined;
+  const count = (target: ModelTable) => {
+    try {
+      rules.assertValid(scope, target);
+    } catch (error) {
+      if (!(error instanceof FieldValidationError) || isTerminalHostError(error)) throw error;
+      diagnostic ??= error;
+    }
+  };
+  const onReferenceFault = (error: unknown) => {
+    if (!isOrdinaryScriptFault(error)) throw error;
+    fault('reference', error);
+  };
+  try {
+    yield* referenceSteps(
+      db,
+      rules,
+      document,
+      table,
+      values,
+      boundDetail,
+      header,
+      'BD',
+      before?.values,
+      undefined,
+      scope,
+      undefined,
+      true,
+      false,
+      undefined,
+      Object.keys(rowValues).map((id) => table.id + '.' + id),
+      true,
+      (_state, phase) => {
+        if (
+          phase &&
+          [...table.scripts, ...boundDetail.scripts].some((script) =>
+            matchesRuleEvent(script, 'BD', phase),
+          )
+        )
+          count(table);
+      },
+    );
+  } catch (error) {
+    onReferenceFault(error);
+    rules.collectAfterScriptError(table, values, scope);
+  }
+  if (
+    [...headerTable.scripts, ...fn.scripts].some((script) => matchesRuleEvent(script, 'BD', 'AS()'))
+  ) {
+    try {
+      yield [
+        headerTable,
+        fn,
+        localValues(headerTable, header),
+        'BD',
+        'AS()',
+        verified.header.values,
+        scope,
+        undefined,
+        false,
+      ];
+      count(headerTable);
+    } catch (error) {
+      if (!isOrdinaryScriptFault(error)) throw error;
+      // Unlike the detail reference helper, :2179 just logs and sets closing.
+      // Preserve the count from the already finished detail phases.
+      fault('summary', error);
+      rules.collectAfterScriptError(headerTable, localValues(headerTable, header), scope);
+    }
+  }
+  const rowKind = before ? 'current' : 'new';
+  let used = false;
+  return {
+    rowKind,
+    revision: createHash('sha256')
+      .update(JSON.stringify([draft.offerRevision, rowIndex, selected]))
+      .digest('hex'),
+    diagnostic: before ? diagnostic : undefined,
+    approve: (closing) => {
+      if (used || (before && diagnostic))
+        throw terminalHostError(new Error('Unadmitted retained removal.'));
+      // A stale open editor must not change the queue or drop the NEW preview.
+      if (!closing) assertAggregateFresh(db, frame);
+      used = true;
+      const input = { ...draft, rows: draft.rows.slice() };
+      if (before) {
+        const queued = {
+          signature: JSON.stringify([
+            selected.revision,
+            localValues(table, accepted.rows[index!]!.values),
+          ]),
+          entry: {
+            table,
+            fn: boundDetail,
+            operation: 'delete' as const,
+            before,
+            event: 'D' as const,
+            values: localValues(table, scope),
+            scope,
+            scopeWrites: {},
+          },
+        };
+        frame.removedRows.set(rowKey!, queued);
+        input.rows[rowIndex] = { ...selected, operation: 'delete' };
+      } else {
+        input.rows.splice(rowIndex, 1);
+        if (selected.rowId) frame.rowPreviews.delete(selected.rowId);
+      }
+      return {
+        input,
+        check: { accepted, header, closingImage: closing ? verified : undefined, onReferenceFault },
+      };
+    },
+  };
+}
+
 type RetainedAggregateWriteTurn = Readonly<{
   onReferenceFault: (error: unknown) => void;
   onStatementRejected: (error: Error) => void;
@@ -7019,6 +7329,7 @@ function* aggregateWriteSteps(
   onCheckHeaderFault?: (error: unknown, restoreNumbers: () => void) => void,
   turn?: RemovalTurn,
   nativeWrite?: RetainedAggregateWriteTurn,
+  retainedRemoval?: RetainedRemovalCheck,
 ): ReturnType<typeof aggregateWritePass> {
   function* ordinaryPass() {
     let numbering = checkOnly ? aggregateCheckNumbering(db) : undefined;
@@ -7041,6 +7352,7 @@ function* aggregateWriteSteps(
         checkOnly ? restoreNumbers : undefined,
         rollbackConstraint,
         nativeWrite,
+        retainedRemoval,
       );
     } catch (error) {
       throw numbering?.preferRestoreFailure(error) ?? error;
@@ -7190,6 +7502,7 @@ function* aggregateWritePass(
   restoreCheckNumbers?: () => void,
   rollbackConstraint?: (error: Error) => void,
   nativeWrite?: RetainedAggregateWriteTurn,
+  retainedRemoval?: RetainedRemovalCheck,
 ): RuleSteps<AggregateWriteResult> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
@@ -7210,8 +7523,25 @@ function* aggregateWritePass(
   // A caller's pending detail edits (or inserts) can be part of the verified
   // offer. The closing CHECK validates those retained rows even after rollback.
   const checkedRows =
-    (checkOnly && onCheckHeaderFault) || nativeWrite ? new Map<string, AppRecord>() : undefined;
-  assertAggregateFresh(db, frame, checkedRows && ((row) => checkedRows.set(keyText(row.key), row)));
+    retainedRemoval?.closingImage?.rows ??
+    ((checkOnly && onCheckHeaderFault) || nativeWrite || retainedRemoval
+      ? new Map<string, AppRecord>()
+      : undefined);
+  if (!retainedRemoval?.closingImage)
+    assertAggregateFresh(
+      db,
+      frame,
+      checkedRows && ((row) => checkedRows.set(keyText(row.key), row)),
+    );
+  const verifiedHeader =
+    retainedRemoval &&
+    (retainedRemoval.closingImage?.header ??
+      record(
+        db,
+        document,
+        headerTable,
+        rawRecord(db, document, headerTable, current.header.key, fn),
+      ));
   rules.transferScope(frame.snapshot.header.values, current.header.values);
   for (let index = 0; index < current.rows.length; index++)
     rules.transferScope(frame.snapshot.rows[index]!.values, current.rows[index]!.values);
@@ -7227,17 +7557,23 @@ function* aggregateWritePass(
     input.headerBinaryInputs,
     frame.offer.header,
   );
-  const headerInput = aggregateInputEdits(
-    headerTable,
-    frame.offer.header,
-    frame.accepted.header,
-    input.header,
-    currentOffer,
-    input.headerBinaryInputs,
-  );
+  const headerInput = retainedRemoval
+    ? {}
+    : aggregateInputEdits(
+        headerTable,
+        frame.offer.header,
+        frame.accepted.header,
+        input.header,
+        currentOffer,
+        input.headerBinaryInputs,
+      );
   assertOfferedFields(headerTable, fn.fields, frame.offer.header, headerInput);
   stageAcceptedInput(headerTable, accepted.header, headerInput);
-  const headerScope = { ...current.header.values, ...frame.offer.header.values };
+  const headerScope = {
+    ...current.header.values,
+    ...frame.offer.header.values,
+    ...retainedRemoval?.header,
+  };
   rules.transferScope(current.header.values, headerScope);
   // removeRow publishes header edits and runs BD/AS before its automatic CHECK.
   // Reset the previous attempt's header veto before testing a different row.
@@ -7261,11 +7597,12 @@ function* aggregateWritePass(
   };
   let headerPrepared = false;
   let checkHeaderFailed = false;
-  let writeReferenceRewound = false;
+  let writeReferenceRewound = !!retainedRemoval?.closingImage;
+  const referenceFault = nativeWrite?.onReferenceFault ?? retainedRemoval?.onReferenceFault;
   const onWriteReferenceFault =
-    nativeWrite &&
+    referenceFault &&
     ((error: unknown) => {
-      nativeWrite.onReferenceFault(error);
+      referenceFault(error);
       writeReferenceRewound = true;
     });
   function* prepareHeader(): RuleSteps<void> {
@@ -7295,7 +7632,7 @@ function* aggregateWritePass(
               checkHeaderFailed = true;
             })
         : onBeforeUpdateFault,
-      undefined,
+      verifiedHeader,
       onWriteReferenceFault,
     );
     for (const [source, refusal] of removalRefusals)
@@ -7403,7 +7740,7 @@ function* aggregateWritePass(
       fail('読み込んだ明細が不足しています。削除する行は削除として指定してください。');
   }
   const removals = input.rows.filter((row) => row.operation === 'delete');
-  if (nativeWrite) {
+  if (nativeWrite || retainedRemoval) {
     // Only approval/withdrawal turns own the private queue. A SAVE validates
     // and consumes the requested entries without editing admission state.
     retainedRemovalOrder(frame, removals, (row) => keyText(row.key ?? {}));
@@ -7539,8 +7876,14 @@ function* aggregateWritePass(
     const queued = row.operation === 'delete' ? frame.removedRows.get(removalKey) : undefined;
     const reuseRemoval = queued?.signature === signature;
     // Admission of a fresh or changed removal is the separate 11a–11b turn.
-    if (nativeWrite && row.operation === 'delete' && !reuseRemoval)
+    if ((nativeWrite || retainedRemoval) && row.operation === 'delete' && !reuseRemoval)
       fail('明細削除には現在の行の承認が必要です。');
+    if (retainedRemoval && reuseRemoval) {
+      // CHECK visits the remaining grid, not the approved row. Keep it only
+      // in the key plan; BD and generated DELETE do not run a second time.
+      prepared.push(queued.entry);
+      continue;
+    }
     const errorsBeforeRemoval = diagnostics.length;
     const beforeRemoval =
       row.operation === 'delete' && !reuseRemoval ? aggregateSqlChanges(db) : undefined;
@@ -7728,6 +8071,7 @@ function* aggregateWritePass(
   // clean header/row validation boundary. All current rows are checked first.
   if (diagnostics.length) normalDiagnostic(diagnostics[0]!);
   for (const entry of prepared) {
+    if (retainedRemoval && entry.operation === 'delete') continue;
     yield* summary(entry);
     validateEntry(entry);
   }

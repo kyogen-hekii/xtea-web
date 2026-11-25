@@ -50,6 +50,8 @@ import {
   type BatchDialog,
   type AppAggregate,
   type AggregateWrite,
+  type AggregateRemovalApprovalDialog,
+  type RetainedAggregateRemovalReply,
   type AppRecord,
   type ExecutionState,
   type ExecutionReply,
@@ -528,12 +530,24 @@ type RetainedCheckResult<T> =
 type RetainedAggregateAction =
   | { kind: 'save'; input: () => AggregateWrite }
   | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
+  | {
+      kind: 'remove';
+      source?: string;
+      input: () => { aggregate: AggregateWrite; rowIndex: number };
+    }
   | { kind: 'exit' }
   | { kind: 'menu' };
 type RetainedAggregateActionResult =
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'declined' }
   | { kind: 'refused'; error: StorageError }
+  | {
+      kind: 'removal';
+      approved: boolean;
+      offer: AppAggregate;
+      input: AggregateWrite;
+      error?: StorageError;
+    }
   | { kind: 'vetoed'; error: AggregateDeleteVeto; closeOnly: boolean; offer: AppAggregate };
 
 type RegisterRetainedCheck = (
@@ -648,7 +662,7 @@ type BorrowedXf000Options = Readonly<{
   consoleClock?: BorrowedConsoleClock;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
   authorize: (
-    phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer',
+    phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer' | 'approval',
     functionId: string,
     conflict?: WorkspaceMergeConflict,
   ) => void;
@@ -658,6 +672,10 @@ type BorrowedTurnOutcome =
   | { kind: 'returned'; result: BorrowedReturn }
   | { kind: 'console'; console: BorrowedConsoleOffer }
   | { kind: 'timer-finished'; consoleId: string }
+  | {
+      kind: 'removal-approval';
+      pending: { stepId: string; dialog: AggregateRemovalApprovalDialog };
+    }
   | { kind: 'merge-conflict'; conflict: WorkspaceMergeConflict; message: string }
   | { kind: 'failed'; error: Error };
 
@@ -697,6 +715,12 @@ export class BorrowedXf000Execution {
   #started = false;
   #rootFinished = false;
   #parked?: ParkedXf000Checkpoint;
+  #removalApproval?: Readonly<{
+    frame: BorrowedFrame;
+    step: { stepId: string; approvalId: string; revision: string; epoch: WorkspaceEpoch };
+    current: () => boolean;
+    continuation: ReturnType<typeof deferred<boolean>>;
+  }>;
   #consoles = new Map<string, ParkedConsole>();
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
@@ -812,6 +836,35 @@ export class BorrowedXf000Execution {
     if (failure) waiting!.next.reject(failure);
     else waiting!.next.resolve(step);
     return this.#deliver(result, offer.functionId);
+  }
+
+  /** Private reply to the exact one-shot owner/row/epoch offer. No draft is
+   * adopted at this boundary, even if a stale caller submits a fresh one. */
+  replyRemovalApproval(reply: RetainedAggregateRemovalReply) {
+    const pending = this.#removalApproval;
+    if (
+      !pending ||
+      this.#failure ||
+      reply.stepId !== pending.step.stepId ||
+      reply.approvalId !== pending.step.approvalId ||
+      reply.revision !== pending.step.revision ||
+      !pending.current()
+    )
+      throw new StorageError('明細削除の確認は終了したか、版が変更されています。', 409);
+    this.#options.authorize('approval', pending.frame.functionId);
+    // Schema output is data-only. Do not invoke a choice getter while the
+    // epoch is parked, including on an otherwise matching stale reply.
+    const approve = Object.getOwnPropertyDescriptor(reply, 'approve')?.value as unknown;
+    if (typeof approve !== 'boolean')
+      throw new StorageError('明細削除の確認を選択してください。', 422);
+    const resumed = this.#options.coordinator.resume(pending.frame.owner, pending.step);
+    if (resumed.kind === 'refused')
+      throw new StorageError('明細削除の確認を再開できません: ' + resumed.reason, 409);
+    const result = (this.#next = deferred<BorrowedXf000Outcome>()).promise;
+    this.#removalApproval = undefined;
+    if (resumed.kind === 'resumed') pending.continuation.resolve(approve);
+    else pending.continuation.reject(this.#outcomeError('removal approval', resumed));
+    return result;
   }
 
   retryCheckpoint(retryId: string, conflict: WorkspaceMergeConflict) {
@@ -1208,17 +1261,34 @@ export class BorrowedXf000Execution {
         return async (action) => {
           idle();
           if (action.kind !== 'exit' && action.kind !== 'menu')
-            assertNotVetoed(action.kind === 'save' ? 'UPDATE' : 'DELETE');
+            assertNotVetoed(
+              action.kind === 'save'
+                ? 'UPDATE'
+                : action.kind === 'remove'
+                  ? 'REMOVE_ROW'
+                  : 'DELETE',
+            );
           active = true;
           try {
-            const result = await this.#retainedAggregateAction(
-              bound,
-              aggregate,
-              projection,
-              main,
-              isClosing,
-              action,
-            );
+            const result =
+              action.kind === 'remove'
+                ? await this.#retainedRemove(
+                    bound,
+                    fn,
+                    aggregate,
+                    projection,
+                    main,
+                    isClosing,
+                    action,
+                  )
+                : await this.#retainedAggregateAction(
+                    bound,
+                    aggregate,
+                    projection,
+                    main,
+                    isClosing,
+                    action,
+                  );
             if (result.kind === 'closed') aggregateEnded = true;
             else if (result.kind === 'vetoed') closeOnly = result.closeOnly;
             return result;
@@ -1250,7 +1320,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: RetainedAggregateAction,
+    action: Exclude<RetainedAggregateAction, { kind: 'remove' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1433,6 +1503,145 @@ export class BorrowedXf000Execution {
     return result;
   }
 
+  /** One selected native removal. The local CLOSE mark never abandons the
+   * source-reached confirmation or its affirmative CHECK continuation. */
+  async #retainedRemove(
+    bound: BorrowedFrame,
+    fn: ModelFunction,
+    frame: AggregateFrame,
+    projection: RegisteredOfferProjection,
+    receiver: OwnerClose,
+    isClosing: () => boolean,
+    action: Extract<RetainedAggregateAction, { kind: 'remove' }>,
+  ): Promise<RetainedAggregateActionResult> {
+    const { db, rules, functionId } = frame;
+    const authorize = () => {
+      this.#authorize('dispatch', functionId);
+      projection.authorize();
+      this.#manual(bound, (view) => this.#assertCommitView(view));
+      frame.assertDefinition();
+    };
+    const maps = () =>
+      projectRetainedCheck(db, projection, () => {
+        const result = rules.snapshotMaps(true);
+        validateReturnMap(result.returnMap, functionId);
+        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+      });
+    const fault = (phase: 'reference' | 'summary', error: RuleScriptError) => {
+      if (phase === 'reference') this.#rewind(bound);
+      authorize();
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+      this.#diagnostics.push(boundedConsoleText(error.message).text);
+    };
+    authorize();
+    const { parameters } = maps();
+    const { document, coordinator } = this.#options;
+    if (
+      !aggregateOperations(document, fn, parameters).remove ||
+      (action.source !== undefined &&
+        !aggregateButtons(document, fn, parameters).some(
+          (button) =>
+            button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
+        ))
+    )
+      return {
+        kind: 'refused',
+        error: new StorageError('この一括編集では REMOVE_ROW を実行できません。', 422),
+      };
+    const input = structuredClone(action.input());
+    authorize();
+    let prepared: Awaited<ReturnType<AggregateFrame['prepareRetainedRemoval']>>;
+    try {
+      prepared = await frame.prepareRetainedRemoval(input.aggregate, input.rowIndex, fault);
+    } catch (error) {
+      if (this.#failure || projection.failure || isTerminalHostError(error))
+        throw this.#failure ?? projection.failure ?? error;
+      if (error instanceof StorageError && [409, 422].includes(error.status) && !isClosing())
+        return { kind: 'refused', error };
+      throw error;
+    }
+    if (!prepared.diagnostic) {
+      authorize();
+      const offerRevision = frame.offerRevision;
+      const rowNumber = input.aggregate.rows
+        .slice(0, input.rowIndex + 1)
+        .filter(({ operation }) => operation !== 'delete').length;
+      const dialog = Object.freeze<AggregateRemovalApprovalDialog>({
+        kind: 'aggregateRemovalApproval',
+        functionId,
+        approvalId: randomUUID(),
+        revision: prepared.revision,
+        rowNumber,
+        rowKind: prepared.rowKind,
+        title: '明細行削除の確認',
+        message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
+        options: [],
+        fields: [],
+      });
+      const step = {
+        stepId: randomUUID(),
+        approvalId: dialog.approvalId,
+        revision: dialog.revision,
+      };
+      if (this.#removalApproval)
+        throw terminalHostError(new Error('A removal approval is already waiting.'));
+      const waiting = coordinator.wait(bound.owner, step);
+      if (waiting.kind !== 'waiting') throw this.#outcomeError('removal wait', waiting);
+      const continuation = deferred<boolean>();
+      this.#removalApproval = {
+        frame: bound,
+        step: { ...step, epoch: waiting.retained.epoch },
+        current: () => frame.offerRevision === offerRevision,
+        continuation,
+      };
+      this.#emit({
+        kind: 'removal-approval',
+        pending: Object.freeze({ stepId: step.stepId, dialog }),
+      });
+      const approve = await continuation.promise;
+      authorize();
+      if (approve) {
+        let admitted: ReturnType<typeof prepared.approve>;
+        try {
+          admitted = prepared.approve(isClosing());
+        } catch (error) {
+          if (error instanceof StorageError && error.status === 409 && !isTerminalHostError(error))
+            return { kind: 'refused', error };
+          throw error;
+        }
+        const { input: next, check } = admitted;
+        const offer = () => ({ offer: frame.restore(), input: frame.restoreDraft(next) });
+        const result = await this.#retainedCheck(
+          bound,
+          db,
+          rules,
+          projection,
+          receiver,
+          undefined,
+          {
+            isClosing,
+            validate: (controls) => controls.validateAggregate(frame, next),
+            offer,
+          },
+          check,
+        );
+        if (result.kind === 'closed') return result;
+        return result.kind === 'checked'
+          ? { kind: 'removal', approved: true, ...result.offer }
+          : { kind: 'removal', approved: true, ...offer(), error: result.error };
+      }
+    }
+    // No (or CURRENT with a nonzero count) has no automatic CHECK tail.
+    // In the AS catch case B is still real pending work for the caller.
+    if (isClosing()) return { kind: 'closed', result: maps() };
+    return {
+      kind: 'removal',
+      approved: false,
+      ...projectRetainedCheck(db, projection, prepared.reconcile),
+      error: prepared.diagnostic,
+    };
+  }
+
   /** Retained record, SubList and aggregate CHECK share the transaction seam,
    * but only SubList and XF310 nominate a normal automatic checkpoint. */
   async #retainedCheck<T>(
@@ -1443,6 +1652,7 @@ export class BorrowedXf000Execution {
     main: OwnerClose,
     sublist: OwnerClose | undefined,
     { isClosing, validate, offer }: RetainedCheckProgram<T>,
+    removal?: Parameters<AggregateFrame['validateRetainedCheck']>[2],
   ): Promise<RetainedCheckResult<T>> {
     const receiver = sublist ?? main;
     const { functionId } = bound;
@@ -1506,9 +1716,13 @@ export class BorrowedXf000Execution {
         )
           throw this.#terminal(new Error('Invalid retained aggregate CHECK frame.'));
         validatedAggregate = true;
-        await frame.validateRetainedCheck(input, (recover) => {
-          recoverAggregate = recover;
-        });
+        await frame.validateRetainedCheck(
+          input,
+          (recover) => {
+            recoverAggregate = recover;
+          },
+          removal,
+        );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
         guestTurn();

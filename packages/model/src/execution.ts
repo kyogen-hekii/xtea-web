@@ -221,9 +221,40 @@ export type AggregateDialog = ExecutionMessagePresentation & {
   previews: Record<string, AppRecord>;
   /** Script-free row intent; only this turn may be discarded, never executed BC. */
   previewIntent?: { rowId: string; version: number };
+  /** Only the host-injected borrowed removal presentation may expose this. */
+  removalApproval?: true;
   /** A confirmed DELETE veto left the native closing mark on this owner. */
   closingAfterDeleteVeto?: boolean;
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
+};
+
+/** Private borrowed XF310 protocol. Public executionReplySchema does not admit it. */
+export const retainedAggregateRemovalRequestSchema = z.strictObject({
+  stepId: z.uuid(),
+  action: z.literal('aggregateRemove'),
+  source: z.string().max(256).optional(),
+  rowIndex: z.number().int().min(0).max(999),
+  aggregate: aggregateWriteSchema,
+});
+export const retainedAggregateRemovalReplySchema = z.strictObject({
+  stepId: z.uuid(),
+  approvalId: z.uuid(),
+  revision: z.string().regex(/^[0-9a-f]{64}$/),
+  approve: z.boolean(),
+});
+export type RetainedAggregateRemovalRequest = z.infer<typeof retainedAggregateRemovalRequestSchema>;
+export type RetainedAggregateRemovalReply = z.infer<typeof retainedAggregateRemovalReplySchema>;
+export type AggregateRemovalApprovalDialog = ExecutionMessagePresentation & {
+  kind: 'aggregateRemovalApproval';
+  functionId: string;
+  approvalId: string;
+  revision: string;
+  rowNumber: number;
+  rowKind: 'current' | 'new';
+  title: string;
+  message: string;
+  options: [];
+  fields: [];
 };
 /** Session.getExtention: only a non-leading basename dot starts an extension.
  * Shared by chooser listings and reply validation; suffix lookup is separate. */
@@ -277,6 +308,7 @@ export type ScriptDialog = ExecutionMessagePresentation &
     | TimerConsoleDialog
     | WorkspaceFileDialog
     | AggregateDialog
+    | AggregateRemovalApprovalDialog
     | BatchDialog
     | CheckListDialog
     | RecordDialog

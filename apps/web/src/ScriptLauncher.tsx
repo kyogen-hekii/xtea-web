@@ -17,6 +17,8 @@ import type {
   ModelFunction,
   RecordValues,
   ExecutionReply,
+  RetainedAggregateRemovalRequest,
+  RetainedAggregateRemovalReply,
   ScriptParameters,
 } from '@xtea/model';
 import { listChildMessage, xf100SelectionMode, screenDialogSize } from '@xtea/model';
@@ -1186,6 +1188,18 @@ export function ScriptLauncher({
                 retained={{
                   dialog,
                   busy,
+                  remove:
+                    dialog.removalApproval &&
+                    ((aggregate, rowIndex, source) => {
+                      if (!busy)
+                        void act('/runs/' + state!.id + '/reply', 'POST', {
+                          stepId: pending.stepId,
+                          action: 'aggregateRemove',
+                          source,
+                          rowIndex,
+                          aggregate,
+                        } satisfies RetainedAggregateRemovalRequest);
+                    }),
                   output: (aggregate, source) => {
                     if (dialog.closingAfterDeleteVeto) {
                       if (!busy)
@@ -1346,6 +1360,48 @@ export function ScriptLauncher({
               }}
             >
               {editor}
+            </Modal>
+          );
+        })()}
+      {pending?.dialog.kind === 'aggregateRemovalApproval' &&
+        (() => {
+          const dialog = pending.dialog;
+          const answer = (approve: boolean) => {
+            if (!busy)
+              void act('/runs/' + state!.id + '/reply', 'POST', {
+                stepId: pending.stepId,
+                approvalId: dialog.approvalId,
+                revision: dialog.revision,
+                approve,
+              } satisfies RetainedAggregateRemovalReply);
+          };
+          return (
+            <Modal
+              key={pending.stepId}
+              title={dialog.title}
+              busy={busy}
+              onClose={() => answer(false)}
+            >
+              {error && <Notice>{error}</Notice>}
+              <p>{dialog.message}</p>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="button danger"
+                  disabled={busy}
+                  onClick={() => answer(true)}
+                >
+                  行を削除する
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() => answer(false)}
+                >
+                  削除しない
+                </button>
+              </div>
             </Modal>
           );
         })()}

@@ -77,6 +77,8 @@ export function AggregateEditor({
     submit: (input: AggregateWrite, check: boolean) => void;
     delete: (input: AggregateWrite, button: string) => void;
     removeAfterVeto: () => void;
+    /** The private borrowed owner validates BD before presenting its approval. */
+    remove?: (input: AggregateWrite, rowIndex: number, source?: string) => void;
     output?: (input: AggregateWrite, button: string) => void;
     reload: () => void;
     close: (menu?: boolean) => void;
@@ -158,6 +160,10 @@ export function AggregateEditor({
   const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
   const selectedRow = rows.find((row) => rowSelectionKey(row) === activeRow);
+  // Keep approved CURRENT rows in the write draft, but not in the native grid.
+  const gridRows = rows.flatMap((row, index) =>
+    retained?.remove && row.operation === 'delete' ? [] : [{ row, index }],
+  );
   useLayoutEffect(() => {
     if (removal || controlBusy || removalFocus.current === undefined || !root.current) return;
     const sections = [...root.current.querySelectorAll<HTMLElement>('[data-aggregate-row]')];
@@ -540,14 +546,17 @@ export function AggregateEditor({
       setPreviewing((count) => count - 1);
     }
   }
-  /** Both per-row Web controls and definition REMOVE_ROW stage the same draft mutation.
-   * Existing CHECK/save/DELETE runs detail BD + header BD/AS and owns all persistence.
-   * Confirmation is definition-control UX; it never runs a second write engine. */
+  /** The public editor stages a local draft; only the borrowed presentation
+   * sends REMOVE_ROW immediately, so its server can validate before asking. */
   function toggleRemoval(row: DraftRow, index: number) {
     if (removalBusy || previewExecution.current || binaryReads.isPending() || !operations.remove)
       return;
     if (retained?.dialog.closingAfterDeleteVeto) {
       retained.removeAfterVeto();
+      return;
+    }
+    if (retained?.remove) {
+      if (row.operation !== 'delete') retained.remove(input(), index);
       return;
     }
     previewGeneration.current++;
@@ -578,7 +587,9 @@ export function AggregateEditor({
       retained.removeAfterVeto();
       return;
     }
-    setRemoval({ rowId: selectedRow.id, index: rows.indexOf(selectedRow), button });
+    const index = rows.indexOf(selectedRow);
+    if (retained?.remove) retained.remove(input(), index, button);
+    else setRemoval({ rowId: selectedRow.id, index, button });
   }
   function cancelRemoval() {
     setRemoval(undefined);
@@ -957,10 +968,10 @@ export function AggregateEditor({
               </p>
             )}
             <div className="aggregate-rows">
-              {rows.map((row, index) => (
+              {gridRows.map(({ row, index }, visibleIndex) => (
                 <section
                   key={row.id}
-                  aria-label={'明細行 ' + (index + 1)}
+                  aria-label={'明細行 ' + (visibleIndex + 1)}
                   data-aggregate-row
                   tabIndex={0}
                   aria-current={activeRow === rowSelectionKey(row) ? 'true' : undefined}
@@ -977,7 +988,7 @@ export function AggregateEditor({
                 >
                   <div className="aggregate-heading">
                     <strong>
-                      行 {index + 1}
+                      行 {visibleIndex + 1}
                       {row.operation === 'create'
                         ? '・追加'
                         : row.operation === 'delete'
