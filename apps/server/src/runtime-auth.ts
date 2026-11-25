@@ -1708,7 +1708,11 @@ export class RuntimeSessions {
     if (input.instance !== this.recoveryInstance) {
       // Only this host can admit runtime sessions; a different generation has
       // released the OS lock regardless of whether its PID has since been reused.
-      await this.waitForRequestRevocations(principal.sessionKey);
+      // The old host's workspaces no longer exist, so the switched path waits
+      // only for this caller; the public path keeps its global drain.
+      if (this.store.sessionWorkspaceRootsEnabled)
+        await this.waitForRequestRevocations(principal.sessionKey);
+      else await this.waitForRevocations();
     } else {
       const current = this.sessions.get(principal.sessionKey);
       if (current?.lifetime === input.lifetime) return 'current';
@@ -1731,8 +1735,8 @@ export class RuntimeSessions {
           found?.[0] ??
           [...this.revocations].find(([, pending]) => pending.lifetime === input.lifetime)?.[0];
         if (key) await this.waitForRequestRevocations(key);
-      }
-      await this.waitForRequestRevocations(principal.sessionKey);
+        await this.waitForRequestRevocations(principal.sessionKey);
+      } else await this.waitForRevocations();
     }
     // A caller revoked while the old session drained receives no evidence.
     if (!this.sessionLifetime(principal)) {
