@@ -11,7 +11,7 @@ import {
   type AutomaticOwnerCase,
 } from '../../../tests/fixtures/o09-automatic-owner-endings';
 import { provenanceErrors } from '../../../tools/o09-comparison';
-import { newFunction, type ModelScript } from '@xtea/model';
+import { newDetail, newFunction, type ModelScript } from '@xtea/model';
 import {
   applicationFromLegacy,
   exportRuntimeFunctionsXml,
@@ -22,7 +22,10 @@ import { testApplicationWorkspacePort } from '../../../tests/fixtures/applicatio
 import { ProjectStore } from './index';
 import { BorrowedXf000Execution } from './application-execution';
 import { bindSession, newRuntimeSession } from './application-session';
-import { classifyTableOperatorConstruction } from './application-table-operator';
+import {
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+} from './application-table-operator';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
@@ -199,6 +202,14 @@ for (const imported of [false, true]) {
     ['instance', 'healthy'],
     ['direct', 'tab-throw'],
     ['direct', 'ordinary99'],
+    ['direct', 'cancel'],
+    ['direct', 'cell'],
+    ['direct', 'route99'],
+    ['direct', 'route20'],
+    ['direct', 'frozen'],
+    ['direct', 'frozen-count'],
+    ['direct', 'oracle'],
+    ['direct', 'refusal'],
   ] as const)('8a private XF300 %s/%s imported=' + imported, async (route, mode) => {
     const prefix = 'HCLOSE';
     const main = prefix + '_PROJECT',
@@ -210,15 +221,47 @@ for (const imported of [false, true]) {
     const tab = fn.details[0]!,
       other = fn.details[1]!;
     other.attributes.InitialListing = 'T';
+    const frozen = mode === 'frozen' || mode === 'frozen-count';
+    if (mode === 'frozen-count') tab.attributes.InitialReadCount = '3';
+    if (mode === 'cell') {
+      const self = newDetail('self', document.tables[0]!, document.tables[0]!);
+      self.attributes.InitialListing = 'T';
+      self.scripts = [
+        headerRule(
+          'shadow',
+          'AR',
+          'AR()',
+          `
+        instance.returnMap.put('SHADOW_BEFORE',${main}_TITLE.value);
+        ${main}_TITLE.value='detail-only';
+        instance.returnMap.put('SHADOW_AFTER',${main}_TITLE.value);`,
+        ),
+      ];
+      fn.details.push(self);
+    }
     const add = (day: string, text: string) =>
       `instance.createTableOperator("INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-11-${day}','A','${text}')").execute();`;
     const count = (key: string, day: string) => `
       var check=instance.createTableOperator("SELECT * FROM ${note} WHERE DAY='2026-11-${day}'");
       instance.returnMap.put('${key}',check.execute());`;
     const mark = (text: string) => `instance.returnMap.put('${text}',${main}_TITLE.value);`;
+    const sql = (text: string) =>
+      `instance.createTableOperator(${JSON.stringify(text)}).execute();`;
+    const probeImage = (where: string) => sql(`SELECT * FROM ${note} WHERE TEXT='${where}'`);
+    const missing = "instance.createTableOperator('SELECT','HCLOSE_ABSENT');";
     const child = newFunction('HClose_CHILD', document.tables[0]!, 'XF000');
     child.table = '';
-    child.scripts = [headerRule('child', 'execute', '', "instance.returnMap.put('CHILD','yes');")];
+    child.scripts = [
+      headerRule(
+        'child',
+        'execute',
+        '',
+        "instance.returnMap.put('CHILD','yes');" +
+          (mode === 'route99' || mode === 'route20'
+            ? `instance.returnMap.put('RETURN_CODE','${mode.slice(-2)}');instance.returnMap.put('RETURN_TO','MENU');`
+            : ''),
+      ),
+    ];
     tab.buttons = [{ caption: 'Child', action: 'CALL(HClose_CHILD)' }];
     other.buttons = [...tab.buttons];
     const root = newFunction('HClose_ROOT', document.tables[0]!, 'XF000');
@@ -249,6 +292,16 @@ for (const imported of [false, true]) {
         ${mark('FETCHED')} ${hasEntryClose ? add('01', 'A') : ''}
         ${mode === 'throw' ? "throw Error('header fetched exception');" : ''}
         ${
+          mode === 'oracle'
+            ? `
+          instance.parmMap.put('DISABLED_TAB_LIST','0');
+          ${sql(`UPDATE ${note} SET TEXT='pending update' WHERE DAY='2026-11-11'`)}
+          ${sql(`DELETE FROM ${note} WHERE DAY='2026-11-12'`)}
+          ${probeImage('BEFORE_SIGNAL')}
+          throw Error('oracle fetched catch');`
+            : ''
+        }
+        ${
           mode === 'constructor' || mode === 'recover'
             ? `
           var bad=instance.createTableOperator('SELECT','HClose_ABSENT');
@@ -263,9 +316,27 @@ for (const imported of [false, true]) {
         'AR',
         'AR()',
         mark('HEADER_TAIL') +
-          (mode === 'ordinary99' ? "instance.returnMap.put('RETURN_CODE','99');" : ''),
+          (mode === 'ordinary99'
+            ? "instance.returnMap.put('RETURN_CODE','99');"
+            : mode === 'cancel'
+              ? add('01', 'A') + "instance.cancelWithMessage('');"
+              : mode === 'refusal'
+                ? add('01', 'A') +
+                  probeImage('BEFORE_REFUSAL') +
+                  `try { instance.createTableOperator('SELECT','${note}').setSqlText('SELECT * FROM ${note}'); } catch (e) { instance.commit(); }`
+                : mode === 'route20'
+                  ? `if(instance.getVariant('reread')) { ${missing} } instance.setVariant('reread',true);`
+                  : ''),
       ),
-      headerRule('summary', 'AR', 'AS()', mark('SUMMARY')),
+      headerRule(
+        'summary',
+        'AR',
+        'AS()',
+        mark('SUMMARY') +
+          (mode === 'oracle'
+            ? `${add('13', 'B')} instance.commit(); ${probeImage('AFTER_COMMIT')} ${add('14', 'C')}`
+            : ''),
+      ),
     ];
     tab.scripts = [
       {
@@ -273,7 +344,8 @@ for (const imported of [false, true]) {
           'query',
           'BR',
           '',
-          `${mark('QUERY_0')} ${count('A_IN_TAB', '01')} ${add('02', 'B')}`,
+          `${mark('QUERY_0')} ${count('A_IN_TAB', '01')} ${mode === 'oracle' ? probeImage('AFTER_SIGNAL') : ''}
+          ${frozen ? sql(`UPDATE ${detail} SET LABEL='frozen detail' WHERE SEQ=2`) + sql(`INSERT INTO ${detail} (YEAR,OWNER,SEQ,LABEL) VALUES (2026,'A',3,'frozen insert')`) : mode === 'oracle' || mode === 'route20' ? '' : add('02', 'B')}`,
         ),
         attributes: { ReadScope: 'QUERY' },
       },
@@ -284,6 +356,14 @@ for (const imported of [false, true]) {
         `
         instance.returnMap.put('ROW_0',${detail}_LABEL.value);
         ${mode === 'recover' ? "instance.callFunction('HClose_CHILD');" : ''}
+        ${mode === 'cell' ? `${main}_TITLE.value='edited header';` : ''}
+        ${mode === 'route20' ? `if(instance.returnMap.get('RETURN_CODE')==='99') { ${add('02', 'B')} }` : ''}
+        ${
+          frozen
+            ? `var seq=String(${detail}_SEQ.value); if(seq==='1'){ ${missing} }
+          instance.returnMap.put('FROZEN_'+seq,${detail}_LABEL.value);`
+            : ''
+        }
       `,
       ),
     ];
@@ -330,6 +410,11 @@ for (const imported of [false, true]) {
         definitionRevision: 1,
         values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' },
       });
+      if (frozen)
+        store.writeApplicationRecord(projectId, prefix + '_TASK_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'original detail' },
+        });
       const path = join(dir, projectId, 'data.sqlite3');
       using db = openDatabase(path);
       using observer = new DatabaseSync(path, { readOnly: true });
@@ -341,6 +426,31 @@ for (const imported of [false, true]) {
         definitionId: document.id,
         definitionRevision: 1,
       };
+      if (mode === 'oracle') {
+        db.exec('BEGIN IMMEDIATE');
+        for (const [day, text] of [
+          ['10', 'P'],
+          ['11', 'original update'],
+          ['12', 'original delete'],
+        ]) {
+          executeTableOperator(
+            db,
+            document,
+            {
+              operation: 'insert',
+              table: note,
+              keys: [],
+              order: '',
+              fields: '',
+              distinct: false,
+              sqlConstructor: true,
+              sqlText: `INSERT INTO ${note} (DAY,REF,TEXT) VALUES ('2026-11-${day}','A','${text}')`,
+            },
+            fn.id,
+          );
+        }
+        db.exec('COMMIT');
+      }
       const workspace = testApplicationWorkspacePort(db, identity);
       const tx = new ApplicationTransactionCoordinator(workspace.port, identity);
       const physical = q(physicalTable(db, document.id, note));
@@ -361,18 +471,49 @@ for (const imported of [false, true]) {
       const B = { DAY: '2026-11-02', REF: 'A', TEXT: 'B' };
       const offers: string[] = [];
       let reachedButton = false;
+      const baseline = image(observer);
+      const samples = new Map<string, [ReturnType<typeof image>, ReturnType<typeof image>]>();
       const run = new BorrowedXf000Execution(
         {
           document,
           coordinator: tx,
-          classifyOperator: classifyTableOperatorConstruction,
+          classifyOperator: (view, doc, request) => {
+            if ((mode === 'oracle' || mode === 'refusal') && request.form.kind === 'sql') {
+              const marker = /'(BEFORE_SIGNAL|AFTER_SIGNAL|AFTER_COMMIT|BEFORE_REFUSAL)'$/.exec(
+                request.form.text,
+              )?.[1];
+              if (marker) samples.set(marker, [image(view), image(observer)]);
+            }
+            return classifyTableOperatorConstruction(view, doc, request);
+          },
           authorize: () => {},
           header: async ({ stepId, dialog }) => {
+            if (frozen && dialog.kind === 'headerRead') {
+              offers.push('read-more');
+              return { stepId, cancel: true, values: {} };
+            }
             if (dialog.kind !== 'header') throw Error('Unexpected offer: ' + dialog.kind);
-            expect(dialog.header.values[main + '.TITLE']).toBe('initialized');
+            expect(dialog.header.values[main + '.TITLE']).toBe(
+              mode === 'cell' ? 'edited header' : 'initialized',
+            );
             expect(image(observer)).toEqual(empty);
             const { tab: active } = dialog;
             offers.push(active);
+            if (mode === 'route99' || mode === 'route20') {
+              return {
+                stepId,
+                cancel: false,
+                action: 'headerButton',
+                source: dialog.buttons[0]!.id,
+                values: {},
+              };
+            }
+            if (mode === 'cell') {
+              const next = dialog.tabs[offers.length];
+              return next
+                ? { stepId, cancel: false, action: 'headerTab', source: next.id, values: {} }
+                : { stepId, cancel: true, values: {} };
+            }
             const selected = dialog.tabs[1]!.id;
             if (active !== selected)
               return { stepId, cancel: false, action: 'headerTab', source: selected, values: {} };
@@ -393,9 +534,133 @@ for (const imported of [false, true]) {
         key,
       );
       const result = await run.start();
+      if (mode === 'refusal') {
+        expect(result).toMatchObject({
+          kind: 'failed',
+          error: { message: expect.stringContaining('SQL replacement') },
+          receipts: [],
+        });
+        expect(offers).toEqual([]);
+        expect(image(observer)).toEqual(empty);
+        expect(image(db)).toEqual(empty);
+        const [written, durable] = samples.get('BEFORE_REFUSAL')!;
+        expect(written.rows).toEqual([{ DAY: '2026-11-01', REF: 'A       ', TEXT: 'A' }]);
+        expect(written.audit).toHaveLength(1);
+        expect(written.versions).toHaveLength(1);
+        expect(durable).toEqual(empty);
+        expect(workspace.calls).not.toContain('commit');
+        const draft = structuredClone(definition);
+        draft.documents[0]!.functions.find((item) => item.id === fn.id)!.name =
+          'Editable after refusal';
+        expect(() => store.saveApplication(projectId, 1, draft)).not.toThrow();
+        return;
+      }
       expect(result.kind, result.kind === 'failed' ? result.error.stack : '').toBe('returned');
       if (result.kind !== 'returned') throw Error('Unexpected execution outcome');
       const maps = result.result;
+      if (
+        ['cancel', 'cell', 'route99', 'route20', 'frozen', 'frozen-count', 'oracle'].includes(mode)
+      ) {
+        const probe = tx.borrow('review probe');
+        if (probe.kind !== 'owned') throw Error('Borrow not released');
+        const local = tx.manual(probe.owner, image);
+        if (mode === 'cancel') {
+          expect(maps.returnMap).toMatchObject({ RETURN_CODE: '01', HEADER_TAIL: 'initialized' });
+          expect(offers).toEqual([]);
+          expect(result.receipts).toEqual([]);
+          expect(local.rows).toEqual([{ DAY: '2026-11-01', REF: 'A       ', TEXT: 'A' }]);
+          expect(local.audit).toHaveLength(1);
+          expect(local.versions).toHaveLength(1);
+          expect(image(observer)).toEqual(empty);
+        } else if (mode === 'cell') {
+          expect(offers).toHaveLength(3);
+          expect(maps.returnMap).toMatchObject({
+            SUMMARY: 'edited header',
+            QUERY_1: 'edited header',
+            SHADOW_BEFORE: 'initialized',
+            SHADOW_AFTER: 'detail-only',
+          });
+        } else if (mode === 'route99' || mode === 'route20') {
+          expect(offers).toHaveLength(1);
+          expect(maps.returnMap).toMatchObject({
+            RETURN_CODE: mode === 'route20' ? '20' : '00',
+            RETURN_TO: 'MENU',
+          });
+          expect(result.receipts).toHaveLength(1);
+          // XF000's own sticky99 rewound the shared pending B in the first case.
+          expect(local.rows).toEqual(
+            mode === 'route20' ? [{ DAY: '2026-11-02', REF: 'A       ', TEXT: 'B' }] : [],
+          );
+          expect(image(observer)).toEqual(local);
+        } else if (frozen) {
+          expect(offers).toEqual(mode === 'frozen-count' ? ['read-more'] : []);
+          expect(maps.returnMap).toMatchObject({
+            RETURN_CODE: '99',
+            FROZEN_1: 'detail',
+            FROZEN_2: 'frozen detail',
+            FROZEN_3: 'frozen insert',
+            SUMMARY: 'initialized',
+          });
+          expect(
+            observer
+              .prepare(
+                `SELECT LABEL FROM ${q(physicalTable(db, document.id, detail))} ORDER BY SEQ`,
+              )
+              .all(),
+          ).toEqual([{ LABEL: 'detail' }, { LABEL: 'original detail' }]);
+          expect(result.receipts).toEqual([]);
+        } else {
+          expect(offers).toEqual([]);
+          expect(maps.returnMap).toMatchObject({
+            RETURN_CODE: '99',
+            QUERY_0: 'initialized',
+            ROW_0: 'detail',
+            SUMMARY: 'initialized',
+          });
+          expect(maps.returnMap).not.toHaveProperty('QUERY_1');
+          expect(maps.parameters.DISABLED_TAB_LIST).toBe('0'); // fetched exception exited before applying restrictions
+          expect(samples.get('AFTER_SIGNAL')).toEqual([baseline, baseline]);
+          const [beforeSignal, oldDurable] = samples.get('BEFORE_SIGNAL')!;
+          expect(oldDurable).toEqual(baseline);
+          expect(beforeSignal.rows.map((row) => row.TEXT)).toEqual(['P', 'pending update']);
+          expect(
+            beforeSignal.audit.slice(baseline.audit.length).map((row) => row.operation),
+          ).toEqual(['operator-update', 'operator-delete']);
+          expect(beforeSignal.versions.slice(1).map(({ token }) => token)).not.toEqual(
+            baseline.versions.slice(1).map(({ token }) => token),
+          );
+          const [committed, durable] = samples.get('AFTER_COMMIT')!;
+          expect(durable).toEqual(committed);
+          expect(image(observer)).toEqual(committed);
+          const assertInsert = (
+            before: typeof local,
+            after: typeof local,
+            day: string,
+            text: string,
+          ) => {
+            const row = { DAY: '2026-11-' + day, REF: 'A       ', TEXT: text };
+            expect(after.rows).toEqual([...before.rows, row]);
+            expect(after.audit).toEqual([
+              ...before.audit,
+              {
+                function_id: fn.id,
+                operation: 'operator-insert',
+                before_json: JSON.stringify({ table: note, rows: [] }),
+                after_json: JSON.stringify({ table: note, rows: [{ ...row, UPDCOUNTER: '0' }] }),
+              },
+            ]);
+            expect(after.versions).toEqual([
+              ...before.versions,
+              { record_key: JSON.stringify([row.DAY]), token: expect.any(String) },
+            ]);
+          };
+          assertInsert(baseline, committed, '13', 'B');
+          assertInsert(committed, local, '14', 'C');
+          expect(result.receipts).toHaveLength(1);
+        }
+        expect(tx.retire(probe.owner).kind).toBe('returned');
+        return;
+      }
       const expected99 = ['throw', 'constructor', 'tab-throw', 'ordinary99'].includes(mode);
       const expectB = mode !== 'tab-throw' && !(route === 'instance' && expected99);
       const durableB = expectB && (route === 'session' || !expected99);

@@ -22,7 +22,8 @@ import { headerDetailFixture } from './header-detail';
 
 export function syncAggregateFixture(
   imported = false,
-  mode?: 'counter' | 'alternate' | 'evidence' | 'removal',
+  mode?: 'counter' | 'alternate' | 'evidence' | 'removal' | 'removal-data',
+  sharedStore?: ProjectStore,
 ) {
   let definition = headerDetailFixture('DIRECT');
   const source = definition.documents[0]!;
@@ -76,7 +77,9 @@ export function syncAggregateFixture(
     `,
     },
   ];
-  if (mode === 'removal') {
+  const removalData = mode === 'removal-data';
+  if (mode === 'removal' || removalData) {
+    if (removalData) marks.fields.push(newField('NOTE', 'Note'));
     detail!.scripts.push({
       id: 'remove-before',
       name: 'remove-before',
@@ -86,6 +89,7 @@ export function syncAggregateFixture(
       text: `
       var seq = Number(DIRECT_TASK_SEQ.value);
       instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES ('+(10+seq)+')').execute();
+      ${removalData ? `if(seq===1) instance.createTableOperator("UPDATE ACTION_MARK SET NOTE='BD update' WHERE ID=1").execute();` : ''}
       instance.getReturnMap().put('BD'+seq, 'ran');
     `,
     });
@@ -111,6 +115,7 @@ export function syncAggregateFixture(
           var n = Number(instance.getVariant('checks') || 0)+1;
           instance.setVariant('checks',n);
           instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES ('+(20+n)+')').execute();
+          ${removalData ? `if(n===1) instance.createTableOperator('DELETE FROM ACTION_MARK WHERE ID=2').execute();` : ''}
           instance.getReturnMap().put('CHECKS',n);
         }
       `,
@@ -134,8 +139,8 @@ export function syncAggregateFixture(
   }
   const document = definition.documents[0]!;
   const fn = document.functions.find(({ type }) => type === 'XF310')!;
-  const root = mkdtempSync(join(tmpdir(), 'xtea-sync-aggregate-'));
-  const store = new ProjectStore(root);
+  const root = sharedStore?.root ?? mkdtempSync(join(tmpdir(), 'xtea-sync-aggregate-'));
+  const store = sharedStore ?? new ProjectStore(root);
   const project = store.create({ name: 'Direct owner aggregate' }).id;
   store.saveApplication(project, 0, definition);
   store.applyApplication(project, 1, document.id);
@@ -148,7 +153,7 @@ export function syncAggregateFixture(
     definitionRevision: 1,
     values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
   });
-  if (mode === 'counter' || mode === 'removal')
+  if (mode === 'counter' || mode === 'removal' || removalData)
     store.writeApplicationRecord(project, 'DIRECT_TASK_EDIT', 'create', {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'later' },
@@ -159,7 +164,9 @@ export function syncAggregateFixture(
   const table = (id: string) => quote(physicalTable(db, document.id, id));
   const read = (view: DatabaseSync) => ({
     marks: view
-      .prepare(`SELECT ${mode === 'evidence' ? '*' : 'ID'} FROM ${table(marks.id)} ORDER BY ID`)
+      .prepare(
+        `SELECT ${mode === 'evidence' || removalData ? '*' : 'ID'} FROM ${table(marks.id)} ORDER BY ID`,
+      )
       .all(),
     header: view.prepare(`SELECT * FROM ${table(header!.id)}`).all(),
     detail: view.prepare(`SELECT * FROM ${table(detail!.id)}`).all(),
@@ -173,6 +180,9 @@ export function syncAggregateFixture(
       .all(),
   });
   db.exec(`INSERT INTO ${table(marks.id)} (ID) VALUES (1)`);
+  if (removalData)
+    db.exec(`INSERT INTO ${table(marks.id)} (ID,NOTE) VALUES (2,'before');
+    UPDATE ${table(marks.id)} SET NOTE='before' WHERE ID=1;`);
   if (mode === 'evidence')
     db.exec(`INSERT INTO ${table(marks.id)} (ID,NOTE) VALUES (2,'before'),(3,'before')`);
   if (mode === 'counter')
@@ -214,7 +224,7 @@ export function syncAggregateFixture(
       fn.id,
     );
   if (mode === 'evidence') operatorUpdate(db, "UPDATE ACTION_MARK SET NOTE='pending' WHERE ID=2");
-  else db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
+  else if (!removalData) db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
   const authority = { allowed: true, approval: true };
   let registered:
     | Extract<
@@ -298,11 +308,11 @@ export function syncAggregateFixture(
     async dispose() {
       try {
         registered?.dispose();
-        await store.closeExecutions();
+        if (!sharedStore) await store.closeExecutions();
       } finally {
         observer.close();
         db.close();
-        rmSync(root, { recursive: true, force: true });
+        if (!sharedStore) rmSync(root, { recursive: true, force: true });
       }
     },
   };

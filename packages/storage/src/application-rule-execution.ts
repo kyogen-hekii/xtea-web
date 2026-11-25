@@ -196,6 +196,7 @@ export type BorrowedInvocationBinding = BorrowedRuleBinding &
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
+    suspendRecordCommit?: true;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
 
@@ -781,9 +782,9 @@ export class RuleExecution {
         borrowedList ||
         syncRead ||
         !registeredProjection ||
-        ownerClose?.main?.kind !== 'XF300')
+        !['XF200', 'XF290', 'XF300', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
     )
-      throw terminalHostError(new Error('Invalid borrowed header binding.'));
+      throw terminalHostError(new Error('Invalid fixed-view borrowed form binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
       throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {
@@ -813,6 +814,15 @@ export class RuleExecution {
     }
   }
 
+  #ownerlessLogin = false;
+
+  /** Startup LoginScript has a Session, not a function owner or owner Map. */
+  static forOwnerlessLogin(db: DatabaseSync, document: ModelDocument) {
+    const rules = new RuleExecution(db, document);
+    rules.#ownerlessLogin = true;
+    return rules;
+  }
+
   /** A native boundary signals the live receiver, without running fresh guest source. */
   signalOwnerClose(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
     if (!this.ownerCloseBridge)
@@ -836,7 +846,7 @@ export class RuleExecution {
     offerLog?: (text: string) => void,
     aggregateLoadCancel?: () => void,
   ) {
-    if (this.vm || this.closed || this.syncRead)
+    if (this.vm || this.closed || (this.syncRead && !this.syncRead.suspendRecordCommit))
       throw new Error('ルール開始前に対話実行を設定してください。');
     if (
       aggregateLoadCancel &&
@@ -1202,6 +1212,28 @@ export class RuleExecution {
         },
         this.statementTurn,
       );
+    if (this.#ownerlessLogin)
+      bridge(
+        '__constructLoginOperator',
+        (form: Extract<TableOperatorConstructionRequest['form'], { kind: 'named' | 'sql' }>) => {
+          if (!this.ruleBodyTurns || this.serializationTurns)
+            throw terminalHostError(new Error('Session factory outside a LoginScript rule turn.'));
+          authorizeConnection(db);
+          const result = classifyTableOperatorConstruction(db, this.document, {
+            receiver: 'session',
+            form,
+          });
+          if (result.outcome === 'refusal') {
+            // Publish only the classifier's actionable diagnostic. The public
+            // runtime route redacts StorageErrors and hides unexpected failures.
+            const error = new StorageError(result.error.message, 422);
+            error.cause = result.error;
+            throw terminalHostError(error);
+          }
+          // No owner to signal, no Map to update and no turn to rewind.
+          return result.outcome === 'constructor-failure' ? null : result;
+        },
+      );
     bridge('__table', (input: OperatorRequest) => {
       if (this.serializationTurns && this.registeredProjection?.serializing)
         return this.registeredProjection.table(input, this.functionId);
@@ -1516,11 +1548,11 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
-      ${publishScriptGlobals}
+      ${this.#ownerlessLogin ? "Object.defineProperty(globalThis,'session',{value:session,writable:true,configurable:true});" : publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
       __reportEvaluator=__evalReportScript;
       function __expose(cells,sublist) {
@@ -2214,6 +2246,10 @@ export class RuleExecution {
       header300 && this.document.tables.find((item) => item.id === header300.table);
     const reportDetail = owner?.type === 'XF390' && this.reportDetailScopes.has(scope);
     const scopeTable = owner?.type === 'XF310' ? (this.scopeTables.get(scopeId) ?? table) : table;
+    if (header300) {
+      this.scopeTables.set(scopeId, table);
+      if (header300Phase && table.id === header300.table) this.headerScope = scope;
+    }
     if (owner?.type === 'XF310') {
       this.scopeTables.set(scopeId, scopeTable);
       if (!this.aggregateCandidateScopes.has(scopeId)) {
@@ -3220,6 +3256,26 @@ export class RuleExecution {
     );
   }
 
+  /** Validate structural transfer before merge; RETURN_CODE may be absent
+   * because the native success tail writes it only after the receipt. */
+  preflightDirectRecordReturn() {
+    const maps = this.snapshotMaps(true);
+    if (Buffer.byteLength(JSON.stringify(maps), 'utf8') > 16 * 1024 * 1024)
+      throw webLimitRefusal('単票の戻り値が転送上限を超えました。');
+    return maps.returnMap;
+  }
+
+  /** XF200.closeFunction changes only the live code 00, without replacing its Map. */
+  normalizeRecordCloseCode(code: '11' | '21') {
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    this.trustedExpression`((code) => {
+      const map = __borrowedMaps().returnMap;
+      const current = __wireDescriptor(__mapBacking(map), 'RETURN_CODE');
+      if (current && __wireHasOwn(current, 'value') && current.value === '00')
+        __putHostMapKey(map, 'RETURN_CODE', code);
+    })(${code})`.dispose();
+  }
+
   /** XF290 missing-row/error close changes only the code (:316,661), not the Map. */
   setReportReturnCode(code: '01' | '99') {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -3235,15 +3291,26 @@ export class RuleExecution {
   setReportFileName(name: string) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.serialize(`{
+      ${
+        this.borrowedHeader
+          ? `__putHostMapKey(__borrowedMaps().returnMap,'FILE_NAME',${JSON.stringify(name)});`
+          : `
       if(!__isScriptMap(instance.returnMap)) throw Error('returnMap must be a Map');
       __mapBacking(instance.returnMap);
-      instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});
+      instance.returnMap.put('FILE_NAME',${JSON.stringify(name)});`
+      }
     }`).dispose();
   }
 
   /** XF290 output publication: drain guest getters before the report checkpoint.
    * FILE_NAME (:424) is independent of close's string99 commit suppression.
    * OUTPUT_ID is its Web-only portable handle; both retain shared Map roots. */
+  finalizeBorrowedReportReturn(output?: { name: string; id: string }) {
+    if (!this.borrowedHeader) throw terminalHostError(new Error('Unregistered report Map.'));
+    if (output) this.mergeReturnMap({ OUTPUT_ID: output.id });
+    return this.snapshotMaps(true);
+  }
+
   finalizeReportReturn(
     output?: { name: string; id: string },
     preserveFileName = false,
@@ -3529,6 +3596,64 @@ export class RuleExecution {
       (this.vm ?? this.asyncVm)?.dispose();
     }
   }
+}
+
+/** A direct XF200 request has no dialog or child dispatch. Only checkpoint
+ * conflicts may suspend an authored rule. Reuse the 7c fixed-view operator lane. */
+export function directRecordRules(
+  db: DatabaseSync,
+  document: ModelDocument,
+  functionId: string,
+  input: ScriptParameters,
+  code: string,
+  receiver: OwnerClose,
+  projection: RegisteredOfferProjection,
+  withView: BorrowedRuleBinding['withView'],
+  log: (message: string) => void,
+) {
+  let attempt = 0;
+  const turn: OperatorStatementTurn = {
+    policy: privateOperatorStatementPolicy(db),
+    record: {
+      nextAttempt: () => ++attempt,
+      append: (ordinal, refusal) => ({
+        id: randomUUID(),
+        attempt: ordinal,
+        reason: refusal.reason,
+        position: refusal.offset + 1,
+        source: refusal.source,
+      }),
+    },
+    onDiagnostic: (entry) => log(formatStatementDiagnostic(entry)),
+  };
+  return new RuleExecution(
+    db,
+    document,
+    functionId,
+    input,
+    undefined,
+    { put: { RETURN_CODE: code }, remove: [] },
+    { main: receiver },
+    projection,
+    undefined,
+    {
+      suspendRecordCommit: true,
+      withView,
+      classify: (view, request) => classifyTableOperatorConstruction(view, document, request),
+      execute: (request) =>
+        withView((view) => {
+          const release = bindOperatorStatementTurn(view, turn);
+          try {
+            return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
+          } finally {
+            release();
+          }
+        }),
+      control: () => {
+        throw terminalHostError(new Error('Direct XF200 requires its checkpoint continuation.'));
+      },
+    },
+  );
 }
 
 export type SyncReadOwner = Readonly<{

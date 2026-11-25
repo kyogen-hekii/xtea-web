@@ -1,7 +1,117 @@
 import { test, expect } from './support/runtime-test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { ProjectStore } from '@xtea/storage';
+import { createApp } from '../../apps/server/src/app';
+import { syncRecordFixture } from '../fixtures/sync-record-owner';
 import { r12CrudFixture } from '../fixtures/r12-record-crud';
 import { reloadSettled } from './support/settle';
 import { readRecords } from './support/read-records';
+
+for (const [method, mode] of [
+  ['POST', 'normal'],
+  ['PATCH', 'close'],
+  ['DELETE', 'normal'],
+] as const) {
+  test(`5b direct ${method}: browser receives success only after settlement`, async ({
+    page,
+    baseURL,
+  }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'xtea-direct-record-browser-'));
+    const store = new ProjectStore(dir);
+    const f = syncRecordFixture(store, method !== 'POST', mode);
+    const origin = new URL(baseURL!).origin;
+    const app = createApp(store, [origin], {
+      devSkipLogin: true,
+      directRecord: (project, client, fn, authorize) =>
+        project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
+    });
+    const path = `/api/projects/${f.project}/execute/${f.fn}/records`;
+    const attempt = randomUUID();
+    const uid = randomUUID();
+    await page.route('**' + path, async (route) => {
+      const incoming = route.request();
+      const headers = new Headers(await incoming.allHeaders());
+      headers.set('cookie', 'xtea-runtime=' + uid);
+      const response = await app.request(incoming.url(), {
+        method: incoming.method(),
+        body: incoming.postData(),
+        headers,
+      });
+      await route.fulfill({
+        status: response.status,
+        contentType: 'application/json',
+        body: await response.text(),
+      });
+    });
+    try {
+      await page.goto('/api/health');
+      const input = {
+        definitionRevision: 1,
+        ...(method === 'POST' ? {} : { key: f.existing.key, revision: f.existing.revision }),
+        values:
+          method === 'POST'
+            ? { ID: '7', COUNT: '2', NOTE: 'created' }
+            : method === 'PATCH'
+              ? { NOTE: 'changed' }
+              : {},
+      };
+      const send = (retry = false) =>
+        page.evaluate(
+          async ({ path, method, input, attempt, retry }) => {
+            const response = await fetch(path, {
+              method: method === 'POST' ? 'POST' : method === 'PATCH' ? 'PATCH' : 'DELETE',
+              body: JSON.stringify(input),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-xtea-record-attempt': attempt,
+                ...(retry ? { 'x-xtea-record-retry': '1' } : {}),
+              },
+            });
+            return { saved: response.ok, status: response.status, body: await response.json() };
+          },
+          { path, method, input, attempt, retry },
+        );
+      const before = f.durable();
+      f.workspace.conflicts.remaining = Number(mode === 'normal');
+      const first = await send();
+      expect(first).toEqual({
+        saved: false,
+        status: 409,
+        body:
+          mode === 'close'
+            ? { kind: 'closed', error: expect.any(String), returnCode: '99' }
+            : { kind: 'checkpoint-conflict', error: expect.any(String) },
+      });
+      expect(await send()).toEqual(first);
+      expect(f.durable()).toEqual(before);
+      if (mode === 'close') {
+        expect(f.pending()).toEqual(before);
+        expect(f.workspace.receipts).toEqual([]);
+      } else {
+        expect(f.pending()).not.toEqual(before);
+        f.permitRetry();
+        const done = await send(true);
+        expect(done).toEqual({
+          saved: true,
+          status: method === 'POST' ? 201 : 200,
+          body:
+            method === 'POST'
+              ? { record: expect.objectContaining({ key: { ID: '7' } }) }
+              : { deleted: true },
+        });
+        expect(f.durable()).toEqual(f.pending());
+        expect(f.workspace.receipts).toHaveLength(1);
+      }
+    } finally {
+      f.close();
+      await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, query/edit, check, delete no/reload/yes', async ({
   page,

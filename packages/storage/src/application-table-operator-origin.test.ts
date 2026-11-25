@@ -1526,7 +1526,7 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   } finally {
     f.db.close();
   }
-  // Only registered owner adapters may invoke the classifier (7a/7b/7c).
+  // Only registered private adapters may invoke the classifier (7a–7d).
   // Audit lexical regions too: the legacy ListInvocation and RuleExecution
   // bridges share these files and must not become consumers. Keep explicit
   // checkout-relative roots so a changed production module selects this scan.
@@ -1550,11 +1550,14 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   const privateAdapters = new Map([
     [
       join(repo, 'packages/storage/src/application-list-invocation.ts'),
-      ['export class OwnedListInvocation', undefined, 2] as const,
+      [['export class OwnedListInvocation', undefined, 2]] as const,
     ],
     [
       join(repo, 'packages/storage/src/application-rule-execution.ts'),
-      ['export function withOwnedReadRules', 'export function withRules', 1] as const,
+      [
+        ['if (this.#ownerlessLogin)\n      bridge(', "bridge('__table'", 1],
+        ['export function withOwnedReadRules', 'export function withRules', 1],
+      ] as const,
     ],
   ]);
   const uses = productionRoots
@@ -1566,14 +1569,16 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
         references(readFileSync(path, 'utf8')) > 0,
     );
   expect(uses.sort()).toEqual([...privateAdapters.keys()].sort());
-  for (const [path, [start, end, count]] of privateAdapters) {
-    const source = readFileSync(path, 'utf8');
-    const first = source.indexOf(start);
-    const last = end === undefined ? source.length : source.indexOf(end, first);
-    expect(first, path).toBeGreaterThanOrEqual(0);
-    expect(last, path).toBeGreaterThan(first);
-    expect(references(source.slice(first, last)), path).toBe(count);
-    const outside = source.slice(0, first) + source.slice(last);
+  for (const [path, regions] of privateAdapters) {
+    let outside = readFileSync(path, 'utf8');
+    for (const [start, end, count] of regions) {
+      const first = outside.indexOf(start);
+      const last = end === undefined ? outside.length : outside.indexOf(end, first);
+      expect(first, path).toBeGreaterThanOrEqual(0);
+      expect(last, path).toBeGreaterThan(first);
+      expect(references(outside.slice(first, last)), path).toBe(count);
+      outside = outside.slice(0, first) + outside.slice(last);
+    }
     expect(references(outside), path).toBe(1);
     expect(outside, path).toMatch(
       /import\s*\{[^}]*\bclassifyTableOperatorConstruction\b[^}]*\}\s*from '\.\/application-table-operator';/,

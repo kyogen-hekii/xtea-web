@@ -4,7 +4,7 @@ import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { ProjectStore } from '@xtea/storage';
@@ -585,29 +585,185 @@ test('10c a direct SAVE conflict replays only the settled checkpoint, never BU o
 });
 
 for (const imported of [false, true])
+  test(`11c per-row conflict, approved-only re-CHECK and SAVE (imported=${imported})`, () => {
+    const f = syncAggregateFixture(imported, 'removal-data');
+    return (async () => {
+      try {
+        const owner = f.open();
+        const P = f.durable();
+        const input = f.draft(owner, 'open');
+        input.rows.forEach((row) => {
+          row.operation = 'delete';
+        });
+        const attempt = randomUUID();
+        const approval = (result: ReturnType<typeof owner.run>) => {
+          if (result.kind !== 'action' || result.value.kind !== 'removal-approval')
+            throw Error('Expected approval: ' + JSON.stringify(result));
+          const { stepId, approvalId, revision, rowNumber } = result.value;
+          return { stepId, approvalId, revision, rowNumber };
+        };
+        const { rowNumber: first, ...token } = approval(owner.run('check', attempt, input));
+        expect(first).toBe(1);
+        const A = f.pending();
+        expect(A.marks[0]).toMatchObject({ ID: 1, NOTE: 'BD update' });
+        expect(A.marks[1]).toMatchObject({ ID: 2, NOTE: 'before' });
+        expect(A.audit.slice(P.audit.length)).toEqual([
+          expect.objectContaining({
+            operation: 'operator-insert',
+            after_json: expect.stringContaining('"ID":"11"'),
+          }),
+          expect.objectContaining({
+            operation: 'operator-update',
+            before_json: expect.stringContaining('before'),
+            after_json: expect.stringContaining('BD update'),
+          }),
+        ]);
+        expect(f.durable()).toEqual(P);
+        f.workspace.conflicts.remaining = 1;
+        const conflict = owner.resume({ ...token, approve: true });
+        expect(conflict.kind).toBe('checkpoint-conflict');
+        const B = f.pending();
+        expect(B.marks.map(({ ID }) => ID)).toEqual([1, 11, 21]);
+        expect(B.audit).toEqual([
+          ...A.audit,
+          expect.objectContaining({
+            operation: 'operator-insert',
+            after_json: expect.stringContaining('"ID":"21"'),
+          }),
+          expect.objectContaining({
+            operation: 'operator-delete',
+            before_json: expect.stringContaining('"ID":"2"'),
+          }),
+        ]);
+        const markerTokens = (view: typeof P) =>
+          view.versions.filter(({ table_id }) => table_id === 'ACTION_MARK');
+        expect(markerTokens(B)).toEqual(
+          ['1', '11', '2', '21'].map((id) => ({
+            table_id: 'ACTION_MARK',
+            record_key: `["${id}"]`,
+            token: expect.any(String),
+          })),
+        );
+        expect(markerTokens(B)).toEqual(expect.arrayContaining(markerTokens(A)));
+        expect(B.detail).toEqual(P.detail);
+        expect(f.durable()).toEqual(P);
+        expect(f.workspace.receipts).toHaveLength(0);
+        expect(owner.run('check', attempt, input)).toBe(conflict);
+        expect(() => owner.resume({ ...token, approve: true })).toThrow();
+        expect(f.pending()).toEqual(B);
+        const { rowNumber: second, ...secondToken } = approval(owner.retry(attempt));
+        expect(second).toBe(2);
+        expect(f.workspace.commits.map(({ checkpointId }) => checkpointId)).toEqual([
+          f.workspace.commits[0]!.checkpointId,
+          f.workspace.commits[0]!.checkpointId,
+        ]);
+        expect(f.durable()).toEqual(B);
+        const next = f.pending();
+        expect(next.audit).toEqual([
+          ...B.audit,
+          expect.objectContaining({
+            operation: 'operator-insert',
+            after_json: expect.stringContaining('"ID":"12"'),
+          }),
+        ]);
+        const reviewed = owner.resume({ ...secondToken, approve: false });
+        if (reviewed.kind !== 'action' || reviewed.value.kind !== 'removal-reviewed')
+          throw Error('Expected reviewed draft');
+        expect(f.pending()).toEqual(next);
+        expect(reviewed.value.input.rows.map(({ operation }) => operation)).toEqual([
+          'delete',
+          'update',
+        ]);
+        const revised = { ...reviewed.value.input, header: { TITLE: 'edited after approval' } };
+        expect(owner.run('check', randomUUID(), revised)).toMatchObject({
+          kind: 'action',
+          value: { kind: 'checked' },
+        });
+        const newOffer = owner.offer().offerRevision;
+        expect(newOffer).not.toBe(revised.offerRevision);
+        const beforeSave = f.durable();
+        expect(beforeSave.detail).toEqual(P.detail);
+        expect(beforeSave.audit.slice(next.audit.length)).toEqual([
+          expect.objectContaining({
+            operation: 'operator-insert',
+            after_json: expect.stringContaining('"ID":"22"'),
+          }),
+        ]);
+        const save = owner.run('save', randomUUID(), { ...revised, offerRevision: newOffer });
+        expect(save).toMatchObject({ kind: 'action', value: { kind: 'updated' } });
+        const saved = f.durable();
+        expect(saved.detail).toEqual([expect.objectContaining({ SEQ: 2, LABEL: 'edited' })]);
+        expect(
+          saved.audit.slice(beforeSave.audit.length).map(({ operation }) => operation),
+        ).toEqual(['operator-insert', 'update', 'delete', 'update']);
+        expect(
+          saved.audit.findLast(({ operation }) => operation === 'delete')?.before_json,
+        ).toContain('"SEQ":"1"');
+        const keyTokens = (view: typeof P) =>
+          view.versions.filter(({ table_id }) => table_id === 'DIRECT_TASK');
+        expect(keyTokens(saved).map(({ record_key }) => record_key)).toEqual(
+          keyTokens(P).map(({ record_key }) => record_key),
+        );
+        expect(
+          keyTokens(saved).every(({ token }, index) => token !== keyTokens(P)[index]!.token),
+        ).toBe(true);
+        expect(f.pending()).toEqual(saved);
+      } finally {
+        await f.dispose();
+      }
+    })();
+  });
+
+for (const imported of [false, true])
   for (const approve of [true, false])
     test(`11c direct approval commits the first row and ${approve ? 'rewinds closing CHECK' : 'skips CHECK on No'} (imported=${imported})`, async () => {
       const f = syncAggregateFixture(imported, 'removal');
+      const other = syncAggregateFixture(imported, 'removal', f.store);
       try {
         const owner = f.open();
+        const otherOwner = other.open();
+        const registrationKey = (...parts: string[]) => JSON.stringify(parts);
+        const registrations = new Map<
+          string,
+          { owner: typeof owner; document: typeof f.document; fn: typeof f.fn }
+        >();
         const app = createHostApp(f.store, ['http://localhost'], {
-          directAggregate: (_project, client) =>
-            client.endsWith(runtime) ? { owner, document: f.document, fn: f.fn } : undefined,
+          directAggregate: (...parts) => registrations.get(registrationKey(...parts)),
         });
         const request = (url: string, init: RequestInit) => Promise.resolve(app.request(url, init));
         const auth = await loginServerOwner(f.store.root, 'http://localhost', request);
         const runtime = randomUUID();
-        const cookie = auth.cookie + '; xtea-runtime=' + runtime;
-        const path = `/api/projects/${f.project}/execute/${f.fn.id}/aggregate`;
-        const post = (suffix: string, data: unknown, attempt?: string, foreign = false) =>
-          app.request(path + suffix, {
-            ...json(data, foreign ? auth.cookie : cookie),
+        const foreign = await loginServerOwner(f.store.root, 'http://localhost', request);
+        const client = (authCookie: string) =>
+          `xtea-auth:${createHash('sha256').update(authCookie.split('=')[1]!, 'ascii').digest('hex')}:${runtime}`;
+        registrations.set(registrationKey(f.project, client(auth.cookie), f.fn.id), {
+          owner,
+          document: f.document,
+          fn: f.fn,
+        });
+        registrations.set(registrationKey(other.project, client(foreign.cookie), other.fn.id), {
+          owner: otherOwner,
+          document: other.document,
+          fn: other.fn,
+        });
+        const post = (
+          suffix: string,
+          data: unknown,
+          attempt?: string,
+          target = f,
+          authCookie = auth.cookie,
+        ) => {
+          const cookie = authCookie + '; xtea-runtime=' + runtime;
+          const path = `/api/projects/${target.project}/execute/${target.fn.id}/aggregate`;
+          return app.request(path + suffix, {
+            ...json(data, cookie),
             headers: {
-              ...json(data, foreign ? auth.cookie : cookie).headers,
+              ...json(data, cookie).headers,
               origin: 'http://localhost',
               ...(attempt && { 'x-xtea-aggregate-attempt': attempt }),
             },
           });
+        };
         const draft = f.draft(owner, 'fatal');
         draft.rows.forEach((row) => {
           row.operation = 'delete';
@@ -630,7 +786,32 @@ for (const imported of [false, true])
         expect(f.durable()).toEqual(P);
         expect(f.workspace.receipts).toHaveLength(0);
         const pathReply = '/check/approval';
-        expect((await post(pathReply, choice(first, true), undefined, true)).status).toBe(404);
+        expect(
+          (await post(pathReply, choice(first, true), undefined, f, foreign.cookie)).status,
+        ).toBe(404);
+        const otherDraft = other.draft(otherOwner, 'open');
+        otherDraft.rows[0]!.operation = 'delete';
+        const otherResponse = await post('/check', otherDraft, randomUUID(), other, foreign.cookie);
+        expect(otherResponse.status).toBe(200);
+        const otherApproval = ownedAggregateWriteResponseSchema.parse(await otherResponse.json());
+        if (otherApproval.kind !== 'removal-approval')
+          throw Error('Expected foreign owner to be waiting');
+        const otherPending = other.pending();
+        const otherDurable = other.durable();
+        expect(
+          (await post(pathReply, choice(first, true), undefined, other, foreign.cookie)).status,
+        ).toBe(409);
+        expect((await post(pathReply, choice(otherApproval, true))).status).toBe(409);
+        expect(other.pending()).toEqual(otherPending);
+        expect(other.durable()).toEqual(otherDurable);
+        other.workspace.expireWait();
+        expect(
+          (await post(pathReply, choice(otherApproval, true), undefined, other, foreign.cookie))
+            .status,
+        ).toBe(409);
+        expect(other.pending()).toEqual(otherPending);
+        expect(other.durable()).toEqual(otherDurable);
+        expect(other.workspace.receipts).toHaveLength(0);
         f.authority.approval = false;
         expect((await post(pathReply, choice(first, true))).status).toBe(401);
         f.authority.approval = true;
@@ -657,7 +838,7 @@ for (const imported of [false, true])
         if (second.kind !== 'removal-approval')
           throw Error('Expected a second approval: ' + JSON.stringify(second));
         expect(second.approvalId).not.toBe(first.approvalId);
-        expect(second.rowNumber).toBe(1);
+        expect(second.rowNumber).toBe(2);
         const published = f.durable();
         const B = f.pending();
         expect(published.marks.map(({ ID }) => ID)).toEqual([1, 2, 11, 21]);
@@ -704,6 +885,7 @@ for (const imported of [false, true])
         expect((await post(pathReply, choice(second, approve))).status).toBe(409);
         expect((await post('/check', draft, randomUUID())).status).toBe(409);
       } finally {
+        await other.dispose();
         await f.dispose();
       }
     });

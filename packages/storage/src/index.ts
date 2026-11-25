@@ -95,12 +95,14 @@ import {
   applicationDetail,
   applicationSyncRead,
   openSyncAggregateOwner,
+  openSyncRecordOwner,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
   referenceOptions,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, openDatabase, transaction } from './sqlite';
+import { extendTransactionGuard } from './connection-authorization';
 import {
   bindPersistentDataScope,
   persistentDataChange,
@@ -190,7 +192,7 @@ export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
-export type { SyncAggregateOutcome } from './application-runtime';
+export type { SyncAggregateOutcome, SyncRecordOutcome } from './application-runtime';
 
 export {
   checkScriptSyntax,
@@ -419,6 +421,12 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly ownerlessLoginProjects = new Set<string>();
+  /** Host-only 7d registration. No request, user grant or definition selects it. */
+  registerOwnerlessLoginScript(project: string) {
+    this.ownerlessLoginProjects.add(project);
+    return () => this.ownerlessLoginProjects.delete(project);
+  }
   private readonly authenticatedIdentities = new Set<
     (sessionKey: string) => AuthenticatedIdentity | undefined
   >();
@@ -1594,7 +1602,8 @@ export class ProjectStore {
         this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         try {
-          if (!reusable) evaluateLoginScript(db, active.document);
+          if (!reusable)
+            evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
           authorize?.();
@@ -2088,7 +2097,8 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
-    if (failures.length) throw new AggregateError(failures, 'Runtime shutdown drains failed.');
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Runtime connection disposal failed.');
   }
   executionOutput(
     id: string,
@@ -2302,14 +2312,24 @@ export class ProjectStore {
     let busy = false;
     return Object.freeze({
       functionId,
-      query: async (query: CachedListRequest['query'], operationId: string) => {
+      query: async (
+        query: CachedListRequest['query'],
+        operationId: string,
+        authorizeDelivery?: () => void,
+      ) => {
         this.assertAcceptingWork();
         if (closed || busy) throw new StorageError('一覧の読取状態が変更されました。', 409);
         if (!operationId || operationId.length > 256)
           throw new StorageError('一覧の操作IDを確認してください。', 422);
         busy = true;
         try {
-          return await reader.query(structuredClone(query), operationId, ownership);
+          authorizeDelivery?.();
+          return await reader.query(
+            structuredClone(query),
+            operationId,
+            ownership,
+            authorizeDelivery,
+          );
         } finally {
           busy = false;
         }
@@ -2776,6 +2796,75 @@ export class ProjectStore {
       applicationDetail(db, functionId, detailId, key, query),
     );
   }
+  /** Private 5b registration. Refresh cached lists on a durable receipt, not
+   * merely on a write attempt, diagnostic, merge conflict or native rewind. */
+  private readonly recordOwnerClients = new WeakMap<
+    Parameters<typeof openSyncRecordOwner>[0]['coordinator'],
+    string
+  >();
+  private readonly recordOwnerViews = new WeakMap<DatabaseSync, string>();
+
+  openApplicationRecordOnOwner(
+    id: string,
+    ownership: Omit<Parameters<typeof openSyncRecordOwner>[0], 'bindView'>,
+    functionId: string,
+    client: string,
+  ) {
+    this.assertAcceptingWork();
+    const { coordinator } = ownership;
+    if (
+      coordinator.session.projectId !== id ||
+      ownership.parent ||
+      !/^xtea-auth:[0-9a-f]{64}:(?:xtea-tab:[0-9a-f-]{36}:)?[0-9a-f-]{36}$/i.test(client) ||
+      (this.recordOwnerClients.has(coordinator) &&
+        this.recordOwnerClients.get(coordinator) !== client)
+    )
+      throw new StorageError('単票の実行登録が一致しません。', 409);
+    const identity = this.authenticatedContext(id, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    const authorizeSession = this.executionAuthorization(id, client, identity);
+    const authorize = () => {
+      this.assertAcceptingWork();
+      const current = this.authenticatedContext(id, client);
+      if (!isDeepStrictEqual(identity, current))
+        throw new StorageError('認証セッションが終了しました。', 401);
+      ownership.authorize(functionId);
+    };
+    authorize();
+    this.recordOwnerClients.set(coordinator, client);
+    return Object.freeze({
+      client,
+      ...openSyncRecordOwner(
+        {
+          ...ownership,
+          authorize,
+          bindView: (db) => {
+            const binding = this.recordOwnerViews.get(db);
+            if (binding !== undefined && binding !== client)
+              throw new StorageError('単票の接続登録が一致しません。', 409);
+            const active = activeApplication(db);
+            if (
+              active.document.id !== coordinator.session.definitionId ||
+              active.revision !== coordinator.session.definitionRevision
+            )
+              throw new StorageError('実行中の定義が変更されています。', 409);
+            bindCredentialSqlPolicy(db, active.document, identity.runtime);
+            this.recordOwnerViews.set(db, client);
+            const session = runtimeSession(db);
+            session.user = identity.user;
+            session.principalRole = identity.principalRole;
+            return extendTransactionGuard(db, () => {
+              authorizeSession?.();
+              ownership.authorize(functionId);
+            });
+          },
+        },
+        functionId,
+        () => this.invalidateListingCache(id),
+      ),
+    });
+  }
+
   writeApplicationRecord(
     id: string,
     functionId: string,

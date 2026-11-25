@@ -8,6 +8,7 @@ import {
   executeQuerySchema,
   newFunction,
   type ApplicationDefinition,
+  type RecordWrite,
 } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -23,9 +24,10 @@ import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/ap
 import { ProjectStore, StorageError } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { syncRecordFixture } from '../../../tests/fixtures/sync-record-owner';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { FunctionAuthority } from './function-authorization';
-import { createStrongCredential } from './owner-credentials';
+import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
@@ -140,14 +142,490 @@ async function fixture() {
   };
 }
 
+for (const imported of [false, true]) {
+  test(`5b public imported=${imported}: private headers are ignored without a resolver`, async () => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const f = syncRecordFixture(store, imported);
+    f.close(); // Release the private test port; these are the unchanged public handlers.
+    const origin = 'http://localhost';
+    const app = createApp(store, [origin], { devSkipLogin: true });
+    const path = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
+    const send = (method: string, input: RecordWrite) =>
+      app.request(path, {
+        method,
+        body: JSON.stringify(input),
+        headers: {
+          origin,
+          'content-type': 'application/json',
+          'x-xtea-record-attempt': 'ignored',
+          'x-xtea-record-retry': 'ignored',
+        },
+      });
+    try {
+      const created = await send('POST', {
+        definitionRevision: 1,
+        values: { ID: '7', COUNT: '2', NOTE: 'created' },
+      });
+      expect(created.status).toBe(201);
+      const createdBody = await created.json();
+      expect(createdBody).toEqual({ record: expect.objectContaining({ key: { ID: '7' } }) });
+      const row = createdBody.record;
+      // The validation prefix's business marker is deliberately a duplicate
+      // on each subsequent turn; clear it before testing a fresh action.
+      const clearMarks = () => {
+        const db = openDatabase(join(root, f.project, 'data.sqlite3'));
+        try {
+          db.exec(
+            `DELETE FROM ${quoteIdentifier(physicalTable(db, f.document.id, 'DirectMarkers'))}`,
+          );
+        } finally {
+          db.close();
+        }
+      };
+      const refused = await send('PUT', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: 'stale',
+        values: {},
+      });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: expect.any(String), fields: {} });
+      clearMarks();
+      const saved = await send('PUT', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: row.revision,
+        values: { NOTE: 'updated' },
+      });
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      const updated = await saved.json();
+      expect(updated).toEqual({ record: expect.objectContaining({ key: { ID: '7' } }) });
+      clearMarks();
+      const removed = await send('DELETE', {
+        definitionRevision: 1,
+        key: row.key,
+        revision: updated.record.revision,
+        values: {},
+      });
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toEqual({ deleted: true });
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test.each([
+    ['POST', 'normal', false, false],
+    ['PATCH', 'normal', false, false],
+    ['DELETE', 'normal', false, false],
+    ['PATCH', 'erase', false, false],
+    ['PATCH', 'invalid', false, false],
+    ['PATCH', 'protected', true, false],
+    ['PATCH', 'grant', true, false],
+    ['POST', 'normal', false, true],
+    ['PATCH', 'normal', false, true],
+    ['DELETE', 'normal', false, true],
+    ['POST', 'close', false, false],
+    ['PATCH', 'close', false, false],
+    ['DELETE', 'close', false, false],
+    ['PATCH', 'explicit', false, false],
+    ['PATCH', 'prefix', false, false],
+    ['PATCH', 'prefix', false, true],
+    ['DELETE', 'fault', false, false],
+    ['POST', 'normal', true, true],
+    ['PATCH', 'normal', true, true],
+    ['DELETE', 'normal', true, true],
+  ] as const)(
+    '5b imported=' + imported + ' %s %s runtime=%s conflict=%s',
+    async (method, mode, runtime, conflict) => {
+      const root = scratch();
+      const store = new ProjectStore(root);
+      const f = syncRecordFixture(store, imported, mode);
+      const origin = 'http://localhost';
+      const tab = randomUUID(),
+        client = randomUUID();
+      let registered: ReturnType<typeof f.resolve>;
+      const users = new ProjectUsers(root);
+      let userRevision: number | undefined;
+      let revoked = false;
+      const app = createApp(store, [origin], {
+        devSkipLogin: !runtime,
+        directRecord: (project, current, fn, authorize) => {
+          if (project === f.project && fn === f.fn && registered) return registered;
+          return project === f.project &&
+            fn === f.fn &&
+            current.endsWith(`:xtea-tab:${tab}:${client}`)
+            ? (registered = f.resolve(current, () => {
+                if (mode === 'grant' && f.session.attributes.REVOKE && !revoked) {
+                  revoked = true;
+                  users.edit(f.project, profile('alice', 'OTHER'), userRevision!);
+                }
+                authorize();
+              }))
+            : undefined;
+        },
+      });
+      let cookie = `xtea-runtime=${client}`;
+      let lifetime: string | undefined;
+      const base = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
+      const data: RecordWrite = {
+        definitionRevision: 1,
+        ...(method === 'POST' ? {} : { key: f.existing.key, revision: f.existing.revision }),
+        values:
+          method === 'POST'
+            ? { ID: '7', COUNT: '2', NOTE: 'created' }
+            : method === 'PATCH'
+              ? { NOTE: mode === 'invalid' ? 'reject' : 'submitted' }
+              : {},
+      };
+      const id = randomUUID();
+      const send = (retry = false, attempt = id, targetTab = tab, input = data) =>
+        app.request(base, {
+          method,
+          body: JSON.stringify(input),
+          headers: {
+            origin,
+            cookie,
+            'content-type': 'application/json',
+            'x-xtea-tab': targetTab,
+            'x-xtea-record-attempt': attempt,
+            ...(retry ? { 'x-xtea-record-retry': '1' } : {}),
+            ...(lifetime ? { 'x-xtea-runtime-lifetime': lifetime } : {}),
+          },
+        });
+      try {
+        if (runtime) {
+          userRevision = users.create(
+            f.project,
+            profile('alice'),
+            await createStrongCredential('fixture password'),
+          ).revision;
+          const login = await app.request(origin + '/api/auth/runtime/login', {
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ project: f.project, id: 'alice', password: 'fixture password' }),
+          });
+          expect(login.status).toBe(200);
+          cookie += '; ' + login.headers.get('set-cookie')!.split(';')[0];
+          lifetime = (await login.json()).runtimeLifetime;
+        }
+        const durable = f.durable();
+        const query = executeQuerySchema.parse({ refresh: randomUUID() });
+        const cache = () => store.applicationList(f.project, f.list, query);
+        const initialPage = cache();
+        const invalidate = vi.spyOn(
+          store as unknown as { invalidateListingCache: (id: string) => void },
+          'invalidateListingCache',
+        );
+        if (mode === 'prefix' && conflict) f.stagePending();
+        f.workspace.conflicts.remaining = Number(conflict);
+        const response = await send();
+        const first = await response.json();
+        if (mode === 'protected' || mode === 'grant') {
+          expect(response.ok, JSON.stringify(first)).toBe(false);
+          expect(first).not.toHaveProperty('record');
+          expect(JSON.stringify(first)).not.toContain('fixture protected value');
+          expect(f.session.attributes.AU).toBe('1');
+          if (mode === 'grant') expect(revoked).toBe(true);
+          expect(f.workspace.commits).toEqual([]);
+          expect(f.pending()).toEqual(durable);
+          expect(f.durable()).toEqual(durable);
+          expect(invalidate).not.toHaveBeenCalled();
+          return;
+        }
+        if (mode === 'invalid') {
+          expect(response.status).toBe(422);
+          expect(first).toMatchObject({ error: expect.stringContaining('action refused') });
+          const prefix = f.durable();
+          expect(prefix.marks).toEqual([{ ID: 1 }]);
+          expect(prefix.rows).toEqual(durable.rows);
+          expect(f.pending()).toEqual(prefix);
+          const suffix = f.images.find(({ kind }) => kind === 'rewind')!.pending;
+          expect(suffix.marks).toEqual([{ ID: 1 }, { ID: 6 }]);
+          expect(suffix.audit.slice(prefix.audit.length)).toMatchObject([
+            { operation: 'operator-insert' },
+          ]);
+          expect(suffix.versions.some(({ record_key }) => record_key === '["6"]')).toBe(true);
+          const next = await send(false, randomUUID(), tab, {
+            ...data,
+            values: { NOTE: 'corrected' },
+          });
+          expect(next.status, await next.clone().text()).toBe(200);
+          expect(f.durable().marks).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 4 }]);
+          expect(f.durable().versions.some(({ record_key }) => record_key === '["6"]')).toBe(false);
+          expect(
+            f.durable().audit.some(({ after_json }) => String(after_json).includes('"ID":"6"')),
+          ).toBe(false);
+          return;
+        }
+        if (!conflict && (mode === 'normal' || mode === 'erase')) {
+          expect(response.status, JSON.stringify(first)).toBe(method === 'POST' ? 201 : 200);
+          if (mode === 'erase') {
+            expect(first).toEqual({ record: null });
+            expect(f.durable().rows).toEqual([]);
+            expect(
+              f
+                .durable()
+                .audit.slice(durable.audit.length)
+                .map(({ operation }) => operation),
+            ).toEqual(['operator-insert', 'update', 'operator-insert', 'operator-delete']);
+          } else if (method === 'DELETE') expect(first).toEqual({ deleted: true });
+          else
+            expect(first.record.revision).toBe(
+              store.applicationRecord(
+                f.project,
+                f.fn,
+                method === 'POST' ? { ID: '7' } : { ID: '1' },
+              ).revision,
+            );
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(invalidate).toHaveBeenCalledTimes(1);
+          expect(await (await send()).json()).toEqual(first);
+          return;
+        }
+        if (mode === 'prefix' && conflict) {
+          expect(response.status).toBe(409);
+          expect(first).toMatchObject({ kind: 'checkpoint-conflict' });
+          const pending = f.pending();
+          expect(pending.rows).toEqual([{ ID: 1, NOTE: 'submitted' }]);
+          expect(pending.marks).toEqual([{ ID: 2 }, { ID: 9 }]);
+          expect(
+            pending.audit.slice(durable.audit.length).map(({ operation }) => operation),
+          ).toEqual(['operator-insert', 'operator-insert', 'update']);
+          expect(
+            pending.versions.find(
+              ({ table_id, record_key }) => table_id === 'DirectMarkers' && record_key === '["9"]',
+            )?.token,
+          ).toMatch(/^[a-f0-9-]{36}$/);
+          expect(await (await send()).json()).toEqual(first);
+          expect((await send(true)).status).toBe(409);
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toEqual([]);
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_RETURNED');
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_CATCH');
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_FINALLY');
+          expect(f.durable()).toEqual(durable);
+          expect(f.pending()).toEqual(pending);
+          expect(invalidate).not.toHaveBeenCalled();
+          f.permitRetry();
+          expect(await (await send(true)).json()).toMatchObject({
+            kind: 'closed',
+            returnCode: '99',
+          });
+          expect(f.workspace.receipts.map(({ reason }) => reason)).toEqual(['explicit']);
+          expect(f.workspace.commits).toHaveLength(2);
+          expect(f.workspace.calls).not.toContain('discard');
+          expect(f.durable()).toEqual(pending);
+          expect(f.pending()).toEqual(pending);
+          expect(f.session.attributes).toMatchObject({
+            BU: '1',
+            AU: '1',
+            COMMIT_RETURNED: 'yes',
+            COMMIT_FINALLY: 'yes',
+          });
+          expect(f.session.attributes).not.toHaveProperty('COMMIT_CATCH');
+          return;
+        }
+        const suffix = method === 'POST' ? 'C' : method === 'PATCH' ? 'U' : 'D';
+        expect(f.session.attributes, JSON.stringify(first)).toMatchObject({
+          ['B' + suffix]: '1',
+          ['A' + suffix]: '1',
+        });
+        if (conflict) {
+          expect(first).toEqual({
+            kind: 'checkpoint-conflict',
+            error: expect.stringContaining('保持'),
+          });
+          expect(response.status).toBe(409);
+          expect(f.durable()).toEqual(durable);
+          const pending = f.pending();
+          expect(pending.rows).toEqual(
+            method === 'POST'
+              ? [
+                  { ID: 1, NOTE: 'seed' },
+                  { ID: 7, NOTE: 'created' },
+                ]
+              : method === 'PATCH'
+                ? [{ ID: 1, NOTE: 'after rule' }]
+                : [],
+          );
+          expect(pending.marks).toEqual([{ ID: 2 }, { ID: 4 }]);
+          expect(pending.audit).toHaveLength(durable.audit.length + (method === 'PATCH' ? 4 : 3));
+          expect(pending.versions).not.toEqual(durable.versions);
+          expect(cache()).toEqual(initialPage);
+          expect(invalidate).not.toHaveBeenCalled();
+          expect(await (await send()).json()).toEqual(first);
+          const denied = await send(true);
+          expect(denied.status).toBe(409);
+          expect(await denied.json()).toMatchObject({ error: 'Retry denied.' });
+          expect((await send(true, id, randomUUID())).status).toBe(409);
+          expect((await send(false, id, tab, { ...data, definitionRevision: 2 })).status).toBe(409);
+          expect(f.workspace.commits).toHaveLength(1);
+          expect(f.workspace.receipts).toHaveLength(0);
+          f.permitRetry();
+          const success = await send(true);
+          const body = await success.json();
+          expect(success.status, JSON.stringify(body)).toBe(method === 'POST' ? 201 : 200);
+          if (method === 'DELETE') expect(body).toEqual({ deleted: true });
+          else {
+            const key = { ID: method === 'POST' ? '7' : '1' };
+            const current = store.applicationRecord(f.project, f.fn, key);
+            expect(body).toEqual({
+              record: expect.objectContaining({
+                revision: current.revision,
+                values: expect.objectContaining({
+                  NOTE: method === 'POST' ? 'created' : 'after rule',
+                }),
+              }),
+            });
+          }
+          expect(await (await send()).json()).toEqual(body);
+          expect(
+            await registered!.run(
+              method === 'POST' ? 'create' : method === 'PATCH' ? 'update' : 'delete',
+              id,
+              data,
+            ),
+          ).toMatchObject({
+            value: {
+              returnMap: {
+                RETURN_CODE: method === 'POST' ? '10' : method === 'PATCH' ? '20' : '30',
+              },
+            },
+          });
+          expect(f.durable()).toEqual(pending);
+          expect(f.workspace.commits).toHaveLength(2);
+          expect(f.workspace.receipts).toHaveLength(1);
+          expect(f.workspace.calls).not.toContain('rewind');
+          expect(invalidate).toHaveBeenCalledTimes(1);
+          expect(cache()).not.toEqual(initialPage);
+        } else {
+          expect(response.status, JSON.stringify(first)).toBe(409);
+          expect(first).toEqual({ kind: 'closed', returnCode: '99', error: expect.any(String) });
+          expect(await (await send()).json()).toEqual(first);
+          const prefix = mode === 'explicit' || mode === 'prefix';
+          expect(f.workspace.calls.filter((call) => call === 'rewind')).toHaveLength(1);
+          expect(f.workspace.receipts.map(({ reason }) => reason)).toEqual(
+            mode === 'explicit' ? ['explicit', 'explicit'] : prefix ? ['explicit'] : [],
+          );
+          expect(invalidate).toHaveBeenCalledTimes(mode === 'explicit' ? 2 : prefix ? 1 : 0);
+          expect(f.pending()).toEqual(f.durable());
+          if (prefix) {
+            expect(f.durable().rows).toEqual([{ ID: 1, NOTE: 'submitted' }]);
+            expect(f.durable().marks).toEqual(
+              mode === 'explicit' ? [{ ID: 1 }, { ID: 2 }, { ID: 3 }] : [{ ID: 2 }],
+            );
+            expect(f.durable().audit).toHaveLength(
+              durable.audit.length + (mode === 'explicit' ? 4 : 2),
+            );
+          } else expect(f.durable()).toEqual(durable);
+          if (mode === 'explicit') {
+            expect(f.session.attributes.AFTER_SIGNAL).toBe('99');
+            const [beforeSignal, afterSignal, tail] = f.images;
+            expect(beforeSignal!.kind).toBe('commit');
+            expect(afterSignal!.kind).toBe('commit');
+            expect(tail!.kind).toBe('rewind');
+            expect(afterSignal!.durable).toEqual(beforeSignal!.pending);
+            expect(afterSignal!.durable.marks).toEqual([{ ID: 1 }]);
+            expect(afterSignal!.pending).toEqual(f.durable());
+            expect(tail!.durable).toEqual(afterSignal!.pending);
+            expect(tail!.pending.marks).toEqual([{ ID: 1 }, { ID: 2 }, { ID: 3 }, { ID: 4 }]);
+            const changes = tail!.pending.audit.slice(beforeSignal!.pending.audit.length);
+            expect(changes.map(({ operation }) => operation)).toEqual([
+              'operator-insert',
+              'update',
+              'operator-insert',
+              'operator-insert',
+            ]);
+            const marker = (ID: string) => ({
+              table: 'DirectMarkers',
+              rows: [{ ID, COUNT: '0', NOTE: null, UPDCOUNTER: '0' }],
+            });
+            for (const [index, id] of [
+              [0, '2'],
+              [2, '3'],
+              [3, '4'],
+            ] as const) {
+              expect(JSON.parse(String(changes[index]!.before_json))).toEqual({
+                table: 'DirectMarkers',
+                rows: [],
+              });
+              expect(JSON.parse(String(changes[index]!.after_json))).toEqual(marker(id));
+            }
+            expect(JSON.parse(String(changes[1]!.before_json))).toEqual(f.existing);
+            const current = store.applicationRecord(f.project, f.fn, { ID: '1' });
+            expect(JSON.parse(String(changes[1]!.after_json))).toEqual({
+              key: { ID: '1' },
+              revision: current.revision,
+              values: { ID: '1', COUNT: '1', NOTE: 'submitted' },
+            });
+            const versions = (snapshot: typeof durable) =>
+              Object.fromEntries(
+                snapshot.versions.map(({ table_id, record_key, token }) => [
+                  String(table_id) + String(record_key),
+                  token,
+                ]),
+              );
+            const a = versions(afterSignal!.pending),
+              b = versions(tail!.pending);
+            const token = expect.stringMatching(/^[a-f0-9-]{36}$/);
+            expect(a).toEqual({
+              ...versions(beforeSignal!.pending),
+              'DirectRecord_Rows["1"]': token,
+              'DirectMarkers["2"]': token,
+              'DirectMarkers["3"]': token,
+            });
+            expect(a['DirectRecord_Rows["1"]']).not.toBe(
+              versions(durable)['DirectRecord_Rows["1"]'],
+            );
+            expect(b).toEqual({
+              ...a,
+              'DirectMarkers["4"]': expect.stringMatching(/^[a-f0-9-]{36}$/),
+            });
+            expect(versions(f.durable())).toEqual(a);
+          }
+        }
+        expect(f.session.attributes).toMatchObject({ ['B' + suffix]: '1', ['A' + suffix]: '1' });
+      } finally {
+        f.close();
+        await store.closeExecutions();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+}
+
 for (const imported of [false, true])
-  for (const scenario of ['two-window', 'first-close', 'handoff'] as const) {
+  for (const scenario of [
+    'two-window',
+    'first-close',
+    'handoff',
+    'child-commit',
+    'conflict',
+    'dispatch',
+    'denied',
+    'map99',
+    'restore00',
+    'xf110-null',
+    'revoked',
+    'expired',
+  ] as const) {
     test(`7b real records bypass: ${scenario}, imported=${imported}`, async () => {
       const root = scratch();
       const store = new ProjectStore(root);
       const f = executionFixture('OwnedBypass');
       const effects = { ...structuredClone(f.table), id: 'BYPASS_EFFECT' };
-      const list = newFunction('BYPASS_LIST', f.table, 'XF100');
+      const list = newFunction(
+        'BYPASS_LIST',
+        f.table,
+        scenario === 'restore00' || scenario === 'xf110-null' ? 'XF110' : 'XF100',
+      );
+      const handoff = ['handoff', 'child-commit', 'conflict', 'revoked', 'expired'].includes(
+        scenario,
+      );
+      const firstPage = !['first-close', 'dispatch', 'denied'].includes(scenario);
       list.attributes.InitialReadCount = '2';
       const write = (statement: string) =>
         `if(instance.createTableOperator(${JSON.stringify(statement)}).execute()!==1) throw Error('effect');`;
@@ -157,7 +635,13 @@ for (const imported of [false, true])
       const b = write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (4, 4, \'B\')');
       const observe = `const op=instance.createTableOperator('SELECT NOTE FROM BYPASS_EFFECT WHERE ID=1');if(!op.next())throw Error('read');`;
       const failAt = scenario === 'first-close' ? 1 : 3;
-      f.root.scripts[0]!.text = `instance.returnMap.put('CHILD','done'); ${write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (5, 5, \'child\')')}`;
+      f.root.scripts[0]!.text =
+        scenario === 'map99'
+          ? "instance.returnMap.put('RETURN_CODE','99');"
+          : scenario === 'restore00'
+            ? "instance.returnMap.put('RETURN_CODE','00');"
+            : `instance.returnMap.put('CHILD','done'); ${write('INSERT INTO BYPASS_EFFECT (ID, "COUNT", NOTE) VALUES (5, 5, \'child\')')}
+          ${scenario === 'child-commit' || scenario === 'conflict' ? "instance.commit(); session.setAttribute('childCommitted','yes');" : ''}`;
       list.scripts = [
         {
           id: 'BR',
@@ -171,7 +655,7 @@ for (const imported of [false, true])
         session.setAttribute('steps',String(n));
         if(n===1){ ${a} ${observe} session.setAttribute('before',op.getValueOf('NOTE')); }
         ${
-          scenario === 'handoff'
+          handoff
             ? `if(n===3){
           instance.callFunction('${f.root.id}');
           if(instance.returnMap.get('CHILD')!=='done')throw Error('missing child Map');
@@ -179,8 +663,14 @@ for (const imported of [false, true])
           if(d.request('Owned list continued')!==0) throw Error('unexpected reply');
           ${b}
         }`
-            : `if(n===${failAt}){
-          if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');
+            : scenario === 'map99' || scenario === 'restore00'
+              ? `if(n===1){
+              ${scenario === 'restore00' ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');" : ''}
+              instance.callFunction('${f.root.id}');
+              session.setAttribute('code',instance.returnMap.get('RETURN_CODE'));
+            } if(n===3){${b}}`
+              : `if(n===${firstPage ? failAt : 1}){
+          ${scenario === 'dispatch' || scenario === 'denied' ? "instance.callFunction('MissingChild');session.setAttribute('code',instance.returnMap.get('RETURN_CODE'));" : "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('expected null');"}
           ${observe} session.setAttribute('after',op.getValueOf('NOTE')); ${b}
         }`
         }
@@ -190,6 +680,7 @@ for (const imported of [false, true])
       ];
       f.document.tables.push(effects);
       f.document.functions.push(list);
+      f.document.menus[0]!.functions.push(list.id);
       let definition: ApplicationDefinition = f.definition;
       if (imported) {
         const { bundle, sources } = importLegacyFiles({
@@ -241,8 +732,33 @@ for (const imported of [false, true])
         definitionId: document.id,
         definitionRevision: 1,
       };
+      const separatePath = join(root, 'other-list.sqlite3');
+      const otherDb =
+        scenario === 'two-window'
+          ? (() => {
+              db.prepare('VACUUM INTO ?').run(separatePath);
+              return openDatabase(separatePath);
+            })()
+          : undefined;
       const port = testApplicationWorkspacePort(db, identity);
-      const coordinator = new ApplicationTransactionCoordinator(port.port, identity);
+      let busyCount = 0;
+      const dialogResumes: unknown[] = [];
+      let busyReturns = 0;
+      const coordinator = new ApplicationTransactionCoordinator(
+        {
+          ...port.port,
+          resume(step) {
+            if (dialogResumes.length || busyCount > 0) dialogResumes.push(step);
+            if (busyCount > 0) {
+              busyCount--;
+              busyReturns++;
+              return { kind: 'refused', reason: 'busy' } as const;
+            }
+            return port.port.resume(step);
+          },
+        },
+        identity,
+      );
       const fresh = () => {
         let done!: (value: unknown) => void;
         const promise = new Promise<unknown>((resolve) => {
@@ -265,44 +781,110 @@ for (const imported of [false, true])
         list.id,
         executeQuerySchema.parse({}),
         {
-          authorizeChild: (fn) => expect(fn).toBe(f.root.id),
+          authorizeChild: (fn) => {
+            if (scenario === 'denied') throw new StorageError('child denied', 401);
+            expect(fn).toBe(scenario === 'dispatch' ? 'MissingChild' : f.root.id);
+          },
           dialog: async (offer) => {
             dialog.done(offer);
             return reply.promise;
           },
         },
       );
+      const otherSearch = randomUUID();
+      const other =
+        otherDb &&
+        (() => {
+          const otherSession = newRuntimeSession(otherDb, document, 1);
+          bindSession(otherDb, otherSession, document);
+          const otherIdentity = { ...identity, sessionId: otherSession.id };
+          const port = testApplicationWorkspacePort(otherDb, otherIdentity);
+          const lease = store.openApplicationListBypassOnOwner(
+            id,
+            {
+              coordinator: new ApplicationTransactionCoordinator(port.port, otherIdentity),
+              currentView: () => otherDb,
+              authorize: () => {},
+            },
+            list.id,
+            executeQuerySchema.parse({}),
+          );
+          return { port, lease };
+        })();
       const origin = 'http://localhost';
       const uid = randomUUID(),
         tab = randomUUID();
+      let registered = true;
+      const logout = scenario === 'revoked' && imported;
+      const realOwner = logout || scenario === 'two-window';
+      if (realOwner) await setupOwner(root, 'owner', 'fixture secret password');
+      const sessions = new RuntimeSessions(store);
       const app = createApp(store, [origin], {
-        devSkipLogin: true,
+        devSkipLogin: !realOwner,
+        runtimeSessions: sessions,
         directListBypass: (project, client, fn, search) =>
+          registered &&
           project === id &&
           fn === list.id &&
-          search === searchId &&
           client.endsWith(`:xtea-tab:${tab}:${uid}`)
-            ? lease
+            ? search === searchId
+              ? lease
+              : search === otherSearch
+                ? other?.lease
+                : undefined
             : undefined,
       });
+      const post = (body: object, cookie = '') => ({
+        method: 'POST',
+        headers: { origin, cookie, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const login = realOwner
+        ? await app.request(
+            origin + '/api/auth/login',
+            post({ id: 'owner', password: 'fixture secret password' }),
+          )
+        : undefined;
+      if (login) expect(login.status).toBe(200);
+      const ownerCookie = login?.headers.get('set-cookie')?.split(';')[0];
+      const cookie = (ownerCookie ? ownerCookie + '; ' : '') + `xtea-runtime=${uid}`;
       const base = `${origin}/api/projects/${id}/execute/${list.id}/records`;
-      const get = async (operation: string, more = false, search = searchId) =>
-        app.request(`${base}?refresh=${search}${more ? '&more=true&offset=2&sort=' : ''}`, {
+      const get = async (
+        operation: string,
+        more = false,
+        search = searchId,
+        extra = '',
+        targetTab = tab,
+      ) =>
+        app.request(`${base}?refresh=${search}${more ? '&more=true&offset=2&sort=' : ''}${extra}`, {
           headers: {
             origin,
-            cookie: `xtea-runtime=${uid}`,
-            'x-xtea-tab': tab,
-            'x-xtea-list-operation': operation,
+            cookie,
+            'x-xtea-tab': targetTab,
+            ...(search === searchId || search === otherSearch
+              ? { 'x-xtea-list-operation': operation }
+              : {}),
           },
         });
       try {
         const first = await get('first');
-        if (scenario === 'first-close') {
+        if (scenario === 'denied') {
+          expect(first.status).toBe(401);
+          expect(session.attributes.code).toBeUndefined();
+          expect(session.attributes.after).toBeUndefined();
+          expect(snapshot(db)).toEqual(durable);
+          expect(port.calls).toContain('discard');
+          expect(port.calls).not.toContain('rewind');
+          return;
+        }
+        if (!firstPage) {
           expect(first.status).toBe(409);
           const closed = await first.json();
           expect(closed).toEqual({ kind: 'closed', error: expect.any(String) });
           expect(await (await get('first')).json()).toEqual(closed);
           expect(session.attributes).toMatchObject({ before: 'A', after: 'first', steps: '2' });
+          if (scenario === 'dispatch') expect(session.attributes.code).toBe('99');
+          expect(port.calls.filter((kind) => kind === 'rewind')).toHaveLength(1);
         } else {
           expect(first.status).toBe(200);
           const page = await first.json();
@@ -312,21 +894,76 @@ for (const imported of [false, true])
             readCount: 2,
           });
           const pending = snapshot(db);
-          expect(pending.rows).toEqual(['A', 'P']);
-          expect(pending.audit.map((row) => row.operation)).toEqual([
-            'operator-update',
-            'operator-delete',
-          ]);
-          expect(pending.versions).toEqual([
-            { record_key: '["1"]', token: expect.any(String) },
-            { record_key: '["2"]', token: expect.any(String) },
-          ]);
+          if (scenario === 'map99') expect(pending).toEqual(durable); // XF000's own 99 rewinds; XF100 still shows
+          else {
+            expect(pending.rows).toEqual(['A', 'P']);
+            expect(pending.audit.map((row) => row.operation)).toEqual([
+              'operator-update',
+              'operator-delete',
+            ]);
+            expect(pending.versions).toEqual([
+              { record_key: '["1"]', token: expect.any(String) },
+              { record_key: '["2"]', token: expect.any(String) },
+            ]);
+          }
           expect(snapshot(observer)).toEqual(durable);
           const turns = [...port.turns];
           expect(await (await get('first')).json()).toEqual(page);
           expect(port.turns).toEqual(turns);
+          if (scenario === 'conflict') port.conflicts.remaining = 1;
+          if (scenario === 'map99' || scenario === 'restore00')
+            expect(session.attributes.code).toBe(scenario === 'map99' ? '99' : '00');
+          if (scenario === 'two-window') {
+            const otherPage = await get('other-first', false, otherSearch);
+            expect(otherPage.status).toBe(200);
+            const otherBody = await otherPage.json();
+            const otherTurns = [...other!.port.turns];
+            const otherBorrowers = other!.port.borrowers();
+            expect(otherBorrowers.parked).toHaveLength(1);
+            const calls = [...port.calls];
+            for (const [op, suffix] of [
+              ['bad', '&readAll=true'],
+              ['bad', '&more=true&offset=1'],
+              ['first', '&more=true&offset=2'],
+            ]) {
+              expect((await get(op!, false, searchId, suffix)).status).toBe(409);
+            }
+            expect((await get('first', false, searchId, '', randomUUID())).status).toBe(404);
+            // Runtime admission must never resolve the injected owner lease, even
+            // with the same tab, search and operation ID.
+            new ProjectUsers(root).create(
+              id,
+              profile('alice'),
+              await createStrongCredential('fixture password'),
+            );
+            const runtime = await app.request(
+              origin + '/api/auth/runtime/login',
+              post({ project: id, id: 'alice', password: 'fixture password' }),
+            );
+            expect(runtime.status).toBe(200);
+            const runtimeCookie = runtime.headers.get('set-cookie')!.split(';')[0]!;
+            const { runtimeLifetime } = await runtime.json();
+            const runtimeRead = await app.request(base + '?refresh=' + searchId, {
+              headers: {
+                origin,
+                cookie: runtimeCookie + `; xtea-runtime=${uid}`,
+                'x-xtea-runtime-lifetime': runtimeLifetime,
+                'x-xtea-tab': tab,
+                'x-xtea-list-operation': 'first',
+              },
+            });
+            expect(runtimeRead.status).toBe(imported ? 403 : 404);
+            const replay = await get('other-first', false, otherSearch);
+            expect(replay.status).toBe(200);
+            expect(await replay.json()).toEqual(otherBody);
+            expect(other!.port.turns).toEqual(otherTurns);
+            expect(other!.port.borrowers()).toEqual(otherBorrowers);
+            expect(port.calls).toEqual(calls);
+            expect(port.turns).toEqual(turns);
+            expect(snapshot(db)).toEqual(pending);
+          }
           const continuation = get('next', true);
-          if (scenario === 'handoff') {
+          if (handoff && scenario !== 'conflict') {
             // If no dialog is reached, surface the real HTTP failure rather than timing out.
             const delivered = await Promise.race([
               dialog.promise,
@@ -341,14 +978,60 @@ for (const imported of [false, true])
             });
             expect(port.borrowers().parked).toHaveLength(1);
             expect(snapshot(db).rows).toEqual(['A', 'P', 'child']);
-            expect(snapshot(observer)).toEqual(durable);
+            if (scenario === 'child-commit') {
+              expect(snapshot(observer)).toEqual(snapshot(db));
+              expect(port.receipts).toEqual([
+                expect.objectContaining({ reason: 'explicit', auditRows: 3 }),
+              ]);
+            } else expect(snapshot(observer)).toEqual(durable);
             expect((await get('next', true)).status).toBe(409);
-            reply.done({ cancel: false, choice: 0 });
+            if (scenario === 'handoff') busyCount = 2;
+            if (scenario === 'revoked') {
+              if (logout)
+                expect(
+                  (await app.request(origin + '/api/auth/logout', post({}, cookie))).status,
+                ).toBe(200);
+              else registered = false;
+            } else {
+              if (scenario === 'expired') {
+                // The workspace expires the old epoch (including A), then
+                // admits different pending work before the old reply arrives.
+                port.expireWait({ discard: true });
+                const nextCoordinator = new ApplicationTransactionCoordinator(port.port, identity);
+                const successor = nextCoordinator.borrow('successor');
+                if (successor.kind !== 'owned') throw Error('expected successor right');
+                db.exec(`UPDATE ${effectTable} SET NOTE='successor' WHERE ID=3`);
+                expect(nextCoordinator.retire(successor.owner).kind).toBe('returned');
+              }
+              reply.done({ cancel: false, choice: 0 });
+            }
           }
           const end = await continuation;
-          expect(end.status).toBe(scenario === 'handoff' ? 200 : 409);
+          if (scenario === 'revoked' || scenario === 'expired' || scenario === 'conflict') {
+            expect(end.status).toBe(scenario === 'revoked' ? 404 : 409);
+            expect(await end.json()).not.toHaveProperty('records');
+            expect(snapshot(observer)).toEqual(durable);
+            expect(snapshot(db).rows).toEqual(
+              scenario === 'revoked'
+                ? durable.rows
+                : scenario === 'expired'
+                  ? ['first', 'second', 'successor']
+                  : ['A', 'P', 'child'],
+            );
+            expect(port.receipts).toEqual([]);
+            expect(session.attributes.childCommitted).toBeUndefined();
+            expect(port.borrowers()).toEqual({ active: [], parked: [] });
+            return;
+          }
+          if (scenario === 'handoff') {
+            expect(busyReturns).toBe(2);
+            expect(dialogResumes).toHaveLength(3);
+            expect(dialogResumes).toEqual(Array(3).fill(dialogResumes[0]));
+          }
+          const pageEnd = handoff || scenario === 'map99' || scenario === 'restore00';
+          expect(end.status).toBe(pageEnd ? 200 : 409);
           const body = await end.json();
-          if (scenario === 'handoff')
+          if (pageEnd)
             expect(body).toMatchObject({
               records: [{ key: { ID: '3' } }],
               hasMore: false,
@@ -361,19 +1044,44 @@ for (const imported of [false, true])
           expect(session.attributes.steps).toBe('3');
         }
         const tail = snapshot(db);
+        const retainedA = handoff || ['xf110-null', 'restore00'].includes(scenario);
         expect(tail.rows).toEqual(
-          scenario === 'handoff' ? ['A', 'P', 'B', 'child'] : ['first', 'second', 'P', 'B'],
+          handoff
+            ? ['A', 'P', 'B', 'child']
+            : retainedA
+              ? ['A', 'P', 'B']
+              : ['first', 'second', 'P', 'B'],
         );
+        if (scenario === 'xf110-null') {
+          expect(session.attributes.after).toBe('A');
+          expect(port.calls).not.toContain('rewind');
+        }
         expect(tail.audit.map((row) => row.operation)).toEqual(
-          scenario === 'handoff'
+          handoff
             ? ['operator-update', 'operator-delete', 'operator-insert', 'operator-insert']
-            : ['operator-insert'],
+            : retainedA
+              ? ['operator-update', 'operator-delete', 'operator-insert']
+              : ['operator-insert'],
         );
         expect(tail.versions.map((row) => row.record_key)).toEqual(
-          scenario === 'handoff' ? ['["1"]', '["2"]', '["4"]', '["5"]'] : ['["4"]'],
+          handoff
+            ? ['["1"]', '["2"]', '["4"]', '["5"]']
+            : retainedA
+              ? ['["1"]', '["2"]', '["4"]']
+              : ['["4"]'],
         );
-        expect(snapshot(observer)).toEqual(durable);
-        expect(port.receipts).toEqual([]);
+        if (scenario === 'child-commit') {
+          const committed = snapshot(observer);
+          expect(committed.rows).toEqual(['A', 'P', 'child']);
+          expect(committed.audit).toEqual(tail.audit.slice(0, 3));
+          expect(committed.versions).toEqual(
+            tail.versions.filter(({ record_key }) => record_key !== '["4"]'),
+          );
+          expect(port.receipts).toHaveLength(1);
+        } else {
+          expect(snapshot(observer)).toEqual(durable);
+          expect(port.receipts).toEqual([]);
+        }
         expect(port.borrowers()).toEqual({ active: [], parked: [] });
         const turns = [...port.turns];
         const publicSearch = randomUUID();
@@ -397,7 +1105,10 @@ for (const imported of [false, true])
       } finally {
         reply.done({ cancel: true });
         lease.close();
+        other?.lease.close();
+        otherDb?.close();
         await store.closeExecutions();
+        sessions.closeRecovery();
         observer.close();
         db.close();
         rmSync(root, { recursive: true, force: true });

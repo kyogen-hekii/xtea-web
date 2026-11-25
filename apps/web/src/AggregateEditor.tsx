@@ -127,6 +127,7 @@ export function AggregateEditor({
   const [directApproval, setDirectApproval] = useState<OwnedAggregateApproval>();
   const directAttempt = useRef<{ draft: AggregateWrite; check: boolean; id: string }>(undefined);
   const [directUncertain, setDirectUncertain] = useState(false);
+  const approvalRecovery = useRef(false);
   const directRegistered = useRef(false);
   const [refresh, setRefresh] = useState(0);
   // Like XF310's active cell row: focusing a definition button keeps the row selection.
@@ -505,8 +506,14 @@ export function AggregateEditor({
         throw Error('明細削除の応答が一致しません。');
       setDirectApproval(undefined);
       await receiveDirect(result);
+      if (result.kind !== 'removal-approval') directAttempt.current = undefined;
     } catch (error) {
-      setDirectEnding(errorMessage(error));
+      // The server may already have consumed this choice. Recover the
+      // original CHECK outcome, never resend the approval itself.
+      setDirectApproval(undefined);
+      approvalRecovery.current = true;
+      setDirectUncertain(true);
+      setError(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -535,7 +542,10 @@ export function AggregateEditor({
           check,
           id: crypto.randomUUID(),
         });
-        const headers = { 'x-xtea-aggregate-attempt': attempt.id };
+        const headers = {
+          'x-xtea-aggregate-attempt': attempt.id,
+          ...(approvalRecovery.current && { 'x-xtea-aggregate-recover': '1' }),
+        };
         const request = { param, json: attempt.draft };
         const response = await (attempt.check
           ? route.check.$post(request, { headers })
@@ -549,8 +559,10 @@ export function AggregateEditor({
           'error' in data &&
           typeof data.error === 'string'
         ) {
-          directAttempt.current = undefined;
-          setDirectUncertain(false);
+          if (!approvalRecovery.current) {
+            directAttempt.current = undefined;
+            setDirectUncertain(false);
+          }
           setError(data.error);
           return;
         }
@@ -569,7 +581,8 @@ export function AggregateEditor({
           throw Error('一括編集の応答が一致しません。');
         if (result.kind !== 'checked') {
           await receiveDirect(result);
-          directAttempt.current = undefined;
+          if (result.kind !== 'removal-approval') directAttempt.current = undefined;
+          approvalRecovery.current = false;
           setDirectUncertain(false);
           return;
         }

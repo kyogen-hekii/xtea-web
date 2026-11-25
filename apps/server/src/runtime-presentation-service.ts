@@ -18,7 +18,7 @@ import {
   type ExecutionState,
   type AppRecord,
 } from '@xtea/model';
-import { ProjectStore, StorageError } from '@xtea/storage';
+import { ProjectStore, StorageError, type SyncRecordOutcome } from '@xtea/storage';
 import type { AuthEnvironment, AuthPrincipal } from './auth';
 import { FunctionAuthority } from './function-authorization';
 import { HelpDocuments } from './help-documents';
@@ -199,8 +199,10 @@ export async function ownedListBypassPresentation(
     ...query
   }: Parameters<ProjectStore['applicationList']>[2],
   operationId: string,
+  authorizeDelivery: () => void,
 ) {
-  const result = await lease.query(query, operationId);
+  const result = await lease.query(query, operationId, authorizeDelivery);
+  authorizeDelivery();
   return result.kind === 'page'
     ? result.page
     : {
@@ -403,6 +405,35 @@ export class RuntimePresentationService {
       this.store.writeApplicationRecord(project, functionId, operation, input, client),
     );
     return result ? this.directRecord(result, before, before.fn.table) : null;
+  }
+
+  async writeRecordOnOwner(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    revision: number,
+    action: () => Promise<SyncRecordOutcome>,
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      (scope) => {
+        if (scope.revision !== revision || scope.fn.type !== 'XF200') throw missing();
+        return action();
+      },
+    );
+    if (result.kind !== 'action' || result.value.kind !== 'written' || !result.value.record)
+      return result;
+    return {
+      ...result,
+      value: {
+        ...result.value,
+        record: this.directRecord(result.value.record, before, before.fn.table),
+      },
+    };
   }
 
   private aggregateChild(

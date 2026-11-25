@@ -28,12 +28,13 @@ async function fixture(
   configure?: (
     f: ReturnType<typeof legacyRuntimeReadFixture> | ReturnType<typeof legacyReferenceFixture>,
   ) => void,
+  loginScript?: { text: string; ownerless: boolean },
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-legacy-compat-'));
   const f = runtimeReads
     ? legacyRuntimeReadFixture(imported, credential)
-    : legacyReferenceFixture(imported, credential);
+    : legacyReferenceFixture(imported, credential, loginScript?.text);
   if (generated)
     f.users.fields.push(
       newField('HASH_COPY', 'Generated credential copy'),
@@ -44,6 +45,9 @@ async function fixture(
     id = store.create({ name: 'Legacy references' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
+  const unregisterLogin = loginScript?.ownerless
+    ? store.registerOwnerlessLoginScript(id)
+    : undefined;
   const file = join(root, id, 'data.sqlite3'),
     db = new DatabaseSync(file);
   try {
@@ -102,7 +106,9 @@ async function fixture(
   const lifetime = (await login.json()).runtimeLifetime as string;
   const headers: Record<string, string> = {
     origin,
-    cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+    cookie:
+      login.headers.get('set-cookie')!.split(';')[0]! +
+      (loginScript ? '; xtea-runtime=' + randomUUID() : ''),
     'x-xtea-runtime-lifetime': lifetime,
     'x-xtea-tab': randomUUID(),
     'content-type': 'application/json',
@@ -127,8 +133,10 @@ async function fixture(
     users,
     sessions,
     request,
+    unregisterLogin,
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
+      unregisterLogin?.();
       await store.closeExecutions();
       sessions.closeRecovery();
       rm(root, { recursive: true, force: true });
@@ -933,6 +941,232 @@ test.each([false, true])(
   },
   30000,
 );
+
+test.each(
+  [false, true].flatMap((imported) => [false, true].map((ownerless) => ({ imported, ownerless }))),
+)(
+  '7d real runtime LoginScript (imported=$imported ownerless=$ownerless)',
+  async ({ imported, ownerless }) => {
+    const h = await fixture(
+      imported,
+      false,
+      false,
+      undefined,
+      (f) => {
+        const add = (id: string, text: string, granted: boolean) => {
+          const fn = newFunction(id, f.table, 'XF000');
+          fn.table = '';
+          fn.scripts = [
+            { id: 'execute', name: 'execute', event: 'execute', phase: '', attributes: {}, text },
+          ];
+          f.document.functions.push(fn);
+          if (granted) {
+            f.document.menus[0]!.functions.push(id);
+            f.document.menus[0]!.options!.push({
+              functionId: id,
+              index: String(f.document.menus[0]!.functions.length),
+            });
+          }
+        };
+        add(
+          'ReadLoginMarkers',
+          `
+        const child=session.executeFunction('ReadLoginChild',null);
+        for(const key of ['before','after','hasInstance','namedNull','sqlNull','protected','count','replayCount','copiedSqlNull','boxedCopyNull'])
+          instance.returnMap.put(key,session.getAttribute(key));
+        instance.returnMap.put('child',child.get('CHILD'));
+      `,
+          true,
+        );
+        add('ReadLoginChild', "instance.returnMap.put('CHILD','authorized');", true);
+        add('OutsideLoginGrant', "throw Error('not granted');", false);
+      },
+      {
+        ownerless,
+        text: `
+      session.setAttribute('before','A');
+      session.setAttribute('hasInstance',String(typeof instance!=='undefined' || Object.hasOwn(globalThis,'instance')));
+      const named=session.createTableOperator('Select','NOT_IN_DEFINITION');
+      const sql=session.createTableOperator('SELECT ID FROM NOT_IN_DEFINITION');
+      session.setAttribute('namedNull',String(named===null));
+      session.setAttribute('sqlNull',String(sql===null));
+      if(session.getAttribute('before')!=='A') throw Error('lost the Session marker');
+      session.setAttribute('after','B');
+      const count=session.createTableOperator('Count','AssignedWork');
+      count.addKeyValue('ID',1);
+      session.setAttribute('count',String(count.execute()));
+      const sqlValue=count.getSqlText();
+      const replay=session.createTableOperator(sqlValue);
+      if (replay.getSqlText()!==sqlValue) throw Error('lost verified SQL identity');
+      session.setAttribute('replayCount',String(replay.execute()));
+      const copied=String(sqlValue);
+      session.setAttribute('copiedSqlNull',String(session.createTableOperator(copied)===null));
+      session.setAttribute('boxedCopyNull',String(session.createTableOperator(new String(copied))===null));
+      let denied=false;
+      try {
+        const op=session.createTableOperator('Select','PeopleControl');
+        op.setSelectFields('TXPASSWORD'); op.execute();
+      } catch(e) { denied=String(e).includes('TXPASSWORD') && String(e).includes('prohibited'); }
+      session.setAttribute('protected',String(denied));
+    `,
+      },
+    );
+    try {
+      expect(
+        h.document.scripts.some(
+          ({ event, text }) => event === 'LoginScript' && text.includes("'before','A'"),
+        ),
+      ).toBe(true);
+      const before = readFileSync(h.file);
+      const auth = await (await h.authSession()).json();
+      expect(auth).toMatchObject({
+        authenticated: true,
+        user: { id: 'alice', role: 'runtime', project: h.id },
+      });
+      const start = (fn: string) =>
+        h.request('/' + fn + '/start', 'POST', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+      // Cold runtime presentation goes through ProjectStore's real Session startup.
+      const cold = await h.request('/presentation');
+      expect(cold.status, await cold.clone().text()).toBe(200);
+      expect((await cold.json()).menus.map(({ id }: { id: string }) => id)).toEqual(['MAIN']);
+      const started = await start('ReadLoginMarkers');
+      expect(started.status, await started.clone().text()).toBe(200);
+      const state = await started.json();
+      expect(state).toMatchObject({
+        status: 'completed',
+        result: {
+          before: 'A',
+          after: 'B',
+          hasInstance: String(!ownerless),
+          namedNull: String(ownerless),
+          sqlNull: String(ownerless),
+          protected: 'true',
+          count: '1',
+          replayCount: '1',
+          copiedSqlNull: String(ownerless),
+          boxedCopyNull: String(ownerless),
+          child: 'authorized',
+          RETURN_CODE: '00',
+        },
+      });
+      expect((await start('OutsideLoginGrant')).status).toBe(403);
+      expect(await (await h.authSession()).json()).toEqual(auth);
+      expect(readFileSync(h.file)).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+const loginConstructionRefusals = [
+  ['named authorization', "'Select','sqlite_master'", /SQLITE_MASTER|sqlite_master/],
+  [
+    'SQL authorization',
+    "'SELECT ID FROM xtea_app_versions'",
+    /XTEA_APP_VERSIONS|xtea_app_versions/,
+  ],
+  [
+    'SQL nesting quota',
+    "'SELECT '+'('.repeat(300)+'ID'+')'.repeat(300)+' FROM LOGIN_DATA'",
+    /リソース制限/,
+  ],
+  ...(
+    [
+      ['COUNT DISTINCT', 'SELECT COUNT(DISTINCT NOTE) FROM LOGIN_DATA', /COUNT DISTINCT.*重複比較/],
+      ['MIN DISTINCT', 'SELECT MIN(DISTINCT NOTE) FROM LOGIN_DATA', /MIN DISTINCT.*重複比較/],
+      [
+        'set comparison',
+        'SELECT LABEL FROM LOGIN_DATA UNION DISTINCT SELECT LABEL FROM LOGIN_DATA',
+        /集合演算.*空白補完/,
+      ],
+      ['computed binary read', "SELECT X'01'||X'20' FROM LOGIN_DATA", /computed binary/],
+      ['binary ordering', "SELECT ID FROM LOGIN_DATA ORDER BY X'01'", /binary.*D16/],
+      ['computed binary write', "UPDATE LOGIN_DATA SET NOTE=X'01'||X'20'", /computed binary/],
+      ['write predicate comparison', "UPDATE LOGIN_DATA SET NOTE='x' WHERE NOTE='y'", /重複比較/],
+    ] as const
+  ).map(([name, sql, diagnostic]) => [name, JSON.stringify(sql), diagnostic] as const),
+] as const;
+
+for (const imported of [false, true]) {
+  test.each(loginConstructionRefusals)(
+    '7d cold /presentation refuses %s despite a guest catch (imported=' + imported + ')',
+    async (_name, args, diagnostic) => {
+      const h = await fixture(
+        imported,
+        false,
+        false,
+        undefined,
+        (f) => {
+          const table = newTable('LOGIN_DATA', 'Construction refusal fixture');
+          table.fields = [
+            { ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false },
+            { ...newField('NOTE', 'Note'), type: 'LONG VARCHAR', size: 100 },
+            { ...newField('LABEL', 'Label'), size: 40 },
+          ];
+          table.keys = [{ type: 'PK', fields: ['ID'] }];
+          f.document.tables.push(table);
+          f.fn.scripts.push({
+            id: 'startup-readback',
+            name: 'startup-readback',
+            event: 'BR',
+            phase: '',
+            attributes: {},
+            text: `
+          if (session.getAttribute('clean-retry')!=='yes' || session.getAttribute('unpublished')!==null)
+            throw Error('did not get a fresh Session');
+        `,
+          });
+        },
+        {
+          ownerless: true,
+          text: `
+        if (typeof instance==='undefined') {
+          session.setAttribute('unpublished','private-before-refusal');
+          try { session.createTableOperator(${args}); } catch(ignored) {}
+          // Try to continue after the catch. The terminal refusal must win even
+          // when its exception and every subsequent host exception are swallowed.
+          try { session.setAttribute('unpublished','private-after-refusal'); } catch(ignored) {}
+          try {
+            const w=session.createTableOperator('Insert','LOGIN_DATA');
+            w.setValueOf('ID',7);w.setValueOf('NOTE','must not persist');w.execute();
+          } catch(ignored) {}
+        } else {
+          if(session.getAttribute('unpublished')!==null) throw Error('leaked startup attributes');
+          session.setAttribute('clean-retry','yes');
+        }
+      `,
+        },
+      );
+      try {
+        const before = readFileSync(h.file);
+        const cold = await h.request('/presentation');
+        const text = await cold.text();
+        expect(cold.status, text).toBe(422);
+        expect(JSON.parse(text).error).toMatch(diagnostic);
+        expect(JSON.parse(text)).not.toHaveProperty('menus');
+        expect(text).not.toMatch(/unpublished|private-(?:before|after)-refusal|must not persist/);
+        expect(readFileSync(h.file)).toEqual(before);
+        // Same authenticated project, client and tab, but no private startup
+        // registration. It must initialize afresh, not reuse the refused Session.
+        h.unregisterLogin!();
+        const retry = await h.request('/' + h.fn.id + '/records');
+        expect(retry.status, await retry.clone().text()).toBe(200);
+        expect(await retry.json()).toMatchObject({
+          records: [{ values: { 'OwnerInfo.TXNAME': 'Alice' } }],
+        });
+        expect(readFileSync(h.file)).toEqual(before);
+      } finally {
+        await h.close();
+      }
+    },
+    30000,
+  );
+}
 
 test.each([false, true])(
   'RV-S12-CP3-1102B-02 real legacy runtime lazily attaches verified read-only business and calendar sub-DBs (imported=%s)',

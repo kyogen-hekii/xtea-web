@@ -263,8 +263,12 @@ export function testApplicationWorkspacePort(
     commits,
     receipts,
     conflicts,
-    expireWait() {
+    expireWait({ discard = false } = {}) {
       if (!parked) throw new Error('Expected a parked fixture turn.');
+      if (discard) {
+        db.exec('ROLLBACK');
+        parked = undefined;
+      }
       epoch = fresh<WorkspaceEpoch>();
     },
     failNextResume(cause: Error) {

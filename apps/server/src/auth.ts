@@ -296,6 +296,7 @@ export function admission(
   sessions: OwnerSessions,
   origins: string[],
   runtime?: RuntimeSessions,
+  privateRecordPatch = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const path = c.req.path,
@@ -354,7 +355,12 @@ export function admission(
         !(
           (method === 'GET' && path === '/api/auth/session') ||
           (method === 'POST' && (path === '/api/auth/logout' || path === '/api/auth/password')) ||
-          classifyRuntimeProjectRoute(method, new URL(c.req.url).pathname, principal.project)
+          classifyRuntimeProjectRoute(
+            method,
+            new URL(c.req.url).pathname,
+            principal.project,
+            privateRecordPatch,
+          )
         )
       )
         return c.json({ error: 'この操作は許可されていません。' }, runPath.test(path) ? 404 : 403);

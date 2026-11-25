@@ -129,6 +129,7 @@ import { runtimeFunction } from './application-preparation';
 import { saveFilterValues } from './application-filter-history';
 import {
   RuleExecution,
+  directRecordRules,
   type InsertKeySelector,
   type RuleScriptError,
   isOrdinaryScriptFault,
@@ -173,10 +174,21 @@ import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where'
 import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
 import { automaticDetailNumber } from './application-detail-numbering';
-import { beginTransactionPreview, bindTransactionTrial } from './application-transaction-preview';
+import {
+  assertTransactionCheckpointAllowed,
+  beginTransactionPreview,
+  bindTransactionTrial,
+} from './application-transaction-preview';
+import { RegisteredOfferProjection } from './application-offer-projection';
+import { OwnerClose } from './application-owner-close';
+import { authorizeConnection } from './connection-authorization';
+import { operatorStatementTurn } from './application-table-operator';
+import { TableEvaluators } from './application-table-evaluator';
+import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
 import type {
   ApplicationTransactionCoordinator,
   TransactionOwner,
+  TransactionCheckpointOutcome,
 } from './application-transaction-coordinator';
 import {
   numberTransferRoot,
@@ -196,7 +208,7 @@ import {
   HEADER_KEY_EMPTY,
   HEADER_KEY_GUIDE,
   HEADER_KEY_NOT_FOUND,
-  initializedHeaderKey,
+  initializedHeaderSearchValue,
   NullHeaderKey,
   suppliedHeaderKeys,
 } from './application-header-key-input';
@@ -452,6 +464,29 @@ function generatedRelationRead<T>(
   }
 }
 
+/** Provenance is recorded at the generated statement boundary, not inferred
+ * from guest errors or metadata, authorization and ownership checks. */
+export class ReportStatementReadError extends Error {}
+
+function reportStatementRead<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    // SQLITE_ERROR is the ordinary statement error. Do not absorb interrupted,
+    // busy, authorization, connection, resource or previously marked faults.
+    if (isTerminalHostError(error)) throw error;
+    if (
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_SQLITE_ERROR' &&
+      'errcode' in error &&
+      error.errcode === 1
+    )
+      throw new ReportStatementReadError(error.message, { cause: error });
+    throw error;
+  }
+}
+
 class RecordReadMiss extends StorageError {
   constructor() {
     super('レコードが見つかりません。', 404);
@@ -466,6 +501,7 @@ function rawRecord(
   fn?: ModelFunction,
   lookupKeys?: string[],
   readRules?: RuleExecution,
+  reportRead = false,
   bindLookup = boundValue,
 ) {
   if (lookupKeys && Object.keys(key).length !== lookupKeys.length)
@@ -491,7 +527,7 @@ function rawRecord(
   const physical = routed ? '' : physicalTable(db, document.id, table.id);
   const from = routed ? referenceTable(db, document, table) : quote(physical);
   const projection = runtimeReadProjection(db, document, table);
-  const rows = generatedRelationRead(readRules, table, physical, () => {
+  const select = () => {
     const statement = db.prepare(
       'SELECT ' +
         projection +
@@ -509,7 +545,10 @@ function rawRecord(
     return lookupKeys
       ? statement.all(...condition.params, ...fixed.params)
       : [statement.get(...condition.params, ...fixed.params)];
-  });
+  };
+  const rows = reportRead
+    ? reportStatementRead(select)
+    : generatedRelationRead(readRules, table, physical, select);
   if (!rows?.[0]) throw new RecordReadMiss();
   if (rows.length > 1) fail('機能のキーでレコードを一意に選択できません。');
   return rows[0];
@@ -609,6 +648,7 @@ function* referenceSteps(
   validateReferenceStages = false,
   initialRecordReferences = false,
   observeRuleBody?: () => () => void,
+  reportRead = false,
 ): RuleSteps<RecordValues> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const detailOwner =
@@ -831,40 +871,42 @@ function* referenceSteps(
       view((db) => {
         const projection = runtimeReadProjection(db, document, target, fetched);
         const from = referenceTable(db, document, target);
+        const select = () => {
+          const statement = db.prepare(
+            'SELECT ' +
+              (nativeSql === undefined ? projection : nativeColumns.map(quote).join(',')) +
+              ' FROM ' +
+              from +
+              ' AS ' +
+              quote(FIXED_WHERE_ALIAS) +
+              ' WHERE ' +
+              keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+              (filter.sql ? ' AND ' + filter.sql : ''),
+          );
+          statement.setReadBigInts(true);
+          if (nativeSql !== undefined) {
+            // A later authored next() must see the whole shared relation,
+            // including non-unique refer keys, under the normal image budget.
+            const image = new ListReadSnapshot();
+            try {
+              const fields = captureBorrowedListRows(image, db, statement, params);
+              return image.state!.keys.map((tuple) =>
+                Object.fromEntries(fields.map((field, index) => [field, tuple[index]!])),
+              );
+            } finally {
+              image.clear();
+            }
+          }
+          const first = statement.get(...params, ...filter.params);
+          return first ? [first] : [];
+        };
+        if (reportRead) return reportStatementRead(select);
         return (
           generatedRelationRead(
             readRules,
             target,
             target.attributes.DB ? '' : physicalTable(db, document.id, target.id),
-            () => {
-              const statement = db.prepare(
-                'SELECT ' +
-                  (nativeSql === undefined ? projection : nativeColumns.map(quote).join(',')) +
-                  ' FROM ' +
-                  from +
-                  ' AS ' +
-                  quote(FIXED_WHERE_ALIAS) +
-                  ' WHERE ' +
-                  keys.map((id) => quote(id) + ' = ?').join(' AND ') +
-                  (filter.sql ? ' AND ' + filter.sql : ''),
-              );
-              statement.setReadBigInts(true);
-              if (nativeSql !== undefined) {
-                // A later authored next() must see the whole shared relation,
-                // including non-unique refer keys, under the normal image budget.
-                const image = new ListReadSnapshot();
-                try {
-                  const fields = captureBorrowedListRows(image, db, statement, params);
-                  return image.state!.keys.map((tuple) =>
-                    Object.fromEntries(fields.map((field, index) => [field, tuple[index]!])),
-                  );
-                } finally {
-                  image.clear();
-                }
-              }
-              const first = statement.get(...params, ...filter.params);
-              return first ? [first] : [];
-            },
+            select,
           ) ?? []
         );
       });
@@ -1586,14 +1628,20 @@ function* listRecordSteps(
   readEvents = 'AR',
   readCompleted?: (lastRow?: AppRecord, liveScope?: RecordValues) => void,
   aggregateCandidate = false,
-  nativeHeaderRead?: { primaryAccepted: () => void; scope: RecordValues },
+  nativeHeaderRead?: {
+    primaryAccepted: () => void;
+    scope: RecordValues;
+    image?: BorrowedListCursor;
+    freeze?: boolean;
+  },
   nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const borrowed = rules.borrowedMainList;
-  const cursor = query.borrowedCursor;
-  if (borrowed !== !!cursor || (cursor && query.readSnapshot))
+  if (borrowed !== !!query.borrowedCursor || (query.borrowedCursor && query.readSnapshot))
     throw terminalHostError(new Error('Mixed or missing list cursor binding.'));
+  const cursor = query.borrowedCursor ?? nativeHeaderRead?.image;
+  const frozen = borrowed || rules.ownedSyncRead || nativeHeaderRead?.freeze;
   if (
     !preview &&
     !((query.pagedRead || borrowed) && query.more === true) &&
@@ -1708,10 +1756,10 @@ function* listRecordSteps(
     );
   if (evaluated && preview && evaluated.columns.some((column) => column.field.virtual))
     fail('見出し選択での仮想項目の検索は未対応です。');
-  const statement = db && !rules.ownedSyncRead ? prepareBlock(db) : undefined;
+  const statement = db && !frozen ? prepareBlock(db) : undefined;
   // Only the legacy read can retain a StatementSync. Owner reads fetch the
   // current token using their active view, even after an in-row rewind.
-  const tokenStatement = (rules.ownedSyncRead ? undefined : db)?.prepare(
+  const tokenStatement = (frozen ? undefined : db)?.prepare(
     'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
   );
   const records: AppRecord[] = [];
@@ -1743,14 +1791,17 @@ function* listRecordSteps(
     if (!source) return;
     const scanStarted = listReadScanClock.now();
     // Public D13 reloads by key without reapplying mutable WHERE/order expressions.
-    const row = db?.prepare(
-      'SELECT ' +
-        runtimeReadProjection(db, document, table) +
-        ' FROM ' +
-        physical +
-        ' WHERE ' +
-        keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
-    );
+    const row =
+      !cursor && db
+        ? db.prepare(
+            'SELECT ' +
+              runtimeReadProjection(db, document, table) +
+              ' FROM ' +
+              physical +
+              ' WHERE ' +
+              keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
+          )
+        : undefined;
     row?.setReadBigInts(true);
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
@@ -1796,7 +1847,7 @@ function* listRecordSteps(
   }
   const sourceRows = source
     ? snapshotRows()
-    : borrowed || rules.ownedSyncRead
+    : frozen
       ? borrowedBlock()
       : listReadRows(db!, statement!, blockParams, !!readRules && fn.type === 'XF310');
   let readCount = 0;
@@ -2172,6 +2223,12 @@ export class RecordInvocation {
     functionId: string,
     private parameters: ScriptParameters,
     transfer?: MapTransfer,
+    private readonly retained?: Readonly<{
+      rules: (document: ModelDocument) => RuleExecution;
+      onFault: (error: unknown) => void;
+      onStatementRejected: (error: Error) => void;
+      project: <T>(work: () => T) => T;
+    }>,
   ) {
     this.ctx = context(db, functionId);
     this.ctx = {
@@ -2180,7 +2237,8 @@ export class RecordInvocation {
     };
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF200') fail('単票の機能を指定してください。');
-    this.rules = new RuleExecution(db, document, fn.id, parameters, transfer);
+    this.rules =
+      retained?.rules(document) ?? new RuleExecution(db, document, fn.id, parameters, transfer);
     const completeKey = functionKeyFields(fn, table).every(
       (id) =>
         parameters[table.id + '.' + id] != null ||
@@ -2221,6 +2279,13 @@ export class RecordInvocation {
         ? String(runtimeSession(db).attributes[match[1]!.trim()] ?? '')
         : caption;
     }
+  }
+
+  // The receiver's guarded Map writer has already set 99. Unlike the
+  // exception helpers and the write tail, the setter itself never rewinds.
+  signalRetainedClose() {
+    if (!this.retained) throw terminalHostError(new Error('No retained XF200 receiver.'));
+    this.closing = true;
   }
 
   async open() {
@@ -2311,10 +2376,15 @@ export class RecordInvocation {
       if (!fetch) this.rules.initializeOldForCreate(this.scope, table);
     }
     if (fetch) await this.fetch(input);
-    if (this.closing) return;
+    // A local fetch close does not return from the explicit EDIT/ADD setup.
+    if (this.closing && !this.retained) return;
     if (this.mode !== 'DISPLAY') await this.initializeInput(false, true);
+    if (this.closing && this.retained) {
+      if (this.mode === 'EDIT') this.normalizeRetainedValidationClose();
+      return;
+    }
     this.rules.clearErrors(this.scope);
-    this.buttonParameters = this.rules.parameterMap();
+    this.buttonParameters = this.retainedRead(() => this.rules.parameterMap());
     if (
       document.sourceTree &&
       disabledButtonNumbers(this.buttonParameters.DISABLED_BUTTON_LIST).size &&
@@ -2393,7 +2463,20 @@ export class RecordInvocation {
     return input;
   }
 
+  private retainedRead<T>(work: () => T): T {
+    return this.retained ? this.retained.project(work) : work();
+  }
+
   private async fetch(input: RecordValues) {
+    try {
+      await this.fetchRecord(input);
+    } catch (error) {
+      if (!this.retained) throw error;
+      this.retained.onFault(error);
+    }
+  }
+
+  private async fetchRecord(input: RecordValues) {
     const { document, fn, table } = this.ctx;
     const sources = this.choiceSources;
     if (sources.size) {
@@ -2415,7 +2498,7 @@ export class RecordInvocation {
       undefined,
       this.scope,
     );
-    if (this.closing) return;
+    if (this.closing && !this.retained) return;
     const keys = functionKeyFields(fn, table);
     const codes = sources.size ? this.rules.insertKeyChoiceCodes(this.scope) : {};
     const lookup = Object.fromEntries(
@@ -2432,14 +2515,24 @@ export class RecordInvocation {
         this.db,
         document,
         table,
-        rawRecord(this.db, document, table, lookup, fn, keys, this.rules, (table, id, value) =>
-          codes[table.id + '.' + id] != null
-            ? boundNativeValue(table, id, value)
-            : boundValue(table, id, value),
+        rawRecord(
+          this.db,
+          document,
+          table,
+          lookup,
+          fn,
+          keys,
+          this.rules,
+          false,
+          (table, id, value) =>
+            codes[table.id + '.' + id] != null
+              ? boundNativeValue(table, id, value)
+              : boundValue(table, id, value),
         ),
       );
     } catch (error) {
       if (!(error instanceof StorageError) || error.status !== 404) throw error;
+      if (this.retained && !(error instanceof RecordReadMiss)) throw error;
       this.closing = true;
       this.rules.mergeReturnMap({
         RETURN_CODE: '01',
@@ -2481,14 +2574,25 @@ export class RecordInvocation {
       RETURN_CODE: String(result.RETURN_CODE ?? '00'),
     });
     if (['10', '20'].includes(String(result.RETURN_CODE)))
-      await this.fetch(this.parameterInput(this.rules.parameterMap()));
+      await this.fetch(this.parameterInput(this.retainedRead(() => this.rules.parameterMap())));
     return {
       close: routedClose || this.closing,
-      returnMap: routedClose ? this.rules.returnMap() : this.closed(),
+      returnMap: this.retainedRead(() => (routedClose ? this.rules.returnMap() : this.closed())),
     };
   }
 
   private async initializeInput(checkErrors = false, initialRecordReferences = false) {
+    try {
+      await this.initializeRecordInput(checkErrors, initialRecordReferences);
+    } catch (error) {
+      if (!this.retained) throw error;
+      this.retained.onFault(error);
+      const { table } = this.ctx;
+      this.rules.collectAfterScriptError(table, localValues(table, this.scope), this.scope);
+    }
+  }
+
+  private async initializeRecordInput(checkErrors: boolean, initialRecordReferences: boolean) {
     const { document, fn, table } = this.ctx;
     await runRuleStepsAsync(
       this.rules,
@@ -2658,6 +2762,24 @@ export class RecordInvocation {
         ),
       ],
     };
+  }
+
+  /** Validate the action and capture any offered candidate before adopting the draft. */
+  acceptReply(input: ExecutionReply, dialog: RecordDialog) {
+    const action = input.action ?? 'save';
+    const source = input.source ?? '';
+    if (this.retained && action === 'reference')
+      fail('この単票の参照選択は同期候補の版確認に未対応です。');
+    if (this.retained && action === 'recordZip') fail('この単票では住所検索は未対応です。');
+    if (action === 'call' || action === 'recordButton') this.callTarget(source);
+    else if (action === 'recordTab') this.validateTab(source);
+    else if (action === 'recordList')
+      this.validateList(source, input.choice, this.retained ? dialog : undefined);
+    else if (action === 'recordZip') this.validateZip(source);
+    else if (action === 'prompt' || action === 'reference') this.selection(action, source);
+    else if (!dialog.actions.some((offered) => offered === action))
+      fail('この単票では実行できない操作です。');
+    this.accept(input.values, input.binaryInputs, input.recordChoiceItems);
   }
 
   accept(
@@ -2840,8 +2962,7 @@ export class RecordInvocation {
     if (typeof address === 'string' && address) this.applyDraftValues({ [source]: address });
   }
 
-  validateList(source: string, choice?: number) {
-    const dialog = this.dialog();
+  validateList(source: string, choice?: number, dialog = this.dialog()) {
     if (!dialog.controls[source]?.selectable || !dialog.recordLists?.[source])
       fail('この項目からリストを選択できません: ' + source);
     if (choice !== undefined && !dialog.recordLists[source]![choice])
@@ -2965,7 +3086,8 @@ export class RecordInvocation {
   }
 
   async transition(action: 'edit' | 'copy') {
-    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    if (!this.retainedRead(() => this.dialog().actions.includes(action)))
+      fail('この単票では実行できない操作です。');
     this.mode = action === 'copy' ? 'COPY' : 'EDIT';
     if (action === 'edit')
       // XF200.doButtonActionSetEditMode initializes 21 before BU; later child maps still replace it.
@@ -2977,6 +3099,7 @@ export class RecordInvocation {
     }
     this.rules.clearErrors(this.scope);
     await this.initializeInput(action === 'edit');
+    if (action === 'edit') this.normalizeRetainedValidationClose();
     if (action === 'copy') {
       // Source COPY runs BC on the source values, then resets generated fields.
       this.resetGeneratedInputs();
@@ -2985,7 +3108,8 @@ export class RecordInvocation {
   }
 
   async write(action: 'save' | 'check' | 'delete', confirmDelete?: () => Promise<boolean>) {
-    if (!this.dialog().actions.includes(action)) fail('この単票では実行できない操作です。');
+    if (!this.retainedRead(() => this.dialog().actions.includes(action)))
+      fail('この単票では実行できない操作です。');
     const { table } = this.ctx;
     this.rules.clearErrors(this.scope);
     const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
@@ -3009,11 +3133,18 @@ export class RecordInvocation {
         {},
         false,
         true,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        this.retained?.onFault,
+        false,
+        this.retained?.project,
       ),
     );
     this.scope = prepared.scope;
-    if (this.closing) return null;
-    const offered = this.dialog();
+    if (this.closing && !this.retained) return null;
+    const offered = this.retainedRead(() => this.dialog());
     if (operation !== 'delete')
       for (const field of table.fields) {
         const item = this.ctx.fn.fields.find((item) => item.source === table.id + '.' + field.id);
@@ -3034,8 +3165,10 @@ export class RecordInvocation {
       }
     if (operation !== 'delete')
       for (const field of table.fields.filter((field) => !field.virtual)) {
-        const state = this.rules.states(this.scope)[table.id + '_' + field.id];
         const choice = offered.choices[table.id + '.' + field.id];
+        const state = this.retainedRead(
+          () => this.rules.states(this.scope)[table.id + '_' + field.id],
+        );
         if (
           !state?.valueList?.length ||
           !choice ||
@@ -3049,7 +3182,11 @@ export class RecordInvocation {
         )
           fail('候補から選択してください。', table.id + '.' + field.id);
       }
-    if (operation === 'create') this.checkSelectedInsertKeys(prepared.values);
+    if (operation === 'create')
+      this.retainedRead(() => this.checkSelectedInsertKeys(prepared.values));
+    // checkFieldValueErrors closes the form once BC/BU has finished, but its
+    // caller still goes on to the generated statement and AC/AU (XF200:1307–1317).
+    if (operation !== 'delete') this.normalizeRetainedValidationClose();
     if (action === 'check') return null;
     // BD/reference validation precedes confirmation; no caller can bypass this in a retained invocation.
     if (action === 'delete' && (!confirmDelete || !(await confirmDelete()))) return null;
@@ -3060,7 +3197,7 @@ export class RecordInvocation {
         this.rules,
         this.ctx.document,
         prepared,
-        'checked',
+        this.retained ? 'unchecked' : 'checked',
         undefined,
         undefined,
         operation === 'create'
@@ -3094,6 +3231,7 @@ export class RecordInvocation {
               },
             }
           : undefined,
+        this.retained?.onStatementRejected,
       ),
     );
     // UPDATE/DELETE close the existing Map; their physical SQL keys do not
@@ -3368,11 +3506,18 @@ export class RecordInvocation {
   // a different operation and deliberately overwrites the code (including DISPLAY).
   closed() {
     const returned = this.rules.returnMap();
-    if (returned.RETURN_CODE === '00') {
-      if (this.mode === 'EDIT') returned.RETURN_CODE = '21';
-      else if (this.mode === 'ADD' || this.mode === 'COPY') returned.RETURN_CODE = '11';
-    }
+    if (returned.RETURN_CODE === '00') returned.RETURN_CODE = this.passiveCloseCode();
     return returned;
+  }
+
+  passiveCloseCode() {
+    return this.mode === 'EDIT' ? '21' : this.mode === 'DISPLAY' ? '00' : '11';
+  }
+
+  private normalizeRetainedValidationClose() {
+    if (!this.retained || !this.closing) return;
+    const code = this.passiveCloseCode();
+    if (code !== '00') this.retainedRead(() => this.rules.normalizeRecordCloseCode(code));
   }
 
   cancelled() {
@@ -3434,6 +3579,10 @@ export async function readReportRecord(
   definition: ReportDefinition,
   parameters: ScriptParameters,
   scope: RecordValues,
+  nativeCatch?: (
+    stage: 'primary' | 'reference',
+    error: RuleScriptError | ReportStatementReadError,
+  ) => void,
 ): Promise<RecordValues | undefined> {
   context(db, fn.id);
   const table = reportReadTable(document, fn, definition);
@@ -3495,7 +3644,17 @@ export async function readReportRecord(
   const initial = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
-  const prepared = await rules.evaluateAsync(table, fn, initial, 'BR', '', undefined, scope);
+  let prepared: RecordValues;
+  try {
+    prepared = await rules.evaluateAsync(table, fn, initial, 'BR', '', undefined, scope);
+  } catch (error) {
+    if (!nativeCatch || !isOrdinaryScriptFault(error)) throw error;
+    nativeCatch('primary', error);
+    // fetchTableRecord returns directly to execute. It did not reach fetch,
+    // references or byte-field setup; the initialized/assigned cells survive.
+    rules.collectAfterScriptError(table, initial, scope);
+    return scope;
+  }
   // XF290:1795–1834 selects using getInternalValue after BR. Keep the
   // normalized SQL key separate from prepared raw field/virtual values.
   const internal = rules.reportValues(
@@ -3512,17 +3671,30 @@ export async function readReportRecord(
     )
   )
     fail('PDFの処理キーを入力してください。');
-  let row: ReturnType<typeof rawRecord>;
+  let row: ReturnType<typeof rawRecord> | undefined;
   try {
     // Bypass editable-record CHAR trimEnd: XF290 uses Java ASCII trim, not
     // JavaScript's Unicode whitespace removal, and DATE NULL leaves its component.
-    row = rawRecord(db, document, table, key, fn, keys);
+    row = nativeCatch
+      ? rules.listReadView(db, (view) => {
+          try {
+            return rawRecord(view, document, table, key, fn, keys, undefined, true);
+          } catch (error) {
+            if (error instanceof RecordReadMiss) return undefined;
+            throw error;
+          }
+        })
+      : rawRecord(db, document, table, key, fn, keys);
   } catch (error) {
-    // XF290:663–666: no primary row is ordinary close/01, not error-close/99.
-    // Keep this signal local to the lookup: BR/reference/script 404s are errors.
-    if (error instanceof StorageError && error.status === 404) return undefined;
+    // A missing row, unlike a failed statement, is the ordinary 01 exit.
+    if (nativeCatch && error instanceof ReportStatementReadError) {
+      nativeCatch('primary', error);
+      return scope;
+    }
+    if (!nativeCatch && error instanceof StorageError && error.status === 404) return undefined;
     throw error;
   }
+  if (!row) return undefined;
   const values = Object.fromEntries(
     table.fields.map((field) => [
       field.id,
@@ -3535,29 +3707,63 @@ export async function readReportRecord(
     ruleReferencePhases(document.tables.find((item) => item.id === fn.table)!),
   );
   if (unsupported !== undefined) fail('PDF読取ルールの実行段階は未対応です: ' + unsupported);
-  return runRuleStepsAsync(
-    rules,
-    referenceSteps(
-      db,
+  try {
+    await runRuleStepsAsync(
       rules,
-      document,
-      table,
-      values,
-      fn,
-      scope,
-      'AR',
-      values,
-      undefined,
-      scope,
-      undefined,
-      false,
-      true,
-      undefined,
-      [],
-      false,
-    ),
-  );
+      referenceSteps(
+        db,
+        rules,
+        document,
+        table,
+        values,
+        fn,
+        scope,
+        'AR',
+        values,
+        undefined,
+        scope,
+        undefined,
+        false,
+        true,
+        undefined,
+        [],
+        false,
+        undefined,
+        [],
+        false,
+        false,
+        undefined,
+        !!nativeCatch,
+      ),
+    );
+  } catch (error) {
+    if (
+      !nativeCatch ||
+      !(isOrdinaryScriptFault(error) || error instanceof ReportStatementReadError)
+    )
+      throw error;
+    nativeCatch('reference', error);
+    rules.collectAfterScriptError(table, values, scope);
+    // A caught reference fault exits that helper, not the outer header fetch.
+    rules.setupByteaTypes(scope);
+  }
+  return scope;
 }
+/** XF390:1051–1056 catches a rule exception around the whole table. A local
+ * catch never returns the buffered prefix as an apparently complete table. */
+export async function readBorrowedReportBlock(
+  args: Parameters<typeof readHeaderDetailReportBlock>,
+  onFault: (error: RuleScriptError) => void,
+): Promise<{ kind: 'table'; records: AppRecord[] } | { kind: 'caught' }> {
+  try {
+    return { kind: 'table', records: await readHeaderDetailReportBlock(...args) };
+  } catch (error) {
+    if (!isOrdinaryScriptFault(error)) throw error;
+    onFault(error);
+    return { kind: 'caught' };
+  }
+}
+
 /** XF390:818–1018: each block owns a retained column scope; BR runs per source row,
  * then AR/reference phases, then reference/virtual ordering. No terminal empty AR. */
 export async function readHeaderDetailReportBlock(
@@ -3945,7 +4151,7 @@ export class HeaderInvocation {
   private pages = new Map<string, AppPage>();
   /** Paging is presentation of a completed native listing, never a second read. */
   private allPages = new Map<string, AppPage>();
-  private readSnapshots = new Map<string, ListReadSnapshot>();
+  private readSnapshots = new Map<string, BorrowedListCursor>();
   /** XF300 owns one column binding set per tab, not one cell set per fetched row. */
   private detailScopes = new Map<string, RecordValues>();
   /** Checkbox marks per tab, like the original per-tab row models. */
@@ -3969,6 +4175,9 @@ export class HeaderInvocation {
   private keyInputValues: RecordValues = {};
   private ownsKeyInputMap = false;
   closedAtEntry = false;
+  /** Missing/cancelled keys call closeFunction; cancelWithMessage only sets isClosing. */
+  closedByKeyInput = false;
+  skipInitialDisplay = false;
 
   get hasHeader() {
     return !!this.header;
@@ -4018,7 +4227,7 @@ export class HeaderInvocation {
   }
 
   close() {
-    for (const snapshot of this.readSnapshots.values()) snapshot.clear();
+    for (const snapshot of this.readSnapshots.values()) snapshot.image.clear();
     this.readSnapshots.clear();
     this.rules.close();
   }
@@ -4063,7 +4272,7 @@ export class HeaderInvocation {
   }
 
   private closeEntry() {
-    this.closedAtEntry = true;
+    this.closedByKeyInput = this.closedAtEntry = true;
     this.rules.mergeReturnMap({ RETURN_CODE: '01' });
   }
 
@@ -4164,7 +4373,9 @@ export class HeaderInvocation {
 
   async open() {
     await this.read();
-    if (this.closedAtEntry || (this.native && !this.header && !this.unloadedAfterCatch)) return '';
+    this.skipInitialDisplay = this.closedAtEntry;
+    if (this.skipInitialDisplay || (this.native && !this.header && !this.unloadedAfterCatch))
+      return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -4175,7 +4386,7 @@ export class HeaderInvocation {
     // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
-    if (this.native && this.header && !this.nullCatch) this.loadTreeOffers();
+    if (this.native) this.loadTreeOffers();
     return this.rules.consumeInitialMessage() ?? '';
   }
 
@@ -4199,26 +4410,57 @@ export class HeaderInvocation {
     const fields = [...new Set([...tree.upper, ...tree.child, ...order.map(({ field }) => field)])];
     if (fields.some((id) => !relation.fields.some((field) => field.id === id && !field.virtual)))
       fail('構成ツリーの項目定義を確認してください。');
-    const rows = this.rules.listReadView(this.db, (db) => {
+    const args = this.rules.parameterMap();
+    // Unlike fetchHeaderRecord, structure lookup prefers a present bare key.
+    const rootKey = keys.map((field) => {
+      const value = Object.hasOwn(args, field.id)
+        ? args[field.id]
+        : args[table.id + '.' + field.id];
+      return value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value);
+    });
+    if (rootKey.some((value) => value === null)) return;
+    const nodes = this.rules.listReadView(this.db, (db) => {
       assertRuntimeReadFields(db, document, relation, fields);
+      assertRuntimeReadFields(
+        db,
+        document,
+        table,
+        keys.map(({ id }) => id),
+      );
+      const header = db.prepare(
+        `SELECT ${keys.map(({ id }) => quote(id)).join(',')} FROM ${referenceTable(db, document, table)} WHERE ${keys.map(({ id }) => quote(id) + ' = ?').join(' AND ')} LIMIT 1`,
+      );
+      header.setReadBigInts(true);
+      const findHeader = (values: (string | null)[]) => {
+        if (values.some((value) => value === null)) return undefined;
+        return header.get(
+          ...keys.map((field, index) =>
+            boundValue(table, field.id, headerKeySqlValue(field, values[index]!)),
+          ),
+        );
+      };
+      if (!findHeader(rootKey)) return [];
       const select =
         db.prepare(`SELECT ${tree.child.map(quote).join(',')} FROM ${referenceTable(db, document, relation)}
         WHERE ${tree.upper.map((id) => quote(id) + ' = ?').join(' AND ')}${order.length ? ' ORDER BY ' + order.map(({ field, descending }) => quote(field) + (descending ? ' DESC' : ' ASC')).join(',') : ''} LIMIT 1001`);
       select.setReadBigInts(true);
-      return select.all(
-        ...tree.upper.map((id, index) =>
-          boundValue(relation, id, this.headerValues[table.id + '.' + keys[index]!.id] ?? null),
-        ),
+      const rows = select.all(
+        ...tree.upper.map((id, index) => boundNativeValue(relation, id, rootKey[index]!)),
       );
+      if (rows.length > 1000) fail('構成ツリーは1000件までです。');
+      return rows.flatMap((row) => {
+        const node = findHeader(tree.child.map((id) => wire(row[id], true)));
+        // Native setup only creates nodes when the corresponding header exists.
+        return node
+          ? [
+              Object.fromEntries(
+                keys.map((field) => [field.id, wire(node[field.id], field.type === 'CHAR')]),
+              ),
+            ]
+          : [];
+      });
     });
-    if (rows.length > 1000) fail('構成ツリーは1000件までです。');
-    for (const row of rows)
-      this.treeNodes.set(
-        randomUUID(),
-        Object.fromEntries(
-          keys.map((field, index) => [field.id, wire(row[tree.child[index]!], true)]),
-        ),
-      );
+    for (const keys of nodes) this.treeNodes.set(randomUUID(), keys);
   }
 
   async selectTreeNode(id: string) {
@@ -4269,7 +4511,7 @@ export class HeaderInvocation {
   private clearTab(id: string) {
     this.pages.delete(id);
     this.allPages.delete(id);
-    this.readSnapshots.get(id)?.clear();
+    this.readSnapshots.get(id)?.image.clear();
     this.readSnapshots.delete(id);
     this.checked.delete(id);
   }
@@ -4468,7 +4710,7 @@ export class HeaderInvocation {
     const code = String(result.RETURN_CODE ?? '00');
     if (['10', '20', '30'].includes(code)) {
       await this.read();
-      if (this.closedAtEntry) return true;
+      if (this.native ? this.closedByKeyInput : this.closedAtEntry) return true;
       await this.listTab(this.tab);
     }
     if (result.RETURN_TO != null) {
@@ -4808,12 +5050,13 @@ export class HeaderInvocation {
       this.unloadedAfterCatch,
     );
     if (!continuation) {
-      this.readSnapshots.get(this.tab)?.clear();
-      this.readSnapshots.set(this.tab, new ListReadSnapshot());
+      this.readSnapshots.get(this.tab)?.image.clear();
+      this.readSnapshots.set(this.tab, { image: new ListReadSnapshot() });
     }
+    const image = this.readSnapshots.get(this.tab);
     const readQuery = {
       ...query,
-      readSnapshot: this.readSnapshots.get(this.tab),
+      readSnapshot: this.native ? undefined : image?.image,
       more: query.more === true || query.more === 'true',
       offset: 0,
       parameters: JSON.stringify(filters),
@@ -4840,7 +5083,12 @@ export class HeaderInvocation {
           'AR',
           undefined,
           false,
-          { primaryAccepted: () => primaryAccepted++, scope },
+          {
+            primaryAccepted: () => primaryAccepted++,
+            scope,
+            freeze: !!this.native,
+            image: this.native && pagedRead ? image : undefined,
+          },
         ),
       );
       records.push(...block.records);
@@ -4939,7 +5187,10 @@ export class HeaderInvocation {
       message,
       options: [],
       fields: [],
-      header: this.header,
+      header:
+        this.native && this.header
+          ? { ...this.header, values: { ...this.header.values, ...this.headerScope } }
+          : this.header,
       tabs: this.tabs,
       tab: this.tab,
       rowMode: detail ? headerRowMode(detail) : 'none',
@@ -4978,7 +5229,7 @@ export class HeaderInvocation {
       (action.startsWith('CALL(') && ['10', '20'].includes(code))
     ) {
       await this.read();
-      if (this.closedAtEntry) return true;
+      if (this.native ? this.closedByKeyInput : this.closedAtEntry) return true;
       // Original HEADER-20/CALL-10/20 loop: every readable tab re-lists now; the rest are
       // cleared (rows dropped) and wait for the search button.
       for (const [index, tab] of this.tabs.entries()) {
@@ -4987,8 +5238,8 @@ export class HeaderInvocation {
       }
       // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
       // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
-      if (!this.nullCatch) this.rules.mergeReturnMap({ RETURN_CODE: code });
-      if (this.native && action === 'HEADER' && !this.nullCatch) this.loadTreeOffers();
+      if (this.native && action === 'HEADER') this.loadTreeOffers();
+      this.rules.mergeReturnMap({ RETURN_CODE: code });
     } else if (action === 'ADD' && code === '10') {
       // Original ADD-10 refreshes only the selected tab, or clears it when deferred.
       if (this.shouldList(this.detailIndex(this.tab))) await this.listTab(this.tab);
@@ -5020,13 +5271,15 @@ function detailCondition(
   return {
     sql: mapping.map((pair) => quote(pair.detail) + ' = ?').join(' AND '),
     params: mapping.map((pair) => {
-      let value = values[headerTable.id + '.' + pair.header];
-      if (value == null) {
-        const field = initialized && headerTable.fields.find((field) => field.id === pair.header);
-        if (!field) fail('見出しと明細のキー対応を確認してください。');
-        value = initializedHeaderKey(field);
-      }
-      return boundValue(table, pair.detail, value);
+      const value = values[headerTable.id + '.' + pair.header];
+      if (value != null) return boundValue(table, pair.detail, value);
+      const field = initialized && headerTable.fields.find((field) => field.id === pair.header);
+      const child =
+        field && table.fields.find((field) => field.id === pair.detail && !field.virtual);
+      if (!field || !child) fail('見出しと明細のキー対応を確認してください。');
+      const operand = initializedHeaderSearchValue(field, child);
+      // An equality search against SQL NULL matches no rows, even on a NOT NULL key.
+      return operand === null ? null : boundValue(table, pair.detail, operand);
     }),
   };
 }
@@ -5133,6 +5386,387 @@ export function writeApplicationRecord(
     );
   });
 }
+type SyncRecordOperation = 'create' | 'update' | 'delete';
+export type SyncRecordOutcome =
+  | { kind: 'closed'; returnMap: ScriptParameters }
+  | { kind: 'checkpoint-conflict'; conflict: WorkspaceMergeConflict }
+  | {
+      kind: 'action';
+      value: { kind: 'written'; record: AppRecord | null; returnMap: ScriptParameters };
+      receipt: WorkspaceCommitReceipt;
+    };
+
+type DirectRecordOwner = SyncReadOwner & {
+  authorizeRetry: (functionId: string) => void;
+  bindView: (view: DatabaseSync) => () => void;
+};
+
+function recordDelivery<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+/** One-shot direct XF200 bindings. Keep an interrupted checkpoint
+ * and its exact request behind the authenticated host registration. */
+export function openSyncRecordOwner(
+  ownership: DirectRecordOwner,
+  functionId: string,
+  onCommit: () => void,
+) {
+  type Turn = {
+    operation: SyncRecordOperation;
+    input: RecordWrite;
+    delivery: ReturnType<typeof recordDelivery<SyncRecordOutcome>>;
+    parked?: () => void;
+  };
+  const turns = new Map<string, Turn>();
+  let active: Turn | undefined;
+  return Object.freeze({
+    projectId: ownership.coordinator.session.projectId,
+    definitionId: ownership.coordinator.session.definitionId,
+    definitionRevision: ownership.coordinator.session.definitionRevision,
+    functionId,
+    run(
+      operation: SyncRecordOperation,
+      id: string,
+      input: RecordWrite,
+      retry = false,
+    ): Promise<SyncRecordOutcome> {
+      ownership.authorize(functionId);
+      const prior = turns.get(id);
+      if (prior) {
+        if (prior.operation !== operation || !isDeepStrictEqual(prior.input, input))
+          throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+        if (retry) {
+          ownership.authorizeRetry(functionId);
+          prior.parked?.();
+        }
+        return prior.delivery.promise;
+      }
+      if (retry || active || turns.size >= 128)
+        throw new StorageError('単票の操作を続行できません。', 409);
+      const request = structuredClone(input);
+      const turn: Turn = {
+        operation,
+        input: request,
+        delivery: recordDelivery<SyncRecordOutcome>(),
+      };
+      turns.set(id, turn);
+      active = turn;
+      const settle = (result: SyncRecordOutcome | Error) => {
+        active = undefined;
+        if (result instanceof Error) turn.delivery.reject(result);
+        else turn.delivery.resolve(result);
+      };
+      void runSyncRecordWrite(
+        ownership,
+        functionId,
+        operation,
+        request,
+        onCommit,
+        (conflict, retryCheckpoint) => {
+          const continuation = recordDelivery<TransactionCheckpointOutcome>();
+          turn.parked = () => {
+            const outcome = retryCheckpoint();
+            if (outcome.kind === 'refused')
+              throw new StorageError('単票の確定を再開できません。', 409);
+            turn.parked = undefined;
+            turn.delivery = recordDelivery<SyncRecordOutcome>();
+            continuation.resolve(outcome);
+          };
+          turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
+          return continuation.promise;
+        },
+      ).then(settle, (error) => settle(error instanceof Error ? error : terminalHostError(error)));
+      return turn.delivery.promise;
+    },
+  });
+}
+
+async function runSyncRecordWrite(
+  ownership: DirectRecordOwner,
+  functionId: string,
+  operation: SyncRecordOperation,
+  input: RecordWrite,
+  onCommit: () => void,
+  park: (
+    conflict: WorkspaceMergeConflict,
+    retry: () => TransactionCheckpointOutcome,
+  ) => Promise<TransactionCheckpointOutcome>,
+): Promise<SyncRecordOutcome> {
+  const { coordinator } = ownership;
+  const loan = coordinator.borrow(randomUUID());
+  if (loan.kind !== 'owned') throw new StorageError('単票の取引を開始できません。', 409);
+  const { owner } = loan;
+  let pinned: DatabaseSync | undefined;
+  let rules: RuleExecution | undefined;
+  let projection: RegisteredOfferProjection | undefined;
+  let unbind: (() => void) | undefined;
+  const check = (view: DatabaseSync) => {
+    ownership.authorize(functionId);
+    const session = runtimeSession(view);
+    const expected = coordinator.session;
+    if (
+      !view.isOpen ||
+      !view.isTransaction ||
+      (pinned && pinned !== view) ||
+      session.id !== expected.sessionId ||
+      session.document !== expected.definitionId ||
+      session.revision !== expected.definitionRevision ||
+      TableEvaluators.inOperation(view) ||
+      operatorStatementTurn(view)
+    )
+      throw terminalHostError(new Error('Direct XF200 has an invalid Session view.'));
+    authorizeConnection(view);
+  };
+  const withView = <T>(read: (view: DatabaseSync) => T) =>
+    coordinator.manual(owner, (view) => {
+      try {
+        check(view);
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+      return read(view);
+    });
+  const rewind = () => {
+    withView(assertTransactionCheckpointAllowed);
+    const outcome = coordinator.rewind(owner);
+    if (outcome.kind !== 'rewound')
+      throw terminalHostError(new Error('Direct XF200 rewind failed.'));
+    withView(() => {});
+  };
+  const releaseView = () => {
+    unbind?.();
+    if (coordinator.activeEpoch(owner) && coordinator.retire(owner).kind !== 'returned')
+      throw terminalHostError(new Error('Direct XF200 could not return its borrow.'));
+  };
+  const checkpoint = async (explicit: boolean) => {
+    withView(assertTransactionCheckpointAllowed);
+    let outcome = coordinator.checkpoint(
+      owner,
+      randomUUID(),
+      explicit
+        ? { kind: 'explicit', permitted: true }
+        : { kind: 'native-automatic', decision: 'commit' },
+    );
+    while (outcome.kind === 'merge-conflict') {
+      const conflict = outcome;
+      outcome = await park(conflict, () =>
+        coordinator.retryCheckpoint(owner, randomUUID(), conflict, (view) => {
+          check(view);
+          assertTransactionCheckpointAllowed(view);
+          return true;
+        }),
+      );
+    }
+    if (outcome.kind === 'terminal' && outcome.receipt) onCommit();
+    if (outcome.kind !== 'committed')
+      throw terminalHostError(
+        outcome.kind === 'terminal'
+          ? (('cause' in outcome.fault ? outcome.fault.cause : undefined) ??
+              new Error('Direct XF200 checkpoint failed.'))
+          : new Error('Direct XF200 checkpoint refused.'),
+      );
+    onCommit();
+    withView(() => {});
+    return outcome.receipt;
+  };
+  let closing = false;
+  const receiver = new OwnerClose(
+    'XF200',
+    () => {
+      closing = true;
+    },
+    { coordinator, owner },
+  );
+  const initialCode = operation === 'create' ? '11' : operation === 'update' ? '21' : '00';
+  let dispatched = false;
+  let validationRefusal = false;
+  try {
+    const { db, ctx } = withView((view) => {
+      assertTransactionCheckpointAllowed(view);
+      unbind = ownership.bindView(view);
+      pinned = view;
+      const ctx = context(view, functionId);
+      if (ctx.fn.type !== 'XF200') fail('この機能は単票編集ではありません。');
+      assertMainWrite(view, ctx.document.id, ctx.table, 'XF200');
+      return { db: view, ctx };
+    });
+    projection = new RegisteredOfferProjection(coordinator, owner, ctx.document);
+    const vm = (rules = directRecordRules(
+      db,
+      ctx.document,
+      functionId,
+      {
+        ...input.key,
+        INSTANCE_MODE: operation === 'create' ? 'ADD' : operation === 'update' ? 'EDIT' : 'INQ',
+      },
+      initialCode,
+      receiver,
+      projection,
+      withView,
+      () => {},
+    ));
+    await vm.enableAsync(async ({ action, args }) => {
+      withView(() => {});
+      switch (action) {
+        case 'commit':
+          vm.preflightDirectRecordReturn();
+          await checkpoint(true);
+          return null;
+        case 'rollback':
+          rewind();
+          return null;
+        case 'cancel':
+          if (args[0] !== '') break;
+          closing = true;
+          return initialCode === '00' ? '01' : initialCode;
+        case 'status':
+        case 'log':
+          return null;
+      }
+      throw terminalHostError(new Error('Unported direct XF200 control: ' + action));
+    });
+    withView(() => {});
+    const closeWithFault = (error: Error) => {
+      rewind();
+      vm.signalOwnerClose(receiver, { origin: 'native-catch', error });
+    };
+    const close = (): SyncRecordOutcome => {
+      const { returnMap } = vm.snapshotMaps(true);
+      validateReturnMap(returnMap, functionId);
+      return { kind: 'closed', returnMap };
+    };
+    let persisting = false;
+    let rejected = false;
+    let row: AppRecord | null;
+    try {
+      const prepared = await runRuleStepsAsync(
+        vm,
+        prepareWriteSteps(
+          db,
+          vm,
+          ctx,
+          operation,
+          input,
+          {},
+          {},
+          false,
+          false,
+          false,
+          () => {
+            dispatched = true;
+            return () => {};
+          },
+          undefined,
+          undefined,
+          (error) => {
+            if (!isOrdinaryScriptFault(error)) throw error;
+            closeWithFault(error);
+          },
+        ),
+      );
+      persisting = true;
+      row = await runRuleStepsAsync(
+        vm,
+        persistWriteSteps(
+          db,
+          vm,
+          ctx.document,
+          prepared,
+          'unchecked',
+          undefined,
+          undefined,
+          operation === 'create'
+            ? {
+                publish: (values) =>
+                  vm.mergeReturnMap(
+                    Object.fromEntries(
+                      functionKeyFields(ctx.fn, ctx.table).map((key) => [key, values[key] ?? null]),
+                    ),
+                  ),
+              }
+            : undefined,
+          (error) => {
+            rejected = true;
+            closeWithFault(error);
+          },
+        ),
+      );
+    } catch (error) {
+      if (isOrdinaryScriptFault(error)) {
+        closeWithFault(error);
+        return close();
+      }
+      if (
+        !persisting &&
+        !isTerminalHostError(error) &&
+        error instanceof StorageError &&
+        [404, 409, 422].includes(error.status)
+      ) {
+        if (dispatched) rewind();
+        if (closing) return close();
+        validationRefusal = true;
+        throw error;
+      }
+      throw terminalHostError(error);
+    }
+    if (closing) {
+      if (!rejected) rewind();
+      return close();
+    }
+    let current: AppRecord | null = null;
+    if (row) {
+      try {
+        current = record(
+          db,
+          ctx.document,
+          ctx.table,
+          rawRecord(db, ctx.document, ctx.table, row.key),
+        );
+      } catch (error) {
+        if (!(error instanceof RecordReadMiss)) throw terminalHostError(error);
+      }
+    }
+    const returnMap = vm.preflightDirectRecordReturn();
+    const receipt = await checkpoint(false);
+    // Do not run guest code or validate an obsolete success slot after settlement.
+    const code = operation === 'create' ? '10' : operation === 'update' ? '20' : '30';
+    return {
+      kind: 'action',
+      value: { kind: 'written', record: current, returnMap: { ...returnMap, RETURN_CODE: code } },
+      receipt,
+    };
+  } catch (error) {
+    if (
+      (isTerminalHostError(error) || (dispatched && !validationRefusal)) &&
+      coordinator.activeEpoch(owner)
+    ) {
+      const failure = coordinator.failOwner(owner, { kind: 'failed', cause: error });
+      if (failure.kind === 'terminal' && failure.cleanup !== undefined)
+        throw terminalHostError(
+          new AggregateError([error, failure.cleanup], 'Direct XF200 fault cleanup failed.'),
+        );
+    }
+    throw error;
+  } finally {
+    try {
+      rules?.close();
+    } finally {
+      try {
+        projection?.close();
+      } finally {
+        releaseView();
+      }
+    }
+  }
+}
+
 type WriteContext = ReturnType<typeof context>;
 export type PreparedWrite = {
   table: ModelTable;
@@ -5236,6 +5870,7 @@ function* prepareWriteSteps(
   checkBeforeRollback?: AppRecord,
   onRetainedReferenceFault?: (error: unknown) => void,
   deferWriteKeys = false,
+  projectRecordState?: <T>(work: () => T) => T,
 ): RuleSteps<PreparedWrite> {
   const { document, revision: definitionRevision, fn, table } = ctx;
   assertMainWrite(db, document.id, table, fn.type);
@@ -5293,7 +5928,10 @@ function* prepareWriteSteps(
     // complete script group, not just after AR(). Same-phase clearing remains
     // valid; a later group cannot erase an earlier veto on this attempt.
     // Detail groups count their own columns, never the shared header cells.
-    for (const [source, state] of Object.entries(offeredStates(rules, current)))
+    const states = () => offeredStates(rules, current);
+    for (const [source, state] of Object.entries(
+      projectRecordState ? projectRecordState(states) : states(),
+    ))
       if (ownedAliases.has(source.split('.')[0]!) && state.invalid && !phaseFailures.has(source))
         phaseFailures.set(source, state.error || '入力を確認してください。');
   };
@@ -5347,7 +5985,11 @@ function* prepareWriteSteps(
   for (const [source, message] of phaseFailures) rules.setFieldError(scope, source, message);
   // Aggregate validation has a separate summary boundary. XF200 must refuse
   // before CHECK/persistence even if AR() cleared every current field error.
-  if (fn.type === 'XF200') rules.assertValid(scope, table);
+  if (fn.type === 'XF200') {
+    const validate = () => rules.assertValid(scope, table);
+    if (projectRecordState) projectRecordState(validate);
+    else validate();
+  }
   values = Object.fromEntries(
     table.fields.map((field) => [field.id, scope[table.id + '.' + field.id] ?? null]),
   );
@@ -5536,7 +6178,7 @@ function* persistWriteSteps(
   onConstraint?: (error: Error) => void,
   rewound?: { current: AppRecord | undefined },
   insertEvents?: {
-    assignGenerated: (generated: RecordValues) => RecordValues;
+    assignGenerated?: (generated: RecordValues) => RecordValues;
     publish: (values: RecordValues) => void;
   },
   onRetainedRejection?: (error: Error) => void,
@@ -5598,7 +6240,9 @@ function* persistWriteSteps(
     );
     values = { ...values, ...generated };
     values = { ...values, ...normalized(table, values) };
-    validateFieldChoices(db, document, table, values, [], !!insertEvents);
+    // Direct writes only publish their SQL carriers; the retained form has
+    // live components and supplies the generated-value setter as well.
+    validateFieldChoices(db, document, table, values, [], !!insertEvents?.assignGenerated);
     validateReferences(db, document, table, { ...scope, ...values });
     // Retained XF310 already checked the whole draft. A collision introduced
     // by generation or an earlier after-rule belongs to the actual INSERT
@@ -5625,7 +6269,13 @@ function* persistWriteSteps(
     if (onRetainedRejection && (isTerminalHostError(error) || !db.isTransaction))
       throw terminalHostError(error);
     const reject = onRetainedRejection ?? onConstraint;
-    if (reject && isGeneratedConstraint(error)) {
+    if (
+      reject &&
+      (isGeneratedConstraint(error) ||
+        (fn.type === 'XF200' &&
+          onRetainedRejection &&
+          error instanceof GeneratedUpdateCounterError))
+    ) {
       reject(error);
       return null;
     }
@@ -6487,6 +7137,8 @@ export function openSyncAggregateOwner(
         return result;
       };
       return Object.freeze({
+        projectId: ownership.coordinator.session.projectId,
+        functionId,
         offer: readOffer,
         resume(reply: OwnedAggregateApprovalReply): SyncAggregateOutcome {
           lease.authorize();
@@ -6500,6 +7152,7 @@ export function openSyncAggregateOwner(
           action: 'check' | 'save',
           requestId: string,
           input: AggregateWrite,
+          recoverOnly = false,
         ): SyncAggregateOutcome {
           lease.authorize();
           const prior = turns.get(requestId);
@@ -6508,7 +7161,7 @@ export function openSyncAggregateOwner(
               throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
             return prior.result;
           }
-          if (blocked || removal || ended || turns.size >= 128)
+          if (recoverOnly || blocked || removal || ended || turns.size >= 128)
             throw new StorageError('一括編集の操作を続行できません。', 409);
           const request = structuredClone(input);
           if (action === 'check' && request.rows.some((row) => row.operation === 'delete')) {
@@ -6519,7 +7172,9 @@ export function openSyncAggregateOwner(
               request.rows.some((row) => row.operation === 'create')
             )
               throw new StorageError('この同期編集では明細削除を確認できません。', 422);
-            const next = directRemovalContinuation(frame, lease, ending);
+            const next = directRemovalContinuation(frame, lease, ending, () => {
+              staged = frame.restore();
+            });
             const result = next.start(request);
             removal = next;
             removalAttempt = requestId;
@@ -6570,7 +7225,9 @@ function directRemovalContinuation(
   frame: AggregateFrame,
   lease: SyncOwnedLease,
   ending: Parameters<AggregateFrame['runDirectWrite']>[2],
+  stageOffer: () => void,
 ) {
+  let rowNumbers: number[];
   let batch: ReturnType<AggregateFrame['prepareRetainedRemovalBatch']>;
   let input: AggregateWrite;
   let cursor = 0;
@@ -6618,8 +7275,9 @@ function directRemovalContinuation(
     const offer: OwnedAggregateApproval = {
       ...step,
       kind: 'removal-approval',
-      rowNumber: input.rows.slice(0, index + 1).filter(({ operation }) => operation !== 'delete')
-        .length,
+      // The editor still displays the submitted grid during all approvals.
+      // Previously approved rows were already hidden when this CHECK began.
+      rowNumber: rowNumbers[index]!,
     };
     pending = { row, offer };
     return { step, value: offer };
@@ -6647,8 +7305,15 @@ function directRemovalContinuation(
           (admitted) => {
             batch = admitted;
             input = batch.input;
-            if (!batch.indices.length)
-              return frame.runDirectWrite('check', input, ending, batch.check);
+            if (!batch.indices.length) {
+              const result = frame.runDirectWrite('check', input, ending, batch.check);
+              if (!ending.isClosed()) stageOffer();
+              return result;
+            }
+            let visible = 0;
+            rowNumbers = input.rows.map(({ operation }) =>
+              operation === 'delete' ? 0 : ++visible,
+            );
             return prepareRow();
           },
         ),

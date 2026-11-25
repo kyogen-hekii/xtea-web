@@ -26,6 +26,7 @@ import {
   aggregateWriteSchema,
   ownedAggregateApprovalReplySchema,
   type AggregateWrite,
+  type RecordWrite,
   type ModelDocument,
   type ModelFunction,
   aggregateAdditionSchema,
@@ -122,10 +123,14 @@ function retainedJsonBody<T extends z.ZodType>(schema: T) {
 /** Pre-cookie ownership guard for an authenticated runtime principal. */
 export function runtimeRetainedGuard(
   service: RuntimePresentationService,
+  privateRecordPatch = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
-    if (principal.role === 'runtime' && !isRuntimeDirectRoute(principal, c.req.method, c.req.url)) {
+    if (
+      principal.role === 'runtime' &&
+      !isRuntimeDirectRoute(principal, c.req.method, c.req.url, privateRecordPatch)
+    ) {
       const cookie = getCookie(c, 'xtea-runtime');
       const tab = c.req.header('X-Xtea-Tab');
       if (
@@ -278,7 +283,15 @@ export function createApp(
       functionId: string,
       searchId: string,
     ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
-    /** Private host registration. No shipped server installs a resolver. */
+    /** Host injection only. No shipped resolver or client header grants an owner. */
+    directRecord?: (
+      project: string,
+      client: string,
+      functionId: string,
+      authorize: () => void,
+    ) => ReturnType<ProjectStore['openApplicationRecordOnOwner']> | undefined;
+    /** Private host registration keyed by exact project, authenticated client (including tab),
+     * and function. No shipped server installs a resolver. */
     directAggregate?: (
       project: string,
       client: string,
@@ -318,14 +331,21 @@ export function createApp(
     prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
   });
   const runtimePresentation = new RuntimePresentationService(store, functions);
-  const directAggregate = (c: Context<ApplicationEnvironment>) =>
-    c.get('principal').role === 'owner'
-      ? options.directAggregate?.(
-          c.req.param('id')!,
-          c.get('runtimeClient'),
-          c.req.param('functionId')!,
-        )
-      : undefined;
+  // A lease cannot migrate to another tab, owner, or search. Keep the first
+  // trusted binding with the lease, without retaining dead lease objects.
+  const bypassBindings = new WeakMap<object, string>();
+  const directAggregate = (c: Context<ApplicationEnvironment>) => {
+    if (c.get('principal').role !== 'owner') return;
+    const project = c.req.param('id')!;
+    const fn = c.req.param('functionId')!;
+    const registered = options.directAggregate?.(project, c.get('runtimeClient'), fn);
+    if (
+      registered?.owner.projectId === project &&
+      registered.owner.functionId === fn &&
+      registered.fn.id === fn
+    )
+      return registered;
+  };
   const requireDirectRegistration = (c: Context<ApplicationEnvironment>) => {
     if (c.req.header('x-xtea-aggregate-owner') !== undefined)
       throw new StorageError('表示された同期編集の登録は終了しています。', 409);
@@ -348,8 +368,85 @@ export function createApp(
     }
     const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
     if (!attempt.success) throw new StorageError('一括編集の操作IDが必要です。', 422);
-    const result = registered.owner.run(action, attempt.data, input);
+    const result = registered.owner.run(
+      action,
+      attempt.data,
+      input,
+      c.req.header('x-xtea-aggregate-recover') === '1',
+    );
     return ownedAggregateWritePresentation(result, registered.document, registered.fn);
+  };
+  const ownedRecord = async (
+    c: Context<ApplicationEnvironment>,
+    operation: 'create' | 'update' | 'delete',
+    input: RecordWrite,
+  ) => {
+    if (!options.directRecord) return; // Public handlers have never interpreted these headers.
+    const project = c.req.param('id')!;
+    const functionId = c.req.param('functionId')!;
+    const client = c.get('runtimeClient');
+    const principal = c.get('principal');
+    const authorize = () => {
+      if (!functions.authorize(principal, project, functionId, client))
+        throw new StorageError('この機能の実行は許可されていません。', 401);
+    };
+    const attempt = c.req.header('x-xtea-record-attempt');
+    const retry = c.req.header('x-xtea-record-retry');
+    const registered = options.directRecord(project, client, functionId, authorize);
+    if (
+      !registered ||
+      registered.projectId !== project ||
+      registered.functionId !== functionId ||
+      registered.client !== client
+    ) {
+      if (attempt !== undefined || retry !== undefined)
+        throw new StorageError('同期単票の登録は終了しています。', 409);
+      return;
+    }
+    const registration = store.authorizationDefinition(project);
+    if (
+      registration?.revision !== registered.definitionRevision ||
+      registration.document.id !== registered.definitionId ||
+      input.definitionRevision !== registered.definitionRevision
+    )
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const id = z.uuid().safeParse(attempt);
+    if (!id.success || (retry !== undefined && retry !== '1'))
+      throw new StorageError('単票の操作IDを確認してください。', 422);
+    const run = () => registered.run(operation, id.data, input, retry === '1');
+    const result = await (principal.role === 'runtime'
+      ? runtimePresentation.writeRecordOnOwner(
+          principal,
+          project,
+          client,
+          functionId,
+          registered.definitionRevision,
+          run,
+        )
+      : run());
+    if (result.kind === 'checkpoint-conflict')
+      return c.json(
+        {
+          kind: 'checkpoint-conflict' as const,
+          error: '確定できませんでした。未確定の変更は保持されています。',
+        },
+        409,
+      );
+    if (result.kind === 'closed') {
+      const code = result.returnMap.RETURN_CODE;
+      return c.json(
+        {
+          kind: 'closed' as const,
+          error: '単票の処理を終了しました。保存完了としては扱いません。',
+          ...(['01', '11', '21', '99'].some((known) => known === code) ? { returnCode: code } : {}),
+        },
+        409,
+      );
+    }
+    if (!result.receipt) throw new Error('Missing direct record write receipt.');
+    return operation === 'delete'
+      ? c.json({ deleted: true as const })
+      : c.json({ record: result.value.record }, operation === 'create' ? 201 : 200);
   };
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
@@ -403,11 +500,11 @@ export function createApp(
   });
   // All API routes, including sub-apps and unknown paths, pass this boundary
   // before runtime cookies, request bodies or project stores are touched.
-  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions);
+  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions, !!options.directRecord);
   app.use('/api/*', admit);
   // Defense in depth: runtime admission and this independent middleware both
   // enforce the exact project-route allowlist before any allocation.
-  app.use('/api/*', runtimeProjectAllowlist());
+  app.use('/api/*', runtimeProjectAllowlist(!!options.directRecord));
   // A supplied runtime label must never be accepted under an owner cookie on
   // any API path, including project creation or other control-plane routes.
   app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
@@ -427,6 +524,7 @@ export function createApp(
     'aggregate/row',
     'aggregate/add',
     'aggregate/check',
+    ...(options.directAggregate ? ['aggregate/check/approval'] : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -467,7 +565,7 @@ export function createApp(
     });
   // The runtime cookie is not an identity. Prove exact tab ownership before
   // allocating/replacing it.
-  const retainedGuard = runtimeRetainedGuard(runtimePresentation);
+  const retainedGuard = runtimeRetainedGuard(runtimePresentation, !!options.directRecord);
   app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
   app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
   const standardLimit = bodyLimit({
@@ -565,7 +663,10 @@ export function createApp(
             : (/^\/api\/projects\/[^/]+\/execute\/[^/]+\/(?:aggregate(?:\/check)?|records)$/.test(
                   c.req.path,
                 ) &&
-                  ['PUT', 'POST'].includes(c.req.method)) ||
+                  (['PUT', 'POST'].includes(c.req.method) ||
+                    (!!options.directRecord &&
+                      c.req.method === 'PATCH' &&
+                      c.req.path.endsWith('/records')))) ||
                 (/^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+\/(?:reply|output\/excel)$/.test(
                   c.req.path,
                 ) &&
@@ -794,7 +895,34 @@ export function createApp(
   );
   // The merged value exposes both small sub-apps on the main web client.
   const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);
+  // Keep private method/path pairs out of the production router. Their RPC
+  // shape is still available to the trusted, host-injected editor.
+  const approvalRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/check/approval',
+    async (c, next) => {
+      if (!directAggregate(c)) return c.notFound();
+      return next();
+    },
+    jsonBody(ownedAggregateApprovalReplySchema),
+    (c) => {
+      const registered = directAggregate(c);
+      if (!registered) return c.notFound();
+      const result = ownedAggregateWritePresentation(
+        registered.owner.resume(c.req.valid('json')),
+        registered.document,
+        registered.fn,
+      );
+      return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+    },
+  );
+  const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
+    '/api/projects/:id/execute/:functionId/records',
+    jsonBody(recordWriteSchema),
+    async (c) => (await ownedRecord(c, 'update', c.req.valid('json'))) ?? c.notFound(),
+  );
   return appWithSyntax
+    .route('/', options.directAggregate ? approvalRoutes : new Hono<ApplicationEnvironment>())
+    .route('/', options.directRecord ? recordPatchRoutes : new Hono<ApplicationEnvironment>())
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
     .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>
@@ -1405,24 +1533,6 @@ export function createApp(
         );
       },
     )
-    .post(
-      '/api/projects/:id/execute/:functionId/aggregate/check/approval',
-      async (c, next) => {
-        if (!directAggregate(c)) return c.notFound();
-        return next();
-      },
-      jsonBody(ownedAggregateApprovalReplySchema),
-      (c) => {
-        const registered = directAggregate(c);
-        if (!registered) return c.notFound();
-        const result = ownedAggregateWritePresentation(
-          registered.owner.resume(c.req.valid('json')),
-          registered.document,
-          registered.fn,
-        );
-        return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
-      },
-    )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
       const owned = ownedWrite(c, 'save', c.req.valid('json'));
       if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
@@ -1485,13 +1595,42 @@ export function createApp(
           c.req.method === 'GET' && principal.role === 'owner' && query.refresh
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
+        const operation = c.req.header('x-xtea-list-operation');
         if (lease) {
           if (lease.functionId !== functionId)
             throw new StorageError('一覧の機能が一致しません。', 409);
-          const operation = c.req.header('x-xtea-list-operation') ?? randomUUID();
-          const result = await ownedListBypassPresentation(lease, query, operation);
+          const binding = JSON.stringify([
+            principal.sessionKey,
+            project,
+            client,
+            functionId,
+            query.refresh,
+          ]);
+          const previous = bypassBindings.get(lease);
+          if (previous === undefined) bypassBindings.set(lease, binding);
+          let revoked = false;
+          const authorizeDelivery = () => {
+            if (
+              revoked ||
+              bypassBindings.get(lease) !== binding ||
+              !ownerSessions.isCurrent(principal) ||
+              c.req.raw.signal.aborted ||
+              options.directListBypass?.(project, client, functionId, query.refresh!) !== lease
+            ) {
+              revoked = true;
+              throw new StorageError('一覧の読取権限が終了しました。', 404);
+            }
+          };
+          const result = await ownedListBypassPresentation(
+            lease,
+            query,
+            operation ?? randomUUID(),
+            authorizeDelivery,
+          );
           return 'kind' in result ? c.json(result, 409) : c.json(result);
         }
+        if (options.directListBypass && operation !== undefined)
+          throw new StorageError('一覧の読取が登録されていません。', 404);
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.list(
@@ -1579,69 +1718,87 @@ export function createApp(
         );
       },
     )
-    .post('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const principal = c.get('principal');
-      const record =
-        principal.role === 'runtime'
-          ? runtimePresentation.writeRecord(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              'create',
-              c.req.valid('json'),
-            )
-          : store.writeApplicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              'create',
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            );
-      return c.json({ record }, 201);
-    })
-    .put('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const principal = c.get('principal');
-      const record =
-        principal.role === 'runtime'
-          ? runtimePresentation.writeRecord(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              'update',
-              c.req.valid('json'),
-            )
-          : store.writeApplicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              'update',
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            );
-      return c.json({ record });
-    })
-    .delete('/api/projects/:id/execute/:functionId/records', jsonBody(recordWriteSchema), (c) => {
-      const principal = c.get('principal');
-      if (principal.role === 'runtime')
-        runtimePresentation.writeRecord(
-          principal,
-          c.req.param('id'),
-          c.get('runtimeClient'),
-          c.req.param('functionId'),
-          'delete',
-          c.req.valid('json'),
-        );
-      else
-        store.writeApplicationRecord(
-          c.req.param('id'),
-          c.req.param('functionId'),
-          'delete',
-          c.req.valid('json'),
-          c.get('runtimeClient'),
-        );
-      return c.json({ deleted: true as const });
-    })
+    .post(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'create', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        const record =
+          principal.role === 'runtime'
+            ? runtimePresentation.writeRecord(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                'create',
+                c.req.valid('json'),
+              )
+            : store.writeApplicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                'create',
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              );
+        return c.json({ record }, 201);
+      },
+    )
+    .put(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'update', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        const record =
+          principal.role === 'runtime'
+            ? runtimePresentation.writeRecord(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                'update',
+                c.req.valid('json'),
+              )
+            : store.writeApplicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                'update',
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              );
+        return c.json({ record });
+      },
+    )
+    .delete(
+      '/api/projects/:id/execute/:functionId/records',
+      jsonBody(recordWriteSchema),
+      async (c) => {
+        const owned = await ownedRecord(c, 'delete', c.req.valid('json'));
+        if (owned) return owned;
+        const principal = c.get('principal');
+        if (principal.role === 'runtime')
+          runtimePresentation.writeRecord(
+            principal,
+            c.req.param('id'),
+            c.get('runtimeClient'),
+            c.req.param('functionId'),
+            'delete',
+            c.req.valid('json'),
+          );
+        else
+          store.writeApplicationRecord(
+            c.req.param('id'),
+            c.req.param('functionId'),
+            'delete',
+            c.req.valid('json'),
+            c.get('runtimeClient'),
+          );
+        return c.json({ deleted: true as const });
+      },
+    )
     .get(
       '/api/projects/:id/execute/:functionId/references/:referenceId',
       zValidator('query', executeQuerySchema, (result, c) => {

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
@@ -159,6 +159,738 @@ function aggregateSetup(
   };
   return { store, id, document, fn, root, start, reply, raw, session, dialog, input };
 }
+const recordId = 'BORROWED_Edit';
+const recordSource = (field: string) => `${borrowedIds.table}.${field}`;
+const imageOfGeneratedWrite = (
+  operation: 'update' | 'delete',
+  seed: ReturnType<ReturnType<typeof borrowedXf000Fixture>['pending']>,
+  image: typeof seed,
+  title: string,
+) => {
+  const old = borrowedVersionTokens(seed);
+  const tokens = borrowedVersionTokens(image);
+  expect(tokens['["1"]']).toMatch(/^[0-9a-f-]{36}$/);
+  expect(tokens['["1"]']).not.toBe(old['["1"]']);
+  expect(tokens['["2"]']).toBe(old['["2"]']);
+  const row = (NOTE: string, UPDCOUNTER: string, token: unknown) => {
+    const values = { ID: '1', COUNT: '1', NOTE };
+    return {
+      key: { ID: '1' },
+      values,
+      revision: createHash('sha256')
+        .update(JSON.stringify([Object.entries({ ...values, UPDCOUNTER }), token]))
+        .digest('hex'),
+    };
+  };
+  expect(
+    borrowedAuditDelta(seed, image).filter(
+      ({ operation }) => !String(operation).startsWith('operator-'),
+    ),
+  ).toEqual([
+    {
+      function_id: recordId,
+      operation,
+      before: row('seed 1', '0', old['["1"]']),
+      after: operation === 'delete' ? null : row(title, '1', tokens['["1"]']),
+    },
+  ]);
+};
+const recordPhase = (event: string, phase: string, body = ''): ModelScript => ({
+  ...script(
+    `if (instance.parmMap.get('RUN')) {
+    session.setAttribute('phases', (session.getAttribute('phases') || '') + '${event}:${phase};');
+    ${body}
+  }`,
+    event,
+    phase,
+  ),
+  name: `${event}${phase}`,
+});
+
+for (const definition of borrowedXf000Routes) {
+  test(`5a ${definition}: automatic UPDATE parks only its checkpoint; replay and retry do not revisit AU`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `
+      ${insertBorrowed(4, 'caller pending')}
+      instance.callFunction('${recordId}');
+      instance.returnMap.put('OUTER', instance.returnMap.get('RETURN_CODE'));
+      instance.returnMap.put('ALIAS_MATCH', instance.returnMap.get('FIRST') === instance.returnMap.get('SECOND'));
+    `,
+      '',
+      '',
+      'XF000',
+      undefined,
+      [
+        recordPhase('BR', ''),
+        recordPhase('AR', 'AR()'),
+        recordPhase('BU', 'AR()'),
+        recordPhase(
+          'AU',
+          '',
+          `
+        ${insertBorrowed(3, 'AU pending')}
+        instance.returnMap.put('AU',instance.returnMap.get('RETURN_CODE'));
+        var alias = { marker: 'shared' };
+        instance.returnMap.put('FIRST', alias);
+        instance.returnMap.put('SECOND', alias);
+      `,
+        ),
+      ],
+    );
+    let retry = false;
+    const offers: string[] = [];
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        record: async ({ stepId, dialog }) => {
+          offers.push(dialog.kind);
+          if (dialog.kind !== 'record') throw Error('Unexpected post-action offer');
+          expect(dialog.mode).toBe('EDIT');
+          expect(dialog.values).toMatchObject({ [`${borrowedIds.table}.NOTE`]: 'seed 1' });
+          return {
+            stepId,
+            cancel: false,
+            action: 'save',
+            values: { [`${borrowedIds.table}.NOTE`]: 'updated' },
+          };
+        },
+        authorize: (phase, id) => {
+          if (phase === 'retry' && (!retry || id !== recordId)) throw Error('retry denied');
+        },
+      },
+      borrowedIds.root,
+      { ID: '1', INSTANCE_MODE: 'EDIT', RUN: 'yes' },
+    );
+    try {
+      f.workspace.conflicts.remaining = 1;
+      const blocked = await run.start();
+      if (blocked.kind === 'failed') throw blocked.error;
+      expect(blocked).toMatchObject({
+        kind: 'merge-conflict',
+        message: expect.stringContaining('Not committed; pending work retained'),
+        receipts: [],
+        diagnostics: [],
+      });
+      if (blocked.kind !== 'merge-conflict') throw Error(JSON.stringify(blocked));
+      expect(blocked).not.toHaveProperty('result');
+      expect(offers).toEqual(['record']);
+      expect(f.session.attributes.phases).toBe('BR:;AR:AR();BU:AR();BU:AR();AU:;');
+      expect(f.workspace.commits).toHaveLength(1);
+      expect(f.workspace.calls).not.toContain('rewind');
+      const pending = f.pending();
+      expect(pending.rows).toEqual([
+        { ID: 1, NOTE: 'updated' },
+        { ID: 2, NOTE: 'seed 2' },
+        { ID: 3, NOTE: 'AU pending' },
+        { ID: 4, NOTE: 'caller pending' },
+      ]);
+      expect(pending.audit).toHaveLength(f.seed.audit.length + 3);
+      imageOfGeneratedWrite('update', f.seed, pending, 'updated');
+      expect(f.committed()).toEqual(f.seed);
+      expect(await run.start()).toBe(blocked);
+      expect(() => run.retryCheckpoint('denied', blocked.conflict)).toThrow('retry denied');
+      expect(f.pending()).toEqual(pending);
+      retry = true;
+      const done = await run.retryCheckpoint('authorized', blocked.conflict);
+      expect(done).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: '20', AU: '21', OUTER: '20', ALIAS_MATCH: true } },
+        receipts: [{ checkpointId: blocked.conflict.checkpoint.checkpointId, auditRows: 3 }],
+      });
+      const turns = [...f.workspace.turns];
+      const calls = [...f.workspace.calls];
+      const committed = f.committed();
+      expect(await run.retryCheckpoint('authorized', blocked.conflict)).toBe(done);
+      expect(await run.start()).toBe(blocked);
+      expect(f.workspace.turns).toEqual(turns);
+      expect(f.workspace.calls).toEqual(calls);
+      expect(f.pending()).toEqual(committed);
+      expect(f.committed()).toEqual(committed);
+      expect(f.session.attributes.phases).toBe('BR:;AR:AR();BU:AR();BU:AR();AU:;');
+      expect(f.committed()).toEqual(pending);
+      expect(f.workspace.commits).toHaveLength(2);
+      expect(f.workspace.calls).not.toContain('rewind');
+      expect(offers).toEqual(['record']);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`5a ${definition}: reply action and candidate admission precede draft adoption`, async () => {
+    const f = borrowedXf000Fixture(definition, '', '', '', 'XF000', undefined, [], { list: true });
+    const choices: string[] = [];
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        record: async ({ stepId, dialog }) => {
+          if (dialog.kind !== 'record') throw Error('Unadmitted selection was presented');
+          const mode = dialog.mode;
+          choices.push(mode);
+          const note = recordSource('NOTE');
+          const count = recordSource('COUNT');
+          if (choices.length === 1) return { stepId, cancel: false, action: 'edit', values: {} };
+          if (choices.length === 2)
+            return {
+              stepId,
+              cancel: false,
+              action: 'reference',
+              source: count,
+              values: { [note]: 'forged' },
+            };
+          expect(dialog.values[note]).toBe('seed 1');
+          if (choices.length === 3) {
+            expect(dialog.message).toContain('参照選択');
+            return {
+              stepId,
+              cancel: false,
+              action: 'recordList',
+              source: 'lookup.NOTE',
+              choice: 999,
+              values: { [note]: 'forged' },
+            };
+          }
+          const index = dialog.recordLists!['lookup.NOTE']!.findIndex(
+            ({ label }) => label === 'seed 2',
+          );
+          expect(index).toBeGreaterThan(0);
+          if (choices.length === 4) {
+            expect(dialog.message).toContain('提示したリスト候補');
+            return {
+              stepId,
+              cancel: false,
+              action: 'recordList',
+              source: 'lookup.NOTE',
+              choice: index,
+              values: { [count]: '1' },
+            };
+          }
+          expect(dialog.values).toMatchObject({ [count]: '2', 'lookup.NOTE': 'seed 2' });
+          return { stepId, cancel: true, values: {} };
+        },
+      },
+      recordId,
+      { ID: '1' },
+    );
+    try {
+      expect(await run.start()).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: '21' } },
+        receipts: [],
+      });
+      expect(choices).toEqual(['DISPLAY', 'EDIT', 'EDIT', 'EDIT', 'EDIT']);
+      expect(f.pending()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`5a ${definition}: invalid SAVE with editable fields does not adopt input`, async () => {
+    const f = borrowedXf000Fixture(definition, '', '', '', 'XF000', undefined, [], {
+      saveDisabled: true,
+    });
+    let offers = 0;
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        record: async ({ stepId, dialog }) => {
+          if (dialog.kind !== 'record') throw Error('Unexpected option');
+          expect(dialog.controls[recordSource('NOTE')]?.editable).toBe(true);
+          expect(dialog.actions).not.toContain('save');
+          expect(dialog.values[recordSource('NOTE')]).toBe('seed 1');
+          if (++offers === 1)
+            return {
+              stepId,
+              cancel: false,
+              action: 'save',
+              values: { [recordSource('NOTE')]: 'must not change' },
+            };
+          expect(dialog.message).toContain('実行できない操作');
+          return { stepId, cancel: true, values: {} };
+        },
+      },
+      recordId,
+      { ID: '1', INSTANCE_MODE: 'EDIT', DISABLED_BUTTON_LIST: '1' },
+    );
+    try {
+      expect(await run.start()).toMatchObject({ kind: 'returned', receipts: [] });
+      expect(offers).toBe(2);
+      expect(f.pending()).toEqual(f.seed);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`5a ${definition}: stale confirmation never resumes the owner or consumes the action`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      insertBorrowed(4, 'caller pending'),
+      '',
+      '',
+      'XF000',
+      undefined,
+      [recordPhase('BD', 'AR()', insertBorrowed(3, 'BD pending')), recordPhase('AD', '')],
+    );
+    let oldStep: string | undefined;
+    let staleOffer:
+      | { id: string; pending: ReturnType<typeof f.pending>; calls: string[] }
+      | undefined;
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        record: async ({ stepId, dialog, refusal }) => {
+          if (dialog.kind === 'record') {
+            oldStep = stepId;
+            return { stepId, cancel: false, action: 'delete', values: {} };
+          }
+          expect(dialog.kind).toBe('option');
+          if (!staleOffer) {
+            staleOffer = { id: stepId, pending: f.pending(), calls: [...f.workspace.calls] };
+            return {
+              stepId: oldStep!,
+              get cancel(): boolean {
+                throw Error('stale cancel read');
+              },
+              get values(): never {
+                throw Error('stale values read');
+              },
+              choice: 1,
+            };
+          }
+          expect(refusal).toContain('古く');
+          expect(stepId).toBe(staleOffer.id);
+          expect(f.pending()).toEqual(staleOffer.pending);
+          expect(f.workspace.calls).toEqual(staleOffer.calls);
+          expect(f.committed()).toEqual(f.seed);
+          expect(f.session.attributes.phases).toBe('BD:AR();');
+          return { stepId, cancel: false, choice: 0, values: {} };
+        },
+      },
+      recordId,
+      { ID: '1', RUN: 'yes' },
+    );
+    try {
+      await f.run().start();
+      const done = await run.start();
+      expect(done).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: '30' } },
+        receipts: [{ auditRows: 3 }],
+      });
+      expect(f.session.attributes.phases).toBe('BD:AR();AD:;');
+      expect(f.committed()).toEqual(f.pending());
+      imageOfGeneratedWrite('delete', f.seed, f.committed(), '');
+      const settled = f.committed();
+      const calls = [...f.workspace.calls];
+      expect(await run.start()).toBe(done);
+      expect(f.workspace.calls).toEqual(calls);
+      expect(f.pending()).toEqual(settled);
+      expect(f.committed()).toEqual(settled);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`5a ${definition}: strict XF200 transfer refuses a non-data Map member atomically`, async () => {
+    const f = borrowedXf000Fixture(
+      definition,
+      `${insertBorrowed(6, 'prefix')} instance.commit(); ${insertBorrowed(4, 'caller pending')}`,
+      '',
+      '',
+      'XF000',
+      undefined,
+      [
+        recordPhase(
+          'AU',
+          '',
+          `${insertBorrowed(3, 'AU pending')} instance.returnMap.put('ILLEGAL', { get value() { throw Error('accessor must not run'); } });`,
+        ),
+      ],
+    );
+    let offers = 0;
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        record: async ({ stepId }) => {
+          offers++;
+          return {
+            stepId,
+            cancel: false,
+            action: 'save',
+            values: { [recordSource('NOTE')]: 'updated' },
+          };
+        },
+      },
+      recordId,
+      { ID: '1', INSTANCE_MODE: 'EDIT', RUN: 'yes' },
+    );
+    try {
+      const prefix = await f.run().start();
+      expect(prefix.receipts).toHaveLength(1);
+      const durable = f.committed();
+      expect(f.pending()).not.toEqual(durable);
+      const result = await run.start();
+      expect(result).toMatchObject({
+        kind: 'failed',
+        error: { message: expect.stringMatching(/Call wire: property value .*enumerable data/) },
+        receipts: [],
+      });
+      expect(f.session.attributes.phases).toBe('AU:;');
+      expect(f.workspace.commits).toHaveLength(1);
+      expect(f.workspace.calls).toContain('discard');
+      expect(f.workspace.calls).not.toContain('rewind');
+      expect(f.pending()).toEqual(durable);
+      expect(f.committed()).toEqual(durable);
+      expect(offers).toBe(1);
+      expect(await run.start()).toBe(result);
+      expect(offers).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test.each([false, true])(`5a ${definition}: ContinueAdd with closing=%s`, async (closing) => {
+    const f = borrowedXf000Fixture(
+      definition,
+      '',
+      '',
+      '',
+      'XF000',
+      undefined,
+      [
+        recordPhase(
+          'AC',
+          '',
+          `session.setAttribute('LIVE_CODE', instance.returnMap.get('RETURN_CODE')); ${closing ? 'instance.setErrorAndCloseFunction();' : ''}`,
+        ),
+      ],
+      { continueAdd: true },
+    );
+    const offers: string[] = [];
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.tx,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        record: async ({ stepId, dialog }) => {
+          offers.push(dialog.kind);
+          if (dialog.kind === 'option') {
+            expect(dialog.title).toBe('続けて登録');
+            expect(f.workspace.receipts).toHaveLength(offers.length === 2 ? 1 : 2);
+            return { stepId, cancel: false, choice: offers.length === 2 ? 1 : 0, values: {} };
+          }
+          if (dialog.kind !== 'record') throw Error('Unexpected offer');
+          const id = offers.length === 1 ? '7' : '8';
+          if (id === '8') {
+            expect(dialog.values[recordSource('ID')]).toBe('7');
+            expect(dialog.message).toContain('次の内容');
+          }
+          return {
+            stepId,
+            cancel: false,
+            action: 'save',
+            values: { [recordSource('ID')]: id, [recordSource('COUNT')]: id },
+          };
+        },
+      },
+      recordId,
+      { RUN: 'yes' },
+    );
+    try {
+      const result = await run.start();
+      if (result.kind === 'failed') throw result.error;
+      expect(result).toMatchObject({
+        kind: 'returned',
+        result: { returnMap: { RETURN_CODE: closing ? '99' : '10' } },
+      });
+      expect(offers).toEqual(closing ? ['record'] : ['record', 'option', 'record', 'option']);
+      expect(f.session.attributes.LIVE_CODE).toBe('11');
+      expect(result.receipts).toHaveLength(closing ? 0 : 2);
+      expect(f.committed().rows.map(({ ID }) => ID)).toEqual(closing ? [1, 2] : [1, 2, 7, 8]);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test.each(['successor', 'closing', 'key alarm'] as const)(
+    `5a ${definition}: ADD key prompt and %s`,
+    async (scenario) => {
+      const f = borrowedXf000Fixture(
+        definition,
+        '',
+        `if (instance.parmMap.get('RETURN_TO')) {
+          if (instance.parmMap.get('PUT_COUNT') !== '7') throw Error('prompt did not receive latest reply');
+          instance.returnMap.put('PICK', '${scenario === 'key alarm' ? '1' : '7'}');
+        } else {
+          session.setAttribute('successor', String(instance.parmMap.get('ID')));
+          ${insertBorrowed(5, 'successor pending')}
+        }`,
+        '',
+        'XF000',
+        undefined,
+        [
+          recordPhase(
+            'AC',
+            '',
+            scenario === 'closing' ? 'instance.setErrorAndCloseFunction();' : '',
+          ),
+        ],
+        { afterInsert: true, keyPrompt: true },
+      );
+      let offers = 0;
+      const keySource = `${borrowedIds.table}.ID`;
+      const run = new BorrowedXf000Execution(
+        {
+          document: f.document,
+          coordinator: f.tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          record: async ({ stepId, dialog }) => {
+            if (dialog.kind !== 'record') throw Error('Unexpected ' + dialog.kind);
+            offers++;
+            if (offers === 1)
+              return {
+                stepId,
+                cancel: false,
+                action: 'prompt',
+                source: keySource,
+                values: { [recordSource('COUNT')]: '7' },
+              };
+            expect(dialog.values[keySource]).toBe(scenario === 'key alarm' ? '1' : '7');
+            if (offers === 2)
+              return {
+                stepId,
+                cancel: false,
+                action: 'save',
+                values: { [`${borrowedIds.table}.COUNT`]: '7' },
+              };
+            expect(scenario).toBe('key alarm');
+            expect(dialog.message).toMatch(/キー|重複/);
+            return { stepId, cancel: true, values: {} };
+          },
+        },
+        recordId,
+        { RUN: 'yes' },
+      );
+      try {
+        const result = await run.start();
+        if (result.kind === 'failed') throw result.error;
+        expect(result).toMatchObject({
+          kind: 'returned',
+          result: {
+            returnMap: {
+              RETURN_CODE: scenario === 'successor' ? '10' : scenario === 'closing' ? '99' : '11',
+            },
+          },
+        });
+        if (scenario === 'successor') {
+          expect(result.receipts).toHaveLength(1);
+          expect(f.session.attributes.successor).toBe('7');
+          expect(f.committed().rows.map(({ ID }) => ID)).toEqual([1, 2, 7]);
+          expect(f.pending().rows.map(({ ID }) => ID)).toEqual([1, 2, 5, 7]);
+        } else {
+          expect(result.receipts).toHaveLength(0);
+          expect(f.session.attributes.successor).toBeUndefined();
+          expect(f.committed()).toEqual(f.seed);
+          expect(f.pending()).toEqual(f.seed);
+          expect(offers).toBe(scenario === 'key alarm' ? 3 : 2);
+        }
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+  test.each([
+    ['create', 'before', '99'],
+    ['update', 'before', '99'],
+    ['delete', 'before', '99'],
+    ['create', 'after', '99'],
+    ['update', 'after', '99'],
+    ['delete', 'after', '99'],
+    ['create', 'normal', '10'],
+    ['update', 'normal', '20'],
+    ['delete', 'normal', '30'],
+    ['update', 'check', '99'],
+    ['delete', 'decline', '00'],
+    ['create', 'passive', '11'],
+    ['update', 'passive', '21'],
+    ['delete', 'passive', '00'],
+    ['update', 'load', '99'],
+    ['delete', 'load', '99'],
+    ['update', 'cancel load', '21'],
+    ['update', 'explicit', '99'],
+    ['update', 'normalized', '21'],
+    ['create', 'normalized', '11'],
+    ['update', 'fault', '99'],
+    ['delete', 'fault', '99'],
+  ] as const)(
+    `5a ${definition}: %s %s returns %s with the native SQL boundary`,
+    async (operation, scenario, code) => {
+      const before = operation === 'create' ? 'BC' : operation === 'update' ? 'BU' : 'BD';
+      const after = 'A' + before[1];
+      const close = `instance.setErrorAndCloseFunction();`;
+      const markAfter = `${insertBorrowed(3, 'after')} instance.returnMap.put('AFTER', 'yes');`;
+      const f = borrowedXf000Fixture(
+        definition,
+        `
+      ${insertBorrowed(4, 'caller pending')}
+    `,
+        '',
+        '',
+        'XF000',
+        undefined,
+        [
+          recordPhase(
+            'BR',
+            '',
+            scenario === 'load'
+              ? close
+              : scenario === 'cancel load'
+                ? "instance.cancelWithMessage('');"
+                : '',
+          ),
+          recordPhase('AR', 'AR()'),
+          recordPhase(
+            before,
+            'BR()',
+            `
+        let turns = Number(session.getAttribute('turns') || 0) + 1;
+        session.setAttribute('turns', String(turns));
+        ${['before', 'check', 'normalized'].includes(scenario) ? `if (turns === ${operation === 'delete' ? 1 : 2}) { ${close} ${scenario === 'normalized' ? "instance.returnMap.put('RETURN_CODE','00');" : ''} }` : ''}
+      `,
+          ),
+          recordPhase(before, 'AR()', `instance.returnMap.put('VALIDATION','ran');`),
+          recordPhase(
+            after,
+            '',
+            markAfter +
+              (scenario === 'after'
+                ? close
+                : scenario === 'fault'
+                  ? 'throw Error("after fault");'
+                  : scenario === 'explicit'
+                    ? `instance.commit(); ${insertBorrowed(5, 'after receipt')} ${close}`
+                    : scenario === 'normalized'
+                      ? `if (instance.returnMap.get('RETURN_CODE') === '${code}') { instance.commit(); ${insertBorrowed(5, 'after receipt')} }`
+                      : ''),
+          ),
+        ],
+      );
+      const parameters = {
+        RUN: 'yes',
+        ...(operation === 'create' ? {} : { ID: '1' }),
+        ...(operation === 'update' ? { INSTANCE_MODE: 'EDIT' } : {}),
+      };
+      const offers: string[] = [];
+      const run = new BorrowedXf000Execution(
+        {
+          document: f.document,
+          coordinator: f.tx,
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: () => {},
+          record: async ({ stepId, dialog }) => {
+            offers.push(dialog.kind);
+            if (dialog.kind === 'option')
+              return { stepId, cancel: false, choice: scenario === 'decline' ? 1 : 0, values: {} };
+            expect(dialog.kind).toBe('record');
+            if (scenario === 'passive' || offers.length > (operation === 'delete' ? 2 : 1))
+              return { stepId, cancel: true, values: {} };
+            return {
+              stepId,
+              cancel: false,
+              action: scenario === 'check' ? 'check' : operation === 'delete' ? 'delete' : 'save',
+              values:
+                operation === 'delete'
+                  ? {}
+                  : {
+                      ...(operation === 'create'
+                        ? { [`${borrowedIds.table}.ID`]: '7', [`${borrowedIds.table}.COUNT`]: '7' }
+                        : {}),
+                      [`${borrowedIds.table}.NOTE`]: 'new value',
+                    },
+            };
+          },
+        },
+        recordId,
+        parameters,
+      );
+      try {
+        expect(await f.run().start()).toMatchObject({ kind: 'returned', receipts: [] });
+        const result = await run.start();
+        if (result.kind === 'failed') throw result.error;
+        const wrote = ['normal', 'before', 'after', 'fault', 'explicit', 'normalized'].includes(
+          scenario,
+        );
+        const explicit = scenario === 'explicit' || scenario === 'normalized';
+        if (wrote && operation !== 'create')
+          imageOfGeneratedWrite(
+            operation,
+            f.seed,
+            f.images.find(
+              ({ kind }) => kind === (scenario === 'normal' || explicit ? 'commit' : 'rewind'),
+            )!.before,
+            'new value',
+          );
+        expect(result).toMatchObject({
+          kind: 'returned',
+          result: {
+            returnMap: { RETURN_CODE: code, ...(wrote ? { AFTER: 'yes', VALIDATION: 'ran' } : {}) },
+          },
+        });
+        const phases = String(f.session.attributes.phases ?? '');
+        expect(phases.includes(`${after}:;`)).toBe(wrote);
+        if (scenario === 'load' || scenario === 'cancel load') {
+          expect(phases).toContain('BR:;AR:AR();');
+          expect(offers).toEqual([]);
+        }
+        const rewinds = f.images.filter(({ kind }) => kind === 'rewind');
+        expect(rewinds).toHaveLength(wrote && scenario !== 'normal' ? 1 : 0);
+        if (rewinds.length) {
+          expect(rewinds[0]!.before.rows).toContainEqual({ ID: 3, NOTE: 'after' });
+          expect(rewinds[0]!.before.audit).toHaveLength(f.seed.audit.length + (explicit ? 4 : 3));
+          expect(rewinds[0]!.after).toEqual(explicit ? f.committed() : f.seed);
+          if (explicit) {
+            expect(borrowedAuditDelta(f.committed(), rewinds[0]!.before)).toEqual([
+              borrowedAuditEntry('insert', 5, null, 'after receipt', recordId),
+            ]);
+            const tokens = borrowedVersionTokens(rewinds[0]!.before);
+            expect(tokens['["5"]']).toMatch(/^[0-9a-f-]{36}$/);
+            expect(borrowedVersionTokens(f.committed())).not.toHaveProperty('["5"]');
+            expect(rewinds[0]!.before.rows).toContainEqual({ ID: 5, NOTE: 'after receipt' });
+          }
+        }
+        if (scenario === 'normal' || explicit) {
+          expect(result.receipts).toHaveLength(1);
+          if (explicit) expect(result.receipts[0]!.reason).toBe('explicit');
+          expect(f.committed().audit).toHaveLength(f.seed.audit.length + 3);
+        } else {
+          expect(result.receipts).toHaveLength(0);
+          expect(f.committed()).toEqual(f.seed);
+          expect(f.pending().rows.some(({ ID }) => ID === 4)).toBe(rewinds.length === 0);
+        }
+      } finally {
+        await f.close();
+      }
+    },
+  );
+}
+
 const note = (prefix: string, day: number) =>
   `var op=instance.createTableOperator('Insert','${prefix}_NOTE');op.setValueOf('DAY','2026-10-0${day}');op.setValueOf('REF','A');op.setValueOf('TEXT','note ${day}');op.execute();`;
 

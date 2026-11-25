@@ -60,12 +60,45 @@ export function borrowedXf000Fixture(
     clock: NonNullable<ConstructorParameters<typeof BorrowedXf000Execution>[0]['consoleClock']>;
   },
   tableScripts: readonly ModelScript[] = [],
+  recordOptions?: {
+    afterInsert?: boolean;
+    keyPrompt?: boolean;
+    list?: boolean;
+    continueAdd?: boolean;
+    saveDisabled?: boolean;
+  },
 ) {
   const authored = executionFixture(prefix);
   const { table } = borrowedIds;
   authored.root.scripts = [script(root)];
   authored.child.scripts = [script(child)];
   authored.table.scripts = [...tableScripts];
+  const edit = authored.document.functions.find((fn) => fn.id === prefix + '_Edit')!;
+  if (recordOptions?.afterInsert) edit.attributes.FunctionAfterInsert = borrowedIds.child;
+  if (recordOptions?.continueAdd) edit.attributes.ContinueAdd = 'T';
+  if (recordOptions?.saveDisabled)
+    edit.buttons = [{ action: 'EDIT', caption: 'Save', position: 0, number: '1' }];
+  const keyPrompt = `PROMPT_CALL(${borrowedIds.child}),PROMPT_CALL_TO_PUT(${table}.COUNT),PROMPT_CALL_TO_PUT_TO(PUT_COUNT),PROMPT_CALL_TO_GET(PICK),PROMPT_CALL_TO_GET_TO(${table}.ID)`;
+  if (recordOptions?.list) {
+    authored.table.references.push({
+      id: 'lookup',
+      alias: 'lookup',
+      target: table,
+      fields: ['COUNT'],
+      targetFields: ['ID'],
+      displayFields: ['NOTE'],
+      enforce: false,
+      attributes: { Optional: 'T' },
+    });
+    edit.fields.push({
+      source: 'lookup.NOTE',
+      caption: 'Name',
+      options: 'PROMPT_LIST',
+      visible: true,
+    });
+  }
+  if (recordOptions?.keyPrompt)
+    edit.fields.find(({ source }) => source === table + '.ID')!.options = keyPrompt;
   if (timer?.root) authored.root.attributes.TimerOption = timer.root;
   if (timer?.child) authored.child.attributes.TimerOption = timer.child;
   const timerXml = (option?: string) => (option ? ` TimerOption="${xmlText(option)}"` : '');
@@ -79,14 +112,14 @@ export function borrowedXf000Fixture(
       { ...script(shared), name: 'ScriptFunctions', event: 'ScriptFunctions' },
     ];
   const xml = `<System Name="Borrowed XF000" ID="${prefix}"${shared ? ` ScriptFunctions="${xmlText(shared)}"` : ''}>
-    <Table ID="${table}" Name="Rows"><Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="COUNT" Type="INTEGER" Size="8"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/>${tableScripts.map((rule) => `<Script Name="${xmlText(rule.name)}" EventP="${xmlText(rule.event)}" EventR="${xmlText(rule.phase)}" Text="${xmlText(rule.text)}"/>`).join('')}</Table>
+    <Table ID="${table}" Name="Rows"><Field ID="ID" Type="INTEGER" Size="8" Nullable="F"/><Field ID="COUNT" Type="INTEGER" Size="8"/><Field ID="NOTE" Type="VARCHAR" Size="100"/><Key Type="PK" Fields="ID"/>${recordOptions?.list ? `<Refer ToTable="${table}" TableAlias="lookup" WithKeyFields="${table}.COUNT" ToKeyFields="ID" Fields="NOTE" Optional="T"/>` : ''}${tableScripts.map((rule) => `<Script Name="${xmlText(rule.name)}" EventP="${xmlText(rule.event)}" EventR="${xmlText(rule.phase)}" Text="${xmlText(rule.text)}"/>`).join('')}</Table>
     <Function ID="${borrowedIds.root}" Name="${borrowedIds.root}" Type="XF000"${timerXml(timer?.root)} Script="${xmlText(root)}"/>
     ${
       childKind === 'XF000'
         ? `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="XF000"${timerXml(timer?.child)} Script="${xmlText(child)}"/>`
         : `<Function ID="${borrowedIds.child}" Name="${borrowedIds.child}" Type="${childKind}" PrimaryTable="${table}"><Column DataSource="${table}.ID"/><Script Name="Return" EventP="BR" EventR="BR()" Text="${xmlText(child)}"/></Function>`
     }
-    <Function ID="${prefix}_Edit" Name="Edit" Type="XF200" PrimaryTable="${table}"><Field DataSource="${table}.ID"/><Field DataSource="${table}.COUNT"/><Field DataSource="${table}.NOTE"/></Function>
+    <Function ID="${prefix}_Edit" Name="Edit" Type="XF200" PrimaryTable="${table}"${recordOptions?.afterInsert ? ` FunctionAfterInsert="${borrowedIds.child}"` : ''}${recordOptions?.continueAdd ? ` ContinueAdd="T"` : ''}><Field DataSource="${table}.ID"${recordOptions?.keyPrompt ? ` FieldOptions="${keyPrompt}"` : ''}/><Field DataSource="${table}.COUNT"/><Field DataSource="${table}.NOTE"/>${recordOptions?.list ? '<Field DataSource="lookup.NOTE" FieldOptions="PROMPT_LIST"/>' : ''}${recordOptions?.saveDisabled ? '<Button Action="EDIT" Number="1" Position="0" Caption="Save"/>' : ''}</Function>
   </System>`;
   const definition = (() => {
     if (route === 'authored') return authored.definition;
