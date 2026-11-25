@@ -2614,7 +2614,7 @@ export class RecordInvocation {
   }
 
   private currentRecordListControls(): RecordDialog['controls'] {
-    return this.dialog().controls;
+    return this.dialog(undefined, 'error', false).controls;
   }
 
   private async initializeInput(
@@ -2672,6 +2672,7 @@ export class RecordInvocation {
   dialog(
     message: string | undefined = undefined,
     messageKind: RecordDialog['messageKind'] = 'error',
+    includeRecordLists = true,
   ): RecordDialog {
     const { document, fn, table } = this.ctx;
     const states = this.rules.states(this.scope);
@@ -2761,13 +2762,19 @@ export class RecordInvocation {
         };
     }
     this.lists = {};
-    for (const item of fn.fields) {
-      const resolved = sourceField(document, table, item.source);
-      if (resolved && recordInput(resolved.field, item).kind === 'list' && !choices[item.source]) {
-        const refreshed = states[item.source.replace('.', '_')]?.recordListCandidates;
-        this.lists[item.source] =
-          refreshed ??
-          recordListCandidates(this.db, document, table, fn, item.source, this.scope, controls);
+    if (includeRecordLists) {
+      for (const item of fn.fields) {
+        const resolved = sourceField(document, table, item.source);
+        if (
+          resolved?.reference &&
+          recordInput(resolved.field, item).kind === 'list' &&
+          !choices[item.source]
+        ) {
+          const refreshed = states[item.source.replace('.', '_')]?.recordListCandidates;
+          this.lists[item.source] =
+            refreshed ??
+            recordListCandidates(this.db, document, table, fn, item.source, this.scope, controls);
+        }
       }
     }
     const writable =

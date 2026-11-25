@@ -292,7 +292,7 @@ export const fieldEnvironment = `
   const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
     // XF200:2868–2912 passes primary row text to the component, not through
     // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
-    const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
+    const input=resultSet ? cell.detailNumeric() ? __insertKeySetterText(cell,value) ?? '' : cell.detailTrim(value ?? '')
       : __insertKeySetterText(cell,value);
     if(input===undefined) { combo.selected=undefined; return false; }
     let item;
@@ -342,7 +342,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.recordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
@@ -438,7 +438,7 @@ export const fieldEnvironment = `
         this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }
-      if(this.kind==='screen' && this.recordList && value!=null) {
+      if(this.kind==='screen' && this.recordList && !this.suppressRecordList && value!=null) {
         const source=this.alias+'.'+this.definition.id;
         const cells=Object.values(__scopes[this.scopeId]??{}), scope=Object.create(null), controls=Object.create(null);
         for(let i=0;i<cells.length;i++) {
@@ -453,14 +453,12 @@ export const fieldEnvironment = `
         if(refreshed) {
           this.recordListCandidates=refreshed.candidates;
           this.raw=refreshed.selectedLabel;
-          if(refreshed.referenceValues) for(const [name,referenceValue] of Object.entries(refreshed.referenceValues)) {
-            if(name===source) continue;
-            const cell=__scopes[this.scopeId]?.[name.replace('.','_')];
-            if(cell) cell.value=referenceValue;
-          }
           if(refreshed.linkedValues) for(const [name,linkedValue] of Object.entries(refreshed.linkedValues)) {
             const cell=__scopes[this.scopeId]?.[name.replace('.','_')];
-            if(cell) cell.value=linkedValue;
+            if(cell) {
+              cell.suppressRecordList=true;
+              try { cell.value=linkedValue; } finally { cell.suppressRecordList=false; }
+            }
           }
         }
       }

@@ -26,7 +26,11 @@ import {
 } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase } from './sqlite';
-import { physicalTable, quoteIdentifier as quote } from './application-store';
+import { recordListCandidates } from './application-record-controls';
+import { bindCredentialSqlPolicy } from './connection-sql-policy';
+import { physicalTable, quoteIdentifier, quoteIdentifier as quote } from './application-store';
+import { RuleExecution } from './application-rule-execution';
+import { bindSession, newRuntimeSession } from './application-session';
 
 function script(id: string, event: string, text: string, phase = ''): ModelScript {
   return { id, name: id, event, phase, attributes: {}, text };
@@ -3111,7 +3115,7 @@ test.each([
             alias: 'OWNER',
             fields: ['OWNER_CODE'],
             targetFields: ['CODE'],
-            displayFields: ['NAME'],
+            displayFields: ['NAME', 'ALIAS'],
             enforce: true,
             attributes: {},
           },
@@ -3129,7 +3133,8 @@ test.each([
           script(
             'select-owner',
             event,
-            `globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
+            `const previousAlias=OWNER_ALIAS.value;
+globalThis.__u7VisibleRuns=(globalThis.__u7VisibleRuns||0)+1;
 if(globalThis.__u7VisibleRuns>1) {
   TASKS_OWNER_CODE.setEditable(false);
   OWNER_NAME.value='Alpha';
@@ -3143,12 +3148,14 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='A') throw Error('Al
 OWNER_NAME.value='Beta';
 if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Repeated Beta key was not set synchronously');
 OWNER_NAME.value='Beta';
-if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Same-label Beta key was not refreshed synchronously');`,
+if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Same-label Beta key was not refreshed synchronously');
+if(globalThis.__u7VisibleRuns>1 && OWNER_ALIAS.value!==previousAlias) throw Error('Reference-list setter changed its sibling prompt value');`,
           ),
         ];
         owners.fields = [
           makeField('CODE', 'Code', 'CHAR', 8, false),
           makeField('NAME', 'Name', 'VARCHAR', 24, false),
+          makeField('ALIAS', 'Alias', 'VARCHAR', 24, false),
         ];
         owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
         const form = newFunction('FORM', tasks, 'XF200');
@@ -3159,14 +3166,20 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
           options: 'PROMPT_LIST',
           visible: true,
         });
+        form.fields.push({
+          source: 'OWNER.ALIAS',
+          caption: 'Owner alias',
+          options: 'PROMPT_LIST',
+          visible: true,
+        });
         document.tables.push(tasks, owners);
         document.functions.push(form);
       },
     );
     try {
-      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta' });
-      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha', ALIAS: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'B       ', NAME: 'Beta', ALIAS: 'Beta B' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Beta', ALIAS: 'Beta C' });
       if (mode === 'EDIT') h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C       ' });
       const state = await h.start(
         'FORM',
@@ -3195,6 +3208,277 @@ if(globalThis.__u7VisibleRuns>1 && TASKS_OWNER_CODE.value!=='B') throw Error('Sa
       const rows = h.rows('TASKS');
       expect(String(rows[rows.length - 1]?.OWNER_CODE).trimEnd()).toBe('B');
     } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  [false, 'edit', 'EDIT'],
+  [false, 'copy', 'COPY'],
+  [true, 'edit', 'EDIT'],
+  [true, 'copy', 'COPY'],
+] as const)(
+  'review: static PROMPT_LIST protection survives %s transition (imported=%s, mode=%s)',
+  async (imported, action, mode) => {
+    const h = createHarness('StaticPromptListProtection' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'edit-list',
+          'BU',
+          "OWNER_NAME.value='Alpha';if(TASKS_OWNER_CODE.value!=='C') throw Error('static edit control overwrote locked key');",
+        ),
+        script(
+          'copy-list',
+          'BC',
+          "OWNER_NAME.value='Alpha';if(TASKS_OWNER_CODE.value!=='C') throw Error('static copy control overwrote locked key');",
+        ),
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.buttons = [
+        { action: 'COPY', caption: 'Copy' },
+        { action: 'EDIT', caption: 'Edit' },
+      ];
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST,NO_EDIT',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { CODE: 'A       ', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { CODE: 'C       ', NAME: 'Current' });
+      h.insertDatabaseRow('TASKS', { ID: '1', OWNER_CODE: 'C       ' });
+      const state = await h.reply(await h.start('FORM', { 'TASKS.ID': '1' }), { action });
+      const dialog = keyComboDialog(state);
+      expect(dialog.mode).toBe(mode);
+      expect(dialog.controls['OWNER.NAME']?.editable).toBe(false);
+      expect(String(dialog.values['TASKS.OWNER_CODE']).trim()).toBe('C');
+      expect(dialog.values['OWNER.NAME']).toBe('Alpha');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: initialized linked key narrows record candidates before the 1000-row limit (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ReferenceListCandidateLimit' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'initialize-owner',
+          'BC',
+          "TASKS_OWNER_CODE.setEditable(false);TASKS_OWNER_CODE.value='K0000000';",
+        ),
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+      try {
+        const table = quoteIdentifier(physicalTable(db, h.document.id, 'OWNERS'));
+        const insert = db.prepare('INSERT INTO ' + table + ' (CODE, NAME) VALUES (?, ?)');
+        db.exec('BEGIN');
+        for (let index = 0; index < 1000; index++)
+          insert.run('K' + String(index).padStart(7, '0'), 'Owner ' + index);
+        db.exec('COMMIT');
+      } finally {
+        db.close();
+      }
+      const state = await h.start('FORM');
+      const candidates = keyComboDialog(state).recordLists?.['OWNER.NAME'] ?? [];
+      expect(candidates.map((candidate) => candidate.label)).toEqual(['', 'Owner 0']);
+      expect(candidates[1]?.key['TASKS.OWNER_CODE']).toBe('K0000000');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: reference candidates do not project protected unused target fields (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ReferenceListProtectedProjection' + imported, imported, (document) => {
+      document.attributes.UserTable = 'OWNERS';
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['OWNER_CODE'],
+          targetFields: ['CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      owners.fields = [
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+        makeField('TXPASSWORD', 'Password', 'VARCHAR', 64, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    let db: ReturnType<typeof openDatabase> | undefined;
+    try {
+      h.insertDatabaseRow('OWNERS', {
+        CODE: 'A       ',
+        NAME: 'Alpha',
+        TXPASSWORD: 'private-digest',
+      });
+      db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+      bindCredentialSqlPolicy(db, h.document, true);
+      const table = h.document.tables.find((item) => item.id === 'TASKS')!;
+      const form = h.document.functions.find((item) => item.id === 'FORM')!;
+      const candidates = recordListCandidates(
+        db,
+        h.document,
+        table,
+        form,
+        'OWNER.NAME',
+        { 'TASKS.OWNER_CODE': null },
+        {
+          'TASKS.OWNER_CODE': {
+            editable: true,
+            selectable: true,
+            enabled: true,
+            visible: true,
+            warning: '',
+            error: '',
+            color: 'black',
+          },
+        },
+      );
+      expect(candidates.map((candidate) => candidate.label)).toEqual(['', 'Alpha']);
+      expect(candidates[1]).toEqual({ label: 'Alpha', key: { 'TASKS.OWNER_CODE': 'A' } });
+    } finally {
+      db?.close();
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: decimal result-set fixed choices use native scale normalization (imported=%s)',
+  async (imported) => {
+    const h = createHarness('DecimalResultSetChoiceScale' + imported, imported, (document) => {
+      const rates = newTable('RATES', 'Rates');
+      rates.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DECIMAL', 15, true, 2),
+      ];
+      rates.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      document.tables.push(rates);
+      document.functions.push(newFunction('FORM', rates, 'XF200'));
+    });
+    const db = openDatabase(join(h.store.root, h.projectId, 'data.sqlite3'));
+    const rules = new RuleExecution(db, h.document, 'FORM');
+    try {
+      bindSession(db, newRuntimeSession(db, h.document, 1), h.document);
+      const table = h.document.tables.find((item) => item.id === 'RATES')!;
+      const scope = { 'RATES.ID': '1', 'RATES.AMOUNT': '1.20' };
+      rules.configureInsertKeyChoices(
+        {
+          'RATES.AMOUNT': {
+            kind: 'choice',
+            items: [
+              { value: '0.4', code: '0.4' },
+              { value: '1.2', code: '1.2' },
+            ],
+          },
+        },
+        [],
+      );
+      rules.initialize(table, { ID: '1', AMOUNT: '1.20' }, scope);
+      const assigned = rules.loadInsertKeyChoices(
+        table,
+        { ID: '1', AMOUNT: '1.20' },
+        scope,
+        new Set(['RATES.AMOUNT']),
+        'resultSet',
+      );
+      expect(assigned.AMOUNT).toBe('1.2');
+      expect(rules.insertKeyChoiceCodes(scope)['RATES.AMOUNT']).toBe('1.2');
+    } finally {
+      rules.close();
+      db.close();
       await h.close();
     }
   },
