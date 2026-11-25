@@ -1630,6 +1630,30 @@ export function createApp(
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
         const operation = c.req.header('x-xtea-list-operation');
+        if (store.sessionWorkspaceRootsEnabled && c.req.method === 'GET') {
+          const retryId = c.req.header('x-xtea-list-retry');
+          const checkpointId = c.req.header('x-xtea-list-checkpoint');
+          if (
+            (retryId !== undefined || checkpointId !== undefined) &&
+            (!retryId || !checkpointId || !operation)
+          )
+            throw new StorageError('一覧の操作IDを確認してください。', 422);
+          const retry = retryId && checkpointId ? { id: retryId, checkpointId } : undefined;
+          const result = await runtimePresentation.workspaceList(
+            principal,
+            project,
+            client,
+            functionId,
+            query,
+            operation ?? randomUUID(),
+            retry,
+            () => {
+              if (principal.role !== 'owner' || !ownerSessions.isCurrent(principal))
+                throw new StorageError('認証セッションが終了しました。', 401);
+            },
+          );
+          if (result) return 'kind' in result ? c.json(result, 409) : c.json(result);
+        }
         if (lease) {
           if (lease.functionId !== functionId)
             throw new StorageError('一覧の機能が一致しません。', 409);

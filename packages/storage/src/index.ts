@@ -1897,6 +1897,7 @@ export class ProjectStore {
 
   private retireApplicationSession(id: string, client: string) {
     const key = client + ':' + id;
+    this.evictWorkspaceList(id, client);
     const session = this.sessions.get(key);
     const registration = session && this.sessionWorkspaces.lookup(session.id);
     if (registration) {
@@ -2371,6 +2372,7 @@ export class ProjectStore {
       await Promise.all([
         consoleDrain,
         this.closeWorkspaceDirectRecords(prefix),
+        this.drainWorkspaceLists(prefix),
         this.drainOwners(
           owned.map(([, entry]) => entry.execution),
           frames.map(([key]) => key),
@@ -2413,6 +2415,7 @@ export class ProjectStore {
     const results = await Promise.allSettled([
       Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
       this.closeWorkspaceDirectRecords(),
+      this.drainWorkspaceLists(),
       ...ownedLists.map(async ([coordinator, entry]) => {
         await entry.inFlight?.catch(() => {});
         entry.reader.close();
@@ -2636,6 +2639,201 @@ export class ProjectStore {
       }
     });
   }
+  private readonly workspaceLists = new Map<
+    string,
+    {
+      client: string;
+      sessionId: string;
+      searchId: string;
+      reader: OwnedListInvocation;
+      ownership: CachedListOwner;
+      turn?: object;
+    }
+  >();
+  private readonly workspaceListSearches = new WeakMap<
+    CachedListOwner['coordinator'],
+    Set<string>
+  >();
+
+  /** Real HTTP listing admission uses the same registry as retained roots. */
+  async applicationWorkspaceList(
+    project: string,
+    client: string,
+    fn: string,
+    query: Parameters<typeof applicationList>[2],
+    operationId: string,
+    retry: { id: string; checkpointId: string } | undefined,
+    authorizeFunction: () => void,
+  ) {
+    if (!this.#workspaceEnabled) return;
+    this.assertAcceptingWork();
+    this.assertRuntimeClient(client);
+    const key = client + ':' + project;
+    const identity = this.authenticatedContext(project, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    authorizeFunction();
+    const { refresh, remember: _remember, sort, ...rest } = query;
+    const input = { ...rest, ...(sort ? { sort } : {}) };
+    const searchId =
+      refresh ??
+      JSON.stringify({ ...input, offset: undefined, more: undefined, readAll: undefined });
+    if (
+      !operationId ||
+      operationId.length > 256 ||
+      (retry &&
+        (!retry.id ||
+          retry.id.length > 256 ||
+          !retry.checkpointId ||
+          retry.checkpointId.length > 256))
+    )
+      throw new StorageError('一覧の操作IDを確認してください。', 422);
+    let entry = this.workspaceLists.get(key);
+    if (entry) {
+      const active = this.authorizationDefinition(project);
+      const bound = entry.ownership.coordinator.session;
+      if (
+        active.document.id !== bound.definitionId ||
+        active.revision !== bound.definitionRevision
+      ) {
+        this.evictWorkspaceList(project, client);
+        entry = undefined;
+        if (retry || query.more !== undefined || Number(query.offset ?? 0) !== 0)
+          throw new StorageError('一覧の定義が変更されました。再検索してください。', 409);
+      }
+    }
+    if (
+      !entry ||
+      entry.sessionId !== this.sessions.get(key)?.id ||
+      entry.searchId !== searchId ||
+      entry.reader.functionId !== fn
+    ) {
+      if (
+        retry ||
+        query.more !== undefined ||
+        Number(query.offset ?? 0) !== 0 ||
+        entry?.reader.workspacePending
+      )
+        throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+      const admission = this.withRuntime(project, client, (db, session, preparation) => ({
+        document: runtimeApplication(db).document,
+        session,
+        preparation,
+      }));
+      const { document, session, preparation } = admission;
+      const definition = document.functions.find(({ id }) => id === fn);
+      if (!definition || !['XF100', 'XF110'].includes(definition.type)) return;
+      const registration = this.sessionWorkspaces.lookup(session.id)!;
+      const { coordinator } = registration;
+      let seen = this.workspaceListSearches.get(coordinator);
+      if (
+        seen?.has(searchId) ||
+        (seen?.size ?? 0) >= 1000 ||
+        (!entry && this.workspaceLists.size >= 8)
+      )
+        throw new StorageError(
+          '一覧の保持期間が終了しました。新しい検索で読み直してください。',
+          409,
+        );
+      if (entry) this.evictWorkspaceList(project, client);
+      if (!seen) this.workspaceListSearches.set(coordinator, (seen = new Set()));
+      seen.add(searchId);
+      const authorize = () => {
+        this.assertAcceptingWork();
+        this.assertRuntimeClient(client);
+        if (
+          this.sessions.get(key)?.id !== session.id ||
+          this.sessionWorkspaces.lookup(session.id) !== registration ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+      };
+      const reader = new OwnedListInvocation(
+        coordinator,
+        fn,
+        input,
+        Number(definition.attributes.InitialReadCount ?? 0) > 0 ? {} : undefined,
+        registration.independent,
+        {
+          bindView: (view) => {
+            authorize();
+            bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindTransactionGuard(view, authorize);
+          },
+          authorizeRetry: (conflict) => {
+            if (
+              this.#authorizeWorkspaceRetry?.({ project, client, functionId: fn, conflict }) !==
+              true
+            )
+              throw new StorageError('確定の再試行は許可されていません。', 401);
+          },
+          onReceipt: (receipt) => {
+            if (receipt.changedRows) this.invalidateListingCache(project);
+          },
+        },
+      );
+      entry = {
+        client,
+        sessionId: session.id,
+        searchId,
+        reader,
+        ownership: { coordinator, authorize, currentView: () => registration.view },
+      };
+      this.workspaceLists.set(key, entry);
+    }
+    const { reader, ownership } = entry;
+    if (!reader.workspacePending) {
+      if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
+        throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+      entry.turn = {};
+      this.workspaceTurns.set(key, project);
+    }
+    const turn = entry.turn;
+    try {
+      return await reader.workspaceQuery(
+        input,
+        operationId,
+        {
+          ...ownership,
+          authorize: () => {
+            ownership.authorize(fn);
+            authorizeFunction();
+          },
+        },
+        retry,
+      );
+    } finally {
+      if (turn && entry.turn === turn && !reader.workspacePending) {
+        entry.turn = undefined;
+        this.workspaceTurns.delete(key);
+      }
+    }
+  }
+
+  /** Host eviction returns the parked list borrow, not the Session workspace. */
+  evictWorkspaceList(project: string, client: string) {
+    const key = client + ':' + project;
+    const entry = this.workspaceLists.get(key);
+    if (!entry) return;
+    if (entry.reader.workspacePending) throw new StorageError('一覧を読取中です。', 409);
+    entry.reader.close();
+    this.workspaceLists.delete(key);
+  }
+
+  private async drainWorkspaceLists(prefix?: string) {
+    const results = await Promise.allSettled(
+      [...this.workspaceLists].map(async ([key, entry]) => {
+        if (prefix !== undefined && !entry.client.startsWith(prefix)) return;
+        await entry.reader.disposeWorkspace();
+        this.workspaceLists.delete(key);
+        this.workspaceTurns.delete(key);
+      }),
+    );
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length) throw new AggregateError(failures, 'Workspace list disposal failed.');
+  }
+
   /** Host-owned positive-block reader. It retains only the VM/position and the
    * last delivery; neither the public list cache nor the 7a cache is consulted. */
   openApplicationListBypassOnOwner(

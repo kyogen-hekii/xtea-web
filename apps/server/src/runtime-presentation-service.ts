@@ -292,6 +292,52 @@ export class RuntimePresentationService {
     ).records[0]!;
   }
 
+  async workspaceList(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    query: Parameters<ProjectStore['applicationList']>[2],
+    operation: string,
+    retry: { id: string; checkpointId: string } | undefined,
+    authorizeOwner: () => void,
+  ) {
+    const before =
+      principal.role === 'runtime'
+        ? this.directScope(principal, project, client, functionId)
+        : undefined;
+    const authorize = () => {
+      if (!before) authorizeOwner();
+      else if (!this.sameDirect(before, this.directScope(principal, project, client, functionId)))
+        throw missing();
+    };
+    const result = await this.store.applicationWorkspaceList(
+      project,
+      client,
+      functionId,
+      query,
+      operation,
+      retry,
+      authorize,
+    );
+    if (!result) return;
+    if (result.kind === 'checkpoint-conflict')
+      return {
+        ...result,
+        error: '確定できませんでした。未確定の変更は保持されています。',
+      };
+    if (result.kind === 'closed')
+      return { kind: 'closed' as const, error: '一覧の読取が終了しました。再検索してください。' };
+    return before
+      ? runtimeExecutionPagePresentation(
+          result.page,
+          before.document,
+          before.fn.table,
+          definitionSecrets(before.document),
+        )
+      : result.page;
+  }
+
   list(
     principal: AuthPrincipal,
     project: string,

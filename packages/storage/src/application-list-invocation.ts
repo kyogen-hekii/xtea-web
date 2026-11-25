@@ -31,6 +31,7 @@ import type {
   WorkspaceCommitReceipt,
   WorkspaceEpoch,
   WorkspaceFault,
+  WorkspaceMergeConflict,
 } from './application-workspace-port';
 import { runtimeApplication, runtimeSession } from './application-session';
 import { authorizeConnection } from './connection-authorization';
@@ -190,6 +191,20 @@ export type CachedListOwner = Readonly<{
   /** Trusted Session binding lookup, not a SQL borrow. It must not open a DB or execute SQL. */
   currentView: () => DatabaseSync;
 }>;
+export type WorkspaceListControls = Readonly<{
+  bindView: (view: DatabaseSync) => void;
+  authorizeRetry: (conflict: WorkspaceMergeConflict) => void;
+  onReceipt: (receipt: WorkspaceCommitReceipt) => void;
+}>;
+export type WorkspaceListConflict = Readonly<{ kind: 'checkpoint-conflict'; checkpointId: string }>;
+export type WorkspaceListReply = CachedListReply | WorkspaceListConflict;
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
 export type BypassListControls = Readonly<{
   /** The host owns the dialog transport. Only this exact wait may resume the VM. */
   dialog?: (offer: { stepId: string; dialog: unknown }) => Promise<unknown>;
@@ -208,6 +223,14 @@ export type CachedListRequest = Readonly<{
 export type CachedListReply =
   | { kind: 'page'; page: AppPage; diagnostics: string[] }
   | ({ kind: 'closed'; diagnostics: string[] } & ReturnType<RuleExecution['snapshotMaps']>);
+
+type ListWindow = {
+  id: string;
+  input: CachedListRequest['query'];
+  result: Promise<CachedListReply>;
+  next: ReturnType<typeof deferred<WorkspaceListConflict>>;
+  blocked?: { conflict: WorkspaceMergeConflict; resume: (fault?: Error) => void };
+};
 
 const listPosition = ({ offset, more, readAll, ...conditions }: CachedListRequest['query']) => ({
   offset: Number(offset ?? 0),
@@ -236,6 +259,16 @@ export class OwnedListInvocation {
   #last?: { id: string; input: CachedListRequest['query']; result: CachedListReply };
   #diagnostics: string[] = [];
   #busy = false;
+  #window?: ListWindow;
+  #retries = new Map<
+    string,
+    {
+      operationId: string;
+      input: CachedListRequest['query'];
+      conflict: WorkspaceMergeConflict;
+      result: Promise<WorkspaceListReply>;
+    }
+  >();
   failed = false;
 
   readonly #conditions: ReturnType<typeof listPosition>['conditions'];
@@ -246,6 +279,7 @@ export class OwnedListInvocation {
     query: CachedListRequest['query'],
     private readonly bypass?: BypassListControls,
     private readonly independentOperators?: IndependentOperators,
+    private readonly workspace?: WorkspaceListControls,
   ) {
     this.#conditions = this.#position(query).conditions;
   }
@@ -288,6 +322,7 @@ export class OwnedListInvocation {
   }
 
   #assertCachedDelivery(currentView: CachedListOwner['currentView']) {
+    if (this.workspace) return; // the host revalidates the Session binding without a SQL use-right
     const db = currentView();
     if (!db.isOpen) throw staleList();
     const live = runtimeSession(db);
@@ -309,6 +344,114 @@ export class OwnedListInvocation {
   #log(text: string) {
     if (text) this.#diagnostics.push(text.slice(0, 16_384));
     if (this.#diagnostics.length > 200) this.#diagnostics.shift();
+  }
+
+  get workspacePending() {
+    return !!this.#window;
+  }
+
+  async workspaceQuery(
+    input: CachedListRequest['query'],
+    id: string,
+    ownership: CachedListOwner,
+    retry?: { id: string; checkpointId: string },
+  ): Promise<WorkspaceListReply> {
+    ownership.authorize(this.functionId);
+    const window = this.#window;
+    if (window && (window.id !== id || !isDeepStrictEqual(input, window.input))) throw staleList();
+    const deliver = async (result: Promise<WorkspaceListReply>) => {
+      const value = await result;
+      ownership.authorize(this.functionId);
+      return structuredClone(value);
+    };
+    if (retry) {
+      // A retry ID is a separate request identity, never permission to retry.
+      const prior = this.#retries.get(retry.id);
+      if (prior) {
+        if (
+          prior.operationId !== id ||
+          prior.conflict.checkpoint.checkpointId !== retry.checkpointId ||
+          !isDeepStrictEqual(prior.input, input)
+        )
+          throw staleList();
+        this.workspace!.authorizeRetry(prior.conflict);
+        return deliver(prior.result);
+      }
+      const blocked = window?.blocked;
+      if (
+        !window ||
+        blocked?.conflict.checkpoint.checkpointId !== retry.checkpointId ||
+        this.#retries.size >= 10_000
+      )
+        throw staleList();
+      this.workspace!.authorizeRetry(blocked.conflict);
+      const next = deferred<WorkspaceListConflict>();
+      const outcome = this.coordinator.retryCheckpoint(
+        this.#owner!,
+        retry.id,
+        blocked.conflict,
+        () => {
+          ownership.authorize(this.functionId);
+          return true;
+        },
+      );
+      if (outcome.kind === 'refused') throw staleList();
+      window.next = next;
+      const result = Promise.race([window.result, next.promise]);
+      this.#retries.set(retry.id, { operationId: id, input, conflict: blocked.conflict, result });
+      if (outcome.kind === 'merge-conflict') this.#publishConflict(window, outcome, blocked.resume);
+      else {
+        window.blocked = undefined;
+        this.#resumeCheckpoint(outcome, blocked.resume);
+      }
+      return deliver(result);
+    }
+    if (window) {
+      if (!window.blocked) throw staleList();
+      return deliver(window.next.promise);
+    }
+    const next = deferred<WorkspaceListConflict>();
+    // A retained VM can reach the checkpoint before query() yields. Install
+    // the window before admitting any guest work.
+    const result = Promise.resolve()
+      .then(() => this.query(input, id, ownership))
+      .finally(() => {
+        this.#window = undefined;
+      });
+    this.#window = { id, input, next, result };
+    return deliver(Promise.race([result, next.promise]));
+  }
+
+  #publishConflict(
+    window: ListWindow,
+    conflict: WorkspaceMergeConflict,
+    resume: (fault?: Error) => void,
+  ) {
+    window.blocked = { conflict, resume };
+    window.next.resolve({
+      kind: 'checkpoint-conflict',
+      checkpointId: conflict.checkpoint.checkpointId,
+    });
+  }
+
+  #resumeCheckpoint(outcome: Parameters<typeof listOutcome>[1], resume: (fault?: Error) => void) {
+    try {
+      if (outcome.receipt) this.workspace!.onReceipt(outcome.receipt);
+      if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
+      resume();
+    } catch (cause) {
+      resume(terminalHostError(cause));
+    }
+  }
+
+  async disposeWorkspace() {
+    const window = this.#window;
+    if (window?.blocked) {
+      this.#returnBorrow();
+      window.blocked.resume(terminalHostError(staleList()));
+    }
+    await window?.result.catch(() => {});
+    this.close();
   }
 
   async query(
@@ -397,6 +540,7 @@ export class OwnedListInvocation {
         this.#owner = loan.owner;
       }
       const owner = this.#owner!;
+      if (this.workspace) tx.manual(owner, (db) => this.workspace!.bindView(db));
       const rewind = () => {
         view(assertTransactionCheckpointAllowed);
         const outcome = tx.rewind(owner);
@@ -471,10 +615,17 @@ export class OwnedListInvocation {
               kind: 'explicit',
               permitted: true,
             });
-            // This stage's port covers admitted synchronous merges only. A
-            // conflict cannot deliver guest success or retry the window.
-            if (outcome.kind === 'merge-conflict') this.#returnBorrow();
-            if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
+            if (this.workspace) {
+              const settled = deferred<Error | undefined>();
+              if (outcome.kind === 'merge-conflict')
+                this.#publishConflict(this.#window!, outcome, settled.resolve);
+              else this.#resumeCheckpoint(outcome, settled.resolve);
+              const fault = await settled.promise;
+              if (fault) throw fault;
+            } else {
+              if (outcome.kind === 'merge-conflict') this.#returnBorrow();
+              if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
+            }
           } else if (action === 'cancel' && this.bypass && args[0] === '') {
             if (fn.type === 'XF110') this.#closing = true;
           } else if (action === 'log' || action === 'status') this.#log(String(args[0] ?? ''));

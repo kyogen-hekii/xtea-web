@@ -18,7 +18,11 @@ import {
 import { DatabaseSync } from 'node:sqlite';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ApplicationTransactionCoordinator } from '../../../packages/storage/src/application-transaction-coordinator';
-import { bindSession, newRuntimeSession } from '../../../packages/storage/src/application-session';
+import {
+  bindSession,
+  newRuntimeSession,
+  runtimeSession,
+} from '../../../packages/storage/src/application-session';
 import { openDatabase } from '../../../packages/storage/src/sqlite';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { ProjectStore, StorageError } from '@xtea/storage';
@@ -278,6 +282,297 @@ async function fixture() {
     },
   };
 }
+
+test.each(
+  [false, true].flatMap((runtime) =>
+    [false, true].flatMap((bypass) =>
+      ['close', 'evict', 'commit', 'conflict'].map((mode) => ({ runtime, bypass, mode })),
+    ),
+  ),
+)(
+  'W2 real list $mode (runtime=$runtime, bypass=$bypass)',
+  async ({ runtime, bypass, mode }) => {
+    const root = scratch(),
+      store = new ProjectStore(root);
+    const f = executionFixture('WorkspaceList');
+    const list = newFunction('W2_LIST', f.table, 'XF100');
+    const effects = { ...structuredClone(f.table), id: 'W2_EFFECT' };
+    const write = (sql: string) =>
+      `if(instance.createTableOperator(${JSON.stringify(sql)}).execute()!==1)throw Error('effect');`;
+    const last = bypass ? 2 : 51;
+    const commit = mode === 'commit' || mode === 'conflict';
+    list.attributes.InitialReadCount = bypass ? '1' : '0';
+    list.scripts = [
+      {
+        id: 'br',
+        name: 'br',
+        event: 'BR',
+        phase: '',
+        attributes: {},
+        text: `
+    var n=Number(session.getAttribute('W2_COUNT')||0)+1;
+    session.setAttribute('W2_COUNT',String(n));
+    if(n===1){${write("UPDATE W2_EFFECT SET NOTE='A' WHERE ID=1")}}
+    if(n===${last}){
+      ${mode === 'close' ? "if(instance.createTableOperator('Select','MISSING_TABLE')!==null)throw Error('not native null');" : ''}
+      ${
+        commit
+          ? `try { instance.commit(); } catch(e) { session.setAttribute('W2_CATCH','yes');throw e; } finally { session.setAttribute('W2_FINALLY','yes'); }
+        ${write('INSERT INTO W2_EFFECT (ID, "COUNT", NOTE) VALUES (3,3,\'B\')')}`
+          : ''
+      }
+    }
+  `,
+      },
+    ];
+    f.root.scripts[0]!.text = `if(instance.parmMap.get('MODE')==='write'){${write('INSERT INTO W2_EFFECT (ID, "COUNT", NOTE) VALUES (4,4,\'other\')')}} instance.commit();`;
+    f.document.functions.push(list);
+    f.document.tables.push(effects);
+    f.document.menus = [
+      {
+        id: 'MAIN',
+        name: 'Main',
+        functions: [list.id, f.root.id],
+        options: [
+          { functionId: list.id, index: '1' },
+          { functionId: f.root.id, index: '2' },
+        ],
+      },
+    ];
+    const definition = runtime
+      ? (() => {
+          const { bundle, sources } = importLegacyFiles({
+            name: 'W2',
+            files: [
+              {
+                name: 'w2.xeaf',
+                base64: Buffer.from(exportRuntimeFunctionsXml(f.document)).toString('base64'),
+              },
+            ],
+          });
+          return applicationFromLegacy(
+            bundle,
+            Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+          );
+        })()
+      : f.definition;
+    const doc = definition.documents[0]!;
+    doc.menus = f.document.menus;
+    const project = store.create({ name: 'W2 real lists' }).id;
+    store.saveApplication(project, 0, definition);
+    store.applyApplication(project, 1, doc.id);
+    const path = join(root, project, 'data.sqlite3');
+    let mayRetry = false;
+    let expectedClient = '';
+    store.enableSessionWorkspaceRoots(
+      ({ client, functionId }) => mayRetry && client === expectedClient && functionId === list.id,
+    );
+    const sessions = new RuntimeSessions(store);
+    try {
+      using observer = new DatabaseSync(path);
+      const data = quoteIdentifier(physicalTable(observer, doc.id, f.table.id));
+      const effect = quoteIdentifier(physicalTable(observer, doc.id, effects.id));
+      for (let n = 1; n <= last; n++)
+        observer
+          .prepare(`INSERT INTO ${data} (ID,"COUNT",NOTE) VALUES (?,?,?)`)
+          .run(n, n, 'row' + n);
+      observer.exec(`INSERT INTO ${effect} (ID,"COUNT",NOTE) VALUES (1,1,'P'),(2,2,'X')`);
+      const snapshot = (db: DatabaseSync) => ({
+        rows: db
+          .prepare(`SELECT NOTE FROM ${effect} ORDER BY ID`)
+          .all()
+          .map(({ NOTE }) => NOTE),
+        audit: db
+          .prepare('SELECT operation FROM xtea_app_history ORDER BY rowid')
+          .all()
+          .map(({ operation }) => operation),
+        versions: db
+          .prepare('SELECT record_key,token FROM xtea_app_versions ORDER BY record_key')
+          .all(),
+      });
+      const durable = snapshot(observer);
+      const origin = 'http://localhost';
+      const users = new ProjectUsers(root);
+      if (runtime)
+        users.create(project, profile('alice'), await createStrongCredential('fixture password'));
+      else await setupOwner(root, 'owner', 'fixture password');
+      const app = createApp(store, [origin], { runtimeSessions: sessions });
+      const json = (body: object, headers: Record<string, string> = {}) => ({
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+      const login = await app.request(
+        origin + '/api/auth/' + (runtime ? 'runtime/login' : 'login'),
+        json({
+          ...(runtime ? { project } : {}),
+          id: runtime ? 'alice' : 'owner',
+          password: 'fixture password',
+        }),
+      );
+      expect(login.status, await login.clone().text()).toBe(200);
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+      const namespace = () => ({
+        cookie: cookie + '; xtea-runtime=' + randomUUID(),
+        'x-xtea-tab': randomUUID(),
+      });
+      const headers: Record<string, string> = namespace(),
+        other: Record<string, string> = namespace();
+      if (runtime)
+        headers['x-xtea-runtime-lifetime'] = other['x-xtea-runtime-lifetime'] = (
+          await login.json()
+        ).runtimeLifetime;
+      const scope = vi.spyOn(store, 'applicationWorkspaceList');
+      const search = randomUUID();
+      const base = `${origin}/api/projects/${project}/execute/`;
+      let checkpointId = '';
+      const get = (
+        operation: string,
+        suffix = '',
+        retry?: string,
+        from = headers,
+        refresh = search,
+      ) =>
+        app.request(`${base}${list.id}/records?refresh=${refresh}${suffix}`, {
+          headers: {
+            ...from,
+            origin,
+            'x-xtea-list-operation': operation,
+            ...(retry
+              ? { 'x-xtea-list-retry': retry, 'x-xtea-list-checkpoint': checkpointId }
+              : {}),
+          },
+        });
+      const first = await get('first');
+      expect(first.status, await first.clone().text()).toBe(200);
+      expect(await first.json()).toMatchObject({
+        hasMore: true,
+        readCount: last - 1,
+        records: Array(last - 1).fill(expect.any(Object)),
+      });
+      expectedClient = scope.mock.calls[0]![1];
+      expect(snapshot(observer)).toEqual(durable);
+      const id = store.activeApplication(project, expectedClient).session.id;
+      const entry = store.sessionWorkspaces.lookup(id)!;
+      const privateImage = () => {
+        const loan = entry.port.borrow({
+          session: entry.coordinator.session,
+          ownerId: randomUUID(),
+        });
+        if (loan.kind !== 'borrowed')
+          throw Error('Expected diagnostic borrow: ' + JSON.stringify(loan));
+        try {
+          return snapshot(loan.borrow.view as unknown as DatabaseSync);
+        } finally {
+          expect(entry.port.returnBorrow(loan.borrow).kind).toBe('returned');
+        }
+      };
+      const a = privateImage();
+      expect(a).toEqual({
+        rows: ['A', 'X'],
+        audit: ['operator-update'],
+        versions: [{ record_key: '["1"]', token: expect.any(String) }],
+      });
+      const receipts = () =>
+        observer
+          .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+          .all()
+          .map(({ body }) => JSON.parse(String(body)));
+      expect(receipts()).toEqual([]);
+      const suffix = `&more=true&offset=${last - 1}`;
+      expect((await get('stale', '&more=true&offset=0')).status).toBe(409);
+      expect((await get('first', suffix)).status).toBe(409);
+      expect(privateImage()).toEqual(a);
+      expect((await get('next', suffix, undefined, other)).status).toBe(409);
+      const rootStart = (from: Record<string, string>, MODE?: string) =>
+        app.request(
+          base + f.root.id + '/start',
+          json(
+            { requestId: randomUUID(), definitionRevision: 1, parameters: MODE ? { MODE } : {} },
+            from,
+          ),
+        );
+      if (mode === 'evict') {
+        store.evictWorkspaceList(project, expectedClient);
+        expect((await get('next', suffix)).status).toBe(409);
+        expect(privateImage()).toEqual(a);
+        const end = await rootStart(headers);
+        expect(end.status, await end.clone().text()).toBe(200);
+        expect(await end.json()).toMatchObject({ status: 'completed' });
+        expect(snapshot(observer)).toEqual(a);
+        expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
+        return;
+      }
+      if (mode === 'conflict') observer.exec(`UPDATE ${effect} SET NOTE='changed' WHERE ID=2`);
+      if (mode === 'close') {
+        const otherWrite = await rootStart(other, 'write');
+        expect(otherWrite.status, await otherWrite.clone().text()).toBe(200);
+        const state = await otherWrite.json();
+        expect(state.status, JSON.stringify(state)).toBe('completed');
+        expect(snapshot(observer).rows).toEqual(['P', 'X', 'other']);
+      }
+      let second = await get('next', suffix);
+      if (mode === 'close') {
+        expect(second.status, await second.clone().text()).toBe(409);
+        expect(await second.json()).toMatchObject({ kind: 'closed' });
+        expect(privateImage()).toEqual(snapshot(observer));
+        expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
+        return;
+      }
+      if (mode === 'conflict') {
+        expect(second.status, await second.clone().text()).toBe(409);
+        const conflict = await second.json();
+        expect(conflict).toMatchObject({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
+        });
+        expect(conflict).not.toHaveProperty('records');
+        checkpointId = randomUUID();
+        expect((await get('next', suffix, 'wrong-checkpoint')).status).toBe(409);
+        checkpointId = conflict.checkpointId;
+        expect(privateImage()).toEqual(a);
+        expect(runtimeSession(entry.view).attributes).toMatchObject({ W2_COUNT: String(last) });
+        expect(runtimeSession(entry.view).attributes).not.toHaveProperty('W2_FINALLY');
+        expect(runtimeSession(entry.view).attributes).not.toHaveProperty('W2_CATCH');
+        expect(await (await get('next', suffix)).json()).toEqual(conflict);
+        expect((await get('next', suffix, 'denied')).status).toBe(401);
+        expect((await get('next', suffix, 'foreign', other)).status).toBe(409);
+        expect(snapshot(observer)).toEqual({ ...durable, rows: ['P', 'changed'] });
+        expect(receipts()).toEqual([]);
+        // The real port validates against the exact committed baseline on retry.
+        mayRetry = true;
+        expect(await (await get('next', suffix, 'still-conflicted')).json()).toEqual(conflict);
+        observer.exec(`UPDATE ${effect} SET NOTE='X' WHERE ID=2`);
+        second = await get('next', suffix, 'resolved');
+      }
+      expect(second.status, await second.clone().text()).toBe(200);
+      const page = await second.json();
+      expect(page).toMatchObject({ hasMore: false });
+      expect(await (await get('next', suffix)).json()).toEqual(page);
+      if (mode === 'conflict')
+        expect(await (await get('next', suffix, 'resolved')).json()).toEqual(page);
+      expect(snapshot(observer)).toEqual(a);
+      const pending = privateImage();
+      expect(pending.rows).toEqual(['A', 'X', 'B']);
+      expect(pending.audit).toEqual(['operator-update', 'operator-insert']);
+      expect(pending.versions).toHaveLength(2);
+      expect(receipts()).toMatchObject([{ reason: 'explicit', auditRows: 1 }]);
+      const end = await rootStart(headers);
+      expect(end.status, await end.clone().text()).toBe(200);
+      expect(await end.json()).toMatchObject({ status: 'completed' });
+      expect(snapshot(observer)).toEqual(pending);
+      expect(receipts()).toMatchObject([
+        { reason: 'explicit', auditRows: 1 },
+        { reason: 'explicit', auditRows: 1 },
+      ]);
+    } finally {
+      await store.closeExecutions();
+      sessions.closeRecovery();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test.each([
   ['explicit', false, false],

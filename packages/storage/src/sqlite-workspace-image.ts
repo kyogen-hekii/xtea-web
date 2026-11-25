@@ -351,6 +351,7 @@ export class WorkspaceImage {
                   'index_list',
                   'index_info',
                   'database_list',
+                  'function_list', // fixed TableOperator construction metadata probe
                   'page_count',
                   'page_size',
                   'table_list',
@@ -359,7 +360,13 @@ export class WorkspaceImage {
                 return deny;
               if (
                 b !== null &&
-                ['page_count', 'page_size', 'database_list', 'table_list'].includes(a!)
+                [
+                  'page_count',
+                  'page_size',
+                  'database_list',
+                  'table_list',
+                  'function_list',
+                ].includes(a!)
               )
                 return deny;
             } else if (
