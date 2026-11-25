@@ -2675,6 +2675,51 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 13: default text components return empty strings for null keys (imported=%s; XFUtility.java:843–876,1056–1122; XF200.java:2358–2440,3136–3163)',
+  async (imported) => {
+    const h = createHarness('U7DefaultTextKeys' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('FLAG', 'Flag', 'BOOLEAN', 1, true),
+        makeField('NOTE', 'Note', 'CLOB', 0, true),
+        makeField('BITS_CHAR', 'Fixed bits', 'CHAR FOR BIT DATA', 5, true),
+        makeField('BITS_LONG', 'Long bits', 'LONG VARCHAR FOR BIT DATA', 0, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;FLAG;NOTE;BITS_CHAR;BITS_LONG';
+      form.fields.push(
+        ...table.fields.slice(1).map((field) => ({
+          source: 'T.' + field.id,
+          caption: '',
+          options: '',
+          visible: true,
+        })),
+      );
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: {
+          'T.ID': '1',
+          'T.FLAG': null,
+          'T.NOTE': null,
+          'T.BITS_CHAR': null,
+          'T.BITS_LONG': null,
+        },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ FLAG: '', NOTE: '', BITS_CHAR: '', BITS_LONG: '' });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 10: YMONTH misses and MSEQ parse failures use native component values (imported=%s; XFUtility.java:179–209,5773–5922,6148–6262,1056–1072; XF200.java:3136–3144)',
   async (imported) => {
     const h = createHarness('U7CalendarComponents' + imported, imported, (doc) => {
