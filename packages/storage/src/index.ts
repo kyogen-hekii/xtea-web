@@ -94,6 +94,7 @@ import {
   applicationRecord,
   applicationDetail,
   applicationSyncRead,
+  openSyncAggregateOwner,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -188,6 +189,7 @@ export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
+export type { SyncAggregateOutcome } from './application-runtime';
 
 export {
   checkScriptSyntax,
@@ -2361,6 +2363,18 @@ export class ProjectStore {
     if (ownership.coordinator.session.projectId !== id)
       throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
     return applicationSyncRead(ownership, request);
+  }
+  /** Host-only 10c registration, independent of the retained /reply owner. */
+  openApplicationAggregateOnOwner(
+    id: string,
+    ownership: SyncReadOwner,
+    functionId: string,
+    key: RecordValues,
+  ) {
+    this.assertAcceptingWork();
+    if (ownership.coordinator.session.projectId !== id)
+      throw new StorageError('一括編集のプロジェクトが一致しません。', 409);
+    return openSyncAggregateOwner(ownership, functionId, key);
   }
   applicationFieldOptions(id: string, functionId: string, client?: string, parameters = '') {
     return this.withRuntime(id, client, (db) =>

@@ -1,0 +1,195 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { newField, newTable, type AggregateWrite } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { ProjectStore, StorageError } from '@xtea/storage';
+import { bindSession, newRuntimeSession } from '../../packages/storage/src/application-session';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import {
+  physicalTable,
+  quoteIdentifier as quote,
+} from '../../packages/storage/src/application-store';
+import { ApplicationTransactionCoordinator } from '../../packages/storage/src/application-transaction-coordinator';
+import { testApplicationWorkspacePort } from './application-workspace-test-port';
+import { headerDetailFixture } from './header-detail';
+
+export function syncAggregateFixture(imported = false) {
+  let definition = headerDetailFixture('DIRECT');
+  const source = definition.documents[0]!;
+  const [header, detail] = source.tables;
+  const marks = newTable('ACTION_MARK', 'Action markers');
+  marks.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 6, nullable: false }];
+  marks.keys = [{ type: 'PK', fields: ['ID'] }];
+  source.tables.push(marks);
+  const insert = (id: number) =>
+    `instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES (${id})').execute();`;
+  const code = "instance.getReturnMap().put('RETURN_CODE','99');";
+  header!.scripts = [
+    {
+      id: 'before',
+      name: 'before',
+      event: 'BU',
+      phase: 'AS()',
+      attributes: {},
+      text:
+        `
+      if(DIRECT_PROJECT_TITLE.value==='before') return;
+      ${insert(3)}
+      instance.getReturnMap().put('BEFORE','ran');
+      if(DIRECT_PROJECT_TITLE.value==='map-only') { ${code} }
+      if(DIRECT_PROJECT_TITLE.value==='close') instance.cancelWithMessage('');
+      if(DIRECT_PROJECT_TITLE.value==='invalid') DIRECT_PROJECT_TITLE.setError('ordinary validation');
+    `.replace(
+          "if(DIRECT_PROJECT_TITLE.value==='before') return;",
+          "if(DIRECT_PROJECT_TITLE.value!=='before') {",
+        ) + '}',
+    },
+    {
+      id: 'after',
+      name: 'after',
+      event: 'AU',
+      phase: '',
+      attributes: {},
+      text: `
+      ${insert(4)}
+      instance.getReturnMap().put('AFTER','ran');
+      if(DIRECT_PROJECT_TITLE.value==='throw') throw Error('after update fault');
+      if(DIRECT_PROJECT_TITLE.value==='close') instance.cancelWithMessage('');
+    `,
+    },
+  ];
+  if (imported) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'Direct aggregate',
+      files: [
+        {
+          name: 'direct.xeaf',
+          base64: Buffer.from(exportRuntimeFunctionsXml(source)).toString('base64'),
+        },
+      ],
+    });
+    definition = applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+    );
+  }
+  const document = definition.documents[0]!;
+  const fn = document.functions.find(({ type }) => type === 'XF310')!;
+  const root = mkdtempSync(join(tmpdir(), 'xtea-sync-aggregate-'));
+  const store = new ProjectStore(root);
+  const project = store.create({ name: 'Direct owner aggregate' }).id;
+  store.saveApplication(project, 0, definition);
+  store.applyApplication(project, 1, document.id);
+  const key = { TENANT: '2026', CODE: 'A' };
+  store.writeApplicationRecord(project, 'DIRECT_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { ...key, TITLE: 'before' },
+  });
+  store.writeApplicationRecord(project, 'DIRECT_TASK_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+  });
+  const filename = join(root, project, 'data.sqlite3');
+  const db = openDatabase(filename);
+  const observer = new DatabaseSync(filename, { readOnly: true });
+  const table = (id: string) => quote(physicalTable(db, document.id, id));
+  const read = (view: DatabaseSync) => ({
+    marks: view.prepare(`SELECT ID FROM ${table(marks.id)} ORDER BY ID`).all(),
+    header: view.prepare(`SELECT * FROM ${table(header!.id)}`).all(),
+    detail: view.prepare(`SELECT * FROM ${table(detail!.id)}`).all(),
+    audit: view
+      .prepare('SELECT operation, before_json, after_json FROM xtea_app_history ORDER BY rowid')
+      .all(),
+    versions: view
+      .prepare(
+        'SELECT table_id, record_key, token FROM xtea_app_versions ORDER BY table_id,record_key',
+      )
+      .all(),
+  });
+  using seed = new DatabaseSync(filename);
+  seed.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (1)`).run();
+  const session = newRuntimeSession(db, document, 1);
+  bindSession(db, session, document);
+  const identity = {
+    sessionId: session.id,
+    projectId: project,
+    definitionId: document.id,
+    definitionRevision: 1,
+  };
+  const workspace = testApplicationWorkspacePort(db, identity);
+  const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
+  db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
+  const authority = { allowed: true };
+  let registered:
+    | Extract<
+        ReturnType<ProjectStore['openApplicationAggregateOnOwner']>,
+        { kind: 'read' }
+      >['value']
+    | undefined;
+  const open = () => {
+    const result = store.openApplicationAggregateOnOwner(
+      project,
+      {
+        coordinator,
+        authorize: (functionId) => {
+          if (!authority.allowed || functionId !== fn.id)
+            throw new StorageError('owner authorization revoked', 401);
+        },
+      },
+      fn.id,
+      key,
+    );
+    if (result.kind !== 'read') throw Error('Expected loaded owner: ' + result.kind);
+    registered = result.value;
+    return registered;
+  };
+  return {
+    key,
+    definition,
+    document,
+    fn,
+    project,
+    store,
+    workspace,
+    authority,
+    open,
+    durable: () => read(observer),
+    pending: () => read(db),
+    rejectHeaderWrite: () =>
+      db.exec(
+        `CREATE TEMP TRIGGER reject_generated BEFORE UPDATE ON ${table(header!.id)} BEGIN SELECT RAISE(IGNORE); END;`,
+      ),
+    draft(owner: ReturnType<typeof open>, title: string): AggregateWrite {
+      const { header, revision, definitionRevision, offerRevision, rows } = owner.offer();
+      return {
+        key: header.key,
+        revision,
+        definitionRevision,
+        offerRevision,
+        header: { TITLE: title },
+        rows: rows.map(({ key, revision }) => ({
+          key,
+          revision,
+          operation: 'update',
+          values: { LABEL: 'edited' },
+        })),
+      };
+    },
+    async dispose() {
+      try {
+        registered?.dispose();
+        await store.closeExecutions();
+      } finally {
+        observer.close();
+        db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  };
+}

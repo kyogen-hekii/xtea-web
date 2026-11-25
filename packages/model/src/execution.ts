@@ -16,8 +16,25 @@ import { aggregateAdditionSchema } from './detail-row-add-schema';
 import { scriptValueSchema } from './script-json';
 
 export const scriptParametersSchema = z.record(z.string().max(128), scriptValueSchema);
+
+/** Private standalone CHECK/SAVE wire results; not the public legacy shapes. */
+export const ownedAggregateWriteResponseSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('checked') }),
+  z.strictObject({ kind: z.literal('updated'), key: recordValuesSchema }),
+  z.strictObject({
+    kind: z.literal('closed'),
+    result: scriptParametersSchema,
+    diagnostics: z.array(z.string()),
+  }),
+  z.strictObject({ kind: z.literal('checkpoint-conflict'), message: z.string() }),
+]);
 // Validate JSON at the boundary; avoid recursively expanding JSON types in the Hono client.
 export type ScriptParameters = Record<string, unknown>;
+export type OwnedAggregateWriteResponse =
+  | { kind: 'checked' }
+  | { kind: 'updated'; key: RecordValues }
+  | { kind: 'closed'; result: ScriptParameters; diagnostics: string[] }
+  | { kind: 'checkpoint-conflict'; message: string };
 export const startExecutionSchema = z
   .object({
     requestId: z.uuid(),

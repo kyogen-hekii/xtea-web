@@ -10,7 +10,12 @@ import {
   borrowedRemovalFixture,
   borrowedRemovalState,
 } from '../fixtures/borrowed-aggregate-removal';
-import { borrowedRemovalPresentation } from '../../apps/server/src/runtime-execution-presentation';
+import {
+  borrowedRemovalPresentation,
+  ownedAggregateWritePresentation,
+} from '../../apps/server/src/runtime-execution-presentation';
+import { syncAggregateFixture } from '../fixtures/sync-aggregate-owner';
+import { aggregateWriteSchema } from '@xtea/model';
 import { aggregateCandidateDeleteFixture } from '../fixtures/aggregate-candidate-delete';
 import { join } from 'node:path';
 import { openDatabase } from '../../packages/storage/src/sqlite';
@@ -230,6 +235,97 @@ test('11b private retained CHECK replies approve two ordered rows without replay
     await f.dispose();
   }
 });
+
+for (const action of ['check', 'save'] as const)
+  test(`10c standalone ${action} displays the native close, not success or a reload`, async ({
+    page,
+  }) => {
+    const f = syncAggregateFixture();
+    try {
+      const { project } = await (
+        await page.request.post('/api/projects', { data: { name: '10c standalone action' } })
+      ).json();
+      const base = '/api/projects/' + project.id;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const owned = f.open();
+      const durable = f.durable();
+      // Mount the actual legacy standalone consumer, without activating a
+      // workspace adapter in the browser's public server.
+      await page.route('**' + base + '/execute', async (route) => {
+        const response = await route.fetch();
+        const value = await response.json();
+        await route.fulfill({
+          response,
+          json: { ...value, execution: { aggregateOwner: { functionId: f.fn.id, key: f.key } } },
+        });
+      });
+      let reads = 0;
+      const outcomes: unknown[] = [];
+      await page.route('**' + base + '/execute/' + f.fn.id + '/aggregate**', async (route) => {
+        const request = route.request();
+        if (request.url().endsWith('/aggregate') && request.method() === 'POST') {
+          reads++;
+          await route.fulfill({ json: owned.offer() });
+        } else if (request.url().endsWith('/aggregate/check') || request.method() === 'PUT') {
+          const id = request.headers()['x-xtea-aggregate-attempt'];
+          expect(id).toMatch(/^[a-f0-9-]{36}$/);
+          const operation = request.method() === 'PUT' ? 'save' : 'check';
+          expect(operation).toBe(action);
+          const result = ownedAggregateWritePresentation(
+            owned.run(operation, id!, aggregateWriteSchema.parse(request.postDataJSON())),
+            f.document,
+            f.fn,
+          );
+          outcomes.push(result);
+          await route.fulfill({ json: result });
+        } else await route.continue();
+      });
+      await page.goto('/#/projects/' + project.id + '/run');
+      const editor = page.locator('.aggregate-editor');
+      await editor.getByLabel('プロジェクト名', { exact: true }).fill('close');
+      await editor
+        .getByRole('button', {
+          name: action === 'check' ? '入力を確認' : 'まとめて保存',
+          exact: true,
+        })
+        .click();
+      const code = action === 'check' ? '21' : '20';
+      await expect(
+        page.getByRole('alert').filter({ hasText: '一括編集を終了しました（' + code + '）' }),
+      ).toBeVisible();
+      await expect(editor).toHaveCount(0);
+      await expect(
+        page.getByText('入力内容を確認しました。まだ保存していません。', { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByText('見出しと明細をまとめて保存しました。', { exact: true }),
+      ).toHaveCount(0);
+      expect(outcomes).toEqual([
+        expect.objectContaining({
+          kind: 'closed',
+          result: expect.objectContaining({ RETURN_CODE: code }),
+        }),
+      ]);
+      expect(reads).toBe(1);
+      expect(f.durable()).toEqual(durable);
+      expect(f.pending()).toEqual(durable);
+    } finally {
+      await f.dispose();
+    }
+  });
 
 test('RV-03 DELETE veto visibly refuses DELETE retry before confirmation', async ({ page }) => {
   const f = aggregateNumberingDeleteFixture();

@@ -3,6 +3,8 @@ import {
   type ScriptParameters,
   listChildMessage,
   isLongTransfer,
+  ownedAggregateWriteResponseSchema,
+  type OwnedAggregateWriteResponse,
   type AppPage,
   type AppAggregate,
   type AggregateAdditionState,
@@ -10,8 +12,8 @@ import {
   type ModelDocument,
   type ModelFunction,
 } from '@xtea/model';
-import { StorageError, type ProjectStore } from '@xtea/storage';
-import { credentialSource, runtimeDisplayText } from './runtime-presentation';
+import { StorageError, type ProjectStore, type SyncAggregateOutcome } from '@xtea/storage';
+import { credentialSource, definitionSecrets, runtimeDisplayText } from './runtime-presentation';
 
 /**
  * A retained execution is not a wire DTO: future runtime fields may contain VM,
@@ -30,6 +32,55 @@ export function runtimeExecutionPresentation(
   secrets: readonly string[] = [],
 ): ExecutionState {
   return runtimeProjection(state, document, secrets) as ExecutionState;
+}
+
+/** The sync owner supplies settled outcomes only; capabilities and pending
+ * conflict details never become part of the HTTP response. */
+export function ownedAggregateWritePresentation(
+  outcome: SyncAggregateOutcome,
+  document: ModelDocument,
+  fn: ModelFunction,
+): OwnedAggregateWriteResponse {
+  const secrets = definitionSecrets(document);
+  if (outcome.kind === 'checkpoint-conflict')
+    return ownedAggregateWriteResponseSchema.parse({
+      kind: outcome.kind,
+      message: '確定できませんでした。未確定の変更は保持されています。',
+    });
+  if (outcome.kind === 'closed') {
+    const view = runtimeExecutionPresentation(
+      {
+        id: 'projection',
+        functionId: fn.id,
+        status: 'completed',
+        commits: 0,
+        logs: outcome.diagnostics,
+        result: outcome.returnMap,
+      },
+      document,
+      secrets,
+    );
+    return ownedAggregateWriteResponseSchema.parse({
+      kind: 'closed',
+      result: view.result,
+      diagnostics: view.logs,
+    });
+  }
+  const { value } = outcome;
+  if (value.kind === 'invalid')
+    throw new StorageError(runtimeDisplayText(value.message, secrets), 422, value.field);
+  return ownedAggregateWriteResponseSchema.parse(
+    value.kind === 'updated'
+      ? {
+          kind: 'updated',
+          key: Object.fromEntries(
+            Object.entries(value.key).filter(
+              ([source]) => !credentialSource(document, fn.table, source),
+            ),
+          ),
+        }
+      : value,
+  );
 }
 
 /** Only the host-injected borrowed owner may present REMOVE_ROW approval.

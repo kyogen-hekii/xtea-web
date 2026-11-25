@@ -8,6 +8,7 @@ import {
   applyFormPrompt,
   buttonDefinitions,
   aggregateOperations,
+  ownedAggregateWriteResponseSchema,
   recordAutoDetailField,
   definitionButtonKeys,
   screenItemLayout,
@@ -116,6 +117,8 @@ export function AggregateEditor({
   const [suppressedMessage, setSuppressedMessage] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [directEnding, setDirectEnding] = useState<string>();
+  const directAttempt = useRef<{ body: string; id: string }>(undefined);
   const [refresh, setRefresh] = useState(0);
   // Like XF310's active cell row: focusing a definition button keeps the row selection.
   const [activeRow, setActiveRow] = useState<string>();
@@ -328,6 +331,7 @@ export function AggregateEditor({
       window.document.removeEventListener('click', navigate, true);
     };
   }, [dirty, id, navigation, runtimeScope]);
+  if (directEnding) return <Notice>{directEnding}</Notice>;
   if (!table || !detail) return <Notice>一括編集には明細テーブルを1つ定義してください。</Notice>;
   const mapping = detailKeyMapping(headerTable, table, detail);
   const linked = mapping.map((pair) => pair.detail);
@@ -410,11 +414,42 @@ export function AggregateEditor({
     setError('');
     setMessage('');
     try {
-      await readResponse(
+      const draft = input();
+      let headers: Record<string, string> | undefined;
+      if (snapshot.directWrite) {
+        const body = JSON.stringify([check, draft]);
+        if (directAttempt.current?.body !== body)
+          directAttempt.current = { body, id: crypto.randomUUID() };
+        headers = { 'x-xtea-aggregate-attempt': directAttempt.current.id };
+      }
+      const response = await readResponse(
         await (check
-          ? route.check.$post({ param, json: input() })
-          : route.$put({ param, json: input() })),
+          ? route.check.$post({ param, json: draft }, headers ? { headers } : undefined)
+          : route.$put({ param, json: draft }, headers ? { headers } : undefined)),
       );
+      if (snapshot.directWrite) {
+        const result = ownedAggregateWriteResponseSchema.parse(response);
+        directAttempt.current = undefined;
+        if (result.kind === 'closed') {
+          setDirty(false);
+          const code = result.result.RETURN_CODE;
+          setDirectEnding(
+            [`一括編集を終了しました（${String(code ?? '')}）。`, ...result.diagnostics].join(' '),
+          );
+          return;
+        }
+        if (result.kind === 'checkpoint-conflict') {
+          setDirectEnding(result.message);
+          return;
+        }
+        if (result.kind !== (check ? 'checked' : 'updated'))
+          throw Error('一括編集の応答が一致しません。');
+        if (!check) {
+          setDirty(false);
+          setDirectEnding('見出しと明細をまとめて保存しました。');
+          return;
+        }
+      }
       if (check) {
         receiveOffer(
           await readResponse(

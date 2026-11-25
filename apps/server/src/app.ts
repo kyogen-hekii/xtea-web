@@ -24,6 +24,9 @@ import {
   recordWriteSchema,
   detailQuerySchema,
   aggregateWriteSchema,
+  type AggregateWrite,
+  type ModelDocument,
+  type ModelFunction,
   aggregateAdditionSchema,
   startExecutionSchema,
   executionQuerySchema,
@@ -48,6 +51,10 @@ import {
   runtimeProjectAllowlist,
 } from './runtime-route-policy';
 import { definitionSecrets, runtimeDisplayText } from './runtime-presentation';
+import {
+  ownedAggregateWritePresentation,
+  runtimeAggregatePresentation,
+} from './runtime-execution-presentation';
 import {
   RuntimePresentationService,
   RuntimeStartNotDispatched,
@@ -252,10 +259,29 @@ export function runtimeErrorHandler(
   };
 }
 
+type SyncAggregateRegistration = Extract<
+  ReturnType<ProjectStore['openApplicationAggregateOnOwner']>,
+  { kind: 'read' }
+>['value'];
 export function createApp(
   store: ProjectStore,
   allowedOrigins: string[],
-  options: { devSkipLogin?: boolean; runtimeSessions?: RuntimeSessions } = {},
+  options: {
+    devSkipLogin?: boolean;
+    runtimeSessions?: RuntimeSessions;
+    /** Private host registration. No shipped server installs a resolver. */
+    directAggregate?: (
+      project: string,
+      client: string,
+      functionId: string,
+    ) =>
+      | {
+          owner: SyncAggregateRegistration;
+          document: ModelDocument;
+          fn: ModelFunction;
+        }
+      | undefined;
+  } = {},
 ) {
   const app = new Hono<ApplicationEnvironment>();
   const revokers: ((owner: string) => void)[] = [];
@@ -283,6 +309,26 @@ export function createApp(
     prepare: (project, user, grant) => store.authorizationPreparation(project, user, grant),
   });
   const runtimePresentation = new RuntimePresentationService(store, functions);
+  const directAggregate = (c: Context<ApplicationEnvironment>) =>
+    c.get('principal').role === 'owner'
+      ? options.directAggregate?.(
+          c.req.param('id')!,
+          c.get('runtimeClient'),
+          c.req.param('functionId')!,
+        )
+      : undefined;
+  const ownedWrite = (
+    c: Context<ApplicationEnvironment>,
+    action: 'check' | 'save',
+    input: AggregateWrite,
+  ) => {
+    const registered = directAggregate(c);
+    if (!registered) return;
+    const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
+    if (!attempt.success) throw new StorageError('一括編集の操作IDが必要です。', 422);
+    const result = registered.owner.run(action, attempt.data, input);
+    return ownedAggregateWritePresentation(result, registered.document, registered.fn);
+  };
   store.registerAuthenticatedIdentity((key) => {
     const runtime = runtimeSessions.identityBySessionKey(key);
     if (runtime) return { role: 'runtime', ...runtime };
@@ -1185,6 +1231,23 @@ export function createApp(
       return c.json({ ended: true as const });
     })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
+      const registered = directAggregate(c);
+      if (registered) {
+        const offer = registered.owner.offer();
+        if (
+          Object.entries(offer.header.key).some(([id, value]) => c.req.valid('json')[id] !== value)
+        )
+          throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+        return c.json({
+          ...runtimeAggregatePresentation(
+            offer,
+            registered.document,
+            registered.fn,
+            definitionSecrets(registered.document),
+          ),
+          directWrite: true as const,
+        });
+      }
       const principal = c.get('principal');
       return c.json(
         principal.role === 'runtime'
@@ -1298,6 +1361,8 @@ export function createApp(
       '/api/projects/:id/execute/:functionId/aggregate/check',
       jsonBody(aggregateWriteSchema),
       (c) => {
+        const owned = ownedWrite(c, 'check', c.req.valid('json'));
+        if (owned) return c.json(owned);
         const principal = c.get('principal');
         return c.json(
           principal.role === 'runtime'
@@ -1320,6 +1385,8 @@ export function createApp(
       },
     )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
+      const owned = ownedWrite(c, 'save', c.req.valid('json'));
+      if (owned) return c.json(owned);
       const principal = c.get('principal');
       return c.json(
         principal.role === 'runtime'

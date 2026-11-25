@@ -661,6 +661,8 @@ export const aggregateWriteSchema = z
   .strict();
 export type AggregateWrite = z.infer<typeof aggregateWriteSchema>;
 export type AppAggregate = {
+  /** Host-only registered sync owner marker. Public projection never emits it. */
+  directWrite?: true;
   /** Runtime-only standalone frame selector; never authentication or delegation.
    * Owner/local business DTOs do not expose this internal identity. */
   frameId?: string;

@@ -133,10 +133,12 @@ import {
   type SyncReadEnding,
   type SyncReadOwner,
   type SyncReadResult,
+  type SyncOwnedActionResult,
 } from './application-rule-execution';
 import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
-import { ruleReferencePhases } from '@xtea/model';
+import { aggregateOperations, ruleReferencePhases } from '@xtea/model';
+import { validateReturnMap } from './application-argument-contracts';
 import {
   FieldValidationError,
   StorageError,
@@ -5783,6 +5785,119 @@ export function applicationSyncRead(
   );
 }
 
+type SyncAggregateValue =
+  | { kind: 'checked' }
+  | { kind: 'updated'; key: RecordValues }
+  | { kind: 'invalid'; message: string; field?: string };
+export type SyncAggregateOutcome = SyncOwnedActionResult<SyncAggregateValue>;
+
+/** Independently registered direct XF310, without a ScriptExecution root or
+ * retained /reply adapter. GET/restore uses the same already-loaded cells. */
+export function openSyncAggregateOwner(
+  ownership: SyncReadOwner,
+  functionId: string,
+  key: RecordValues,
+) {
+  return withOwnedReadRules(
+    ownership,
+    functionId,
+    false,
+    () => key,
+    (db) => {
+      const ctx = aggregateContext(db, functionId);
+      headerReadKeys(ctx.fn, ctx.headerTable, key);
+      return ctx;
+    },
+    (db, rules, ending, { fn }) => {
+      const snapshot = runRuleSteps(
+        rules,
+        loadAggregateSteps(db, rules, fn.id, key, undefined, undefined, ending),
+      );
+      if (snapshot === NO_HEADER_ROW) {
+        ending.missing('見出しレコードが見つかりません。');
+        return;
+      }
+      if (!snapshot || ending.isClosed()) return;
+      const frame = new AggregateFrame(db, functionId, key, { rules, snapshot });
+      const lease = ending.hold();
+      const operations = aggregateOperations(runtimeApplication(db).document, fn, key);
+      // Cache immutable request identity and the actual settlement result, not
+      // a callback which would rerun CHECK/SAVE against the same old input.
+      const turns = new Map<
+        string,
+        { action: 'check' | 'save'; input: AggregateWrite; result: SyncAggregateOutcome }
+      >();
+      let blocked: string | undefined;
+      let ended = false;
+      let offer: AppAggregate = frame.restore();
+      let staged: AppAggregate | undefined;
+      const publish = (result: SyncAggregateOutcome) => {
+        if (result.kind === 'checkpoint-conflict') return;
+        ended = result.kind === 'closed' || result.value.kind === 'updated';
+        if (staged) offer = staged;
+        staged = undefined;
+      };
+      const readOffer = () => {
+        lease.authorize();
+        if (ended) throw new StorageError('表示された一括編集画面は終了しています。', 409);
+        return { ...structuredClone(offer), directWrite: true as const };
+      };
+      return Object.freeze({
+        offer: readOffer,
+        run(
+          action: 'check' | 'save',
+          requestId: string,
+          input: AggregateWrite,
+        ): SyncAggregateOutcome {
+          lease.authorize();
+          const prior = turns.get(requestId);
+          if (prior) {
+            if (prior.action !== action || !isDeepStrictEqual(prior.input, input))
+              throw new StorageError('同じ操作IDに異なる入力は指定できません。', 409);
+            return prior.result;
+          }
+          if (blocked || ended || turns.size >= 128)
+            throw new StorageError('一括編集の操作を続行できません。', 409);
+          const request = structuredClone(input);
+          const result = lease.act(
+            () => {
+              if (!operations[action])
+                throw new StorageError('この一括編集では実行できない操作です。', 422);
+              if (request.rows.some((row) => row.operation === 'delete'))
+                throw new StorageError('同期操作での明細削除承認は未対応です。', 422);
+              return admitRetainedRemovalDraft(frame, request, frame.accepted);
+            },
+            (image) => {
+              const result = frame.runDirectWrite(action, request, ending, image);
+              if (!ending.isClosed() && !result.retire) staged = frame.restore();
+              return result;
+            },
+          );
+          turns.set(requestId, { action, input: request, result });
+          if (result.kind === 'checkpoint-conflict') blocked = requestId;
+          publish(result);
+          return result;
+        },
+        retry(requestId: string): SyncAggregateOutcome {
+          lease.authorize();
+          const prior = turns.get(requestId);
+          if (!prior || blocked !== requestId || prior.result.kind !== 'checkpoint-conflict')
+            throw new StorageError('一括編集の確定を再開できません。', 409);
+          prior.result = prior.result.retry();
+          if (prior.result.kind !== 'checkpoint-conflict') blocked = undefined;
+          publish(prior.result);
+          return prior.result;
+        },
+        dispose: () => {
+          ended = true;
+          lease.dispose();
+        },
+      });
+    },
+    true,
+  );
+}
+
 type RemovalTurn = {
   checkpointChanges?: () => number | undefined;
   onWrite?: (invalidate: () => void) => void;
@@ -6674,6 +6789,99 @@ export class AggregateFrame {
     );
     // 1752 follows the header AU even after a caught detail statement rejection.
     return result.rejectionCode === '99' ? 'head-rejected' : 'updated';
+  }
+
+  /** Sync CHECK/SAVE uses the 10b rule/DML plan, not the legacy wrapper that
+   * commits or rewinds at request exit. The caller settles the native tail. */
+  runDirectWrite(
+    action: 'check' | 'save',
+    input: AggregateWrite,
+    ending: SyncReadEnding & {
+      rewind: () => void;
+      log: (message: string) => void;
+      close: () => void;
+    },
+    image: RetainedRemovalImage,
+  ): { value?: SyncAggregateValue; checkpoint?: boolean; retire?: boolean } {
+    const check = action === 'check';
+    const accepted = structuredClone(this.accepted);
+    const onReferenceFault = (error: unknown) => {
+      if (!isOrdinaryScriptFault(error)) throw error;
+      ending.onFault(error);
+    };
+    const writeTurn: RetainedAggregateWriteTurn = {
+      onReferenceFault,
+      onStatementRejected: (error) => {
+        ending.rewind();
+        ending.log(error.message);
+        this.rules.mergeReturnMap({ RETURN_CODE: '99' });
+        ending.close();
+      },
+      beforePersistence: () => {},
+    };
+    try {
+      const result = runRuleSteps(
+        this.rules,
+        aggregateWriteSteps(
+          this.db,
+          this.functionId,
+          input,
+          this,
+          accepted,
+          check,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          check ? undefined : writeTurn,
+          check ? { ...image, accepted, onReferenceFault } : undefined,
+        ),
+      );
+      if (!check && result.rejectionCode !== '99') this.rules.mergeReturnMap({ RETURN_CODE: '20' });
+      if (ending.isClosed()) {
+        ending.rewind();
+        return {};
+      }
+      if (check) this.retainWriteOffer(accepted, true, true);
+      // Check the transfer before merge even on the successful code-20 tail.
+      validateReturnMap(this.rules.snapshotMaps(true).returnMap, this.functionId);
+      return {
+        checkpoint: true,
+        retire: !check,
+        value: check ? { kind: 'checked' } : { kind: 'updated', key: result.key },
+      };
+    } catch (error) {
+      if (isTerminalHostError(error)) throw error;
+      if (isOrdinaryScriptFault(error)) {
+        ending.onFault(error);
+        return {};
+      }
+      if (isAggregateCheckDiagnostic(error)) {
+        if (ending.isClosed()) {
+          ending.rewind();
+          return {};
+        }
+        this.retainWriteOffer(accepted, check, false);
+        validateReturnMap(this.rules.snapshotMaps(true).returnMap, this.functionId);
+        return {
+          checkpoint: true,
+          value: {
+            kind: 'invalid',
+            message: error.message,
+            ...(error.field && { field: error.field }),
+          },
+        };
+      }
+      if (error instanceof StorageError && [409, 422].includes(error.status) && !ending.isClosed())
+        return {
+          value: {
+            kind: 'invalid',
+            message: error.message,
+            ...(error.field && { field: error.field }),
+          },
+        };
+      throw error;
+    }
   }
 
   private retainWriteOffer(accepted: AppAggregate, checkOnly: boolean, completed: boolean) {

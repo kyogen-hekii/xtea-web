@@ -3354,7 +3354,7 @@ export type SyncReadOwner = Readonly<{
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
 }>;
-type SyncReadClosed = {
+export type SyncReadClosed = {
   kind: 'closed';
   parameters: ScriptParameters;
   returnMap: ScriptParameters;
@@ -3363,7 +3363,7 @@ type SyncReadClosed = {
   sublistReply?: 'ERROR' | 'EXIT';
   receipt?: WorkspaceCommitReceipt;
 };
-type SyncReadCloseConflict = {
+export type SyncReadCloseConflict = {
   kind: 'checkpoint-conflict';
   conflict: WorkspaceMergeConflict;
   retry: () => SyncReadClosed | SyncReadCloseConflict;
@@ -3372,12 +3372,39 @@ export type SyncReadResult<T> =
   | { kind: 'read'; value: T; diagnostics: string[] }
   | SyncReadClosed
   | SyncReadCloseConflict;
+export type SyncOwnedActionResult<T> =
+  | SyncReadClosed
+  | { kind: 'action'; value: T; diagnostics: string[]; receipt?: WorkspaceCommitReceipt }
+  | {
+      kind: 'checkpoint-conflict';
+      conflict: WorkspaceMergeConflict;
+      retry: () => SyncOwnedActionResult<T>;
+    };
+export type SyncOwnedLease = Readonly<{
+  authorize: () => void;
+  act: <Input, T>(
+    prepare: () => Input,
+    run: (input: Input) => {
+      value?: T;
+      checkpoint?: boolean;
+      retire?: boolean;
+    },
+  ) => SyncOwnedActionResult<T>;
+  dispose: () => void;
+}>;
 export type SyncReadEnding = Readonly<{
   isClosed: () => boolean;
   isClosing: () => boolean;
   onFault: (error: RuleScriptError) => void;
   missing: (diagnostic: string) => void;
 }>;
+type SyncActionEnding = SyncReadEnding &
+  Readonly<{
+    rewind: () => void;
+    close: () => void;
+    log: (message: string) => void;
+    hold: () => SyncOwnedLease;
+  }>;
 
 /** 7c's one-shot withRules driver. Borrow an existing Session as a root or a
  * child; only the source-backed XF300 missing-key close nominates a commit.
@@ -3391,9 +3418,10 @@ export function withOwnedReadRules<T, Prepared>(
   run: (
     db: DatabaseSync,
     rules: RuleExecution,
-    ending: SyncReadEnding,
+    ending: SyncActionEnding,
     prepared: Prepared,
   ) => T | undefined,
+  retainXf310 = false,
 ): SyncReadResult<T> {
   const { coordinator, parent, authorize } = ownership;
   authorize(functionId);
@@ -3423,6 +3451,13 @@ export function withOwnedReadRules<T, Prepared>(
   const session = coordinator.session;
   const binding = { coordinator, owner };
   let pinned: DatabaseSync | undefined;
+  let held = false;
+  let ended = false;
+  let wait:
+    | (import('./application-workspace-port').WorkspaceStep & {
+        epoch: import('./application-workspace-port').WorkspaceEpoch;
+      })
+    | undefined;
   let rules: RuleExecution | undefined;
   let closed = false;
   let closing = false;
@@ -3486,7 +3521,18 @@ export function withOwnedReadRules<T, Prepared>(
   const retire = () => {
     dispose();
     const result = coordinator.retire(owner);
+    ended = true;
     if (result.kind !== 'returned') throw failure('return', result);
+  };
+  const failAction = (cause: unknown): never => {
+    ended = true;
+    dispose();
+    if (coordinator.activeEpoch(owner)) {
+      const outcome = coordinator.failOwner(owner, { kind: 'failed', cause });
+      if (outcome.kind === 'terminal' && outcome.cleanup !== undefined)
+        throw failure('discard', outcome);
+    }
+    throw terminalHostError(cause);
   };
   try {
     // Authorization may expire during borrow. Return an admitted right before
@@ -3625,7 +3671,124 @@ export function withOwnedReadRules<T, Prepared>(
     );
     rules.onGeneratedReadFailure = log;
     if (sublist) rules.setBatchEditing(true);
-    const ending: SyncReadEnding = {
+    const closedValue = (): SyncReadClosed => {
+      const maps = rules!.snapshotMaps(true);
+      validateReturnMap(maps.returnMap, functionId);
+      return {
+        kind: 'closed',
+        ...maps,
+        diagnostics: [...diagnostics],
+        ...(sublistReply && { sublistReply }),
+      };
+    };
+    const park = () => {
+      const step = { stepId: randomUUID() };
+      const outcome = coordinator.wait(owner, step);
+      if (outcome.kind !== 'waiting') throw failure('wait', outcome);
+      wait = { ...step, epoch: outcome.retained.epoch };
+    };
+    const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
+      authorize: () => authorize(functionId),
+      act: (prepare, run) => {
+        authorize(functionId);
+        if (!wait || ended) throw new StorageError('一括編集の操作は既に終了しています。', 409);
+        const resumed = coordinator.resume(owner, wait);
+        if (resumed.kind === 'refused')
+          throw new StorageError('一括編集の操作を再開できません。', 409);
+        wait = undefined;
+        if (resumed.kind !== 'resumed') return failAction(failure('resume', resumed));
+        let input;
+        try {
+          // Recheck authority after the borrow, before inspecting the input.
+          authorize(functionId);
+          input = inspect(prepare);
+        } catch (error) {
+          if (isTerminalHostError(error)) return failAction(error);
+          try {
+            park();
+          } catch (cause) {
+            return failAction(cause);
+          }
+          throw error;
+        }
+        try {
+          const decision = run(input);
+          withView(() => {});
+          const result = closed
+            ? closedValue()
+            : { kind: 'action' as const, value: decision.value!, diagnostics: [...diagnostics] };
+          const finish = () => {
+            if (closed || decision.retire) retire();
+            else park();
+          };
+          if (!decision.checkpoint) {
+            finish();
+            return result;
+          }
+          const settle = (
+            outcome: ReturnType<typeof coordinator.checkpoint>,
+          ): SyncOwnedActionResult<NonNullable<typeof decision.value>> => {
+            if (outcome.kind === 'merge-conflict')
+              return {
+                kind: 'checkpoint-conflict',
+                conflict: outcome,
+                retry: () => {
+                  authorize(functionId);
+                  if (ended) throw new StorageError('一括編集の操作は既に終了しています。', 409);
+                  return settle(
+                    coordinator.retryCheckpoint(owner, randomUUID(), outcome, (view) => {
+                      authorize(functionId);
+                      assertView(view);
+                      return true;
+                    }),
+                  );
+                },
+              };
+            if (outcome.kind !== 'committed') {
+              if (outcome.kind === 'refused')
+                throw new StorageError('一括編集の確定を再開できません。', 409);
+              const error = failure('native action checkpoint', outcome);
+              if (outcome.kind === 'terminal' && outcome.receipt)
+                Object.assign(error, { receipt: outcome.receipt });
+              return failAction(error);
+            }
+            try {
+              withView(() => {});
+              finish();
+            } catch (error) {
+              return failAction(
+                Object.assign(terminalHostError(error), { receipt: outcome.receipt }),
+              );
+            }
+            return { ...result, receipt: outcome.receipt };
+          };
+          withView(assertTransactionCheckpointAllowed);
+          return settle(
+            coordinator.checkpoint(owner, randomUUID(), {
+              kind: 'native-automatic',
+              decision: 'commit',
+            }),
+          );
+        } catch (error) {
+          return failAction(error);
+        }
+      },
+      dispose: () => {
+        if (!ended) retire();
+      },
+    });
+    const ending: SyncActionEnding = {
+      rewind,
+      close: () => {
+        closed = true;
+      },
+      log,
+      hold: () => {
+        if (!retainXf310 || fn.type !== 'XF310' || parent || closed || held)
+          throw terminalHostError(new Error('Invalid sync XF310 registration.'));
+        held = true;
+        return lease;
+      },
       isClosed: () => closed,
       isClosing: () => closing,
       onFault: (error) => {
@@ -3656,9 +3819,7 @@ export function withOwnedReadRules<T, Prepared>(
     withView(() => {});
     let result: SyncReadResult<T>;
     if (closed) {
-      const maps = rules.snapshotMaps(true);
-      result = { kind: 'closed', ...maps, diagnostics, ...(sublistReply && { sublistReply }) };
-      validateReturnMap(result.returnMap, functionId);
+      result = closedValue();
       if (commitMissing) {
         const closedResult = result;
         const settle = (
@@ -3706,9 +3867,11 @@ export function withOwnedReadRules<T, Prepared>(
         throw terminalHostError(new Error('Sync read finished without an outcome.'));
       result = { kind: 'read', value, diagnostics };
     }
-    retire();
+    if (held && !closed) park();
+    else retire();
     return result;
   } catch (cause) {
+    held = false;
     if (
       (admissionRefusal ||
         inputRefusal ||
@@ -3728,7 +3891,7 @@ export function withOwnedReadRules<T, Prepared>(
     }
     throw terminalHostError(cause);
   } finally {
-    dispose();
+    if (!held) dispose();
   }
 }
 
