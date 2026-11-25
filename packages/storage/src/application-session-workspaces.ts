@@ -4,6 +4,7 @@ import { ApplicationTransactionCoordinator } from './application-transaction-coo
 import type {
   SessionWorkspacePort,
   WorkspaceAdmission,
+  WorkspaceMergeConflict,
   WorkspaceSession,
 } from './application-workspace-port';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
@@ -34,7 +35,10 @@ type Registration = {
     ) => void;
     close: () => void;
   };
-  endConflict?: true;
+  endConflict?: {
+    owner: import('./application-transaction-coordinator').TransactionOwner;
+    conflict: WorkspaceMergeConflict;
+  };
   discard: () => ReturnType<SqliteSessionWorkspacePort['forceDiscard']>;
 };
 

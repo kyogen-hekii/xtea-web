@@ -92,6 +92,8 @@ const modelerSqlitePreviewSchema = z
 
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
+    if ((c as unknown as Context<ApplicationEnvironment>).get('logoutBlocked')?.())
+      return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
     if (!result.success) {
       return c.json(
         {
@@ -209,7 +211,10 @@ export function runtimeResponseGuard(
 }
 
 type ApplicationEnvironment = {
-  Variables: AuthEnvironment['Variables'] & { runtimeClient: string };
+  Variables: AuthEnvironment['Variables'] & {
+    runtimeClient: string;
+    logoutBlocked?: () => boolean;
+  };
 };
 
 /** Owner errors preserve existing detail. A runtime diagnostic is display text,
@@ -527,6 +532,22 @@ export function createApp(
   // any API path, including project creation or other control-plane routes.
   app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
   app.use('/api/*', runtimeResponseGuard(ownerSessions, runtimeSessions));
+  if (store.sessionWorkspaceRootsEnabled)
+    app.use('/api/*', async (c, next) => {
+      const principal = c.get('principal');
+      if (
+        !principal ||
+        (c.req.method === 'GET' && c.req.path === '/api/auth/session') ||
+        (c.req.method === 'POST' && c.req.path === '/api/auth/logout') ||
+        (c.req.method === 'DELETE' &&
+          /^\/api\/projects\/[^/]+\/execute\/runs\/[^/]+$/.test(c.req.path))
+      )
+        return next();
+      const blocked = () => !!store.workspaceLogoutStatus(principal.sessionKey);
+      if (blocked()) return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
+      c.set('logoutBlocked', blocked);
+      return next();
+    });
   // Authorize each direct function before allocating a runtime cookie, reading
   // business data, running LoginScript, parsing bodies or emitting outputs.
   // Retained /runs paths have a separate owner check.
@@ -909,7 +930,12 @@ export function createApp(
   // These routes share the same session service as the default-deny boundary.
   const appWithAuth = app.route(
     '/',
-    ownerAuthRoutes(ownerSessions, allowedOrigins, runtimeSessions),
+    ownerAuthRoutes(
+      ownerSessions,
+      allowedOrigins,
+      runtimeSessions,
+      store.sessionWorkspaceRootsEnabled ? store : undefined,
+    ),
   );
   // The merged value exposes both small sub-apps on the main web client.
   const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);

@@ -348,6 +348,148 @@ test.each(['END', 'ERR', 'failed', 'empty', 'conflict'] as const)(
   30000,
 );
 
+test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, but no missing or foreign lifetime', async () => {
+  const f = workspaceSessionEndFixture('W6Err');
+  const h = await fixture(f);
+  try {
+    const owner = async () =>
+      (
+        await h.app.request(
+          origin + '/api/auth/login',
+          json({ id: 'owner', password: ownerPassword }),
+        )
+      ).headers
+        .get('set-cookie')!
+        .split(';')[0]!;
+    const login = await owner(),
+      peer = await owner();
+    const make = (cookie: string) => {
+      const headers = { ...json({}, cookie).headers, 'x-xtea-tab': randomUUID() };
+      return async (path: string, method = 'GET', data: unknown = {}) => {
+        const r = await h.app.request(origin + path, {
+          method,
+          headers,
+          ...(method === 'GET' ? {} : { body: JSON.stringify(data) }),
+        });
+        const runtime = r.headers.get('set-cookie')?.split(';')[0];
+        if (runtime?.startsWith('xtea-runtime=') && !headers.cookie.includes('xtea-runtime='))
+          headers.cookie += '; ' + runtime;
+        expect(r.status, await r.clone().text()).toBe(200);
+        return r.json();
+      };
+    };
+    const request = make(login),
+      foreign = make(peer);
+    const projects = ['Err', 'End', 'Empty', 'Missing'].map((kind, index) => {
+      const fixture = index === 0 ? f : workspaceSessionEndFixture('W6' + kind, kind === 'End');
+      const id = index === 0 ? h.id : h.store.create({ name: kind }).id;
+      if (index !== 0) {
+        h.store.saveApplication(id, 0, fixture.definition);
+        h.store.applyApplication(id, 1, fixture.document.id);
+      }
+      return { kind, id, fixture, base: `/api/projects/${id}/execute` };
+    });
+    const [err, end, empty, missing] = projects as [
+      (typeof projects)[number],
+      (typeof projects)[number],
+      (typeof projects)[number],
+      (typeof projects)[number],
+    ];
+    const boot = async (project: typeof err, client = request) =>
+      (await client(project.base)).session as { id: string; attributes: Record<string, string> };
+    const start = async (project: typeof err, fn = project.fixture.root.id) =>
+      (await request(project.base + '/' + fn + '/start', 'POST', {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      })) as ExecutionState;
+    const others = await boot(err, foreign);
+    const live = [await boot(err), await boot(end), await boot(empty)];
+    expect(new Set([...live, others].map((s) => s.id)).size).toBe(4);
+    expect(live.every((s) => s.attributes.startup === 'ACT')).toBe(true);
+    expect(await start(err)).toMatchObject({ status: 'completed', commits: 0 });
+    const waiting = await start(err, err.fixture.list.id);
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'selection' } },
+    });
+    expect(
+      await request(err.base + '/runs/' + waiting.id + '/reply', 'POST', {
+        stepId: waiting.pending!.stepId,
+        cancel: true,
+        values: {},
+      }),
+    ).toMatchObject({ status: 'completed', result: { RETURN_CODE: '00', CHILD_OK: 'yes' } });
+    expect(await start(err, err.fixture.child.id)).toMatchObject({
+      status: 'completed',
+      result: { RETURN_CODE: '00' },
+    });
+    expect(await start(end)).toMatchObject({ status: 'completed', commits: 0 });
+    const read = (project: typeof err, owner?: string) => {
+      using db = new DatabaseSync(join(h.root, project.id, 'data.sqlite3'));
+      const table = q(physicalTable(db, project.fixture.document.id, project.fixture.table.id));
+      const ledger = db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='xtea_workspace_receipts'")
+        .get();
+      return {
+        rows: db.prepare(`SELECT ID,NOTE FROM ${table} ORDER BY ID`).all(),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+        receipts: ledger
+          ? db
+              .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+              .all()
+              .map((r) => JSON.parse(String(r.body)))
+              .filter((r) => !owner || r.session.sessionId === owner)
+          : [],
+      };
+    };
+    for (const project of projects)
+      expect(read(project)).toEqual({ rows: [], audit: [], versions: [], receipts: [] });
+    const result = await request('/api/auth/logout', 'POST');
+    expect(result).toMatchObject({
+      authenticated: false,
+      logout: {
+        complete: true,
+        sessions: expect.arrayContaining([
+          { project: err.id, name: 'Authentication evidence', status: 'ended' },
+          { project: end.id, name: 'End', status: 'ended', closingScriptFailed: true },
+          { project: empty.id, name: 'Empty', status: 'ended' },
+        ]),
+      },
+    });
+    expect(result.logout.sessions).toHaveLength(3);
+    for (const [index, project] of [err, end, empty].entries()) {
+      const image = read(project, live[index]!.id),
+        isEmpty = project === empty,
+        phase = project === err ? 'ERR' : 'END';
+      expect(image.rows).toEqual([
+        ...(isEmpty ? [] : [{ ID: 1, NOTE: 'A' }]),
+        {
+          ID: phase === 'ERR' ? 99 : 100,
+          NOTE: `${phase}:${isEmpty ? 'empty' : 'A'}:${live[index]!.id}`,
+        },
+      ]);
+      expect(image.audit).toHaveLength(isEmpty ? 1 : 2);
+      expect(image.versions).toHaveLength(isEmpty ? 1 : 2);
+      expect(image.receipts).toMatchObject([
+        { reason: 'explicit-end', changedRows: isEmpty ? 0 : 1 },
+        { statementId: expect.any(String), changedRows: 1, auditRows: 1 },
+      ]);
+      expect(h.store.sessionWorkspaces.lookup(live[index]!.id)).toBeUndefined();
+    }
+    expect(read(missing)).toEqual({ rows: [], audit: [], versions: [], receipts: [] });
+    expect(await h.status(login)).toBe(false);
+    expect(await h.status(peer)).toBe(true);
+    expect((await boot(err, foreign)).id).toBe(others.id);
+    const before = read(err);
+    expect((await h.app.request(origin + '/api/auth/logout', json({}, login))).status).toBe(401);
+    expect(read(err)).toEqual(before);
+  } finally {
+    await h.close();
+  }
+}, 30000);
+
 test('W5 unswitched Session End never repeats the startup-only LoginScript', async () => {
   const f = workspaceSessionEndFixture('LegacyEnd');
   f.document.scripts[0]!.text = "session.setAttribute('startup','legacy');";

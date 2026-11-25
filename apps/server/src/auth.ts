@@ -383,6 +383,10 @@ export function ownerAuthRoutes(
   sessions: OwnerSessions,
   origins: string[],
   runtime?: RuntimeSessions,
+  workspace?: Pick<
+    import('@xtea/storage').ProjectStore,
+    'settleAuthenticatedLogout' | 'workspaceLogoutStatus'
+  >,
 ) {
   const routes = new Hono<AuthEnvironment>();
   const developmentStatus = () => ({
@@ -500,6 +504,7 @@ export function ownerAuthRoutes(
         }
       }
       if (principal && sessions.devSkipLogin) return c.json(developmentStatus());
+      const logout = principal && workspace?.workspaceLogoutStatus(principal.sessionKey);
       if (principal?.role === 'runtime') {
         const lifetime = runtime?.sessionLifetime(principal);
         if (!lifetime)
@@ -509,6 +514,8 @@ export function ownerAuthRoutes(
           user: { id: principal.id, role: principal.role, project: principal.project },
           runtimeLifetime: lifetime,
           protection: 'enforced' as const,
+          ...(workspace ? { workspaceLogout: true as const } : {}),
+          ...(logout ? { logout } : {}),
         });
       }
       return c.json(
@@ -517,6 +524,8 @@ export function ownerAuthRoutes(
               authenticated: true as const,
               user: { id: principal.id, role: principal.role },
               protection: 'enforced' as const,
+              ...(workspace ? { workspaceLogout: true as const } : {}),
+              ...(logout ? { logout } : {}),
             }
           : { authenticated: false as const, protection: 'enforced' as const },
       );
@@ -552,6 +561,32 @@ export function ownerAuthRoutes(
       if (sessions.devSkipLogin) return c.json(developmentStatus());
       const token = authCookie(c.req.header('cookie'));
       const principal = c.get('principal');
+      let settlement;
+      if (workspace) {
+        const input = z
+          .object({ retryId: z.uuid().optional() })
+          .strict()
+          .safeParse(await c.req.json().catch(() => null));
+        if (!input.success) return c.json({ error: 'ログアウト要求が不正です。' }, 400);
+        if (!principal || !(await currentPrincipalAfterBody(sessions, runtime, principal)))
+          return c.json({ error: '認証が必要です。' }, 401);
+        const project = principal.role === 'runtime' ? principal.project : undefined;
+        if (
+          principal.role === 'runtime' &&
+          (!runtime?.sessionLifetime(principal) ||
+            c.req.header('x-xtea-runtime-lifetime') !== runtime.sessionLifetime(principal))
+        )
+          return c.json({ error: '認証セッションが変更されました。' }, 401);
+        if (input.data.retryId && !workspace.workspaceLogoutStatus(principal.sessionKey))
+          return c.json({ error: 'ログアウトを開始してください。' }, 409);
+        settlement = workspace.settleAuthenticatedLogout(
+          principal.sessionKey,
+          project,
+          input.data.retryId,
+        );
+        if (!settlement.complete)
+          return c.json({ authenticated: true as const, logout: settlement }, 409);
+      }
       let clearRecord: ReturnType<RuntimeSessions['detachedRecoveryRecord']>;
       let registryReadable = true;
       try {
@@ -590,6 +625,10 @@ export function ownerAuthRoutes(
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }
-      return c.json({ authenticated: false as const, protection: 'enforced' as const });
+      return c.json({
+        authenticated: false as const,
+        protection: 'enforced' as const,
+        ...(settlement ? { logout: settlement } : {}),
+      });
     });
 }

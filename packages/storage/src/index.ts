@@ -16,6 +16,14 @@ import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
+type LogoutSessionOutcome = Readonly<{
+  project: string;
+  name: string;
+  status: 'ended' | 'conflict' | 'busy' | 'failed' | 'pending';
+  closingScriptFailed?: true;
+  cleanupFailed?: true;
+}>;
+type LogoutSettlement = Readonly<{ complete: boolean; sessions: LogoutSessionOutcome[] }>;
 type WorkspaceRetryAuthority = (
   request: Readonly<{
     project: string;
@@ -1617,6 +1625,7 @@ export class ProjectStore {
     ) => T,
   ): T {
     const sessionKey = (client ?? this.localClient) + ':' + id;
+    this.assertNotLoggingOut(client ?? this.localClient);
     this.assertRuntimeClient(client ?? this.localClient);
     if (this.workspaceTurns.has(sessionKey))
       throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
@@ -1817,6 +1826,10 @@ export class ProjectStore {
     }));
   }
   endApplicationSession(id: string, client: string = this.localClient) {
+    return this.settleApplicationSession(id, client);
+  }
+
+  private settleApplicationSession(id: string, client: string, retryId?: string) {
     this.assertRuntimeClient(client);
     this.get(id);
     const key = client + ':' + id;
@@ -1824,7 +1837,8 @@ export class ProjectStore {
     const registration = session && this.sessionWorkspaces.lookup(session.id);
     const conflict = () =>
       new StorageError('セッションを終了できません。変更は確定していません。', 409);
-    if (registration?.endConflict) throw conflict();
+    const blocked = registration?.endConflict;
+    if (blocked && !retryId) throw conflict();
     if (this.runningProjects.has(id) || this.workspaceTurns.has(key))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     let closingScriptFailed = false;
@@ -1841,26 +1855,48 @@ export class ProjectStore {
       )
         throw new StorageError('認証セッションが終了しました。', 401);
       const { coordinator, login } = registration;
-      const ending = coordinator.beginEnd(randomUUID());
-      if (ending.kind === 'refused')
-        throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
-      if (ending.kind !== 'owned')
-        throw new Error('Session end admission failed.', { cause: ending });
-      const result = coordinator.checkpoint(ending.owner, randomUUID(), { kind: 'explicit-end' });
+      let owner: TransactionOwner;
+      let result;
+      if (blocked) {
+        owner = blocked.owner;
+        result = coordinator.retryCheckpoint(
+          owner,
+          retryId!,
+          blocked.conflict,
+          () =>
+            isDeepStrictEqual(identity, this.authenticatedContext(id, client)) &&
+            this.#authorizeWorkspaceRetry?.({
+              project: id,
+              client,
+              functionId: '',
+              conflict: blocked.conflict,
+            }) === true,
+        );
+        if (result.kind === 'refused') throw conflict();
+      } else {
+        const ending = coordinator.beginEnd(randomUUID());
+        if (ending.kind === 'refused')
+          throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+        if (ending.kind !== 'owned')
+          throw new Error('Session end admission failed.', { cause: ending });
+        owner = ending.owner;
+        result = coordinator.checkpoint(owner, randomUUID(), { kind: 'explicit-end' });
+      }
       if (result.kind === 'merge-conflict') {
-        registration.endConflict = true;
+        registration.endConflict = { owner, conflict: result };
         throw conflict();
       }
+      registration.endConflict = undefined;
       if (result.kind === 'committed') {
         durable = true;
         changed = result.receipt.changedRows > 0;
         try {
-          login?.prepareEnd(session, ending.owner);
+          login?.prepareEnd(session, owner);
           if (login?.lifecycle.completeEnd(result.receipt).diagnostic) closingScriptFailed = true;
         } catch {
           closingScriptFailed = true;
         } finally {
-          if (coordinator.finishEnd(ending.owner).kind !== 'ended') cleanupFailed = true;
+          if (coordinator.finishEnd(owner).kind !== 'ended') cleanupFailed = true;
         }
       } else if (result.kind === 'terminal' && result.receipt) {
         // Commit succeeded but rebase did not: never start the closing script
@@ -1893,6 +1929,101 @@ export class ProjectStore {
       ...(closingScriptFailed ? { closingScriptFailed: true as const } : {}),
       ...(cleanupFailed ? { cleanupFailed: true as const } : {}),
     };
+  }
+
+  #logoutSettlements = new Map<
+    string,
+    {
+      remaining: { key: string; client: string; project: string; sessionId: string }[];
+      outcomes: Map<string, LogoutSessionOutcome>;
+      attempts: Map<string, LogoutSettlement>;
+      latest?: LogoutSettlement;
+    }
+  >();
+
+  workspaceLogoutStatus(authKey: string) {
+    return this.#logoutSettlements.get(authKey)?.latest;
+  }
+
+  /** Auth route only. Work is synchronous after trusted principal revalidation:
+   * no yield between raising the barrier, enumerating lifetimes and settlement. */
+  settleAuthenticatedLogout(
+    authKey: string,
+    projectScope?: string,
+    retryId?: string,
+  ): LogoutSettlement {
+    this.assertAcceptingWork();
+    if (
+      !this.#workspaceEnabled ||
+      !/^[0-9a-f]{64}$/.test(authKey) ||
+      this.revokedAuthSessions.has(authKey)
+    )
+      throw new StorageError('認証セッションが終了しました。', 401);
+    let state = this.#logoutSettlements.get(authKey);
+    const attempt = retryId ?? 'initial';
+    if (!state) {
+      if (retryId) throw new StorageError('ログアウトを開始してください。', 409);
+      const prefix = `xtea-auth:${authKey}:`;
+      const remaining = [...this.sessions].flatMap(([key, session]) => {
+        if (!key.startsWith(prefix)) return [];
+        const split = key.lastIndexOf(':');
+        const project = key.slice(split + 1);
+        return projectScope && projectScope !== project
+          ? []
+          : [{ key, project, client: key.slice(0, split), sessionId: session.id }];
+      });
+      state = { remaining, outcomes: new Map(), attempts: new Map() };
+      this.#logoutSettlements.set(authKey, state);
+      for (const entry of remaining)
+        state.outcomes.set(entry.key, {
+          project: entry.project,
+          name: this.get(entry.project).name,
+          status: 'pending',
+        });
+    }
+    const prior = state.attempts.get(attempt);
+    if (prior) return prior;
+    if (state.attempts.size >= 128) throw new StorageError('確定の再試行回数が上限です。', 409);
+    for (const entry of state.remaining) {
+      const { key, project, client, sessionId } = entry;
+      const base = state.outcomes.get(key)!;
+      if (base.status === 'ended' || base.status === 'failed') continue;
+      let outcome: LogoutSessionOutcome;
+      if (this.sessions.get(key)?.id !== sessionId) outcome = { ...base, status: 'failed' };
+      else {
+        try {
+          const end = this.settleApplicationSession(project, client, retryId);
+          outcome = {
+            ...base,
+            status: 'ended',
+            closingScriptFailed: end.closingScriptFailed,
+            cleanupFailed: end.cleanupFailed,
+          };
+        } catch (error) {
+          const conflict = this.sessionWorkspaces.lookup(sessionId)?.endConflict;
+          outcome = {
+            ...base,
+            status: conflict
+              ? 'conflict'
+              : error instanceof StorageError && error.status === 409
+                ? 'busy'
+                : 'failed',
+          };
+        }
+      }
+      state.outcomes.set(key, outcome);
+    }
+    const sessions = [...state.outcomes.values()];
+    const result = { complete: sessions.every(({ status }) => status === 'ended'), sessions };
+    state.attempts.set(attempt, result);
+    state.latest = result;
+    return result;
+  }
+
+  private assertNotLoggingOut(client: string) {
+    const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
+    if (key && this.#logoutSettlements.has(key))
+      throw new StorageError('ログアウトのため実行を停止しました。', 409);
   }
 
   private retireApplicationSession(id: string, client: string) {
@@ -2350,6 +2481,7 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
+    this.#logoutSettlements.delete(sessionKey);
     this.hostFeedbackJournal.clearAuthentication(`xtea-auth:${sessionKey}:`);
     const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
     for (const job of consoles) job.controller.abort();
