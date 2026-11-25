@@ -16,7 +16,13 @@ import {
 import { bindSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
-import type { WorkspaceOperator } from './sqlite-workspace-image';
+import { executeWorkspaceOperator, type WorkspaceOperator } from './sqlite-workspace-image';
+import { ApplicationSessionWorkspaces } from './application-session-workspaces';
+import { classifyTableOperatorConstruction } from './application-table-operator';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { numberingJournalPath } from './numbering-journal';
+import { getNextNumber } from './application-numbering';
+import { openDatabase } from './sqlite';
 import type { WorkspaceSession } from './application-workspace-port';
 
 function kind<T extends { kind: string }, K extends T['kind']>(value: T, want: K) {
@@ -118,6 +124,155 @@ const checkpoint = (session: WorkspaceSession, ownerId: string, checkpointId: st
   reason: 'explicit' as const,
   outputIds: [],
 });
+
+test.each(['value', 'version', 'position', 'none'] as const)(
+  'F9 two-target numbering preflight with %s conflict',
+  (conflict) => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-numbers-'));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const store = new ProjectStore(root);
+    const f = numberingFixture('WorkspaceNumbers');
+    f.rows.fields[1]!.attributes.TypeOptions = 'AUTO_NUMBER(SECOND)';
+    const projectId = store.create({ name: 'Workspace numbering' }).id;
+    store.saveApplication(projectId, 0, f.definition);
+    store.applyApplication(projectId, 1, f.document.id);
+    const path = join(root, projectId, 'data.sqlite3');
+    using db = openDatabase(path);
+    const physical = q(physicalTable(db, f.document.id, f.numbers.id));
+    for (const id of ['PLAIN', 'SECOND'])
+      db.prepare(
+        `INSERT INTO ${physical} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,7,2,'P','F')`,
+      ).run(id.padEnd(16));
+    const baseline = (view: DatabaseSync) => ({
+      numbers: view.prepare(`SELECT * FROM ${physical} ORDER BY IDNUMBER`).all(),
+      audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    });
+    const events = () => {
+      using journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+      return journal.prepare('SELECT * FROM events ORDER BY sequence').all();
+    };
+    // Establish the checkpoint table before the snapshot. The position case
+    // changes a journal position, not the workspace's schema.
+    if (conflict === 'position') expect(getNextNumber(db, f.document, 'SECOND')).toBe('P07');
+    const port = new SqliteSessionWorkspacePort(path, projectId);
+    cleanup.push(() => port.close());
+    const session = {
+      sessionId: 'numbering',
+      projectId,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    port.register(session, false);
+    const use = kind(port.borrow({ session, ownerId: 'create' }), 'borrowed').borrow;
+    if (conflict === 'value') {
+      use.view
+        .prepare(`UPDATE ${physical} SET TXPREFIX='Q' WHERE IDNUMBER=?`)
+        .run('SECOND'.padEnd(16));
+    } else if (conflict === 'version') {
+      use.view
+        .prepare('INSERT INTO xtea_app_versions VALUES (?,?,?,?)')
+        .run(f.document.id, f.numbers.id, '["SECOND"]', 'pending');
+    } else if (conflict === 'position') {
+      expect(getNextNumber(db, f.document, 'SECOND')).toBe('P08');
+    }
+    const before = baseline(db),
+      journalBefore = events();
+    if (conflict === 'none') {
+      const values = port.reserveRecordNumbers(use, f.document.id + '_Edit', () => {});
+      expect(values).toEqual({ ID: 'P07', LABEL: 'P07' });
+      expect(events()).toHaveLength(2);
+      const reserved = baseline(db);
+      expect(reserved.numbers.map(({ NRCURRENT }) => NRCURRENT)).toEqual([8, 8]);
+      expect(reserved.audit).toHaveLength(2);
+      expect(reserved.versions).toHaveLength(2);
+      expect(baseline(use.view)).toEqual(reserved);
+      const committed = kind(
+        port.commit({ ...checkpoint(session, 'create', 'check-counts'), use }),
+        'committed',
+      );
+      expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+      expect(baseline(db)).toEqual(reserved);
+      return;
+    }
+    expect(() => port.reserveRecordNumbers(use, f.document.id + '_Edit', () => {})).toThrow(
+      /独立確定: 採番/,
+    );
+    expect(events()).toEqual(journalBefore);
+    expect(baseline(db)).toEqual(before);
+    kind(port.returnBorrow(use), 'returned');
+    using reopened = openDatabase(path);
+    expect(baseline(reopened)).toEqual(before);
+    expect(events()).toEqual(journalBefore);
+  },
+);
+
+test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
+  'F10 tracked manual facade: %s dependency',
+  (scenario) => {
+    const { a, db, path, data, physical, receipts } = setup();
+    const registry = new ApplicationSessionWorkspaces();
+    cleanup.push(() => registry.close());
+    const { coordinator, independent } = registry.register(path, a, true);
+    const { owner } = kind(coordinator.borrow('root'), 'owned');
+    const runIndependent = independent(
+      () => owner,
+      () => {},
+    );
+    const seen: string[] = [];
+    const manual = (command: WorkspaceOperator) =>
+      coordinator.manual(owner, (view) => {
+        // Exercise the real Session facade and the same fixed probes used by an
+        // owner VM, rather than invoking a bare port view's execute method.
+        expect(view.isOpen).toBe(true);
+        expect(view.isTransaction).toBe(true);
+        expect(view.location()).toBeNull();
+        expect(view.prepare('PRAGMA database_list').get()).toMatchObject({ name: 'main' });
+        const document = activeApplication(db).document;
+        expect(
+          classifyTableOperatorConstruction(view, document, {
+            receiver: 'owner',
+            form: { kind: 'sql', text: 'SELECT ID FROM ENTRY WHERE ID=1' },
+          }).outcome,
+        ).toBe('constructed');
+        return executeWorkspaceOperator(view, {
+          ...command,
+          statement: { notice: (message) => seen.push(message) },
+        });
+      });
+    expect(executeWorkspaceOperator(db, op('select', 1))).toBeUndefined();
+    if (scenario === 'untracked')
+      coordinator.manual(owner, (view) => {
+        expect(view.prepare('SELECT VALUE FROM ' + physical + ' WHERE ID=2').get()).toEqual({
+          VALUE: 'two',
+        });
+      });
+    if (scenario === 'phantom') expect(manual(op('count', 7))).toBe(0);
+    expect(manual(op('update', 1, 'manual'))).toBe(1);
+    const peer =
+      scenario === 'phantom'
+        ? op('insert', 7, 'independent')
+        : op('update', scenario === 'same-key' ? 1 : 2, 'independent');
+    expect(runIndependent.execute(runIndependent.issue(), peer, () => {})).toBe(1);
+    const outcome = coordinator.checkpoint(owner, 'save', explicit);
+    if (scenario === 'disjoint') {
+      expect(kind(outcome, 'committed').receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
+      expect(data()).toEqual([
+        { ID: 1, VALUE: 'manual' },
+        { ID: 2, VALUE: 'independent' },
+      ]);
+      expect(receipts()).toBe(2);
+    } else {
+      const conflict = kind(outcome, 'merge-conflict');
+      expect(conflict.reason).toMatch(
+        scenario === 'untracked' ? /dependency changed/ : /predicate changed/,
+      );
+      expect(data()[0]?.VALUE).toBe(scenario === 'same-key' ? 'independent' : 'one');
+      expect(receipts()).toBe(1);
+    }
+    expect(seen).toEqual([]);
+  },
+);
 
 test('nested admission, return across roots, retained step/approval identity and off-turn fencing', () => {
   const { a, b, port, borrow, data } = setup();

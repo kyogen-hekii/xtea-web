@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
-import { automaticNumbers } from './application-numbering';
+import { automaticNumbers, automaticNumberTargets } from './application-numbering';
 import { bindTransactionGuard } from './connection-authorization';
 import {
   mirrorWorkspaceReservation,
   recoverNumbering,
-  workspaceNumberingPosition,
+  preflightWorkspaceReservation,
 } from './numbering-journal';
 import { registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
@@ -316,7 +316,11 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const table = document.tables.find((item) => fn?.table === item.id);
       if (!table) throw new Error('Invalid workspace numbering owner.');
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
-      const before = workspaceNumberingPosition(db, image.base);
+      const before = preflightWorkspaceReservation(
+        db,
+        [image.base, image.local],
+        automaticNumberTargets(db, document, table),
+      );
       const values = automaticNumbers(db, document, table);
       image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
       return values;

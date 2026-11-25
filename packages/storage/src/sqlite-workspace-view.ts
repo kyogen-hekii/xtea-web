@@ -9,13 +9,29 @@ export function workspaceAccounting(db: DatabaseSync) {
 }
 
 type Authorizer = Parameters<DatabaseSync['setAuthorizer']>[0];
-export type NativeAccess = <T>(policy: Authorizer, work: (db: DatabaseSync) => T) => T;
+export type NativeAccess = <T>(
+  policy: Authorizer,
+  work: (db: DatabaseSync) => T,
+  untracked: boolean,
+) => T;
+
+// Exact host probes only. These inspect connection-local state or the binding
+// catalog already checked at merge. Never infer metadata from a SQL prefix.
+const fixedMetadata = new Set([
+  'PRAGMA database_list',
+  'PRAGMA function_list',
+  'PRAGMA data_version',
+  'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
+  'SELECT physical,definition FROM xtea_table_bindings WHERE document = ? AND table_id = ?',
+  "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+]);
 
 /** Trusted host SQL only. Statements and lazy iterators carry the borrow too. No method
  * hands out the backing connection or lets a borrower settle the physical transaction. */
 export function borrowedDatabase<Extras extends object>(access: NativeAccess, extras: Extras) {
   let policy: Authorizer = null;
-  const run = <T>(work: (db: DatabaseSync) => T) => access(policy, work);
+  const run = <T>(work: (db: DatabaseSync) => T, untracked = false) =>
+    access(policy, work, untracked);
   const wrapStatement = (statement: StatementSync) =>
     new Proxy(statement, {
       get(target, name) {
@@ -65,9 +81,10 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
         if (Object.hasOwn(extras, name)) return Reflect.get(extras, name);
         switch (name) {
           case 'prepare':
-            return (sql: string) => wrapStatement(run((db) => db.prepare(sql)));
+            return (sql: string) =>
+              wrapStatement(run((db) => db.prepare(sql), !fixedMetadata.has(sql)));
           case 'exec':
-            return (sql: string) => run((db) => db.exec(sql));
+            return (sql: string) => run((db) => db.exec(sql), true);
           case 'isTransaction':
             return run((db) => db.isTransaction);
           case 'isOpen':
@@ -82,8 +99,12 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
             };
           case 'serialize':
             return (schema?: string) =>
-              run((db) =>
-                (db as DatabaseSync & { serialize(schema?: string): Uint8Array }).serialize(schema),
+              run(
+                (db) =>
+                  (db as DatabaseSync & { serialize(schema?: string): Uint8Array }).serialize(
+                    schema,
+                  ),
+                true,
               );
           case 'function':
           case 'aggregate':

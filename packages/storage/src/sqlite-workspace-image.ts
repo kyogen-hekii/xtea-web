@@ -45,9 +45,18 @@ export type WorkspaceOperatorResult = Exclude<
   ReturnType<typeof executeTableOperator>,
   null | string
 >;
+const trackedOperator = Symbol('workspace tracked TableOperator');
+
+/** Host-only manual VM adapter. Undefined means no workspace capability; SQL
+ * results (including native -1) and real faults must not fall back or rerun. */
+export function executeWorkspaceOperator(db: DatabaseSync, command: WorkspaceOperator) {
+  return (db as Partial<SqliteWorkspaceView>)[trackedOperator]?.(command);
+}
+
 export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
+    [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
@@ -334,11 +343,15 @@ export class WorkspaceImage {
       assertActive();
       this.#assertTransaction();
     };
+    const execute = (command: WorkspaceOperator) => {
+      check();
+      return this.execute(command);
+    };
     const view = borrowedDatabase(
-      (policy, operation) => {
+      (policy, operation, untracked) => {
         if (initialized) {
           check();
-          this.#full = true;
+          if (untracked) this.#full = true;
         }
         return withSqlPolicy(
           this.local,
@@ -356,21 +369,15 @@ export class WorkspaceImage {
                   'page_count',
                   'page_size',
                   'table_list',
-                  'function_list', // Compiler inspects registered internal functions; no mutation.
                   'data_version',
                 ].includes(a ?? '')
               )
                 return deny;
               if (
                 b !== null &&
-                [
-                  'page_count',
-                  'page_size',
-                  'database_list',
-                  'table_list',
-                  'function_list',
-                  'data_version',
-                ].includes(a!)
+                ['page_count', 'page_size', 'database_list', 'table_list', 'data_version'].includes(
+                  a!,
+                )
               )
                 return deny;
             } else if (
@@ -408,10 +415,8 @@ export class WorkspaceImage {
         );
       },
       {
-        execute: (command: WorkspaceOperator) => {
-          check();
-          return this.execute(command);
-        },
+        execute,
+        [trackedOperator]: execute,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
           check();
           this.scope(op, name);
@@ -448,7 +453,7 @@ export class WorkspaceImage {
         });
       // Read compilers authorize their own sources, including managed, immutable
       // sub-DB attachments. A workspace write additionally needs a mergeable target.
-      return write
+      const result = write
         ? withSqlPolicy(
             this.local,
             (code, table, _column, schema, trigger) =>
@@ -456,6 +461,10 @@ export class WorkspaceImage {
             execute,
           )
         : execute();
+      // A rejection can depend on a row outside the authored predicate (e.g.
+      // a uniqueness collision). Do not claim single-table predicate evidence.
+      if (result === -1) this.#full = true;
+      return result;
     } catch (error) {
       this.#full = true;
       throw error;

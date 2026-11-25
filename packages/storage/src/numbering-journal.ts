@@ -1072,10 +1072,38 @@ export function mirrorWorkspaceReservation(
   }
   for (const db of copies) replayEvents(db, log, id, events);
 }
-export function workspaceNumberingPosition(main: DatabaseSync, base: DatabaseSync) {
-  const id = String(main.prepare('SELECT journal FROM ' + identityTable).get()!.journal);
+/** Before publishing any new reservation, compare every target under the main
+ * writer lease. Journal COMMIT cannot be undone by rolling back that lease. */
+export function preflightWorkspaceReservation(
+  main: DatabaseSync,
+  copies: readonly DatabaseSync[],
+  targets: readonly NumberTarget[],
+) {
+  if (!main.isTransaction) throw new Error('Workspace numbering requires a writer lease.');
+  const identity = (db: DatabaseSync) =>
+    db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
+  const id = identity(main);
+  if (typeof id !== 'string') return failure('採番の基準が変更されました。');
   const before = checkpoint(main, id);
-  if (checkpoint(base, id) !== before) failure('採番の基準が変更されました。');
+  if (copies.some((db) => identity(db) !== id || checkpoint(db, id) !== before))
+    failure('採番の基準が変更されました。');
+  for (const { physical, key, document, table, recordKey } of targets) {
+    const row = (db: DatabaseSync) => {
+      const query = db.prepare('SELECT * FROM ' + quote(physical) + ' WHERE IDNUMBER=?');
+      query.setReadBigInts(true);
+      return query.all(key);
+    };
+    const version = (db: DatabaseSync) =>
+      db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(document, table, recordKey)?.token;
+    const value = row(main),
+      token = version(main);
+    if (copies.some((db) => !isDeepStrictEqual(row(db), value) || version(db) !== token))
+      failure('採番制御行の変更を先に確定してください。');
+  }
   return before;
 }
 
