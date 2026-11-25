@@ -7,11 +7,21 @@ import type {
   WorkspaceSession,
 } from './application-workspace-port';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
-import type { SqliteWorkspaceView } from './sqlite-workspace-image';
+import type {
+  SqliteWorkspaceView,
+  WorkspaceOperator,
+  WorkspaceOperatorResult,
+} from './sqlite-workspace-image';
+import { createIndependentOperators } from './application-independent-operators';
 
 type Registration = {
   port: SqliteSessionWorkspacePort;
-  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  coordinator: ApplicationTransactionCoordinator<
+    DatabaseSync,
+    WorkspaceOperator,
+    WorkspaceOperatorResult
+  >;
+  independent: ReturnType<typeof createIndependentOperators>;
   view: DatabaseSync;
   runtime: boolean;
   discard: () => ReturnType<SqliteSessionWorkspacePort['forceDiscard']>;
@@ -23,7 +33,12 @@ export class ApplicationSessionWorkspaces {
   readonly #projects = new Map<string, { path: string; port: SqliteSessionWorkspacePort }>();
   readonly #sessions = new Map<string, Registration>();
 
-  register(path: string, lifetime: WorkspaceSession, runtime: boolean): Registration {
+  register(
+    path: string,
+    lifetime: WorkspaceSession,
+    runtime: boolean,
+    publish: Parameters<typeof createIndependentOperators>[2] = () => {},
+  ): Registration {
     path = resolve(path);
     let project = this.#projects.get(lifetime.projectId);
     if (!project) {
@@ -67,7 +82,7 @@ export class ApplicationSessionWorkspaces {
       result.kind === 'borrowed' ? admitted(result) : result;
     const replace = (result: ReturnType<SqliteSessionWorkspacePort['rewind']>) =>
       result.kind === 'borrowed' ? admitted(result) : result;
-    const manual: SessionWorkspacePort<DatabaseSync> = {
+    const manual: SessionWorkspacePort<DatabaseSync, WorkspaceOperator, WorkspaceOperatorResult> = {
       borrow: (owner, parent) => admit(port.borrow(owner, parent)),
       resume: (request) => admit(port.resume(request)),
       rewind: (use) => replace(port.rewind(use)),
@@ -88,7 +103,7 @@ export class ApplicationSessionWorkspaces {
       },
       commit: (request) => port.commit(request),
       trial: (use, probe) => port.trial(use, probe),
-      executeIndependent: () => ({ kind: 'refused', reason: 'missing' }),
+      executeIndependent: (request) => port.executeIndependent(request),
       finishEnd: (use) => {
         current = undefined;
         return port.finishEnd(use);
@@ -103,6 +118,7 @@ export class ApplicationSessionWorkspaces {
     const entry = {
       port,
       coordinator,
+      independent: createIndependentOperators(port, coordinator, publish),
       view: facade,
       runtime,
       discard: () => manual.forceDiscard(lifetime, { kind: 'lifecycle', reason: 'revocation' }),

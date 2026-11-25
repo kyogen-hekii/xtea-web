@@ -32,6 +32,8 @@ export type WorkspaceOperator = Readonly<{
     replayInputs?: { addWhere: number; order: number; keys: number; values: number };
   }>;
   authorize?: () => void;
+  authorizePersistence?: () => void;
+  retainResult?: boolean;
 }>;
 
 export class IndependentNativeException extends Error {

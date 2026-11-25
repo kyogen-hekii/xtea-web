@@ -1225,13 +1225,25 @@ export class RuleExecution {
         (run) => {
           try {
             if (this.terminalHostFailure) throw this.terminalHostFailure;
-            if (!this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
-              throw terminalHostError(
-                new Error('Independent Session operator outside its rule turn.'),
-              );
+            if (
+              !this.ruleBodyTurns ||
+              this.serializationTurns ||
+              this.pendingHostControls ||
+              this.registeredProjection?.serializing
+            )
+              throw new Error('Independent Session operator outside its rule turn.');
             this.countApi();
             if (borrowed) borrowed.withView(authorizeConnection);
-            else authorizeConnection(db);
+            else {
+              this.registeredProjection?.authorize();
+              authorizeConnection(db);
+            }
+          } catch (error) {
+            const failure = terminalHostError(error);
+            this.rememberHostFailure(failure);
+            throw failure;
+          }
+          try {
             return run();
           } catch (error) {
             this.rememberHostFailure(error);

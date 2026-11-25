@@ -5,16 +5,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { newField, newFunction, newTable } from '@xtea/model';
 import { subDbPath } from '../../../packages/storage/src/subdb';
-import {
-  createIndependentOperators,
-  type IndependentOperators,
-} from '../../../packages/storage/src/application-independent-operators';
-import { ApplicationTransactionCoordinator } from '../../../packages/storage/src/application-transaction-coordinator';
-import { SqliteSessionWorkspacePort } from '../../../packages/storage/src/sqlite-session-workspace';
-import type {
-  WorkspaceOperator,
-  WorkspaceOperatorResult,
-} from '../../../packages/storage/src/sqlite-workspace-image';
 import { evaluateLoginScript } from '../../../packages/storage/src/application-rules';
 import { bindSession, newRuntimeSession } from '../../../packages/storage/src/application-session';
 import type { WorkspaceIndependentReceipt } from '../../../packages/storage/src/application-workspace-port';
@@ -60,33 +50,10 @@ async function fixture(
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
   const file = join(root, id, 'data.sqlite3');
-  const port = loginScript?.independent ? new SqliteSessionWorkspacePort(file, id) : undefined;
+  if (loginScript?.independent) store.enableSessionWorkspaceRoots();
   const receipts: WorkspaceIndependentReceipt[] = [];
-  type Coordinator = ApplicationTransactionCoordinator<DatabaseSync>;
-  let closing:
-    | { coordinator: Coordinator; operators: IndependentOperators; authorize: () => void }
-    | undefined;
   const unregisterLogin = loginScript?.ownerless
-    ? store.registerOwnerlessLoginScript(
-        id,
-        port &&
-          (({ session, runtime, authorize, publish, path }) => {
-            expect(path).toBe(file);
-            expect(runtime).toBe(true);
-            port.register(session, runtime);
-            const coordinator = new ApplicationTransactionCoordinator<
-              DatabaseSync,
-              WorkspaceOperator,
-              WorkspaceOperatorResult
-            >(port, session);
-            const operators = createIndependentOperators(port, coordinator, (receipt) => {
-              receipts.push(receipt);
-              publish(receipt);
-            });
-            closing = { coordinator, operators, authorize };
-            return operators(() => 'startup', authorize);
-          }),
-      )
+    ? store.registerOwnerlessLoginScript(id, (receipt) => receipts.push(receipt))
     : undefined;
   const db = new DatabaseSync(file);
   try {
@@ -181,13 +148,12 @@ async function fixture(
     request,
     unregisterLogin,
     receipts,
-    closing: () => closing!,
+    closing: () => store.sessionWorkspaces.lookup(receipts[0]!.session.sessionId)!,
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
       unregisterLogin?.();
       await store.closeExecutions();
       sessions.closeRecovery();
-      port?.close();
       rm(root, { recursive: true, force: true });
     },
   };
@@ -1141,7 +1107,7 @@ test.each([false, true])(
       expect(h.receipts.map(({ changedRows, auditRows }) => [changedRows, auditRows])).toEqual([
         [1, 1],
       ]);
-      const { coordinator, operators, authorize } = h.closing();
+      const { coordinator, independent: operators } = h.closing();
       const closing = coordinator.beginEnd('close');
       if (closing.kind !== 'owned')
         throw new Error('Workspace not admitted for close', { cause: closing });
@@ -1175,7 +1141,10 @@ test.each([false, true])(
           ],
         },
         true,
-        operators(() => closing.owner, authorize),
+        operators(
+          () => closing.owner,
+          () => {},
+        ),
       );
       expect(coordinator.finishEnd(closing.owner).kind).toBe('ended');
       const table = quote(physicalTable(db, h.document.id, h.table.id));

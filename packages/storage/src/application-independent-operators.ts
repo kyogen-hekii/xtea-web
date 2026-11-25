@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
@@ -37,26 +36,41 @@ export class IndependentReceiptDeliveryError extends Error {
   }
 }
 
+// Shared by every admission facade over the same project port. Claim before
+// invoking the sink: it may re-enter or throw after applying invalidation.
+const publications = new WeakMap<SqliteSessionWorkspacePort, Set<string>>();
+
 /** Inject the already registered port and coordinator; no Session registry or guest switch. */
 export function createIndependentOperators(
   port: SqliteSessionWorkspacePort,
   coordinator: Coordinator,
   publish: (receipt: WorkspaceIndependentReceipt) => void,
 ) {
-  const published = new Set<string>();
-  return (owner: () => TransactionOwner | 'startup', authorize: () => void) => {
+  const published = publications.get(port) ?? new Set<string>();
+  publications.set(port, published);
+  return (
+    owner: () => TransactionOwner | 'startup',
+    authorize: () => void,
+    authorizePersistence = authorize,
+  ) => {
     const inspect = <T>(run: (db: DatabaseSync, document: ModelDocument) => T) => {
       authorize();
       const result = coordinator.independentTurn(owner(), (origin) =>
         port.inspectIndependent(coordinator.session, origin, authorize, run),
       );
       if (result.kind === 'inspected') return result.value;
-      if (result.kind === 'inspection-error') throw result.error;
       throw terminalHostError(
         new Error('Independent Session operator inspection refused.', { cause: result }),
       );
     };
     return {
+      issue: () => {
+        try {
+          return port.issueIndependentStatement(coordinator.session);
+        } catch (error) {
+          throw terminalHostError(error);
+        }
+      },
       construct: (form: Form) =>
         inspect((db, document) => {
           const construction = classifyTableOperatorConstruction(db, document, {
@@ -99,6 +113,7 @@ export function createIndependentOperators(
         const result = coordinator.independent(owner(), statementId, {
           ...command,
           authorize,
+          authorizePersistence,
           statement: { ...command.statement, notice: (message) => messages.push(message) },
         });
         if (result.kind === 'native-exception') throw result.error;
@@ -111,11 +126,11 @@ export function createIndependentOperators(
           );
         const { receipt } = result;
         if (receipt && !published.has(receipt.id)) {
-          // An exception in the host cache sink cannot undo SQL. A delivery retry
-          // uses the same statement ID and may try the publication again.
+          // Never repeat an effect after an ambiguous sink failure. The sink
+          // owns any partial completion; delivery can still recover the receipt.
+          published.add(receipt.id);
           try {
             publish(receipt);
-            published.add(receipt.id);
           } catch (error) {
             throw terminalHostError(new IndependentReceiptDeliveryError(receipt, error));
           }
@@ -151,8 +166,8 @@ export function installIndependentOperators(
   ) =>
     wire(
       live.execute(
-        randomUUID(),
-        { input, functionId, statement: { replay, replayInputs, notice } },
+        live.issue(),
+        { input, functionId, retainResult: false, statement: { replay, replayInputs, notice } },
         notice,
       ),
     );

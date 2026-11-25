@@ -21,6 +21,7 @@ import {
   withOperatorBusinessWrite,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
+import { probeCredentialRead } from './connection-sql-policy';
 import {
   driverPromptTrim,
   editorSystemOf,
@@ -36,6 +37,7 @@ import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './appl
 import {
   runtimeReadProjection,
   runtimeTableFields,
+  ProtectedFieldReadError,
   assertRuntimeReadFields,
 } from './application-reference-table';
 import {
@@ -324,18 +326,24 @@ export function executeOperatorStatement(
       throw new Error('Invalid statement execution request.');
     const ordinal = turn.record.nextAttempt();
     const attempt: StatementAttempt = { publicRuntime: !!turn.notice };
+    const credential = { denied: false };
     try {
-      const value = executeTableOperator(
-        db,
-        document,
-        input,
-        functionId,
-        {
-          ...options,
-          statementPolicy: turn.policy,
-        },
-        attempt,
-      );
+      const execute = () =>
+        executeTableOperator(
+          db,
+          document,
+          input,
+          functionId,
+          {
+            ...options,
+            statementPolicy: turn.policy,
+          },
+          attempt,
+        );
+      const value =
+        options.independentWrite && !isOperatorDml(input.operation.toLowerCase())
+          ? probeCredentialRead(db, credential, execute)
+          : execute();
       if (value == null || typeof value === 'string') throw new Error('Invalid statement result.');
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
@@ -345,7 +353,14 @@ export function executeOperatorStatement(
       }
       // Keep the public bridge's existing ordinary exceptions (e.g. a
       // cross-DB query); only positive statement evidence yields −1.
-      if (turn.notice && error instanceof Error && !isTerminalHostError(error))
+      if (
+        turn.notice &&
+        (!options.independentWrite ||
+          credential.denied ||
+          error instanceof ProtectedFieldReadError) &&
+        error instanceof Error &&
+        !isTerminalHostError(error)
+      )
         return { kind: 'native-exception', error };
       throw error;
     }
@@ -563,7 +578,7 @@ export function executeTableOperator(
   };
   if (attempt && writeOperation) {
     if (constructorTable?.attributes.DB) {
-      if (attempt.publicRuntime)
+      if (attempt.publicRuntime && !options.independentWrite)
         assertMainWrite(db, document.id, constructorTable, 'TableOperator');
       throw new NativeReadOnlyOperatorWrite(
         'TableOperator SQL: 読み取り専用DBには更新できません。',
@@ -693,6 +708,21 @@ export function executeTableOperator(
       )
     )
       throw new Error('TableOperator SQL: 構築時のDBと参照先DBが一致しません。');
+
+    if (options.independentWrite && replay && 'query' in replay) {
+      for (const id of query.sources) {
+        const table = document.tables.find((candidate) => candidate.id === id);
+        if (!table) throw terminalHostError(new Error('Verified SQL source no longer exists.'));
+        if (!table.attributes.DB) continue;
+        const current = resolveSubDbTable(db, document, table);
+        if (
+          !query.remote.some(
+            ({ schema, physical }) => schema === current.schema && physical === current.physical,
+          )
+        )
+          throw terminalHostError(new Error('Verified SQL sub-DB source no longer matches.'));
+      }
+    }
 
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
@@ -1250,7 +1280,10 @@ export function executeTableOperator(
         const direct = BigInt(rows.length);
         const changed = (changeCount.get()!.n as bigint) - initialChanges!;
         checkDelete?.(direct, changed);
-        if (changed < direct || (changed !== direct && (!attempt?.publicRuntime || !direct)))
+        if (
+          changed < direct ||
+          (changed !== direct && (options.independentWrite || !attempt?.publicRuntime || !direct))
+        )
           throw terminalHostError(
             new Error('TableOperator SQL: 更新対象外の変更を記録できません。'),
           );

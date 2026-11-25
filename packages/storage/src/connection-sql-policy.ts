@@ -222,6 +222,7 @@ export function probeCredentialRead<T>(
     return prepare();
   } finally {
     state.credentialReadProbe = previous;
+    if (previous && evidence.denied) previous.denied = true;
   }
 }
 

@@ -51,7 +51,11 @@ type State = {
   active?: Turn;
   ending: boolean;
   endCommitted: boolean;
-  reads: Map<string, WorkspaceOperatorResult>;
+  results: Map<string, WorkspaceOperatorResult>;
+  statementNamespace: string;
+  issued: number;
+  consumed: number;
+  legacyIds: Set<string>;
 };
 type Waiting = { state: State; epoch: WorkspaceEpoch; owners: string[]; step: WorkspaceStep };
 const lost = { kind: 'ownership-lost' } as const;
@@ -120,7 +124,11 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       bindView,
       epoch: token(),
       epochId: randomUUID(),
-      reads: new Map(),
+      results: new Map(),
+      statementNamespace: randomUUID(),
+      issued: 0,
+      consumed: 0,
+      legacyIds: new Set(),
       ending: false,
       endCommitted: false,
     });
@@ -383,15 +391,20 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         const document = applicationFor(db, session);
         bindCredentialSqlPolicy(db, document, state.runtime);
         bindTransactionGuard(db, authorize);
-        try {
-          return { kind: 'inspected', value: inspect(db, document) } as const;
-        } catch (error) {
-          return { kind: 'inspection-error', error } as const;
-        }
+        return { kind: 'inspected', value: inspect(db, document) } as const;
       });
     } finally {
       db.close();
     }
+  }
+
+  /** Synchronous host issue/execute, in lifetime order. The high-water mark
+   * fences retired attempts even when their results have been collected. */
+  issueIndependentStatement(session: WorkspaceSession) {
+    const state = this.#state(session);
+    if (!state || state.issued >= Number.MAX_SAFE_INTEGER)
+      throw new Error('Independent statement admission unavailable.');
+    return `w4:${state.statementNamespace}:${++state.issued}`;
   }
 
   executeIndependent(
@@ -401,8 +414,8 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     command.authorize?.();
     const state = this.#independentState(session, origin);
     if ('kind' in state) return state;
-    const read = state.reads.get(statementId);
-    if (read !== undefined) return { kind: 'executed', result: structuredClone(read) };
+    const remembered = state.results.get(statementId);
+    if (remembered !== undefined) return { kind: 'executed', result: structuredClone(remembered) };
     const write = isWorkspaceWrite(command);
     // This connection owns its transaction and authorization for exactly this statement.
     let db: DatabaseSync | undefined;
@@ -417,6 +430,29 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         if (previous) {
           const receipt = JSON.parse(String(previous.body)) as WorkspaceIndependentReceipt;
           return { kind: 'executed', receipt, result: receipt.changedRows } as const;
+        }
+        if (statementId.startsWith('w4:')) {
+          const [prefix, namespace, ordinal] = statementId.split(':');
+          const sequence = Number(ordinal);
+          if (
+            `${prefix}:${namespace}:${sequence}` !== statementId ||
+            namespace !== state.statementNamespace ||
+            !Number.isSafeInteger(sequence) ||
+            sequence <= state.consumed ||
+            sequence > state.issued
+          )
+            return refused('stale');
+          state.consumed = sequence;
+        } else {
+          // Older trusted callers supply opaque IDs. Keep a bounded exact fence
+          // for them; when full they must switch to issued statement IDs.
+          if (
+            state.legacyIds.has(statementId) ||
+            state.legacyIds.size >= 256 ||
+            statementId.length > 128
+          )
+            return refused('stale');
+          state.legacyIds.add(statementId);
         }
         const document = applicationFor(connection, session);
         bindCredentialSqlPolicy(connection, document, state.runtime);
@@ -442,9 +478,18 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
           outputIds: [],
         });
         this.#record(connection, receipt, {}, statementId);
+        command.authorizePersistence?.();
         return { kind: 'executed', result, receipt } as const;
       });
-      if (!execution.receipt) state.reads.set(statementId, structuredClone(execution.result));
+      if (
+        execution.kind === 'executed' &&
+        !execution.receipt &&
+        command.retainResult !== false &&
+        JSON.stringify(execution.result).length <= 256_000
+      ) {
+        if (state.results.size >= 8) state.results.delete(state.results.keys().next().value!);
+        state.results.set(statementId, structuredClone(execution.result));
+      }
       return execution;
     } catch (error) {
       if (error instanceof IndependentNativeException)
@@ -476,7 +521,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     this.#states.delete(state.identity.sessionId);
     state.image?.close(); // Admission stays fenced if disposal cannot be confirmed.
     state.image = undefined;
-    if (remove) state.reads.clear();
+    state.results.clear();
     if (!remove) {
       state.epoch = token();
       state.epochId = randomUUID();

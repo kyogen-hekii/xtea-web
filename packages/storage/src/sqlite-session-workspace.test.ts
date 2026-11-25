@@ -9,7 +9,13 @@ import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
-import { createIndependentOperators } from './application-independent-operators';
+import {
+  createIndependentOperators,
+  IndependentReceiptDeliveryError,
+} from './application-independent-operators';
+import { bindSession, newRuntimeSession } from './application-session';
+import { evaluateLoginScript } from './application-rules';
+import { activeApplication } from './application-store';
 import type { WorkspaceOperator } from './sqlite-workspace-image';
 import type { WorkspaceSession } from './application-workspace-port';
 
@@ -298,6 +304,110 @@ test.each([false, true])(
     expect(data()[0]?.VALUE).toBe(overlap ? 'independent' : 'manual');
   },
 );
+
+test('W4 managed sub-DB normal/replay reads and catchable read-only refusal in the real VM', () => {
+  const { a, port, db } = setup(true);
+  const document = activeApplication(db).document;
+  const state = newRuntimeSession(db, document, 1);
+  bindSession(db, state, document);
+  const tx = new ApplicationTransactionCoordinator(port, a);
+  const independent = createIndependentOperators(port, tx, () => {})(
+    () => 'startup',
+    () => {},
+  );
+  evaluateLoginScript(
+    db,
+    {
+      ...document,
+      scripts: [
+        {
+          id: 'w4',
+          name: 'w4',
+          event: 'LoginScript',
+          phase: '',
+          attributes: {},
+          text: `
+    const normal=session.createTableOperator('Select','REFERENCE');
+    const replay=session.createTableOperator(normal.getSqlText());
+    if(!normal.next() || !replay.next() || normal.getValueOf('VALUE')!=='snapshot' || replay.getValueOf('VALUE')!==normal.getValueOf('VALUE')) throw Error('managed carrier');
+    const count=session.createTableOperator('Count','REFERENCE');
+    if(count.execute()!==1 || session.createTableOperator(count.getSqlText()).execute()!==1) throw Error('managed count');
+    const refused=session.createTableOperator('Update','REFERENCE');
+    refused.setValueOf('VALUE','never');
+    let caught=false;
+    try { refused.execute(); } catch(e) { caught=true; }
+    if(!caught || count.execute()!==1) throw Error('native readonly exception missing');
+    session.setAttribute('passed','yes');
+  `,
+        },
+      ],
+    },
+    true,
+    independent,
+  );
+  expect(state.attributes.passed).toBe('yes');
+  expect(tx.borrow('after-login').kind).toBe('owned');
+});
+
+test('W4 refuses FK cascades with no child/parent, audit, version or receipt effects', () => {
+  const { a, port, db, data, count, receipts, physical } = setup();
+  db.exec(
+    `PRAGMA foreign_keys=ON; CREATE TABLE children (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES ${physical}(ID) ON DELETE CASCADE); INSERT INTO children VALUES(1,1)`,
+  );
+  const snapshot = () => [
+    data(),
+    db.prepare('SELECT * FROM children').all(),
+    count('xtea_app_history'),
+    count('xtea_app_versions'),
+    receipts(),
+  ];
+  const before = snapshot();
+  const result = port.executeIndependent({
+    session: a,
+    origin: { kind: 'startup' },
+    statementId: 'cascade',
+    command: { ...op('delete', 1), statement: { notice: () => {} } },
+  });
+  expect(result.kind).toBe('failed');
+  expect(snapshot()).toEqual(before);
+});
+
+test('W4 publication claim survives re-entry and a partial sink failure; collected reads never execute', () => {
+  const { a, port, data, receipts } = setup();
+  const tx = new ApplicationTransactionCoordinator(port, a);
+  let calls = 0;
+  let id: string;
+  const replay = createIndependentOperators(port, tx, () => {
+    throw Error('published twice');
+  })(
+    () => 'startup',
+    () => {},
+  );
+  const first = createIndependentOperators(port, tx, () => {
+    calls++;
+    expect(replay.execute(id, op('delete', 1), () => {})).toBe(1);
+    throw Error('sink failed after effect');
+  })(
+    () => 'startup',
+    () => {},
+  );
+  id = first.issue();
+  expect(() => first.execute(id, op('update', 1, 'committed'), () => {})).toThrow(
+    IndependentReceiptDeliveryError,
+  );
+  expect(replay.execute(id, op('delete', 1), () => {})).toBe(1);
+  expect(calls).toBe(1);
+  const collected = replay.issue();
+  expect(replay.execute(collected, { ...op('count', 1), retainResult: false }, () => {})).toBe(1);
+  expect(() => replay.execute(collected, op('delete', 1), () => {})).toThrow(/refused/);
+  const evicted = replay.issue();
+  expect(replay.execute(evicted, op('count', 1), () => {})).toBe(1);
+  for (let n = 0; n < 8; n++)
+    expect(replay.execute(replay.issue(), op('count', 1), () => {})).toBe(1);
+  expect(() => replay.execute(evicted, op('delete', 1), () => {})).toThrow(/refused/);
+  expect(data()[0]?.VALUE).toBe('committed');
+  expect(receipts()).toBe(1);
+});
 
 test('rewind, trial, savepoint rollback, delete tombstone and rebase fence old epochs', () => {
   const { a, port, borrow, db, data } = setup();

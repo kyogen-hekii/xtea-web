@@ -74,14 +74,14 @@ export class ListReadSnapshot {
       new Set(fields.map((field) => field.toLowerCase())).size !== fields.length
     )
       throw new StorageError('一覧の読取列名が重複または空です。', 422);
-    let admission = rowAdmissions.get(db);
-    if (!admission) {
-      admission = [];
-      const stack = admission;
-      // Only a scalar charge reaches JS here. It never receives a payload, and
-      // every CASE for a row observes the same budget before Node can retain it.
+    const admission = rowAdmissions.get(db) ?? [];
+    if (!admission.length) {
+      // A workspace facade can name a new SQLite image after rewind/rebase.
+      // Reinstall the scalar on the active handle, not just the JS facade.
       db.function(ROW_FITS, { deterministic: false, useBigIntArguments: true }, (value) =>
-        stack.at(-1)?.(typeof value === 'number' || typeof value === 'bigint' ? Number(value) : NaN)
+        admission.at(-1)?.(
+          typeof value === 'number' || typeof value === 'bigint' ? Number(value) : NaN,
+        )
           ? 1
           : 0,
       );

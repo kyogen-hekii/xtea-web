@@ -1131,6 +1131,14 @@ export class BorrowedXf000Execution {
     }
   }
 
+  #independentFor(frame: BorrowedFrame) {
+    return this.#options.independentOperators?.(
+      () => frame.owner,
+      () => this.#authorize('dispatch', frame.functionId),
+      () => this.#authorize('commit', frame.functionId),
+    );
+  }
+
   #assertWorkspaceView(view: DatabaseSync) {
     const { session } = this.#options.coordinator;
     const state = runtimeSession(view);
@@ -1377,10 +1385,13 @@ export class BorrowedXf000Execution {
       { main, sublist },
       projection,
     );
-    rules.onEvaluatorStatementDiagnostic = (message) => {
+    const independent = this.#independentFor(frame);
+    const statementLog = (message: string) => {
       this.#logs.push(boundedConsoleText(message).text);
       if (this.#logs.length > 200) this.#logs.shift();
     };
+    if (independent) rules.bindIndependentOperators(independent, statementLog);
+    rules.onEvaluatorStatementDiagnostic = statementLog;
     let active = false;
     let closed = false;
     let aggregateRetained = false;
@@ -2365,10 +2376,7 @@ export class BorrowedXf000Execution {
             {
               withView,
               classify: (view, request) => classifyOperator(view, document, request),
-              independent: this.#options.independentOperators?.(
-                () => frame.owner,
-                () => this.#authorize('dispatch', fn.id),
-              ),
+              independent: this.#independentFor(frame),
               takeDispatchError: () => {
                 const error = dispatchError;
                 dispatchError = undefined;
@@ -2614,10 +2622,7 @@ export class BorrowedXf000Execution {
       {
         withView,
         classify: (view, request) => classifyOperator(view, document, request),
-        independent: this.#options.independentOperators?.(
-          () => frame.owner,
-          () => this.#authorize('dispatch', fn.id),
-        ),
+        independent: this.#independentFor(frame),
         takeDispatchError: () => {
           const error = dispatchError;
           dispatchError = undefined;
@@ -2947,10 +2952,7 @@ export class BorrowedXf000Execution {
               {
                 withView,
                 classify: (view, request) => classifyOperator(view, document, request),
-                independent: this.#options.independentOperators?.(
-                  () => frame.owner,
-                  () => this.#authorize('dispatch', fn.id),
-                ),
+                independent: this.#independentFor(frame),
                 takeDispatchError: () => {
                   const error = dispatchError;
                   dispatchError = undefined;
@@ -3211,10 +3213,7 @@ export class BorrowedXf000Execution {
         withView,
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
-        independent: this.#options.independentOperators?.(
-          () => frame.owner,
-          () => this.#authorize('dispatch', fn.id),
-        ),
+        independent: this.#independentFor(frame),
         takeDispatchError: () => {
           const error = dispatchError;
           dispatchError = undefined;
@@ -4241,12 +4240,7 @@ export class BorrowedXf000Execution {
           }
         })();
       });
-      const independent = this.#options.independentOperators?.(
-        () => frame.owner,
-        () => {
-          this.#authorize('dispatch', frame.functionId);
-        },
-      );
+      const independent = this.#independentFor(frame);
       if (independent)
         installIndependentOperators(
           vm,

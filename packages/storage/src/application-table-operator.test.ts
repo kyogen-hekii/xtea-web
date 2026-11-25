@@ -1,4 +1,5 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
+import * as isolatedReads from './application-operator-isolate';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
@@ -230,6 +231,103 @@ test.each(['rollback', 'setter', 'native catch'] as const)(
     }
   },
   30000,
+);
+
+test.each(['isolate', 'inspection', 'persistence'] as const)(
+  'W4 %s faults cannot be caught into commit',
+  async (fault) => {
+    const f = fixture('W4', (document) => {
+      const root = newFunction('FAULT', document.tables[0]!, 'XF000');
+      root.table = '';
+      root.scripts = [
+        {
+          id: 'run',
+          name: 'run',
+          event: 'execute',
+          phase: '',
+          attributes: {},
+          text: `
+      const manual=instance.createTableOperator('Update','W4_ROW');
+      manual.addKeyValue('ID',1); manual.setValueOf('NOTE','pending'); manual.execute();
+      try {
+        const op=session.createTableOperator('${fault === 'persistence' ? 'Update' : 'Count'}','W4_ROW');
+        op.addKeyValue('ID',2);
+        ${fault === 'persistence' ? "op.setValueOf('NOTE','never');" : ''}
+        op.execute();
+      } catch (e) {}
+      instance.commit();
+    `,
+        },
+      ];
+      document.functions.push(root);
+    });
+    const path = join(f.store.root, f.id, 'data.sqlite3');
+    const port = new SqliteSessionWorkspacePort(path, f.id);
+    const session = {
+      projectId: f.id,
+      sessionId: f.state.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    port.register(session, false, (view) => bindWorkspaceSession(view, f.state, f.document));
+    const coordinator = new ApplicationTransactionCoordinator<
+      DatabaseSync,
+      WorkspaceOperator,
+      WorkspaceOperatorResult
+    >(port, session);
+    const publish = vi.fn();
+    const inspect = port.inspectIndependent.bind(port);
+    const failure = new Error('injected ' + fault + ' failure');
+    const spy =
+      fault === 'isolate'
+        ? vi.spyOn(isolatedReads, 'runBoundedOperatorRead').mockImplementationOnce(() => {
+            throw failure;
+          })
+        : fault === 'inspection'
+          ? vi.spyOn(port, 'inspectIndependent').mockImplementationOnce((id, origin, auth) =>
+              inspect(id, origin, auth, () => {
+                throw failure;
+              }),
+            )
+          : undefined;
+    let checkpoints = 0;
+    const snapshot = () => [
+      f.db.prepare(`SELECT * FROM ${f.physical}`).all(),
+      ...['xtea_app_history', 'xtea_app_versions', 'xtea_workspace_receipts'].map((table) =>
+        f.db.prepare('SELECT * FROM ' + table).all(),
+      ),
+    ];
+    const before = snapshot();
+    try {
+      const root = new BorrowedXf000Execution(
+        {
+          document: f.document,
+          coordinator,
+          classifyOperator: classifyTableOperatorConstruction,
+          independentOperators: createIndependentOperators(port, coordinator, publish),
+          authorize: (phase) => {
+            if (phase === 'commit') {
+              checkpoints++;
+              if (fault === 'persistence') throw failure;
+            }
+          },
+        },
+        'FAULT',
+        {},
+      );
+      const result = await root.start();
+      expect(result.kind).toBe('failed');
+      expect(checkpoints).toBe(fault === 'persistence' ? 1 : 0);
+      expect(spy?.mock.calls.length ?? 1).toBe(1);
+      expect(snapshot()).toEqual(before);
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      spy?.mockRestore();
+      port.close();
+      f.db.close();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
 );
 
 test('FIX-1124c 1c read rejection retains relation and retries only the selected SQL', () => {

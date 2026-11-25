@@ -143,8 +143,7 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
-import type { IndependentOperators } from './application-independent-operators';
-import type { WorkspaceIndependentReceipt, WorkspaceSession } from './application-workspace-port';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
 
 import type { SyncReadOwner } from './application-rule-execution';
 import { runtimeLoginAllowed } from './runtime-login-policy';
@@ -162,13 +161,7 @@ import {
 } from './application-execution';
 export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
 
-type LoginWorkspace = (context: {
-  session: WorkspaceSession;
-  path: string;
-  runtime: boolean;
-  authorize: () => void;
-  publish: (receipt: WorkspaceIndependentReceipt) => void;
-}) => ReturnType<IndependentOperators>;
+type ObserveIndependentReceipt = (receipt: WorkspaceIndependentReceipt) => void;
 
 /** Only trusted host adapters receive lifecycle events. Request bodies, function
  * definitions and cookies cannot register an observer. */
@@ -447,10 +440,13 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
-  private readonly ownerlessLoginProjects = new Map<string, LoginWorkspace | undefined>();
-  /** Host-only 7d/W4 registration. The optional resolver belongs to the workspace host. */
-  registerOwnerlessLoginScript(project: string, workspace?: LoginWorkspace) {
-    this.ownerlessLoginProjects.set(project, workspace);
+  private readonly ownerlessLoginProjects = new Map<
+    string,
+    ObserveIndependentReceipt | undefined
+  >();
+  /** Host-only 7d registration; an optional observer receives committed W4 receipts. */
+  registerOwnerlessLoginScript(project: string, observe?: ObserveIndependentReceipt) {
+    this.ownerlessLoginProjects.set(project, observe);
     return () => this.ownerlessLoginProjects.delete(project);
   }
   private readonly authenticatedIdentities = new Set<
@@ -1663,24 +1659,30 @@ export class ProjectStore {
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         try {
           if (!reusable) {
-            const independent = this.ownerlessLoginProjects.get(id)?.({
-              session: {
-                projectId: id,
-                sessionId: session.id,
-                definitionId: active.document.id,
-                definitionRevision: active.revision,
-              },
-              path: join(this.directory(id), 'data.sqlite3'),
-              runtime: identity.runtime,
-              authorize: () => authorize?.(),
-              publish: (receipt) => {
-                if (receipt.changedRows) this.invalidatePersistedListings(id, db, true);
-              },
-            });
+            const registration = this.#workspaceEnabled
+              ? this.sessionWorkspaces.register(
+                  join(this.directory(id), 'data.sqlite3'),
+                  {
+                    projectId: id,
+                    sessionId: session.id,
+                    definitionId: session.document,
+                    definitionRevision: session.revision,
+                  },
+                  identity.runtime,
+                  (receipt) => {
+                    if (receipt.changedRows) this.invalidateListingCache(id);
+                    this.ownerlessLoginProjects.get(id)?.(receipt);
+                  },
+                )
+              : undefined;
+            const independent = registration?.independent(
+              () => 'startup',
+              () => authorize?.(),
+            );
             evaluateLoginScript(
               db,
               active.document,
-              this.ownerlessLoginProjects.has(id),
+              !!registration || this.ownerlessLoginProjects.has(id),
               independent,
             );
           }
@@ -1700,6 +1702,9 @@ export class ProjectStore {
             );
           this.sessions.set(key, session);
           return result;
+        } catch (error) {
+          if (!reusable && this.#workspaceEnabled) this.sessionWorkspaces.discard(session.id);
+          throw error;
         } finally {
           this.invalidatePersistedListings(id, db);
         }
@@ -1870,6 +1875,7 @@ export class ProjectStore {
       };
       const execution = new WorkspaceExecution(
         {
+          ...{ independentOperators: registration.independent },
           document: active.document,
           coordinator,
           classifyOperator: classifyTableOperatorConstruction,
