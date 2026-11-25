@@ -343,7 +343,7 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.promptCodeValue=undefined; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
+      this.raw=null; this.previous=null; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
       this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
