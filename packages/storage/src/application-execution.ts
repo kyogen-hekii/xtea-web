@@ -130,6 +130,7 @@ import {
   applicationBatchRows,
   applicationValidateBatchRows,
   applicationPersistBatchRow,
+  applicationUpdateBorrowedBatch,
   BatchAfterWriteError,
   applicationFilterMetadata,
   currentApplicationRevision,
@@ -643,7 +644,17 @@ type SelectionQuery = Omit<
 type BorrowedSelectionReply =
   | { action: 'search'; operationId: string; query: SelectionQuery }
   | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
   | { action: 'close' };
+
+type BorrowedBatchRegistration = Readonly<{
+  present: (offer: {
+    stepId: string;
+    dialog: BatchDialog;
+  }) => Promise<ExecutionReply & { operationId: string }>;
+  /** Host-only native main flag observation; never taken from a SubList reply or Map. */
+  mainIsClosing?: () => boolean;
+}>;
 
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
@@ -673,6 +684,8 @@ type BorrowedXf000Options = Readonly<{
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
   header?: (turn: Readonly<{ stepId: string; dialog: ScriptDialog }>) => Promise<ExecutionReply>;
+  /** 6b's private retained edit transport, registered independently of main reads. */
+  batch?: BorrowedBatchRegistration;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -777,6 +790,7 @@ export class BorrowedXf000Execution {
       ...options,
       consoleClock: options.consoleClock && Object.freeze({ ...options.consoleClock }),
       childAdapters: Object.freeze({ ...options.childAdapters }),
+      batch: options.batch && Object.freeze({ ...options.batch }),
     });
     this.#parameters = readCallWireParameters(parameters);
   }
@@ -2364,6 +2378,8 @@ export class BorrowedXf000Execution {
     const { coordinator, document, classifyOperator } = this.#options;
     const ownerKind = fn.type === 'XF100' ? 'XF100' : 'XF110';
     const xf100 = ownerKind === 'XF100';
+    const batch = xf100 ? undefined : this.#options.batch;
+    let batchView: DatabaseSync | undefined;
     const withView = <T>(read: (db: DatabaseSync) => T) => {
       this.#authorize('dispatch', frame.functionId);
       if (!coordinator.activeEpoch(frame.owner))
@@ -2380,6 +2396,7 @@ export class BorrowedXf000Execution {
             isTransactionCheckpointProhibited(db)
           )
             throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
+          if (batchView && db !== batchView) throw unportedBorrow('changed SubList view');
           if (operatorStatementTurn(db)) throw unportedBorrow('mixed list statement policy');
         } catch (error) {
           throw this.#terminal(error);
@@ -2411,18 +2428,31 @@ export class BorrowedXf000Execution {
       },
       { coordinator, owner: frame.owner },
     );
+    let sublistError = false;
+    const sublist =
+      batch &&
+      new OwnerClose(
+        'XF110_SubList',
+        (signal) => {
+          sublistError = true;
+          if (signal.origin === 'native-catch') diagnose(signal.error.message);
+        },
+        { coordinator, owner: frame.owner },
+      );
+    if (batch) batchView = withView((db) => db);
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     const rules = new RuleExecution(
-      undefined,
+      batchView,
       document,
       fn.id,
       parameters,
       transfer,
       xf100 ? undefined : { put: { RETURN_CODE: '21' }, remove: [] },
-      { main: receiver },
+      { main: receiver, sublist },
       projection,
       {
         withView,
+        ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
         takeDispatchError: () => {
           const error = dispatchError;
@@ -2521,6 +2551,7 @@ export class BorrowedXf000Execution {
             this.#rewind(frame);
             return null;
           case 'cancel':
+            if (rules.inBatchEditing) throw unportedBorrow('SubList cancel dialog');
             if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
             if (args[0]) diagnose(String(args[0]));
             return null;
@@ -2721,7 +2752,7 @@ export class BorrowedXf000Execution {
               message,
               diagnostic,
               selectable:
-                !firstReadMore && mode === 'single'
+                !firstReadMore && (mode === 'single' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
                   : [],
             }),
@@ -2749,6 +2780,40 @@ export class BorrowedXf000Execution {
           searchOperations.add(operationId);
           diagnostic = undefined;
           await search(reply.query);
+        } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
+          if (
+            !batchButtons(document, fn, 'main').some(
+              ({ action, enabled }) => action === 'NEXT' && enabled,
+            )
+          )
+            throw unportedBorrow('disabled XF110 NEXT');
+          if (!reply.rows.length || reply.rows.length > 200) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          const picked = reply.rows.map(({ key, revision }) => {
+            const item = offers.get(rowKey(key));
+            return item && item.revision === revision && liveOffer(item) ? item : undefined;
+          });
+          if (picked.some((item) => !item) || new Set(picked).size !== picked.length) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          return await this.#subList(
+            frame,
+            fn,
+            batchView!,
+            rules,
+            receiver,
+            sublist,
+            [...offers.values()].filter((item) => picked.includes(item)),
+            metadata,
+            batch,
+            snapshot,
+            withView,
+            () => sublistError,
+            () => isClosing || batch.mainIsClosing?.() === true,
+          );
         } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
           const chosen = offers.get(rowKey(reply.key));
           if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
@@ -2760,6 +2825,213 @@ export class BorrowedXf000Execution {
       offers.clear();
       clearCursor();
       rules.close();
+    }
+  }
+
+  /** NEXT retains the admitted list's Map/VM, but the SubList has its own reply.
+   * A signal does not by itself end a validation or grouped UPDATE tail. */
+  async #subList(
+    frame: BorrowedFrame,
+    fn: ModelFunction,
+    db: DatabaseSync,
+    rules: RuleExecution,
+    main: OwnerClose,
+    receiver: OwnerClose,
+    selected: AppRecord[],
+    metadata: ReturnType<typeof applicationFilterMetadata>,
+    batch: BorrowedBatchRegistration,
+    snapshot: () => BorrowedReturn,
+    withView: <T>(read: (db: DatabaseSync) => T) => T,
+    sublistError: () => boolean,
+    mainClosing: () => boolean,
+  ): Promise<BorrowedReturn> {
+    const { coordinator, document } = this.#options;
+    const error = (cause: Error) => {
+      withView(assertTransactionCheckpointAllowed);
+      this.#rewind(frame);
+      withView(() => {});
+      rules.signalOwnerClose(receiver, { origin: 'native-catch', error: cause });
+    };
+    const finish = (update?: string) => {
+      rules.setBatchEditing(false);
+      if (update !== undefined) rules.mergeReturnMap({ RETURN_CODE: '20', RETURN_MESSAGE: update });
+      else if (sublistError()) rules.signalOwnerClose(main, { origin: 'sublist-error' });
+      return snapshot();
+    };
+    const checkpoint = async () => {
+      snapshot(); // No fallible guest serialization first discovered after a receipt.
+      if (mainClosing()) this.#rewind(frame);
+      else await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
+      withView(() => {});
+    };
+    const nav = new BatchNavigation(
+      db,
+      document,
+      fn,
+      () => new Map(),
+      (key) => withView((view) => currentApplicationRevision(view, fn.id, key)),
+    );
+    const grouping = nav.grouping;
+    const table = document.tables.find(({ id }) => id === fn.table)!;
+    const used = new Set<string>();
+    let message = '';
+    rules.setBatchEditing(true);
+    try {
+      withView((view) => assertMainWrite(view, document.id, table, 'XF110'));
+      grouping.assertWritable();
+      grouping.assertKeys(selected);
+      grouping.prepare(rules);
+      nav.enter(
+        await applicationBatchRows(db, fn.id, selected, rules, [], {
+          onFault: error,
+          missing: (text) =>
+            rules.signalOwnerClose(receiver, { origin: 'native-catch', error: new Error(text) }),
+          isClosed: () => false,
+          isClosing: () => false,
+        }),
+      );
+      await grouping.initialize(nav.rows, rules);
+      if (sublistError()) return finish(); // readiness, not an UPDATE already in flight
+      for (;;) {
+        const stepId = randomUUID();
+        const dialog: BatchDialog = {
+          kind: 'batch',
+          functionId: fn.id,
+          stage: 'edit',
+          title: fn.name,
+          message,
+          options: [],
+          fields: [],
+          parameters: {},
+          filters: {},
+          metadata,
+          selected: selected.map(({ key, revision }) => ({ key, revision })),
+          rows: nav.rows,
+          editOffset: 0,
+          editable: nav.rows.map((row) => nav.editable(row)),
+          lists: nav.rows.map((row) => nav.lists(row)),
+          choices: {},
+          buttons: batchButtons(document, fn, 'edit'),
+          dependencies: [],
+          batch: grouping.input(rules),
+        };
+        const offered = structuredClone(dialog);
+        const wait = coordinator.wait(frame.owner, { stepId });
+        if (wait.kind !== 'waiting') throw this.#outcomeError('SubList wait', wait);
+        const waiting = { stepId, epoch: wait.retained.epoch };
+        let reply: ExecutionReply & { operationId: string };
+        try {
+          reply = await batch.present({ stepId, dialog: offered });
+          this.#authorize('dispatch', fn.id);
+        } catch (cause) {
+          const fault = this.#terminal(cause);
+          const resumed = coordinator.resume(frame.owner, waiting);
+          if (resumed.kind === 'resumed') this.#failFrame(frame, fault);
+          else if (resumed.kind === 'terminal')
+            throw this.#outcomeError('SubList wait fault', resumed);
+          throw fault;
+        }
+        const resumed = coordinator.resume(frame.owner, waiting);
+        if (resumed.kind !== 'resumed') throw this.#outcomeError('SubList resume', resumed);
+        withView(() => {});
+        if (
+          reply.stepId !== stepId ||
+          typeof reply.operationId !== 'string' ||
+          !reply.operationId ||
+          reply.operationId.length > 256 ||
+          used.has(reply.operationId)
+        ) {
+          message = '一括編集の操作は既に終了しています。';
+          continue;
+        }
+        const checking = reply.action === 'batchCheck';
+        const updating =
+          reply.action === 'batchButton' &&
+          dialog.buttons.some(
+            ({ id, action, enabled }) => id === reply.source && action === 'UPDATE' && enabled,
+          );
+        try {
+          if (!reply.cancel && !checking && !updating)
+            throw new StorageError('この一括編集操作は登録されていません。', 422);
+          nav.validate(reply, dialog);
+          if (
+            !reply.cancel &&
+            nav.rows.some(
+              (row) =>
+                withView((view) => currentApplicationRevision(view, fn.id, row.key)) !==
+                row.revision,
+            )
+          )
+            throw new StorageError('編集対象が変更されました。再検索してください。', 409);
+        } catch (cause) {
+          if (isTerminalHostError(cause) || !(cause instanceof StorageError)) throw cause;
+          message = cause.message;
+          continue;
+        }
+        if (used.size >= 10_000) throw webLimitRefusal('一括編集の操作数が上限を超えました。');
+        used.add(reply.operationId);
+        if (reply.cancel) return finish();
+        nav.accept(reply);
+        for (const edit of reply.edits ?? []) {
+          const row = nav.rows.find(({ key }) => batchRowKey(key) === batchRowKey(edit.key))!;
+          rules.markDetailInputs(row.values, Object.keys(edit.values));
+          if (edit.binaryInputs?.length) rules.applyBinaryInputs(row.values, edit.binaryInputs);
+        }
+        const validation = await applicationValidateBatchRows(
+          db,
+          fn.id,
+          nav.rows,
+          rules,
+          grouping.configuration?.links.map(({ source }) => source),
+          error,
+        );
+        try {
+          await grouping.check(rules, nav.rows);
+        } catch (cause) {
+          if (isTerminalHostError(cause) || !(cause instanceof FieldValidationError)) throw cause;
+          validation.errors.push(cause.message);
+        }
+        if (checking || validation.errors.length) {
+          await checkpoint();
+          if (sublistError() || main.lastSignal || mainClosing()) return finish();
+          message =
+            validation.errors.join('\n') ||
+            '全行の更新検査が完了しました。業務データは未保存です。';
+          continue;
+        }
+        const inserted = await applicationUpdateBorrowedBatch(
+          db,
+          document,
+          rules,
+          grouping,
+          nav.rows,
+          validation.prepared,
+          async (target, parameters) => {
+            try {
+              await this.#invoke(target, () => parameters, frame);
+            } catch (cause) {
+              if (!(cause instanceof NativeFunctionDispatchError)) throw cause;
+              // Local group-call catch stops later group dispatch, not UPDATE.
+              error(cause);
+              return false;
+            }
+            withView(() => {});
+            return true; // Ignore every returned child Map and its routing.
+          },
+        );
+        await checkpoint();
+        return finish(
+          `${nav.rows.length}件の${table.name}を更新しました。` +
+            (inserted
+              ? `${inserted}件の${grouping.configuration!.table.name}を登録しました。`
+              : ''),
+        );
+      }
+    } catch (cause) {
+      if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+      if (!isRuleBodyError(cause) && !(cause instanceof BatchAfterWriteError)) throw cause;
+      error(cause);
+      return finish(); // outer AU/AC catch did not reach UPDATE or its checkpoint
     }
   }
 

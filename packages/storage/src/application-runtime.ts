@@ -982,8 +982,12 @@ export function applicationBatchRows(
   offers: AppRecord[],
   rules: RuleExecution,
   retainedRows: AppRecord[] = [],
+  ending?: SyncReadEnding,
 ): Promise<AppRecord[]> {
-  return runRuleStepsAsync(rules, batchReadSteps(db, functionId, offers, rules, retainedRows));
+  return runRuleStepsAsync(
+    rules,
+    batchReadSteps(db, functionId, offers, rules, retainedRows, ending),
+  );
 }
 
 function* batchReadSteps(
@@ -1334,6 +1338,36 @@ export async function applicationValidateBatchRows(
   assertRows(); // BU/child operators may have changed any selected row.
   return { prepared, errors: [...new Set(errors)] };
 }
+
+/** Same grouped SQL/AU/AC adapter as the public SubList. A native group
+ * dispatch exception stops only the successor loop; no child Map is adopted. */
+export function applicationUpdateBorrowedBatch(
+  db: DatabaseSync,
+  document: ModelDocument,
+  rules: RuleExecution,
+  grouping: import('./application-batch-grouping').BatchGrouping,
+  rows: AppRecord[],
+  prepared: PreparedWrite[],
+  successor: (id: string, parameters: ScriptParameters) => Promise<boolean>,
+) {
+  const entries = new Map(prepared.map((entry) => [batchWriteKey(entry.before!.key), entry]));
+  let running = true;
+  return grouping.update(
+    rules,
+    rows,
+    async (row, _links, projected) => {
+      const entry = entries.get(batchWriteKey(row.key));
+      if (!entry) throw terminalHostError(new Error('Missing prepared SubList row.'));
+      await applicationPersistBatchRow(db, rules, document, entry, row, projected);
+    },
+    async (id, parameters) => {
+      if (running) running = await successor(id, parameters);
+      return { returnMap: {} }; // BatchGrouping does not consume the result.
+    },
+  );
+}
+const batchWriteKey = (key: RecordValues) =>
+  JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
 
 export async function applicationPersistBatchRow(
   db: DatabaseSync,

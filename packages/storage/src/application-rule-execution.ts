@@ -187,7 +187,7 @@ type BorrowedRuleBinding = Readonly<{
   ) => TableOperatorConstruction;
 }>;
 export type BorrowedInvocationBinding = BorrowedRuleBinding &
-  Readonly<{ takeDispatchError: () => Error | undefined }>;
+  Readonly<{ takeDispatchError: () => Error | undefined; sublist?: true }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
@@ -389,7 +389,12 @@ export class RuleExecution {
     if (fixed && legacy === this.db && !this.closed && !this.terminalHostFailure)
       return fixed.withView(read);
     if (legacy && !this.borrowedRules) return read(legacy);
-    if (!legacy && this.borrowedList && !this.closed && !this.terminalHostFailure)
+    if (
+      this.borrowedList &&
+      (!legacy || (this.borrowedList.sublist && legacy === this.db)) &&
+      !this.closed &&
+      !this.terminalHostFailure
+    )
       return this.borrowedList.withView(read);
     throw (
       this.terminalHostFailure ??
@@ -420,7 +425,7 @@ export class RuleExecution {
       const signal = { origin: 'operator-constructor', diagnostic: result.diagnostic } as const;
       // XF110 SubList delegates both factories to its main. Temporarily select
       // that specific host receiver, never the guest setter on the SubList.
-      if (this.syncRead && this.batchEditing) {
+      if (this.batchEditing) {
         this.#syncMainSignal = true;
         try {
           this.signalOwnerClose(this.ownerClose!.main!, signal);
@@ -743,7 +748,7 @@ export class RuleExecution {
   /** XF110 main/sublist bindings are separate; retain their objects in the shared VM. */
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
-    if (editing && this.borrowedList)
+    if (editing && this.borrowedList && !this.borrowedList.sublist)
       throw terminalHostError(new Error('Owner close: unported borrowed XF110 SubList.'));
     this.batchEditing = editing;
     if (this.vm) {
@@ -778,10 +783,11 @@ export class RuleExecution {
       throw terminalHostError(new Error('Invalid synchronous read binding.'));
     if (borrowedList) {
       if (
-        db ||
         !registeredProjection ||
         !ownerClose?.main ||
-        ownerClose.sublist ||
+        (borrowedList.sublist
+          ? !db || ownerClose.main.kind !== 'XF110' || !ownerClose.sublist
+          : !!db || !!ownerClose.sublist) ||
         (ownerClose.main.kind !== 'XF100' && ownerClose.main.kind !== 'XF110')
       )
         throw terminalHostError(new Error('Owner close: invalid borrowed list binding.'));
@@ -895,10 +901,9 @@ export class RuleExecution {
       this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main;
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
-    // Borrowed list and sync-read turns construct no TableEvaluators, so they
-    // never take the native Evaluator boundary.
+    // Only the explicitly registered SubList extends the borrowed list with Evaluators.
     const coordinatedEvaluator =
-      !borrowed &&
+      (!borrowed || borrowedList?.sublist) &&
       !!db &&
       !!this.registeredProjection &&
       evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
@@ -909,24 +914,26 @@ export class RuleExecution {
           }
         : undefined;
     this.hasOwnerEvaluator = coordinatedEvaluator !== undefined;
-    const evaluators = borrowed
-      ? undefined
-      : new TableEvaluators(
-          coordinatedEvaluator ?? db,
-          this.document,
-          this.functionId,
-          noteWrite,
-          (message) =>
-            !this.terminalHostFailure &&
-            !this.vmFailure &&
-            !!this.recoverBatchEvaluatorInsert?.(message),
-          this.statementTurn,
-        );
+    const evaluators =
+      borrowed && !coordinatedEvaluator
+        ? undefined
+        : new TableEvaluators(
+            coordinatedEvaluator ?? db,
+            this.document,
+            this.functionId,
+            noteWrite,
+            (message) =>
+              !this.terminalHostFailure &&
+              !this.vmFailure &&
+              !!this.recoverBatchEvaluatorInsert?.(message),
+            this.statementTurn,
+          );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
     const assertEvaluatorTurn = () => {
       if (
         this.closed ||
+        (borrowedList?.sublist && !this.batchEditing) ||
         !this.ruleBodyTurns ||
         this.serializationTurns ||
         this.pendingHostControls ||
@@ -1295,7 +1302,10 @@ export class RuleExecution {
             case 'dispatchCatch': {
               const error = (borrowedList ?? this.borrowedHeader)?.takeDispatchError();
               if (!error) break;
-              this.signalOwnerClose(this.ownerClose!.main!, { origin: 'native-catch', error });
+              this.signalOwnerClose(
+                this.batchEditing ? this.ownerClose!.sublist! : this.ownerClose!.main!,
+                { origin: 'native-catch', error },
+              );
               return null;
             }
           }
