@@ -68,6 +68,7 @@ import {
   buttonDefinitions,
   disabledButtonNumbers,
   headerRestrictions,
+  screenStructureLayout,
   headerButtons,
   headerCallTarget,
   headerLinkedCall,
@@ -182,6 +183,8 @@ import {
   HEADER_KEY_EMPTY,
   HEADER_KEY_GUIDE,
   HEADER_KEY_NOT_FOUND,
+  initializedHeaderKey,
+  NullHeaderKey,
   suppliedHeaderKeys,
 } from './application-header-key-input';
 
@@ -3573,6 +3576,18 @@ function detailContext(db: DatabaseSync, functionId: string, detailId: string) {
 }
 
 /** One XF300 invocation: header, read-rule VM, tab restrictions and search positions survive children. */
+export type UnloadedHeaderDialog = Omit<
+  HeaderDialog,
+  'kind' | 'header' | 'rowMode' | 'page' | 'checkedKeys'
+> & {
+  kind: 'unloaded-after-catch';
+  headerValues: RecordValues;
+  parameters: ScriptParameters;
+  diagnostic: string;
+};
+
+export type HeaderTreeOffer = Readonly<{ id: string; label: string }>;
+
 export class HeaderInvocation {
   private ctx: ReturnType<typeof context>;
   readonly rules: RuleExecution;
@@ -3594,6 +3609,19 @@ export class HeaderInvocation {
   private checked = new Map<string, Set<string>>();
   private key: RecordValues;
   private initialKeys?: ReturnType<typeof suppliedHeaderKeys>;
+  private nullCatch?: NullHeaderKey;
+  private readonly treeNodes = new Map<string, RecordValues>();
+
+  get unloadedAfterCatch() {
+    return !this.header && this.nullCatch !== undefined;
+  }
+
+  treeOffers(): HeaderTreeOffer[] {
+    return [...this.treeNodes].map(([id, keys]) => ({
+      id,
+      label: Object.values(keys).join(' / '),
+    }));
+  }
   /** The native dialog and its controls belong to the whole invocation. */
   private keyInputValues: RecordValues = {};
   private ownsKeyInputMap = false;
@@ -3622,13 +3650,13 @@ export class HeaderInvocation {
     private inputKeys?: (offer: ScriptDialog, fields: ModelField[]) => Promise<ExecutionReply>,
     private readonly native?: Readonly<{
       rules: () => RuleExecution;
-      onFault: (error: RuleScriptError) => void;
+      onFault: (error: RuleScriptError | NullHeaderKey) => void;
     }>,
   ) {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF300') fail('見出し・明細照会の機能を指定してください。');
-    if (fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
+    if (!native && fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
     if (fn.details.length > MAX_DETAIL_TABS)
       fail('明細タブは20個までです。定義を確認してください: ' + fn.details.length);
     for (const detail of fn.details) {
@@ -3638,9 +3666,10 @@ export class HeaderInvocation {
         fail((error as Error).message);
       }
     }
-    const supplied = suppliedHeaderKeys(table, headerKeyFields(fn, table), parameters);
-    this.key = supplied.key;
-    this.initialKeys = supplied;
+    this.initialKeys = native
+      ? undefined
+      : suppliedHeaderKeys(table, headerKeyFields(fn, table), parameters);
+    this.key = this.initialKeys?.key ?? {};
     this.rules = native?.rules() ?? new RuleExecution(db, document, fn.id, parameters, transfer);
     if (native) this.tabs = headerRestrictions(fn, {}).tabs;
   }
@@ -3699,13 +3728,38 @@ export class HeaderInvocation {
    * Decide once per fetch, before BR/SQL, including parameters changed by a rule
    * before a child-triggered reread (XF300:1956,2051,3542). */
   async read() {
-    const fields = headerKeyFields(this.ctx.fn, this.ctx.table);
-    const supplied =
-      this.initialKeys ?? suppliedHeaderKeys(this.ctx.table, fields, this.rules.parameterMap());
+    const { document, fn, table } = this.ctx;
+    const fields = headerKeyFields(fn, table);
+    const sources = fields.map((field) => ({ source: table.id + '.' + field.id, key: field.id }));
+    let supplied;
+    this.nullCatch = undefined;
+    try {
+      supplied = this.initialKeys ?? suppliedHeaderKeys(table, fields, this.rules.parameterMap());
+    } catch (error) {
+      if (!this.native || !(error instanceof NullHeaderKey)) throw error;
+      // The failing qualified slot is never copied over the bare slot. Earlier
+      // successful qualified keys still reach the native copy statement.
+      this.rules.copyQualifiedParameters(
+        sources.slice(
+          0,
+          fields.findIndex((field) => field.id === error.field),
+        ),
+      );
+      if (!this.header && !Object.keys(this.headerScope).length) {
+        for (const field of runtimeTableFields(this.db, document, table))
+          this.headerScope[table.id + '.' + field.id] = null;
+        for (const reference of table.references)
+          for (const field of referenceScopeFields(this.db, document, table, reference))
+            this.headerScope[(reference.alias || reference.target) + '.' + field.id] = null;
+        this.rules.setDynamicTab(null);
+        this.rules.initialize(table, localValues(table, this.headerScope), this.headerScope);
+      }
+      this.native.onFault(error);
+      this.nullCatch = error;
+      return;
+    }
     this.initialKeys = undefined;
-    this.rules.copyQualifiedParameters(
-      fields.map((field) => ({ source: this.ctx.table.id + '.' + field.id, key: field.id })),
-    );
+    this.rules.copyQualifiedParameters(sources);
     this.key = supplied.key;
     let message = HEADER_KEY_GUIDE;
     for (;;) {
@@ -3767,7 +3821,7 @@ export class HeaderInvocation {
 
   async open() {
     await this.read();
-    if (this.closedAtEntry || (this.native && !this.header)) return '';
+    if (this.closedAtEntry || (this.native && !this.header && !this.unloadedAfterCatch)) return '';
     // Original execute(): the first tab lists here once (when readable); every other tab
     // starts empty and lists through its first selection or the search button.
     if (this.shouldList(0)) await this.listTab(this.ctx.fn.details[0]!.id);
@@ -3778,7 +3832,64 @@ export class HeaderInvocation {
     // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
+    if (this.native && this.header && !this.nullCatch) this.loadTreeOffers();
     return this.rules.consumeInitialMessage() ?? '';
+  }
+
+  /** XF300 reads one level on initial tree setup. Child identities stay host-side;
+   * a reply cannot manufacture a node or supply its own parameter Map. */
+  private loadTreeOffers() {
+    this.treeNodes.clear();
+    const { document, fn, table } = this.ctx;
+    const tree = screenStructureLayout(document, fn);
+    if (!tree) return;
+    if (tree.problems.length) fail(tree.problems[0]!.message);
+    const relation = document.tables.find((item) => item.id === tree.table)!;
+    const keys = headerKeyFields(fn, table);
+    const order = tree.orderBy
+      .split(';')
+      .filter(Boolean)
+      .map((expression) => {
+        const match = /^(.*?)(?:\(([AD])\))?$/.exec(expression.trim())!;
+        return { field: match[1]!, descending: match[2] === 'D' };
+      });
+    const fields = [...new Set([...tree.upper, ...tree.child, ...order.map(({ field }) => field)])];
+    if (fields.some((id) => !relation.fields.some((field) => field.id === id && !field.virtual)))
+      fail('構成ツリーの項目定義を確認してください。');
+    const rows = this.rules.listReadView(this.db, (db) => {
+      assertRuntimeReadFields(db, document, relation, fields);
+      const select =
+        db.prepare(`SELECT ${tree.child.map(quote).join(',')} FROM ${referenceTable(db, document, relation)}
+        WHERE ${tree.upper.map((id) => quote(id) + ' = ?').join(' AND ')}${order.length ? ' ORDER BY ' + order.map(({ field, descending }) => quote(field) + (descending ? ' DESC' : ' ASC')).join(',') : ''} LIMIT 1001`);
+      select.setReadBigInts(true);
+      return select.all(
+        ...tree.upper.map((id, index) =>
+          boundValue(relation, id, this.headerValues[table.id + '.' + keys[index]!.id] ?? null),
+        ),
+      );
+    });
+    if (rows.length > 1000) fail('構成ツリーは1000件までです。');
+    for (const row of rows)
+      this.treeNodes.set(
+        randomUUID(),
+        Object.fromEntries(
+          keys.map((field, index) => [field.id, wire(row[tree.child[index]!], true)]),
+        ),
+      );
+  }
+
+  async selectTreeNode(id: string) {
+    const keys = this.treeNodes.get(id);
+    if (!keys) throw new StorageError('表示された構成ノードを選び直してください。', 409);
+    this.treeNodes.delete(id);
+    this.rules.rebindParameters(keys);
+    this.ownsKeyInputMap = false;
+    await this.read();
+    // XF300:1426–1443 checks the filter conditions, not whether a tab is enabled.
+    for (const detail of this.ctx.fn.details) {
+      if (!headerDetailDeferred(detail)) await this.listTab(detail.id);
+      else this.clearTab(detail.id);
+    }
   }
 
   private detailIndex(id: string) {
@@ -3851,6 +3962,7 @@ export class HeaderInvocation {
     selection: { key: RecordValues; revision: string },
     retained = false,
   ) {
+    if (this.unloadedAfterCatch) fail('読み込まれた見出しがありません。');
     const wanted = JSON.stringify(
       Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
     );
@@ -4280,7 +4392,7 @@ export class HeaderInvocation {
         table,
         detailFunction(fn, detail),
         { ...query, offset: 0, more: undefined },
-        detailCondition(headerTable, table, detail, this.headerValues),
+        detailCondition(headerTable, table, detail, this.headerValues, this.unloadedAfterCatch),
         true,
       ).retainedOrder;
       const sorted = { ...all, records: selectEvaluated(all.records, ordering, 0, -1).records };
@@ -4345,7 +4457,13 @@ export class HeaderInvocation {
     let fromRow = continuation ? all!.readCount! : 0;
     let records: AppRecord[] = continuation ? [...all!.records] : [];
     let page!: AppPage;
-    const condition = detailCondition(headerTable, table, detail, this.headerValues);
+    const condition = detailCondition(
+      headerTable,
+      table,
+      detail,
+      this.headerValues,
+      this.unloadedAfterCatch,
+    );
     if (!continuation) {
       this.readSnapshots.get(this.tab)?.clear();
       this.readSnapshots.set(this.tab, new ListReadSnapshot());
@@ -4489,6 +4607,23 @@ export class HeaderInvocation {
     };
   }
 
+  unloadedDialog(message = ''): UnloadedHeaderDialog {
+    const {
+      header: _header,
+      rowMode: _rowMode,
+      page: _page,
+      checkedKeys: _checkedKeys,
+      ...controls
+    } = this.dialog(message);
+    return {
+      ...controls,
+      kind: 'unloaded-after-catch',
+      headerValues: { ...this.headerScope },
+      parameters: this.rules.parameterMap(),
+      diagnostic: this.nullCatch!.message,
+    };
+  }
+
   async afterChild(action: string, result: ScriptParameters) {
     const code = String(result.RETURN_CODE ?? '00');
     let close = false;
@@ -4509,7 +4644,8 @@ export class HeaderInvocation {
       }
       // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
       // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
-      this.rules.mergeReturnMap({ RETURN_CODE: code });
+      if (!this.nullCatch) this.rules.mergeReturnMap({ RETURN_CODE: code });
+      if (this.native && action === 'HEADER' && !this.nullCatch) this.loadTreeOffers();
     } else if (action === 'ADD' && code === '10') {
       // Original ADD-10 refreshes only the selected tab, or clears it when deferred.
       if (this.shouldList(this.detailIndex(this.tab))) await this.listTab(this.tab);
@@ -4533,18 +4669,22 @@ function detailCondition(
   table: ModelTable,
   detail: ModelDetail,
   values: RecordValues,
+  initialized = false,
 ) {
   const mapping = detailKeyMapping(headerTable, table, detail);
-  if (
-    !mapping.length ||
-    mapping.some((pair) => !pair.detail || values[headerTable.id + '.' + pair.header] == null)
-  )
+  if (!mapping.length || mapping.some((pair) => !pair.detail))
     fail('見出しと明細のキー対応を確認してください。');
   return {
     sql: mapping.map((pair) => quote(pair.detail) + ' = ?').join(' AND '),
-    params: mapping.map((pair) =>
-      boundValue(table, pair.detail, values[headerTable.id + '.' + pair.header]!),
-    ),
+    params: mapping.map((pair) => {
+      let value = values[headerTable.id + '.' + pair.header];
+      if (value == null) {
+        const field = initialized && headerTable.fields.find((field) => field.id === pair.header);
+        if (!field) fail('見出しと明細のキー対応を確認してください。');
+        value = initializedHeaderKey(field);
+      }
+      return boundValue(table, pair.detail, value);
+    }),
   };
 }
 // ReadScope is an authored definition target. Query rules run once before SQL;

@@ -102,7 +102,7 @@ import {
 } from './application-table-operator';
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { missingReferenceValue } from './application-record-values';
-import { validateHeaderKeyDialogValue } from './application-header-key-input';
+import { NullHeaderKey, validateHeaderKeyDialogValue } from './application-header-key-input';
 import {
   bindSession,
   runtimeApplication,
@@ -138,6 +138,8 @@ import {
   referenceOptions,
   RecordInvocation,
   HeaderInvocation,
+  type UnloadedHeaderDialog,
+  type HeaderTreeOffer,
   AggregateFrame,
   AggregateDeleteVeto,
   AggregateStorageWriteError,
@@ -683,7 +685,13 @@ type BorrowedXf000Options = Readonly<{
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
-  header?: (turn: Readonly<{ stepId: string; dialog: ScriptDialog }>) => Promise<ExecutionReply>;
+  header?: (
+    turn: Readonly<{
+      stepId: string;
+      dialog: ScriptDialog | UnloadedHeaderDialog;
+      tree?: readonly HeaderTreeOffer[];
+    }>,
+  ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
@@ -2157,7 +2165,8 @@ export class BorrowedXf000Execution {
       });
     };
     withView((view) => this.#assertCommitView(view));
-    let closeSignalled = false;
+    let closeSignals = 0;
+    let initialNullSignal: number | undefined;
     let dispatchError: NativeFunctionDispatchError | undefined;
     const append = (sink: string[], message: string) => {
       if (message) sink.push(boundedConsoleText(message).text);
@@ -2170,21 +2179,26 @@ export class BorrowedXf000Execution {
         if (signal.origin === 'native-catch') append(this.#diagnostics, signal.error.message);
         // XF300:1147–1182 hides and rewinds but leaves isClosing unchanged.
         this.#rewind(bound);
-        closeSignalled = true;
+        closeSignals++;
       },
       { coordinator, owner: frame.owner },
     );
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let header: HeaderInvocation | undefined;
-    const wait = async (dialog: ScriptDialog) => {
+    const wait = async (dialog: ScriptDialog | UnloadedHeaderDialog, keys?: ModelField[]) => {
       withView(() => {});
       const stepId = randomUUID();
       const waiting = coordinator.wait(frame.owner, { stepId });
       if (waiting.kind !== 'waiting') throw this.#outcomeError('header wait', waiting);
       const step = { stepId, epoch: waiting.retained.epoch };
-      let reply: ExecutionReply;
+      let reply: Awaited<ReturnType<typeof present>>;
+      const tree = dialog.kind === 'header' ? header?.treeOffers() : undefined;
       try {
-        reply = await present({ stepId, dialog: structuredClone(dialog) });
+        reply = await present({
+          stepId,
+          dialog: structuredClone(dialog),
+          ...(tree?.length ? { tree } : {}),
+        });
         this.#authorize('dispatch', fn.id);
       } catch (cause) {
         const error = this.#terminal(cause);
@@ -2197,6 +2211,21 @@ export class BorrowedXf000Execution {
       if (resumed.kind !== 'resumed') throw this.#outcomeError('header resume', resumed);
       withView(() => {});
       if (reply.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
+      if (reply.treeNode !== undefined && !tree?.some(({ id }) => id === reply.treeNode))
+        throw new StorageError('Stale XF300 tree node.', 409);
+      if (keys && dialog.kind === 'input' && !reply.cancel) {
+        const values = Object.fromEntries(
+          dialog.fields.map((field) => [
+            field.key,
+            validateHeaderKeyDialogValue(
+              field,
+              Object.hasOwn(reply.values, field.key) ? reply.values[field.key] : field.value,
+              keys.find((item) => item.id === field.key),
+            ),
+          ]),
+        );
+        return { ...reply, values };
+      }
       return reply;
     };
     try {
@@ -2205,7 +2234,7 @@ export class BorrowedXf000Execution {
         fn.id,
         parameters,
         transfer,
-        wait,
+        (offer) => wait(offer),
         wait,
         {
           rules: () =>
@@ -2233,6 +2262,8 @@ export class BorrowedXf000Execution {
           onFault: (error) => {
             this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind
             header!.rules.signalOwnerClose(close, { origin: 'native-catch', error });
+            if (error instanceof NullHeaderKey && !header!.hasHeader)
+              initialNullSignal ??= closeSignals;
           },
         },
       ));
@@ -2297,22 +2328,42 @@ export class BorrowedXf000Execution {
       });
       let message = await invocation.open();
       if (invocation.closedAtEntry) return await finish();
-      // A replaced code can reach the first show with initialized data. A hide
-      // after show ends that modal turn; it never becomes another offer.
-      for (let first = true; ; first = false) {
+      // The U2 helper hides before first show, not after it. A second close
+      // reached by the initial tail or any later hide must not publish an offer.
+      let lastShownSignals: number | undefined;
+      for (;;) {
         if (invocation.closedAtEntry) return await finish();
         const maps = snapshot();
-        if (!invocation.hasHeader || (closeSignalled && (!first || maps.normalErrorReturn)))
+        if (
+          lastShownSignals !== undefined
+            ? lastShownSignals !== closeSignals
+            : invocation.unloadedAfterCatch
+              ? initialNullSignal !== closeSignals
+              : !invocation.hasHeader || (closeSignals > 0 && maps.normalErrorReturn)
+        )
           return maps;
-        closeSignalled = false;
-        const reply = await wait(invocation.dialog(message));
+        lastShownSignals = closeSignals;
+        const reply = await wait(
+          invocation.unloadedAfterCatch
+            ? invocation.unloadedDialog(message)
+            : invocation.dialog(message),
+        );
         if (reply.cancel) return await finish(true);
-        if (reply.action === 'headerTab') {
+        if (reply.menu) {
+          rules.routeReturnTo('MENU');
+          return await finish();
+        }
+        if (reply.treeNode !== undefined) {
+          await invocation.selectTreeNode(reply.treeNode);
+          message = '';
+        } else if (reply.action === 'headerTab') {
           await invocation.selectTab(reply.source!);
           message = '';
         } else if (reply.action === 'headerQuery') {
           await invocation.query(reply.query!);
           message = '';
+        } else if (invocation.unloadedAfterCatch && (reply.selection || reply.selections)) {
+          message = '読み込まれた見出しがありません。';
         } else if (reply.action === 'headerCheck' && reply.selection) {
           invocation.toggleCheck(reply.selection);
         } else if (reply.action === 'headerRows' && reply.selections) {
@@ -2322,6 +2373,14 @@ export class BorrowedXf000Execution {
           const button =
             reply.action === 'headerButton' ? invocation.button(reply.source!) : undefined;
           if (button?.action === 'EXIT') return await finish(true);
+          if (
+            invocation.unloadedAfterCatch &&
+            button &&
+            ['OUTPUT', 'RETURN_ROWS'].includes(button.action)
+          ) {
+            message = '読み込まれた見出しがありません。';
+            continue;
+          }
           const row =
             reply.action === 'headerRow' && reply.selection
               ? invocation.rowAction(reply.selection)
@@ -2354,7 +2413,7 @@ export class BorrowedXf000Execution {
               : prompt
                 ? invocation.applyFilterPrompt(prompt, returned.returnMap)
                 : await invocation.afterChild(button!.action, returned.returnMap);
-          if (closeSignalled) return snapshot();
+          if (closeSignals !== lastShownSignals) return snapshot();
           if (shouldClose) return await finish();
           if (!linked) message = listChildMessage(returned.returnMap);
         }

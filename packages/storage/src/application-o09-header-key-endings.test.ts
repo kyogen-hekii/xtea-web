@@ -13,6 +13,12 @@ import {
 import reference from '../../../docs/inventory/driver-header-key-endings-1118-reference.json';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
+import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { BorrowedXf000Execution } from './application-execution';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { bindSession, newRuntimeSession } from './application-session';
+import { classifyTableOperatorConstruction } from './application-table-operator';
+import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 type Case = (typeof reference.binary.headerKeyEndings)[number];
 const clean = (v: unknown): unknown =>
@@ -181,6 +187,75 @@ async function observe(imported: boolean, item: Case) {
     rmSync(path, { recursive: true, force: true });
   }
 }
+async function privateNull(imported: boolean, item: Case) {
+  const f = model(imported, item);
+  const dir = mkdtempSync(join(tmpdir(), 'w12-borrowed-'));
+  const store = new ProjectStore(dir);
+  const projectId = store.create({ name: 'W12 private' }).id;
+  try {
+    store.saveApplication(projectId, 0, f.definition);
+    store.applyApplication(projectId, 1, f.document.id);
+    const file = join(dir, projectId, 'data.sqlite3');
+    using db = openDatabase(file);
+    using observer = new DatabaseSync(file, { readOnly: true });
+    const table = (id: string) => q(physicalTable(db, f.document.id, id));
+    const header = item.headerRows[0]!;
+    db.prepare(`INSERT INTO ${table('KH_HEAD')} (TENANT,CODE,LABEL) VALUES(?,?,?)`).run(
+      header.TENANT,
+      header.CODE,
+      header.LABEL,
+    );
+    const session = newRuntimeSession(db, f.document, 1);
+    bindSession(db, session, f.document);
+    const identity = {
+      projectId,
+      sessionId: session.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const workspace = testApplicationWorkspacePort(db, identity);
+    const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
+    const durable = () => observer.prepare(`SELECT ID FROM ${table('KH_PENDING')}`).all();
+    const before = observer.prepare(`SELECT * FROM ${table('KH_HEAD')}`).all();
+    let offers = 0;
+    const run = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator,
+        classifyOperator: classifyTableOperatorConstruction,
+        authorize: () => {},
+        header: async ({ stepId, dialog }) => {
+          offers++;
+          expect(dialog).toMatchObject({
+            kind: 'unloaded-after-catch',
+            parameters: item.parameters,
+          });
+          expect(dialog).not.toHaveProperty('header');
+          expect(durable()).toEqual(item.durablePending);
+          return { stepId, cancel: true, values: {} };
+        },
+      },
+      'KH_ROOT',
+      item.parameters,
+    );
+    const outcome = await run.start();
+    if (outcome.kind !== 'returned')
+      throw outcome.kind === 'failed' ? outcome.error : Error('Unexpected W12 outcome');
+    expect(offers).toBe(1);
+    // The capture ends at fetch return, before modal window close writes RETURN_TO.
+    expect(outcome.result.returnMap).toEqual({ ...item.callerReturn, RETURN_TO: '' });
+    expect(outcome.diagnostics).toEqual([expect.stringContaining('見出しキーにNULL')]);
+    expect(durable()).toEqual(item.durablePending);
+    expect(observer.prepare(`SELECT * FROM ${table('KH_HEAD')}`).all()).toEqual(before);
+    expect(outcome.receipts).toHaveLength(item.checkpoint ? 1 : 0);
+    expect(await run.start()).toEqual(outcome);
+    expect(offers).toBe(1);
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const observations = new Map<string, ReturnType<typeof observe>>();
 function observed(imported: boolean, item: Case) {
   const key = imported + item.case;
@@ -211,6 +286,11 @@ for (const item of reference.binary.headerKeyEndings) {
       },
     );
   }
+  if (item.kind === 'explicit-null')
+    test.each([false, true])(
+      `8b private W12 actual modal return ${item.case} imported=%s`,
+      (imported) => privateNull(imported, item),
+    );
   if (item.kind === 'explicit-null')
     test.fails.each([false, true])(
       `O09-1113B-27 actual header NULL catch returns99 to continuing caller ${item.case} imported=%s`,
