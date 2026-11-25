@@ -2783,23 +2783,22 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     const text = this.stringResult(
       () =>
-        this
-          .trustedExpression`__hostWireJSON(Object.fromEntries(${JSON.stringify(sources)}.map(source=>{
-        const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
-        if(!cell)return [source,{value:null,root:null}];
-        const value=cell.getValue();
-        if(cell.isBytea()) {
-          if(value==null)return [source,{value:null,root:null}];
-          if(__isNativeByteArray(value))return [source,{value:__bytesToWire(value),root:__reference(value,true)}];
-          if(typeof value==='string')return [source,{value,root:null}];
-          return [source,{value:null,root:__reference(value,true)}];
-        }
-        if(value!=null && typeof value!=='string')throw Error('BINARY項目のBlobを文字列に変換できません。');
-        return [source,{value:value==null?null:value,root:null}];
-      })))`,
+        this.trustedExpression`__hostWireJSON(Object.fromEntries(${sources}.map(source=>{
+          const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+          if(!cell)return [source,{value:null,root:null}];
+          const value=cell.getValue();
+          if(cell.isBytea()) {
+            if(value==null)return [source,{value:null,root:null}];
+            if(__isNativeByteArray(value))return [source,{value:{$xteaBytes:__bytesToWire(value)},root:__reference(value,true)}];
+            if(typeof value==='string')return [source,{value,root:null}];
+            return [source,{value:{},root:__reference(value,true)}];
+          }
+          if(value!=null && typeof value!=='string')throw Error('BINARY項目のBlobを文字列に変換できません。');
+          return [source,{value:value==null?null:value,root:null}];
+        })))`,
     );
-    const captured = JSON.parse(text) as Record<string, { value: string | null; root: unknown }>;
-    const values: RecordValues = Object.create(null);
+    const captured = JSON.parse(text) as Record<string, { value: unknown; root: unknown }>;
+    const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
     for (const source of sources) {
       const entry = captured[source];

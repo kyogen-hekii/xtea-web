@@ -2379,7 +2379,8 @@ test.each(
         values: { 'T.ID': '1', 'T.DATA': 'AQID' },
         binaryInputs: ['T.DATA'],
       });
-      expect(failed.status).toBe('failed');
+      expect(failed.status).toBe('completed');
+      expect(failed.result?.RETURN_CODE).toBe('99');
       expect(failed.pending).toBeUndefined();
       expect(h.rows('T')).toHaveLength(0);
     } finally {
@@ -2719,7 +2720,12 @@ test('an unreconstructable INSERT return slot does not veto the write or erase a
       binaryInputs: ['T.BYTES'],
     });
     expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-    expect(done.result).toMatchObject({ ID: 7, BYTES: 'QVE9PQ==', MASK: '2147483648', WIDE: 0 });
+    expect(done.result).toMatchObject({
+      ID: 7,
+      BYTES: { $xteaBytes: 'QVE9PQ==' },
+      MASK: '2147483648',
+      WIDE: 0,
+    });
     expect(h.rows('T')).toMatchObject([
       { ID: 7n, BYTES: new Uint8Array(Buffer.from('AQ==')), MASK: 2147483648n, WIDE: 1.5 },
     ]);
