@@ -16,17 +16,27 @@ import {
   quoteIdentifier as quote,
 } from '../../packages/storage/src/application-store';
 import { ApplicationTransactionCoordinator } from '../../packages/storage/src/application-transaction-coordinator';
+import { executeTableOperator } from '../../packages/storage/src/application-table-operator';
 import { testApplicationWorkspacePort } from './application-workspace-test-port';
 import { headerDetailFixture } from './header-detail';
 
-export function syncAggregateFixture(imported = false) {
+export function syncAggregateFixture(
+  imported = false,
+  mode?: 'counter' | 'alternate' | 'evidence',
+) {
   let definition = headerDetailFixture('DIRECT');
   const source = definition.documents[0]!;
   const [header, detail] = source.tables;
+  if (mode === 'alternate') {
+    const aggregate = source.functions.find(({ type }) => type === 'XF310')!;
+    aggregate.headerKeys = ['TITLE'];
+    aggregate.details[0]!.headerFields = ['TENANT', 'CODE'];
+  }
   const marks = newTable('ACTION_MARK', 'Action markers');
   marks.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', size: 6, nullable: false }];
   marks.keys = [{ type: 'PK', fields: ['ID'] }];
   source.tables.push(marks);
+  if (mode === 'evidence') marks.fields.push(newField('NOTE', 'Note'));
   const insert = (id: number) =>
     `instance.createTableOperator('INSERT INTO ACTION_MARK (ID) VALUES (${id})').execute();`;
   const code = "instance.getReturnMap().put('RETURN_CODE','99');";
@@ -40,9 +50,11 @@ export function syncAggregateFixture(imported = false) {
       text:
         `
       if(DIRECT_PROJECT_TITLE.value==='before') return;
-      ${insert(3)}
+      ${mode === 'evidence' ? `if(!instance.createTableOperator("SELECT ID FROM ACTION_MARK WHERE ID=2 AND NOTE='pending'").next()) throw Error('missing pending update');` : ''}
+      ${mode === 'evidence' ? 'instance.createTableOperator("UPDATE ACTION_MARK SET NOTE=\'checked\' WHERE ID=3").execute();' : insert(3)}
       instance.getReturnMap().put('BEFORE','ran');
       if(DIRECT_PROJECT_TITLE.value==='map-only') { ${code} }
+      if(DIRECT_PROJECT_TITLE.value==='replay') DIRECT_PROJECT_TITLE.value='calculated by CHECK';
       if(DIRECT_PROJECT_TITLE.value==='close') instance.cancelWithMessage('');
       if(DIRECT_PROJECT_TITLE.value==='invalid') DIRECT_PROJECT_TITLE.setError('ordinary validation');
     `.replace(
@@ -95,12 +107,19 @@ export function syncAggregateFixture(imported = false) {
     definitionRevision: 1,
     values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
   });
+  if (mode === 'counter')
+    store.writeApplicationRecord(project, 'DIRECT_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'later' },
+    });
   const filename = join(root, project, 'data.sqlite3');
   const db = openDatabase(filename);
   const observer = new DatabaseSync(filename, { readOnly: true });
   const table = (id: string) => quote(physicalTable(db, document.id, id));
   const read = (view: DatabaseSync) => ({
-    marks: view.prepare(`SELECT ID FROM ${table(marks.id)} ORDER BY ID`).all(),
+    marks: view
+      .prepare(`SELECT ${mode === 'evidence' ? '*' : 'ID'} FROM ${table(marks.id)} ORDER BY ID`)
+      .all(),
     header: view.prepare(`SELECT * FROM ${table(header!.id)}`).all(),
     detail: view.prepare(`SELECT * FROM ${table(detail!.id)}`).all(),
     audit: view
@@ -112,8 +131,11 @@ export function syncAggregateFixture(imported = false) {
       )
       .all(),
   });
-  using seed = new DatabaseSync(filename);
-  seed.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (1)`).run();
+  db.exec(`INSERT INTO ${table(marks.id)} (ID) VALUES (1)`);
+  if (mode === 'evidence')
+    db.exec(`INSERT INTO ${table(marks.id)} (ID,NOTE) VALUES (2,'before'),(3,'before')`);
+  if (mode === 'counter')
+    db.exec(`UPDATE ${table(detail!.id)} SET UPDCOUNTER=2147483647 WHERE SEQ=2`);
   const session = newRuntimeSession(db, document, 1);
   bindSession(db, session, document);
   const identity = {
@@ -123,8 +145,35 @@ export function syncAggregateFixture(imported = false) {
     definitionRevision: 1,
   };
   const workspace = testApplicationWorkspacePort(db, identity);
-  const coordinator = new ApplicationTransactionCoordinator(workspace.port, identity);
-  db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
+  let beforeRewind: ReturnType<typeof read> | undefined;
+  const coordinator = new ApplicationTransactionCoordinator(
+    {
+      ...workspace.port,
+      rewind: (use) => {
+        beforeRewind = read(db);
+        return workspace.port.rewind(use);
+      },
+    },
+    identity,
+  );
+  const operatorUpdate = (view: DatabaseSync, sqlText: string) =>
+    executeTableOperator(
+      view,
+      document,
+      {
+        operation: 'update',
+        sqlConstructor: true,
+        sqlText,
+        table: '',
+        keys: [],
+        fields: '',
+        order: '',
+        distinct: false,
+      },
+      fn.id,
+    );
+  if (mode === 'evidence') operatorUpdate(db, "UPDATE ACTION_MARK SET NOTE='pending' WHERE ID=2");
+  else db.prepare(`INSERT INTO ${table(marks.id)} (ID) VALUES (2)`).run();
   const authority = { allowed: true };
   let registered:
     | Extract<
@@ -132,7 +181,8 @@ export function syncAggregateFixture(imported = false) {
         { kind: 'read' }
       >['value']
     | undefined;
-  const open = () => {
+  const launch = mode === 'alternate' ? { TITLE: 'before' } : key;
+  const open = (entered: Record<string, string> = launch) => {
     const result = store.openApplicationAggregateOnOwner(
       project,
       {
@@ -143,7 +193,7 @@ export function syncAggregateFixture(imported = false) {
         },
       },
       fn.id,
-      key,
+      entered,
     );
     if (result.kind !== 'read') throw Error('Expected loaded owner: ' + result.kind);
     registered = result.value;
@@ -151,6 +201,24 @@ export function syncAggregateFixture(imported = false) {
   };
   return {
     key,
+    launch,
+    // Model a separate writer on the single-pager fixture only when the
+    // current epoch is clean (after checkpoint/rebase).
+    expireRow() {
+      db.exec('ROLLBACK');
+      try {
+        using writer = openDatabase(filename);
+        writer.exec('BEGIN IMMEDIATE');
+        operatorUpdate(writer, "UPDATE DIRECT_TASK SET LABEL='changed independently' WHERE SEQ=1");
+        writer.exec('COMMIT');
+      } finally {
+        db.exec('BEGIN IMMEDIATE');
+      }
+    },
+    releaseForPublic() {
+      registered?.dispose();
+      if (db.isTransaction) db.exec('ROLLBACK');
+    },
     definition,
     document,
     fn,
@@ -161,6 +229,7 @@ export function syncAggregateFixture(imported = false) {
     open,
     durable: () => read(observer),
     pending: () => read(db),
+    rewound: () => beforeRewind,
     rejectHeaderWrite: () =>
       db.exec(
         `CREATE TEMP TRIGGER reject_generated BEFORE UPDATE ON ${table(header!.id)} BEGIN SELECT RAISE(IGNORE); END;`,

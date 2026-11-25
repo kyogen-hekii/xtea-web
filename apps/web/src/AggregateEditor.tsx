@@ -118,7 +118,9 @@ export function AggregateEditor({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [directEnding, setDirectEnding] = useState<string>();
-  const directAttempt = useRef<{ body: string; id: string }>(undefined);
+  const directAttempt = useRef<{ draft: AggregateWrite; check: boolean; id: string }>(undefined);
+  const [directUncertain, setDirectUncertain] = useState(false);
+  const directRegistered = useRef(false);
   const [refresh, setRefresh] = useState(0);
   // Like XF310's active cell row: focusing a definition button keeps the row selection.
   const [activeRow, setActiveRow] = useState<string>();
@@ -129,13 +131,17 @@ export function AggregateEditor({
   const root = useRef<HTMLDivElement>(null);
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
-  const operations = retained?.dialog.operations ?? aggregateOperations(document, fn);
+  const supported = retained?.dialog.operations ?? aggregateOperations(document, fn);
+  const operations = snapshot?.directWrite
+    ? { ...supported, add: false, remove: false }
+    : supported;
   const choicesPending = !retained && requestedChoices.pending;
   const choicesBusy = !choices.value || choicesPending;
   // Missing choices block edits, not read-only recovery. A retry fetches only
   // metadata; intentional snapshot reload keeps its existing discard confirmation.
   const recoveryBusy =
     busy ||
+    directUncertain ||
     !!retained?.busy ||
     !!previewing ||
     previewExecuting ||
@@ -148,6 +154,7 @@ export function AggregateEditor({
   // the following choice refresh too (including its pre-effect render).
   const draftBusy =
     busy ||
+    directUncertain ||
     (!!retained?.busy && !previewing) ||
     previewExecuting ||
     adding ||
@@ -223,6 +230,7 @@ export function AggregateEditor({
       setDirty(!!draft);
       return;
     }
+    if (directAttempt.current) return;
     let live = true;
     previewGeneration.current++;
     rowPreviews.current.clear();
@@ -231,11 +239,17 @@ export function AggregateEditor({
     void route
       .$post(
         { param, json: headerKey },
-        { headers: refresh === 0 ? { 'x-xtea-restore': '1' } : {} },
+        {
+          headers: {
+            ...(refresh === 0 && { 'x-xtea-restore': '1' }),
+            ...(directRegistered.current && { 'x-xtea-aggregate-owner': '1' }),
+          },
+        },
       )
       .then(readResponse)
       .then((value) => {
         if (!live) return;
+        directRegistered.current = value.directWrite === true;
         rowPreviews.current = new Map(Object.entries(value.previewVersions ?? {}));
         for (const row of value.rowAddition?.added ?? [])
           rowPreviews.current.set(
@@ -346,7 +360,7 @@ export function AggregateEditor({
     return {
       offerRevision: snapshot!.offerRevision,
       definitionRevision: snapshot!.definitionRevision,
-      key: headerKey,
+      key: snapshot!.directWrite ? snapshot!.header.key : headerKey,
       revision: snapshot!.revision,
       header: Object.fromEntries(
         Object.entries(header).filter(([key]) =>
@@ -402,8 +416,14 @@ export function AggregateEditor({
       }),
     );
   }
-  async function save(check = false) {
-    if (actionsBlocked() || !snapshot || !(check ? operations.check : operations.save)) return;
+  async function save(check = false, retry = false) {
+    if (
+      !snapshot ||
+      busy ||
+      (retry ? !directAttempt.current : actionsBlocked()) ||
+      !(check ? operations.check : operations.save)
+    )
+      return;
     if (retained) {
       retained.submit(input(), check);
       setHeaderBinaryInputs([]);
@@ -414,22 +434,43 @@ export function AggregateEditor({
     setError('');
     setMessage('');
     try {
-      const draft = input();
-      let headers: Record<string, string> | undefined;
       if (snapshot.directWrite) {
-        const body = JSON.stringify([check, draft]);
-        if (directAttempt.current?.body !== body)
-          directAttempt.current = { body, id: crypto.randomUUID() };
-        headers = { 'x-xtea-aggregate-attempt': directAttempt.current.id };
-      }
-      const response = await readResponse(
-        await (check
-          ? route.check.$post({ param, json: draft }, headers ? { headers } : undefined)
-          : route.$put({ param, json: draft }, headers ? { headers } : undefined)),
-      );
-      if (snapshot.directWrite) {
-        const result = ownedAggregateWriteResponseSchema.parse(response);
-        directAttempt.current = undefined;
+        const attempt = (directAttempt.current ??= {
+          draft: input(),
+          check,
+          id: crypto.randomUUID(),
+        });
+        const headers = { 'x-xtea-aggregate-attempt': attempt.id };
+        const request = { param, json: attempt.draft };
+        const response = await (attempt.check
+          ? route.check.$post(request, { headers })
+          : route.$put(request, { headers }));
+        const data: unknown = await response.json();
+        if (
+          response.status < 500 &&
+          !response.ok &&
+          typeof data === 'object' &&
+          data !== null &&
+          'error' in data &&
+          typeof data.error === 'string'
+        ) {
+          directAttempt.current = undefined;
+          setDirectUncertain(false);
+          setError(data.error);
+          return;
+        }
+        const result = ownedAggregateWriteResponseSchema.parse(data);
+        if (
+          result.kind === 'checkpoint-conflict'
+            ? response.status !== 409
+            : !response.ok ||
+              (result.kind !== 'closed' && result.kind !== (attempt.check ? 'checked' : 'updated'))
+        )
+          throw Error('一括編集の応答が一致しません。');
+        if (result.kind !== 'checked') {
+          directAttempt.current = undefined;
+          setDirectUncertain(false);
+        }
         if (result.kind === 'closed') {
           setDirty(false);
           const code = result.result.RETURN_CODE;
@@ -442,20 +483,31 @@ export function AggregateEditor({
           setDirectEnding(result.message);
           return;
         }
-        if (result.kind !== (check ? 'checked' : 'updated'))
-          throw Error('一括編集の応答が一致しません。');
-        if (!check) {
+        if (result.kind === 'updated') {
           setDirty(false);
           setDirectEnding('見出しと明細をまとめて保存しました。');
           return;
         }
+      } else {
+        const request = { param, json: input() };
+        await readResponse(await (check ? route.check.$post(request) : route.$put(request)));
       }
       if (check) {
         receiveOffer(
           await readResponse(
-            await route.$post({ param, json: headerKey }, { headers: { 'x-xtea-restore': '1' } }),
+            await route.$post(
+              { param, json: headerKey },
+              {
+                headers: {
+                  'x-xtea-restore': '1',
+                  ...(snapshot.directWrite && { 'x-xtea-aggregate-owner': '1' }),
+                },
+              },
+            ),
           ),
         );
+        directAttempt.current = undefined;
+        setDirectUncertain(false);
         setMessage('入力内容を確認しました。まだ保存していません。');
       } else {
         setDirty(false);
@@ -464,6 +516,10 @@ export function AggregateEditor({
       }
     } catch (error) {
       setError(errorMessage(error));
+      if (snapshot.directWrite) {
+        setDirectUncertain(!!directAttempt.current);
+        return;
+      }
       // The original offer remains immutable; rechecked diagnostics come from the held VM.
       try {
         const updated = await readResponse(
@@ -827,84 +883,98 @@ export function AggregateEditor({
         !snapshot?.rowAddition?.offerId && (
           <ExecutionMessage dialog={retained.dialog} fallback="error" />
         )}
-      <AggregateRowAdditions
-        promptRef={runtimeScope && !retained ? promptRef : undefined}
-        id={id}
-        document={document}
-        fn={fn}
-        snapshot={snapshot}
-        headerKey={headerKey}
-        draft={{
-          header,
-          rows: rows.map(({ id: rowId, operation, values, key, revision }) => ({
-            operation,
-            values,
-            ...(key ? { key } : {}),
-            ...(revision ? { revision } : {}),
-            ...(operation === 'create' ? { rowId } : {}),
-          })),
-        }}
-        disabled={actionBusy}
-        retainedRequest={retained?.addition}
-        buttons={retained?.dialog.buttons}
-        buttonKeys={buttonKeys}
-        onPending={setAdding}
-        onChildStarting={onChildStarting}
-        onChildStarted={onChildStarted}
-        onChildFinished={onChildFinished}
-        onChildRecover={
-          retained
-            ? undefined
-            : async () => {
-                const restored = await readResponse(
-                  await route.$post(
-                    { param, json: headerKey },
-                    { headers: { 'x-xtea-restore': '1' } },
-                  ),
-                );
-                receiveOffer(restored);
-                return restored.rowAddition ?? {};
-              }
-        }
-        onApply={(state) => {
-          if (!state.draft) return;
-          previewGeneration.current++;
-          for (const row of state.added ?? [])
-            rowPreviews.current.set(
-              row.rowId,
-              Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
-            );
-          if (state.headerOffer || state.detailOffers || state.previews)
-            setSnapshot((previous) =>
-              previous
-                ? {
-                    ...previous,
-                    header: state.headerOffer ?? previous.header,
-                    rows: state.detailOffers ?? previous.rows,
-                    previews: { ...previous.previews, ...state.previews },
-                  }
-                : previous,
-            );
-          setHeader(state.draft.header);
-          setRows(
-            state.draft.rows.map((row) => ({
-              ...row,
-              id: row.rowId ?? crypto.randomUUID(),
-              original:
-                row.operation === 'create'
-                  ? (state.previews?.[row.rowId!] ??
-                    state.added?.find((item) => item.rowId === row.rowId)?.offer ??
-                    rows.find((item) => item.id === row.rowId)?.original)
-                  : (state.detailOffers ?? snapshot?.rows)?.find(
-                      (item) => JSON.stringify(item.key) === JSON.stringify(row.key),
-                    ),
+      {snapshot?.directWrite ? (
+        <p className="muted">この同期編集では行追加・行削除・プロンプト操作は未対応です。</p>
+      ) : (
+        <AggregateRowAdditions
+          promptRef={runtimeScope && !retained ? promptRef : undefined}
+          id={id}
+          document={document}
+          fn={fn}
+          snapshot={snapshot}
+          headerKey={headerKey}
+          draft={{
+            header,
+            rows: rows.map(({ id: rowId, operation, values, key, revision }) => ({
+              operation,
+              values,
+              ...(key ? { key } : {}),
+              ...(revision ? { revision } : {}),
+              ...(operation === 'create' ? { rowId } : {}),
             })),
-          );
-          setDirty(true);
-          setMessage('保存前の明細に追加しました。');
-        }}
-      />
+          }}
+          disabled={actionBusy}
+          retainedRequest={retained?.addition}
+          buttons={retained?.dialog.buttons}
+          buttonKeys={buttonKeys}
+          onPending={setAdding}
+          onChildStarting={onChildStarting}
+          onChildStarted={onChildStarted}
+          onChildFinished={onChildFinished}
+          onChildRecover={
+            retained
+              ? undefined
+              : async () => {
+                  const restored = await readResponse(
+                    await route.$post(
+                      { param, json: headerKey },
+                      { headers: { 'x-xtea-restore': '1' } },
+                    ),
+                  );
+                  receiveOffer(restored);
+                  return restored.rowAddition ?? {};
+                }
+          }
+          onApply={(state) => {
+            if (!state.draft) return;
+            previewGeneration.current++;
+            for (const row of state.added ?? [])
+              rowPreviews.current.set(
+                row.rowId,
+                Math.max(rowPreviews.current.get(row.rowId) ?? 0, row.version),
+              );
+            if (state.headerOffer || state.detailOffers || state.previews)
+              setSnapshot((previous) =>
+                previous
+                  ? {
+                      ...previous,
+                      header: state.headerOffer ?? previous.header,
+                      rows: state.detailOffers ?? previous.rows,
+                      previews: { ...previous.previews, ...state.previews },
+                    }
+                  : previous,
+              );
+            setHeader(state.draft.header);
+            setRows(
+              state.draft.rows.map((row) => ({
+                ...row,
+                id: row.rowId ?? crypto.randomUUID(),
+                original:
+                  row.operation === 'create'
+                    ? (state.previews?.[row.rowId!] ??
+                      state.added?.find((item) => item.rowId === row.rowId)?.offer ??
+                      rows.find((item) => item.id === row.rowId)?.original)
+                    : (state.detailOffers ?? snapshot?.rows)?.find(
+                        (item) => JSON.stringify(item.key) === JSON.stringify(row.key),
+                      ),
+              })),
+            );
+            setDirty(true);
+            setMessage('保存前の明細に追加しました。');
+          }}
+        />
+      )}
       {error && <Notice>{error}</Notice>}
+      {directUncertain && (
+        <button
+          type="button"
+          className="button secondary"
+          disabled={busy}
+          onClick={() => void save(directAttempt.current?.check, true)}
+        >
+          同じ操作の結果を確認
+        </button>
+      )}
       {choices.error && !adding && (
         <Notice>
           <p>{choices.error}</p>
@@ -953,7 +1023,7 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
-                promptDisabled={actionBusy}
+                promptDisabled={actionBusy || snapshot.directWrite}
                 onPrompt={
                   retained
                     ? (source) => retained.prompt(input(), source)
@@ -1073,7 +1143,7 @@ export function AggregateEditor({
                         owner="columns"
                         values={row.values}
                         original={row.original}
-                        promptDisabled={actionBusy}
+                        promptDisabled={actionBusy || snapshot.directWrite}
                         newRow={row.operation === 'create'}
                         onPrompt={
                           retained

@@ -5,10 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { serve } from '@hono/node-server';
 import { ProjectStore } from '@xtea/storage';
 import type { AggregateWrite, AppAggregate } from '@xtea/model';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
-import { loginServerOwner, ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
+import {
+  loginServerOwner,
+  ownerApp as createApp,
+  testHttpClient,
+} from '../../../tests/fixtures/owner-auth';
 import { createApp as createHostApp } from './app';
 import { syncAggregateFixture } from '../../../tests/fixtures/sync-aggregate-owner';
 
@@ -221,11 +227,12 @@ for (const imported of [false, true]) {
     ['save', 'close', 'closed', '20', [1]],
     ['save', 'throw', 'closed', '99', [1]],
     ['save', 'count', 'closed', '99', [1]],
+    ['save', 'counter', 'closed', '99', [1]],
     ['save', 'invalid', 'invalid', null, [1, 2, 3]],
   ] as const)(
     '10c %s %s native direct HTTP, imported=' + imported,
     async (action, title, kind, code, marks) => {
-      const f = syncAggregateFixture(imported);
+      const f = syncAggregateFixture(imported, title === 'counter' ? 'counter' : undefined);
       try {
         const P = f.durable();
         const A = f.pending();
@@ -278,14 +285,25 @@ for (const imported of [false, true]) {
             result: {
               RETURN_CODE: code,
               BEFORE: 'ran',
-              ...(action === 'save' && title !== 'count' ? { AFTER: 'ran' } : {}),
+              ...(action === 'save' && title !== 'count' && title !== 'counter'
+                ? { AFTER: 'ran' }
+                : {}),
             },
           });
           expect(body).not.toHaveProperty('checked');
           expect(body).not.toHaveProperty('updated');
           expect(body.result.AFTER).toBe(
-            action === 'save' && title !== 'count' ? 'ran' : undefined,
+            action === 'save' && title !== 'count' && title !== 'counter' ? 'ran' : undefined,
           );
+          if (title === 'counter') {
+            expect(body.diagnostics).toEqual(
+              expect.arrayContaining([expect.stringContaining('更新カウンター')]),
+            );
+            expect(f.rewound()?.header[0]!.TITLE).toBe('counter');
+            expect(f.rewound()?.detail.map(({ LABEL }) => LABEL)).toEqual(['edited', 'later']);
+            expect(f.rewound()?.audit).not.toEqual(A.audit);
+            expect(f.rewound()?.versions).not.toEqual(A.versions);
+          }
         } else if (kind === 'invalid') expect(body.error).toBe('ordinary validation');
         else expect(body).toEqual(kind === 'checked' ? { kind } : { kind, key: f.key });
         const durable = f.durable();
@@ -341,6 +359,159 @@ for (const imported of [false, true]) {
       }
     },
   );
+}
+
+for (const imported of [false, true]) {
+  // Native XML cannot represent a different detail-to-header mapping; the
+  // alternate lookup uses the canonical authored definition.
+  for (const mode of imported ? (['numeric'] as const) : (['alternate', 'numeric'] as const))
+    test(`10c registered launch and primary keys (${mode}, imported=${imported})`, async () => {
+      const f = syncAggregateFixture(imported, mode === 'alternate' ? mode : undefined);
+      try {
+        const entered = mode === 'alternate' ? f.launch : { ...f.key, TENANT: '02026' };
+        const owner = f.open(entered);
+        const app = createHostApp(f.store, ['http://localhost'], {
+          directAggregate: () => ({ owner, document: f.document, fn: f.fn }),
+        });
+        const auth = await loginServerOwner(f.store.root, 'http://localhost', (url, init) =>
+          Promise.resolve(app.request(url, init)),
+        );
+        const path = `/api/projects/${f.project}/execute/${f.fn.id}/aggregate`;
+        const send = (suffix: string, body: unknown, method = 'POST', attempt?: string) =>
+          app.request(path + suffix, {
+            ...json(body, auth.cookie, method),
+            headers: {
+              ...json(body, auth.cookie).headers,
+              origin: 'http://localhost',
+              ...(attempt && { 'x-xtea-aggregate-attempt': attempt }),
+            },
+          });
+        expect(await (await send('', f.launch)).json()).toMatchObject({
+          directWrite: true,
+          header: { key: f.key },
+        });
+        const check = f.draft(owner, 'before');
+        expect(
+          (await send('/check', { ...check, key: { ...f.key, CODE: 'B' } }, 'POST', randomUUID()))
+            .status,
+        ).toBe(409);
+        expect(await (await send('/check', check, 'POST', randomUUID())).json()).toEqual({
+          kind: 'checked',
+        });
+        expect(await (await send('', f.draft(owner, 'open'), 'PUT', randomUUID())).json()).toEqual({
+          kind: 'updated',
+          key: f.key,
+        });
+        expect(f.durable().header[0]).toMatchObject({ TITLE: 'open' });
+      } finally {
+        await f.dispose();
+      }
+    });
+
+  test(`10c HTTP pending audit, conflict replay, row expiry and public boundary (imported=${imported})`, async () => {
+    const f = syncAggregateFixture(imported, 'evidence');
+    const http = testHttpClient();
+    let enabled = true;
+    const owner = f.open();
+    let app: ReturnType<typeof createHostApp>;
+    const server = serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request) => app.fetch(request),
+    });
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('Missing test listener');
+      const origin = `http://127.0.0.1:${address.port}`;
+      app = createHostApp(f.store, [origin], {
+        directAggregate: () => (enabled ? { owner, document: f.document, fn: f.fn } : undefined),
+      });
+      const auth = await loginServerOwner(f.store.root, origin, http.request);
+      const cookie = auth.cookie + '; xtea-runtime=' + randomUUID();
+      const path = origin + `/api/projects/${f.project}/execute/${f.fn.id}/aggregate`;
+      const send = (suffix: string, body: unknown, extra: Record<string, string> = {}) =>
+        http.request(path + suffix, {
+          ...json(body, cookie),
+          headers: { ...json(body, cookie).headers, origin, ...extra },
+        });
+      const original = f.durable();
+      const pending = f.pending();
+      expect(original.marks[1]).toMatchObject({ NOTE: 'before' });
+      expect(pending.marks[1]).toMatchObject({ NOTE: 'pending' });
+      expect(pending.audit.slice(original.audit.length)).toEqual([
+        expect.objectContaining({
+          operation: 'operator-update',
+          before_json: expect.stringContaining('before'),
+          after_json: expect.stringContaining('pending'),
+        }),
+      ]);
+      expect(pending.versions).toContainEqual({
+        table_id: 'ACTION_MARK',
+        record_key: '["2"]',
+        token: expect.any(String),
+      });
+      const input = f.draft(owner, 'open');
+      const attempt = randomUUID();
+      const headers = { 'x-xtea-aggregate-attempt': attempt };
+      f.workspace.conflicts.remaining = 1;
+      const conflict = await send('/check', input, headers);
+      expect(conflict.status).toBe(409);
+      const conflictBody = await conflict.json();
+      expect(conflictBody).toMatchObject({ kind: 'checkpoint-conflict' });
+      const stopped = f.pending();
+      expect(stopped.marks[2]).toMatchObject({ NOTE: 'checked' });
+      expect(stopped.audit).toHaveLength(pending.audit.length + 1);
+      expect(f.durable()).toEqual(original);
+      const replay = await send('/check', input, headers);
+      expect(replay.status).toBe(409);
+      expect(await replay.json()).toEqual(conflictBody);
+      expect(f.workspace.commits).toHaveLength(1);
+      expect(f.pending()).toEqual(stopped);
+      owner.retry(attempt);
+      expect(await (await send('/check', input, headers)).json()).toEqual({ kind: 'checked' });
+      expect(f.durable()).toEqual(stopped);
+      const stale = f.draft(owner, 'open');
+      f.expireRow();
+      const external = f.durable();
+      expect(external.detail[0]).toMatchObject({ LABEL: 'changed independently' });
+      expect(external.versions.filter(({ table_id }) => table_id === 'DIRECT_TASK')).not.toEqual(
+        stopped.versions.filter(({ table_id }) => table_id === 'DIRECT_TASK'),
+      );
+      expect(
+        (await send('/check', stale, { 'x-xtea-aggregate-attempt': randomUUID() })).status,
+      ).toBe(409);
+      expect(f.pending()).toEqual(external);
+      expect(f.workspace.receipts).toHaveLength(1);
+      const rowRequest = {
+        key: f.key,
+        revision: input.revision,
+        rowId: randomUUID(),
+        version: 1,
+        values: {},
+      };
+      expect((await send('/row', rowRequest)).status).toBe(422);
+      f.releaseForPublic();
+      enabled = false;
+      const publicOffer = (await (await send('', f.key)).json()) as AppAggregate;
+      expect(publicOffer).not.toHaveProperty('directWrite');
+      const sameDraft = {
+        ...input,
+        revision: publicOffer.revision,
+        offerRevision: publicOffer.offerRevision,
+        rows: input.rows.map((row, i) => ({ ...row, revision: publicOffer.rows[i]!.revision })),
+      };
+      expect((await send('/check', sameDraft, headers)).status).toBe(409);
+      expect((await send('', f.key, { 'x-xtea-aggregate-owner': '1' })).status).toBe(409);
+      expect((await send('/row', rowRequest, { 'x-xtea-aggregate-owner': '1' })).status).toBe(409);
+      expect(f.durable()).toEqual(external);
+      expect(await (await send('/check', sameDraft)).json()).toEqual({ checked: true });
+    } finally {
+      http.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await f.dispose();
+    }
+  });
 }
 
 test('10c a direct SAVE conflict replays only the settled checkpoint, never BU or AU', async () => {

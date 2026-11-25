@@ -236,10 +236,11 @@ test('11b private retained CHECK replies approve two ordered rows without replay
   }
 });
 
-for (const action of ['check', 'save'] as const)
-  test(`10c standalone ${action} displays the native close, not success or a reload`, async ({
-    page,
-  }) => {
+for (const scenario of ['check', 'save', 'lost CHECK', 'conflict'] as const)
+  test(`10c standalone ${scenario}: private outcome and replay`, async ({ page }) => {
+    const action = scenario === 'save' ? 'save' : 'check';
+    const loss = scenario === 'lost CHECK';
+    const conflict = scenario === 'conflict';
     const f = syncAggregateFixture();
     try {
       const { project } = await (
@@ -260,8 +261,10 @@ for (const action of ['check', 'save'] as const)
           })
         ).ok(),
       ).toBe(true);
-      const owned = f.open();
+      const owned = f.open({ ...f.key, TENANT: '02026' });
+      if (conflict) f.workspace.conflicts.remaining = 1;
       const durable = f.durable();
+      const originalOffer = owned.offer().offerRevision;
       // Mount the actual legacy standalone consumer, without activating a
       // workspace adapter in the browser's public server.
       await page.route('**' + base + '/execute', async (route) => {
@@ -269,39 +272,93 @@ for (const action of ['check', 'save'] as const)
         const value = await response.json();
         await route.fulfill({
           response,
-          json: { ...value, execution: { aggregateOwner: { functionId: f.fn.id, key: f.key } } },
+          json: {
+            ...value,
+            execution: {
+              aggregateOwner: { functionId: f.fn.id, key: { ...f.key, TENANT: '02026' } },
+            },
+          },
         });
       });
       let reads = 0;
       const outcomes: unknown[] = [];
+      const attempts: { id: string; body: string | null }[] = [];
+      let rowRequests = 0;
       await page.route('**' + base + '/execute/' + f.fn.id + '/aggregate**', async (route) => {
         const request = route.request();
         if (request.url().endsWith('/aggregate') && request.method() === 'POST') {
           reads++;
-          await route.fulfill({ json: owned.offer() });
+          await route.fulfill({ json: owned.offer(request.postDataJSON()) });
         } else if (request.url().endsWith('/aggregate/check') || request.method() === 'PUT') {
           const id = request.headers()['x-xtea-aggregate-attempt'];
           expect(id).toMatch(/^[a-f0-9-]{36}$/);
           const operation = request.method() === 'PUT' ? 'save' : 'check';
           expect(operation).toBe(action);
+          attempts.push({ id: id!, body: request.postData() });
+          const draft = aggregateWriteSchema.parse(request.postDataJSON());
+          expect(draft.key).toEqual(f.key);
           const result = ownedAggregateWritePresentation(
-            owned.run(operation, id!, aggregateWriteSchema.parse(request.postDataJSON())),
+            owned.run(operation, id!, draft),
             f.document,
             f.fn,
           );
           outcomes.push(result);
-          await route.fulfill({ json: result });
-        } else await route.continue();
+          if (loss && attempts.length === 1) await route.abort('failed');
+          else
+            await route.fulfill({
+              json: result,
+              status: result.kind === 'checkpoint-conflict' ? 409 : 200,
+            });
+        } else {
+          rowRequests++;
+          await route.continue();
+        }
       });
       await page.goto('/#/projects/' + project.id + '/run');
       const editor = page.locator('.aggregate-editor');
-      await editor.getByLabel('プロジェクト名', { exact: true }).fill('close');
+      const title = editor.getByLabel('プロジェクト名', { exact: true });
+      await title.fill(loss ? 'replay' : conflict ? 'open' : 'close');
+      await expect(
+        editor.getByText('この同期編集では行追加・行削除・プロンプト操作は未対応です。'),
+      ).toBeVisible();
+      await expect(editor.getByRole('button', { name: '行を追加', exact: true })).toBeDisabled();
       await editor
         .getByRole('button', {
           name: action === 'check' ? '入力を確認' : 'まとめて保存',
           exact: true,
         })
         .click();
+      if (loss) {
+        const recover = editor.getByRole('button', { name: '同じ操作の結果を確認' });
+        await expect(recover).toBeEnabled();
+        await expect(title).toBeDisabled();
+        expect(reads).toBe(1);
+        const published = f.durable();
+        expect(published.marks).toContainEqual({ ID: 3 });
+        expect(owned.offer().offerRevision).not.toBe(originalOffer);
+        await expect(title).toHaveValue('replay');
+        await recover.click();
+        await expect(
+          editor.getByText('入力内容を確認しました。まだ保存していません。', { exact: true }),
+        ).toBeVisible();
+        await expect(title).toHaveValue('calculated by CHECK');
+        expect(attempts).toEqual([attempts[0], attempts[0]]);
+        expect(reads).toBe(2);
+        expect(f.workspace.receipts).toHaveLength(1);
+        expect(f.durable()).toEqual(published);
+        expect(rowRequests).toBe(0);
+        return;
+      }
+      if (conflict) {
+        await expect(
+          page.getByRole('alert').filter({ hasText: '未確定の変更は保持されています' }),
+        ).toBeVisible();
+        await expect(editor).toHaveCount(0);
+        expect(reads).toBe(1);
+        expect(f.workspace.receipts).toHaveLength(0);
+        expect(f.durable()).toEqual(durable);
+        return;
+      }
       const code = action === 'check' ? '21' : '20';
       await expect(
         page.getByRole('alert').filter({ hasText: '一括編集を終了しました（' + code + '）' }),

@@ -325,13 +325,26 @@ export function createApp(
           c.req.param('functionId')!,
         )
       : undefined;
+  const requireDirectRegistration = (c: Context<ApplicationEnvironment>) => {
+    if (c.req.header('x-xtea-aggregate-owner') !== undefined)
+      throw new StorageError('表示された同期編集の登録は終了しています。', 409);
+  };
+  const guardUnportedAggregateOperation = (c: Context<ApplicationEnvironment>) => {
+    if (directAggregate(c)) throw new StorageError('この同期編集ではこの操作は未対応です。', 422);
+    requireDirectRegistration(c);
+  };
   const ownedWrite = (
     c: Context<ApplicationEnvironment>,
     action: 'check' | 'save',
     input: AggregateWrite,
   ) => {
     const registered = directAggregate(c);
-    if (!registered) return;
+    if (!registered) {
+      requireDirectRegistration(c);
+      if (c.req.header('x-xtea-aggregate-attempt') !== undefined)
+        throw new StorageError('表示された同期編集の登録は終了しています。', 409);
+      return;
+    }
     const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
     if (!attempt.success) throw new StorageError('一括編集の操作IDが必要です。', 422);
     const result = registered.owner.run(action, attempt.data, input);
@@ -1241,11 +1254,7 @@ export function createApp(
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
       const registered = directAggregate(c);
       if (registered) {
-        const offer = registered.owner.offer();
-        if (
-          Object.entries(offer.header.key).some(([id, value]) => c.req.valid('json')[id] !== value)
-        )
-          throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+        const offer = registered.owner.offer(c.req.valid('json'));
         return c.json({
           ...runtimeAggregatePresentation(
             offer,
@@ -1256,6 +1265,7 @@ export function createApp(
           directWrite: true as const,
         });
       }
+      requireDirectRegistration(c);
       const principal = c.get('principal');
       return c.json(
         principal.role === 'runtime'
@@ -1293,6 +1303,7 @@ export function createApp(
           .strict(),
       ),
       (c) => {
+        guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
         return c.json(
           principal.role === 'runtime'
@@ -1316,6 +1327,7 @@ export function createApp(
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
       async (c) => {
+        guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
         let claimed: DetachedRecoveryIntent | undefined;
         if (principal.role === 'runtime') {
@@ -1370,7 +1382,7 @@ export function createApp(
       jsonBody(aggregateWriteSchema),
       (c) => {
         const owned = ownedWrite(c, 'check', c.req.valid('json'));
-        if (owned) return c.json(owned);
+        if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
         const principal = c.get('principal');
         return c.json(
           principal.role === 'runtime'
@@ -1394,7 +1406,7 @@ export function createApp(
     )
     .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
       const owned = ownedWrite(c, 'save', c.req.valid('json'));
-      if (owned) return c.json(owned);
+      if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
       const principal = c.get('principal');
       return c.json(
         principal.role === 'runtime'

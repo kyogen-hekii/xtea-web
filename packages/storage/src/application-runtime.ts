@@ -4941,6 +4941,12 @@ function generatedWriteTarget(db: DatabaseSync, document: ModelDocument, table: 
   return { physical, counter, counterExists };
 }
 
+class GeneratedUpdateCounterError extends StorageError {
+  constructor() {
+    super('更新カウンターがNULLまたは上限に達しているため更新できません。', 422);
+  }
+}
+
 /** Only the generated statement. Metadata and after-rules belong to real persistence,
  * not the disposable constraint probe. Both lanes use the same SQL bindings. */
 function dispatchGeneratedWrite(
@@ -4976,7 +4982,7 @@ function dispatchGeneratedWrite(
   if (counterExists) {
     const raw = rawRecord(db, document, table, before!.key);
     if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
-      fail('更新カウンターがNULLまたは上限に達しているため更新できません。');
+      throw new GeneratedUpdateCounterError();
   }
   const updateFields = fields.filter(
     (field) => !primaryKey(table).includes(field.id) && field.id !== counter,
@@ -5859,27 +5865,50 @@ export function openSyncAggregateOwner(
   functionId: string,
   key: RecordValues,
 ) {
+  const enteredKey = structuredClone(key);
   return withOwnedReadRules(
     ownership,
     functionId,
     false,
-    () => key,
+    () => enteredKey,
     (db) => {
       const ctx = aggregateContext(db, functionId);
-      headerReadKeys(ctx.fn, ctx.headerTable, key);
-      return ctx;
+      const fields = headerReadKeys(ctx.fn, ctx.headerTable, enteredKey);
+      const normalize = (input: RecordValues) =>
+        Object.fromEntries(
+          fields.map((id) => {
+            const value = input[id] ?? null;
+            const type = ctx.headerTable.fields.find((field) => field.id === id)?.type;
+            return [
+              id,
+              value !== null &&
+              /^(SMALLINT|INTEGER|BIGINT)$/.test(type ?? '') &&
+              /^[+-]?\d+$/.test(value)
+                ? value.replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1')
+                : value,
+            ];
+          }),
+        );
+      return { ...ctx, fields, normalize, launchKey: normalize(enteredKey) };
     },
-    (db, rules, ending, { fn }) => {
+    (db, rules, ending, { fn, headerTable, fields, normalize, launchKey }) => {
       const snapshot = runRuleSteps(
         rules,
-        loadAggregateSteps(db, rules, fn.id, key, undefined, undefined, ending),
+        loadAggregateSteps(db, rules, fn.id, launchKey, undefined, undefined, ending),
       );
       if (snapshot === NO_HEADER_ROW) {
         ending.missing('見出しレコードが見つかりません。');
         return;
       }
       if (!snapshot || ending.isClosed()) return;
-      const frame = new AggregateFrame(db, functionId, key, { rules, snapshot });
+      const frame = new AggregateFrame(db, functionId, launchKey, { rules, snapshot });
+      const launchIdentity = (input: RecordValues) => {
+        const normalized = normalize(input);
+        return fields.map((field) =>
+          comparableSqlValue(boundValue(headerTable, field, normalized[field] ?? null)),
+        );
+      };
+      const expectedLaunch = launchIdentity(launchKey);
       const lease = ending.hold();
       const operations = aggregateOperations(runtimeApplication(db).document, fn, key);
       // Cache immutable request identity and the actual settlement result, not
@@ -5898,8 +5927,14 @@ export function openSyncAggregateOwner(
         if (staged) offer = staged;
         staged = undefined;
       };
-      const readOffer = () => {
+      const readOffer = (entered?: RecordValues) => {
         lease.authorize();
+        if (
+          entered &&
+          (Object.keys(entered).length !== fields.length ||
+            !isDeepStrictEqual(launchIdentity(entered), expectedLaunch))
+        )
+          throw new StorageError('表示された一括編集画面を読み直してください。', 409);
         if (ended) throw new StorageError('表示された一括編集画面は終了しています。', 409);
         return { ...structuredClone(offer), directWrite: true as const };
       };
@@ -5924,8 +5959,8 @@ export function openSyncAggregateOwner(
             () => {
               if (!operations[action])
                 throw new StorageError('この一括編集では実行できない操作です。', 422);
-              if (request.rows.some((row) => row.operation === 'delete'))
-                throw new StorageError('同期操作での明細削除承認は未対応です。', 422);
+              if (request.rows.some((row) => row.operation !== 'update'))
+                throw new StorageError('この同期編集では明細行の追加・削除は未対応です。', 422);
               return admitRetainedRemovalDraft(frame, request, frame.accepted);
             },
             (image) => {
@@ -6871,15 +6906,19 @@ export class AggregateFrame {
       if (!isOrdinaryScriptFault(error)) throw error;
       ending.onFault(error);
     };
+    let persisting = false;
+    const rejectWrite = (error: Error) => {
+      ending.rewind();
+      ending.log(error.message);
+      this.rules.mergeReturnMap({ RETURN_CODE: '99' });
+      ending.close();
+    };
     const writeTurn: RetainedAggregateWriteTurn = {
       onReferenceFault,
-      onStatementRejected: (error) => {
-        ending.rewind();
-        ending.log(error.message);
-        this.rules.mergeReturnMap({ RETURN_CODE: '99' });
-        ending.close();
+      onStatementRejected: rejectWrite,
+      beforePersistence: () => {
+        persisting = true;
       },
-      beforePersistence: () => {},
     };
     try {
       const result = runRuleSteps(
@@ -6913,10 +6952,27 @@ export class AggregateFrame {
         value: check ? { kind: 'checked' } : { kind: 'updated', key: result.key },
       };
     } catch (error) {
+      // This host-generated condition is a native exception at the detail
+      // statement, not an input diagnostic or a metadata/ownership fault.
+      if (persisting && error instanceof GeneratedUpdateCounterError && this.db.isTransaction) {
+        rejectWrite(error);
+        return {};
+      }
       if (isTerminalHostError(error)) throw error;
       if (isOrdinaryScriptFault(error)) {
         ending.onFault(error);
         return {};
+      }
+      if (persisting) {
+        if (
+          error instanceof StorageError &&
+          [409, 422].includes(error.status) &&
+          this.db.isTransaction
+        ) {
+          rejectWrite(error);
+          return {};
+        }
+        throw error;
       }
       if (isAggregateCheckDiagnostic(error)) {
         if (ending.isClosed()) {
