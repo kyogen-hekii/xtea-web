@@ -1,12 +1,46 @@
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { DEFAULT_LIST_PAGE_SIZE, type AppPage, type ModelDocument } from '@xtea/model';
-import { applicationList, orderApplicationRows } from './application-runtime';
+import {
+  applicationBorrowedListAsync,
+  applicationList,
+  orderApplicationRows,
+  type BorrowedListCursor,
+} from './application-runtime';
 import type { RuntimeQuery } from './application-query';
 import { ListReadSnapshot } from './application-list-read-snapshot';
-import { RuleExecution } from './application-rule-execution';
-import { StorageError } from './errors';
+import {
+  isOrdinaryScriptFault,
+  ListReferReadError,
+  RuleExecution,
+} from './application-rule-execution';
+import { isTerminalHostError, StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { closeDatabase, transaction } from './sqlite';
+import {
+  type TransactionOwner,
+  type ApplicationTransactionCoordinator,
+} from './application-transaction-coordinator';
+import type {
+  WorkspaceCommitReceipt,
+  WorkspaceEpoch,
+  WorkspaceFault,
+} from './application-workspace-port';
+import { runtimeApplication, runtimeSession } from './application-session';
+import { authorizeConnection } from './connection-authorization';
+import { OwnerClose } from './application-owner-close';
+import { isOfferProjection, RegisteredOfferProjection } from './application-offer-projection';
+import {
+  assertTransactionCheckpointAllowed,
+  isTransactionCheckpointProhibited,
+} from './application-transaction-preview';
+import { TableEvaluators } from './application-table-evaluator';
+import {
+  classifyTableOperatorConstruction,
+  operatorStatementTurn,
+} from './application-table-operator';
+import { validateReturnMap } from './application-argument-contracts';
+import { functionStartIssues } from './application-script-source';
 
 /** Standalone HTTP adapter for the same accepted-row cursor used by native lists.
  * Retains the real VM/connection, not a replayable list of prior rule inputs.
@@ -140,4 +174,383 @@ export class ListInvocation {
       throw this.closeFailure;
     }
   }
+}
+
+export type CachedListOwner = Readonly<{
+  coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  authorize: (functionId: string) => void;
+}>;
+export type CachedListRequest = Readonly<{
+  functionId: string;
+  searchId: string;
+  operationId: string;
+  query: Omit<
+    RuntimeQuery,
+    'pagedRead' | 'readSnapshot' | 'initialFilters' | 'remember' | 'refresh'
+  >;
+}>;
+export type CachedListReply =
+  | { kind: 'page'; page: AppPage; diagnostics: string[] }
+  | ({ kind: 'closed'; diagnostics: string[] } & ReturnType<RuleExecution['snapshotMaps']>);
+
+const listPosition = ({ offset, more, readAll, ...conditions }: CachedListRequest['query']) => ({
+  offset: Number(offset ?? 0),
+  more,
+  readAll: readAll === true || readAll === 'true',
+  conditions,
+});
+const staleList = () => new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+
+/** 7a: a private cached reader. Window boundaries park the use-right, not
+ * the VM or relation. Disposal returns the borrow; it is not a native EXIT. */
+export class OwnedListInvocation {
+  #owner?: TransactionOwner;
+  #wait?: { stepId: string; epoch: WorkspaceEpoch };
+  #rules?: RuleExecution;
+  #document?: ModelDocument;
+  readonly #cursor: BorrowedListCursor = { image: new ListReadSnapshot() };
+  #all?: AppPage;
+  #closed?: CachedListReply & { kind: 'closed' };
+  #signal = false;
+  #operations = new Set<string>();
+  #last?: { id: string; input: CachedListRequest['query']; result: CachedListReply };
+  #diagnostics: string[] = [];
+  #busy = false;
+  failed = false;
+
+  readonly #conditions: ReturnType<typeof listPosition>['conditions'];
+
+  constructor(
+    readonly coordinator: CachedListOwner['coordinator'],
+    readonly functionId: string,
+    query: CachedListRequest['query'],
+  ) {
+    this.#conditions = listPosition(query).conditions;
+  }
+
+  #view<T>(authorize: CachedListOwner['authorize'], read: (db: DatabaseSync) => T) {
+    try {
+      authorize(this.functionId);
+    } catch (error) {
+      throw terminalHostError(error);
+    }
+    const owner = this.#owner;
+    if (!owner || !this.coordinator.activeEpoch(owner))
+      throw terminalHostError(new Error('Cached list lost its active owner.'));
+    return this.coordinator.manual(owner, (db) => {
+      const { session } = this.coordinator;
+      const live = runtimeSession(db);
+      if (
+        !db.isOpen ||
+        !db.isTransaction ||
+        live.id !== session.sessionId ||
+        live.document !== session.definitionId ||
+        live.revision !== session.definitionRevision ||
+        (this.#document && runtimeApplication(db).document !== this.#document) ||
+        TableEvaluators.inOperation(db) ||
+        isOfferProjection(db) ||
+        isTransactionCheckpointProhibited(db) ||
+        operatorStatementTurn(db)
+      )
+        throw terminalHostError(new Error('Cached list has an invalid workspace view.'));
+      authorizeConnection(db);
+      return read(db);
+    });
+  }
+
+  #log(text: string) {
+    if (text) this.#diagnostics.push(text.slice(0, 16_384));
+    if (this.#diagnostics.length > 200) this.#diagnostics.shift();
+  }
+
+  async query(
+    input: CachedListRequest['query'],
+    operationId: string,
+    authorize: CachedListOwner['authorize'],
+  ): Promise<CachedListReply> {
+    authorize(this.functionId);
+    if (this.#busy || this.failed) throw staleList();
+    if (
+      ['pagedRead', 'readSnapshot', 'initialFilters', 'remember', 'refresh', 'borrowedCursor'].some(
+        (key) => key in input,
+      )
+    )
+      throw new StorageError('同期一覧に保持済み読取設定は指定できません。', 422);
+    const position = listPosition(input);
+    if (!isDeepStrictEqual(position.conditions, this.#conditions)) throw staleList();
+    if (this.#last?.id === operationId) {
+      if (!isDeepStrictEqual(this.#last.input, input)) throw staleList();
+      return structuredClone(this.#last.result);
+    }
+    if (this.#closed || this.#operations.has(operationId)) throw staleList();
+    if (this.#operations.size >= 10_000) throw webLimitRefusal('一覧の操作数が上限を超えました。');
+    const save = (result: CachedListReply) => {
+      this.#operations.add(operationId);
+      this.#last = { id: operationId, input: { ...input }, result };
+      return structuredClone(result);
+    };
+    const page = (offset: number): CachedListReply => ({
+      kind: 'page',
+      diagnostics: [...this.#diagnostics],
+      page: {
+        ...this.#all!,
+        offset,
+        limit: DEFAULT_LIST_PAGE_SIZE,
+        records: this.#all!.records.slice(offset, offset + DEFAULT_LIST_PAGE_SIZE),
+      },
+    });
+    const previous = this.#all;
+    const { more, readAll, offset } = position;
+    const cursor = previous?.readCount ?? 0;
+    if (!previous && (more !== undefined || offset !== 0)) throw staleList();
+    if (more !== undefined && (!previous?.hasMore || offset !== cursor)) throw staleList();
+    if (more === false)
+      return save(page(this.#last?.result.kind === 'page' ? this.#last.result.page.offset : 0));
+    if (previous && ((more !== true && !readAll) || (!previous.hasMore && readAll))) {
+      if (previous.hasMore && offset > 0 && offset >= previous.records.length) throw staleList();
+      return save(page(readAll ? 0 : offset));
+    }
+    this.#busy = true;
+    this.#authorize = authorize;
+    const view = <T>(read: (db: DatabaseSync) => T) => this.#view(this.#authorize!, read);
+    const tx = this.coordinator;
+    let busyRefusal = false;
+    try {
+      if (this.#wait) {
+        const outcome = tx.resume(this.#owner!, this.#wait);
+        if (outcome.kind === 'refused' && outcome.reason === 'busy') {
+          busyRefusal = true;
+          throw staleList();
+        }
+        if (outcome.kind !== 'resumed') throw listOutcome('resume', outcome);
+        this.#wait = undefined;
+      } else {
+        const loan = tx.borrow(randomUUID());
+        if (loan.kind === 'refused' && loan.reason === 'busy') {
+          busyRefusal = true;
+          throw staleList();
+        }
+        if (loan.kind !== 'owned') throw listOutcome('borrow', loan);
+        this.#owner = loan.owner;
+      }
+      const owner = this.#owner!;
+      const rewind = () => {
+        view(assertTransactionCheckpointAllowed);
+        const outcome = tx.rewind(owner);
+        if (outcome.kind !== 'rewound') throw listOutcome('rewind', outcome);
+      };
+      const maps = () => {
+        const result = this.#rules!.snapshotMaps(true);
+        validateReturnMap(result.returnMap, this.functionId);
+        return result;
+      };
+      if (!this.#rules) {
+        const { document, fn } = view((db) => {
+          const { document } = runtimeApplication(db);
+          const fn = document.functions.find(({ id }) => id === this.functionId);
+          if (
+            !fn ||
+            (fn.type !== 'XF100' && fn.type !== 'XF110') ||
+            Number(fn.attributes.InitialReadCount ?? 0) !== 0
+          )
+            throw new StorageError('保持可能な一覧機能を指定してください。', 422);
+          const issues = functionStartIssues(fn, document);
+          if (issues.length)
+            throw new StorageError(issues.map(({ message }) => message).join('\n'), 422);
+          orderApplicationRows(db, fn.id, input, []); // preflight before any rule writes
+          return { document, fn };
+        });
+        this.#document = document;
+        const receiver = new OwnerClose(
+          fn.type,
+          (signal) => {
+            if (signal.origin === 'operator-constructor') this.#log(signal.diagnostic);
+            if (signal.origin === 'native-catch') this.#log(signal.error.message);
+            if (fn.type === 'XF100') rewind();
+            this.#signal = true;
+          },
+          { coordinator: tx, owner },
+        );
+        this.#receiver = receiver;
+        this.#rules = new RuleExecution(
+          undefined,
+          document,
+          fn.id,
+          {},
+          undefined,
+          fn.type === 'XF110' ? { put: { RETURN_CODE: '21' }, remove: [] } : undefined,
+          { main: receiver },
+          new RegisteredOfferProjection(tx, owner, document),
+          {
+            withView: (read) => this.#view(this.#authorize!, read),
+            classify: (db, request) => classifyTableOperatorConstruction(db, document, request),
+            takeDispatchError: () => undefined,
+          },
+        );
+        this.#rules.onGeneratedReadFailure = (text) => this.#log(text);
+        await this.#rules.enableAsync(async ({ action, args }) => {
+          view(() => {});
+          if (action === 'rollback') rewind();
+          else if (action === 'commit') {
+            maps();
+            view(assertTransactionCheckpointAllowed);
+            const outcome = tx.checkpoint(owner, randomUUID(), {
+              kind: 'explicit',
+              permitted: true,
+            });
+            // This stage's port covers admitted synchronous merges only. A
+            // conflict cannot deliver guest success or retry the window.
+            if (outcome.kind === 'merge-conflict') this.#returnBorrow();
+            if (outcome.kind !== 'committed') throw listOutcome('explicit checkpoint', outcome);
+          } else if (action === 'log' || action === 'status') this.#log(String(args[0] ?? ''));
+          else throw terminalHostError(new Error('Unported cached list control: ' + action));
+          return null;
+        });
+      }
+      const rules = this.#rules;
+      let next: AppPage | undefined;
+      try {
+        next = await applicationBorrowedListAsync(
+          this.functionId,
+          {
+            ...input,
+            offset: cursor,
+            more: Boolean(previous),
+            pagedRead: true,
+          },
+          rules,
+          this.#cursor,
+        );
+      } catch (error) {
+        if (
+          isTerminalHostError(error) ||
+          !(isOrdinaryScriptFault(error) || error instanceof ListReferReadError)
+        )
+          throw error;
+        rewind();
+        rules.signalOwnerClose(this.#receiver!, { origin: 'native-catch', error });
+      }
+      view(() => {});
+      const snapshot = maps();
+      if (this.#signal || snapshot.returnMap.RETURN_CODE === '99') {
+        this.#closed = { kind: 'closed', ...snapshot, diagnostics: [...this.#diagnostics] };
+        this.#all = undefined;
+        this.close();
+        return save(this.#closed);
+      }
+      if (!next) throw terminalHostError(new Error('Cached list finished without an outcome.'));
+      const records = previous
+        ? view((db) =>
+            orderApplicationRows(
+              db,
+              this.functionId,
+              input,
+              [...previous.records, ...next.records],
+              true,
+            ),
+          )
+        : next.records;
+      this.#all = {
+        ...next,
+        records,
+        offset: 0,
+        limit: DEFAULT_LIST_PAGE_SIZE,
+        total: next.hasMore ? next.total : records.length,
+        loadedCount: records.length,
+        readCount: cursor + (next.readCount ?? 0),
+      };
+      if (next.hasMore) {
+        const stepId = randomUUID();
+        const wait = tx.wait(owner, { stepId });
+        if (wait.kind !== 'waiting') throw listOutcome('wait', wait);
+        this.#wait = { stepId, epoch: wait.retained.epoch };
+      } else this.close();
+      return save(
+        page(
+          previous && !readAll
+            ? Math.min(
+                previous.records.length,
+                Math.max(
+                  0,
+                  Math.floor((records.length - 1) / DEFAULT_LIST_PAGE_SIZE) *
+                    DEFAULT_LIST_PAGE_SIZE,
+                ),
+              )
+            : 0,
+        ),
+      );
+    } catch (error) {
+      if (busyRefusal) throw error;
+      this.failed = true;
+      // Before a VM exists there are no rule effects to discard. On a live
+      // terminal fault discard only the currently admitted right, not a successor.
+      try {
+        const owner = this.#owner;
+        if (this.#rules && owner && tx.activeEpoch(owner)) {
+          const failed = tx.failOwner(owner, { kind: 'failed', cause: error });
+          this.#owner = undefined;
+          if (failed.kind === 'terminal' && failed.cleanup !== undefined)
+            throw listOutcome('discard', failed);
+        }
+      } finally {
+        this.close();
+      }
+      throw error;
+    } finally {
+      this.#authorize = undefined;
+      this.#busy = false;
+    }
+  }
+
+  #receiver?: OwnerClose;
+  #authorize?: CachedListOwner['authorize'];
+
+  #returnBorrow() {
+    const owner = this.#owner;
+    if (!owner) return;
+    const outcome = this.coordinator.retire(owner);
+    if (outcome.kind !== 'refused' || outcome.reason === 'stale') {
+      this.#owner = undefined;
+      this.#wait = undefined;
+    }
+    if (outcome.kind !== 'returned' && !(outcome.kind === 'refused' && outcome.reason === 'stale'))
+      throw listOutcome('return', outcome);
+  }
+
+  close() {
+    const rules = this.#rules;
+    this.#rules = undefined;
+    this.#receiver = undefined;
+    this.#cursor.image.clear();
+    this.#cursor.fields = undefined;
+    try {
+      rules?.close();
+    } finally {
+      this.#returnBorrow();
+    }
+  }
+}
+
+function listOutcome(
+  action: string,
+  outcome: {
+    kind: string;
+    reason?: string;
+    fault?: WorkspaceFault;
+    cleanup?: unknown;
+    receipt?: WorkspaceCommitReceipt;
+  },
+) {
+  const cause = outcome.fault && 'cause' in outcome.fault ? outcome.fault.cause : undefined;
+  const error =
+    cause ??
+    new Error(
+      'Cached list ' + action + ': ' + (outcome.reason ?? outcome.fault?.kind ?? outcome.kind),
+    );
+  const failure = terminalHostError(
+    outcome.cleanup === undefined
+      ? error
+      : new AggregateError([error, outcome.cleanup], 'Cached list cleanup failed.'),
+  );
+  return outcome.receipt ? Object.assign(failure, { receipt: outcome.receipt }) : failure;
 }
