@@ -3360,3 +3360,46 @@ test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double s
     await h.close();
   }
 });
+
+test.each([false, true])(
+  'U7 row 13: unclassified virtual keys use the native default STRING component (imported=%s; XFUtility.java:843–876,1088–1098; XF200.java:2457–2458,3136–3163)',
+  async (imported) => {
+    const h = createHarness('U7DefaultStringKey' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const value = makeField('OPAQUE', 'Opaque', 'OTHER', 32, true);
+      value.virtual = true;
+      const empty = makeField('EMPTY', 'Empty', 'OTHER', 32, true);
+      empty.virtual = true;
+      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), value, empty];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('bc', 'BC', "T_OPAQUE.setValue('  native value  ');T_EMPTY.setValue(null);"),
+        script(
+          'ac',
+          'AC',
+          "instance.returnMap.put('AC_OPAQUE',T_OPAQUE.getValue());instance.returnMap.put('AC_EMPTY',T_EMPTY.getValue());",
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;OPAQUE;EMPTY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        OPAQUE: 'native value',
+        EMPTY: '',
+        AC_OPAQUE: 'native value',
+        AC_EMPTY: '',
+      });
+      expect(h.rows('T')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);

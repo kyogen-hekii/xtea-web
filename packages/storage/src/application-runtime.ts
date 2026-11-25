@@ -3628,7 +3628,9 @@ export class RecordInvocation {
                           'BOOLEAN',
                         ].includes(field.type)
                       ? 'STRING'
-                      : undefined;
+                      : insert
+                        ? 'STRING'
+                        : undefined;
         try {
           if (!type) internal = unavailable('unsupported key component');
           else if (insert && type === 'FLOAT' && (field.scale < 0 || field.scale > 9)) {
