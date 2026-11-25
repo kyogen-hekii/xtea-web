@@ -23,6 +23,11 @@ export function installSqlReplay(
   turn: (run: () => QuickJSHandle) => QuickJSHandle,
   statementTurn?: OperatorStatementTurn,
   namedPolicy?: PrivateOperatorStatementPolicy,
+  independent?: (
+    input: OperatorRequest,
+    plan: OperatorReplay,
+    sizes: { addWhere: number; order: number; keys: number; values: number },
+  ) => QuickJSHandle,
 ) {
   // The old layout-only harness never overrides the admitted statement turn.
   const layoutHarness = statementTurn ? undefined : namedPolicy;
@@ -36,8 +41,8 @@ export function installSqlReplay(
     const result = vm.newArray();
     const replay = vm.newFunction(
       'replaySql',
-      (operation, table, constructor, where, order, keys, values) => {
-        return turn(() => {
+      (operation, table, constructor, where, order, keys, values, session) => {
+        const run = () => {
           evaluators.assertActive();
           const input: OperatorRequest = {
             operation: vm.getString(operation),
@@ -48,6 +53,13 @@ export function installSqlReplay(
             order: '',
             distinct: false,
           };
+          const sizes = {
+            addWhere: vm.getNumber(where),
+            order: vm.getNumber(order),
+            keys: vm.getNumber(keys),
+            values: vm.getNumber(values),
+          };
+          if (independent && vm.getNumber(session) === 1) return independent(input, plan, sizes);
           const output = statementPolicy
             ? executeTableOperator(db, document, input, functionId, {
                 replay: plan,
@@ -61,15 +73,11 @@ export function installSqlReplay(
                 () => evaluators.noteWrite(),
                 statementTurn,
                 plan,
-                {
-                  addWhere: vm.getNumber(where),
-                  order: vm.getNumber(order),
-                  keys: vm.getNumber(keys),
-                  values: vm.getNumber(values),
-                },
+                sizes,
               );
           return vm.newString(JSON.stringify(output ?? null));
-        });
+        };
+        return turn(run);
       },
     );
     try {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { IndependentOperators } from './application-independent-operators';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -244,6 +245,7 @@ export class OwnedListInvocation {
     readonly functionId: string,
     query: CachedListRequest['query'],
     private readonly bypass?: BypassListControls,
+    private readonly independentOperators?: IndependentOperators,
   ) {
     this.#conditions = this.#position(query).conditions;
   }
@@ -447,6 +449,10 @@ export class OwnedListInvocation {
           {
             withView: (read) => this.#view(this.#authorize!, read),
             classify: (db, request) => classifyTableOperatorConstruction(db, document, request),
+            independent: this.independentOperators?.(
+              () => owner,
+              () => this.#authorize!(this.functionId),
+            ),
             takeDispatchError: () => {
               const error = this.#dispatchError;
               this.#dispatchError = undefined;
@@ -478,6 +484,7 @@ export class OwnedListInvocation {
               {
                 coordinator: tx,
                 document,
+                independentOperators: this.independentOperators,
                 authorize: (_, id) => {
                   this.#authorizeDelivery!();
                   authorizeChild(id);

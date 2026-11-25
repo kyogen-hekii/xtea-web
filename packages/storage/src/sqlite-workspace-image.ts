@@ -4,16 +4,41 @@ import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from
 import { isDeepStrictEqual } from 'node:util';
 import { primaryKey, type ModelDocument, type ModelTable } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
-import { executeTableOperator, type OperatorRequest } from './application-table-operator';
+import {
+  bindRuntimeOperatorStatements,
+  consumeOperatorStatement,
+  executeOperatorStatement,
+  executeTableOperator,
+  independentOperatorReplay,
+  operatorStatementTurn,
+  type OperatorReplay,
+  type OperatorRequest,
+} from './application-table-operator';
 import { isOperatorDml } from './application-operator-write-sql';
 import { wire } from './application-record-values';
-import { registerQueryFunctions } from './application-sql';
+import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
 import { borrowedDatabase } from './sqlite-workspace-view';
 import { bindSubDbImageDirectory } from './subdb';
 
-export type WorkspaceOperator = Readonly<{ input: OperatorRequest; functionId: string }>;
+export type WorkspaceOperator = Readonly<{
+  input: OperatorRequest;
+  functionId: string;
+  /** Host-only VM statement bridge. Not supplied by a definition or guest. */
+  statement?: Readonly<{
+    notice: (message: string) => void;
+    replay?: OperatorReplay;
+    replayInputs?: { addWhere: number; order: number; keys: number; values: number };
+  }>;
+  authorize?: () => void;
+}>;
+
+export class IndependentNativeException extends Error {
+  constructor(readonly error: Error) {
+    super(error.message, { cause: error });
+  }
+}
 export type WorkspaceOperatorResult = Exclude<
   ReturnType<typeof executeTableOperator>,
   null | string
@@ -76,11 +101,31 @@ export function runOperator(
   if (command.input.resolveTable || command.input.renderSql)
     throw new Error('Expected an executable workspace operator.');
   const write = isWorkspaceWrite(command);
-  const result = executeTableOperator(db, document, command.input, command.functionId, {
-    throwWriteFailure: true,
-    observePredicate,
-    independentWrite,
-  });
+  const options = { throwWriteFailure: true, observePredicate, independentWrite };
+  let result;
+  if (command.statement) {
+    const { replay, replayInputs, notice } = command.statement;
+    const release = bindRuntimeOperatorStatements(db, notice);
+    try {
+      const turn = operatorStatementTurn(db)!;
+      const outcome = executeOperatorStatement(
+        db,
+        document,
+        command.input,
+        command.functionId,
+        turn,
+        {
+          ...options,
+          replay: replay && independentOperatorReplay(replay, turn),
+          replayInputs,
+        },
+      );
+      if (outcome.kind === 'native-exception') throw new IndependentNativeException(outcome.error);
+      result = consumeOperatorStatement(outcome, turn, () => {});
+    } finally {
+      release();
+    }
+  } else result = executeTableOperator(db, document, command.input, command.functionId, options);
   if (result == null || typeof result === 'string' || (write && typeof result !== 'number'))
     throw new Error('Workspace operator did not execute.');
   return result;
@@ -351,6 +396,7 @@ export class WorkspaceImage {
       },
     );
     bindCredentialSqlPolicy(view, this.document, this.runtime);
+    inheritQueryFunctions(view, this.local);
     initialized = true;
     return view;
   }

@@ -52,6 +52,10 @@ import { runtimeApplication, runtimeSession, sessionApi } from './application-se
 import { authorizeConnection } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
+import {
+  installIndependentOperators,
+  type IndependentOperators,
+} from './application-independent-operators';
 import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { wire } from './application-record-values';
@@ -192,7 +196,11 @@ type BorrowedRuleBinding = Readonly<{
   ) => TableOperatorConstruction;
 }>;
 export type BorrowedInvocationBinding = BorrowedRuleBinding &
-  Readonly<{ takeDispatchError: () => Error | undefined; sublist?: true }>;
+  Readonly<{
+    takeDispatchError: () => Error | undefined;
+    sublist?: true;
+    independent?: ReturnType<IndependentOperators>;
+  }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
@@ -816,6 +824,18 @@ export class RuleExecution {
 
   #ownerlessLogin = false;
 
+  #independent?: { admission: ReturnType<IndependentOperators>; notice?: (text: string) => void };
+
+  bindIndependentOperators(
+    admission: ReturnType<IndependentOperators>,
+    notice?: (text: string) => void,
+  ) {
+    if (this.vm || this.closed || this.#independent)
+      throw new Error('Invalid independent operator binding.');
+    this.#independent = { admission, notice };
+    return this;
+  }
+
   /** Startup LoginScript has a Session, not a function owner or owner Map. */
   static forOwnerlessLogin(db: DatabaseSync, document: ModelDocument) {
     const rules = new RuleExecution(db, document);
@@ -1192,6 +1212,40 @@ export class RuleExecution {
         this.deadline += Date.now() - began;
       return result;
     });
+    const independentAdmission =
+      this.#independent?.admission ??
+      this.borrowedList?.independent ??
+      this.borrowedHeader?.independent;
+    const independent =
+      independentAdmission &&
+      installIndependentOperators(
+        vm,
+        independentAdmission,
+        this.functionId,
+        (run) => {
+          try {
+            if (this.terminalHostFailure) throw this.terminalHostFailure;
+            if (!this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
+              throw terminalHostError(
+                new Error('Independent Session operator outside its rule turn.'),
+              );
+            this.countApi();
+            if (borrowed) borrowed.withView(authorizeConnection);
+            else authorizeConnection(db);
+            return run();
+          } catch (error) {
+            this.rememberHostFailure(error);
+            throw error;
+          }
+        },
+        (message) =>
+          (
+            this.#independent?.notice ??
+            this.offerLog ??
+            this.onGeneratedReadFailure ??
+            this.statementTurn?.notice
+          )?.(message),
+      );
     if (!borrowed)
       installSqlReplay(
         vm,
@@ -1211,6 +1265,8 @@ export class RuleExecution {
           }
         },
         this.statementTurn,
+        undefined,
+        independent,
       );
     if (this.#ownerlessLogin)
       bridge(
@@ -1548,7 +1604,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}

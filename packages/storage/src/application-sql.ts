@@ -53,6 +53,12 @@ export function numberKey(value: string, scale: number): string {
     : '2' + magnitude;
 }
 const registered = new WeakSet<DatabaseSync>();
+/** A revocable view delegates to the backing connection's prepared-statement and
+ * preflight wrappers; do not install a second catalog on the immutable proxy. */
+export function inheritQueryFunctions(view: DatabaseSync, backing: DatabaseSync) {
+  if (!registered.has(backing)) throw new Error('Missing workspace query catalog.');
+  registered.add(view);
+}
 export function registerQueryFunctions(db: DatabaseSync) {
   if (registered.has(db)) return;
   // openDatabase already binds these; bare inspection/test connections use the

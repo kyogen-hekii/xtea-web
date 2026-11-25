@@ -134,6 +134,9 @@ import {
   type RuntimeSession,
 } from './application-session';
 import { evaluateLoginScript } from './application-rules';
+import type { IndependentOperators } from './application-independent-operators';
+import type { WorkspaceIndependentReceipt, WorkspaceSession } from './application-workspace-port';
+
 import type { SyncReadOwner } from './application-rule-execution';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import {
@@ -149,6 +152,14 @@ import {
   type TimerExecutionLimits,
 } from './application-execution';
 export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
+
+type LoginWorkspace = (context: {
+  session: WorkspaceSession;
+  path: string;
+  runtime: boolean;
+  authorize: () => void;
+  publish: (receipt: WorkspaceIndependentReceipt) => void;
+}) => ReturnType<IndependentOperators>;
 
 /** Only trusted host adapters receive lifecycle events. Request bodies, function
  * definitions and cookies cannot register an observer. */
@@ -427,10 +438,10 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
-  private readonly ownerlessLoginProjects = new Set<string>();
-  /** Host-only 7d registration. No request, user grant or definition selects it. */
-  registerOwnerlessLoginScript(project: string) {
-    this.ownerlessLoginProjects.add(project);
+  private readonly ownerlessLoginProjects = new Map<string, LoginWorkspace | undefined>();
+  /** Host-only 7d/W4 registration. The optional resolver belongs to the workspace host. */
+  registerOwnerlessLoginScript(project: string, workspace?: LoginWorkspace) {
+    this.ownerlessLoginProjects.set(project, workspace);
     return () => this.ownerlessLoginProjects.delete(project);
   }
   private readonly authenticatedIdentities = new Set<
@@ -1631,8 +1642,28 @@ export class ProjectStore {
         this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         try {
-          if (!reusable)
-            evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
+          if (!reusable) {
+            const independent = this.ownerlessLoginProjects.get(id)?.({
+              session: {
+                projectId: id,
+                sessionId: session.id,
+                definitionId: active.document.id,
+                definitionRevision: active.revision,
+              },
+              path: join(this.directory(id), 'data.sqlite3'),
+              runtime: identity.runtime,
+              authorize: () => authorize?.(),
+              publish: (receipt) => {
+                if (receipt.changedRows) this.invalidatePersistedListings(id, db, true);
+              },
+            });
+            evaluateLoginScript(
+              db,
+              active.document,
+              this.ownerlessLoginProjects.has(id),
+              independent,
+            );
+          }
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
           authorize?.();

@@ -12,7 +12,13 @@ import {
 } from '@xtea/model';
 import { capacityDefinition } from '../../../tools/capacity-workload';
 import { ProjectStore } from './index';
-import { ListInvocation } from './application-list-invocation';
+import { ListInvocation, OwnedListInvocation } from './application-list-invocation';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { createIndependentOperators } from './application-independent-operators';
+import { bindSession, bindWorkspaceSession, newRuntimeSession } from './application-session';
+import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
 import { ScriptExecution } from './application-execution';
 import { RuleExecution } from './application-rule-execution';
 import { listSnapshotRetention } from './application-list-read-snapshot';
@@ -315,6 +321,82 @@ function assertOtherOwnerContinues(
     SEEN: Array.from({ length: 100 }, (_, i) => String(i + 1)).join(',') + ',',
   });
 }
+test('W4 borrowed list publishes independent S before a native rewind and delivers the retained reply once', async () => {
+  const f = setup(3, (definition) => {
+    const fn = definition.documents[0]!.functions.find(({ type }) => type === 'XF100')!;
+    fn.attributes.InitialReadCount = '0';
+    fn.scripts = [
+      {
+        id: 'BR',
+        name: 'BR',
+        phase: '',
+        event: 'BR',
+        attributes: {},
+        text: `
+      if(session.getAttribute('w4')!=='yes') {
+        session.setAttribute('w4','yes');
+        const pending=instance.createTableOperator('Update','ITEMS');
+        pending.addKeyValue('ID',1); pending.setValueOf('TITLE','private');
+        if(pending.execute()!==1) throw Error('manual write');
+        if(session.createTableOperator("UPDATE ITEMS SET TITLE='independent' WHERE ID=2").execute()!==1)
+          throw Error('independent write');
+        instance.returnMap.put('W4','delivered');
+        instance.setErrorAndCloseFunction();
+      }
+    `,
+      },
+    ];
+  });
+  const path = join(f.store.root, f.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const port = new SqliteSessionWorkspacePort(path, f.id);
+  const state = newRuntimeSession(db, f.doc, 1);
+  bindSession(db, state, f.doc);
+  const identity = {
+    projectId: f.id,
+    sessionId: state.id,
+    definitionId: f.doc.id,
+    definitionRevision: 1,
+  };
+  port.register(identity, false, (view) => bindWorkspaceSession(view, state, f.doc));
+  const coordinator = new ApplicationTransactionCoordinator<
+    DatabaseSync,
+    WorkspaceOperator,
+    WorkspaceOperatorResult
+  >(port, identity);
+  const observe = (id: number) =>
+    db
+      .prepare(
+        'SELECT TITLE FROM ' +
+          quoteIdentifier(physicalTable(db, f.doc.id, f.fn.table)) +
+          ' WHERE ID=?',
+      )
+      .get(id)?.TITLE;
+  const notifications: WorkspaceIndependentReceipt[] = [];
+  const operators = createIndependentOperators(port, coordinator, (receipt) => {
+    expect(observe(1)).toBe('row 1');
+    expect(observe(2)).toBe('independent');
+    notifications.push(receipt);
+  });
+  const list = new OwnedListInvocation(coordinator, f.fn.id, {}, undefined, operators);
+  try {
+    const binding = { coordinator, authorize: () => {}, currentView: () => db };
+    const first = await list.query({}, 'w4-window', binding);
+    expect(first).toMatchObject({
+      kind: 'closed',
+      returnMap: { W4: 'delivered', RETURN_CODE: '99' },
+    });
+    expect(await list.query({}, 'w4-window', binding)).toEqual(first);
+    expect(notifications).toEqual([expect.objectContaining({ changedRows: 1, auditRows: 1 })]);
+    expect(observe(1)).toBe('row 1');
+    expect(observe(2)).toBe('independent');
+  } finally {
+    list.close();
+    port.close();
+    db.close();
+  }
+});
+
 for (const outcome of ['revoke', 'cancel', 'close', 'rollback-write', 'commit'] as const)
   test(`mixed HTTP/native root ${outcome} respects other-authentication read ownership and commit invalidation`, async () => {
     const f = setup(123, (definition) => {

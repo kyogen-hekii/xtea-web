@@ -5,6 +5,19 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { newField, newFunction, newTable } from '@xtea/model';
 import { subDbPath } from '../../../packages/storage/src/subdb';
+import {
+  createIndependentOperators,
+  type IndependentOperators,
+} from '../../../packages/storage/src/application-independent-operators';
+import { ApplicationTransactionCoordinator } from '../../../packages/storage/src/application-transaction-coordinator';
+import { SqliteSessionWorkspacePort } from '../../../packages/storage/src/sqlite-session-workspace';
+import type {
+  WorkspaceOperator,
+  WorkspaceOperatorResult,
+} from '../../../packages/storage/src/sqlite-workspace-image';
+import { evaluateLoginScript } from '../../../packages/storage/src/application-rules';
+import { bindSession, newRuntimeSession } from '../../../packages/storage/src/application-session';
+import type { WorkspaceIndependentReceipt } from '../../../packages/storage/src/application-workspace-port';
 import { ProjectStore } from '@xtea/storage';
 import {
   physicalTable,
@@ -29,7 +42,7 @@ async function fixture(
   configure?: (
     f: ReturnType<typeof legacyRuntimeReadFixture> | ReturnType<typeof legacyReferenceFixture>,
   ) => void,
-  loginScript?: { text: string; ownerless: boolean },
+  loginScript?: { text: string; ownerless: boolean; independent?: boolean },
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-legacy-compat-'));
@@ -46,11 +59,36 @@ async function fixture(
     id = store.create({ name: 'Legacy references' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
+  const file = join(root, id, 'data.sqlite3');
+  const port = loginScript?.independent ? new SqliteSessionWorkspacePort(file, id) : undefined;
+  const receipts: WorkspaceIndependentReceipt[] = [];
+  type Coordinator = ApplicationTransactionCoordinator<DatabaseSync>;
+  let closing:
+    | { coordinator: Coordinator; operators: IndependentOperators; authorize: () => void }
+    | undefined;
   const unregisterLogin = loginScript?.ownerless
-    ? store.registerOwnerlessLoginScript(id)
+    ? store.registerOwnerlessLoginScript(
+        id,
+        port &&
+          (({ session, runtime, authorize, publish, path }) => {
+            expect(path).toBe(file);
+            expect(runtime).toBe(true);
+            port.register(session, runtime);
+            const coordinator = new ApplicationTransactionCoordinator<
+              DatabaseSync,
+              WorkspaceOperator,
+              WorkspaceOperatorResult
+            >(port, session);
+            const operators = createIndependentOperators(port, coordinator, (receipt) => {
+              receipts.push(receipt);
+              publish(receipt);
+            });
+            closing = { coordinator, operators, authorize };
+            return operators(() => 'startup', authorize);
+          }),
+      )
     : undefined;
-  const file = join(root, id, 'data.sqlite3'),
-    db = new DatabaseSync(file);
+  const db = new DatabaseSync(file);
   try {
     if (generated) {
       const table = quote(physicalTable(db, f.document.id, f.users.id));
@@ -142,11 +180,14 @@ async function fixture(
     sessions,
     request,
     unregisterLogin,
+    receipts,
+    closing: () => closing!,
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
       unregisterLogin?.();
       await store.closeExecutions();
       sessions.closeRecovery();
+      port?.close();
       rm(root, { recursive: true, force: true });
     },
   };
@@ -1065,6 +1106,90 @@ test.each(
       expect(await (await h.authSession()).json()).toEqual(auth);
       expect(readFileSync(h.file)).toEqual(before);
     } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each([false, true])(
+  'W4 authenticated startup and admitted closing LoginScript (imported=%s)',
+  async (imported) => {
+    const h = await fixture(imported, false, false, undefined, undefined, {
+      ownerless: true,
+      independent: true,
+      text: `
+      if (typeof instance!=='undefined') throw Error('not ownerless');
+      const direct=session.createTableOperator('Insert','AssignedWork');
+      direct.setValueOf('ID',2); direct.setValueOf('OWNER','alice');
+      if(direct.execute()!==1) throw Error('startup insert');
+      const read=session.createTableOperator('Count','AssignedWork');
+      read.addKeyValue('ID',2);
+      if(session.createTableOperator(read.getSqlText()).execute()!==1) throw Error('committed replay');
+      let denied=false;
+      try {
+        const sensitive=session.createTableOperator('Select','PeopleControl');
+        sensitive.setSelectFields('TXPASSWORD'); sensitive.execute();
+      } catch(e) { denied=String(e).includes('TXPASSWORD'); }
+      if (!denied) throw Error('credential read allowed');
+    `,
+    });
+    const db = new DatabaseSync(h.file);
+    try {
+      const response = await h.request('/presentation');
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(h.receipts.map(({ changedRows, auditRows }) => [changedRows, auditRows])).toEqual([
+        [1, 1],
+      ]);
+      const { coordinator, operators, authorize } = h.closing();
+      const closing = coordinator.beginEnd('close');
+      if (closing.kind !== 'owned')
+        throw new Error('Workspace not admitted for close', { cause: closing });
+      const receipt = coordinator.checkpoint(closing.owner, 'end', { kind: 'explicit-end' });
+      expect(receipt.kind).toBe('committed');
+      const state = newRuntimeSession(db, h.document, 1);
+      state.id = coordinator.session.sessionId;
+      state.principalRole = 'runtime';
+      bindSession(db, state, h.document);
+      evaluateLoginScript(
+        db,
+        {
+          ...h.document,
+          scripts: [
+            {
+              id: 'close',
+              name: 'close',
+              event: 'LoginScript',
+              phase: '',
+              attributes: {},
+              text: `
+        if(typeof instance!=='undefined') throw Error('not ownerless');
+        const selected=session.createTableOperator('Select','AssignedWork');
+        selected.addKeyValue('ID',2);
+        if(!selected.next() || selected.getValueOf('OWNER')!=='alice') throw Error('startup receipt missing');
+        const close=session.createTableOperator('Update','AssignedWork');
+        close.setSqlText("UPDATE AssignedWork SET OWNER='close' WHERE ID=2");
+        if(close.execute()!==1) throw Error('closing update');
+      `,
+            },
+          ],
+        },
+        true,
+        operators(() => closing.owner, authorize),
+      );
+      expect(coordinator.finishEnd(closing.owner).kind).toBe('ended');
+      const table = quote(physicalTable(db, h.document.id, h.table.id));
+      expect(db.prepare(`SELECT OWNER FROM ${table} WHERE ID=2`).get()?.OWNER).toBe('close');
+      expect(h.receipts.map(({ changedRows, auditRows }) => [changedRows, auditRows])).toEqual([
+        [1, 1],
+        [1, 1],
+      ]);
+      expect((await (await h.authSession()).json()).user).toMatchObject({
+        role: 'runtime',
+        id: 'alice',
+      });
+    } finally {
+      db.close();
       await h.close();
     }
   },

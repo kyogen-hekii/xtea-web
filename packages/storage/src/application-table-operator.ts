@@ -253,6 +253,16 @@ export function bindRuntimeOperatorStatements(db: DatabaseSync, notice: (message
   });
 }
 
+/** A verified VM carrier may cross to the committed connection for the same
+ * authorized definition. The caller admits that definition before rebinding;
+ * the execution path still authorizes the actual targets, columns and query. */
+export function independentOperatorReplay(plan: OperatorReplay, turn: OperatorStatementTurn) {
+  const rebound = { ...plan };
+  replayPolicies.set(rebound, turn.policy);
+  if (!('write' in rebound)) replayReadTurns.set(rebound, turn);
+  return rebound;
+}
+
 type OperatorOptions = {
   /** Storage-only read dependency for a compiled, single-table predicate. */
   observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void;

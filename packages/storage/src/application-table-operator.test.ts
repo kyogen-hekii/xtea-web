@@ -1,12 +1,20 @@
 import { test, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
+import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
+import { newFunction, type ModelDocument } from '@xtea/model';
+import { BorrowedXf000Execution } from './application-execution';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { createIndependentOperators } from './application-independent-operators';
+import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newDocument, newField, newTable } from '@xtea/model';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { bindSession, newRuntimeSession } from './application-session';
+import { bindSession, bindWorkspaceSession, newRuntimeSession } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import {
   compileOperatorRead,
@@ -15,11 +23,12 @@ import {
 } from './application-operator-sql';
 import {
   bindOperatorStatementTurn,
+  classifyTableOperatorConstruction,
   privateOperatorStatementPolicy,
 } from './application-table-operator';
 import { StatementDiagnosticStore } from './application-statement-diagnostics';
 
-function fixture(prefix = 'LEDGER') {
+function fixture(prefix = 'LEDGER', configure?: (document: ModelDocument) => void) {
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-operator-')));
   const id = store.create({ name: '読取API' }).id;
   const document = newDocument('runtime', prefix, '任意の台帳');
@@ -44,6 +53,7 @@ function fixture(prefix = 'LEDGER') {
   ];
   companion.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table, companion];
+  configure?.(document);
   store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
   store.applyApplication(id, 1, document.id);
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
@@ -79,8 +89,148 @@ function fixture(prefix = 'LEDGER') {
     });
     return JSON.parse(state.attributes.Result ?? 'null') as unknown;
   };
-  return { db, run, insert, document, table, companion, physical, reference };
+  return { db, run, insert, document, table, companion, physical, reference, store, id, state };
 }
+
+test.each(['rollback', 'setter', 'native catch'] as const)(
+  'W4 real XF000: independent named, SQL and verified replay survive %s',
+  async (rewind) => {
+    const f = fixture('W4', (document) => {
+      const fn = newFunction('INDEPENDENT', document.tables[0]!, 'XF000');
+      fn.table = '';
+      fn.scripts = [
+        {
+          id: 'execute',
+          name: 'execute',
+          phase: '',
+          event: 'execute',
+          attributes: {},
+          text: `
+        const set=instance.createTableOperator('Update','W4_ROW');
+        set.addKeyValue('ID',1); set.setValueOf('NOTE','pending A');
+        if(set.execute()!==1) throw Error('manual A');
+        const factory=instance.getSession().createTableOperator;
+        const read=factory('Select','W4_ROW'); read.addKeyValue('ID',1);
+        if(!read.next() || read.getValueOf('NOTE')!=='Ab大阪') throw Error('saw pending A');
+        const sql=factory('SELECT NOTE FROM W4_ROW WHERE ID=1');
+        if(!sql.next() || sql.getValueOf('NOTE')!=='Ab大阪') throw Error('SQL saw pending A');
+        const write=factory('Update','W4_ROW'); write.addKeyValue('ID',2); write.setValueOf('NOTE','named S');
+        if(write.execute()!==1) throw Error('named write');
+        const carrier=write.getSqlText();
+        const replay=factory(carrier);
+        if(replay.getSqlText()!==carrier || replay.execute()!==1) throw Error('replay write');
+        const n=factory('Count','W4_ROW'); n.addKeyValue('ID',2);
+        const count=n.getSqlText();
+        if(factory(count).execute()!==1 || factory(String(count))!==null || factory(new String(String(count)))!==null)
+          throw Error('replay origin');
+        if(factory("UPDATE W4_ROW SET NOTE='raw S' WHERE ID=3").execute()!==1) throw Error('raw write');
+        if(factory("INSERT INTO W4_ROW (ID,CATEGORY,AMOUNT) VALUES(6,'X',1),(3,'Y',2)").execute()!==-1)
+          throw Error('constraint result');
+        instance.returnMap.put('INDEPENDENT','delivered');
+        ${rewind === 'rollback' ? 'instance.rollback();' : rewind === 'setter' ? 'instance.setErrorAndCloseFunction();' : "instance.callFunction('MISSING');"}
+      `,
+        },
+      ];
+      document.functions.push(fn);
+    });
+    const port = new SqliteSessionWorkspacePort(join(f.store.root, f.id, 'data.sqlite3'), f.id);
+    const session = {
+      projectId: f.id,
+      sessionId: f.state.id,
+      definitionId: f.document.id,
+      definitionRevision: 1,
+    };
+    const coordinator = new ApplicationTransactionCoordinator<
+      DatabaseSync,
+      WorkspaceOperator,
+      WorkspaceOperatorResult
+    >(port, session);
+    port.register(session, false, (db) => bindWorkspaceSession(db, f.state, f.document));
+    const receipts: WorkspaceIndependentReceipt[] = [];
+    const audits = () => f.db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n;
+    const data = (id: number) =>
+      f.db.prepare(`SELECT NOTE FROM ${f.physical} WHERE ID=?`).get(id)?.NOTE;
+    const version = (id: number) =>
+      f.db
+        .prepare('SELECT token FROM xtea_app_versions WHERE table_id=? AND record_key=?')
+        .get(f.table.id, JSON.stringify([String(id)]))?.token;
+    const initialAudit = Number(audits());
+    const independentOperators = createIndependentOperators(port, coordinator, (receipt) => {
+      receipts.push(receipt);
+      // Separate SQLite client while the private owner still has pending A.
+      expect(data(1)).toBe('Ab大阪');
+      expect(version(1)).toBeUndefined();
+      expect(data(receipts.length === 3 ? 3 : 2)).toBe(receipts.length === 3 ? 'raw S' : 'named S');
+      expect(version(receipts.length === 3 ? 3 : 2)).toEqual(expect.any(String));
+      expect(audits()).toBe(initialAudit + receipts.length);
+    });
+    try {
+      const root = new BorrowedXf000Execution(
+        {
+          coordinator,
+          document: f.document,
+          authorize: () => {},
+          classifyOperator: classifyTableOperatorConstruction,
+          independentOperators,
+        },
+        'INDEPENDENT',
+        {},
+      );
+      const outcome = await root.start();
+      expect(
+        outcome.kind,
+        outcome.kind === 'failed' ? outcome.error.stack + '\n' + String(outcome.error.cause) : '',
+      ).toBe('returned');
+      if (outcome.kind !== 'returned') return;
+      expect(
+        outcome.result.returnMap,
+        JSON.stringify({ logs: outcome.logs, diagnostics: outcome.diagnostics, receipts }),
+      ).toMatchObject({
+        INDEPENDENT: 'delivered',
+        RETURN_CODE: rewind === 'rollback' ? '00' : '99',
+      });
+      expect(outcome.receipts).toEqual([]);
+      expect(outcome.logs).toEqual([expect.stringContaining('primary-key')]);
+      expect(receipts.map(({ changedRows, auditRows }) => [changedRows, auditRows])).toEqual([
+        [1, 1],
+        [1, 1],
+        [1, 1],
+      ]);
+      expect(data(1)).toBe('Ab大阪');
+      expect(data(6)).toBeUndefined();
+      const retry = independentOperators(
+        () => 'startup',
+        () => {},
+      );
+      expect(
+        retry.execute(
+          receipts[0]!.statementId,
+          {
+            functionId: 'INDEPENDENT',
+            input: {
+              operation: 'update',
+              table: f.table.id,
+              order: '',
+              fields: '',
+              distinct: false,
+              keys: [],
+              values: { NOTE: 'must not execute' },
+            },
+          },
+          () => {},
+        ),
+      ).toBe(1);
+      expect(receipts).toHaveLength(3);
+      expect(audits()).toBe(initialAudit + 3);
+      expect(data(2)).toBe('named S');
+    } finally {
+      port.close();
+      f.db.close();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test('FIX-1124c 1c read rejection retains relation and retries only the selected SQL', () => {
   const { db, run, table } = fixture('TypedRead');

@@ -106,8 +106,8 @@ function refuse<R extends Refusal['reason']>(reason: R) {
  * and retained reply/VM state belong to callers. This class is not wired to any public entry. */
 export class ApplicationTransactionCoordinator<
   View,
-  Command = never,
-  Result = never,
+  Command = unknown,
+  Result = unknown,
   TrialView = View,
 > {
   readonly session: WorkspaceSession;
@@ -317,21 +317,26 @@ export class ApplicationTransactionCoordinator<
   }
 
   independent(owner: TransactionOwner | 'startup', statementId: string, command: Command) {
+    return this.independentTurn(owner, (origin) =>
+      this.port.executeIndependent({ session: this.session, statementId, command, origin }),
+    );
+  }
+
+  /** Host-only synchronous admission, also used to inspect committed SQL metadata. */
+  independentTurn<T extends { kind: string }>(
+    owner: TransactionOwner | 'startup',
+    run: (origin: WorkspaceIndependentOrigin) => T | WorkspaceFault,
+  ) {
     const current = owner === 'startup' ? undefined : this.#current(owner);
     if (this.#fenced || (owner !== 'startup' && !current)) return refuse('stale');
     const origin: WorkspaceIndependentOrigin = current
       ? { kind: 'owner', ownerId: current.frame.id, use: current.use }
       : { kind: 'startup' };
     return this.#run(current?.turn, () => {
-      const result = this.port.executeIndependent({
-        session: this.session,
-        statementId,
-        command,
-        origin,
-      });
+      const result = run(origin);
       if (result.kind === 'failed' || result.kind === 'ownership-lost')
-        return this.#fail(current?.turn, result);
-      return result;
+        return this.#fail(current?.turn, result as WorkspaceFault);
+      return result as T;
     });
   }
 

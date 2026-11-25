@@ -184,6 +184,10 @@ import {
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
 import {
+  installIndependentOperators,
+  type IndependentOperators,
+} from './application-independent-operators';
+import {
   hostReturnMap,
   publicExecutionResult,
   readCallWireParameters,
@@ -291,6 +295,7 @@ type BorrowedXf000Bridges = Readonly<{
   dynamic: QuickJSHandle;
   control: QuickJSHandle;
   dispatch: QuickJSHandle;
+  independentSessionOperators?: boolean;
   evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
 }>;
 
@@ -452,6 +457,7 @@ export function createXf000VmOwner(
           !!close,
           !!borrowed,
           !!borrowed?.evaluator,
+          !!borrowed?.independentSessionOperators,
         ),
       ),
       'environment',
@@ -689,6 +695,7 @@ export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner re
 export type BorrowedXf000Options = Readonly<{
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
+  independentOperators?: IndependentOperators;
   classifyOperator: (
     view: DatabaseSync,
     document: ModelDocument,
@@ -2358,6 +2365,10 @@ export class BorrowedXf000Execution {
             {
               withView,
               classify: (view, request) => classifyOperator(view, document, request),
+              independent: this.#options.independentOperators?.(
+                () => frame.owner,
+                () => this.#authorize('dispatch', fn.id),
+              ),
               takeDispatchError: () => {
                 const error = dispatchError;
                 dispatchError = undefined;
@@ -2603,6 +2614,10 @@ export class BorrowedXf000Execution {
       {
         withView,
         classify: (view, request) => classifyOperator(view, document, request),
+        independent: this.#options.independentOperators?.(
+          () => frame.owner,
+          () => this.#authorize('dispatch', fn.id),
+        ),
         takeDispatchError: () => {
           const error = dispatchError;
           dispatchError = undefined;
@@ -2932,6 +2947,10 @@ export class BorrowedXf000Execution {
               {
                 withView,
                 classify: (view, request) => classifyOperator(view, document, request),
+                independent: this.#options.independentOperators?.(
+                  () => frame.owner,
+                  () => this.#authorize('dispatch', fn.id),
+                ),
                 takeDispatchError: () => {
                   const error = dispatchError;
                   dispatchError = undefined;
@@ -3192,6 +3211,10 @@ export class BorrowedXf000Execution {
         withView,
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
+        independent: this.#options.independentOperators?.(
+          () => frame.owner,
+          () => this.#authorize('dispatch', fn.id),
+        ),
         takeDispatchError: () => {
           const error = dispatchError;
           dispatchError = undefined;
@@ -4218,6 +4241,32 @@ export class BorrowedXf000Execution {
           }
         })();
       });
+      const independent = this.#options.independentOperators?.(
+        () => frame.owner,
+        () => {
+          this.#authorize('dispatch', frame.functionId);
+        },
+      );
+      if (independent)
+        installIndependentOperators(
+          vm,
+          independent,
+          fn.id,
+          (run) => {
+            try {
+              guard();
+            } catch (error) {
+              throw this.#terminal(error);
+            }
+            try {
+              return run();
+            } catch (error) {
+              if (isTerminalHostError(error)) throw this.#terminal(error);
+              throw error;
+            }
+          },
+          appendLog,
+        );
       boot = createXf000VmOwner(
         vm,
         fn.id,
@@ -4252,6 +4301,7 @@ export class BorrowedXf000Execution {
           dynamic,
           control,
           dispatch: borrowed,
+          independentSessionOperators: !!independent,
           evaluator: nativeEvaluator
             ? { request: evaluator, compile: evaluatorCompile }
             : undefined,

@@ -7862,6 +7862,11 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Host-only retained execution transport for borrowed owners."
     },
+    "packages/storage/src/application-independent-operators.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only bridge from Session factory capabilities to the real SQLite independent workspace lane; no Java bodies copied."
+    },
     "packages/storage/src/sqlite-session-workspace.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],

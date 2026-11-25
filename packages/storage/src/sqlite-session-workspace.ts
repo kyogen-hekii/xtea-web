@@ -3,9 +3,12 @@ import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
 import { registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
+import { bindTransactionGuard } from './connection-authorization';
+import type { ModelDocument } from '@xtea/model';
 import {
   WorkspaceImage,
   DependencyConflict,
+  IndependentNativeException,
   applicationFor,
   isWorkspaceWrite,
   receiptsTable,
@@ -22,6 +25,7 @@ import type {
   WorkspaceCommitRequest,
   WorkspaceDiscard,
   WorkspaceEpoch,
+  WorkspaceIndependentOrigin,
   WorkspaceIndependentOutcome,
   WorkspaceIndependentRequest,
   WorkspaceIndependentReceipt,
@@ -40,6 +44,7 @@ type Turn = { owners: string[]; use: WorkspaceUse; receipt?: WorkspaceCommitRece
 type State = {
   identity: WorkspaceSession;
   runtime: boolean;
+  bindView?: (view: SqliteWorkspaceView) => void;
   epoch: WorkspaceEpoch;
   epochId: string;
   image?: WorkspaceImage;
@@ -101,7 +106,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     }
   }
 
-  register(session: WorkspaceSession, runtime: boolean) {
+  register(session: WorkspaceSession, runtime: boolean, bindView?: State['bindView']) {
     if (
       !this.#main.isOpen ||
       session.projectId !== this.projectId ||
@@ -112,6 +117,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     this.#states.set(session.sessionId, {
       identity: Object.freeze({ ...session }),
       runtime,
+      bindView,
       epoch: token(),
       epochId: randomUUID(),
       reads: new Map(),
@@ -144,6 +150,8 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     const view = image.view(() => {
       if (!this.#owned(use)) throw new Error('Expired workspace use-right.');
     });
+    // Bind host metadata (not SQL) before publishing the new use-right.
+    state.bindView?.(view);
     if (replacement) {
       state.image!.close();
       this.#expire(state);
@@ -347,10 +355,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     }
   }
 
-  executeIndependent(
-    request: WorkspaceIndependentRequest<WorkspaceOperator>,
-  ): WorkspaceIndependentOutcome<WorkspaceOperatorResult> {
-    const { session, origin, command, statementId } = request;
+  #independentState(session: WorkspaceSession, origin: WorkspaceIndependentOrigin) {
     const state = this.#state(session);
     if (!state) return refused('missing');
     if (origin.kind === 'owner') {
@@ -358,6 +363,44 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         return lost;
       if (state.ending && !state.endCommitted) return refused('ending');
     } else if (state.ending || state.active) return refused(state.ending ? 'ending' : 'busy');
+    return state;
+  }
+
+  /** Metadata/diagnostic rendering is not a statement attempt and never gets a writer lease. */
+  inspectIndependent<T>(
+    session: WorkspaceSession,
+    origin: WorkspaceIndependentOrigin,
+    authorize: () => void,
+    inspect: (db: DatabaseSync, document: ModelDocument) => T,
+  ) {
+    authorize();
+    const state = this.#independentState(session, origin);
+    if ('kind' in state) return state;
+    const db = new DatabaseSync(sqlitePath(this.path), { readOnly: true, timeout: 5000 });
+    try {
+      registerQueryFunctions(db);
+      return transaction(db, false, () => {
+        const document = applicationFor(db, session);
+        bindCredentialSqlPolicy(db, document, state.runtime);
+        bindTransactionGuard(db, authorize);
+        try {
+          return { kind: 'inspected', value: inspect(db, document) } as const;
+        } catch (error) {
+          return { kind: 'inspection-error', error } as const;
+        }
+      });
+    } finally {
+      db.close();
+    }
+  }
+
+  executeIndependent(
+    request: WorkspaceIndependentRequest<WorkspaceOperator>,
+  ): WorkspaceIndependentOutcome<WorkspaceOperatorResult> {
+    const { session, origin, command, statementId } = request;
+    command.authorize?.();
+    const state = this.#independentState(session, origin);
+    if ('kind' in state) return state;
     const read = state.reads.get(statementId);
     if (read !== undefined) return { kind: 'executed', result: structuredClone(read) };
     const write = isWorkspaceWrite(command);
@@ -377,6 +420,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         }
         const document = applicationFor(connection, session);
         bindCredentialSqlPolicy(connection, document, state.runtime);
+        bindTransactionGuard(connection, command.authorize);
         const countAudit = () =>
           Number(connection.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
         const before = write ? countAudit() : 0;
@@ -385,6 +429,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
           if (!write) throw new Error('Independent write requires the writer lease.');
           changedRows = count;
         });
+        command.authorize?.();
         if (changedRows === undefined) return { kind: 'executed', result } as const;
         const id = randomUUID();
         const receipt = Object.freeze({
@@ -402,6 +447,8 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       if (!execution.receipt) state.reads.set(statementId, structuredClone(execution.result));
       return execution;
     } catch (error) {
+      if (error instanceof IndependentNativeException)
+        return { kind: 'native-exception', error: error.error };
       return failed(error);
     } finally {
       db?.close();

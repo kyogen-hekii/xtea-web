@@ -9,6 +9,7 @@ import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { createIndependentOperators } from './application-independent-operators';
 import type { WorkspaceOperator } from './sqlite-workspace-image';
 import type { WorkspaceSession } from './application-workspace-port';
 
@@ -245,6 +246,58 @@ test('independent lease sees committed rows during think time and validates read
   independent('phantom', op('insert', 7, 'new'));
   kind(port.commit({ ...checkpoint(b, 'root', 'phantom'), use: other }), 'merge-conflict');
 });
+
+test.each([false, true])(
+  'W4 independent receipt with %s overlapping manual dependencies',
+  (overlap) => {
+    const { a, port, data, receipts } = setup(true);
+    const tx = new ApplicationTransactionCoordinator(port, a);
+    const { owner } = kind(tx.borrow('root'), 'owned');
+    const notices: string[] = [];
+    const effects: number[] = [];
+    let authorized = true;
+    const independent = createIndependentOperators(port, tx, (receipt) =>
+      effects.push(receipt.changedRows),
+    )(
+      () => owner,
+      () => {
+        if (!authorized) throw new Error('Revoked');
+      },
+    );
+    tx.manual(owner, (view) => {
+      expect(view.execute(op('select', 1))).toMatchObject([{ VALUE: 'one' }]);
+      expect(view.execute(op('update', 1, 'manual'))).toBe(1);
+    });
+    const target = overlap ? 1 : 2;
+    expect(
+      independent.execute('write', op('update', target, 'independent'), (text) =>
+        notices.push(text),
+      ),
+    ).toBe(1);
+    expect(data()[target - 1]?.VALUE).toBe('independent');
+    authorized = false;
+    expect(() => independent.execute('write', op('delete', 1), () => {})).toThrow('Revoked');
+    authorized = true;
+    const remote = (operation: string) => {
+      const command = op(operation, 1, operation === 'update' ? 'not permitted' : undefined);
+      command.input.table = 'REFERENCE';
+      return command;
+    };
+    expect(independent.execute('remote-read', remote('select'), () => {})).toMatchObject([
+      { VALUE: 'snapshot' },
+    ]);
+    expect(() => independent.execute('remote-write', remote('update'), () => {})).toThrow(
+      /更新|read.only/i,
+    );
+    expect(independent.execute('write', op('delete', 1), () => {})).toBe(1);
+    expect(effects).toEqual([1]);
+    expect(notices).toEqual([]);
+    expect(receipts()).toBe(1);
+    const checkpoint = tx.checkpoint(owner, 'save', explicit);
+    expect(checkpoint.kind).toBe(overlap ? 'merge-conflict' : 'committed');
+    expect(data()[0]?.VALUE).toBe(overlap ? 'independent' : 'manual');
+  },
+);
 
 test('rewind, trial, savepoint rollback, delete tombstone and rebase fence old epochs', () => {
   const { a, port, borrow, db, data } = setup();
