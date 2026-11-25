@@ -1044,6 +1044,7 @@ test.each([false, true])(
       expect(offered.choices['CODES.SPACE']?.items.map(({ value }) => value)).toEqual(['A', 'A ']);
       const done = await h.reply(state, {
         action: 'save',
+        recordChoiceItems: { 'CODES.SPACE': 1 },
         values: {
           'CODES.ID': '1',
           'CODES.YR': '9999',
@@ -1149,13 +1150,22 @@ test.each([
         'CODES.ID': '1',
         ...(picked === undefined ? {} : { 'CODES.SPACE': picked }),
       };
+      const recordChoiceItems = picked === 'A ' ? { 'CODES.SPACE': 1 } : undefined;
       if (checkFirst) {
-        state = await h.reply(state, { action: 'check', values });
+        state = await h.reply(state, {
+          action: 'check',
+          values,
+          ...(recordChoiceItems ? { recordChoiceItems } : {}),
+        });
         expect((state.pending?.dialog as RecordDialog)?.messageKind).toBe('success');
         expect(h.rows('CODES')).toEqual([]);
       }
       // When CHECK already submitted the item, SAVE uses the retained state.
-      const done = await h.reply(state, { action: 'save', values: checkFirst ? {} : values });
+      const done = await h.reply(state, {
+        action: 'save',
+        values: checkFirst ? {} : values,
+        ...(!checkFirst && recordChoiceItems ? { recordChoiceItems } : {}),
+      });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
       expect(done.result).toEqual({
         RETURN_CODE: '10',
@@ -1258,6 +1268,7 @@ test.each([
     const done = await h.reply(state, {
       action: 'save',
       values: { 'T.ID': '1', ...(picked === undefined ? {} : { 'T.CODE': picked }) },
+      ...(picked === ' A' ? { recordChoiceItems: { 'T.CODE': 0 } } : {}),
     });
     expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
     expect(done.result).toMatchObject({
@@ -1554,6 +1565,7 @@ test.each([
           action: 'recordButton',
           source: 'definition-2',
           values: { 'T.CODE': ' A' },
+          recordChoiceItems: { 'T.CODE': 1 },
         });
         expect(keyComboDialog(state).values['T.CODE']).toBe(expected);
       }
@@ -1566,7 +1578,12 @@ test.each([
       ]);
     }
     if (point === 'CHECK and retained reply/resume') {
-      state = await h.reply(state, { action: 'recordTab', source: 'OTHER', values });
+      state = await h.reply(state, {
+        action: 'recordTab',
+        source: 'OTHER',
+        values,
+        recordChoiceItems: { 'T.CODE': 1 },
+      });
       const checkInput = { action: 'check' as const, values: {} };
       const checked = await h.reply(state, checkInput);
       expect(keyComboDialog(checked).messageKind).toBe('success');
@@ -1581,7 +1598,13 @@ test.each([
       // The Web sends the unchanged draft again after GET resume.
       values = keyComboDialog(resumed).values;
     }
-    let done = await h.reply(state, { action: 'save', values });
+    let done = await h.reply(state, {
+      action: 'save',
+      values,
+      ...(point !== 'CHECK and retained reply/resume' && Object.hasOwn(values, 'T.CODE')
+        ? { recordChoiceItems: { 'T.CODE': 1 } }
+        : {}),
+    });
     if (point === 'AC suspension and map restore') {
       expect(done.pending?.dialog.kind, done.error).toBe('option');
       expect(done.commits).toBe(0);
@@ -1687,13 +1710,21 @@ test('XF200 duplicate check reads the function-key combo, not the argument or ph
       values: { ID: '1', CODE: 'A' },
     });
     let state = await h.start('CALLER');
-    state = await h.reply(state, { action: 'check', values: { 'T.ID': '2', 'T.CODE': ' A' } });
+    state = await h.reply(state, {
+      action: 'check',
+      values: { 'T.ID': '2', 'T.CODE': ' A' },
+      recordChoiceItems: { 'T.CODE': 1 },
+    });
     expect(keyComboDialog(state).message).toContain('重複');
     expect(keyComboDialog(state).values['T.CODE']).toBe('A');
     state = await h.reply(state, { action: 'save' });
     expect(keyComboDialog(state).message).toContain('重複');
     expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: 'A' }]);
-    const done = await h.reply(state, { action: 'save', values: { 'T.ID': '3', 'T.CODE': 'A ' } });
+    const done = await h.reply(state, {
+      action: 'save',
+      values: { 'T.ID': '3', 'T.CODE': 'A ' },
+      recordChoiceItems: { 'T.CODE': 2 },
+    });
     expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
     expect(done.result).toMatchObject({
       RETURN_CODE: '10',
@@ -1879,6 +1910,7 @@ test.each([' A', 'A\u00a0', null])(
         action: 'prompt',
         source: 'T.ASK',
         values: comboDraft,
+        recordChoiceItems: { 'T.CODE': 1 },
       });
       const value = replyCode === null ? ' A' : replyCode === ' A' ? 'A' : replyCode;
       expect(keyComboDialog(pending).values['T.CODE']).toBe(value);
@@ -1959,7 +1991,11 @@ test.each([false, true])(
         });
       let state = await h.start('CALLER');
       if (scripted) {
-        const done = await h.reply(state, { action: 'save', values: comboDraft });
+        const done = await h.reply(state, {
+          action: 'save',
+          values: comboDraft,
+          recordChoiceItems: { 'T.CODE': 1 },
+        });
         expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
         expect(done.result).toMatchObject({
           RETURN_CODE: '10',
@@ -1979,6 +2015,7 @@ test.each([false, true])(
         source: 'R.LABEL',
         choice: index,
         values: { ...comboDraft, 'T.LINK': ' A' },
+        recordChoiceItems: { 'T.CODE': 1 },
       });
       expect(keyComboDialog(state).values).toMatchObject({ 'T.CODE': ' A', 'T.LINK': 'A' });
       const done = await h.reply(state, { action: 'save' });
@@ -2026,6 +2063,57 @@ test('a changed legacy scalar with no distinct combo item preserves the pre-U4 r
     await h.close();
   }
 });
+
+test.each([false, true])(
+  'U7 row 4: fixed-combo scalar setters use the first trimmed match while explicit selections survive passive echoes (imported=%s; XF200.java:3302–3315,3453–3466,3499–3508)',
+  async (imported) => {
+    const h = createHarness('U7FixedComboScalar' + imported, imported, (doc) => {
+      const table = newTable('CODES', 'Codes');
+      const choice = makeField('SPACE', 'Choice', 'CHAR', 8, false);
+      choice.attributes.TypeOptions = 'VALUES( A;A;B)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), choice];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_SPACE', CODES_SPACE.getValue());`),
+      ];
+      const form = newFunction('CODE_FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;SPACE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const explicit = await h.reply(await h.start('CODE_FORM'), {
+        action: 'check',
+        values: { 'CODES.ID': '1', 'CODES.SPACE': ' A' },
+        recordChoiceItems: { 'CODES.SPACE': 0 },
+      });
+      expect(keyComboDialog(explicit).choiceItems).toMatchObject({ 'CODES.SPACE': 0 });
+      const echoed = await h.reply(explicit, {
+        action: 'save',
+        values: keyComboDialog(explicit).values,
+      });
+      expect(echoed.status, echoed.error ?? echoed.pending?.dialog.message).toBe('completed');
+      expect(echoed.result).toMatchObject({ SPACE: ' A', AC_SPACE: ' A' });
+
+      const legacy = await h.reply(await h.start('CODE_FORM'), {
+        action: 'check',
+        values: { 'CODES.ID': '2', 'CODES.SPACE': 'B' },
+      });
+      const scalar = await h.reply(legacy, {
+        action: 'save',
+        values: { ...keyComboDialog(legacy).values, 'CODES.SPACE': ' A' },
+      });
+      expect(scalar.status, scalar.error ?? scalar.pending?.dialog.message).toBe('completed');
+      expect(scalar.result).toMatchObject({ SPACE: 'A', AC_SPACE: 'A' });
+      expect(h.rows('CODES')).toMatchObject([
+        { ID: 1n, SPACE: ' A'.padEnd(8) },
+        { ID: 2n, SPACE: 'A'.padEnd(8) },
+      ]);
+    } finally {
+      await h.close();
+    }
+  },
+);
 
 test('SELECT without a retained combo item uses the pre-U4 lookup value', async () => {
   const h = createHarness('U4FallbackLookup', false, (doc) => {

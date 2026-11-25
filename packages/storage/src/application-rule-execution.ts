@@ -2626,7 +2626,11 @@ export class RuleExecution {
           continue;
         }
         if(origin==='default')__resetInsertKeyCombo(cell,combo);
-        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+        else if(origin==='selection') {
+          if(entry[3]>=0)__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+          else if(combo.kind==='choice')__assignInsertKeyCombo(cell,combo,entry[2]);
+          else __selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+        }
         else {
           const value=origin==='internal' ? combo.selected?.code ?? ''
             : origin==='argument' && entry[2]===null ? cell.getNullValue() : entry[2];
