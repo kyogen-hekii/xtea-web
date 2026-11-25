@@ -3939,3 +3939,144 @@ test.each([false, true])(
     }
   },
 );
+
+test.each([false, true])(
+  'review: numeric blank choice uses the native numeric duplicate-probe value (imported=%s)',
+  async (imported) => {
+    const h = createHarness('NumericBlankChoiceProbe' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'INTEGER', 9, true);
+      code.attributes.TypeOptions = 'VALUES(1)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'CODE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('T', { ID: '2', CODE: '0' });
+      const duplicate = await h.reply(await h.start('FORM'), {
+        action: 'check',
+        values: { 'T.ID': '3', 'T.CODE': null },
+        recordChoiceItems: { 'T.CODE': -1 },
+      });
+      expect(keyComboDialog(duplicate).message).toContain('重複');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: FLOAT NO_EDIT and default FLOAT/BOOLEAN null component values (imported=%s)',
+  async (imported) => {
+    const h = createHarness('FloatNoEditBasicTypes' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const amount = makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 2);
+      amount.attributes.TypeOptions = 'NO_EDIT';
+      const floatType = makeField('FLOAT_TYPE', 'Float type', 'FLOAT', 18, true, 2);
+      floatType.virtual = true;
+      floatType.attributes.TypeOptions = 'VIRTUAL';
+      const flag = makeField('FLAG', 'Flag', 'BOOLEAN', 1, true);
+      flag.virtual = true;
+      flag.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), amount, floatType, flag];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `if(T_FLOAT_TYPE.getBasicType()!=='FLOAT'||T_FLOAT_TYPE.getNullValue()!==0||!T_FLOAT_TYPE.isNull()) throw Error('FLOAT null state mismatch');var flagNull=T_FLAG.getNullValue();if(flagNull!=='') throw Error('BOOLEAN null value mismatch');T_FLAG.setValue(flagNull);if(!T_FLAG.isNull()) throw Error('BOOLEAN null state mismatch');T_AMOUNT.setValue('2147483648.00');if(T_AMOUNT.getValue()!==2147483648) throw Error('FLOAT NO_EDIT rejected a valid value');`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());instance.returnMap.put('AC_FLAG_NULL',T_FLAG.isNull());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'AMOUNT');
+      addScreenField(form, table, 'FLOAT_TYPE');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const saved = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result).toMatchObject({
+        RETURN_CODE: '10',
+        AC_AMOUNT: 2147483648,
+        AC_FLAG_NULL: true,
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: BYTEA draft may update its table-only type companion (imported=%s)',
+  async (imported) => {
+    const h = createHarness('ByteaTableOnlyCompanion' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Extension', 'VARCHAR', 20, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'FILE');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const saved = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.FILE': 'AP+A', 'T.EXT': 'png' },
+        binaryInputs: ['T.FILE'],
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result).toMatchObject({ RETURN_CODE: '10' });
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, EXT: 'png' }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'review: fixed local PROMPT_LIST keeps its offered values (imported=%s)',
+  async (imported) => {
+    const h = createHarness('LocalPromptList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const code = makeField('CODE', 'Code', 'VARCHAR', 8, true);
+      code.attributes.TypeOptions = 'VALUES(A;B)';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'CODE', 'PROMPT_LIST');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const state = await h.start('FORM');
+      const dialog = keyComboDialog(state);
+      expect(dialog.choices['T.CODE']?.items.map((item) => item.value)).toEqual(['A', 'B']);
+    } finally {
+      await h.close();
+    }
+  },
+);

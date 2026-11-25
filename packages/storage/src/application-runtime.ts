@@ -2897,7 +2897,7 @@ export class RecordInvocation {
       const companion =
         id &&
         byteaCompanionSource(
-          this.ctx.fn.fields.map((item) => item.source),
+          this.ctx.table.fields.map((field) => this.ctx.table.id + '.' + field.id),
           id,
         );
       if (companion && companion !== source && Object.hasOwn(values, companion)) {
@@ -3181,6 +3181,15 @@ export class RecordInvocation {
         working[source] = baseline[source] ?? null;
         continue;
       }
+      for (const [linkedSource, value] of Object.entries(candidate.key)) {
+        const control = controls[linkedSource];
+        if (
+          control &&
+          (!control.editable || !control.enabled) &&
+          value !== (baseline[linkedSource] ?? null)
+        )
+          fail('変更できない項目です: ' + linkedSource, linkedSource);
+      }
       Object.assign(working, candidate.key, { [source]: candidate.label });
       Object.assign(result, candidate.key, { [source]: candidate.label });
     }
@@ -3362,8 +3371,24 @@ export class RecordInvocation {
     const selectedCodes = this.rules.insertKeyChoiceCodes(this.scope);
     for (const id of keys) {
       const source = table.id + '.' + id;
-      if (this.insertChoiceFields.has(source) && selectedCodes[source] === '')
-        duplicateValues[id] = '';
+      if (this.insertChoiceFields.has(source) && selectedCodes[source] === '') {
+        const field = table.fields.find((field) => field.id === id);
+        duplicateValues[id] =
+          field &&
+          [
+            'INTEGER',
+            'SMALLINT',
+            'BIGINT',
+            'DECIMAL',
+            'NUMERIC',
+            'REAL',
+            'FLOAT',
+            'DOUBLE',
+            'DOUBLE PRECISION',
+          ].includes(field.type)
+            ? '0'
+            : '';
+      }
     }
     validateUniqueKeys(
       this.db,

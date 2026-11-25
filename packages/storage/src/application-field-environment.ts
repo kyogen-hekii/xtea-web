@@ -493,7 +493,7 @@ export const fieldEnvironment = `
     editableAssignment(value) {
       if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
       const assigned=this.detailAssignment(value);
-      if(this.kind==='screen' && this.detailNumeric() && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
+      if(this.kind==='screen' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
         const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
         if(digits && BigInt(digits)>2147483647n) {
           const message='XFTextField integer mask exceeds Java int range';
@@ -776,7 +776,7 @@ export const fieldEnvironment = `
     getNullValue() {
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(combo?.kind==='checkbox')return combo.items[1].code;
-      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
+      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','BOOLEAN','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
       return __arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type) ? 0 : null;
     }
     isNull() {
@@ -800,7 +800,7 @@ export const fieldEnvironment = `
     getBasicType() {
       const type=this.definition.type;
       if (__arrayIncludes(['SMALLINT','BIGINT'],type)) return 'INTEGER';
-      if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
+      if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
       if (type==='TIMESTAMP') return 'DATETIME';
       if (type==='TIME') return 'TIME';
       if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','BOOLEAN'],type)) return 'STRING';
