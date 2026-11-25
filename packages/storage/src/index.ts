@@ -419,6 +419,12 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly ownerlessLoginProjects = new Set<string>();
+  /** Host-only 7d registration. No request, user grant or definition selects it. */
+  registerOwnerlessLoginScript(project: string) {
+    this.ownerlessLoginProjects.add(project);
+    return () => this.ownerlessLoginProjects.delete(project);
+  }
   private readonly authenticatedIdentities = new Set<
     (sessionKey: string) => AuthenticatedIdentity | undefined
   >();
@@ -1594,7 +1600,8 @@ export class ProjectStore {
         this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         try {
-          if (!reusable) evaluateLoginScript(db, active.document);
+          if (!reusable)
+            evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
           authorize?.();

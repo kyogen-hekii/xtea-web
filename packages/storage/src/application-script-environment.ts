@@ -262,6 +262,7 @@ export function scriptHostEnvironment(
   aggregateLoadCancel = false,
   ownerEvaluator = false,
   strictSessionApi = false,
+  ownerlessLogin = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -347,6 +348,7 @@ export function scriptHostEnvironment(
       return value;
     }));
     ${borrowedXf000 ? borrowedOperatorBinding : ''}
+    ${ownerlessLogin ? 'const __loginOperatorToken={};' : ''}
     class TableOperator {
       constructor(operation, table) {
         ${
@@ -355,7 +357,11 @@ export function scriptHostEnvironment(
         __weakMapSet(__operatorBindings,this,table);
         this.operation=table.operation; this.table=table.tableId;
         this.sqlConstructor=table.form.kind==='sql'; this.sqlText=this.sqlConstructor?table.form.text:'';`
-            : `this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; }`
+            : ownerlessLogin
+              ? `if(operation!==__loginOperatorToken) __transportRefusal('Use the Session TableOperator factory');
+        this.operation=table.operation; this.table=table.tableId;
+        this.sqlConstructor=table.form.kind==='sql'; this.sqlText=this.sqlConstructor?table.form.text:'';`
+              : `this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; }`
         }
         this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false;
       }
@@ -727,8 +733,12 @@ export function scriptHostEnvironment(
     const __incomingGraph=__nativeParse(${JSON.stringify(JSON.stringify(transfer ?? null))});
     const __callWireOwner=__incomingGraph?.callWire===true;
     __restoreGraph(__incomingGraph);
-    const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
-    const __parameters=__mapBacking(__parameterMap);
+    ${
+      ownerlessLogin
+        ? ''
+        : `const __parameterMap=__restoreMapObject(__nativeParse(${JSON.stringify(JSON.stringify(parameters))}),__incomingGraph,'parameters');
+    const __parameters=__mapBacking(__parameterMap);`
+    }
     // The borrowed adapter supplies its control kind separately from the
     // argument payload; guest JSON hooks cannot choose an owner operation.
     const __sendControl = ${
@@ -751,6 +761,10 @@ export function scriptHostEnvironment(
         return [id,__hostMapValues(parameters),graph];
       },__nativeParse,true);
     };
+    ${
+      ownerlessLogin
+        ? ''
+        : `
     const __initialReturn = new ScriptMap({...__parameters,RETURN_CODE:'00'});
     ${
       initialReturn
@@ -821,7 +835,8 @@ export function scriptHostEnvironment(
         ? __parse(__processLog(__stringify(String(text)))) : __xteaControl('log',String(text))`
       },
       setStatusMessage: (text,replace=false) => __xteaControl('status',String(text),!!replace),
-    };
+    };`
+    }
     ${borrowedXf000 ? borrowedXf000Routing : ''}
     ${
       privateOwnerClose
@@ -869,11 +884,17 @@ export function scriptHostEnvironment(
     }
     ${strictSessionApi ? 'const __sessionOwn=Object.hasOwn;' : ''}
     const session = new Proxy({ createTableOperator: ${
-      borrowedXf000
-        ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
-        : privateOwnerClose
-          ? '() => __refuseSessionTableOperator()'
-          : 'instance.createTableOperator'
+      ownerlessLogin
+        ? `(operation,table)=>{
+          const form=table===undefined ? {kind:'sql',text:__wireString(operation)} : {kind:'named',operation:__wireString(operation),tableId:__wireString(table)};
+          const binding=__adapterBridge(__constructLoginOperator,()=>__hostWireJSON(form),__nativeParse);
+          return binding===null ? null : new TableOperator(__loginOperatorToken,{...binding,form});
+        }`
+        : borrowedXf000
+          ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
+          : privateOwnerClose
+            ? '() => __refuseSessionTableOperator()'
+            : 'instance.createTableOperator'
     } }, {
       get(target, name) {
         if (!${strictSessionApi ? '__sessionOwn' : 'Object.hasOwn'}(target, name)) {
@@ -882,8 +903,12 @@ export function scriptHostEnvironment(
         return target[name];
       }
     });
-    instance.getSession = () => session;
-    Object.defineProperty(instance,'session',{get:()=>session});
+    ${
+      ownerlessLogin
+        ? ''
+        : `instance.getSession = () => session;
+    Object.defineProperty(instance,'session',{get:()=>session});`
+    }
     ${borrowedXf000 ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
     for (const name of ${JSON.stringify(methods)}) {
       // Request state stays in this VM, not in a process-global handle registry.

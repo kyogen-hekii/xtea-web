@@ -808,6 +808,15 @@ export class RuleExecution {
     }
   }
 
+  #ownerlessLogin = false;
+
+  /** Startup LoginScript has a Session, not a function owner or owner Map. */
+  static forOwnerlessLogin(db: DatabaseSync, document: ModelDocument) {
+    const rules = new RuleExecution(db, document);
+    rules.#ownerlessLogin = true;
+    return rules;
+  }
+
   /** A native boundary signals the live receiver, without running fresh guest source. */
   signalOwnerClose(owner: OwnerClose, signal: Exclude<OwnerCloseSignal, { origin: 'setter' }>) {
     if (!this.ownerCloseBridge)
@@ -1197,6 +1206,22 @@ export class RuleExecution {
         },
         this.statementTurn,
       );
+    if (this.#ownerlessLogin)
+      bridge(
+        '__constructLoginOperator',
+        (form: Extract<TableOperatorConstructionRequest['form'], { kind: 'named' | 'sql' }>) => {
+          if (!this.ruleBodyTurns || this.serializationTurns)
+            throw terminalHostError(new Error('Session factory outside a LoginScript rule turn.'));
+          authorizeConnection(db);
+          const result = classifyTableOperatorConstruction(db, this.document, {
+            receiver: 'session',
+            form,
+          });
+          if (result.outcome === 'refusal') throw result.error;
+          // No owner to signal, no Map to update and no turn to rewind.
+          return result.outcome === 'constructor-failure' ? null : result;
+        },
+      );
     bridge('__table', (input: OperatorRequest) => {
       if (this.serializationTurns && this.registeredProjection?.serializing)
         return this.registeredProjection.table(input, this.functionId);
@@ -1511,11 +1536,11 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
-      ${publishScriptGlobals}
+      ${this.#ownerlessLogin ? "Object.defineProperty(globalThis,'session',{value:session,writable:true,configurable:true});" : publishScriptGlobals}
       ${this.ownerCloseBridge && ownerType === 'XF110' && this.batchEditing ? '__showOwnerReceiver(true);' : ''}
       __reportEvaluator=__evalReportScript;
       function __expose(cells,sublist) {

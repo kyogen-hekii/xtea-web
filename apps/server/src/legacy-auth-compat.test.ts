@@ -28,12 +28,13 @@ async function fixture(
   configure?: (
     f: ReturnType<typeof legacyRuntimeReadFixture> | ReturnType<typeof legacyReferenceFixture>,
   ) => void,
+  loginScript?: { text: string; ownerless: boolean },
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-legacy-compat-'));
   const f = runtimeReads
     ? legacyRuntimeReadFixture(imported, credential)
-    : legacyReferenceFixture(imported, credential);
+    : legacyReferenceFixture(imported, credential, loginScript?.text);
   if (generated)
     f.users.fields.push(
       newField('HASH_COPY', 'Generated credential copy'),
@@ -44,6 +45,9 @@ async function fixture(
     id = store.create({ name: 'Legacy references' }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
+  const unregisterLogin = loginScript?.ownerless
+    ? store.registerOwnerlessLoginScript(id)
+    : undefined;
   const file = join(root, id, 'data.sqlite3'),
     db = new DatabaseSync(file);
   try {
@@ -129,6 +133,7 @@ async function fixture(
     request,
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
+      unregisterLogin?.();
       await store.closeExecutions();
       sessions.closeRecovery();
       rm(root, { recursive: true, force: true });
@@ -926,6 +931,115 @@ test.each([false, true])(
         'TXPASSWORD',
       );
       expect(Object.keys(projected.records[0].values)).not.toContain('TXPASSWORD');
+      expect(readFileSync(h.file)).toEqual(before);
+    } finally {
+      await h.close();
+    }
+  },
+  30000,
+);
+
+test.each(
+  [false, true].flatMap((imported) => [false, true].map((ownerless) => ({ imported, ownerless }))),
+)(
+  '7d real runtime LoginScript (imported=$imported ownerless=$ownerless)',
+  async ({ imported, ownerless }) => {
+    const h = await fixture(
+      imported,
+      false,
+      false,
+      undefined,
+      (f) => {
+        const add = (id: string, text: string, granted: boolean) => {
+          const fn = newFunction(id, f.table, 'XF000');
+          fn.table = '';
+          fn.scripts = [
+            { id: 'execute', name: 'execute', event: 'execute', phase: '', attributes: {}, text },
+          ];
+          f.document.functions.push(fn);
+          if (granted) {
+            f.document.menus[0]!.functions.push(id);
+            f.document.menus[0]!.options!.push({
+              functionId: id,
+              index: String(f.document.menus[0]!.functions.length),
+            });
+          }
+        };
+        add(
+          'ReadLoginMarkers',
+          `
+        const child=session.executeFunction('ReadLoginChild',null);
+        for(const key of ['before','after','hasInstance','namedNull','sqlNull','protected','count'])
+          instance.returnMap.put(key,session.getAttribute(key));
+        instance.returnMap.put('child',child.get('CHILD'));
+      `,
+          true,
+        );
+        add('ReadLoginChild', "instance.returnMap.put('CHILD','authorized');", true);
+        add('OutsideLoginGrant', "throw Error('not granted');", false);
+      },
+      {
+        ownerless,
+        text: `
+      session.setAttribute('before','A');
+      session.setAttribute('hasInstance',String(typeof instance!=='undefined' || Object.hasOwn(globalThis,'instance')));
+      const named=session.createTableOperator('Select','NOT_IN_DEFINITION');
+      const sql=session.createTableOperator('SELECT ID FROM NOT_IN_DEFINITION');
+      session.setAttribute('namedNull',String(named===null));
+      session.setAttribute('sqlNull',String(sql===null));
+      if(session.getAttribute('before')!=='A') throw Error('lost the Session marker');
+      session.setAttribute('after','B');
+      session.setAttribute('count',String(session.createTableOperator('Count','AssignedWork').execute()));
+      let denied=false;
+      try {
+        const op=session.createTableOperator('Select','PeopleControl');
+        op.setSelectFields('TXPASSWORD'); op.execute();
+      } catch(e) { denied=String(e).includes('TXPASSWORD') && String(e).includes('prohibited'); }
+      session.setAttribute('protected',String(denied));
+    `,
+      },
+    );
+    try {
+      expect(
+        h.document.scripts.some(
+          ({ event, text }) => event === 'LoginScript' && text.includes("'before','A'"),
+        ),
+      ).toBe(true);
+      const before = readFileSync(h.file);
+      const auth = await (await h.authSession()).json();
+      expect(auth).toMatchObject({
+        authenticated: true,
+        user: { id: 'alice', role: 'runtime', project: h.id },
+      });
+      const start = (fn: string) =>
+        h.request('/' + fn + '/start', 'POST', {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: {},
+        });
+      // Cold runtime presentation goes through ProjectStore's real Session startup.
+      const cold = await h.request('/presentation');
+      expect(cold.status, await cold.clone().text()).toBe(200);
+      expect((await cold.json()).menus.map(({ id }: { id: string }) => id)).toEqual(['MAIN']);
+      const started = await start('ReadLoginMarkers');
+      expect(started.status, await started.clone().text()).toBe(200);
+      const state = await started.json();
+      expect(state).toMatchObject({
+        status: 'completed',
+        result: {
+          before: 'A',
+          after: 'B',
+          hasInstance: String(!ownerless),
+          namedNull: String(ownerless),
+          sqlNull: String(ownerless),
+          protected: 'true',
+          count: '1',
+          child: 'authorized',
+          RETURN_CODE: '00',
+        },
+      });
+      expect((await start('OutsideLoginGrant')).status).toBe(403);
+      expect(await (await h.authSession()).json()).toEqual(auth);
       expect(readFileSync(h.file)).toEqual(before);
     } finally {
       await h.close();
