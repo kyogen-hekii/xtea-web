@@ -2572,6 +2572,63 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 12: NO_EDIT setter overflow refuses the INSERT before publication (imported=%s; XFUtility.java:212–246,1056–1072; XF200.java:3136–3144)',
+  async (imported) => {
+    const h = createHarness('U7MaskSetter' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const count = makeField('COUNT', 'Count', 'BIGINT', 19, true);
+      count.attributes.TypeOptions = 'NO_EDIT';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), count];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('bc', 'BC', `T_COUNT.setValue('2147483648');`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;COUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.start('FORM');
+      expect(done.status).toBe('completed');
+      expect(done.result).toMatchObject({ RETURN_CODE: '99' });
+      expect(done.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 12: FLOAT without a DecimalFormat publishes the native getter zero (imported=%s; XFUtility.java:302–355,5054–5112; XF200.java:3136–3153)',
+  async (imported) => {
+    const h = createHarness('U7WideFloat' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const wide = makeField('WIDE', 'Wide float', 'DOUBLE', 20, true);
+      wide.scale = 10;
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), wide];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script('ac', 'AC', `instance.returnMap.put('AC_WIDE',instance.returnMap.get('WIDE'));`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;WIDE';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.WIDE': '123.4567890123' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ WIDE: 0, AC_WIDE: 0 });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 11: null KUBUN PROMPT_CALL setter retains its native code (imported=%s; XF200.java:3681,3873–3891,3909–3923)',
   async (imported) => {
     const h = createHarness('U7PromptKubunNull' + imported, imported, (doc) => {

@@ -432,7 +432,7 @@ export const fieldEnvironment = `
       }
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
-        this.raw=__activeRecordKeyText(this) ? this.detailTrim(value ?? '')
+        this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
@@ -463,7 +463,15 @@ export const fieldEnvironment = `
     }
     // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
-    editableAssignment(value) { return value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? value : this.detailAssignment(value); }
+    editableAssignment(value) {
+      if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
+      const assigned=this.detailAssignment(value);
+      if(this.kind==='screen' && this.detailNumeric() && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
+        const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
+        if(digits && BigInt(digits)>2147483647n) throw Error('XFTextField integer mask exceeds Java int range');
+      }
+      return assigned;
+    }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
