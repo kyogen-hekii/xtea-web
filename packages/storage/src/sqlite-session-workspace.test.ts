@@ -1587,6 +1587,44 @@ test('native host SQL reads its pending image, fences prepared statements and me
   expect(data()).toHaveLength(2);
 });
 
+test('trigger-bearing audit append can run locally but cannot publish an unsupported merge schema', () => {
+  const { a, db, port, borrow, count, receipts } = setup();
+  db.exec(`CREATE TRIGGER unchecked_audit BEFORE INSERT ON xtea_app_history
+    BEGIN SELECT 1; END`);
+  const x = borrow();
+  const append = x.view.prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)');
+  expect(append.run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}').changes).toBe(1);
+  expect(() => x.view.exec("UPDATE xtea_app_history SET operation='delete'")).toThrow(
+    /not authorized/i,
+  );
+  expect(() => x.view.exec('DELETE FROM xtea_app_history')).toThrow(/not authorized/i);
+
+  const result = port.commit({ ...checkpoint(a, 'root', 'audit'), use: x });
+  expect(result.kind).toBe('failed');
+  if (result.kind === 'failed')
+    expect(String(result.cause)).toContain(
+      'Unsupported workspace merge schema for xtea_app_history',
+    );
+  expect(count('xtea_app_history')).toBe(0);
+  expect(receipts()).toBe(0);
+});
+
+test('trigger writes remain denied when a top-level history insert is admitted', () => {
+  const { a, db, borrow, count, receipts } = setup();
+  db.exec(`CREATE TRIGGER audit_side_effect AFTER INSERT ON xtea_app_history
+    BEGIN INSERT INTO xtea_app_versions VALUES ('audit', 'ENTRY', '["1"]', 'token'); END`);
+  const x = borrow();
+
+  expect(() =>
+    x.view
+      .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
+      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}'),
+  ).toThrow(/not authorized/i);
+  expect(count('xtea_app_history')).toBe(0);
+  expect(count('xtea_app_versions')).toBe(0);
+  expect(receipts()).toBe(0);
+});
+
 test('SQL constructor writes merge disjoint predicates and a post-commit rebase fault preserves its receipt', () => {
   const { a, b, db, borrow, port, data, receipts } = setup();
   const x = borrow(),

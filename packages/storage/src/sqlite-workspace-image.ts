@@ -438,6 +438,13 @@ export class WorkspaceImage {
     )
       return constants.SQLITE_OK;
     if (
+      code === constants.SQLITE_INSERT &&
+      !source &&
+      schema === 'main' &&
+      table === 'xtea_app_history'
+    )
+      return constants.SQLITE_OK;
+    if (
       (table === 'xtea_app_history' && code !== constants.SQLITE_INSERT) ||
       (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
     )
@@ -950,6 +957,8 @@ export class WorkspaceImage {
     const audits = (db: DatabaseSync) =>
       Number(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
     const auditRows = audits(this.local) - audits(this.base);
+    if (auditRows && !this.#checked.has('xtea_app_history'))
+      throw new Error('Unsupported workspace merge schema for xtea_app_history');
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
     return {
       deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],
