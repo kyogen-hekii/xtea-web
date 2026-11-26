@@ -4,6 +4,8 @@ import {
   batchButtons,
   listButtons,
   listLinkedCall,
+  nativeXf200ByteaCompanionSource,
+  sourceField,
   xf100SelectionMode,
   type AppPage,
   type ExecutionReply,
@@ -48,14 +50,50 @@ export type WorkspaceReply =
   | import('@xtea/model').RetainedAggregateRemovalRequest
   | import('@xtea/model').RetainedAggregateCheckRequest;
 
-function validateWorkspaceControlEdits(dialog: Pending['dialog'], input: WorkspaceReply) {
+function validateWorkspaceControlEdits(
+  dialog: Pending['dialog'],
+  input: WorkspaceReply,
+  document: BorrowedXf000Options['document'],
+) {
   if (!('cancel' in input) || input.cancel || !('values' in input)) return;
   if (dialog.kind === 'record') {
+    const byteaCompanions = new Set<string>();
+    const fn = document.functions.find(
+      (candidate) => candidate.id === dialog.functionId && candidate.type === 'XF200',
+    );
+    const table = fn && document.tables.find((candidate) => candidate.id === fn.table);
+    if (fn && table) {
+      const binaryInputs = 'binaryInputs' in input ? (input.binaryInputs ?? []) : [];
+      const choiceItems = 'recordChoiceItems' in input ? (input.recordChoiceItems ?? {}) : {};
+      for (const [source, control] of Object.entries(dialog.controls)) {
+        const field = sourceField(document, table, source)?.field;
+        if (
+          field?.type !== 'BYTEA' ||
+          !control.enabled ||
+          !control.editable ||
+          !Object.hasOwn(input.values, source) ||
+          !Object.hasOwn(dialog.values, source) ||
+          (!binaryInputs.includes(source) &&
+            isDeepStrictEqual(dialog.values[source], input.values[source]))
+        )
+          continue;
+        const id = field.attributes.ByteaTypeField;
+        const companion = id && nativeXf200ByteaCompanionSource(document, fn, table, id);
+        if (
+          companion &&
+          companion !== source &&
+          Object.hasOwn(input.values, companion) &&
+          !Object.hasOwn(choiceItems, companion)
+        )
+          byteaCompanions.add(companion);
+      }
+    }
     for (const [source, value] of Object.entries(input.values)) {
       const control = dialog.controls[source];
       if (
         control &&
         (!control.enabled || !control.editable) &&
+        !byteaCompanions.has(source) &&
         !isDeepStrictEqual(dialog.values[source], value)
       )
         throw new StorageError('この入力項目は変更できません。', 422, source);
@@ -906,7 +944,7 @@ export class WorkspaceExecution {
       send: (input) => {
         try {
           if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
-          validateWorkspaceControlEdits(dialog, input);
+          validateWorkspaceControlEdits(dialog, input, this.#document);
           pending.resolve(validate(input as never));
         } catch (error) {
           if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
