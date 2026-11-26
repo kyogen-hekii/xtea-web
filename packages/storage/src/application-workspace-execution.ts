@@ -218,6 +218,7 @@ export class WorkspaceExecution {
     options: Pick<
       BorrowedXf000Options,
       | 'document'
+      | 'workspace'
       | 'coordinator'
       | 'independentOperators'
       | 'bindRoot'
@@ -256,6 +257,7 @@ export class WorkspaceExecution {
     this.#run = new BorrowedXf000Execution(
       {
         ...options,
+        workspace: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -603,6 +605,7 @@ export class WorkspaceExecution {
           message,
           selectable,
           autoSelection,
+          initialQueryPending,
           scopedReadRefusal,
         }) => {
           this.#initialReadFault =
@@ -615,6 +618,7 @@ export class WorkspaceExecution {
           const allowed = (action: string) =>
             list.some((item) => item.action === action && item.enabled);
           const offered = (row: unknown) => selectable.some((item) => isDeepStrictEqual(item, row));
+          const autoWaiter = this.#next;
           const waiting = this.#present(
             stepId,
             batch && batchMain
@@ -625,7 +629,7 @@ export class WorkspaceExecution {
                   title: fn.name,
                   message: message ?? '',
                   metadata: diagnostic ? { ...metadata, diagnostic } : metadata,
-                  page,
+                  page: autoSelection && query?.refresh === undefined ? undefined : page,
                   fields: [],
                   options: [],
                   parameters: {},
@@ -649,7 +653,10 @@ export class WorkspaceExecution {
                   title: fn.name,
                   message: diagnostic ?? message ?? '',
                   metadata,
-                  page,
+                  page:
+                    initialQueryPending || (autoSelection && query?.refresh === undefined)
+                      ? undefined
+                      : page,
                   lastQuery: query,
                   selected: listSelection,
                   rowMode,
@@ -824,6 +831,8 @@ export class WorkspaceExecution {
                 return { action: 'select', ...reply.selection } as const;
               return unavailable();
             },
+            false,
+            Boolean(autoSelection),
           );
           if (autoSelection) {
             const result = Promise.resolve().then(() =>
@@ -831,7 +840,13 @@ export class WorkspaceExecution {
             );
             // Cancellation or revoked authorization can race delivery. The HTTP
             // waiter observes the failure, but must not leave an unhandled job.
-            void result.catch(() => {});
+            void result.then(
+              (state) => autoWaiter.resolve(state),
+              (error: unknown) => {
+                this.#fail(error);
+                autoWaiter.resolve(this.snapshot());
+              },
+            );
             this.#autoSelection = { stepId, result };
           }
           return waiting;
@@ -868,18 +883,22 @@ export class WorkspaceExecution {
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: ExecutionReply) => T,
+    aggregate?: false,
+    deferNotify?: boolean,
   ): Promise<T>;
   #present<T>(
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: WorkspaceReply) => T,
     aggregate: true,
+    deferNotify?: boolean,
   ): Promise<T>;
   #present<T>(
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: never) => T,
     aggregate = false,
+    deferNotify = false,
   ) {
     const pending = response<T>();
     this.#reply = {
@@ -901,13 +920,16 @@ export class WorkspaceExecution {
       },
     };
     const { console, suspendedTimers } = this.#run.consolePresentation();
-    this.#set({
-      status: 'waiting',
-      pending: { stepId, dialog },
-      console,
-      suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
-      logs: this.#run.processLogs(true),
-    });
+    this.#set(
+      {
+        status: 'waiting',
+        pending: { stepId, dialog },
+        console,
+        suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
+        logs: this.#run.processLogs(true),
+      },
+      !deferNotify,
+    );
     return pending.promise;
   }
 

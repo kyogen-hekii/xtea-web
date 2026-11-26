@@ -760,6 +760,7 @@ type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
   phase: 'initial-read-more' | 'main' | 'read-failure';
+  initialQueryPending?: boolean;
   scopedReadRefusal?: string;
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
@@ -900,6 +901,7 @@ function validateBorrowedScriptReply(
 }
 
 export type BorrowedXf000Options = Readonly<{
+  workspace?: true;
   publicRaw?: true;
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
@@ -4708,6 +4710,8 @@ export class BorrowedXf000Execution {
     let page: Page | undefined;
     let lastQuery: SelectionQuery | undefined;
     const searchOperations = new Set<string>();
+    let deferredInitialQuery = false;
+    let suppressAutoOnNextQuery = false;
     let nextOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
@@ -4861,6 +4865,10 @@ export class BorrowedXf000Execution {
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
       const search = async (query: SelectionQuery) => {
         const requested = query;
+        if (this.#options.workspace && deferredInitialQuery) {
+          deferredInitialQuery = false;
+          if (lastQuery && isDeepStrictEqual(queryKey(query), queryKey(lastQuery))) return;
+        }
         const readAll = query.readAll === true || query.readAll === 'true';
         if (
           pagedRead &&
@@ -4992,11 +5000,22 @@ export class BorrowedXf000Execution {
           } else throw error;
         }
       };
+      let deferAuto = false;
       const initialListing =
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
+      if (
+        this.#options.workspace &&
+        initialListing &&
+        xf100 &&
+        mode !== 'none' &&
+        fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+        page?.records.length === 1 &&
+        !page.hasMore
+      )
+        deferAuto = true;
+      if (this.#options.workspace && deferAuto) deferredInitialQuery = true;
       const retainedBatchMain = batch?.presentMain === true;
-      let deferAuto = false;
       let selected: AppRecord[] = [];
       let navigation: BatchNavigation | undefined;
       let displayOffset = 0;
@@ -5016,6 +5035,10 @@ export class BorrowedXf000Execution {
         if (route != null) {
           deferAuto = true;
           await search(lastQuery);
+        } else if (this.#options.workspace) {
+          deferAuto = true;
+          page = undefined;
+          suppressAutoOnNextQuery = true;
         }
       };
       for (;;) {
@@ -5049,11 +5072,24 @@ export class BorrowedXf000Execution {
             const readRow = page.records[0]!;
             // Native automatic selection consumes the row produced by this read
             // before accepting any browser input. AR may have updated its version.
-            if (mode === 'single' && !deferAuto && this.#options.retainInitialSelectionFault)
+            if (
+              mode === 'single' &&
+              !deferAuto &&
+              this.#options.retainInitialSelectionFault &&
+              !this.#options.workspace
+            )
               return await close(readRow);
-            const row = offers.get(rowKey(readRow.key));
+            let row = offers.get(rowKey(readRow.key));
+            if (!row && this.#options.workspace) {
+              const revision = withView((db) => currentApplicationRevision(db, fn.id, readRow.key));
+              if (revision !== undefined) row = { ...readRow, revision };
+            }
             if (row && mode === 'single' && !deferAuto) return await close(row);
-            if (row) autoSelection = { key: row.key, revision: row.revision };
+            if (row && !deferAuto) {
+              offers.set(rowKey(row.key), row);
+              autoSelection = { key: row.key, revision: row.revision };
+              if (this.#options.workspace) deferAuto = true;
+            }
           }
           if (!shown && !initialReadFault) {
             hidden = false;
@@ -5075,6 +5111,7 @@ export class BorrowedXf000Execution {
                 : firstReadMore
                   ? 'initial-read-more'
                   : 'main',
+              initialQueryPending: deferredInitialQuery,
               metadata,
               page:
                 retainedBatchMain && page?.pagedRead
@@ -5171,7 +5208,8 @@ export class BorrowedXf000Execution {
             throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
           searchOperations.add(operationId);
           diagnostic = undefined;
-          deferAuto = reply.deferAuto === true;
+          deferAuto = suppressAutoOnNextQuery || reply.deferAuto === true;
+          suppressAutoOnNextQuery = false;
           const offset = reply.query.offset ?? 0;
           if (mode === 'multiple' && reply.selections)
             selected = [...offers.values()].filter(
