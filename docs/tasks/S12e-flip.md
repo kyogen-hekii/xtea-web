@@ -858,3 +858,18 @@ Row 405 is a Flip-owned Area C Session/workspace numbering case. The focused Pla
 The focused host-history regression result and `#checked` changeset analysis are recorded above. It found no changeset-loss gap: audit abort and trigger-originated write refusal leave business/version/history unchanged, while a successful trigger-bearing append persists through checkpoint. The scoped history policy was not broadened.
 
 The current counts remain 81-row ledger **43 closed / 24 B / 14 A / 0 C-open**, 55-row discovery subset **28 / 20 / 7 / 0**, and accessible 44-ID Flip subset **22 / 8 / 14 / 0**. The aggregate 46-versus-44 discrepancy remains unresolved: S12d's verdict, chunk, and per-case artifacts are unavailable; the accessible source list contains 44 IDs. No missing IDs or U2 explanation are inferred.
+
+### Final containing-file ON/OFF verification
+
+Both builds and all four browser invocations used Node 24.22.2 and `--workers=1`. The ON build used a temporary local opt-in in `apps/server/src/app.ts` with `XTEA_S12_FORCE_HOST=1`; that hook was removed before the clean OFF build, and neither the hook nor recorder instrumentation is committed.
+
+| Containing file | Forced ON | Switch OFF | Active recorder events |
+| --- | --- | --- | --- |
+| `tests/e2e/table-evaluator.spec.ts` | 11 passed (18.3s) | 11 passed (18.9s) | ON: 0; OFF: 0 |
+| `tests/e2e/table-operator-reads.spec.ts` | 4 passed (11.6s) | 4 passed (11.1s) | ON: 0; OFF: 0 |
+
+The Evaluator file includes row 405's keyed CONTROL read before AUTO_NUMBER reservation; that test passed in both full-file runs, and the ON recorder observed 0 events across the file, including row 405. The TableOperator file includes the row-760 host-history regression; it passed in both modes, with its ON trigger-originated-write and successful-history-append assertions exercised under the forced switch.
+
+For these runs, temporary instrumentation in `tests/e2e/support/list-scan-server.mjs` subscribed in the server process to `xtea.owner-close.unported`. Each run wrote an activation sentinel with `hasSubscribers: true`; both ON sentinels recorded `force: "1"`, and the OFF sentinels recorded no force value. The event counts above count actual channel publications, not missing log files. The ON build completed in 1799ms (302 files, `extractionVerified: true`); the clean OFF build completed in 1760ms (302 files, `extractionVerified: true`).
+
+The identified Area C owner ledger remains the original 81 cases: 73 Flip candidates plus the eight explicit U2 rows `449, 716, 719, 720, 721, 759, 760, 761`. Its current dispositions are **43 closed / 24 reassigned to B / 14 reassigned to A / 0 C-open**. The separate discovery comparison is S12d T1's aggregate 46 unobserved Flip cases versus the 44 IDs available in the accessible physical-ID list. The difference is **two unidentified discovery IDs**: their identities, dispositions, and overlap with the 81-row ledger are unverified because the raw T1 artifacts are absent. They are not added to or dispositioned by the 81-row counts. The possible 759/761 explanation remains an unverified hypothesis; no IDs are invented.
