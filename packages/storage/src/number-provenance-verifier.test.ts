@@ -15,7 +15,6 @@ const reference = JSON.parse(
   readFileSync(resolve('docs/inventory/number-provenance-reference.json'), 'utf8'),
 ) as { native: unknown };
 const baseline = validateNumberProvenanceNativeInventory(reference.native);
-const tsx = fileURLToPath(new URL('../../../node_modules/tsx/dist/cli.mjs', import.meta.url));
 const verifier = fileURLToPath(
   new URL('../../../tools/number-provenance-inventory.ts', import.meta.url),
 );
@@ -143,7 +142,7 @@ test('the pinned inventory accepts exactly the 110 observations and 39 fixed ass
 test('the no-Java inventory command accepts the committed positive reference', () => {
   const result = spawnSync(
     process.execPath,
-    [tsx, verifier, resolve('docs/inventory/number-provenance-reference.json')],
+    ['--import', 'tsx', verifier, resolve('docs/inventory/number-provenance-reference.json')],
     {
       encoding: 'utf8',
       windowsHide: true,
@@ -165,7 +164,7 @@ test.each(invalidCandidates)('the no-Java inventory command rejects %s', (_, bui
     expect(() => validateNumberProvenanceNativeInventory(input)).toThrow(error);
     const candidatePath = join(directory, 'candidate.json');
     writeFileSync(candidatePath, JSON.stringify(input));
-    const result = spawnSync(process.execPath, [tsx, verifier, candidatePath], {
+    const result = spawnSync(process.execPath, ['--import', 'tsx', verifier, candidatePath], {
       encoding: 'utf8',
       windowsHide: true,
     });

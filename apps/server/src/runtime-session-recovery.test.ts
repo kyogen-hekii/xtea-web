@@ -1526,6 +1526,11 @@ test('owner attestation is required before moving an unusable lock and quarantin
     let account = '';
     let denied = false;
     try {
+      if (process.platform !== 'win32') {
+        // Owner sessions bind to the root's mode, so set it before obtaining a cookie.
+        chmodSync(h.root, 0o300);
+        denied = true;
+      }
       const owner = await loginOwner(h.app, 'owner', 'owner secret', origin);
       if (process.platform === 'win32') {
         const identity = spawnSync('whoami.exe', [], { encoding: 'utf8', windowsHide: true });
@@ -1536,13 +1541,15 @@ test('owner attestation is required before moving an unusable lock and quarantin
           windowsHide: true,
         });
         expect(acl.status, acl.stderr).toBe(0);
-      } else chmodSync(h.root, 0o300);
-      denied = true;
+        denied = true;
+      }
       expect(() => readdirSync(h.root)).toThrow();
       writeFileSync(join(h.root, 'writable-probe'), 'root remains writable');
-      const status = await (
-        await h.app.request(origin + '/api/owner/runtime-host', { headers: owner.headers })
-      ).json();
+      const response = await h.app.request(origin + '/api/owner/runtime-host', {
+        headers: owner.headers,
+      });
+      expect(response.status).toBe(200);
+      const status = await response.json();
       expect(status.state).toBe('blocked');
       expect(
         (

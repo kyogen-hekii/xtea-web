@@ -239,10 +239,17 @@ test('O09 producer abort drains a real definition-waiting child before releasing
 
 function processAlive(pid: number) {
   try {
+    if (process.platform === 'linux') {
+      // An exited descendant can remain in /proc until its new parent reaps it.
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const state = stat[stat.lastIndexOf(')') + 2];
+      return state !== 'Z' && state !== 'X';
+    }
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH' || (process.platform === 'linux' && code === 'ENOENT')) return false;
     throw error;
   }
 }

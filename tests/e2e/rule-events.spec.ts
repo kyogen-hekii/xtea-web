@@ -293,7 +293,10 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
     text,
     attributes: {},
   });
-  const active = "ReferenceCheckBrowser_PROJECT_TITLE.value==='changed'";
+  // The launcher reopens the saved header. Exercise the edit from the old title
+  // without applying its reference assertions to the new run's initial read.
+  const active =
+    "ReferenceCheckBrowser_PROJECT_TITLE.oldValue==='before' && ReferenceCheckBrowser_PROJECT_TITLE.value==='changed'";
   const old = "if(second_TITLE.oldValue!=='before') throw Error('reset oldValue');";
   fn.details[0]!.scripts.push(
     rule(

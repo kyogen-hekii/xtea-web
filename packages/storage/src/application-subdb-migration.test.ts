@@ -1415,7 +1415,8 @@ test('rebind validates the whole mixed connected graph, ordered aliases and nest
         execFileSync(
           process.execPath,
           [
-            resolve('node_modules/tsx/dist/cli.mjs'),
+            '--import',
+            'tsx',
             resolve('tools/subdb.ts'),
             'bind',
             id,
