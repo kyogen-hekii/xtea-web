@@ -9,9 +9,9 @@ import { ownerApp as createApp } from '../../../tests/fixtures/owner-auth';
 
 test('the authenticated owner supplies script identity, not runtime cookies, headers or invocation parameters', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-user-api-'));
+  // Login through the real owner guard; caller-controlled values are only selectors.
+  const store = new ProjectStore(root, () => ({ ID: 'forged-host-adapter' }));
   try {
-    // Login through the real owner guard; caller-controlled values are only selectors.
-    const store = new ProjectStore(root, () => ({ ID: 'forged-host-adapter' }));
     const app = createApp(store, ['http://localhost']);
     const f = runtimePreloadFixture();
     f.root.scripts[0]!.text = "instance.returnMap.put('USER', session.getUserID());";
@@ -44,6 +44,7 @@ test('the authenticated owner supplies script identity, not runtime cookies, hea
     expect(execution.status, execution.error).toBe('completed');
     expect(execution.result?.USER).toBe('test-owner');
   } finally {
+    await store.closeExecutions();
     rmSync(root, { recursive: true, force: true });
   }
 });

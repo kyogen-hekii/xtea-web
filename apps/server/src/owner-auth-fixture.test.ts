@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
-import { ownerApp } from '../../../tests/fixtures/owner-auth';
+import { logoutLifetimeHeaders, ownerApp } from '../../../tests/fixtures/owner-auth';
 import { OWNER_STORE_FILE, ownerIdentity, setupOwner } from './owner-credentials';
 
 function root() {
@@ -54,10 +54,13 @@ test('unit owner fixture provisions once, logs in through HTTP and keeps auth se
       body: '{}',
     });
     expect(crossSite.status).toBe(403);
+    const logoutHeaders = logoutLifetimeHeaders(
+      await (await app.request('/api/auth/session')).json(),
+    );
     const logout = await app.request(
       new Request('http://localhost/api/auth/logout', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...logoutHeaders },
         body: '{}',
       }),
     );

@@ -30,6 +30,7 @@ import {
   testHttpClient,
 } from '../../../tests/fixtures/owner-auth';
 import { createApp as createHostApp } from './app';
+import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
 import { syncAggregateFixture } from '../../../tests/fixtures/sync-aggregate-owner';
 
 const removeWorkspaceRoot = runtimeRootRemover();
@@ -211,7 +212,9 @@ test.each([
       },
       await createStrongCredential(password),
     );
-    const app = createHostApp(store, [origin], { runtimeSessions });
+    const app = (action === 'alias-off' ? createLegacyApp : createHostApp)(store, [origin], {
+      runtimeSessions,
+    });
     const baseHeaders = { origin, 'content-type': 'application/json' };
     const login = await app.request(origin + '/api/auth/' + (runtime ? 'runtime/login' : 'login'), {
       method: 'POST',
@@ -956,116 +959,207 @@ const json = (body: unknown, cookie: string, method = 'POST') => ({
 });
 
 test('XF310 HTTP CHECK is invariant, owns its offer, reports field errors, retries and invalidates on definition apply', async () => {
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-aggregate-api-')));
-  const app = createApp(store, ['http://localhost']);
-  const id = store.create({ name: 'aggregate API' }).id;
-  const definition = headerDetailFixture('API');
-  store.saveApplication(id, 0, definition);
-  store.applyApplication(id, 1, 'API');
-  store.writeApplicationRecord(id, 'API_PROJECT_EDIT', 'create', {
-    definitionRevision: 1,
-    values: { TENANT: '2026', CODE: 'A', TITLE: 'before' },
-  });
-  store.writeApplicationRecord(id, 'API_TASK_EDIT', 'create', {
-    definitionRevision: 1,
-    values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
-  });
-  const base = '/api/projects/' + id + '/execute';
-  const initial = await app.request(base);
-  const cookie = initial.headers.get('set-cookie')!.split(';')[0]!;
-  const other = (await app.request(base)).headers.get('set-cookie')!.split(';')[0]!;
-  const key = { TENANT: '2026', CODE: 'A' };
-  const snapshot: AppAggregate = await (
-    await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
-  ).json();
-  const request: AggregateWrite = {
-    key,
-    definitionRevision: 1,
-    revision: snapshot.revision,
-    header: { TITLE: 'after' },
-    rows: snapshot.rows.map((row) => ({
-      operation: 'update',
-      key: row.key,
-      revision: row.revision,
-      values: { LABEL: 'after' },
-    })),
-  };
-  expect(
-    (await app.request(base + '/API_BATCH/aggregate/check', json(request, other))).status,
-  ).toBe(409);
-  const invalid = structuredClone(request);
-  invalid.rows[0]!.values = { COST: 'not-a-number' };
-  const rejected = await app.request(base + '/API_BATCH/aggregate/check', json(invalid, cookie));
-  expect(rejected.status).toBe(422);
-  expect((await rejected.json()).fields).toHaveProperty('COST');
-  const checked = await app.request(base + '/API_BATCH/aggregate/check', json(request, cookie));
-  expect(checked.status).toBe(200);
-  expect(await checked.json()).toEqual({ checked: true });
-  const unchanged = await (
-    await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
-  ).json();
-  expect(unchanged.revision).toBe(snapshot.revision);
-  expect(unchanged.header.values['API_PROJECT.TITLE']).toBe('before');
-  const updated = await app.request(base + '/API_BATCH/aggregate', json(request, cookie, 'PUT'));
-  expect(updated.status).toBe(200);
-  expect(await updated.json()).toEqual({ key, updated: true });
-  const saved: AppAggregate = await (
-    await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
-  ).json();
-  expect(saved.header.values['API_PROJECT.TITLE']).toBe('after');
-  const deletion = {
-    ...request,
-    revision: saved.revision,
-    offerRevision: saved.offerRevision,
-    rows: saved.rows.map(({ key, revision }) => ({
+  const root = mkdtempSync(join(tmpdir(), 'xtea-aggregate-api-'));
+  const store = new ProjectStore(root);
+  try {
+    const app = createApp(store, ['http://localhost']);
+    const id = store.create({ name: 'aggregate API' }).id;
+    const definition = headerDetailFixture('API');
+    store.saveApplication(id, 0, definition);
+    store.applyApplication(id, 1, 'API');
+    store.writeApplicationRecord(id, 'API_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'before' },
+    });
+    store.writeApplicationRecord(id, 'API_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
+    });
+    const base = '/api/projects/' + id + '/execute';
+    const initial = await app.request(base);
+    const cookie = initial.headers.get('set-cookie')!.split(';')[0]!;
+    const other = (await app.request(base)).headers.get('set-cookie')!.split(';')[0]!;
+    const key = { TENANT: '2026', CODE: 'A' };
+    const snapshot: AppAggregate = await (
+      await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
+    ).json();
+    const switched = store.sessionWorkspaceRootsEnabled;
+    const select = (input: ReturnType<typeof json>, offer: AppAggregate = snapshot) => ({
+      ...input,
+      headers: switched
+        ? {
+            ...input.headers,
+            'x-xtea-aggregate-owner': offer.frameId!,
+            'x-xtea-aggregate-attempt': randomUUID(),
+          }
+        : input.headers,
+    });
+    const request: AggregateWrite = {
       key,
-      revision,
-      operation: 'delete',
-      values: {},
-    })),
-  };
-  const publicCheck = await app.request(
-    base + '/API_BATCH/aggregate/check',
-    json(deletion, cookie),
-  );
-  expect(publicCheck.status).toBe(200);
-  expect(await publicCheck.json()).toEqual({ checked: true });
-  expect(
-    (
-      await app.request(
+      definitionRevision: 1,
+      revision: snapshot.revision,
+      offerRevision: snapshot.offerRevision,
+      header: { TITLE: 'after' },
+      rows: snapshot.rows.map((row) => ({
+        operation: 'update',
+        key: row.key,
+        revision: row.revision,
+        values: { LABEL: 'after' },
+      })),
+    };
+    expect(
+      (await app.request(base + '/API_BATCH/aggregate/check', select(json(request, other)))).status,
+    ).toBe(switched ? 404 : 409);
+    const invalid = structuredClone(request);
+    invalid.rows[0]!.values = { COST: 'not-a-number' };
+    const rejected = await app.request(
+      base + '/API_BATCH/aggregate/check',
+      select(json(invalid, cookie)),
+    );
+    expect(rejected.status).toBe(422);
+    expect((await rejected.json()).fields).toHaveProperty('COST');
+    const reload = async (): Promise<AppAggregate> => {
+      const response = await app.request(base + '/API_BATCH/aggregate', json(key, cookie));
+      expect(response.status, await response.clone().text()).toBe(200);
+      return response.json();
+    };
+    const rebind = (current: AppAggregate): AggregateWrite => ({
+      ...request,
+      revision: current.revision,
+      offerRevision: current.offerRevision,
+      rows: current.rows.map((row) => ({
+        operation: 'update',
+        key: row.key,
+        revision: row.revision,
+        values: { LABEL: 'after' },
+      })),
+    });
+    const committed = () => {
+      using db = new DatabaseSync(join(store.root, id, 'data.sqlite3'), { readOnly: true });
+      const title = quoteIdentifier(physicalTable(db, 'API', 'API_PROJECT'));
+      const detail = quoteIdentifier(physicalTable(db, 'API', 'API_TASK'));
+      return {
+        header: db.prepare(`SELECT TITLE, UPDCOUNTER FROM ${title}`).all(),
+        detail: db.prepare(`SELECT LABEL, UPDCOUNTER FROM ${detail}`).all(),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key').all(),
+      };
+    };
+    const baseline = committed();
+    expect(baseline.header).toMatchObject([{ TITLE: 'before' }]);
+    expect(baseline.detail).toMatchObject([{ LABEL: 'before' }]);
+    const retryOffer = switched ? await reload() : snapshot;
+    const checked = await app.request(
+      base + '/API_BATCH/aggregate/check',
+      select(json(rebind(retryOffer), cookie), retryOffer),
+    );
+    expect(checked.status, await checked.clone().text()).toBe(200);
+    expect(await checked.json()).toEqual(switched ? { kind: 'checked' } : { checked: true });
+    const unchanged = await reload();
+    if (!switched) {
+      expect(unchanged.revision).toBe(snapshot.revision);
+      expect(unchanged.header.values).toEqual(snapshot.header.values);
+    }
+    // A switched offer can retain edits in the pending form. CHECK must not
+    // persist a business row, history or version change.
+    expect(committed()).toEqual(baseline);
+    const updated = await app.request(
+      base + '/API_BATCH/aggregate',
+      select(json(rebind(unchanged), cookie, 'PUT'), unchanged),
+    );
+    expect(updated.status, await updated.clone().text()).toBe(200);
+    expect(await updated.json()).toEqual(
+      switched ? { kind: 'updated', key } : { key, updated: true },
+    );
+    const saved: AppAggregate = await (
+      await app.request(base + '/API_BATCH/aggregate', json(key, cookie))
+    ).json();
+    expect(saved.header.values['API_PROJECT.TITLE']).toBe('after');
+    const deletion = {
+      ...request,
+      revision: saved.revision,
+      offerRevision: saved.offerRevision,
+      rows: saved.rows.map(({ key, revision }) => ({
+        key,
+        revision,
+        operation: 'delete',
+        values: {},
+      })),
+    };
+    const publicCheck = await app.request(
+      base + '/API_BATCH/aggregate/check',
+      select(json(deletion, cookie), saved),
+    );
+    expect(publicCheck.status, await publicCheck.clone().text()).toBe(200);
+    const checkedDelete = await publicCheck.json();
+    const savedData = committed();
+    if (switched) {
+      expect(checkedDelete).toMatchObject({ kind: 'removal-approval', rowNumber: 1 });
+      const approval = {
+        stepId: checkedDelete.stepId,
+        approvalId: checkedDelete.approvalId,
+        revision: checkedDelete.revision,
+        approve: false,
+      };
+      const reply = await app.request(
         base + '/API_BATCH/aggregate/check/approval',
-        json(
-          {
-            stepId: randomUUID(),
-            approvalId: randomUUID(),
-            revision: '0'.repeat(64),
-            approve: true,
-          },
-          cookie,
-        ),
-      )
-    ).status,
-  ).toBe(404);
-  store.saveApplication(id, 1, definition);
-  store.applyApplication(id, 2, 'API');
-  const stale = { ...request, revision: saved.revision };
-  expect(
-    (await app.request(base + '/API_BATCH/aggregate', json(stale, cookie, 'PUT'))).status,
-  ).toBe(409);
+        select(json(approval, cookie), saved),
+      );
+      expect(reply.status, await reply.clone().text()).toBe(200);
+      expect(await reply.json()).toMatchObject({ kind: 'removal-reviewed' });
+    } else {
+      expect(checkedDelete).toEqual({ checked: true });
+    }
+    expect(committed()).toEqual(savedData);
+    expect(
+      (
+        await app.request(
+          base + '/API_BATCH/aggregate/check/approval',
+          json(
+            {
+              stepId: randomUUID(),
+              approvalId: randomUUID(),
+              revision: '0'.repeat(64),
+              approve: true,
+            },
+            cookie,
+          ),
+        )
+      ).status,
+    ).toBe(404);
+    if (switched) {
+      const closed = await app.request(
+        base + '/API_BATCH/aggregate/close',
+        select(json({}, cookie), saved),
+      );
+      expect(closed.status, await closed.clone().text()).toBe(200);
+      expect(await closed.json()).toEqual({ closed: true });
+    }
+    store.saveApplication(id, 1, definition);
+    store.applyApplication(id, 2, 'API');
+    const stale = { ...request, revision: saved.revision };
+    expect(
+      (await app.request(base + '/API_BATCH/aggregate', select(json(stale, cookie, 'PUT'), saved)))
+        .status,
+    ).toBe(switched ? 404 : 409);
 
-  const started = await app.request(
-    base + '/API_BATCH/start',
-    json({ requestId: randomUUID(), definitionRevision: 2, parameters: key }, cookie),
-  );
-  expect(started.status).toBe(200);
-  const state = await started.json();
-  expect(state.pending.dialog.kind).toBe('aggregate');
-  expect(
-    (await app.request(base + '/runs/' + state.id, { headers: { cookie: other } })).status,
-  ).toBe(404);
-  expect((await app.request(base + '/runs/' + state.id, json({}, cookie, 'DELETE'))).status).toBe(
-    200,
-  );
+    const started = await app.request(
+      base + '/API_BATCH/start',
+      json({ requestId: randomUUID(), definitionRevision: 2, parameters: key }, cookie),
+    );
+    expect(started.status).toBe(200);
+    const state = await started.json();
+    expect(state.pending.dialog.kind).toBe('aggregate');
+    expect(
+      (await app.request(base + '/runs/' + state.id, { headers: { cookie: other } })).status,
+    ).toBe(404);
+    expect((await app.request(base + '/runs/' + state.id, json({}, cookie, 'DELETE'))).status).toBe(
+      200,
+    );
+  } finally {
+    await store.closeExecutions();
+    removeWorkspaceRoot(root, { recursive: true, force: true });
+  }
 });
 
 for (const imported of [false, true]) {
@@ -1089,7 +1183,7 @@ for (const imported of [false, true]) {
         const input = f.draft(owner, title);
         if (title === 'count') f.rejectHeaderWrite();
         let client: string | undefined;
-        const app = createHostApp(f.store, ['http://localhost'], {
+        const app = createLegacyApp(f.store, ['http://localhost'], {
           directAggregate: (project, requester, fn) => {
             if (project !== f.project || fn !== f.fn.id) return;
             client ??= requester;
@@ -1219,7 +1313,7 @@ for (const imported of [false, true]) {
       try {
         const entered = mode === 'alternate' ? f.launch : { ...f.key, TENANT: '02026' };
         const owner = f.open(entered);
-        const app = createHostApp(f.store, ['http://localhost'], {
+        const app = createLegacyApp(f.store, ['http://localhost'], {
           directAggregate: () => ({ owner, document: f.document, fn: f.fn }),
         });
         const auth = await loginServerOwner(f.store.root, 'http://localhost', (url, init) =>
@@ -1273,7 +1367,7 @@ for (const imported of [false, true]) {
       const address = server.address();
       if (!address || typeof address === 'string') throw Error('Missing test listener');
       const origin = `http://127.0.0.1:${address.port}`;
-      app = createHostApp(f.store, [origin], {
+      app = createLegacyApp(f.store, [origin], {
         directAggregate: () => (enabled ? { owner, document: f.document, fn: f.fn } : undefined),
       });
       const auth = await loginServerOwner(f.store.root, origin, http.request);
@@ -1539,7 +1633,7 @@ for (const imported of [false, true])
           string,
           { owner: typeof owner; document: typeof f.document; fn: typeof f.fn }
         >();
-        const app = createHostApp(f.store, ['http://localhost'], {
+        const app = createLegacyApp(f.store, ['http://localhost'], {
           directAggregate: (...parts) => registrations.get(registrationKey(...parts)),
         });
         const request = (url: string, init: RequestInit) => Promise.resolve(app.request(url, init));

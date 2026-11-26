@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { expect, test } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { createApp } from './app';
 import {
   admission,
@@ -44,7 +44,14 @@ test('real owner login creates independent opaque cookies, logout revokes only o
     expect(set).toContain('Path=/');
     expect(set).not.toContain('Secure');
     expect(set).not.toContain('secret password');
-    expect(await first.json()).toEqual({
+    const statusBody = await first.json();
+    if (store.sessionWorkspaceRootsEnabled)
+      expect(statusBody.ownerLogoutLifetime).toMatch(/^[a-f0-9]{64}$/);
+    expect(statusBody).toEqual({
+      ...(store.sessionWorkspaceRootsEnabled && {
+        ownerLogoutLifetime: statusBody.ownerLogoutLifetime,
+        workspaceLogout: true,
+      }),
       authenticated: true,
       user: { id: 'owner', role: 'owner' },
       protection: 'enforced',
@@ -61,10 +68,7 @@ test('real owner login creates independent opaque cookies, logout revokes only o
     expect((await (await status(app, cookie + '; ' + second.cookie)).json()).authenticated).toBe(
       false,
     );
-    const logout = await app.request(origin + '/api/auth/logout', {
-      ...json({}),
-      headers: { 'content-type': 'application/json', origin, cookie },
-    });
+    const logout = await testLogout(app.request.bind(app), origin, cookie);
     expect(logout.status).toBe(200);
     expect(logout.headers.get('set-cookie')).toContain('Max-Age=0');
     expect((await (await status(app, cookie)).json()).authenticated).toBe(false);

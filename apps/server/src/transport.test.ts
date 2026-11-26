@@ -7,6 +7,7 @@ import { networkInterfaces } from 'node:os';
 import type { TLSSocket } from 'node:tls';
 import { expect, test, vi } from 'vitest';
 import { localTlsFixture } from '../../../tests/fixtures/local-tls';
+import { logoutLifetimeHeaders } from '../../../tests/fixtures/owner-auth';
 import { setupOwner } from './owner-credentials';
 import { startServer } from './start';
 import { proxyRequest, transportConfig } from './transport';
@@ -206,9 +207,20 @@ test('C4.14 real non-loopback IPv4 HTTPS validates its SAN, exact Origin, indepe
       expect(
         (await a.request(origin + route, { origin, cookie: cookieA.split(';')[0]! }, {})).status,
       ).toBe(404);
+    const ownerHeaders = { origin, cookie: cookieA.split(';')[0]! };
+    const status = await a.request(origin + '/api/auth/session', ownerHeaders);
+    expect(status.status).toBe(200);
     expect(
-      (await a.request(origin + '/api/auth/logout', { origin, cookie: cookieA.split(';')[0]! }, {}))
-        .status,
+      (
+        await a.request(
+          origin + '/api/auth/logout',
+          {
+            ...ownerHeaders,
+            ...logoutLifetimeHeaders(JSON.parse(status.text)),
+          },
+          {},
+        )
+      ).status,
     ).toBe(200);
     expect(
       (await a.request(origin + '/api/projects', { origin, cookie: cookieA.split(';')[0]! }))

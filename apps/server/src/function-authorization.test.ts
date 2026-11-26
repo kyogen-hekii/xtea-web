@@ -338,7 +338,7 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
     const direct = [
       ...new Map(routes.map((route) => [`${route.method} ${route.path}`, route])).values(),
     ];
-    expect(direct).toHaveLength(15);
+    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 18 : 15);
     for (const route of direct) {
       const path = route.path
         .replace(':id', project)
@@ -359,11 +359,13 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
         ...input,
         headers: { ...input.headers, 'x-xtea-runtime-lifetime': lifetime },
       });
-      expect(denied.status, `${route.method} ${route.path}`).toBe(403);
+      expect(denied.status, `${route.method} ${route.path}`).toBe(
+        route.path.endsWith('/aggregate/close') ? 404 : 403,
+      );
       expect(denied.headers.get('set-cookie')).toBeNull();
       expect(spy).toHaveBeenCalledTimes(count + 1);
     }
-    expect(spy).toHaveBeenCalledTimes(15);
+    expect(spy).toHaveBeenCalledTimes(direct.length);
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(readFileSync(join(root, project, 'data.sqlite3'))).toEqual(before);
   } finally {
@@ -392,7 +394,10 @@ test('every registered direct function route reaches the one authorizer before p
         .filter((route) => route.method === 'ALL' && route.path.includes('/:functionId/'))
         .map((route) => route.path),
     );
-    expect(direct).toHaveLength(15);
+    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 18 : 15);
+    // Close uses its registered handler rather than the generic direct suffix middleware.
+    if (store.sessionWorkspaceRootsEnabled)
+      guarded.add('/api/projects/:id/execute/:functionId/aggregate/close');
     expect(new Set(direct.map((route) => route.path))).toEqual(guarded);
     for (const route of direct) {
       const path = route.path
@@ -406,7 +411,9 @@ test('every registered direct function route reaches the one authorizer before p
         headers: { origin, cookie, 'content-type': 'application/json' },
         ...(['POST', 'PUT', 'DELETE'].includes(route.method) ? { body: '{}' } : {}),
       });
-      expect(response.status, `${route.method} ${route.path}`).toBe(403);
+      expect(response.status, `${route.method} ${route.path}`).toBe(
+        route.path.endsWith('/aggregate/close') ? 404 : 403,
+      );
       expect(response.headers.get('set-cookie'), `${route.method} ${route.path}`).toBeNull();
       expect(spy.mock.calls.length, `${route.method} ${route.path}`).toBe(count + 1);
       expect(spy.mock.calls.at(-1)?.[2]).toBe('someFunction');
