@@ -36,7 +36,9 @@ function adapter(platform: string) {
 }
 
 test('named in-memory URIs are shared-cache memory databases and refuse unsafe names', () => {
-  expect(sqliteMemoryUri('xtea-workspace-1')).toBe('file:xtea-workspace-1?mode=memory&cache=shared');
+  expect(sqliteMemoryUri('xtea-workspace-1')).toBe(
+    'file:xtea-workspace-1?mode=memory&cache=shared',
+  );
   for (const name of ['', "a'b", 'a/b', 'a?mode=rwc', 'C:\\data', 'x'.repeat(129)])
     expect(() => sqliteMemoryUri(name)).toThrow('SQLite in-memory database name is invalid.');
 });
