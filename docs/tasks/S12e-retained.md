@@ -197,6 +197,23 @@ cancel-history policies were removed; the row stays open and no oracle changed.
 
 Retained batch presentation changes are limited to `BorrowedXf000Execution.#subList`; switch-OFF `ScriptExecution` is not edited. The 251-target case now passes its full NEXT/edit/PREV/restore journey. A separate retained XF100 detail auto-selection change is still incomplete: the post-write test displays the child-updated row, but its retained-query count is one instead of two, and the initial-list child message is not rendered. T4 rows 146–147 are now closed: retained XF310 aggregate reads previously reused one live detail scope across rows while storing copied row values, so CHECK rebound fresh CLOB fields and replaced the old-value carrier identity. The retained read now gives each row its own live scope and keeps that scope as the row values; the forced-ON Web/imported CHECK cases preserve the old CLOB identity. No test oracle changed.
 
+## Reference-selection checkpoint (CSV rows 700–701)
+
+| Change | Consumer / invariant | Evidence |
+| --- | --- | --- |
+| Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | Focused forced-on case: 2 passed, 168 skipped. Containing files: ON 184/184, OFF 184/184. Direct consumers OFF: 15/15. Logs: `.orchestration/s12e-retained/ref-reference-focused-final.log`, `on-containing.log`, `off-containing.log`, `off-consumers.log`. |
+| Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. |
+| Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Not yet directly tested; pending runtime consumer suite/browser rows. |
+
+This group remains open: its first forced-ON browser failure was CSV rows 700–701,
+`POST /api/projects/<id>/execute/runs/<id>/reply -> 422 このワークスペース実行では使用できない操作です。`
+The forced-ON browser rerun now reaches the conflict-protection probe, where both
+viewports fail at `runtime.spec.ts:84` (expected 409, received 422). Build passed;
+`npm run check` currently fails with TypeScript errors recorded in
+`.orchestration/s12e-retained/ref-final-check.log`. The guard recorder did not
+create its log file. No oracle was changed. The temporary local host override
+was removed before the commit and re-added locally for the browser run.
+
 ## Assigned row ledger
 
 Row numbers are the physical source rows (including the header) from the assigned
@@ -220,7 +237,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 347 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entry: CSV row 347 and broad-run log. |
 | 437, 441 | Still failing | First failure is `scrollIntoViewIfNeeded`: target page/context/browser closed; exact source/test entry: CSV rows 437 and 441 and broad-run log. |
 | 647 | Still failing | First assertion expected 2 and received 3; exact test and assertion are CSV row 647 and the broad-run log. |
-| 700–701 | Still failing | First failure is `locator.fill`: target page/context/browser closed; exact source/test entries are CSV rows 700–701 and the broad-run log. |
+| 700–701 | Still failing | After retained reference support, both viewports pass the reference-picker interaction and first fail at `tests/e2e/runtime.spec.ts:84`: conflict-protection request expected 409 but received 422. Earlier first failure was the refused reference `/reply` (422); this later assertion is now the current blocker. Log: `.orchestration/s12e-retained/ref-browser-on.log`. |
 | 420–435 | Still failing | The forced-ON rerun included the complete O01 spec and prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases. The exact first failures and setup fallout are recorded above; no reassignment is inferred. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”
