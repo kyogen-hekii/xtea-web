@@ -211,6 +211,33 @@ test('format preserves multiline literals and comments; Unicode local replace us
   ).toBe('İY İY');
 });
 
+test('repeated local Replace Next skips inserted text and persists after reload', async ({
+  page,
+}) => {
+  const { id } = await setup(page);
+  await editor(page, id, 'Aid_START');
+  const panel = page.locator('.script-definition').first();
+  await panel.locator('summary').click();
+  const code = panel.getByRole('textbox', { name: 'スクリプト', exact: true });
+  await code.fill('id = id;');
+  await code.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(0, 0));
+  await panel.getByRole('button', { name: '検索', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'スクリプト内を検索' }).fill('id');
+  await panel.getByRole('textbox', { name: '置換する文字列' }).fill('identifier');
+  await panel.getByRole('button', { name: '次を置換' }).click();
+  await expect(code).toHaveValue('identifier = id;');
+  await panel.getByRole('button', { name: '次を置換' }).click();
+  await page.getByRole('button', { name: '設計を保存' }).click();
+
+  await reloadSettled(page);
+  await page.getByRole('button', { name: /Aid_START/ }).click();
+  const reloadedPanel = page.locator('.script-definition').first();
+  await reloadedPanel.locator('summary').click();
+  await expect(reloadedPanel.getByRole('textbox', { name: 'スクリプト', exact: true })).toHaveValue(
+    'identifier = identifier;',
+  );
+});
+
 test('nested templates, Greek search and scoped table operators roundtrip without changing saved ID code', async ({
   page,
 }) => {

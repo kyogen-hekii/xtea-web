@@ -431,7 +431,7 @@ function ScriptPanel({
     }
     applyEdit({
       text: text.slice(0, match[0]) + replacement + text.slice(match[1]),
-      start: match[0],
+      start: match[0] + replacement.length,
       end: match[0] + replacement.length,
     });
   }
