@@ -84,7 +84,12 @@ export function createIndependentOperators(
         // A classifier refusal is an inspected outcome, not a failed port.
         const construction = inspect(
           (db, document) =>
-            classifyTableOperatorConstruction(db, document, { receiver: 'session', form }),
+            classifyTableOperatorConstruction(
+              db,
+              document,
+              { receiver: 'session', form },
+              origin === 'startup' ? undefined : { logicalReadIds: true },
+            ),
           origin,
         );
         if (construction.outcome === 'refusal') {

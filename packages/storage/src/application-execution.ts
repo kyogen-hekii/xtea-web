@@ -832,7 +832,13 @@ type ParkedXf000Checkpoint = {
 /** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
 export class NativeFunctionDispatchError extends Error {}
 
-const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const borrowedSessionMethods = [
+  'getAttribute',
+  'setAttribute',
+  'getSessionID',
+  'getFunctionName',
+  'isOffDate',
+];
 import { observeUnportedOwnerClose } from './errors';
 
 const unportedBorrow = (api: string) =>

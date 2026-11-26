@@ -2354,7 +2354,9 @@ export class ProjectStore {
     if (this.#workspaceEnabled) {
       const fn = active.document.functions.find(({ id }) => id === functionId)!;
       const identity = this.authenticatedContext(id, client);
-      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310', 'XF390'].includes(fn.type))
+      if (
+        !['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type)
+      )
         throw new StorageError('この機能はワークスペース実行に未対応です。', 422);
       const registration = this.sessionWorkspaces.lookup(session.id);
       if (!registration) throw new Error('Authenticated Session has no workspace registration.');
@@ -2413,7 +2415,8 @@ export class ProjectStore {
             bindSession(view, this.sessions.get(sessionKey)!, active.document, preparation);
             bindTransactionGuard(view, authorizeWorkspace);
           },
-          classifyOperator: classifyTableOperatorConstruction,
+          classifyOperator: (view, document, request) =>
+            classifyTableOperatorConstruction(view, document, request, { logicalReadIds: true }),
           authorize: (phase, functionId, conflict) => {
             if (phase === 'timer') authorizeTimer();
             else authorizeWorkspace();

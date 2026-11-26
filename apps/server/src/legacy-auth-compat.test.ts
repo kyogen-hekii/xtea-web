@@ -55,7 +55,9 @@ function startupStorageImage(file: string, workspace: boolean) {
     contents: schema
       .filter(({ type, name }) => type === 'table' && name !== receipts)
       .map(({ name }) => [name, content(String(name))]),
-    receipts: schema.some(({ name }) => name === receipts) ? content(receipts) : digest([]),
+    receipts: schema.some(({ name }) => name === receipts)
+      ? db.prepare(`SELECT * FROM ${quote(receipts)} ORDER BY id`).all()
+      : [],
   };
 }
 
@@ -184,6 +186,7 @@ async function fixture(
     unregisterLogin,
     receipts,
     closing: () => store.sessionWorkspaces.lookup(receipts[0]!.session.sessionId)!,
+    workspaceEnabled: store.sessionWorkspaceRootsEnabled,
     storageImage: () => startupStorageImage(file, store.sessionWorkspaceRootsEnabled),
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
@@ -247,7 +250,7 @@ test.each(
       }
     });
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const primary = await h.request('/SafeAccounts/records?search=Alice');
       expect(primary.status, await primary.clone().text()).toBe(200);
       const page = await primary.json();
@@ -279,6 +282,7 @@ test.each(
       });
       expect(JSON.parse(probed.result.COLUMNS)).not.toContain('HASH_COPY');
       expect(JSON.parse(probed.result.COLUMNS)).not.toContain('INDEPENDENT');
+      expect(h.storageImage()).toEqual(before);
       const report = await h.request('/GeneratedSafeReport/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -295,6 +299,24 @@ test.each(
       const pdf = await inspectPdf(Buffer.from(await output.arrayBuffer()));
       expect(pdf.text).toContain('Alice');
       expect(pdf.text).not.toContain('5f4dcc3b');
+      const afterReport = h.storageImage();
+      if (Buffer.isBuffer(before) || Buffer.isBuffer(afterReport)) {
+        expect(afterReport).toEqual(before);
+      } else {
+        // Successful output publication records a checkpoint, not a data write.
+        expect(afterReport).toEqual({ ...before, receipts: afterReport.receipts });
+        expect(afterReport.receipts).toEqual(expect.arrayContaining(before.receipts));
+        const added = afterReport.receipts.filter(
+          (row) => !before.receipts.some(({ id }) => id === row.id),
+        );
+        expect(added).toHaveLength(1);
+        expect(added[0]!.changed).toBe(0);
+        expect(JSON.parse(String(added[0]!.body))).toMatchObject({
+          changedRows: 0,
+          auditRows: 0,
+          outputIds: [reported.outputs[0].id],
+        });
+      }
       const forbidden = await h.request('/GeneratedForbiddenReport/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -307,7 +329,7 @@ test.each(
       });
       expect(refused.outputs ?? []).toHaveLength(0);
       expect(JSON.stringify(refused)).not.toContain('5f4dcc3b');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(afterReport);
       const owner = new DatabaseSync(h.file);
       try {
         expect(
@@ -541,7 +563,7 @@ test.each([false, true])(
       }
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const evaluated = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -569,7 +591,7 @@ test.each([false, true])(
       });
       expect(JSON.stringify(result)).not.toContain('5f4dcc3b');
       expect(result.outputs ?? []).toHaveLength(0);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -696,7 +718,7 @@ test.each([false, true])(
       }
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const evaluated = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -724,7 +746,7 @@ test.each([false, true])(
       });
       expect(JSON.stringify(result)).not.toContain('5f4dcc3b');
       expect(result.outputs ?? []).toHaveLength(0);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -836,7 +858,7 @@ test.each(['evalScript', 'explicit catch', 'hostile-hook name'] as const)(
           : body);
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const response = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -857,7 +879,7 @@ test.each(['evalScript', 'explicit catch', 'hostile-hook name'] as const)(
           result: { RETURN_CODE: '00', CAUGHT: true },
         });
       expect(JSON.stringify(state)).not.toMatch(/5f4dcc3b|unexpected name conversion/);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -912,7 +934,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported, true, true);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const listed = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -944,7 +966,7 @@ test.each([false, true])(
         expect(text).toMatch(/TXPASSWORD.*prohibited/);
         if (response.ok) expect(JSON.parse(text).status).toBe('failed');
       }
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -957,7 +979,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const started = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -985,7 +1007,7 @@ test.each([false, true])(
         'TXPASSWORD',
       );
       expect(Object.keys(projected.records[0].values)).not.toContain('TXPASSWORD');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -1068,7 +1090,7 @@ test.each(
           ({ event, text }) => event === 'LoginScript' && text.includes("'before','A'"),
         ),
       ).toBe(true);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const auth = await (await h.authSession()).json();
       expect(auth).toMatchObject({
         authenticated: true,
@@ -1087,26 +1109,28 @@ test.each(
       const started = await start('ReadLoginMarkers');
       expect(started.status, await started.clone().text()).toBe(200);
       const state = await started.json();
+      // The switched S11 runner always executes ACT without an instance.
+      const effectiveOwnerless = ownerless || h.workspaceEnabled;
       expect(state).toMatchObject({
         status: 'completed',
         result: {
           before: 'A',
           after: 'B',
-          hasInstance: String(!ownerless),
-          namedNull: String(ownerless),
-          sqlNull: String(ownerless),
+          hasInstance: String(!effectiveOwnerless),
+          namedNull: String(effectiveOwnerless),
+          sqlNull: String(effectiveOwnerless),
           protected: 'true',
           count: '1',
           replayCount: '1',
-          copiedSqlNull: String(ownerless),
-          boxedCopyNull: String(ownerless),
+          copiedSqlNull: String(effectiveOwnerless),
+          boxedCopyNull: String(effectiveOwnerless),
           child: 'authorized',
           RETURN_CODE: '00',
         },
       });
       expect((await start('OutsideLoginGrant')).status).toBe(403);
       expect(await (await h.authSession()).json()).toEqual(auth);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -1391,7 +1415,7 @@ test.each([false, true])(
       expect(started.status, await started.clone().text()).toBe(200);
       const state = await started.json();
       expect(state.status).toBe('completed');
-      expect(state.result).toMatchObject({
+      expect(state.result, JSON.stringify(state.logs)).toMatchObject({
         LABEL: 'managed account business',
         CALENDAR: 'true',
         ATTACH_DENIED: 'true',
@@ -1411,7 +1435,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported, true);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const started = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -1430,7 +1454,7 @@ test.each([false, true])(
       const text = await denied.text();
       expect(text).toMatch(/TXPASSWORD.*prohibited/);
       expect(text).not.toContain('5f4dcc3b');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
