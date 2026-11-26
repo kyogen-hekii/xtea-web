@@ -2564,11 +2564,36 @@ test.each([false, true])(
           visible: true,
         })),
       );
+      form.scripts.push(
+        script(
+          'verify-bytea',
+          'AC',
+          `var fieldBytes=T_RAW.getValue();
+var mapBytes=instance.returnMap.get('RAW');
+if(!(fieldBytes instanceof Int8Array)||fieldBytes!==mapBytes||fieldBytes.length!==3||fieldBytes[0]!==0||fieldBytes[1]!==-1||fieldBytes[2]!==-128)throw Error('AC did not receive the field BYTEA array by identity and content.');
+instance.returnMap.put('AC_FIELD_MAP_IDENTICAL',fieldBytes===mapBytes);
+instance.returnMap.put('AC_BYTES_NATIVE',fieldBytes instanceof Int8Array);
+instance.returnMap.put('AC_BYTES_CONTENT',Array.from(fieldBytes).join(','));`,
+        ),
+      );
+      const caller = newFunction('CALLER', table, 'XF000');
+      caller.table = '';
+      caller.scripts = [
+        script(
+          'call',
+          'execute',
+          `instance.callFunction('FORM');
+var parentBytes=instance.returnMap.get('RAW');
+if(!(parentBytes instanceof Int8Array)||parentBytes.length!==3||parentBytes[0]!==0||parentBytes[1]!==-1||parentBytes[2]!==-128)throw Error('Parent did not receive native BYTEA bytes.');
+instance.returnMap.put('PARENT_BYTES_NATIVE',parentBytes instanceof Int8Array);
+instance.returnMap.put('PARENT_BYTES_CONTENT',Array.from(parentBytes).join(','));`,
+        ),
+      ];
       doc.tables.push(table);
-      doc.functions.push(form);
+      doc.functions.push(form, caller);
     });
     try {
-      const done = await h.reply(await h.start('FORM'), {
+      const done = await h.reply(await h.start('CALLER'), {
         action: 'save',
         values: {
           'T.ID': '1',
@@ -2590,6 +2615,11 @@ test.each([false, true])(
         BLOBVALUE: '',
         NOTE: 'memo',
         BITS: 'Yml0LWRhdGE=',
+        AC_FIELD_MAP_IDENTICAL: true,
+        AC_BYTES_NATIVE: true,
+        AC_BYTES_CONTENT: '0,-1,-128',
+        PARENT_BYTES_NATIVE: true,
+        PARENT_BYTES_CONTENT: '0,-1,-128',
       });
     } finally {
       await h.close();
