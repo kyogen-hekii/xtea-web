@@ -1007,10 +1007,13 @@ export class RuleExecution {
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
+    const directRecordEvaluator =
+      this.syncRead?.suspendRecordCommit === true && ownerType === 'XF200';
     // A report has a registered, pinned owner view just like the SubList.
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
+        directRecordEvaluator ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
@@ -1078,7 +1081,8 @@ export class RuleExecution {
           }
         },
         () => assertTransactionCheckpointAllowed(db),
-        !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
+        directRecordEvaluator ||
+          (!!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390')),
       );
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
@@ -4010,21 +4014,6 @@ export function directRecordRules(
   withView: BorrowedRuleBinding['withView'],
   log: (message: string) => void,
 ) {
-  let attempt = 0;
-  const turn: OperatorStatementTurn = {
-    policy: privateOperatorStatementPolicy(db),
-    record: {
-      nextAttempt: () => ++attempt,
-      append: (ordinal, refusal) => ({
-        id: randomUUID(),
-        attempt: ordinal,
-        reason: refusal.reason,
-        position: refusal.offset + 1,
-        source: refusal.source,
-      }),
-    },
-    onDiagnostic: (entry) => log(formatStatementDiagnostic(entry)),
-  };
   return new RuleExecution(
     db,
     document,
@@ -4038,15 +4027,23 @@ export function directRecordRules(
     {
       suspendRecordCommit: true,
       withView,
-      classify: (view, request) => classifyTableOperatorConstruction(view, document, request),
+      classify: (view, request) =>
+        classifyTableOperatorConstruction(view, document, request, {
+          logicalReadIds: true,
+          logicalWriteIds: true,
+        }),
       execute: (request) =>
         withView((view) => {
-          const release = bindOperatorStatementTurn(view, turn);
-          try {
-            return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
-          } finally {
-            release();
-          }
+          const result = executeWorkspaceOperator(view, {
+            input: request,
+            functionId,
+            statement: { notice: log },
+          });
+          if (result === undefined)
+            throw terminalHostError(
+              new Error('Direct XF200 workspace TableOperator bridge unavailable.'),
+            );
+          return result;
         }),
       control: () => {
         throw terminalHostError(new Error('Direct XF200 requires its checkpoint continuation.'));
