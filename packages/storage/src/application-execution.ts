@@ -196,7 +196,11 @@ import {
   validateReturnMap,
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
-import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
+import {
+  executeWorkspaceOperator,
+  IndependentNativeException,
+  isWorkspaceWrite,
+} from './sqlite-workspace-image';
 import {
   installIndependentOperators,
   installWorkspaceSqlReplay,
@@ -5516,6 +5520,7 @@ export class BorrowedXf000Execution {
       }
     };
     let latch = false;
+    let dirty = false;
     let cancelMessage = '';
     let modalReturned = false;
     let borrowedUnder: ConsoleWait | undefined;
@@ -5888,19 +5893,26 @@ export class BorrowedXf000Execution {
               return wire(
                 this.#manual(frame, (view) => {
                   const { request } = input;
+                  const write = isWorkspaceWrite({ input: request, functionId: fn.id });
                   if (!request.renderSql && !request.resolveTable) {
                     const result = executeWorkspaceOperator(view, {
                       input: request,
                       functionId: fn.id,
                       statement: { notice: appendLog },
                     });
-                    if (result !== undefined) return result;
+                    if (result !== undefined) {
+                      if (write) dirty = true;
+                      return result;
+                    }
                   }
                   const turn = frame.statements?.turn;
-                  if (!turn)
-                    return executeTableOperator(view, document, input.request, fn.id, {
+                  if (!turn) {
+                    const result = executeTableOperator(view, document, input.request, fn.id, {
                       throwWriteFailure: true,
                     });
+                    if (write) dirty = true;
+                    return result;
+                  }
                   // Bind diagnostics only during this lexical statement, not
                   // across a wait or when the connection is lent to a child.
                   const release = bindOperatorStatementLog(turn, (entry) =>
@@ -5909,7 +5921,7 @@ export class BorrowedXf000Execution {
                   try {
                     // The workspace owns row/audit/version effects; the shared
                     // bridge still reports the actual statement effect to turn.
-                    return dispatchTableOperator(
+                    const result = dispatchTableOperator(
                       view,
                       document,
                       input.request,
@@ -5917,6 +5929,8 @@ export class BorrowedXf000Execution {
                       () => {},
                       turn,
                     );
+                    if (write) dirty = true;
+                    return result;
                   } finally {
                     release();
                   }
@@ -5998,9 +6012,11 @@ export class BorrowedXf000Execution {
                 break;
               case 'commit':
                 await this.#commit(frame);
+                dirty = false;
                 break;
               case 'rollback':
                 this.#rewind(frame);
+                dirty = false;
                 break;
               case 'cancel':
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)
@@ -6205,6 +6221,7 @@ export class BorrowedXf000Execution {
           // Adapter preflight is not part of the authored task's native catch.
           if (repeatedScript) command('timerBindings').dispose();
           consoleLine('処理を開始しました。');
+          let tickResult: BorrowedReturn | undefined;
           try {
             if (repeatedScript) {
               unwrap(
@@ -6219,6 +6236,13 @@ export class BorrowedXf000Execution {
             } else if (source !== undefined) {
               unwrap(await vm.evalCodeAsync(source, 'console script'), 'console script').dispose();
             }
+            if (source !== undefined) {
+              tickResult = snapshot();
+              if (!latch && dirty && tickResult.returnMap.RETURN_CODE !== '99')
+                throw new Error(
+                  '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+                );
+            }
           } catch (error) {
             if (this.#failure || isTerminalHostError(error) || error instanceof RuleVMError)
               throw this.#failure ?? error;
@@ -6227,6 +6251,7 @@ export class BorrowedXf000Execution {
             // TimerTaskScript's exception helper rolls back and closes; it
             // does not get to the successful Stop/rearm branch (1166–1187).
             this.#rewind(frame);
+            dirty = false;
             const diagnostic = error instanceof Error ? error : new Error(String(error));
             consoleLine(diagnostic.message);
             if (frame.depth === 0 && fn.id === this.functionId)
@@ -6237,7 +6262,7 @@ export class BorrowedXf000Execution {
             continue;
           }
           guard();
-          consoleResult = snapshot();
+          consoleResult = tickResult ?? snapshot();
           if (source !== undefined) {
             const { returnMap } = consoleResult;
             if (returnMap.RETURN_CODE === '99') latch = true;
