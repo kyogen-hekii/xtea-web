@@ -15,7 +15,7 @@ The S12c CSV has 766 data rows, including 517 `Flip`, 10 `U2`, and one `W7` row 
 | Previously observed/open; explicit U2 contract recheck | U2 | 760 | 1 |
 | No observed-row entry in accessible T1 tables; discovery rerun required | Flip | 367, 368, 369, 370, 371, 372, 373, 374, 668, 669, 670, 671, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 693, 694, 695, 697, 698, 699, 702, 709, 710, 711, 715, 752, 753, 754, 755, 756 | 44 |
 
-The working Area C set is the 73 Flip candidates above plus the eight explicitly assigned U2 rechecks `449, 716, 719, 720, 721, 759, 760, 761` (**81 rows**). These U2 rows remain assigned even where earlier targeted evidence exists because the handoff requires current rechecks. Row 12 remains W7-owned and is not included in Area C closure counts. Row 232's recorded first failure is missing `X-Xtea-Record-Attempt` on fixture writes; migrate setup and preserve downstream assertions.
+The initial Area C set was 73 Flip candidates plus eight explicitly assigned U2 rechecks `449, 716, 719, 720, 721, 759, 760, 761` (**81 rows**). These U2 rows remain assigned even where earlier targeted evidence exists because the handoff requires current rechecks. Row 12 remains W7-owned and is not included in Area C closure counts. After the first 18-row Flip chunk, six candidates closed, 12 are failing/reassigned, and 55 Flip candidates remain pending.
 
 | Explicit U2 row | Prior disposition / current rerun |
 | ---: | --- |
@@ -32,12 +32,18 @@ The working Area C set is the 73 Flip candidates above plus the eight explicitly
 
 | Disposition | Rows | Count |
 | --- | --- | ---: |
-| Closed in this handoff | U2 449, 716, 720, 721, 759, 761 | 6 |
-| Still failing; Area C owns the switch-specific browser failures | U2 719: expected read-only CONTROL status `Remote controls read-only` is absent after start/settle. U2 760: `hostFault` expected `audit unavailable` but received `not authorized` after the primary-key/replay/reply assertions; final physical-data assertions are not reached in ON mode. | 2 |
-| Pending current rerun | Flip 6, 151, 152, 155, 218, 219, 232, 238, 282, 283, 405–419, 553–555, 562, 367–374, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715, 752–756 | 73 |
+| Closed in this handoff | U2 449, 716, 720, 721, 759, 761; Flip 6, 152, 219, 238, 283, 374 | 12 |
+| Still failing; Area C owns | U2 719 (read-only CONTROL status absent), U2 760 (`hostFault` expected `audit unavailable`, received `not authorized`), Flip 232 (Edit button not found at `header-detail.spec.ts:226`), Flip 282 (listing query count expected 3, received 2 at `initial-listing.spec.ts:74`) | 4 |
+| Reassigned to Area B: retained screens / history journeys | Flip 151 (copied tab did not show the live-execution message at `concurrency-recovery.spec.ts:151`), 155 (loaded-membership summary absent at `d13-review.spec.ts:19`), 218 (owner logout expected 200, received 401 at `filter-history.spec.ts:420`) | 3 |
+| Reassigned to Area A: malformed-report outcomes | Flip 367, 368, 369, 370, 371, 372, 373; diagnostics are missing from the expected pending dialog or rendered dialog (`malformed-report.spec.ts:94,110`) | 7 |
+| Pending current rerun | Flip 405–419, 553–555, 562, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715, 752–756 | 55 |
 | Outside Area C (W7-owned) | 12 (not part of this area's 81-row set) | 0 |
 
-Row 232 remains pending; its previously recorded first fixture failure was missing `X-Xtea-Record-Attempt` on fixture writes. The current selected ON rerun covered the eight explicit U2 rows, but not the fixture row 232 or the remaining Flip candidates.
+Row 232's earlier fixture setup failure was missing `X-Xtea-Record-Attempt` on fixture writes. In the current ON rerun the case reaches the native header/detail journey but times out waiting for the `編集する` button (`header-detail.spec.ts:226`); this is its current first failure.
+
+### Flip candidate chunk A — switch ON, workers=1
+
+`npm run build` passed (`✔ Build complete in 1755ms`), then 18 selected CSV candidates ran across the containing files. Six passed: 6, 152, 219, 238, 283, 374. Twelve failed: 151 and 155 and 218 are reassigned to Area B for retained-tab/list/history journeys; 367–373 are reassigned to Area A for malformed-report diagnostic rendering; 232 and 282 remain Area C. The first failures and owners are recorded in the disposition table above. The guard recorder produced no file and appends only on a hit: 0 ordinary-path guard events in this chunk.
 
 ## Row 760 source decision
 
@@ -62,16 +68,17 @@ The remaining mode-dependent order for the separate ID 3 Session write is explai
 | 3 | Directly affected consumers, OFF | `npx vitest run packages/storage/src/application-table-operator.test.ts packages/storage/src/sqlite-session-workspace.test.ts`: 2 files / 65 tests passed; 0 guard events. |
 | 4 | `npm run build`, then selected Playwright cases with `--workers=1` | `npm run build` passed before test-only edits; build inputs did not change afterward. The containing Playwright file (workers=1) is the selected browser case: ON 3/4 with the row 760 `hostFault` failure, OFF 4/4; 0 guard events in both. These runs were reused from Step 2 because no effective browser/build input changed afterward. |
 | Supplemental | Assigned U2 browser cases, ON, `--workers=1` | 8 selected cases: 6 passed / 2 failed in 37.1s. Passed 449, 716, 720, 721, 759, 761. Row 719 first failed at `subdb-apply.spec.ts:99`: expected `Remote controls read-only`, but the status element was absent. Row 760 first failed at `table-operator-reads.spec.ts:474`: expected `audit unavailable`, received `not authorized`. Guard recorder produced no file; it appends only on a guard event, so 0 ordinary guard hits. |
+| Flip chunk A | `npm run build`, then 18 selected inventory candidates ON, `--workers=1` | 6 passed / 12 failed in 2.5m. Passed 6, 152, 219, 238, 283, 374. Failures: Area B 151,155,218; Area A 367–373; Area C 232,282. No guard log / 0 hits. |
 | Row 760 diagnostic | `npm run build`, then only the row 760 Playwright case ON with SQL-authorizer trace enabled | Build passed (`✔ Build complete in 1828ms`). The focused case still failed at `hostFault`; trace emitted `[WebServer] {"tag":"xtea-s12-auth-deny","policy":"scope","code":18,"table":"xtea_app_history","column":null,"schema":"main","trigger":null}`. This proves a SQL policy scope denied an INSERT on `xtea_app_history` before a trigger program was named; it does not identify which scope denied it. The diagnostic instrumentation was removed. |
 | Final | `npm run check` | Passed, exit 0: `Found 0 errors and 17 warnings in 1566 files (306ms, 8 threads)`. |
 
-Ordinary-path guard hits: 0 across all runs. Current Area C counts are 6 closed, 2 still failing, and 73 Flip candidates pending; no row is closed from aggregate totals alone.
+Ordinary-path guard hits: 0 across all recorded runs. Current Area C counts are 12 closed, 4 still failing in Area C, 10 reassigned to Areas A/B, and 55 Flip candidates pending; no row is closed from aggregate totals alone.
 
 Initial baseline run after the user restored the lockfile-aligned dependency tree: `npm run build` passed on Node `v24.22.2`. The first focused ON Playwright attempt could not launch because Chromium was absent; after installing the Playwright Chromium browser, the original row 760 case reached the switched host and failed at `waiting.logs`: expected `primary-key`, received `[]`. A committed-seed attempt with the independent Session write before owner commit returned 409 `Not committed; pending work retained`; the final fixture puts that write after the owner commit only in ON mode and preserves the original write-before-commit ordering in OFF mode. The direct-read and committed-seed variants both reached the downstream host-fault control in ON mode but returned `not authorized` instead of the expected `audit unavailable`; that failure's cause is not established. The Playwright recorder showed no guard events.
 
 ## Current checkpoint status
 
-The committed-seed fixture's ON-mode primary-key/replay, result, and reply assertions pass, but the case then fails at the later audit-fault control with `not authorized` before reaching final physical-data assertions. The prior containing-file run passed 4/4 OFF, direct consumers passed 65/65 OFF, and `npm run check` passed with 0 errors / 17 warnings. The new selected U2 ON run passed 6/8; row 719 lacks the read-only status and row 760 retains the audit-fault mismatch. No other inventory chunks or fixture row 232 were rerun in this checkpoint.
+The committed-seed fixture's ON-mode primary-key/replay, result, and reply assertions pass, but the case then fails at the later audit-fault control with `not authorized` before reaching final physical-data assertions. The prior containing-file run passed 4/4 OFF, direct consumers passed 65/65 OFF, and `npm run check` passed with 0 errors / 17 warnings. The selected U2 run passed 6/8; row 719 lacks the read-only status and row 760 retains the audit-fault mismatch. The first Flip chunk passed 6/18; remaining cases are pending in bounded chunks.
 
 ### Row 760 diagnostic status
 
