@@ -291,7 +291,29 @@ for (const mode of ['switch', 'lost response', 'late logout'] as const)
       expect(successors).toBe(0);
       if (mode === 'late logout') {
         user.once('dialog', (dialog) => void dialog.accept());
+        const logoutResponse = user.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/auth/logout') && response.request().method() === 'POST',
+        );
         await user.getByRole('button', { name: 'ログアウト', exact: true }).click();
+        const firstLogout = await logoutResponse;
+        if (firstLogout.status() === 409) {
+          expect(await firstLogout.json()).toMatchObject({
+            authenticated: true,
+            logout: { complete: false, sessions: [expect.objectContaining({ status: 'busy' })] },
+          });
+          // W6 does not implicitly drop the waiting child on first logout.
+          // Release only this old client's wait while its browser response is held.
+          const released = user.waitForResponse(
+            (response) =>
+              response.url().endsWith('/api/auth/logout') &&
+              response.request().method() === 'POST' &&
+              response.request().postDataJSON().releaseBusy === true,
+          );
+          await user.getByRole('button', { name: '入力待ちの処理を中止' }).click();
+          expect((await released).status()).toBe(409);
+          await user.getByRole('button', { name: '確定を再試行' }).click();
+        } else expect(firstLogout.status()).toBe(200);
         await expect(user.getByRole('heading', { name: '利用者ログイン' })).toBeVisible();
         await user.getByLabel('プロジェクトID').fill(h.project.id);
         await user.getByLabel('利用者ID').fill('alice');

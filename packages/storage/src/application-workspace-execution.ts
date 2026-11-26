@@ -380,7 +380,12 @@ export class WorkspaceExecution {
                 reply.action === 'headerButton' &&
                 dialog.buttons.some(
                   (button) =>
-                    button.id === reply.source && button.enabled && button.action === 'EXIT',
+                    button.id === reply.source &&
+                    button.enabled &&
+                    (button.action === 'EXIT' ||
+                      (dialog.kind === 'header' &&
+                        (['ADD', 'HEADER'].includes(button.action) ||
+                          /^CALL\(.+\)$/.test(button.action)))),
                 )
               )
                 return admit(reply);
@@ -660,6 +665,10 @@ export class WorkspaceExecution {
         ...metadata,
         status: 'completed',
         ...publicExecutionResult(outcome.result.returnMap),
+        ...(outcome.result.aggregateSaved && {
+          aggregateSaved: true as const,
+          aggregateKey: outcome.result.aggregateKey,
+        }),
         outputs,
       });
       this.#modalResult = this.snapshot();

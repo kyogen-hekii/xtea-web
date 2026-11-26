@@ -461,7 +461,9 @@ for (const imported of [false, true]) {
       await host.ready(owner.request);
       await loginOwner(owner.request, host.origin, 'prompt-owner', 'isolated owner password');
       const count = async () => {
+        // A fresh observer reads the durable checkpoint, not the prior Session's image.
         const response = await owner.request.post(base + '/execute/CheckpointEdit/record', {
+          headers: { 'X-Xtea-Tab': randomUUID() },
           data: { ID: '1' },
         });
         expect(response.status()).toBe(200);
@@ -498,8 +500,16 @@ for (const imported of [false, true]) {
           })
         ).status(),
       ).toBe(200);
+      const additionHeaders = () =>
+        fresh.directWrite
+          ? {
+              ...headers,
+              'X-Xtea-Aggregate-Owner': fresh.frameId as string,
+              'X-Xtea-Aggregate-Attempt': randomUUID(),
+            }
+          : headers;
       const finish = await runtime.request.post(aggregate + '/add', {
-        headers,
+        headers: additionHeaders(),
         data: { action: 'finish', executionId: second.id, key: f.key, revision: fresh.revision },
       });
       expect(finish.status()).toBe(200);
@@ -507,7 +517,7 @@ for (const imported of [false, true]) {
       expect(await count()).toBe('2');
       const filterDraft = { header: { ...f.key, TITLE: 'after restart' }, rows: [] };
       const listed = await runtime.request.post(aggregate + '/add', {
-        headers,
+        headers: additionHeaders(),
         data: { action: 'list', draft: filterDraft, key: f.key, revision: fresh.revision },
       });
       expect(listed.status()).toBe(200);
@@ -531,7 +541,7 @@ for (const imported of [false, true]) {
         ).status(),
       ).toBe(200);
       const filterFinish = await runtime.request.post(aggregate + '/add', {
-        headers,
+        headers: additionHeaders(),
         data: {
           action: 'finish',
           executionId: filterChild.id,
