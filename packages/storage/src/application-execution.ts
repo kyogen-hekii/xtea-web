@@ -119,6 +119,7 @@ import {
   sessionApi,
   restoreRuntimeSession,
   type RuntimeSession,
+  type SessionNumberOperations,
 } from './application-session';
 import {
   FieldValidationError,
@@ -922,6 +923,7 @@ export type BorrowedXf000Options = Readonly<{
   batch?: BorrowedBatchRegistration;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   setSystemVariant?: (id: unknown, value: unknown) => null;
+  sessionNumbers?: SessionNumberOperations;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -3528,6 +3530,7 @@ export class BorrowedXf000Execution {
             {
               withView,
               classify: (view, request) => classifyOperator(view, document, request),
+              sessionNumbers: this.#options.sessionNumbers,
               independent: this.#independentFor(frame),
               takeDispatchError: () => {
                 const error = dispatchError;
@@ -5753,6 +5756,10 @@ export class BorrowedXf000Execution {
           try {
             const result = this.#manual(frame, (view) => {
               authorizeConnection(view);
+              if (name === 'getNextNumber' && this.#options.sessionNumbers)
+                return this.#options.sessionNumbers.getNextNumber(args[0]);
+              if (name === 'setNextNumber' && this.#options.sessionNumbers)
+                return this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
               return sessionApi(view, document)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;

@@ -153,6 +153,7 @@ export class WorkspaceExecution {
       BorrowedXf000Options,
       | 'document'
       | 'coordinator'
+      | 'independentOperators'
       | 'bindRoot'
       | 'classifyOperator'
       | 'publicRaw'
@@ -164,6 +165,8 @@ export class WorkspaceExecution {
       | 'assertAggregateOffer'
       | 'reserveBatchNumbers'
       | 'setSystemVariant'
+      | 'sessionNumbers'
+      | 'nativeFunctionCloseObserver'
     > & { hostActor?: string },
 
     functionId: string,

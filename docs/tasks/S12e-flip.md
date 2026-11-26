@@ -55,7 +55,7 @@ The 55 residual candidates were selected by physical CSV row ID, across six targ
 
 | Physical CSV row | Disposition | First failure / reason |
 | ---: | --- | --- |
-| 405 | Still failing — Area C | `numbering.spec.ts:95`: expected saved number cell `P9` is absent. The seed request uses `recordSeedHeaders()`; the current failure is after save, not the previously recorded missing-attempt setup. |
+| 405 | Still failing — Area C | Three fresh ON reruns still fail at `numbering.spec.ts:95` because saved cell `P9` is absent. The latest Playwright context shows `alert: 採番には保存先のあるSQLiteが必要です。`; its `.numbers` journal has no events. OFF passes 1/1. No assertion was changed; exact Session bridge/provider dispatch remains unverified. |
 | 406 | Still failing — Area C | `o01-generic-execution.spec.ts:181`: stale application save expected HTTP 409, received 422 before the runtime scenario completed. |
 | 407 | Still failing — Area C | Same first failure at `o01-generic-execution.spec.ts:181`: expected 409, received 422. |
 | 408 | Still failing — Area C | With the UI definition-name prerequisite selected, `o01-generic-execution.spec.ts:360` still cannot find saved number cell `P9`. |
@@ -140,6 +140,7 @@ The environment-dependent write order is removed. The owner root now commits bef
 | `WorkspaceExecution.header` admits documented XF300 `headerRow`, `headerLink`, and `headerPrompt` replies to the frame's existing source/selection validation | `BorrowedXf000Execution` dispatches XF300 through the registered header callback; `ScriptLauncher` emits these header actions | `tests/e2e/header-detail.spec.ts`, physical CSV line 233; focused ON 1/1 passed after the fix |
 | Switch-OFF header/runtime compatibility remains on the existing execution path | `ApplicationStore` and borrowed XF000/XF300 execution consumers with `XTEA_S12_FORCE_HOST` unset | `npx vitest run packages/storage/src/application-header-key-input.test.ts packages/storage/src/application-execution.test.ts`: 2 files / 357 tests passed |
 | Row 760: seed ID 1 in a committed XF000 run; run the ID 3 Session write through a separate post-owner-commit XF000 function, committing it through the legacy owner only when the switch is OFF; assert its durable independent receipt ON | `ApplicationSessionWorkspaces.register` supplies `createIndependentOperators` in workspace mode; Session SQL uses its separate auto-commit connection and its receipt is independent of the owner's commit | `tests/e2e/table-operator-reads.spec.ts`; existing W4 coverage in `packages/storage/src/application-table-operator.test.ts` and `packages/storage/src/sqlite-session-workspace.test.ts` |
+| Bind workspace Session `getNextNumber`/`setNextNumber` to independent durable numbering reservations and mirror the result into the base/local workspace image | `ProjectStore.startExecution` passes scoped adapters through the borrowed `XF000` and `RuleExecution` Session bridges; workspace list/aggregate and direct XF200 roots also bind through `sessionApi`; `SqliteSessionWorkspacePort` owns journaled writes; ordinary sessions retain the existing database path | `packages/storage/src/sqlite-session-workspace.test.ts` Session API case; `tests/e2e/numbering.spec.ts` row 405 ON/OFF; `packages/storage/src/application-execution.test.ts` and `packages/storage/src/application-rule-execution.test.ts` as direct consumers |
 | In workspace `setSystemVariant`, check the main, base, and local DB-tagged bindings before reservation preflight, then return a nonterminal `ReadOnlySubDbWrite` as a guest error | `SqliteSessionWorkspacePort.setSystemVariant` must not let `image.assertReservationTarget` resolve a remote table through `physicalTable`; `BorrowedXf000Execution` preserves the catchable read-only CONTROL outcome | `tests/e2e/subdb-apply.spec.ts` row 719 ON/OFF; four direct consumer files OFF (59 tests) |
 | Count the switched host's initial listing in its POST `/start` request for row 282, without changing the downstream read-effect assertions | `initial-continuation-review.spec.ts` request counter recognizes the workspace start path only when `XTEA_S12_FORCE_HOST=1`; the OFF path keeps its retained-query counter | `tests/e2e/initial-continuation-review.spec.ts`, physical CSV row 282; focused ON 1/1, containing file OFF 5/5 |
 
@@ -177,3 +178,53 @@ The denial path is verified for the reported row 760 scenario: the Playwright se
 ### Row 719 read-only CONTROL path
 
 The first failure was an absent status at `subdb-apply.spec.ts:99`; the captured start state was failed with `サブDB CONTROL / WebRemoteControls_Variants の実行は未対応です。`. A guard only on the main workspace connection still reached this error because `WorkspaceImage.assertReservationTarget` resolves the base image's physical table before reservation preflight. The final fix applies `assertMainWrite` to the main, base, and local connections before that resolution, and the workspace Session bridge returns a nonterminal `ReadOnlySubDbWrite` as a guest error. This preserves the script's catch and unchanged snapshot assertion. Focused ON passed 1/1; the containing file passed 2/2 ON and 2/2 OFF; direct consumers passed 4 files / 59 tests OFF; no row 719 guard event occurred.
+
+### Row 405 switched Session numbering follow-up
+
+The target browser journey is the runtime start/reply path for `BrowserNumbers_Edit`, with `AUTO_NUMBER` calling `session.getNextNumber()`. The ON run fails after save with the alert above; the latest test project's `data.sqlite3.numbers` contains an empty `events` table. The owner-close recorder reports 0 lines on all three ON attempts and the OFF run. I routed the workspace number adapter through both the borrowed XF000 and RuleExecution Session bridges; the ON failure persisted, so the actual bridge/provider dispatch that produces the no-location alert is not established and row 405 remains open. Do not infer that the reservation callback ran from the sidecar's existence alone.
+
+Fresh focused evidence for this continuation: `application-execution.test.ts` plus `application-rule-execution.test.ts` passed OFF (2 files / 26 tests); the workspace-number port test passed 1/1 and its remaining cases passed 31/31. The final `npm run build` passed (`✓ built in 3.97s`, `✔ Build complete in 1913ms`). `numbering.spec.ts` passed OFF (1/1) and failed ON in three runs (0/1 each, at line 95); the three ON guard logs and OFF guard log each had 0 lines. The final `npm run check` passed (exit 0: all 1632 files formatted; 0 errors, 15 warnings in 1566 files). The WorkspaceExecution option type now includes the existing `independentOperators` and `nativeFunctionCloseObserver` properties passed by its callers. The local `XTEA_S12_FORCE_HOST` override was removed after testing; no commit or push was made.
+
+## Checkpoint inventory, ownership, and browser targets
+
+At checkpoint entry, `devin/s12e-flip` tracked an existing `origin/devin/s12e-flip` at `ae7b5255d63d792c93bdb39ffc4d1f3be7530de0` (`fix: handle read-only workspace CONTROL writes`); local and remote tips matched. The requested base `origin/task/s12b-compose` is `b35ea779dc2aa3fdd29a459c11efab215a6addba`. No force override is in the checkpoint.
+
+Coverage reconciliation: the CSV contains 766 data rows (517 Flip, 10 U2, one W7). The assigned Area C set is 73 Flip candidates plus U2 `449, 716, 719, 720, 721, 759, 760, 761` (81 total); W7 row 12 is excluded. The 73 Flip candidates are covered by the earlier 18-row run and the subsequent 55-row discovery run. T1's summary names 46 unobserved Flip rows, while the accessible row lists identify 44: `367–374, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715, 752–756`. The referenced raw `.orchestration/s12d-t1-flip/` artifacts are absent; the 2-row difference remains unresolved, not guessed. Current dispositions across the 81 assigned rows are 29 closed, 29 still failing in C, 14 reassigned to A, and 9 reassigned to B. C failures are `405, 406–419, 553–555, 562, 693–695, 698–699, 711, 753–756`. A owns `367–373, 675, 678, 681, 684, 686, 688, 690`; B owns `151, 155, 218, 232, 676, 679, 682, 752, U2 760`.
+
+The own-row dispositions remain: U2 449, 716, 719–721, 759, and 761 closed; U2 760's source-backed Session visibility decision is settled but its audit-fault outcome is reassigned to B; Flip 232's concurrent-child conflict is reassigned to B; Flip 405 remains C-owned and failing. Row 760 follows the original Driver: `Session.java:695–704, 3759–3772` and `XFTableOperator.java:669–696` show a separate auto-commit Session connection, so Session SQL must not see an owner's uncommitted row. The source is pinned at commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` in the preceding section.
+
+Exact browser targets (physical CSV row @ test-start line):
+
+| Playwright file | Assigned physical CSV rows @ test-start lines |
+| --- | --- |
+| `tests/e2e/application-apply.spec.ts` | 6@589 |
+| `tests/e2e/concurrency-recovery.spec.ts` | 151@41, 152@41, 155@41 |
+| `tests/e2e/filter-history.spec.ts` | 218@54, 219@210 |
+| `tests/e2e/header-detail.spec.ts` | 232@34 |
+| `tests/e2e/header-key-input.spec.ts` | 238@77 |
+| `tests/e2e/initial-continuation-review.spec.ts` | 282@249 |
+| `tests/e2e/initial-listing.spec.ts` | 283@73 |
+| `tests/e2e/malformed-report.spec.ts` | 367–374@46 |
+| `tests/e2e/numbering.spec.ts` | 405@47 (failing save assertion at line 95) |
+| `tests/e2e/o01-generic-execution.spec.ts` | 406–407@180, 408@350, 409@393, 410@448, 411@287, 412–413@261, 414@350, 415@393, 416@448, 417@287, 418–419@261 |
+| `tests/e2e/option-dialog.spec.ts` | U2 449@219 |
+| `tests/e2e/prompt-list.spec.ts` | 553–555@31 |
+| `tests/e2e/prompt.spec.ts` | 562@471 |
+| `tests/e2e/record-rule-call.spec.ts` | 668@39 |
+| `tests/e2e/reference-editor.spec.ts` | 669–670@421, 671@603 |
+| `tests/e2e/report-pdf.spec.ts` | 675@125 |
+| `tests/e2e/report-transactions.spec.ts` | 676–683@118, 684–690@299 |
+| `tests/e2e/rule-events.spec.ts` | 693@95, 694@225, 695@344, 697@544, 698–699@718 |
+| `tests/e2e/script-events-editor.spec.ts` | 702@193 |
+| `tests/e2e/session-rates.spec.ts` | 709@27 |
+| `tests/e2e/session.spec.ts` | 710@25 |
+| `tests/e2e/settle.spec.ts` | 711@42 |
+| `tests/e2e/single-selection.spec.ts` | 715@98 |
+| `tests/e2e/sql-context.spec.ts` | U2 716@87 |
+| `tests/e2e/subdb-apply.spec.ts` | U2 719@98, U2 720@209 |
+| `tests/e2e/subdb-controls.spec.ts` | U2 721@129 |
+| `tests/e2e/table-evaluator.spec.ts` | 752@138, 753–755@481, 756@481 |
+| `tests/e2e/table-operator-reads.spec.ts` | U2 759@209, U2 760@404 (audit-fault assertion at line 523) |
+| `tests/e2e/table-operator-write.spec.ts` | U2 761@46 |
+
+Scope note: row 405 is a C-owned Flip row. Its generic Session-number reservation/mirroring touches storage and `ProjectStore` Session/SQL-context adapters, not just fixture setup. That fits the assigned SQL-context/sub-DB routing and startup/replay regions, but is broader than a test-only flip migration. No sample-specific dispatch was added. The public switch remains off; without the local test override the legacy Session API fallback remains. The row-405 path had zero guard hits, but the earlier discovery run still records three ordinary Area C Evaluator guard hits, so the Area C zero-hit goal is not met. No more browser runs were performed for this checkpoint; browser retesting is reserved for the testing agent.

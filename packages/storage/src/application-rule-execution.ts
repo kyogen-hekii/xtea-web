@@ -54,7 +54,12 @@ import {
   type OwnerCloseReceivers,
   type OwnerCloseSignal,
 } from './application-owner-close';
-import { runtimeApplication, runtimeSession, sessionApi } from './application-session';
+import {
+  runtimeApplication,
+  runtimeSession,
+  sessionApi,
+  type SessionNumberOperations,
+} from './application-session';
 import { authorizeConnection } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
@@ -211,6 +216,7 @@ type BorrowedRuleBinding = Readonly<{
     view: DatabaseSync,
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
+  sessionNumbers?: SessionNumberOperations;
 }>;
 export type BorrowedInvocationBinding = BorrowedRuleBinding &
   Readonly<{
@@ -1340,9 +1346,13 @@ export class RuleExecution {
             ),
           );
         const began = Date.now();
-        const result = borrowed.withView((view) =>
-          sessionApi(view, this.document)[input.name]!(...input.args),
-        );
+        const result = borrowed.withView((view) => {
+          if (input.name === 'getNextNumber' && borrowed.sessionNumbers)
+            return borrowed.sessionNumbers.getNextNumber(input.args[0]);
+          if (input.name === 'setNextNumber' && borrowed.sessionNumbers)
+            return borrowed.sessionNumbers.setNextNumber(input.args[0], input.args[1]);
+          return sessionApi(view, this.document)[input.name]!(...input.args);
+        });
         if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
         return result;
       }
