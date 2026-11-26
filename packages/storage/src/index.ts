@@ -2431,7 +2431,8 @@ export class ProjectStore {
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
-          classifyOperator: classifyTableOperatorConstruction,
+          classifyOperator: (view, document, request) =>
+            classifyTableOperatorConstruction(view, document, request, { logicalReadIds: true }),
           authorize: (phase, functionId, conflict) => {
             if (phase === 'timer') authorizeTimer();
             else authorizeWorkspace();

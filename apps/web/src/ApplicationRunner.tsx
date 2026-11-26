@@ -14,7 +14,14 @@ import {
   type MenuPreparation,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { api, errorMessage, ListClosedError, readResponse } from './api';
+import {
+  api,
+  directListRequest,
+  errorMessage,
+  ListClosedError,
+  readResponse,
+  useWorkspaceReadRecovery,
+} from './api';
 import { Icon, Loading, Notice } from './components';
 import { OrdinaryAggregateLauncher } from './OrdinaryAggregateLauncher';
 import { AggregateEditor } from './AggregateEditor';
@@ -615,8 +622,10 @@ export function FunctionRunner({
   const delivery = useRef(0);
   const continuation = useRef<number | undefined>(undefined);
   const [continuing, setContinuing] = useState(false);
+  const workspaceRead = useWorkspaceReadRecovery();
+  const listBusy = continuing || workspaceRead.retrying;
   const beginContinuation = () => {
-    if (continuation.current !== undefined) return;
+    if (listBusy || continuation.current !== undefined) return;
     const generation = delivery.current;
     continuation.current = generation;
     setContinuing(true);
@@ -660,27 +669,40 @@ export function FunctionRunner({
     continuation.current = undefined;
     setContinuing(false);
     const cancel = activityTimeout(() => {
-      const endpoint = api.api.projects[':id'].execute[':functionId'];
-      void (fn.type === 'XF200' ? endpoint.picker : endpoint.records)
-        .$get({
-          param: { id, functionId: fn.id },
-          query: {
-            search,
-            refresh: readToken,
-            offset: String(offset),
-            ...(sort ? { sort } : {}),
-            direction,
-            filters: JSON.stringify(filterValues),
-            remember: remember ? 'true' : 'false',
+      const request = {
+        param: { id, functionId: fn.id },
+        query: {
+          search,
+          refresh: readToken,
+          offset: String(offset),
+          ...(sort ? { sort } : {}),
+          direction,
+          filters: JSON.stringify(filterValues),
+          remember: remember ? ('true' as const) : ('false' as const),
+        },
+      };
+      const active = () => live && generation === delivery.current;
+      if (fn.type === 'XF200') {
+        void api.api.projects[':id'].execute[':functionId'].picker
+          .$get(request)
+          .then(readResponse)
+          .then((result) => {
+            if (active()) setPage(result);
+          })
+          .catch((error) => {
+            if (active()) listError(error, generation);
+          });
+      } else {
+        void workspaceRead.run(
+          directListRequest(request),
+          (result) => {
+            setError('');
+            setPage(result);
           },
-        })
-        .then(readResponse)
-        .then((result) => {
-          if (live && generation === delivery.current) setPage(result);
-        })
-        .catch((error) => {
-          if (live) listError(error, generation);
-        });
+          (cause) => listError(cause, generation),
+          active,
+        );
+      }
     }, 180);
     return () => {
       live = false;
@@ -822,6 +844,7 @@ export function FunctionRunner({
           ))}
         </div>
       )}
+      {workspaceRead.button}
       {error ? (
         <Notice>{error}</Notice>
       ) : !searched ? (
@@ -949,8 +972,8 @@ export function FunctionRunner({
                 const generation = beginContinuation();
                 if (generation === undefined) return;
                 try {
-                  const next = await api.api.projects[':id'].execute[':functionId'].records
-                    .$get({
+                  await workspaceRead.run(
+                    directListRequest({
                       param: { id, functionId: fn.id },
                       query: {
                         search,
@@ -963,13 +986,16 @@ export function FunctionRunner({
                         more: 'true',
                         readAll: 'true',
                       },
-                    })
-                    .then(readResponse);
-                  if (generation !== delivery.current) return;
-                  // Offset changes run the cached-page effect. Do not expose a
-                  // transient actionable page that the effect immediately clears.
-                  if (next.offset === offset) setPage(next);
-                  else setOffset(next.offset);
+                    }),
+                    (next) => {
+                      setError('');
+                      // Offset changes run the cached-page effect.
+                      if (next.offset === offset) setPage(next);
+                      else setOffset(next.offset);
+                    },
+                    (cause) => listError(cause, generation),
+                    () => generation === delivery.current,
+                  );
                 } catch (error) {
                   listError(error, generation);
                 } finally {
@@ -995,8 +1021,8 @@ export function FunctionRunner({
                 const generation = beginContinuation();
                 if (generation === undefined) return;
                 try {
-                  const next = await api.api.projects[':id'].execute[':functionId'].records
-                    .$get({
+                  await workspaceRead.run(
+                    directListRequest({
                       param: { id, functionId: fn.id },
                       query: {
                         search,
@@ -1008,19 +1034,23 @@ export function FunctionRunner({
                         filters: JSON.stringify(filterValues),
                         more: 'true',
                       },
-                    })
-                    .then(readResponse);
-                  if (generation !== delivery.current) return;
-                  if (next.pagedRead) {
-                    if (next.offset === offset) setPage(next);
-                    else setOffset(next.offset);
-                  } else
-                    setPage({
-                      ...next,
-                      records: [...page.records, ...next.records],
-                      offset: 0,
-                      readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
-                    });
+                    }),
+                    (next) => {
+                      setError('');
+                      if (next.pagedRead) {
+                        if (next.offset === offset) setPage(next);
+                        else setOffset(next.offset);
+                      } else
+                        setPage({
+                          ...next,
+                          records: [...page.records, ...next.records],
+                          offset: 0,
+                          readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
+                        });
+                    },
+                    (cause) => listError(cause, generation),
+                    () => generation === delivery.current,
+                  );
                 } catch (error) {
                   listError(error, generation);
                 } finally {

@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import * as credentials from './owner-credentials';
@@ -424,9 +424,7 @@ test.each(['logout', 'recovery'] as const)(
         );
         await started;
         if (end === 'logout')
-          expect(
-            (await app.request(origin + '/api/auth/logout', req('POST', cookie, {}))).status,
-          ).toBe(200);
+          expect((await testLogout(app.request.bind(app), origin, cookie)).status).toBe(200);
         else await credentials.recoverOwner(directory, 'replacement owner secret');
         release();
         expect((await pending).status).toBe(401);
@@ -479,9 +477,7 @@ test('owner logout during a password reset cannot change the existing verifier',
         }),
       );
       await started;
-      expect((await app.request(origin + '/api/auth/logout', req('POST', cookie, {}))).status).toBe(
-        200,
-      );
+      expect((await testLogout(app.request.bind(app), origin, cookie)).status).toBe(200);
       release();
       expect((await pending).status).toBe(401);
       expect(readFileSync(file)).toEqual(before);

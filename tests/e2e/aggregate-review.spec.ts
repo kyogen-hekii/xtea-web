@@ -1,4 +1,5 @@
 import { e2eDataRoot } from './support/data-root';
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect, type Page } from '@playwright/test';
 import {
   executionReplySchema,
@@ -121,6 +122,7 @@ async function setup(page: Page, disabled = false, rowAwareDelete = false) {
   expect(
     (
       await page.request.post(base + '/execute/UX_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -128,6 +130,7 @@ async function setup(page: Page, disabled = false, rowAwareDelete = false) {
   expect(
     (
       await page.request.post(base + '/execute/UX_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row' },
@@ -139,6 +142,7 @@ async function setup(page: Page, disabled = false, rowAwareDelete = false) {
     expect(
       (
         await page.request.post(base + '/execute/UX_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { YEAR: '2026', OWNER: 'A', SEQ: '2', LABEL: 'before second row' },

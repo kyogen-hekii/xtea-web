@@ -12,7 +12,7 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from '@xtea/storage';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
 import { executionFixture } from '../../../tests/fixtures/execution';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import * as credentials from './owner-credentials';
@@ -395,6 +395,7 @@ test('runtime authentication confines control-plane routes and requires a lifeti
       user: { id: 'alice', role: 'runtime', project: id },
       runtimeLifetime: lifetime,
       protection: 'enforced',
+      ...(store.sessionWorkspaceRootsEnabled && { workspaceLogout: true }),
     });
     expect(JSON.stringify(status)).not.toMatch(/verifier|salt|private password|employeeNumber/);
     for (const invalidCookie of ['xtea-auth=malformed', cookie + '; ' + cookie])
@@ -486,7 +487,13 @@ test('runtime authentication confines control-plane routes and requires a lifeti
         ...(['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? { body: '{}' } : {}),
       });
       const retained = /^\/api\/projects\/[^/]+\/execute\/runs(?:\/|$)/.test(path);
-      const scoped = classifyRuntimeProjectRoute(method, path, id);
+      const scoped = classifyRuntimeProjectRoute(
+        method,
+        path,
+        id,
+        false,
+        store.sessionWorkspaceRootsEnabled,
+      );
       expect(response.status, method + ' ' + path).toBe(retained ? 404 : scoped ? 401 : 403);
       expect(response.headers.get('set-cookie')).toBeNull();
     }
@@ -653,9 +660,7 @@ test('runtime authentication confines control-plane routes and requires a lifeti
     const resetLogin = await userLogin('owner reset');
     expect(resetLogin.status).toBe(200);
     const resetCookie = resetLogin.headers.get('set-cookie')!.split(';')[0]!;
-    expect((await app.request(origin + '/api/auth/logout', json({}, resetCookie))).status).toBe(
-      200,
-    );
+    expect((await testLogout(app.request.bind(app), origin, resetCookie)).status).toBe(200);
     expect(
       (
         await (

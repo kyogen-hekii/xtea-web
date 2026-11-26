@@ -5,7 +5,7 @@ import { expect, test } from 'vite-plus/test';
 import { newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { filterHistoryFixture } from '../../../tests/fixtures/filter-history';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
 import { setupOwner } from './owner-credentials';
@@ -46,16 +46,18 @@ const clientOf = (cookie: string) => {
 test('HTTP-authenticated project identity feeds login, rules, nested scripts and isolated durable R26 histories without opening routes', async () => {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-bound-user-'));
+  // A hostile-looking legacy host adapter must never override a real runtime principal.
+  const store = new ProjectStore(root, () => ({
+    ID: 'forged',
+    Name: 'Wrong',
+    EmployeeNo: 'x',
+    EmailAddress: 'wrong@example.test',
+  }));
+  const sessions = new RuntimeSessions(store);
+  let restarted: ProjectStore | undefined;
+  let restartedSessions: RuntimeSessions | undefined;
   try {
     await setupOwner(root, 'owner', 'owner password');
-    // A hostile-looking legacy host adapter must never override a real runtime principal.
-    const store = new ProjectStore(root, () => ({
-      ID: 'forged',
-      Name: 'Wrong',
-      EmployeeNo: 'x',
-      EmailAddress: 'wrong@example.test',
-    }));
-    const sessions = new RuntimeSessions(store);
     const app = createApp(store, [origin], { runtimeSessions: sessions });
     const owner = await loginOwner(app, 'owner', 'owner password');
     const f = filterHistoryFixture('BoundUser');
@@ -283,17 +285,17 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
       ...pairs('Login', ['alice', 'Alice revised', 'A-007', 'alice-a@example.test']),
       LoginRemembered: 'A',
     });
-    expect((await app.request(origin + '/api/auth/logout', json({}, aBob.cookie))).status).toBe(
-      200,
-    );
+    expect((await testLogout(app.request.bind(app), origin, aBob.cookie)).status).toBe(200);
     expect(() => active(a, aBob.client)).toThrow('認証セッション');
     expect(active(b, bAlice.client).attributes).toMatchObject(pairs('Login', expectedB));
     expect(remembered(a, again.client)).toBe('A');
     await store.closeExecutions();
     sessions.closeRecovery();
-    const restarted = new ProjectStore(root, () => ({ ID: 'forged' }));
-    const restartedApp = createApp(restarted, [origin]);
-    expect(() => restarted.activeApplication(a, again.client)).toThrow('認証セッション');
+    restarted = new ProjectStore(root, () => ({ ID: 'forged' }));
+    restartedSessions = new RuntimeSessions(restarted);
+    const restartedApp = createApp(restarted, [origin], { runtimeSessions: restartedSessions });
+    const reopened = restarted;
+    expect(() => reopened.activeApplication(a, again.client)).toThrow('認証セッション');
     const afterRestart = await login(restartedApp, a, 'alice');
     expect(restarted.activeApplication(a, afterRestart.client).session.attributes).toMatchObject({
       ...pairs('Login', ['alice', 'Alice revised', 'A-007', 'alice-a@example.test']),
@@ -311,6 +313,10 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
       ).status,
     ).toBe(403);
   } finally {
+    await restarted?.closeExecutions();
+    restartedSessions?.closeRecovery();
+    await store.closeExecutions();
+    sessions.closeRecovery();
     rmSync(root, { recursive: true, force: true });
   }
 });

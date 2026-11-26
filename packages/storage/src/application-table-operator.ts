@@ -583,7 +583,9 @@ export function executeTableOperator(
       if (attempt.publicRuntime && !options.independentWrite)
         assertMainWrite(db, document.id, constructorTable, 'TableOperator');
       throw new NativeReadOnlyOperatorWrite(
-        'TableOperator SQL: 読み取り専用DBには更新できません。',
+        options.independentWrite
+          ? `TableOperator: サブDB ${constructorTable.attributes.DB} / ${constructorTable.id} への更新はできません。`
+          : 'TableOperator SQL: 読み取り専用DBには更新できません。',
       );
     }
   }

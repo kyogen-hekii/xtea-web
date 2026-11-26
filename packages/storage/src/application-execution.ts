@@ -194,6 +194,8 @@ import { installSqlReplay } from './application-sql-replay';
 import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
 import {
   installIndependentOperators,
+  installWorkspaceSqlReplay,
+  isIndependentOperatorNativeException,
   type IndependentOperators,
 } from './application-independent-operators';
 import {
@@ -305,6 +307,7 @@ type BorrowedXf000Bridges = Readonly<{
   control: QuickJSHandle;
   dispatch: QuickJSHandle;
   independentSessionOperators?: boolean;
+  workspaceReplay?: boolean;
   evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
 }>;
 
@@ -403,10 +406,11 @@ export function createXf000VmOwner(
         route ? () => refuse('SQL replay') : replay.turn,
         route ? undefined : replay.statementTurn,
       );
-    else if (route)
-      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
-        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
-    else throw new Error('Missing XF000 SQL replay registration.');
+    else if (route) {
+      if (!borrowed?.workspaceReplay)
+        for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
+          vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
+    } else throw new Error('Missing XF000 SQL replay registration.');
 
     const setters = [...bridges];
     if (route) {
@@ -469,6 +473,7 @@ export function createXf000VmOwner(
           !!borrowed,
           !!borrowed?.evaluator,
           !!borrowed?.independentSessionOperators,
+          !!borrowed?.workspaceReplay,
         ),
       ),
       'environment',
@@ -580,7 +585,8 @@ type RetainedCheckResult<T> =
 export type RetainedAggregateAction =
   | { kind: 'save'; input: () => AggregateWrite }
   | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
-  | { kind: 'delete'; input: () => AggregateWrite; confirm: () => Promise<boolean> }
+  | { kind: 'delete'; input: () => AggregateWrite; confirm?: () => Promise<boolean> }
+  | { kind: 'reload' }
   | {
       kind: 'remove';
       source?: string;
@@ -591,6 +597,7 @@ export type RetainedAggregateAction =
 type RetainedAggregateActionResult =
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'declined' }
+  | { kind: 'reloaded'; offer: AppAggregate }
   | { kind: 'refused'; error: StorageError }
   | {
       kind: 'removal';
@@ -610,6 +617,7 @@ type RegisterRetainedCheck = (
   retainAggregate: (
     frame: AggregateFrame,
     isClosing: () => boolean,
+    reload?: (frame: AggregateFrame) => Promise<AggregateFrame | BorrowedReturn>,
   ) => (action: RetainedAggregateAction) => Promise<RetainedAggregateActionResult>;
   close: () => void;
 }>;
@@ -693,7 +701,7 @@ type BorrowedBatchRegistration = Readonly<{
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
-  phase: 'initial-read-more' | 'main';
+  phase: 'initial-read-more' | 'main' | 'read-failure';
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
   message?: string;
@@ -742,6 +750,93 @@ function validateHeaderReadReply<T extends ExecutionReply>(
 
 export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner retired.'));
 
+function validateBorrowedScriptReply(
+  dialog: ScriptDialog & { kind: 'option' | 'input' },
+  input: ExecutionReply,
+): ExecutionReply {
+  const fields = new Map(dialog.fields.map((field) => [field.key, field]));
+  const invalid = () => {
+    throw new StorageError('この画面では実行できない操作です。', 422);
+  };
+  const allowed = new Set([
+    'stepId',
+    'cancel',
+    'values',
+    ...(dialog.kind === 'option' ? ['choice'] : ['inputItems', 'action', 'source']),
+  ]);
+  if (Object.keys(input).some((key) => !allowed.has(key))) return invalid();
+  if (dialog.kind === 'option') {
+    if (
+      Object.keys(input.values).length ||
+      (input.cancel
+        ? input.choice !== undefined
+        : !Number.isInteger(input.choice) ||
+          input.choice! < 0 ||
+          input.choice! >= dialog.options.length)
+    )
+      return invalid();
+    return input;
+  }
+  if (input.action === 'inputPrompt') {
+    const field = fields.get(input.source ?? '');
+    if (
+      !field?.prompt ||
+      field.promptDiagnostic ||
+      !field.editable ||
+      field.area === -1 ||
+      input.cancel
+    )
+      return invalid();
+  } else if (input.action || input.source !== undefined) return invalid();
+  const supplied = { ...input.values };
+  for (const [key, index] of Object.entries(input.inputItems ?? {})) {
+    const field = fields.get(key);
+    if (
+      !field ||
+      field.type !== 'LISTBOX' ||
+      !Number.isInteger(index) ||
+      index < -1 ||
+      index >= field.items.length ||
+      (index === -1 && field.items.length)
+    )
+      return invalid();
+    const item = index < 0 ? null : field.items[index]!.value;
+    const current =
+      field.itemIndex ??
+      field.items.findIndex(({ value }) => isDeepStrictEqual(value, field.value));
+    if ((!field.editable || field.area === -1) && current !== index) return invalid();
+    if (Object.hasOwn(supplied, key) && !isDeepStrictEqual(supplied[key], item)) return invalid();
+    supplied[key] = item;
+  }
+  for (const [key, value] of Object.entries(supplied)) {
+    const field = fields.get(key);
+    if (
+      !field ||
+      ((!field.editable || field.area === -1) && !isDeepStrictEqual(value, field.value))
+    )
+      return invalid();
+  }
+  const values = Object.fromEntries(
+    dialog.fields.map((field) => {
+      try {
+        return [
+          field.key,
+          field.editable && field.area !== -1
+            ? validateInputFieldValue(
+                field,
+                Object.hasOwn(supplied, field.key) ? supplied[field.key] : field.value,
+                input.cancel,
+              )
+            : field.value,
+        ];
+      } catch (error) {
+        throw new StorageError((error as Error).message, 422, field.key);
+      }
+    }),
+  );
+  return { ...input, values };
+}
+
 export type BorrowedXf000Options = Readonly<{
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
@@ -754,8 +849,15 @@ export type BorrowedXf000Options = Readonly<{
   ) => TableOperatorConstruction;
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** The retained HTTP list delivers an initial read failure on the first query/reply. */
+  retainInitialSelectionFault?: true;
   /** Host-only report owner admission; never selected by ScriptExecution. */
   reports?: true;
+  dialog?: (turn: {
+    stepId: string;
+    dialog: ScriptDialog & { kind: 'input' | 'option' };
+    admit: (reply: ExecutionReply) => ExecutionReply;
+  }) => Promise<ExecutionReply>;
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
   header?: (
     turn: Readonly<{
@@ -1414,6 +1516,112 @@ export class BorrowedXf000Execution {
     }
   }
 
+  async #dialogWait(
+    frame: BorrowedFrame,
+    dialog: ScriptDialog & { kind: 'input' | 'option' },
+    validate: (reply: ExecutionReply) => ExecutionReply,
+  ) {
+    const present = this.#options.dialog;
+    if (!present) throw unportedBorrow('dialog');
+    const { coordinator } = this.#options;
+    const stepId = randomUUID();
+    const waiting = coordinator.wait(frame.owner, { stepId });
+    if (waiting.kind !== 'waiting') throw this.#outcomeError('dialog wait', waiting);
+    const resume = () => coordinator.resume(frame.owner, { stepId, epoch: waiting.retained.epoch });
+    let admitted = false;
+    try {
+      const reply = await present({
+        stepId,
+        dialog: structuredClone(dialog),
+        admit: (input) => {
+          if (input.stepId !== stepId || admitted)
+            throw new StorageError('この入力要求は終了しています。', 409);
+          const reply = validate(input);
+          this.#options.authorize('dispatch', frame.functionId);
+          const resumed = resume();
+          if (resumed.kind === 'refused')
+            throw new StorageError('この入力要求は終了しています。', 409);
+          if (resumed.kind !== 'resumed') throw this.#outcomeError('dialog resume', resumed);
+          admitted = true;
+          return reply;
+        },
+      });
+      if (!admitted) throw new Error('Borrowed dialog resolved without admission.');
+      return reply;
+    } catch (cause) {
+      if (cause === retireBorrowedWait) throw cause;
+      const error = this.#terminal(cause);
+      if (!admitted) {
+        const resumed = resume();
+        if (resumed.kind === 'resumed') this.#failFrame(frame, error);
+        else if (resumed.kind === 'terminal') this.#outcomeError('dialog wait failure', resumed);
+      }
+      throw error;
+    }
+  }
+
+  async #scriptDialog(frame: BorrowedFrame, payload: unknown) {
+    const parsed = scriptDialogSchema.safeParse(payload);
+    if (!parsed.success)
+      throw terminalHostError(new Error('未対応または不正なダイアログ定義です。'));
+    const dialog: ScriptDialog & { kind: 'input' | 'option' } = parsed.data;
+    const { document } = this.#options;
+    for (const field of dialog.fields) {
+      if (!field.prompt) continue;
+      try {
+        recordPromptFunction(document, inputPromptCall(field, dialog.fields));
+      } catch (error) {
+        field.promptDiagnostic = error instanceof Error ? error.message : String(error);
+      }
+    }
+    const values = () => Object.fromEntries(dialog.fields.map(({ key, value }) => [key, value]));
+    const indexes = () =>
+      Object.fromEntries(
+        dialog.fields
+          .filter(({ type }) => type === 'LISTBOX')
+          .map((field) => [
+            field.key,
+            field.itemIndex ??
+              field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value)),
+          ]),
+      );
+    for (;;) {
+      const reply = await this.#dialogWait(frame, dialog, (input) =>
+        validateBorrowedScriptReply(dialog, input),
+      );
+      if (dialog.kind === 'option') return { cancel: reply.cancel, choice: reply.choice };
+      for (const field of dialog.fields) {
+        const previous = field.value;
+        field.value = reply.values[field.key];
+        if (field.type === 'LISTBOX')
+          field.itemIndex =
+            reply.inputItems?.[field.key] ??
+            (isDeepStrictEqual(previous, field.value) && field.itemIndex !== undefined
+              ? field.itemIndex
+              : field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value)));
+      }
+      if (reply.cancel || reply.action !== 'inputPrompt')
+        return { cancel: reply.cancel, values: values(), inputItems: indexes() };
+      const field = dialog.fields.find(({ key }) => key === reply.source)!;
+      const call = inputPromptCall(field, dialog.fields);
+      try {
+        const child = await this.#invoke(
+          call.functionId,
+          () => inputPromptParameters(call, dialog.fields),
+          frame,
+        );
+        this.#authorize('dispatch', frame.functionId);
+        dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
+        if (child.returnMap.RETURN_TO === 'MENU')
+          return { cancel: true, values: values(), inputItems: indexes() };
+      } catch (error) {
+        if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+        dialog.message =
+          '候補の呼出を終了しました: ' + (error instanceof Error ? error.message : String(error));
+      }
+    }
+  }
+
   #returnBorrow(frame: BorrowedFrame) {
     const returned = this.#options.coordinator.retire(frame.owner);
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
@@ -1554,14 +1762,21 @@ export class BorrowedXf000Execution {
           closing = true;
         },
       );
-      const load = () =>
-        loadBorrowedAggregateAsync(db, rules, fn.id, key, {
-          isClosing: () => closing,
-          onFault: (error) => {
-            this.#rewind(frame);
-            rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+      const load = (prior?: RecordValues) =>
+        loadBorrowedAggregateAsync(
+          db,
+          rules,
+          fn.id,
+          key,
+          {
+            isClosing: () => closing,
+            onFault: (error) => {
+              this.#rewind(frame);
+              rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+            },
           },
-        });
+          prior,
+        );
       let loaded;
       let keyMessage = '編集する見出しのキーを指定してください。';
       let entered: RecordValues = {};
@@ -1670,9 +1885,28 @@ export class BorrowedXf000Execution {
       if (loaded.kind !== 'loaded' || closing) return readResult();
       const { snapshot } = loaded;
       const aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
-      const act = retained.retainAggregate(aggregate, () => closing);
+      const act = retained.retainAggregate(
+        aggregate,
+        () => closing,
+        async (prior) => {
+          const detail = document.tables.find(({ id }) => id === fn.details[0]?.table)!;
+          const release = rules.retainReadScopes(
+            prior.snapshot.rows.map(({ values }) => ({ table: detail, scope: values })),
+          );
+          try {
+            const loaded = await load(prior.snapshot.header.values);
+            if (loaded.kind === 'not-found' && !closing)
+              rules.mergeReturnMap({ RETURN_CODE: '01' });
+            if (loaded.kind !== 'loaded' || closing) return readResult();
+            return new AggregateFrame(db, fn.id, key, { rules, snapshot: loaded.snapshot });
+          } finally {
+            release();
+          }
+        },
+      );
       let draft: AggregateWrite | undefined,
-        message = '';
+        message = '',
+        closeOnly = false;
       let offer: AppAggregate = aggregate.restore();
       for (;;) {
         const stepId = randomUUID();
@@ -1690,7 +1924,11 @@ export class BorrowedXf000Execution {
             fields: [],
             previews: {},
             choices: { header: {}, details: {} },
-            operations: aggregateOperations(document, fn, input),
+            operations: closeOnly
+              ? { save: false, check: false, add: false, remove: false, delete: false }
+              : aggregateOperations(document, fn, input),
+            buttons: aggregateButtons(document, fn, input),
+            closingAfterDeleteVeto: closeOnly || undefined,
             removalApproval: true,
             ...(draft && { input: draft }),
           },
@@ -1698,14 +1936,42 @@ export class BorrowedXf000Execution {
         this.#authorize('dispatch', fn.id);
         const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
         if (resumed.kind !== 'resumed') throw this.#outcomeError('aggregate resume', resumed);
-        const result = await act(action);
+        let result: RetainedAggregateActionResult;
+        if (action.kind === 'delete' && !action.confirm) {
+          const confirm = {
+            kind: 'option' as const,
+            title: '見出し削除の確認',
+            message: '削除予定の明細と見出しを削除しますか？残る参照がある場合は削除できません。',
+            options: ['削除する', '削除しない'],
+            fields: [],
+          };
+          const choice = await this.#dialogWait(frame, confirm, (reply) =>
+            validateBorrowedScriptReply(confirm, reply),
+          );
+          result =
+            choice.cancel || choice.choice !== 0
+              ? { kind: 'declined' }
+              : await act({ ...action, confirm: async () => true });
+        } else result = await act(action);
         if (result.kind === 'closed') return result.result;
-        message = 'error' in result ? (result.error?.message ?? '') : '';
+        message =
+          result.kind === 'declined'
+            ? '削除を取り消しました。'
+            : 'error' in result
+              ? (result.error?.message ?? '')
+              : '';
+        if (result.kind === 'reloaded') {
+          draft = undefined;
+          offer = result.offer;
+        }
         if (result.kind === 'removal') {
           offer = result.offer;
           draft = result.input;
         }
-        if (result.kind === 'vetoed') offer = result.offer;
+        if (result.kind === 'vetoed') {
+          offer = result.offer;
+          closeOnly = result.closeOnly;
+        }
       }
     } finally {
       retained.close();
@@ -1841,7 +2107,7 @@ export class BorrowedXf000Execution {
           active = false;
         }
       },
-      retainAggregate: (aggregate, isClosing) => {
+      retainAggregate: (aggregate, isClosing, reload) => {
         idle();
         if (
           aggregateRetained ||
@@ -1864,10 +2130,24 @@ export class BorrowedXf000Execution {
                   ? 'CHECK'
                   : action.kind === 'remove'
                     ? 'REMOVE_ROW'
-                    : 'DELETE',
+                    : action.kind === 'reload'
+                      ? 'RELOAD'
+                      : 'DELETE',
             );
           active = true;
           try {
+            if (action.kind === 'reload') {
+              if (!reload) throw unportedBorrow('retained XF310 reload');
+              this.#authorize('dispatch', fn.id);
+              this.#manual(bound, authorizeConnection);
+              const refreshed = await reload(aggregate);
+              if (!(refreshed instanceof AggregateFrame)) {
+                aggregateEnded = true;
+                return { kind: 'closed', result: refreshed };
+              }
+              aggregate = refreshed;
+              return { kind: 'reloaded', offer: aggregate.restore() };
+            }
             const result =
               action.kind === 'remove' || action.kind === 'check'
                 ? await this.#retainedRemove(
@@ -1918,7 +2198,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Exclude<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
+    action: Exclude<RetainedAggregateAction, { kind: 'remove' | 'check' | 'reload' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -1954,6 +2234,8 @@ export class BorrowedXf000Execution {
     if (action.kind === 'exit' || action.kind === 'menu')
       return close(action.kind === 'menu' ? { RETURN_TO: 'MENU' } : undefined);
     if (action.kind === 'delete') {
+      if (!action.confirm)
+        throw terminalHostError(new Error('Retained DELETE requires confirmation.'));
       const confirmed = await action.confirm();
       authorize();
       if (!confirmed) return { kind: 'declined' };
@@ -3087,6 +3369,8 @@ export class BorrowedXf000Execution {
             case 'rollback':
               this.#rewind(bound);
               return null;
+            case 'dialog':
+              return await this.#scriptDialog(bound, args[0]);
             case 'cancel':
               cancelled = true;
               append(this.#logs, String(args[0] ?? ''));
@@ -3698,6 +3982,7 @@ export class BorrowedXf000Execution {
     let nextOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
+    let initialReadFault = false;
     const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
     const mode = xf100 ? xf100SelectionMode(fn) : 'none';
     const clearOffers = () => {
@@ -3913,6 +4198,10 @@ export class BorrowedXf000Execution {
             withView(assertTransactionCheckpointAllowed);
             this.#rewind(frame);
             rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+            if (xf100 && !shown && this.#options.retainInitialSelectionFault) {
+              initialReadFault = true;
+              append(this.#logs, error.message);
+            }
             clearOffers();
             page = lastQuery = undefined;
           } else if (error instanceof StorageError && error.status === 422 && !hidden) {
@@ -3935,7 +4224,7 @@ export class BorrowedXf000Execution {
         offers.clear();
         if (!firstReadMore) {
           const maps = snapshot();
-          if (!canPresent(maps)) return maps;
+          if (!initialReadFault && !canPresent(maps)) return maps;
           for (const row of page?.records ?? [])
             if (liveOffer(row)) offers.set(rowKey(row.key), row);
           if (
@@ -3948,7 +4237,7 @@ export class BorrowedXf000Execution {
             if (row && !deferAuto) return await close(row);
             if (row) autoSelection = { key: row.key, revision: row.revision };
           }
-          if (!shown) {
+          if (!shown && !initialReadFault) {
             hidden = false;
             shown = true;
           }
@@ -3963,7 +4252,11 @@ export class BorrowedXf000Execution {
             structuredClone({
               functionId: fn.id,
               stepId,
-              phase: firstReadMore ? 'initial-read-more' : 'main',
+              phase: initialReadFault
+                ? 'read-failure'
+                : firstReadMore
+                  ? 'initial-read-more'
+                  : 'main',
               metadata,
               page,
               message,
@@ -3987,7 +4280,7 @@ export class BorrowedXf000Execution {
         }
         const resumed = coordinator.resume(frame.owner, waiting);
         if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
-        if (reply.action === 'close') return await close();
+        if (initialReadFault || reply.action === 'close') return await close();
         if (reply.action === 'search') {
           const { operationId } = reply;
           if (typeof operationId !== 'string' || !operationId || operationId.length > 256)
@@ -4288,9 +4581,11 @@ export class BorrowedXf000Execution {
     vm.runtime.setMaxStackSize(256 * 1024);
     let deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     let hostPending = false;
+    let dialogRetired = false;
     const checkpointRetired = () =>
-      this.#retiredCheckpoint !== undefined &&
-      (!this.#rootFinished || this.#retiredCheckpoint === frame.owner);
+      dialogRetired ||
+      (this.#retiredCheckpoint !== undefined &&
+        (!this.#rootFinished || this.#retiredCheckpoint === frame.owner));
     vm.runtime.setInterruptHandler(
       () => !hostPending && (checkpointRetired() || Date.now() > deadline),
     );
@@ -4343,7 +4638,7 @@ export class BorrowedXf000Execution {
       if (protectedRead) {
         using match = vm.unwrapResult(vm.callFunction(protectedRead, vm.undefined, error));
         if (vm.typeof(match) === 'string')
-          throw this.#terminal(new StorageError(vm.getString(match), 422));
+          throw this.#terminal(new ProtectedFieldReadError(vm.getString(match)));
       }
       const detail = errorReader && readGuestError(vm, errorReader, error);
       if (detail?.name === 'InternalError' || Date.now() > deadline)
@@ -4555,23 +4850,20 @@ export class BorrowedXf000Execution {
                     )
                   : undefined;
               try {
+                return wire(nativeEvaluator.request(input));
+              } catch (error) {
+                if (isTerminalHostError(error) || !(error instanceof ProtectedFieldReadError))
+                  throw error;
+                const exception = vm.newError(error.message);
                 try {
-                  return wire(nativeEvaluator.request(input));
-                } catch (error) {
-                  // Match legacy: a denied field reveals no value and is terminal only
-                  // if this exact host-created error escapes the authored rule.
-                  if (!(error instanceof ProtectedFieldReadError)) throw error;
-                  const exception = vm.newError(error.message);
-                  try {
-                    using message = vm.newString(error.message);
-                    vm.unwrapResult(
-                      vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
-                    ).dispose();
-                    return { error: exception };
-                  } catch (registrationError) {
-                    exception.dispose();
-                    throw registrationError;
-                  }
+                  using message = vm.newString(error.message);
+                  vm.unwrapResult(
+                    vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+                  ).dispose();
+                  return { error: exception };
+                } catch (registrationError) {
+                  exception.dispose();
+                  throw registrationError;
                 }
               } finally {
                 release?.();
@@ -4606,8 +4898,19 @@ export class BorrowedXf000Execution {
       using adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
         this.#terminal(adapterTransferError(vm, error));
       });
+      const operatorHost = (work: () => QuickJSHandle) => {
+        try {
+          guard();
+          return work();
+        } catch (error) {
+          if (error instanceof IndependentNativeException) throw error.error;
+          if (isIndependentOperatorNativeException(error) && !isTerminalHostError(error))
+            throw error;
+          throw this.#terminal(error);
+        }
+      };
       using borrowed = vm.newFunction('__borrowedXf000', (request) =>
-        host(() => {
+        operatorHost(() => {
           const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedRequest;
           switch (input.action) {
             case 'construct': {
@@ -4636,17 +4939,12 @@ export class BorrowedXf000Execution {
                 this.#manual(frame, (view) => {
                   const { request } = input;
                   if (!request.renderSql && !request.resolveTable) {
-                    try {
-                      const result = executeWorkspaceOperator(view, {
-                        input: request,
-                        functionId: fn.id,
-                        statement: { notice: appendLog },
-                      });
-                      if (result !== undefined) return result;
-                    } catch (error) {
-                      if (error instanceof IndependentNativeException) throw error.error;
-                      throw error;
-                    }
+                    const result = executeWorkspaceOperator(view, {
+                      input: request,
+                      functionId: fn.id,
+                      statement: { notice: appendLog },
+                    });
+                    if (result !== undefined) return result;
                   }
                   const turn = frame.statements?.turn;
                   if (!turn)
@@ -4719,6 +5017,10 @@ export class BorrowedXf000Execution {
                   input.args[2] as MapTransfer,
                 );
                 break;
+              case 'dialog':
+                if (modalReturned) throw unportedBorrow('detached timer dialog');
+                result = await this.#scriptDialog(frame, input.args[0]);
+                break;
               case 'commit':
                 await this.#commit(frame);
                 break;
@@ -4747,6 +5049,16 @@ export class BorrowedXf000Execution {
             deadline += Date.now() - began;
             return wire(result);
           } catch (error) {
+            if (error === retireBorrowedWait) {
+              dialogRetired = true; // Asyncify must not resume guest catch/finally.
+              const retired = coordinator.retire(frame.owner);
+              if (
+                retired.kind !== 'returned' &&
+                !(retired.kind === 'refused' && retired.reason === 'stale')
+              )
+                throw this.#retirementFailure(retired);
+              throw error;
+            }
             if (error instanceof NativeFunctionDispatchError) {
               if (input.action !== 'call') throw error;
               // Use the VM only after Asyncify returns to its own guest stack.
@@ -4760,7 +5072,8 @@ export class BorrowedXf000Execution {
         })();
       });
       const independent = this.#independentFor(() => frame);
-      if (independent)
+      const independentReplay =
+        independent &&
         installIndependentOperators(
           vm,
           independent,
@@ -4779,6 +5092,26 @@ export class BorrowedXf000Execution {
             }
           },
           appendLog,
+        );
+      if (independent && evaluators)
+        installWorkspaceSqlReplay(
+          vm,
+          operatorHost,
+          document,
+          fn.id,
+          (work) => this.#manual(frame, work),
+          (input, replay, replayInputs) =>
+            this.#manual(frame, (view) => {
+              const result = executeWorkspaceOperator(view, {
+                input,
+                functionId: fn.id,
+                statement: { notice: appendLog, replay, replayInputs },
+              });
+              if (result === undefined) throw new Error('No registered workspace replay lane.');
+              return result;
+            }),
+          independentReplay,
+          (input) => evaluators.diagnostic(input),
         );
       boot = createXf000VmOwner(
         vm,
@@ -4815,6 +5148,7 @@ export class BorrowedXf000Execution {
           control,
           dispatch: borrowed,
           independentSessionOperators: !!independent,
+          workspaceReplay: !!independent && !!evaluators,
           evaluator: nativeEvaluator
             ? { request: evaluator, compile: evaluatorCompile }
             : undefined,
@@ -4989,8 +5323,8 @@ export class BorrowedXf000Execution {
       try {
         evaluators?.close();
       } finally {
-        protectedRead?.dispose();
         errorReader?.dispose();
+        protectedRead?.dispose();
         boot?.close?.dispose();
         boot?.command.dispose();
         vm.dispose();

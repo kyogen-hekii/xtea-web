@@ -60,7 +60,7 @@ test('RV-08 numbered IMAGE waits read inventory/resolve/download without replayi
       : [],
   });
   const before = snapshot();
-  const app = createApp(store, ['http://localhost']);
+  const app = createApp(store, ['http://localhost'], 'legacy');
   const base = '/api/projects/' + id;
   const cookie = (await app.request(base + '/execute')).headers.get('set-cookie')!.split(';')[0]!;
   const state = await (

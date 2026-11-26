@@ -29,7 +29,15 @@ import {
   RuntimeTimerStopContext,
   RuntimeAncestorTimerStopContext,
 } from './components';
-import { errorMessage } from './api';
+import {
+  CheckpointConflictError,
+  ListClosedError,
+  errorMessage,
+  readResponse,
+  checkpointConflict,
+  checkpointRetry,
+  type CheckpointRetry,
+} from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
 import { ExecutionLog, ExecutionMessage } from './ExecutionMessage';
@@ -89,6 +97,20 @@ function validStartResponse(value: unknown, functionId: string): value is Execut
     return false;
   return true;
 }
+function checkpointRunResponse(
+  status: number,
+  data: unknown,
+  path: string,
+  current?: ExecutionState,
+) {
+  if (status !== 409 || !current || !path.startsWith(`/runs/${current.id}/`)) return false;
+  return (
+    validStartResponse(data, current.functionId) &&
+    data.id === current.id &&
+    !!checkpointConflict(data.checkpointConflict)
+  );
+}
+
 export function inputDraftKey(project: string, run: string, pending: InputDraftPending) {
   return `xtea-input:${project}:${run}:${pending.stepId}`;
 }
@@ -164,6 +186,7 @@ export function ScriptLauncher({
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
   const [approvalParent, setApprovalParent] = useState<ExecutionState['pending']>();
   const [busy, setBusy] = useState(!!initialState || autoStart || autoConsole);
+  const retryDelivery = useRef<{ runId: string; input: CheckpointRetry }>(undefined);
   const [error, setError] = useState('');
   const [recoveryError, setRecoveryError] = useState('');
   const [outputMessage, setOutputMessage] = useState('');
@@ -265,6 +288,7 @@ export function ScriptLauncher({
       });
       const data = await response.json();
       if (!response.ok) {
+        if (checkpointRunResponse(response.status, data, path, current.current)) return data;
         if (response.status === 409) {
           const recovered = await recoverTerminalAggregateChild(base, path, current.current);
           if (recovered) return recovered;
@@ -326,6 +350,7 @@ export function ScriptLauncher({
       if (signal?.aborted) throw Error('通信を中止しました。');
       assertRuntimeFetchActive(fetcher);
       if (!response.ok) {
+        if (checkpointRunResponse(response.status, data, path, current.current)) return data;
         if (!isStart && response.status === 409) {
           const recovered = await recoverTerminalAggregateChild(
             base,
@@ -473,6 +498,7 @@ export function ScriptLauncher({
           },
     );
     if (
+      !next.checkpointConflict &&
       (['completed', 'cancelled'].includes(next.status) ||
         (renderScope.role === 'runtime' && next.status === 'failed')) &&
       finished.current !== next.id
@@ -603,7 +629,7 @@ export function ScriptLauncher({
     }
   }
   async function act(path: string, method: string, body: unknown) {
-    if (busy) return;
+    if (busy || current.current?.checkpointConflict) return;
     const reply = body as Partial<ExecutionReply> | undefined;
     const dialog = current.current?.pending?.dialog;
     const binaryReads =
@@ -640,6 +666,28 @@ export function ScriptLauncher({
       receive(await request(path, method, body));
     } catch (error) {
       if (mounted.current) setError(errorMessage(error));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+  async function retryRunCheckpoint() {
+    const run = current.current;
+    const conflict = checkpointConflict(run?.checkpointConflict);
+    if (!run || !conflict || busy) return;
+    let delivery = retryDelivery.current;
+    if (delivery?.runId !== run.id || delivery.input.checkpointId !== conflict.checkpointId) {
+      delivery = { runId: run.id, input: checkpointRetry(conflict) };
+      retryDelivery.current = delivery;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const next = await request(`/runs/${run.id}/checkpoint/retry`, 'POST', delivery.input);
+      if (current.current?.id !== run.id) return;
+      retryDelivery.current = undefined;
+      receive(next);
+    } catch (cause) {
+      if (mounted.current) setError(errorMessage(cause));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -897,7 +945,23 @@ export function ScriptLauncher({
       });
       const data = await response.json();
       assertRuntimeFetchActive(fetcher);
-      if (!response.ok) throw new Error(data.error ?? '候補を読み込めませんでした。');
+      if (!response.ok) {
+        if (data?.kind === 'closed')
+          throw new ListClosedError(data.error ?? '候補の読取を終了しました。');
+        if (data?.kind !== 'checkpoint-conflict')
+          throw new Error(data.error ?? '候補を読み込めませんでした。');
+        try {
+          await readResponse({ ok: false, json: async () => data });
+        } catch (cause) {
+          if (cause instanceof CheckpointConflictError) {
+            // The query projection has no execution state. Observe the same run;
+            // do not re-send the query or submit another reply to its held step.
+            const next = await request('/runs/' + state?.id, 'GET');
+            if (next.checkpointConflict?.checkpointId === cause.checkpointId) receive(next);
+          }
+          throw cause;
+        }
+      }
       const queriedSelection = pending?.dialog.kind === 'selection' ? pending.dialog : undefined;
       const queriedFunction = document.functions.find(
         (item) => item.id === queriedSelection?.functionId,
@@ -1069,6 +1133,21 @@ export function ScriptLauncher({
       </button>
     </div>
   );
+  if (state?.checkpointConflict)
+    return (
+      <div className="function-runtime script-launcher">
+        <Notice>{state.checkpointConflict.message}</Notice>
+        {error && <Notice>{error}</Notice>}
+        <button
+          className="button secondary"
+          type="button"
+          disabled={busy}
+          onClick={() => void retryRunCheckpoint()}
+        >
+          保存の再試行を要求
+        </button>
+      </div>
+    );
   const content = (
     <div className="function-runtime script-launcher">
       {(!embedded || !!state?.console) && startWarning}

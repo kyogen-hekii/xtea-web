@@ -6947,10 +6947,11 @@ export async function loadBorrowedAggregateAsync(
   functionId: string,
   key: RecordValues,
   native: NativeAggregateLoad,
+  retainedHeader?: RecordValues,
 ) {
   const result = await runRuleStepsAsync(
     rules,
-    loadAggregateSteps(db, rules, functionId, key, undefined, undefined, native),
+    loadAggregateSteps(db, rules, functionId, key, retainedHeader, undefined, native),
   );
   if (result === NO_HEADER_ROW) return { kind: 'not-found' } as const;
   if (!result) return { kind: 'closed' } as const;

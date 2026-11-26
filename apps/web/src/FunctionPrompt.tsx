@@ -37,7 +37,14 @@ import {
   type ScriptParameters,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { useApi, readResponse, errorMessage, ListClosedError } from './api';
+import {
+  directListRequest,
+  useApi,
+  readResponse,
+  errorMessage,
+  ListClosedError,
+  useWorkspaceReadRecovery,
+} from './api';
 import { Loading, Modal, Notice } from './components';
 import { ExecutionMessage } from './ExecutionMessage';
 import { MetadataFilters } from './MetadataFilters';
@@ -287,6 +294,7 @@ export function FunctionPrompt({
   const [error, setError] = useState('');
   const [selectedRows, setSelectedRows] = useState(selected);
   const delivery = useRef(0);
+  const workspaceRead = useWorkspaceReadRecovery();
   const continuation = useRef<number | undefined>(undefined);
   const [continuing, setContinuing] = useState(false);
   const beginContinuation = () => {
@@ -347,34 +355,31 @@ export function FunctionPrompt({
         filters: filterKey,
         parameters: parameterKey,
       };
-      void (
-        loadPage
-          ? loadPage(query, multiple ? selectedRows : undefined)
-          : api.api.projects[':id'].execute[':functionId'].records
-              .$get({
-                param: { id, functionId: fn.id },
-                query,
-              })
-              .then(readResponse)
-      )
-        .then((value) => {
-          if (live && generation === delivery.current) {
-            setPage(value);
-            if (
-              multiple &&
-              onSelectRows &&
-              fn.attributes.ProcessRowIfOnlyOne === 'T' &&
-              !value.hasMore &&
-              value.records.length === 1
-            )
-              setSelectedRows([
-                { key: value.records[0]!.key, revision: value.records[0]!.revision },
-              ]);
-          }
-        })
-        .catch((error) => {
-          if (live) listError(error, generation);
-        });
+      const active = () => live && generation === delivery.current;
+      const accept = (value: AppPage) => {
+        if (!active()) return;
+        setError('');
+        setPage(value);
+        if (
+          multiple &&
+          onSelectRows &&
+          fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+          !value.hasMore &&
+          value.records.length === 1
+        )
+          setSelectedRows([{ key: value.records[0]!.key, revision: value.records[0]!.revision }]);
+      };
+      const refuse = (error: unknown) => {
+        if (active()) listError(error, generation);
+      };
+      if (loadPage) void loadPage(query, multiple ? selectedRows : undefined).then(accept, refuse);
+      else
+        void workspaceRead.run(
+          directListRequest({ param: { id, functionId: fn.id }, query }, api),
+          accept,
+          refuse,
+          active,
+        );
     }, 180);
     cancelQuery.current = cancel;
     return () => {
@@ -402,7 +407,8 @@ export function FunctionPrompt({
   // A retained query advances the server step. Its debounce interval is already
   // pending work: an enabled close can otherwise lose its click as the query
   // starts and disables/replaces the control. Keep search typing available.
-  const actionsBusy = busy || continuing || (!!loadPage && searched && !page && !error);
+  const actionsBusy =
+    busy || continuing || workspaceRead.retrying || (!!loadPage && searched && !page && !error);
   const actions = buttons ?? listButtons(document, fn);
   const buttonKeys = listButtonKeys(document, fn);
   const actionDisabled = (button: HeaderDialog['buttons'][number]) =>
@@ -551,6 +557,7 @@ export function FunctionPrompt({
           }}
         />
         {error && <Notice>{error}</Notice>}
+        {workspaceRead.button}
         {prepared.error && <Notice>{prepared.error}</Notice>}
         {metadata?.diagnostic && !page && <Notice>{metadata.diagnostic}</Notice>}
         {externalError && <Notice>{externalError}</Notice>}
@@ -761,10 +768,19 @@ export function FunctionPrompt({
                       more: true,
                       readAll: true,
                     };
-                    const next = loadPage
-                      ? await loadPage(query, multiple ? selectedRows : undefined)
-                      : await api.api.projects[':id'].execute[':functionId'].records
-                          .$get({
+                    const active = () => generation === delivery.current;
+                    const accept = (next: AppPage) => {
+                      if (!active()) return;
+                      setError('');
+                      setPage(next);
+                      setOffset(next.offset);
+                    };
+                    if (loadPage)
+                      accept(await loadPage(query, multiple ? selectedRows : undefined));
+                    else
+                      await workspaceRead.run(
+                        directListRequest(
+                          {
                             param: { id, functionId: fn.id },
                             query: {
                               ...query,
@@ -772,11 +788,13 @@ export function FunctionPrompt({
                               more: 'true',
                               readAll: 'true',
                             },
-                          })
-                          .then(readResponse);
-                    if (generation !== delivery.current) return;
-                    setPage(next);
-                    setOffset(next.offset);
+                          },
+                          api,
+                        ),
+                        accept,
+                        (cause) => listError(cause, generation),
+                        active,
+                      );
                   } catch (error) {
                     listError(error, generation);
                   } finally {
@@ -815,42 +833,53 @@ export function FunctionPrompt({
                       offset: page.readCount ?? 0,
                       more,
                     };
-                    const next = loadPage
-                      ? await loadPage(query, multiple ? selectedRows : undefined)
-                      : await api.api.projects[':id'].execute[':functionId'].records
-                          .$get({
+                    const active = () => generation === delivery.current;
+                    const accept = (next: AppPage) => {
+                      if (!active()) return;
+                      setError('');
+                      if (
+                        multiple &&
+                        onSelectRows &&
+                        fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+                        !next.hasMore &&
+                        next.records.length === 1
+                      )
+                        setSelectedRows([
+                          { key: next.records[0]!.key, revision: next.records[0]!.revision },
+                        ]);
+                      if (next.pagedRead) setOffset(next.offset);
+                      setPage(
+                        loadPage || next.pagedRead
+                          ? next
+                          : more
+                            ? {
+                                ...next,
+                                records: [...page.records, ...next.records],
+                                readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
+                                offset: 0,
+                              }
+                            : { ...page, hasMore: false },
+                      );
+                    };
+                    if (loadPage)
+                      accept(await loadPage(query, multiple ? selectedRows : undefined));
+                    else
+                      await workspaceRead.run(
+                        directListRequest(
+                          {
                             param: { id, functionId: fn.id },
                             query: {
                               ...query,
                               offset: String(query.offset),
                               more: more ? 'true' : 'false',
                             },
-                          })
-                          .then(readResponse);
-                    if (generation !== delivery.current) return;
-                    if (
-                      multiple &&
-                      onSelectRows &&
-                      fn.attributes.ProcessRowIfOnlyOne === 'T' &&
-                      !next.hasMore &&
-                      next.records.length === 1
-                    )
-                      setSelectedRows([
-                        { key: next.records[0]!.key, revision: next.records[0]!.revision },
-                      ]);
-                    if (next.pagedRead) setOffset(next.offset);
-                    setPage(
-                      loadPage || next.pagedRead
-                        ? next
-                        : more
-                          ? {
-                              ...next,
-                              records: [...page.records, ...next.records],
-                              readCount: (page.readCount ?? 0) + (next.readCount ?? 0),
-                              offset: 0,
-                            }
-                          : { ...page, hasMore: false },
-                    );
+                          },
+                          api,
+                        ),
+                        accept,
+                        (cause) => listError(cause, generation),
+                        active,
+                      );
                   } catch (error) {
                     listError(error, generation);
                   } finally {

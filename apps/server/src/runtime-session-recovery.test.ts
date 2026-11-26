@@ -27,7 +27,7 @@ import {
   sessionFor,
   workspaceDiscardFixture,
 } from '../../../tests/fixtures/workspace-discard';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { createApp } from './app';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
@@ -2017,9 +2017,7 @@ test('owner revocation while attestation acquires a replacement lock cannot auth
       post({ revision: status.revision, confirm: true }, owner.cookie),
     );
     await started;
-    expect((await h.app.request(origin + '/api/auth/logout', post({}, owner.cookie))).status).toBe(
-      200,
-    );
+    expect((await testLogout(h.app.request.bind(h.app), origin, owner.cookie)).status).toBe(200);
     release();
     expect((await pending).status).toBe(409);
     spy.mockRestore();

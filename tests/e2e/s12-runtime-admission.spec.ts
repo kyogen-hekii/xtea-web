@@ -10,6 +10,7 @@ import { rowAdditionFixture } from '../fixtures/detail-row-add';
 import { recordImagesFixture } from '../fixtures/r14-record-images';
 import { reportFixture } from '../fixtures/report-pdf';
 import { inspectPdf } from '../fixtures/pdf-inspection';
+import { recordSeedHeaders } from './support/record-seed';
 import { runtimePreloadFixture } from '../fixtures/runtime-preload';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { aggregateNumberingDeleteFixture } from '../fixtures/aggregate-numbering-delete';
@@ -127,6 +128,7 @@ async function restoredAggregate(
   const seeded = await page.request.post(
     project.base + '/execute/' + f.header.id + '_CRUD/records',
     {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
     },
   );
@@ -149,17 +151,22 @@ async function restoredAggregate(
   );
   expect(requested.status(), await requested.text()).toBe(200);
   const intent = await requested.json();
-  const first = await alice.context.request.post(aggregate + '/add', {
-    headers: { ...alice.headers, 'X-Xtea-Detached-Request': intent.attemptId },
-    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
+  const aggregateHeaders = () => ({
+    ...alice.headers,
+    ...(snapshot.directWrite && {
+      'X-Xtea-Aggregate-Owner': snapshot.frameId as string,
+      'X-Xtea-Aggregate-Attempt': randomUUID(),
+    }),
   });
+  const start = {
+    headers: { ...aggregateHeaders(), 'X-Xtea-Detached-Request': intent.attemptId },
+    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
+  };
+  const first = await alice.context.request.post(aggregate + '/add', start);
   expect(first.status(), await first.text()).toBe(200);
   const child = (await first.json()).child;
   expect(child.status).toBe('waiting');
-  const replay = await alice.context.request.post(aggregate + '/add', {
-    headers: { ...alice.headers, 'X-Xtea-Detached-Request': intent.attemptId },
-    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
-  });
+  const replay = await alice.context.request.post(aggregate + '/add', start);
   expect(replay.status()).toBe(409);
   const confirmed = await alice.context.request.post(
     project.base + '/execute/session-recovery/confirm',
@@ -178,7 +185,7 @@ async function restoredAggregate(
   );
   expect(reply.status()).toBe(200);
   const finish = await alice.context.request.post(aggregate + '/add', {
-    headers: alice.headers,
+    headers: aggregateHeaders(),
     data: { action: 'finish', executionId: child.id, key: f.key, revision: snapshot.revision },
   });
   expect(finish.status(), await finish.text()).toBe(200);
@@ -2033,6 +2040,7 @@ test('runtime IMAGE and help use only live scoped endpoints', async ({
     { id: 'bob', menuGrant: 'MAIN' },
   ]);
   const record = await page.request.post(project.base + '/execute/' + seed.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', PHOTO: 'one.png' } },
   });
   expect(record.status(), await record.text()).toBe(201);
@@ -2764,6 +2772,7 @@ test('ungranted nested aggregate child is usable only through its live parent', 
   const seeded = await page.request.post(
     project.base + '/execute/' + f.header.id + '_CRUD/records',
     {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
     },
   );
@@ -2903,6 +2912,7 @@ test('runtime authority refuses row undo after XF310 DELETE veto without changin
     ['LineEdit', { ...f.rowLinks(f.key), TEXT: 'original detail' }],
   ] as const) {
     const seeded = await page.request.post(project.base + '/execute/' + fn + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values },
     });
     expect(seeded.status(), await seeded.text()).toBe(201);
@@ -2996,6 +3006,7 @@ test('ordinary runtime list-to-header-to-record navigation stays in the owned re
     { id: 'bob', menuGrant: 'MAIN' },
   ]);
   const seeded = await page.request.post(project.base + '/execute/' + edit!.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'visible row' } },
   });
   expect(seeded.status(), await seeded.text()).toBe(201);

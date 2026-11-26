@@ -42,6 +42,8 @@ import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/appli
 import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
+import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
+import { testLogout } from '../../../tests/fixtures/owner-auth';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { createStrongCredential, recoverOwner, setupOwner } from './owner-credentials';
@@ -61,7 +63,7 @@ async function fixture(
     definition: ApplicationDefinition;
     document: ApplicationDefinition['documents'][number];
   },
-  workspaceEnabled = !!workspace,
+  workspaceEnabled?: boolean,
   timerClock?: () => number,
   authorizeRetry?: () => boolean,
   legacyProject = false,
@@ -70,7 +72,7 @@ async function fixture(
   const root = mkdtempSync(join(resolve('.scratch'), 's12-evidence-'));
   const store = new ProjectStore(root, undefined, {}, timerClock);
   const f = workspace ?? executionFixture('AuthEvidence');
-  if (workspaceEnabled) store.enableSessionWorkspaceRoots(authorizeRetry);
+  if (workspaceEnabled ?? !!workspace) store.enableSessionWorkspaceRoots(authorizeRetry);
   const id = (
     legacyProject
       ? store.importLegacy(definitionInput)
@@ -103,7 +105,9 @@ async function fixture(
     );
   let clock = Date.parse('2026-11-02T00:00:00.000Z');
   const sessions = new RuntimeSessions(store, () => clock);
-  const app = createApp(store, [origin], { runtimeSessions: sessions });
+  const app = (workspaceEnabled === false ? createLegacyApp : createApp)(store, [origin], {
+    runtimeSessions: sessions,
+  });
   const login = async (name = 'alice', secret = password) => {
     const response = await app.request(
       origin + '/api/auth/runtime/login',
@@ -3083,9 +3087,7 @@ test('C1.10/C4.5 Session End keeps auth; logout, clock expiry, password change, 
     });
     expect(ended.status).toBe(200);
     expect(await h.status(current.cookie)).toBe(true);
-    expect(
-      (await h.app.request(origin + '/api/auth/logout', json({}, current.cookie))).status,
-    ).toBe(200);
+    expect((await testLogout(h.app.request.bind(h.app), origin, current.cookie)).status).toBe(200);
     expect(await h.status(current.cookie)).toBe(false);
     const expires = await h.login();
     h.advance(30 * 60_000);

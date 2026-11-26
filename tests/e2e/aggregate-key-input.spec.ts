@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/runtime-test';
+import { recordSeedHeaders } from './support/record-seed';
 import {
   aggregateKeyInputFixture,
   aggregateUiAddFixture,
@@ -22,9 +23,11 @@ async function seed(page: Page, f: ReturnType<typeof aggregateKeyInputFixture>) 
       data: { revision: 1, documentId: f.document.id },
     }),
     await page.request.post(base + '/execute/HeaderEdit/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ...f.key, TITLE: 'parent' } },
     }),
     await page.request.post(base + '/execute/LineEdit/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { ...f.rowLinks(f.key), [f.number]: '1', TEXT: 'detail' },
@@ -83,7 +86,11 @@ for (const native of [false, true]) {
         else {
           await fillKeys(page, f, f.otherKey);
           if (ending !== 'failure') {
-            await expect(keys).toContainText('見つかりません');
+            // The workspace uses Driver's missing-key diagnostic. Both paths
+            // must explain the rejected lookup before keeping the same dialog.
+            await expect(keys).toContainText(
+              /見つかりません|＊指定されたキー値を持つデータが存在しません。/,
+            );
             await reloadSettled(page);
             for (const [id, value] of Object.entries(f.otherKey))
               await expect(
@@ -243,6 +250,7 @@ test('R22 XF300 UI ADD to XF310: rebound child Map never overwrites parent argum
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

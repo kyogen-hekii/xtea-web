@@ -6,10 +6,11 @@ import type {
   TransactionOwner,
 } from './application-transaction-coordinator';
 import type { WorkspaceIndependentReceipt } from './application-workspace-port';
-import { terminalHostError } from './errors';
+import { StorageError, terminalHostError } from './errors';
 import {
   bindRuntimeOperatorStatements,
   classifyTableOperatorConstruction,
+  evaluatorReadReplay,
   executeTableOperator,
   operatorStatementTurn,
   type OperatorReplay,
@@ -39,6 +40,10 @@ export class IndependentReceiptDeliveryError extends Error {
 // Shared by every admission facade over the same project port. Claim before
 // invoking the sink: it may re-enter or throw after applying invalidation.
 const publications = new WeakMap<SqliteSessionWorkspacePort, Set<string>>();
+const nativeExceptions = new WeakSet<Error>();
+
+export const isIndependentOperatorNativeException = (error: unknown): error is Error =>
+  error instanceof Error && nativeExceptions.has(error);
 
 /** Inject the already registered port and coordinator; no Session registry or guest switch. */
 export function createIndependentOperators(
@@ -54,9 +59,12 @@ export function createIndependentOperators(
     authorizePersistence = authorize,
     startupReadIds?: { logicalReadIds: true },
   ) => {
-    const inspect = <T>(run: (db: DatabaseSync, document: ModelDocument) => T) => {
+    const inspect = <T>(
+      run: (db: DatabaseSync, document: ModelDocument) => T,
+      admittedOwner = owner(),
+    ) => {
       authorize();
-      const result = coordinator.independentTurn(owner(), (origin) =>
+      const result = coordinator.independentTurn(admittedOwner, (origin) =>
         port.inspectIndependent(coordinator.session, origin, authorize, run),
       );
       if (result.kind === 'inspected') return result.value;
@@ -72,40 +80,31 @@ export function createIndependentOperators(
           throw terminalHostError(error);
         }
       },
-      construct: (form: Form) =>
-        inspect((db, document) => {
-          const construction = classifyTableOperatorConstruction(
-            db,
-            document,
-            { receiver: 'session', form },
-            startupReadIds,
-          );
-          if (construction.outcome === 'refusal') throw terminalHostError(construction.error);
-          return construction.outcome === 'constructed' ? construction : null;
-        }),
-      mint: (input: OperatorRequest, functionId: string, display: string) =>
-        inspect((db, document) => {
-          let plan: OperatorReplay | undefined;
-          const release = bindRuntimeOperatorStatements(db, () => {});
-          try {
-            const text = executeTableOperator(
+      construct: (form: Form) => {
+        const origin = owner();
+        // A classifier refusal is an inspected outcome, not a failed port.
+        const construction = inspect(
+          (db, document) =>
+            classifyTableOperatorConstruction(
               db,
               document,
-              { ...input, sqlText: undefined, renderSql: true },
-              functionId,
-              {
-                statementPolicy: operatorStatementTurn(db)!.policy,
-                capture: (compiled) => {
-                  plan = compiled;
-                },
-              },
-            );
-            if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
-            return { text: typeof text === 'string' ? text : display, plan };
-          } finally {
-            release();
+              { receiver: 'session', form },
+              origin === 'startup' ? startupReadIds : { logicalReadIds: true },
+            ),
+          origin,
+        );
+        if (construction.outcome === 'refusal') {
+          if (origin === 'startup') {
+            const error = new StorageError(construction.error.message, 422);
+            error.cause = construction.error;
+            throw terminalHostError(error);
           }
-        }),
+          throw terminalHostError(construction.error);
+        }
+        return construction.outcome === 'constructed' ? construction : null;
+      },
+      mint: (input: OperatorRequest, functionId: string, display: string) =>
+        inspect((db, document) => compileNamedReplay(db, document, input, functionId, display)),
       execute: (
         statementId: string,
         command: WorkspaceOperator,
@@ -119,7 +118,10 @@ export function createIndependentOperators(
           authorizePersistence,
           statement: { ...command.statement, notice: (message) => messages.push(message) },
         });
-        if (result.kind === 'native-exception') throw result.error;
+        if (result.kind === 'native-exception') {
+          nativeExceptions.add(result.error);
+          throw result.error;
+        }
         if (result.kind !== 'executed')
           throw terminalHostError(
             new Error('Independent Session operator execution refused.', {
@@ -147,6 +149,114 @@ export function createIndependentOperators(
 
 type Admission = ReturnType<IndependentOperators>;
 type VmTurn = (run: () => QuickJSHandle) => QuickJSHandle;
+type ReplaySizes = NonNullable<WorkspaceOperator['statement']>['replayInputs'];
+
+function compileNamedReplay(
+  db: DatabaseSync,
+  document: ModelDocument,
+  input: OperatorRequest,
+  functionId: string,
+  display: string,
+) {
+  let plan: OperatorReplay | undefined;
+  const release = operatorStatementTurn(db)
+    ? undefined
+    : bindRuntimeOperatorStatements(db, () => {});
+  try {
+    const text = executeTableOperator(
+      db,
+      document,
+      { ...input, sqlText: undefined, renderSql: true },
+      functionId,
+      {
+        statementPolicy: operatorStatementTurn(db)!.policy,
+        capture: (compiled) => {
+          plan = compiled;
+        },
+      },
+    );
+    if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
+    return { text: typeof text === 'string' ? text : display, plan };
+  } finally {
+    release?.();
+  }
+}
+
+/** The plan lives only in the VM-host closure, never in its displayed SQL text. */
+export function installWorkspaceSqlReplay(
+  vm: QuickJSContext,
+  turn: VmTurn,
+  document: ModelDocument,
+  functionId: string,
+  withView: <T>(read: (db: DatabaseSync) => T) => T,
+  execute: (input: OperatorRequest, plan: OperatorReplay, sizes: ReplaySizes) => unknown,
+  independent: ReturnType<typeof installIndependentOperators> | undefined,
+  diagnostic?: (
+    input: import('./application-table-evaluator').EvaluatorRequest,
+  ) => Parameters<typeof evaluatorReadReplay>[0] & { text: string },
+) {
+  const publish = (text: string, plan: OperatorReplay) => {
+    const carrier = vm.newArray();
+    try {
+      for (const [index, value] of [text, plan.operation, plan.table].entries()) {
+        using item = vm.newString(value);
+        vm.setProp(carrier, index, item);
+      }
+      using replay = vm.newFunction(
+        'replayWorkspaceSql',
+        (operation, table, constructor, where, order, keys, values, session) =>
+          turn(() => {
+            const input = {
+              operation: primitiveGuestString(vm, operation),
+              table: primitiveGuestString(vm, table),
+              sqlConstructor: vm.getNumber(constructor) === 1,
+              keys: [],
+              order: '',
+              fields: '',
+              distinct: false,
+            } satisfies OperatorRequest;
+            const sizes = {
+              addWhere: vm.getNumber(where),
+              order: vm.getNumber(order),
+              keys: vm.getNumber(keys),
+              values: vm.getNumber(values),
+            };
+            if (vm.getNumber(session) === 1) {
+              if (!independent)
+                throw terminalHostError(new Error('No independent replay admission.'));
+              return independent(input, plan, sizes);
+            }
+            return vm.newString(JSON.stringify(execute(input, plan, sizes) ?? null));
+          }),
+      );
+      vm.setProp(carrier, 3, replay);
+      return carrier;
+    } catch (error) {
+      carrier.dispose();
+      throw error;
+    }
+  };
+  using named = vm.newFunction('__mintNamedSql', (request, shown) =>
+    turn(() => {
+      const input = JSON.parse(primitiveGuestString(vm, request)) as OperatorRequest;
+      const display = primitiveGuestString(vm, shown);
+      const { text, plan } = withView((db) =>
+        compileNamedReplay(db, document, input, functionId, display),
+      );
+      return publish(text, plan);
+    }),
+  );
+  vm.setProp(vm.global, '__mintNamedSql', named);
+  if (diagnostic) {
+    using evaluator = vm.newFunction('__mintEvaluatorSql', (request) =>
+      turn(() => {
+        const sql = diagnostic(JSON.parse(primitiveGuestString(vm, request)));
+        return sql.text ? publish(sql.text, evaluatorReadReplay(sql)) : vm.newString('');
+      }),
+    );
+    vm.setProp(vm.global, '__mintEvaluatorSql', evaluator);
+  }
+}
 
 /** Installed before bootstrap, which captures and removes the host capabilities. */
 export function installIndependentOperators(

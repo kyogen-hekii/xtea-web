@@ -113,6 +113,7 @@ export class WorkspaceExecution {
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
+  #initialReadFaultStep?: string;
   #queries = new Map<
     string,
     { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
@@ -192,6 +193,30 @@ export class WorkspaceExecution {
             dialog,
             (reply) => {
               if ('approve' in reply) return unavailable();
+              if ('cancel' in reply && reply.cancel)
+                return { kind: reply.source === 'MENU' ? 'menu' : 'exit' };
+              if (dialog.closingAfterDeleteVeto) return unavailable();
+              if (reply.action === 'aggregateReload') return { kind: 'reload' };
+              if (reply.action === 'delete' && reply.aggregate) {
+                if (
+                  !dialog.operations?.delete ||
+                  (reply.source !== undefined &&
+                    !dialog.buttons?.some(
+                      ({ id, action, enabled }) =>
+                        id === reply.source && action === 'DELETE' && enabled,
+                    ))
+                )
+                  return unavailable();
+                const { snapshot } = dialog;
+                if (
+                  reply.aggregate.revision !== snapshot.revision ||
+                  reply.aggregate.offerRevision !== snapshot.offerRevision ||
+                  reply.aggregate.definitionRevision !== snapshot.definitionRevision ||
+                  !isDeepStrictEqual(reply.aggregate.key, snapshot.header.key)
+                )
+                  throw new StorageError('一括編集の版が変更されています。', 409);
+                return { kind: 'delete', input: () => reply.aggregate! };
+              }
               if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
                 return {
                   kind: 'remove',
@@ -206,13 +231,13 @@ export class WorkspaceExecution {
                     removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
                   }),
                 };
-              if ('cancel' in reply && reply.cancel) return { kind: 'exit' };
               if (reply.action === 'save' && reply.aggregate)
                 return { kind: 'save', input: () => reply.aggregate! };
               return unavailable();
             },
             true,
           ),
+        dialog: ({ stepId, dialog, admit }) => this.#present(stepId, dialog, admit),
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
             if (
@@ -277,8 +302,10 @@ export class WorkspaceExecution {
               };
             }),
         },
+        retainInitialSelectionFault: true,
         selection: ({
           stepId,
+          phase,
           functionId: id,
           metadata,
           page,
@@ -287,6 +314,7 @@ export class WorkspaceExecution {
           selectable,
           autoSelection,
         }) => {
+          this.#initialReadFaultStep = phase === 'read-failure' ? stepId : undefined;
           const fn = options.document.functions.find((fn) => fn.id === id)!;
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
@@ -726,6 +754,7 @@ export class WorkspaceExecution {
     }
     if (this.#queries.size >= 128) throw new StorageError('検索回数が上限を超えました。', 422);
     let delivery;
+    const initialReadFault = this.#initialReadFaultStep === stepId;
     this.#queryDispatch = true;
     try {
       delivery = this.reply({ stepId, action: 'selectionQuery', query, cancel: false, values: {} });
@@ -738,7 +767,11 @@ export class WorkspaceExecution {
       this.#authorize('replay', functionId);
       if (current.checkpointConflict)
         return { kind: 'checkpoint-conflict', ...current.checkpointConflict };
-      if (current.status === 'failed' || (!page && current.pending?.dialog.kind === 'selection'))
+      if (
+        initialReadFault ||
+        current.status === 'failed' ||
+        (!page && current.pending?.dialog.kind === 'selection')
+      )
         throw new StorageError('一覧を読み取れませんでした。', 422);
       return page || { kind: 'closed' };
     });

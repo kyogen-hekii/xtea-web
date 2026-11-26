@@ -512,7 +512,7 @@ for (const child of [false, true]) {
       definitionRevision: 1,
       values: { ...key, TITLE: 'before' },
     });
-    const app = createApp(store, ['http://localhost']);
+    const app = createApp(store, ['http://localhost'], 'legacy');
     const base = '/api/projects/' + id + '/execute';
     const cookie = (await app.request(base)).headers.get('set-cookie')!.split(';')[0]!;
     const post = (path: string, data: unknown) =>

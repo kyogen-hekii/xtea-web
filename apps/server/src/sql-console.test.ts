@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test, vi } from 'vitest';
 import * as consoleProcess from '../../../packages/storage/src/sql-console-process';
 import { ProjectStore } from '@xtea/storage';
-import { loginOwner, logoutOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { setupOwner, createStrongCredential } from './owner-credentials';
@@ -145,7 +145,7 @@ test('RV-02 another owner session logout neither cancels nor awaits the running 
       return response;
     });
     await started.promise;
-    expect((await logoutOwner(app, second)).status).toBe(200);
+    expect((await testLogout(app.request.bind(app), origin, second.cookie)).status).toBe(200);
     expect(finished).toBe(false);
     await store.closeExecutions();
     expect((await pending).status).toBe(422);
@@ -193,7 +193,7 @@ for (const shutdown of [false, true])
         '入力待ち',
       );
       if (shutdown) await store.closeExecutions();
-      else expect((await logoutOwner(app, owner)).status).toBe(200);
+      else expect((await testLogout(app.request.bind(app), origin, owner.cookie)).status).toBe(200);
       const response = await pending;
       expect([401, 422]).toContain(response.status);
       const db = new DatabaseSync(join(root, project.id, 'data.sqlite3'));
@@ -282,7 +282,7 @@ test('all SQL routes require S12 owner admission, origin and current identity; r
     });
     expect(error.status).toBe(422);
     expect(await error.text()).toContain('no such table');
-    expect((await logoutOwner(app, owner)).status).toBe(200);
+    expect((await testLogout(app.request.bind(app), origin, owner.cookie)).status).toBe(200);
     expect(
       (
         await app.request(execute, {
