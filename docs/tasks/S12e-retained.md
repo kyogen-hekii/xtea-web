@@ -741,20 +741,22 @@ separate RuleExecution adapter. No alternate matcher was tried.
 
 | Change | Direct consumer and affected path | Focused coverage |
 | --- | --- | --- |
-| Retained CHECK preview scope | BorrowedXf000Execution.#beginAggregateCheckPreview → AggregateFrame.validateRetainedCheck → prepareHeader / RuleExecution TableOperator and TableEvaluator dispatch | ordinary then atomic/common-child CHECK in option-dialog.spec.ts; existing 4c CHECK transaction tests in application-frame-transactions.test.ts |
+| Retained CHECK child writes and preview isolation | `BorrowedXf000Execution.#beginAggregateCheckPreview` tracks the XF310 owner/function; owner TableOperator and TableEvaluator writes abort only their own preview scopes, while the enclosing scope finishes so normal XF000 child writes survive with or without a child rollback. Original Driver audit: `FIX-1124b-owner-close-design.md:20,61` (`XF310.java:1579–1596`). | `application-frame-transactions.test.ts` roots-enabled normal-return and post-rollback cases; 4c matrix; containing transaction, TableEvaluator, and TableOperator tests. No existing oracle changed. |
 | OUTPUT warning state | Legacy ScriptExecution.outputExcel appends warnings through appendLog; workspace RuntimeExecution.outputExcel deduplicates with recordOutputWarnings then calls #set | application-list-actions.test.ts retained OUTPUT test retains stale-step/source/client assertions and checks the precise warning, sequence, pending, and commit delta |
 | Staged retained deletion undo | AggregateEditor.toggleRemoval stages the undo locally after an approved existing-row deletion; it does not re-dispatch the private removal presenter | AggregateEditor-race.test.tsx:176, visible “削除を取り消す” changes back to “行を削除” without another remove request |
 | Retained selection filter drafts through child replies | ScriptLauncher sends `values: filters`; WorkspaceExecution.#present carries them into BorrowedSelectionReply, and BorrowedXf000Execution.#selection merges only offered filter indices into `lastQuery` before dispatch. Child parameters remain definition-derived. | `application-list-actions.test.ts` roots-enabled button/link cases preserve `filters` after child return and make the child reject a leaked filter parameter |
+| Read-only BYTEA companion admission | `WorkspaceExecution.#present` admits only the exact companion returned by `nativeXf200ByteaCompanionSource` for an editable submitted BYTEA control; `RecordInvocation.accept` remains authoritative for binary selection, extension validity, and application. | `application-native-binary.test.ts` roots OFF/ON companion save plus unrelated read-only edit refusal; direct `application-record-insert-keys.test.ts` consumers OFF |
 
 Pre-epoch scope validation: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). At `application-frame-transactions.test.ts:2527`, the broad savepoint discarded the later `NOTE` write B from the input-refusal child path. This run is superseded by the final epoch-aware validation above.
 
-The current implementation captures the owner's active epoch when the
-retained CHECK header-preview scope opens. Coordinator source and scope tests
-show rewind invalidates the old epoch and rebinds scopes in the new epoch, so
-the scope may still report active after a child rewind. On close it aborts
-only when the active epoch is still the captured one; otherwise it finishes
-the reactivated scope and preserves post-rewind work. This passes the 4c
-matrix, the six browser rows, and the 10-case XF310 containing filter ON/OFF.
+At the 8b6b60ea record point, the implementation captured the owner's active
+epoch when the retained CHECK header-preview scope opened. Coordinator source
+and scope tests show rewind invalidates the old epoch and rebinds scopes in the
+new epoch, so the scope may still report active after a child rewind. On close
+it aborted only when the active epoch was still the captured one; otherwise it
+finished the reactivated scope and preserved post-rewind work. That version
+passed the 4c matrix, the six browser rows, and the 10-case XF310 containing
+filter ON/OFF; the follow-up below records the subsequent preview-write fix.
 
 ### Branch integration note
 
@@ -828,3 +830,49 @@ The ordinary CHECK diagnostic trace captured preview begin/end owner, frame,
 and header-preparation stack, but did not capture the actual side-effect
 INSERT's owner/frame or TableOperator/TableEvaluator call stack. The dynamic
 dispatch link remains unverified; the temporary instrumentation was removed.
+
+### Review finding 2 and CHECK preview-write follow-up after 8b6b60ea
+
+The remote `8b6b60ea` advance was documentation-only and was fast-forwarded
+before this follow-up; its earlier validation history remains above. The
+recorded epoch-aware implementation still failed both reported CHECK cases:
+with no child rollback it discarded the normal child write, and after child
+rollback it committed the XF310 header's preview-only TableOperator and
+TableEvaluator writes. The fix tracks the active retained XF310 owner/function,
+wraps owner TableOperator writes in abort-only nested scopes, marks TableEvaluator
+writes preview-only, and always finishes the enclosing preview scope. The
+RuleExecution adapter receives the same preview predicate/callback as the
+direct owner bridge. Child executions do not match the parent function context.
+No additional Session borrow or settlement-on-wait path was added.
+
+For Driver semantics, I compared against the repository's source-backed audit
+at `FIX-1124b-owner-close-design.md:20,61`, which cites `XF310.java:1579–1596`:
+a non-closing CHECK keeps eligible child work in the commit lane while preview
+effects stay out of it. No oracle or existing assertion changed.
+
+- BYTEA pre-fix regression: `application-native-binary.test.ts` had 1 pass
+  (roots OFF) and 1 failure (roots ON); the valid companion submit threw
+  `この入力項目は変更できません。` from `validateWorkspaceControlEdits`.
+- BYTEA after fix: `application-native-binary.test.ts` passed 41/41, including
+  both switch values; direct `application-record-insert-keys.test.ts` BYTEA
+  consumers OFF passed 6/6. The regression still rejects an unrelated
+  read-only ID edit before submitting the valid companion.
+- CHECK pre-fix regressions: 2/2 failed in `application-frame-transactions.test.ts`
+  (roots ON). With no rollback, the expected child `note 2` was absent; after
+  rollback, `note 3` and `preview evaluator` incorrectly survived alongside
+  the child write.
+- CHECK after fix: the two focused cases passed 2/2 and the containing
+  `application-frame-transactions.test.ts` passed 172/172, including the 4c
+  imported/native matrix (focused matrix 6/6). Direct consumers OFF passed:
+  `application-table-evaluator.test.ts` 87/87,
+  `application-table-operator.test.ts` 34/34, and
+  `application-table-operator-write.test.ts` 108/108.
+- No assigned ledger row was closed by this group: the 162-row assignment
+  remains 74 closed / 88 open; rows 700–701 remain open. No browser or visual
+  check was needed for these storage-only changes. The temporary host override
+  remains absent.
+- The first post-implementation `npm run check` reported formatting issues in
+  `application-execution.ts` and `application-workspace-execution.ts`; targeted
+  `vp check --fix` formatted only those changed files. The post-format check
+  reported `Found 0 errors and 19 warnings in 1566 files (304ms, 8 threads)`,
+  exit 0. The remaining lint warnings are recorded in the command output.
