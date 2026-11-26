@@ -864,3 +864,22 @@ Row 405 is a Flip-owned Area C Session/workspace numbering case. The focused Pla
 The remote `400a75e2` result confirms that `#checked` does not filter the SQLite changeset, but its successful-publication policy conflicts with the current explicit requirement. The scoped host-only history capability remains narrow, and the `prepareMerge` guard refuses unsupported trigger-bearing schemas; the regression verifies that no business, version, history, or receipt state is published. Trigger-originated writes and history UPDATE/DELETE remain denied.
 
 Current counts are 81-row ledger **42 closed / 24 B / 14 A / 1 C-open (U2 row 760 pending re-verification)**, 55-row discovery subset **28 / 20 / 7 / 0**, and accessible 44-ID Flip subset **22 / 8 / 14 / 0**. The aggregate 46-versus-44 discrepancy remains unresolved: S12d's verdict, chunk, and per-case artifacts are unavailable; the accessible source list contains 44 IDs. No missing IDs or U2 explanation are inferred.
+
+The following containing-file report is preserved from the concurrent upstream branch at the permissive `400a75e2` behavior; it does not verify the stricter no-publication assertion required here.
+
+The current counts remain 81-row ledger **43 closed / 24 B / 14 A / 0 C-open**, 55-row discovery subset **28 / 20 / 7 / 0**, and accessible 44-ID Flip subset **22 / 8 / 14 / 0**. The aggregate 46-versus-44 discrepancy remains unresolved: S12d's verdict, chunk, and per-case artifacts are unavailable; the accessible source list contains 44 IDs. No missing IDs or U2 explanation are inferred.
+
+### Remote containing-file ON/OFF report at permissive `400a75e2` (historical; not current verification)
+
+Both builds and all four browser invocations used Node 24.22.2 and `--workers=1`. The ON build used a temporary local opt-in in `apps/server/src/app.ts` with `XTEA_S12_FORCE_HOST=1`; that hook was removed before the clean OFF build, and neither the hook nor recorder instrumentation is committed.
+
+| Containing file | Forced ON | Switch OFF | Active recorder events |
+| --- | --- | --- | --- |
+| `tests/e2e/table-evaluator.spec.ts` | 11 passed (18.3s) | 11 passed (18.9s) | ON: 0; OFF: 0 |
+| `tests/e2e/table-operator-reads.spec.ts` | 4 passed (11.6s) | 4 passed (11.1s) | ON: 0; OFF: 0 |
+
+The Evaluator file includes row 405's keyed CONTROL read before AUTO_NUMBER reservation; that test passed in both full-file runs, and the ON recorder observed 0 events across the file, including row 405. The TableOperator file includes the row-760 host-history regression; it passed in both modes, with its ON trigger-originated-write and successful-history-append assertions exercised under the forced switch.
+
+For these runs, temporary instrumentation in `tests/e2e/support/list-scan-server.mjs` subscribed in the server process to `xtea.owner-close.unported`. Each run wrote an activation sentinel with `hasSubscribers: true`; both ON sentinels recorded `force: "1"`, and the OFF sentinels recorded no force value. The event counts above count actual channel publications, not missing log files. The ON build completed in 1799ms (302 files, `extractionVerified: true`); the clean OFF build completed in 1760ms (302 files, `extractionVerified: true`).
+
+That remote report counted 43 closed / 24 reassigned to B / 14 reassigned to A / 0 C-open while accepting successful trigger-bearing publication. The current local ledger keeps U2 row 760 open pending the stricter rerun; the separate 46-versus-44 discovery discrepancy and its unverified membership remain unchanged.
