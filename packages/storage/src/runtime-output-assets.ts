@@ -9,8 +9,7 @@ export function resolveOutputAssetFromAssets(
   reference: string,
   folder = '',
 ): OutputAsset {
-  if (assets.length > 10000)
-    throw new StorageError('出力時のファイル照合は10000件以内です。', 422);
+  if (assets.length > 10000) throw new StorageError('出力時のファイル照合は10000件以内です。', 422);
   const resolved = resolveAsset(reference, assets, folder);
   if (resolved.status !== 'resolved')
     throw new StorageError('出力画像を解決できません: ' + resolved.reason, 422);

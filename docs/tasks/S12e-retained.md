@@ -524,9 +524,14 @@ behavior or option-dialog assertion change is present.
   `done.logs`. The direct retained owner test passed **24/24**. Logs:
   `.orchestration/s12e-retained/options-native-catch-focused.log` and
   `options-owner-unit.log`.
-- Required containing OFF: **83 passed (7.0m)**. Required containing ON is
-  still running at this checkpoint; its live log already shows failures in
-  DELETE-option cases, so its final count is unavailable.
+- Required containing OFF: **83 passed (7.0m)**. Containing ON completed:
+  **61 passed / 22 failed (15.9m)**. Twenty native DELETE option cases at
+  `option-dialog.spec.ts:454` failed after 30s with
+  `locator.click: Target page, context or browser has been closed`; the
+  other failures are the line-162 general option case and line-220 XF110
+  ordinary cancel. The six target XF310 option cases pass in the focused ON
+  run; the containing failures remain unclassified beyond the observed closed
+  page/context symptom.
 - Direct consumers OFF: **8 files, 551 passed / 11 failed**. Ten
   `application-frame-transactions.test.ts` failures show the new
   `aggregate_check` savepoint around the entire
@@ -540,13 +545,11 @@ behavior or option-dialog assertion change is present.
   unchanged. Its pending wait and commit count remain unchanged; reconcile
   this state check with required warning parity without weakening the wait
   invariant.
-- Build with the temporary ON host enabled:
-  `✔ Build complete in 1874ms`; 302 files, extraction verified. The latest
-  `npm run check` attempt was polluted by generated Playwright traces under
-  `.orchestration/s12e-retained/options-off-artifacts` and also reported
-  formatting in `packages/storage/src/runtime-output-assets.ts`. It is not
-  a valid final check; move generated artifacts outside the repository,
-  format the new resolver, and rerun after final edits.
+- The earlier build with the temporary ON host enabled completed in 1874ms;
+  no build has been run after the current CHECK preview-scope edits.
+  `npm run check` on the current source passes: 0 errors, 18 warnings in
+  1566 files. Generated Playwright artifacts were removed from the check's
+  input; the resolver formatting was corrected.
 - Workspace OUTPUT now resolves images from a committed project-asset snapshot
   in `ProjectStore.outputExecutionExcel`, while legacy
   `ScriptExecution.outputExcel` remains unchanged. This required the
@@ -555,8 +558,26 @@ behavior or option-dialog assertion change is present.
   The merged reference-selection behavior is preserved. The temporary
   `XTEA_S12_FORCE_HOST` override is absent from source.
 
-The six-row group is **not closed**. The aggregate CHECK scope must be
-narrowed so it discards only preview-owned writes while preserving earlier
-committed data/receipts, the live draft, and CHECK retry behavior. After that,
-finish containing ON, rerun the exact focused ON and containing ON/OFF,
-direct consumers OFF, build/browser workers=1, and final `npm run check`.
+The six-row group is **not closed**. The broad savepoint around
+`validateRetainedCheck` was replaced with a preview context around header
+preparation. Retained-owner TableOperator DML uses its own aborting scope;
+TableEvaluator operations are marked preview-only and abort their own
+operation scope while retaining their success result. Direct transaction and
+TableEvaluator suites passed 257/257 before formatting-only edits. Exact
+focused ON, containing ON/OFF, affected consumers OFF, and a post-change
+build/browser run remain pending; the six assertions remain unchanged.
+
+### Push blocker
+
+WIP commit `5b0b8941` is local only; push was rejected after origin advanced
+from `f3642f50` to `15224285`. `git merge-tree` reports content conflicts
+in `apps/server/src/runtime-presentation-service.ts` and
+`packages/storage/src/application-workspace-execution.ts`. No merge or
+force-push was attempted. The local RuntimePresentationService change guards
+the selection union's `functionId` and validates a string `referenceId`,
+while origin destructures `referenceId` after the selection check. The local
+WorkspaceExecution change adds the asset resolver and warning-log state
+updates; origin requires non-optional dispatch authorization and changes
+selection-button type narrowing. These edits need to be combined while
+preserving origin's stricter authorization and local OUTPUT behavior. Branch
+state is ahead 1 / behind 2; the conflict is code-level, not record-only.
