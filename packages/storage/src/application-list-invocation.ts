@@ -576,6 +576,7 @@ export class OwnedListInvocation {
       if (this.workspace) {
         tx.manual(owner, (db) => this.workspace!.bindView(db));
         this.#history = this.workspace.history(owner);
+        this.#cursor.liveKeys = true;
       }
       const rewind = () => {
         view(assertTransactionCheckpointAllowed);
