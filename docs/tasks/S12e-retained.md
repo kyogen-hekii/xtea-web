@@ -37,10 +37,15 @@ is excluded from every commit.
   added; those targeted runs recorded 0 post-fix guard hits. The retained XF310
   CLOB cases also pass with 0 recorded guard hits. The recorder writes only on
   an unported-guard event.
-- The `application-execution.ts` formatting issue has been corrected in the
-  retained `#selection` guard. `npm run check` now completes: 0 errors and 17
-  warnings across 1,566 files; T4 rows 29–31, 33–34, and 146–147 are closed,
-  while rows 280–281 and other assigned rows remain open.
+- The previously reported `application-execution.ts` formatting failure was
+  addressed with `node_modules/.bin/vp check --fix`: 0 errors, 14 warnings, and
+  `pass: Formatting completed for checked files`. The formatter's unrelated
+  edits to `packages/model/src/script-bindings.ts` and `packages/storage/src/index.ts`
+  were restored; neither file remains modified. The last full `npm run check`
+  passed at the prior checkpoint (0 errors, 17 warnings) before the current row
+  249 investigation; a final check of the current worktree is pending. Rows
+  29–31, 33–34, and 146–147 are closed; rows 249, 280–281, and other assigned
+  rows remain open.
 
 ## Change → consumer → test impact
 
@@ -53,6 +58,7 @@ is excluded from every commit.
 | Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close (incomplete WIP). | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. | `tests/e2e/initial-continuation-review.spec.ts`: row 280 still fails at line 154 (`child 1` absent); row 281 shows `row1 updated` after this change but fails the query-count assertion (1 received, 2 expected). |
 | Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
+| Rejected candidate: distinguish row 249's bare-null invocation by API origin or a prior key-input cancel. | `HeaderInvocation.read` catches `NullHeaderKey` for the retained native owner and opens the unloaded-header modal. The initial-null O09 probes use the same `instance.callFunction` API; no original Driver source evidence was available to justify changing the result after an earlier cancellation. | Row 249 remains open. The API-origin-only candidate passed the row-249 browser test but caused four O09 explicit-null modal-return failures. A later shared-history candidate passed both sides, but was removed because no source-backed rule supports that sequence distinction. The original source paths/hashes and probe evidence are described below; no oracle changed. |
 
 The `application-execution.ts` edit is needed because the retained `/reply`
 dispatcher only delivers an admitted reply to its parked wait; it does not own
@@ -60,6 +66,24 @@ dispatcher only delivers an admitted reply to its parked wait; it does not own
 raised the unported-bridge guard for these two actions. Dispatching by the
 documented action kinds reuses the existing retained wait helpers without
 sample-specific behavior or changing switch-OFF execution.
+
+For row 249, the first forced-ON failure was the remaining header dialog at
+`tests/e2e/header-key-input.spec.ts:330` (expected 0, received 1). The actual
+retained path is `BorrowedXf000Execution.#frame` → `#invoke` → `#header` →
+`HeaderInvocation.read`: a bare `TENANT: null` throws `NullHeaderKey`, and the
+retained native catch signals owner-close and presents the unloaded-header
+modal. O09's initial-null cases reach the same `instance.callFunction` API and
+expect that modal. The available original-driver capture records
+`NullPointerException` at `XF300.fetchHeaderRecord(XF300.java:1278)` through
+`XF000.callFunction(XF000.java:481)` (see
+`docs/inventory/driver-header-key-endings-1118-reference.json:849`), but that
+probe covers only an initial null. The referenced `XF300.java` source was in a
+Windows temp path and is represented here only by a hash; a search of the
+checkout and `/home/ubuntu` found no original `XF300.java`, `Session.java`, or
+`XFUtility.java`. `tools/reference-probe/HeaderKeyEndingsProbe.java:12` also
+does not exercise cancel-then-null. No Driver source evidence distinguishes
+row 249's sequential call from O09's initial null, so both API-origin and
+cancel-history policies were removed; the row stays open and no oracle changed.
 
 Retained batch presentation changes are limited to `BorrowedXf000Execution.#subList`; switch-OFF `ScriptExecution` is not edited. The 251-target case now passes its full NEXT/edit/PREV/restore journey. A separate retained XF100 detail auto-selection change is still incomplete: the post-write test displays the child-updated row, but its retained-query count is one instead of two, and the initial-list child message is not rendered. T4 rows 146–147 are now closed: retained XF310 aggregate reads previously reused one live detail scope across rows while storing copied row values, so CHECK rebound fresh CLOB fields and replaced the old-value carrier identity. The retained read now gives each row its own live scope and keeps that scope as the row values; the forced-ON Web/imported CHECK cases preserve the old CLOB identity. No test oracle changed.
 
@@ -88,7 +112,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 66, 266, 455, 459, 559 | Closed | Forced-ON baseline passed each selected case once. |
 | 91 | Closed | Forced-ON `XF300 header and detail checklist callers resume in the same browser frame` passes; the post-fix run has 0 guard hits. The same containing case also passes with switch OFF. |
 | 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
-| 249 | Still failing | Forced-ON `NULL remains an invocation error, while input cancellation returns normally to the caller` first fails at `tests/e2e/header-key-input.spec.ts:330`: the `プロジェクトの詳細` dialog count is expected 0 after cancel but is 1. The containing OFF run passes this test; leave the retained ON cancellation behavior open, not reassigned. |
+| 249 | Still failing; source distinction unverified | Forced-ON first failure: `tests/e2e/header-key-input.spec.ts:330`, expected no `プロジェクトの詳細` dialog after the first key-input cancellation but received 1 after the subsequent bare-null call. `HeaderInvocation.read`'s retained null catch is reachable; the O09 initial-null modal-return tests use the same instance-call API. No original Driver source is present in the checkout; the captured `XF300.fetchHeaderRecord:1278` trace only proves the initial-null NPE, not cancel-then-null behavior. No oracle change or owner reassignment. API-origin-only and shared-cancel-history candidates were removed as unsupported. |
 | 63, 105, 165–166, 168–172, 174–190, 193–201, 205–206, 209, 233–234, 237, 261–262, 294, 344, 346, 358–362, 376–377, 381–382, 385, 390–391, 399–400, 444, 451–453, 456–458, 521–523, 528, 561, 615–623, 629, 632–640, 643–644, 657–658, 661, 663 | Open; baseline failure classification pending | Selected in the broad forced-ON run; exact per-row first-failure mapping remains pending. See `.orchestration/s12e-retained/step1-assigned-browser-on.log`; no arbitrary owner reassignment. |
 
 Excluded T1 ownership rows: `65, 74, 84–87` belong to T2 cancellation; `238` is an
@@ -125,11 +149,28 @@ OFF-control fixture and remains OFF.
 | Group E1 (XF310) build | ON | `npm run build` passed; verified 302 files. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-build.log`. |
 | Formatting-fix consumer files | ON, `XTEA_S12_FORCE_HOST=1` | `application-borrowed-batch`, `application-list-lifecycle`, `application-batch-navigation`: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-on.log`. |
 | Formatting-fix consumer files | OFF/default | Same 3 files: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-off.log`. |
+| Row-249 focused null-key unit cases | ON | The existing `8b private null instance/session` modal-return cases pass: 2 passed, 341 skipped, 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-focused-unit.log`. |
+| Header-key-input unit file | ON | `application-header-key-input.test.ts`: 343 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-refined-unit-on.log`. |
+| Header-key-input unit file | OFF | `application-header-key-input.test.ts`: 343 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-refined-unit-off.log`. |
+| Row-249 focused browser case | ON, `--workers=1` | Exact `NULL remains an invocation error, while input cancellation returns normally to the caller`: 1 passed, 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-focused-browser-on-filtered.log`. |
+| Initial row-249 browser selection attempt | ON, `--workers=1` | The `npm exec` invocation ran all 26 tests despite the requested grep: 25 passed, and the only failure was the expected row-238 `switch=false` OFF control. Row 249 itself passed in that run; no guard log. Reran the focused case with `npx` and the containing file with an explicit `switch=false` exclusion. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-focused-browser-on.log`. |
+| Header-key-input containing browser file | ON, `--workers=1` | 25 passed, excluding only the row-238 `switch=false` OFF control; row 249 passed. 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-header-key-input-on.log`. |
+| Header-key-input containing browser file | OFF, `--workers=1` | 26 passed, including the row-238 OFF control and row 249. 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-header-key-input-off.log`. |
+| API-origin-only null-key candidate (rejected) | OFF/default | `application-o09-header-key-endings.test.ts`: 4 private `explicit-null-pending/prefix` modal-return cases failed (`31 passed, 4 failed, 4 expected fail`) because `NullHeaderKey` propagated instead of entering the unloaded-header catch. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-o09-header-key-endings-off.log`. |
+| Shared-cancel-history candidate (removed; not a fix) | ON | The targeted 4 O09 modal-return cases passed; this candidate also made row 249 pass, but was removed because no original Driver source evidence supports the sequence-dependent distinction. Logs: `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-cancel-private-null-on.log` and `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-format-row249.log`. These are candidate-only, not current-code evidence. |
+| Candidate containing-file unit results (historical) | ON / OFF | `application-header-key-input.test.ts`: 343 passed in each mode under the removed candidate. Logs: `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-cancel-header-unit-on.log` and `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-cancel-header-unit-off.log`; current-code rerun pending. |
+| Candidate O09 consumer result (historical) | OFF | `application-o09-header-key-endings.test.ts`: 35 passed, 4 expected failures under the removed candidate. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-cancel-o09-consumer-off.log`; current-code rerun pending. |
+| Candidate build and browser results (historical) | ON | Build: 302 files, extraction verified. Candidate row 249: 1 passed; containing browser file: 25 passed ON excluding row-238 OFF control and 26 passed OFF. These results do not validate current code. Logs: `/home/ubuntu/.orchestration/s12e-retained/group-e2-null-after-format-build.log`, `...-row249.log`, `...-browser-on.log`, and `...-browser-off.log`. |
+| Application-execution formatter | OFF/default | `node_modules/.bin/vp check --fix`: 0 errors, 14 warnings; `pass: Formatting completed for checked files`. Reverted unrelated formatter changes to `script-bindings.ts` and `storage/src/index.ts`. Log: `/home/ubuntu/.orchestration/s12e-retained/application-execution-format-fix.log`. |
+| Row-249 browser build | ON | `npm run build` passed; 302 files, extraction verified. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e2-row249-build.log`. |
 | `npm run check` | OFF/default | Passed after formatting fix; output: `Found 0 errors and 17 warnings in 1566 files (304ms, 8 threads)`. Command chain `tsc --noEmit && vp check && node tools/check-e2e-sync.mjs` exited 0. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-check.log`. |
 
-Code checkpoint `200c4637` is pushed to `origin/devin/s12e-retained`; it includes
-the XF310 CLOB fix (`319979e8`), concurrent XF300 dispatch (`7238d493`), and the
-formatting fix. The force override is absent from `apps/server/src/app.ts`. T4
-rows 29–31, 33–34, 146–147, baseline-pass rows, and focused rows 91/236 are
-closed; rows 249 and 280–281, O01 rows 420–435, and other unclassified baseline
-failures remain open. The Area B assignment is not complete.
+The fetched branch is at `d49c792f`, three commits ahead of local base
+`04f19277`: `fec8c7a6` adds protected retained-control reply admission,
+`8787ce09` merges the concurrent checkpoint, and `d49c792f` records its
+combined validation. These remote code and record changes remain to be merged
+and preserved before the next push. In this local worktree, row 249 remains
+open after the source-trace review; rows 280–281, O01 rows 420–435, and other
+assigned failures remain open. The force override was removed before preparing
+this checkpoint and must not be committed. The Area B assignment is not
+complete.
