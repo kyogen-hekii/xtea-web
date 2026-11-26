@@ -8308,8 +8308,13 @@ export class AggregateFrame {
     readonly db: DatabaseSync,
     readonly functionId: string,
     key: RecordValues,
-    retained?: { rules: RuleExecution; snapshot: AppAggregate },
+    retained?: {
+      rules: RuleExecution;
+      snapshot: AppAggregate;
+      openPreviewScope?: () => (discard: boolean) => void;
+    },
   ) {
+    this.#openPreviewScope = retained?.openPreviewScope;
     const { document, fn } = aggregateContext(db, functionId);
     this.rules = retained?.rules ?? new RuleExecution(db, document, fn.id);
     const session = runtimeSession(db);
@@ -8671,6 +8676,8 @@ export class AggregateFrame {
       }
     }
   }
+  readonly #openPreviewScope?: () => (discard: boolean) => void;
+
   async previewAsync<T>(operation: () => Promise<T>, retainSql = false): Promise<T> {
     const session = runtimeSession(this.db);
     const checkpoint = structuredClone(session);
@@ -8683,8 +8690,9 @@ export class AggregateFrame {
       ]),
     );
     const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
+    const settleScope = this.#openPreviewScope?.();
     const endPreview = beginTransactionPreview(this.db, retainSql ? 'reversible' : 'mirror');
-    this.db.exec('SAVEPOINT ' + name);
+    if (!settleScope) this.db.exec('SAVEPOINT ' + name);
     let completed = false;
     let terminal: Error | undefined;
     const cleanup = () => {
@@ -8696,7 +8704,8 @@ export class AggregateFrame {
           if (!completed && !terminal) this.refreshOffer();
         } finally {
           try {
-            this.db.exec((keep ? '' : 'ROLLBACK TO ' + name + '; ') + 'RELEASE ' + name);
+            if (settleScope) settleScope(!keep);
+            else this.db.exec((keep ? '' : 'ROLLBACK TO ' + name + '; ') + 'RELEASE ' + name);
           } finally {
             if (!keep) restoreRuntimeSession(session, checkpoint);
             endPreview();

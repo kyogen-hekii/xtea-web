@@ -461,6 +461,7 @@ export class TableEvaluators {
         abort(db) {
           execute(db, 'ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
         },
+        abortOnRetire: true,
       };
     });
     if (opened.kind === 'terminal') return this.#scopeFault(opened);

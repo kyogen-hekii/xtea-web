@@ -751,11 +751,15 @@ test('S12d cancel aborts an exact parked savepoint but preserves the prior pendi
   tx.manual(root, (view) => view.run(put('A')));
   const trace: string[] = [];
   const { owner: child } = kind(tx.borrow('child', root), 'owned');
-  kind(tx.openScope(child, bindings('child', trace)), 'opened');
+  const bind = bindings('child', trace);
+  kind(
+    tx.openScope(child, (view, epoch) => ({ ...bind(view, epoch), abortOnRetire: true })),
+    'opened',
+  );
   tx.manual(child, (view) => view.run(put('P', 'abandoned')));
   const wait = { stepId: 'dialog' };
   const { retained } = kind(tx.wait(child, wait), 'waiting');
-  kind(tx.retire(child, 'abandon-scopes'), 'returned');
+  kind(tx.retire(child, true), 'returned');
   expect(trace).toContain('abort child');
   expect(port.pending(identity)).toEqual(pa);
   expect(port.committed()).toEqual(p);

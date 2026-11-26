@@ -57,6 +57,7 @@ import {
   type RetainedAggregateRemovalReply,
   type AppRecord,
   type ExecutionState,
+  type TimerConsoleState,
   type ExecutionReply,
   type ModelDocument,
   type ModelFunction,
@@ -678,7 +679,8 @@ type BorrowedConsole = {
   visible: boolean;
   executed: boolean;
   canStart: boolean;
-  lines: string[];
+  lines: { text: string; display: string }[];
+  omitted: number;
   schedule?: ConsoleSchedule;
 };
 type TimerStep = Readonly<{ action: BorrowedTimerAction; schedule?: ConsoleSchedule }>;
@@ -1109,6 +1111,106 @@ export class BorrowedXf000Execution {
     });
   }
 
+  readonly #visibleConsoles = new Map<string, { fn: ModelFunction; console: BorrowedConsole }>();
+  #closedConsole?: TimerConsoleState;
+  #closedConsoleError?: string;
+  #consoleProcessOmitted = 0;
+  #archivedConsoleLines: string[] = [];
+  #archivedConsoleOmitted = 0;
+
+  processLogs(includeConsole = false) {
+    const process = this.#logs;
+    const console = includeConsole ? this.#archivedConsoleLines : [];
+    const omitted =
+      this.#consoleProcessOmitted + (includeConsole ? this.#archivedConsoleOmitted : 0);
+    const total = process.length + console.length;
+    if (!omitted && total <= 200) return [...process, ...console];
+    const processCount = Math.min(process.length, 199 - Math.min(console.length, 100));
+    const consoleCount = Math.min(console.length, 199 - processCount);
+    return [
+      `${omitted + total - processCount - consoleCount} lines omitted`,
+      ...(processCount ? process.slice(-processCount) : []),
+      ...(consoleCount ? console.slice(-consoleCount) : []),
+    ];
+  }
+
+  consolePresentation() {
+    const visible = [...this.#visibleConsoles.values()].filter(({ console }) => console.visible);
+    const current = visible.pop();
+    return {
+      console: current && this.#consoleState(current.fn, current.console),
+      suspendedTimers: visible.flatMap(({ fn, console }) =>
+        console.schedule?.armed
+          ? [{ title: fn.name, generation: console.schedule.generation }]
+          : [],
+      ),
+      closedConsole: this.#closedConsole,
+      closedConsoleError: this.#closedConsoleError,
+    };
+  }
+
+  #consoleState(fn: ModelFunction, console: BorrowedConsole): TimerConsoleState {
+    return {
+      title: fn.name,
+      mode: console.mode,
+      timeZone: console.clock.timeZone,
+      executed: console.executed,
+      schedule: console.schedule && { ...console.schedule, serverNow: console.clock.now() },
+      lines: console.lines.map(({ display }) => display),
+      omitted: console.omitted,
+      processOmitted: this.#consoleProcessOmitted || undefined,
+    };
+  }
+
+  stopSuspendedConsole(generation: number) {
+    const current = [...this.#visibleConsoles.values()].find(
+      ({ console }) =>
+        console.visible && console.schedule?.armed && console.schedule.generation === generation,
+    );
+    if (!current) throw new StorageError('タイマーは既に停止しています。', 409);
+    this.#options.authorize('timer', current.fn.id);
+    this.#stopConsole(current.console);
+  }
+
+  #stopConsole(console: BorrowedConsole) {
+    if (!console.schedule?.armed) return;
+    console.schedule = {
+      ...console.schedule,
+      armed: false,
+      generation: ++this.#timerGeneration,
+      target: undefined,
+    };
+    console.canStart = true;
+    this.#consoleLine(console, 'タイマーを停止しました。');
+  }
+
+  #consoleLine(console: BorrowedConsole, text: string, replace = false) {
+    if (!text) return;
+    const previous = replace ? console.lines.pop() : undefined;
+    const previousTime = previous?.display.match(/\(\d{2}-\d{2}:\d{2}:\d{2}\)$/)?.[0];
+    const now = new Date(console.clock.now());
+    const [day, hour, minute, second] = [
+      now.getDate(),
+      now.getHours(),
+      now.getMinutes(),
+      now.getSeconds(),
+    ].map((value) => String(value).padStart(2, '0'));
+    const bounded = boundedConsoleText(text);
+    const time = `${day}-${hour}:${minute}:${second}`;
+    const display = `> ${bounded.text} ${previousTime ? previousTime + ' - ' : ''}(${time})`.split(
+      '\n',
+    );
+    console.lines.push(
+      ...bounded.text.split('\n').map((text, index) => ({
+        text,
+        display: display[index]!,
+      })),
+    );
+    const overflow = Math.max(0, console.lines.length - 200);
+    console.omitted += overflow + bounded.omittedLines;
+    if (overflow) console.lines.splice(0, overflow);
+  }
+
   consoleOffers() {
     const offers = [...this.#consoles.values()].filter(({ wait }) => !wait || wait.epoch);
     if (offers.length) {
@@ -1179,7 +1281,7 @@ export class BorrowedXf000Execution {
     if (!pending) return false;
     this.#removalApproval = undefined;
     try {
-      this.#returnBorrow(pending.frame);
+      this.#returnBorrow(pending.frame, true);
     } finally {
       pending.continuation.reject(retireBorrowedWait);
     }
@@ -1294,7 +1396,7 @@ export class BorrowedXf000Execution {
     const delivery = Object.freeze({
       ...outcome,
       diagnostics: Object.freeze([...this.#diagnostics]),
-      logs: Object.freeze([...this.#logs]),
+      logs: Object.freeze(this.processLogs()),
       receipts: Object.freeze([...this.#receipts]),
     });
     if (this.#rootFinished) this.#finished.resolve(delivery);
@@ -1537,7 +1639,7 @@ export class BorrowedXf000Execution {
       const error = this.#terminal(cause);
       // Retirement is not a native catch, a failed use-right, or a rewind.
       if (frame && cause === retireBorrowedWait) {
-        const result = coordinator.retire(frame.owner);
+        const result = coordinator.retire(frame.owner, true);
         if (result.kind !== 'returned' && !(result.kind === 'refused' && result.reason === 'stale'))
           throw this.#retirementFailure(result);
       } else if (frame) this.#failFrame(frame, error);
@@ -1600,7 +1702,7 @@ export class BorrowedXf000Execution {
         // Clean up the exact parked stack before crossing the async VM
         // boundary. An atomic Evaluator scope cannot be aborted once a host
         // exception has unwound into rule cleanup without the use-right.
-        const retired = coordinator.retire(frame.owner, 'abandon-scopes');
+        const retired = coordinator.retire(frame.owner, true);
         if (
           retired.kind !== 'returned' &&
           !(retired.kind === 'refused' && retired.reason === 'stale')
@@ -1735,6 +1837,7 @@ export class BorrowedXf000Execution {
         };
       const field = dialog.fields.find(({ key }) => key === reply.source)!;
       const call = inputPromptCall(field, dialog.fields);
+      const settleExchange = this.#openCancellationScope(frame, 'input_exchange');
       try {
         const child = await this.#invoke(
           call.functionId,
@@ -1743,18 +1846,43 @@ export class BorrowedXf000Execution {
         );
         this.#authorize('dispatch', frame.functionId);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
+        settleExchange(false);
         if (child.returnMap.RETURN_TO === 'MENU')
           return { cancel: true, values: values(), inputItems: indexes(), choosers: choosers() };
       } catch (error) {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+        settleExchange(true);
         dialog.message =
           '候補の呼出を終了しました: ' + (error instanceof Error ? error.message : String(error));
       }
     }
   }
 
-  #returnBorrow(frame: BorrowedFrame) {
-    const returned = this.#options.coordinator.retire(frame.owner);
+  #openCancellationScope(frame: BorrowedFrame, purpose: string) {
+    const { coordinator } = this.#options;
+    const opened = coordinator.openScope(frame.owner, () => {
+      const name = purpose + '_' + randomUUID().replaceAll('-', '');
+      return {
+        activate: (view) => view.exec('SAVEPOINT ' + name),
+        finish: (view) => view.exec('RELEASE ' + name),
+        abort: (view) => view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name),
+        abortOnRetire: true,
+      };
+    });
+    if (opened.kind !== 'opened') throw this.#outcomeError(purpose, opened);
+    return (discard: boolean) => {
+      const state = coordinator.scopeState(frame.owner, opened.scope);
+      // A parked child or retired epoch is unwound by the host, not this finally.
+      if (state !== 'active') return;
+      const outcome = discard
+        ? coordinator.abortScope(frame.owner, opened.scope)
+        : coordinator.finishScope(frame.owner, opened.scope);
+      if (outcome.kind !== 'closed') throw this.#outcomeError(purpose, outcome);
+    };
+  }
+
+  #returnBorrow(frame: BorrowedFrame, abandoned = false) {
+    const returned = this.#options.coordinator.retire(frame.owner, abandoned);
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
   }
 
@@ -1762,7 +1890,7 @@ export class BorrowedXf000Execution {
     // Return the off-turn stack and its scopes without settling its SQL. Fence
     // the VM even if disposal fails; QuickJS does not preserve error identity.
     this.#retiredCheckpoint = frame.owner;
-    this.#returnBorrow(frame);
+    this.#returnBorrow(frame, true);
   }
 
   #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
@@ -2028,7 +2156,13 @@ export class BorrowedXf000Execution {
       if (loaded.kind === 'not-found' && !closing) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (loaded.kind !== 'loaded' || closing) return readResult();
       const { snapshot } = loaded;
-      let aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
+      const openPreviewScope = () => this.#openCancellationScope(frame, 'aggregate_preview');
+      let settleEdit: ReturnType<typeof openPreviewScope> | undefined;
+      const endEdit = (discard: boolean) => {
+        settleEdit?.(discard);
+        settleEdit = undefined;
+      };
+      let aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot, openPreviewScope });
       const act = retained.retainAggregate(
         aggregate,
         () => closing,
@@ -2045,6 +2179,7 @@ export class BorrowedXf000Execution {
             return (aggregate = new AggregateFrame(db, fn.id, key, {
               rules,
               snapshot: loaded.snapshot,
+              openPreviewScope,
             }));
           } finally {
             release();
@@ -2088,6 +2223,11 @@ export class BorrowedXf000Execution {
         const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
         if (resumed.kind !== 'resumed') throw this.#outcomeError('aggregate resume', resumed);
         if (action.kind === 'addition' || action.kind === 'preview') {
+          if (
+            (action.kind === 'preview' && action.action === 'aggregateRow') ||
+            (action.kind === 'addition' && action.input.action !== 'cancel')
+          )
+            settleEdit ??= this.#openCancellationScope(frame, 'aggregate_edit');
           const refresh = () => this.#manual(frame, () => aggregate.restore());
           const makeDraft = (values: { header: RecordValues; rows: AggregateWrite['rows'] }) => ({
             ...values,
@@ -2152,13 +2292,17 @@ export class BorrowedXf000Execution {
                 }
               })();
               if (state.returnTo) {
+                endEdit(true);
                 rules.routeReturnTo(state.returnTo);
                 return readResult();
               }
               offer = refresh();
               if (state.draft) draft = makeDraft(state.draft);
             }
-            if (closing) return readResult();
+            if (closing) {
+              endEdit(true);
+              return readResult();
+            }
             message = '';
           } catch (error) {
             if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
@@ -2173,6 +2317,8 @@ export class BorrowedXf000Execution {
           continue;
         }
         aggregate.finishRowPreview();
+        if (action.kind === 'exit' || action.kind === 'menu' || action.kind === 'reload')
+          endEdit(true);
         let result: RetainedAggregateActionResult;
         if (action.kind === 'delete' && !action.confirm) {
           const submitted = action.input();
@@ -2193,7 +2339,10 @@ export class BorrowedXf000Execution {
           if (result.kind !== 'closed')
             draft = this.#manual(frame, () => aggregate.restoreDraft(submitted));
         } else result = await act(action);
-        if (result.kind === 'closed') return result.result;
+        if (result.kind === 'closed') {
+          endEdit(false);
+          return result.result;
+        }
         message =
           result.kind === 'declined'
             ? '削除を取り消しました。'
@@ -3084,14 +3233,8 @@ export class BorrowedXf000Execution {
       visible: true,
       executed: false,
       canStart: true,
-      lines: [
-        boundedConsoleText(
-          fn.attributes.TimerMessage ||
-            (mode === 'schedule'
-              ? '指定時刻に実行します。開始を押してください。'
-              : '開始を押すと処理を実行します。'),
-        ).text,
-      ],
+      omitted: 0,
+      lines: [],
       schedule:
         mode === 'schedule'
           ? {
@@ -3107,7 +3250,17 @@ export class BorrowedXf000Execution {
     };
     // A single task retains the VM. The ordinary call awaits only its modal
     // result; the task may still park a future firing after releasing it.
-    const task = this.#frame(frame, fn, parameters, transfer, console).then(() => {}, modal.reject);
+    this.#consoleLine(
+      console,
+      fn.attributes.TimerMessage ||
+        (mode === 'schedule'
+          ? '指定時刻に実行します。開始を押してください。'
+          : '開始を押すと処理を実行します。'),
+    );
+    this.#visibleConsoles.set(frame.id, { fn, console });
+    const task = this.#frame(frame, fn, parameters, transfer, console)
+      .then(() => {}, modal.reject)
+      .finally(() => this.#visibleConsoles.delete(frame.id));
     this.#consoleTasks.add(task);
     void task.then(() => this.#consoleTasks.delete(task));
     return modal.promise;
@@ -3132,7 +3285,7 @@ export class BorrowedXf000Execution {
       visible: console.visible,
       executed: console.executed,
       canStart: console.visible && console.canStart,
-      lines: Object.freeze([...console.lines]),
+      lines: Object.freeze(console.lines.map(({ text }) => text)),
       schedule: schedule && Object.freeze({ ...schedule, serverNow: clock.now() }),
     });
     const wait = console.visible ? { frame, stepId } : undefined;
@@ -3173,10 +3326,12 @@ export class BorrowedXf000Execution {
               armed: !runNow,
               target: undefined,
             };
-            return {
-              action,
-              schedule: { ...configured, target: runNow ? undefined : target(configured) },
-            };
+            if (runNow) return { action, schedule: configured };
+            try {
+              return { action, schedule: { ...configured, target: target(configured) } };
+            } catch (cause) {
+              throw new StorageError(cause instanceof Error ? cause.message : String(cause), 422);
+            }
           }
           case 'due':
             if (
@@ -3404,16 +3559,10 @@ export class BorrowedXf000Execution {
         }
       });
       await invocation.open();
-      let callScope: import('./application-transaction-coordinator').TransactionScope | undefined;
+      let callScope: ((discard: boolean) => void) | undefined;
       const settleCall = (discard: boolean) => {
-        if (!callScope) return;
-        const scope = callScope;
+        callScope?.(discard);
         callScope = undefined;
-        if (coordinator.scopeState(bound.owner, scope) === 'ended') return;
-        const outcome = discard
-          ? coordinator.abortScope(bound.owner, scope)
-          : coordinator.finishScope(bound.owner, scope);
-        if (outcome.kind !== 'closed') throw this.#outcomeError('record CALL scope', outcome);
       };
       let message: string | undefined;
       let checked = false;
@@ -3445,20 +3594,7 @@ export class BorrowedXf000Execution {
           }
           if (action === 'call' || action === 'recordButton') {
             const target = project(() => invocation.callTarget(reply.source ?? ''));
-            if (!callScope) {
-              const opened = coordinator.openScope(bound.owner, () => {
-                // A replacement epoch starts after the actual checkpoint/rewind.
-                // The fresh scope cannot undo an accepted receipt or prior caller work.
-                const name = 'record_call_' + randomUUID().replaceAll('-', '');
-                return {
-                  activate: (view) => view.exec('SAVEPOINT ' + name),
-                  finish: (view) => view.exec('RELEASE ' + name),
-                  abort: (view) => view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name),
-                };
-              });
-              if (opened.kind !== 'opened') throw this.#outcomeError('record CALL scope', opened);
-              callScope = opened.scope;
-            }
+            callScope ??= this.#openCancellationScope(bound, 'record_call');
             const result = await child(target.functionId, target.parameters);
             const called = await invocation.afterCall(result.returnMap);
             if (called.close) {
@@ -5319,9 +5455,19 @@ export class BorrowedXf000Execution {
         throw this.#terminal(error);
       }
     };
+    const sealConsole = () => {
+      if (!console?.visible) return;
+      this.#archivedConsoleLines.push(...console.lines.map(({ display }) => display));
+      const overflow = Math.max(0, this.#archivedConsoleLines.length - 200);
+      this.#archivedConsoleOmitted += console.omitted + overflow;
+      if (overflow) this.#archivedConsoleLines.splice(0, overflow);
+      if (frame.depth === 0 && fn.id === this.functionId)
+        this.#closedConsole = this.#consoleState(fn, console);
+      console.visible = false;
+    };
     const closeMessage = (map: ScriptParameters) => {
       if (map.RETURN_MESSAGE != null && map.RETURN_MESSAGE !== '') appendLog(listChildMessage(map));
-      if (console) console.visible = false;
+      sealConsole();
     };
     const nativeClose = (maps: BorrowedReturn) => {
       if (latch) {
@@ -5374,14 +5520,20 @@ export class BorrowedXf000Execution {
         }),
       );
     const appendLog = (text: string) => {
-      if (text) this.#logs.push(boundedConsoleText(text).text);
-      if (this.#logs.length > 200) this.#logs.shift();
+      if (!text) return;
+      const bounded = boundedConsoleText(text);
+      if (console || this.#visibleConsoles.size) {
+        this.#logs.push(...bounded.text.split('\n'));
+        const overflow = Math.max(0, this.#logs.length - 199);
+        this.#consoleProcessOmitted += overflow + bounded.omittedLines;
+        if (overflow) this.#logs.splice(0, overflow);
+      } else {
+        this.#logs.push(bounded.text);
+        if (this.#logs.length > 200) this.#logs.shift();
+      }
     };
     const consoleLine = (text: string, replace = false) => {
-      if (!console || !text) return;
-      if (replace) console.lines.pop();
-      console.lines.push(boundedConsoleText(text).text);
-      if (console.lines.length > 200) console.lines.shift();
+      if (console) this.#consoleLine(console, text, replace);
     };
     const target = (schedule: ConsoleSchedule) => {
       const parsed = parseTimerOption(schedule.time);
@@ -5401,15 +5553,7 @@ export class BorrowedXf000Execution {
       return next;
     };
     const stop = () => {
-      if (!console?.schedule?.armed) return;
-      console.schedule = {
-        ...console.schedule,
-        armed: false,
-        generation: ++this.#timerGeneration,
-        target: undefined,
-      };
-      console.canStart = true;
-      consoleLine('タイマーを停止しました。');
+      if (console) this.#stopConsole(console);
     };
     const admit = (wait?: ConsoleWait, lender?: ConsoleWait) => {
       if (wait) {
@@ -5736,6 +5880,7 @@ export class BorrowedXf000Execution {
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)
                 if (input.args[0]) cancelMessage = String(input.args[0]);
                 appendLog(String(input.args[0] ?? ''));
+                if (console?.visible) consoleLine(cancelMessage);
                 break;
               case 'status':
                 if (console?.visible)
@@ -5756,7 +5901,7 @@ export class BorrowedXf000Execution {
           } catch (error) {
             if (error === retireBorrowedWait) {
               dialogRetired = true; // Asyncify must not resume guest catch/finally.
-              const retired = coordinator.retire(frame.owner);
+              const retired = coordinator.retire(frame.owner, true);
               if (
                 retired.kind !== 'returned' &&
                 !(retired.kind === 'refused' && retired.reason === 'stale')
@@ -5954,11 +6099,12 @@ export class BorrowedXf000Execution {
             // TimerTaskScript's exception helper rolls back and closes; it
             // does not get to the successful Stop/rearm branch (1166–1187).
             this.#rewind(frame);
-            boot.close!.signal(receiver, {
-              origin: 'native-catch',
-              error: error instanceof Error ? error : new Error(String(error)),
-            });
+            const diagnostic = error instanceof Error ? error : new Error(String(error));
+            consoleLine(diagnostic.message);
+            if (frame.depth === 0 && fn.id === this.functionId)
+              this.#closedConsoleError = boundedConsoleText(diagnostic.message).text;
             stop();
+            boot.close!.signal(receiver, { origin: 'native-catch', error: diagnostic });
             consoleResult = snapshot();
             continue;
           }
@@ -6014,7 +6160,15 @@ export class BorrowedXf000Execution {
       nativeClose(maps);
       return latch ? snapshot() : maps;
     } catch (cause) {
-      if (!modalReturned) throw cause;
+      if (!modalReturned) {
+        if (console?.visible) {
+          stop();
+          if (cause !== retireBorrowedWait)
+            consoleLine(cause instanceof Error ? cause.message : String(cause));
+          sealConsole();
+        }
+        throw cause;
+      }
       if (checkpointRetired() || cause === retireBorrowedWait) {
         if (projection && !checkpointRetired()) this.#returnBorrow(frame);
         this.#emit({ kind: 'timer-finished', consoleId: frame.id });
