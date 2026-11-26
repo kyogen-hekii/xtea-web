@@ -2530,7 +2530,8 @@ export class RuleExecution {
                 ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(definition.type)
                   ? false
                   : fromRead,
-              sqlReadOrigin: sqlReadSources===undefined ? undefined : sqlReadSources.includes(source),
+              sqlReadOrigin:
+                sqlReadSources === undefined ? undefined : sqlReadSources.includes(source),
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
                 if (isBatchScope && fn) {
