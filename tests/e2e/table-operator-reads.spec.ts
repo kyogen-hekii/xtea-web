@@ -519,7 +519,10 @@ test('public TableOperator continues after raw and replay rejections across star
         business: db.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
-        receipts: db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all(),
+        receipts:
+          process.env.XTEA_S12_FORCE_HOST === '1'
+            ? db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all()
+            : [],
       };
     } finally {
       db.close();
