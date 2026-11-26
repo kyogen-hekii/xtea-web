@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,6 +24,43 @@ import { createApp } from './app';
 
 const rm = runtimeRootRemover();
 const origin = 'http://localhost';
+
+/** The switched host may initialize its empty receipt schema on a cold read.
+ * Preserve every other schema object and logical row, and check receipts too. */
+function startupStorageImage(file: string, workspace: boolean) {
+  if (!workspace) return readFileSync(file);
+  using db = new DatabaseSync(file, { readOnly: true });
+  const schema = db
+    .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+    .all();
+  const receipts = 'xtea_workspace_receipts';
+  const digest = (rows: unknown[]) =>
+    createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  const content = (table: string) => {
+    const read = db.prepare(`SELECT * FROM ${quote(table)}`);
+    read.setReadBigInts(true);
+    return digest(
+      read
+        .all()
+        .map((row) =>
+          JSON.stringify(row, (_name, value) =>
+            typeof value === 'bigint' ? { integer: String(value) } : value,
+          ),
+        )
+        .sort(),
+    );
+  };
+  return {
+    schema: schema.filter(({ tbl_name }) => tbl_name !== receipts),
+    contents: schema
+      .filter(({ type, name }) => type === 'table' && name !== receipts)
+      .map(({ name }) => [name, content(String(name))]),
+    receipts: schema.some(({ name }) => name === receipts)
+      ? db.prepare(`SELECT * FROM ${quote(receipts)} ORDER BY id`).all()
+      : [],
+  };
+}
+
 async function fixture(
   imported = false,
   credential = false,
@@ -149,6 +186,8 @@ async function fixture(
     unregisterLogin,
     receipts,
     closing: () => store.sessionWorkspaces.lookup(receipts[0]!.session.sessionId)!,
+    workspaceEnabled: store.sessionWorkspaceRootsEnabled,
+    storageImage: () => startupStorageImage(file, store.sessionWorkspaceRootsEnabled),
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
       unregisterLogin?.();
@@ -211,7 +250,7 @@ test.each(
       }
     });
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const primary = await h.request('/SafeAccounts/records?search=Alice');
       expect(primary.status, await primary.clone().text()).toBe(200);
       const page = await primary.json();
@@ -243,6 +282,7 @@ test.each(
       });
       expect(JSON.parse(probed.result.COLUMNS)).not.toContain('HASH_COPY');
       expect(JSON.parse(probed.result.COLUMNS)).not.toContain('INDEPENDENT');
+      expect(h.storageImage()).toEqual(before);
       const report = await h.request('/GeneratedSafeReport/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -259,6 +299,24 @@ test.each(
       const pdf = await inspectPdf(Buffer.from(await output.arrayBuffer()));
       expect(pdf.text).toContain('Alice');
       expect(pdf.text).not.toContain('5f4dcc3b');
+      const afterReport = h.storageImage();
+      if (Buffer.isBuffer(before) || Buffer.isBuffer(afterReport)) {
+        expect(afterReport).toEqual(before);
+      } else {
+        // Successful output publication records a checkpoint, not a data write.
+        expect(afterReport).toEqual({ ...before, receipts: afterReport.receipts });
+        expect(afterReport.receipts).toEqual(expect.arrayContaining(before.receipts));
+        const added = afterReport.receipts.filter(
+          (row) => !before.receipts.some(({ id }) => id === row.id),
+        );
+        expect(added).toHaveLength(1);
+        expect(added[0]!.changed).toBe(0);
+        expect(JSON.parse(String(added[0]!.body))).toMatchObject({
+          changedRows: 0,
+          auditRows: 0,
+          outputIds: [reported.outputs[0].id],
+        });
+      }
       const forbidden = await h.request('/GeneratedForbiddenReport/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -271,7 +329,7 @@ test.each(
       });
       expect(refused.outputs ?? []).toHaveLength(0);
       expect(JSON.stringify(refused)).not.toContain('5f4dcc3b');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(afterReport);
       const owner = new DatabaseSync(h.file);
       try {
         expect(
@@ -505,7 +563,7 @@ test.each([false, true])(
       }
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const evaluated = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -533,7 +591,7 @@ test.each([false, true])(
       });
       expect(JSON.stringify(result)).not.toContain('5f4dcc3b');
       expect(result.outputs ?? []).toHaveLength(0);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -660,7 +718,7 @@ test.each([false, true])(
       }
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const evaluated = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -688,7 +746,7 @@ test.each([false, true])(
       });
       expect(JSON.stringify(result)).not.toContain('5f4dcc3b');
       expect(result.outputs ?? []).toHaveLength(0);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -800,7 +858,7 @@ test.each(['evalScript', 'explicit catch', 'hostile-hook name'] as const)(
           : body);
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const response = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 2,
@@ -821,7 +879,7 @@ test.each(['evalScript', 'explicit catch', 'hostile-hook name'] as const)(
           result: { RETURN_CODE: '00', CAUGHT: true },
         });
       expect(JSON.stringify(state)).not.toMatch(/5f4dcc3b|unexpected name conversion/);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -876,7 +934,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported, true, true);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const listed = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -908,7 +966,7 @@ test.each([false, true])(
         expect(text).toMatch(/TXPASSWORD.*prohibited/);
         if (response.ok) expect(JSON.parse(text).status).toBe('failed');
       }
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -921,7 +979,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const started = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -949,7 +1007,7 @@ test.each([false, true])(
         'TXPASSWORD',
       );
       expect(Object.keys(projected.records[0].values)).not.toContain('TXPASSWORD');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -1032,7 +1090,7 @@ test.each(
           ({ event, text }) => event === 'LoginScript' && text.includes("'before','A'"),
         ),
       ).toBe(true);
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const auth = await (await h.authSession()).json();
       expect(auth).toMatchObject({
         authenticated: true,
@@ -1051,26 +1109,28 @@ test.each(
       const started = await start('ReadLoginMarkers');
       expect(started.status, await started.clone().text()).toBe(200);
       const state = await started.json();
+      // The switched S11 runner always executes ACT without an instance.
+      const effectiveOwnerless = ownerless || h.workspaceEnabled;
       expect(state).toMatchObject({
         status: 'completed',
         result: {
           before: 'A',
           after: 'B',
-          hasInstance: String(!ownerless),
-          namedNull: String(ownerless),
-          sqlNull: String(ownerless),
+          hasInstance: String(!effectiveOwnerless),
+          namedNull: String(effectiveOwnerless),
+          sqlNull: String(effectiveOwnerless),
           protected: 'true',
           count: '1',
           replayCount: '1',
-          copiedSqlNull: String(ownerless),
-          boxedCopyNull: String(ownerless),
+          copiedSqlNull: String(effectiveOwnerless),
+          boxedCopyNull: String(effectiveOwnerless),
           child: 'authorized',
           RETURN_CODE: '00',
         },
       });
       expect((await start('OutsideLoginGrant')).status).toBe(403);
       expect(await (await h.authSession()).json()).toEqual(auth);
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }
@@ -1227,7 +1287,7 @@ for (const imported of [false, true]) {
         {
           ownerless: true,
           text: `
-        if (typeof instance==='undefined') {
+        if (typeof instance==='undefined' && session.createTableOperator('Count','LOGIN_DATA').execute()===0) {
           session.setAttribute('unpublished','private-before-refusal');
           try { session.createTableOperator(${args}); } catch(ignored) {}
           // Try to continue after the catch. The terminal refusal must win even
@@ -1245,23 +1305,28 @@ for (const imported of [false, true]) {
         },
       );
       try {
-        const before = readFileSync(h.file);
+        const before = h.storageImage();
         const cold = await h.request('/presentation');
         const text = await cold.text();
         expect(cold.status, text).toBe(422);
         expect(JSON.parse(text).error).toMatch(diagnostic);
         expect(JSON.parse(text)).not.toHaveProperty('menus');
         expect(text).not.toMatch(/unpublished|private-(?:before|after)-refusal|must not persist/);
-        expect(readFileSync(h.file)).toEqual(before);
-        // Same authenticated project, client and tab, but no private startup
-        // registration. It must initialize afresh, not reuse the refused Session.
-        h.unregisterLogin!();
+        expect(h.storageImage()).toEqual(before);
+        // Same login/tab. On ON advance only the script's committed guard
+        // input; on OFF remove the private ownerless registration as before.
+        if (h.store.sessionWorkspaceRootsEnabled) {
+          using db = new DatabaseSync(h.file);
+          const table = quote(physicalTable(db, h.document.id, 'LOGIN_DATA'));
+          db.exec(`INSERT INTO ${table}(ID) VALUES(1)`);
+        } else h.unregisterLogin!();
+        const retryBaseline = h.storageImage();
         const retry = await h.request('/' + h.fn.id + '/records');
         expect(retry.status, await retry.clone().text()).toBe(200);
         expect(await retry.json()).toMatchObject({
           records: [{ values: { 'OwnerInfo.TXNAME': 'Alice' } }],
         });
-        expect(readFileSync(h.file)).toEqual(before);
+        expect(h.storageImage()).toEqual(retryBaseline);
       } finally {
         await h.close();
       }
@@ -1350,7 +1415,7 @@ test.each([false, true])(
       expect(started.status, await started.clone().text()).toBe(200);
       const state = await started.json();
       expect(state.status).toBe('completed');
-      expect(state.result).toMatchObject({
+      expect(state.result, JSON.stringify(state.logs)).toMatchObject({
         LABEL: 'managed account business',
         CALENDAR: 'true',
         ATTACH_DENIED: 'true',
@@ -1370,7 +1435,7 @@ test.each([false, true])(
   async (imported) => {
     const h = await fixture(imported, true);
     try {
-      const before = readFileSync(h.file);
+      const before = h.storageImage();
       const started = await h.request('/' + h.fn.id + '/start', 'POST', {
         requestId: randomUUID(),
         definitionRevision: 1,
@@ -1389,7 +1454,7 @@ test.each([false, true])(
       const text = await denied.text();
       expect(text).toMatch(/TXPASSWORD.*prohibited/);
       expect(text).not.toContain('5f4dcc3b');
-      expect(readFileSync(h.file)).toEqual(before);
+      expect(h.storageImage()).toEqual(before);
     } finally {
       await h.close();
     }

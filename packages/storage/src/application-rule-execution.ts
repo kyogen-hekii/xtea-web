@@ -55,6 +55,8 @@ import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
 import {
   installIndependentOperators,
+  installWorkspaceSqlReplay,
+  isIndependentOperatorNativeException,
   type IndependentOperators,
 } from './application-independent-operators';
 import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
@@ -74,6 +76,7 @@ import {
   type TableOperatorConstructionRequest,
 } from './application-table-operator';
 import { operatorInputLimit } from './application-operator-input';
+import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
 import {
   callGuestAsync,
   guestIntrinsics,
@@ -1283,7 +1286,57 @@ export class RuleExecution {
             this.statementTurn?.notice
           )?.(message),
       );
-    if (!borrowed)
+    const workspaceView =
+      borrowed?.withView ??
+      (coordinatedEvaluator &&
+        (<T>(work: (view: DatabaseSync) => T) =>
+          coordinatedEvaluator.coordinator.manual(coordinatedEvaluator.owner, work)));
+    const workspaceReplay = !!independent && !!workspaceView;
+    if (workspaceReplay) {
+      const notice = (text: string) =>
+        (this.#independent?.notice ?? this.offerLog ?? this.onGeneratedReadFailure)?.(text);
+      installWorkspaceSqlReplay(
+        vm,
+        (run) => {
+          if (this.terminalHostFailure) throw this.terminalHostFailure;
+          try {
+            guardProjected('SQL replay');
+            if (!this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
+              throw terminalHostError(new Error('Workspace replay outside its rule turn.'));
+            this.countApi();
+            workspaceView!(authorizeConnection);
+            return run();
+          } catch (cause) {
+            if (cause instanceof IndependentNativeException) throw cause.error;
+            if (isIndependentOperatorNativeException(cause) && !isTerminalHostError(cause))
+              throw cause;
+            const error = terminalHostError(cause);
+            this.rememberHostFailure(error);
+            throw error;
+          }
+        },
+        this.document,
+        this.functionId,
+        workspaceView!,
+        (input, replay, replayInputs) =>
+          workspaceView!((view) => {
+            const result = executeWorkspaceOperator(view, {
+              input,
+              functionId: this.functionId,
+              statement: { notice, replay, replayInputs },
+            });
+            if (result === undefined) throw new Error('No registered workspace replay lane.');
+            return result;
+          }),
+        independent,
+        nativeEvaluator
+          ? (input) => {
+              assertEvaluatorTurn();
+              return evaluators!.diagnostic(input);
+            }
+          : undefined,
+      );
+    } else if (!borrowed)
       installSqlReplay(
         vm,
         db,
@@ -1330,6 +1383,29 @@ export class RuleExecution {
     bridge('__table', (input: OperatorRequest) => {
       if (this.serializationTurns && this.registeredProjection?.serializing)
         return this.registeredProjection.table(input, this.functionId);
+      if (workspaceReplay && !borrowed) {
+        guardProjected('TableOperator');
+        if (!this.ruleBodyTurns || this.serializationTurns || this.pendingHostControls)
+          throw terminalHostError(new Error('Workspace operator outside its rule turn.'));
+        return workspaceView!((view) => {
+          authorizeConnection(view);
+          if (input.resolveTable)
+            return executeTableOperator(view, this.document, input, this.functionId);
+          try {
+            const result = executeWorkspaceOperator(view, {
+              input,
+              functionId: this.functionId,
+              statement: { notice: (text) => this.onGeneratedReadFailure?.(text) },
+            });
+            if (result === undefined)
+              throw terminalHostError(new Error('No registered workspace operator lane.'));
+            return result;
+          } catch (error) {
+            if (error instanceof IndependentNativeException) throw error.error;
+            throw terminalHostError(error);
+          }
+        });
+      }
       legacyOnly('TableOperator');
       evaluators!.assertActive();
       return dispatchTableOperator(
@@ -1645,7 +1721,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent, workspaceReplay)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}

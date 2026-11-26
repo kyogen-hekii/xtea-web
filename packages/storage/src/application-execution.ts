@@ -193,6 +193,8 @@ import { installSqlReplay } from './application-sql-replay';
 import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
 import {
   installIndependentOperators,
+  installWorkspaceSqlReplay,
+  isIndependentOperatorNativeException,
   type IndependentOperators,
 } from './application-independent-operators';
 import {
@@ -304,6 +306,7 @@ type BorrowedXf000Bridges = Readonly<{
   control: QuickJSHandle;
   dispatch: QuickJSHandle;
   independentSessionOperators?: boolean;
+  workspaceReplay?: boolean;
   evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
 }>;
 
@@ -402,10 +405,11 @@ export function createXf000VmOwner(
         route ? () => refuse('SQL replay') : replay.turn,
         route ? undefined : replay.statementTurn,
       );
-    else if (route)
-      for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
-        vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
-    else throw new Error('Missing XF000 SQL replay registration.');
+    else if (route) {
+      if (!borrowed?.workspaceReplay)
+        for (const name of ['__mintEvaluatorSql', '__mintNamedSql'])
+          vm.setProp(vm.global, name, own(vm.newFunction(name, () => refuse('SQL replay'))));
+    } else throw new Error('Missing XF000 SQL replay registration.');
 
     const setters = [...bridges];
     if (route) {
@@ -468,6 +472,7 @@ export function createXf000VmOwner(
           !!borrowed,
           !!borrowed?.evaluator,
           !!borrowed?.independentSessionOperators,
+          !!borrowed?.workspaceReplay,
         ),
       ),
       'environment',
@@ -827,7 +832,13 @@ type ParkedXf000Checkpoint = {
 /** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
 export class NativeFunctionDispatchError extends Error {}
 
-const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const borrowedSessionMethods = [
+  'getAttribute',
+  'setAttribute',
+  'getSessionID',
+  'getFunctionName',
+  'isOffDate',
+];
 import { observeUnportedOwnerClose } from './errors';
 
 const unportedBorrow = (api: string) =>
@@ -4327,6 +4338,7 @@ export class BorrowedXf000Execution {
     let dispatchError: NativeFunctionDispatchError | undefined;
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
     let errorReader: QuickJSHandle | undefined;
+    let protectedRead: QuickJSHandle | undefined;
     const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
       if (checkpointRetired()) {
         (result.error ?? result.value).dispose();
@@ -4338,6 +4350,11 @@ export class BorrowedXf000Execution {
       }
       if (!result.error) return result.value;
       using error = result.error;
+      if (protectedRead) {
+        using match = vm.unwrapResult(vm.callFunction(protectedRead, vm.undefined, error));
+        if (vm.typeof(match) === 'string')
+          throw this.#terminal(new ProtectedFieldReadError(vm.getString(match)));
+      }
       const detail = errorReader && readGuestError(vm, errorReader, error);
       if (detail?.name === 'InternalError' || Date.now() > deadline)
         throw new RuleVMError(detail?.message ?? 'スクリプトエンジンを中断しました。');
@@ -4543,6 +4560,20 @@ export class BorrowedXf000Execution {
                   : undefined;
               try {
                 return wire(nativeEvaluator.request(input));
+              } catch (error) {
+                if (isTerminalHostError(error) || !(error instanceof ProtectedFieldReadError))
+                  throw error;
+                const exception = vm.newError(error.message);
+                try {
+                  using message = vm.newString(error.message);
+                  vm.unwrapResult(
+                    vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+                  ).dispose();
+                  return { error: exception };
+                } catch (registrationError) {
+                  exception.dispose();
+                  throw registrationError;
+                }
               } finally {
                 release?.();
               }
@@ -4576,8 +4607,19 @@ export class BorrowedXf000Execution {
       using adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
         this.#terminal(adapterTransferError(vm, error));
       });
+      const operatorHost = (work: () => QuickJSHandle) => {
+        try {
+          guard();
+          return work();
+        } catch (error) {
+          if (error instanceof IndependentNativeException) throw error.error;
+          if (isIndependentOperatorNativeException(error) && !isTerminalHostError(error))
+            throw error;
+          throw this.#terminal(error);
+        }
+      };
       using borrowed = vm.newFunction('__borrowedXf000', (request) =>
-        host(() => {
+        operatorHost(() => {
           const input = JSON.parse(primitiveGuestString(vm, request)) as BorrowedRequest;
           switch (input.action) {
             case 'construct': {
@@ -4606,17 +4648,12 @@ export class BorrowedXf000Execution {
                 this.#manual(frame, (view) => {
                   const { request } = input;
                   if (!request.renderSql && !request.resolveTable) {
-                    try {
-                      const result = executeWorkspaceOperator(view, {
-                        input: request,
-                        functionId: fn.id,
-                        statement: { notice: appendLog },
-                      });
-                      if (result !== undefined) return result;
-                    } catch (error) {
-                      if (error instanceof IndependentNativeException) throw error.error;
-                      throw error;
-                    }
+                    const result = executeWorkspaceOperator(view, {
+                      input: request,
+                      functionId: fn.id,
+                      statement: { notice: appendLog },
+                    });
+                    if (result !== undefined) return result;
                   }
                   const turn = frame.statements?.turn;
                   if (!turn)
@@ -4730,7 +4767,8 @@ export class BorrowedXf000Execution {
         })();
       });
       const independent = this.#independentFor(() => frame);
-      if (independent)
+      const independentReplay =
+        independent &&
         installIndependentOperators(
           vm,
           independent,
@@ -4749,6 +4787,26 @@ export class BorrowedXf000Execution {
             }
           },
           appendLog,
+        );
+      if (independent && evaluators)
+        installWorkspaceSqlReplay(
+          vm,
+          operatorHost,
+          document,
+          fn.id,
+          (work) => this.#manual(frame, work),
+          (input, replay, replayInputs) =>
+            this.#manual(frame, (view) => {
+              const result = executeWorkspaceOperator(view, {
+                input,
+                functionId: fn.id,
+                statement: { notice: appendLog, replay, replayInputs },
+              });
+              if (result === undefined) throw new Error('No registered workspace replay lane.');
+              return result;
+            }),
+          independentReplay,
+          (input) => evaluators.diagnostic(input),
         );
       boot = createXf000VmOwner(
         vm,
@@ -4785,12 +4843,14 @@ export class BorrowedXf000Execution {
           control,
           dispatch: borrowed,
           independentSessionOperators: !!independent,
+          workspaceReplay: !!independent && !!evaluators,
           evaluator: nativeEvaluator
             ? { request: evaluator, compile: evaluatorCompile }
             : undefined,
         },
       );
       errorReader = command('errorReader');
+      protectedRead = command('protectedRead');
       if (console) {
         for (;;) {
           const releasing = !console.visible && !modalReturned;
@@ -4959,6 +5019,7 @@ export class BorrowedXf000Execution {
         evaluators?.close();
       } finally {
         errorReader?.dispose();
+        protectedRead?.dispose();
         boot?.close?.dispose();
         boot?.command.dispose();
         vm.dispose();
