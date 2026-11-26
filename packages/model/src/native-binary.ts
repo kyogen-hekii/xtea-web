@@ -4,6 +4,7 @@ import {
   type ModelFunction,
   type ModelTable,
 } from './application';
+import { functionKeyFields } from './prompt';
 
 /** Native Driver binary families are distinct from Derby's FOR BIT DATA scalars. */
 export function nativeBinaryType(type: string): boolean {
@@ -120,7 +121,7 @@ function nativeScriptFieldSources(text: string, tableIds: readonly string[]): st
   return result;
 }
 
-/** XF200 puts event-script bindings before BYTEA fallbacks and reference fields. */
+/** XF200 resolves declared, exchange, key, and script bindings in native priority order. */
 export function nativeXf200FieldSources(
   document: ModelDocument,
   fn: ModelFunction,
@@ -130,26 +131,14 @@ export function nativeXf200FieldSources(
   const add = (source: string) => {
     if (source.includes('.') && !sources.includes(source)) sources.push(source);
   };
-  for (const fieldId of (fn.attributes.KeyFields ?? '')
-    .split(';')
-    .map((field) => field.trim())
-    .filter(Boolean))
-    add(table.id + '.' + fieldId);
-  for (const key of table.keys.filter((key) => key.type === 'SK'))
-    for (const fieldId of key.fields) add(table.id + '.' + fieldId);
   for (const field of fn.fields) add(field.source);
   for (const field of fn.fields) {
-    let exchange = nativeOptionValue(field.options, 'PROMPT_CALL');
-    exchange = nativeOptionValue(exchange, 'PROMPT_CALL_TO_PUT');
-    for (const source of exchange.split(';'))
-      if (source) add(source.includes('.') ? source : table.id + '.' + source);
-    exchange = nativeOptionValue(exchange, 'PROMPT_CALL_TO_GET_TO');
-    for (const source of exchange.split(';'))
-      if (source) add(source.includes('.') ? source : table.id + '.' + source);
+    for (const option of ['PROMPT_CALL_TO_PUT', 'PROMPT_CALL_TO_GET_TO'])
+      for (const source of nativeOptionValue(field.options, option).split(';'))
+        if (source) add(source.includes('.') ? source : table.id + '.' + source);
   }
-  for (const key of table.keys.filter((key) => key.type === 'PK'))
-    for (const fieldId of key.fields) add(table.id + '.' + fieldId);
-  for (const key of table.keys.filter((key) => key.type === 'UK'))
+  for (const fieldId of functionKeyFields(fn, table)) add(table.id + '.' + fieldId);
+  for (const key of table.keys.filter((key) => key.type === 'SK'))
     for (const fieldId of key.fields) add(table.id + '.' + fieldId);
   const tableIds = document.tables.map((item) => item.id);
   const scriptEvents = ['BC', 'AC', 'BR', 'AR', 'BU', 'AU', 'BD', 'AD'];

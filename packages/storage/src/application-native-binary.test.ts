@@ -152,7 +152,7 @@ test.each([
   [false, 'table SK'],
   [true, 'table SK'],
 ] as const)(
-  'XF200 KeyFields and SK precede script BYTEA companions (%s; %s; XF200.java:715–737,4001–4041)',
+  'XF200 KeyFields and SK precede script-only BYTEA companions (%s; %s; XF200.java:715–737,4001–4041)',
   (imported, priority) => {
     let document = scriptOnlyByteaDocument(false);
     const table = document.tables.find((item) => item.id === 'TASKS')!;
@@ -164,6 +164,72 @@ test.each([
     const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
     const sources = nativeXf200FieldSources(document, importedFn, importedTable);
     expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'TASKS.EXT',
+    );
+  },
+);
+
+test.each([false, true])(
+  'a declared reference companion precedes hidden function-key and SK companions (imported=%s)',
+  (imported) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    fn.fields.unshift({ source: 'R.EXT', caption: 'Reference extension', options: '', visible: false });
+    fn.attributes.KeyFields = 'ID;EXT';
+    table.keys.push({ type: 'SK', fields: ['EXT'] });
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
+    expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'R.EXT',
+    );
+  },
+);
+
+test.each([
+  ['put.from', false, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)'],
+  ['put.from', true, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)'],
+  ['get.to', false, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)'],
+  ['get.to', true, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)'],
+] as const)(
+  'hidden PROMPT_CALL %s source precedes script-only BYTEA companions (imported=%s)',
+  (exchange, imported, options) => {
+    let document = scriptOnlyByteaDocument(false);
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    fn.fields[0]!.options = options;
+    if (imported) document = importDocument(document);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    expect(importedFn.fields[0]!.options).toContain(
+      exchange === 'put.from' ? 'PROMPT_CALL_TO_PUT(' : 'PROMPT_CALL_TO_GET_TO(',
+    );
+    const sources = nativeXf200FieldSources(document, importedFn, table);
+    expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, table, 'EXT')).toBe(
+      'TASKS.EXT',
+    );
+  },
+);
+
+test.each([false, true])(
+  'the effective KeyFields list falls back to the table PK before scripts (imported=%s)',
+  (imported) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    table.keys[0]!.fields = ['ID', 'EXT'];
+    delete fn.attributes.KeyFields;
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
     expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
     expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
       'TASKS.EXT',

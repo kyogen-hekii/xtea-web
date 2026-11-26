@@ -3005,7 +3005,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 2: function KeyFields precede BYTEA script-reference companions (imported=%s; XF200.java:715–737,4001–4041)',
+  'U7 row 2: hidden function KeyFields precede script-only BYTEA companions (imported=%s; XF200.java:715–737,4001–4041)',
   async (imported) => {
     const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
       const table = newTable('ATTACHMENTS', 'Attachments');
@@ -3036,10 +3036,10 @@ test.each([false, true])(
           attributes: {},
         },
       ];
+      table.scripts = [script('reference extension read', 'AD', 'R_EXT.value;')];
       const form = newFunction('ATTACH', table, 'XF200');
       form.attributes.KeyFields = 'ID;EXT';
       form.fields = [
-        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
         { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
         { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
         { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
@@ -3063,9 +3063,7 @@ test.each([false, true])(
       });
       expect(keyComboDialog(state).values).toMatchObject({
         'ATTACHMENTS.EXT': 'stored',
-        'R.EXT': 'reference-extension',
       });
-      expect(keyComboDialog(state).controls['R.EXT']?.editable).toBe(false);
       const submitted = await h.reply(state, {
         action: 'check',
         values: {
@@ -3078,7 +3076,6 @@ test.each([false, true])(
       expect(submitted.error).toBeUndefined();
       expect(keyComboDialog(submitted).values).toMatchObject({
         'ATTACHMENTS.EXT': 'replacement',
-        'R.EXT': 'reference-extension',
       });
       const cleared = await h.reply(submitted, {
         action: 'check',
@@ -3093,7 +3090,6 @@ test.each([false, true])(
       expect(keyComboDialog(cleared).values).toMatchObject({
         'ATTACHMENTS.FILE': null,
         'ATTACHMENTS.EXT': '',
-        'R.EXT': 'reference-extension',
       });
     } finally {
       await h.close();
