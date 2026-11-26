@@ -942,6 +942,82 @@ test('retained XF200 BYTEA bytes survive the child call and the field stays in i
   }
 });
 
+test.each([false, true])(
+  'a read-only BYTEA companion can change only with its submitted binary field (workspace roots=%s)',
+  async (workspaceRoots) => {
+    const document = definition(false),
+      table = document.tables[0]!,
+      edit = document.functions[0]!;
+    edit.fields.find((field) => field.source === 'RECORDS.KIND')!.options = 'NO_EDIT';
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bytea-workspace-')));
+    const id = store.create({ name: 'BYTEA workspace' }).id;
+    if (workspaceRoots) store.enableSessionWorkspaceRoots();
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { ID: 'A', RAW: 'AP+A', KIND: 'bin', FIXED: null, VARIABLE: null, BLOBVALUE: null },
+    });
+    let state = await store.startExecution(
+      id,
+      edit.id,
+      {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: { ID: 'A', INSTANCE_MODE: 'EDIT' },
+      },
+      'owner',
+    );
+    expect(state.pending?.dialog.kind, state.error).toBe('record');
+    if (state.pending?.dialog.kind !== 'record') throw Error('missing record dialog');
+    expect(state.pending.dialog.controls['RECORDS.RAW']).toMatchObject({
+      editable: true,
+      enabled: true,
+    });
+    expect(state.pending.dialog.controls['RECORDS.KIND']?.editable).toBe(false);
+    const stepId = state.pending.stepId;
+    if (workspaceRoots) {
+      let refusal: unknown;
+      try {
+        store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId,
+            cancel: false,
+            action: 'save',
+            values: { ...state.pending.dialog.values, 'RECORDS.ID': 'B' },
+          },
+          'owner',
+        );
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toMatchObject({ status: 422 });
+      state = store.executionState(id, state.id, 'owner');
+      expect(state.status).toBe('waiting');
+      expect(state.pending?.stepId).toBe(stepId);
+    }
+    state = await store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId,
+        cancel: false,
+        action: 'save',
+        values: { ...state.pending!.dialog.values, 'RECORDS.RAW': 'AQ==', 'RECORDS.KIND': 'png' },
+        binaryInputs: ['RECORDS.RAW'],
+      },
+      'owner',
+    );
+    expect(state.status, state.error).toBe('completed');
+    expect(store.applicationRecord(id, edit.id, { ID: 'A' }).values).toMatchObject({
+      'RECORDS.RAW': 'AQ==',
+      'RECORDS.KIND': 'png',
+    });
+  },
+);
+
 test('cancelled native-byte edits roll back and a new row/user has an isolated object', async () => {
   const document = definition(false),
     table = document.tables[0]!,
