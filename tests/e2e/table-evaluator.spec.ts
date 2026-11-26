@@ -2,6 +2,7 @@ import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
+import { numberingFixture } from '../fixtures/numbering';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 import { newField, newFunction, newTable, type ApplicationDefinition } from '@xtea/model';
@@ -510,6 +511,112 @@ for (const reason of ['unique', 'foreign-key', 'varchar-length'] as const) {
     }
   });
 }
+
+test('direct XF200 Evaluator AUTO_NUMBER survives a business rollback without key reuse', async ({
+  page,
+}) => {
+  const f = executionFixture('DirectEvaluatorNumber');
+  const numbering = numberingFixture('DirectEvaluatorTarget');
+  const { numbers, rows: target } = numbering;
+  f.document.tables.push(numbers, target);
+  f.document.attributes.NumberingTable = numbers.id;
+  f.document.functions.push(
+    newFunction('DirectEvaluatorNumberControl', numbers, 'XF200'),
+    newFunction('DirectEvaluatorNumberTarget', target, 'XF200'),
+  );
+  f.table.scripts.push({
+    id: 'direct-evaluator-number',
+    name: 'direct-evaluator-number',
+    event: 'BC',
+    phase: 'BR()',
+    attributes: {},
+    text: `
+      var evaluator=instance.createTableEvaluator('${target.id}');
+      evaluator.setValueOf('${target.id}_LABEL','saved by Evaluator');
+      if(evaluator.insert()!==1) throw Error('AUTO_NUMBER Evaluator insert failed');
+      if(String(${f.table.id}_ID.value)==='1') {
+        instance.returnMap.put('RETURN_CODE','99');
+        throw Error('rollback after generated Evaluator write');
+      }`,
+  });
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: f.document.id } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const control = await page.request.post(base + '/execute/DirectEvaluatorNumberControl/records', {
+    headers: recordSeedHeaders(),
+    data: {
+      definitionRevision: 1,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '0', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    },
+  });
+  expect(control.status(), await control.text()).toBe(201);
+  const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+  try {
+    const physical = (table: string) =>
+      '"' +
+      String(
+        db
+          .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(f.document.id, table)!.physical,
+      ).replaceAll('"', '""') +
+      '"';
+    const controlTable = physical(numbers.id);
+    const targetTable = physical(target.id);
+    const rolledBack = await page.request.post(
+      base + '/execute/' + f.document.id + '_Edit/records',
+      {
+        headers: recordSeedHeaders(),
+        data: { definitionRevision: 1, values: { ID: '1', COUNT: '10', NOTE: 'rollback' } },
+      },
+    );
+    const rollbackResult = await rolledBack.json();
+    if (process.env.XTEA_S12_FORCE_HOST === '1') {
+      expect(rolledBack.status(), JSON.stringify(rollbackResult)).toBe(409);
+      expect(rollbackResult).toMatchObject({ kind: 'closed', returnCode: '99' });
+    } else {
+      expect(rolledBack.status(), JSON.stringify(rollbackResult)).toBe(422);
+      expect(rollbackResult).toMatchObject({
+        error: expect.stringContaining('rollback after generated Evaluator write'),
+      });
+    }
+    expect(db.prepare(`SELECT ID,LABEL FROM ${targetTable}`).all()).toEqual([]);
+    expect(
+      db.prepare(`SELECT NRCURRENT FROM ${controlTable} WHERE rtrim(IDNUMBER)='PLAIN'`).get(),
+    ).toEqual({
+      NRCURRENT: 1,
+    });
+    const saved = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      headers: recordSeedHeaders(),
+      data: { definitionRevision: 1, values: { ID: '2', COUNT: '20', NOTE: 'saved' } },
+    });
+    expect(saved.status(), await saved.text()).toBe(201);
+    expect(db.prepare(`SELECT rtrim(ID) AS ID,LABEL FROM ${targetTable}`).all()).toEqual([
+      { ID: 'N001', LABEL: 'saved by Evaluator' },
+    ]);
+    expect(
+      db.prepare(`SELECT NRCURRENT FROM ${controlTable} WHERE rtrim(IDNUMBER)='PLAIN'`).get(),
+    ).toEqual({
+      NRCURRENT: 2,
+    });
+  } finally {
+    db.close();
+  }
+});
 
 for (const outcome of ['preview', 'save', 'lateFailure'] as const)
   test(`Evaluator rule suspends into child VM after reload: ${outcome}`, async ({ page }) => {

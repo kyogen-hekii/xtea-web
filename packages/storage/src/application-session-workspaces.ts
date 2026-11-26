@@ -36,6 +36,10 @@ type Registration = {
     functionId: string,
     authorize: () => void,
   ) => ReturnType<SqliteSessionWorkspacePort['reserveRecordNumbers']>;
+  reserveEvaluatorNumbers: (
+    tableId: string,
+    authorize: () => void,
+  ) => ReturnType<SqliteSessionWorkspacePort['reserveEvaluatorNumbers']>;
   reserveBatchNumbers: (
     functionId: string,
     authorize: () => void,
@@ -178,6 +182,10 @@ export class ApplicationSessionWorkspaces {
       reserveRecordNumbers: (functionId: string, authorize: () => void) => {
         if (!current) throw new Error('Numbering requires a current workspace use-right.');
         return port.reserveRecordNumbers(current, functionId, authorize);
+      },
+      reserveEvaluatorNumbers: (tableId: string, authorize: () => void) => {
+        if (!current) throw new Error('Numbering requires a current workspace use-right.');
+        return port.reserveEvaluatorNumbers(current, tableId, authorize);
       },
       reserveBatchNumbers: (functionId: string, authorize: () => void) => {
         if (!current) throw new Error('Numbering requires a current workspace use-right.');

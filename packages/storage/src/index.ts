@@ -4655,6 +4655,8 @@ export class ProjectStore {
               .lookup(session.id)!
               .reserveRecordNumbers(functionId, authorize);
           },
+          reserveEvaluatorNumbers: (tableId) =>
+            this.sessionWorkspaces.lookup(session.id)!.reserveEvaluatorNumbers(tableId, authorize),
           notice: (message) => {
             authorize();
             this.recordStatementNotice(project, client, message);

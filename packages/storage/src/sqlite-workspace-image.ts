@@ -532,18 +532,18 @@ export class WorkspaceImage {
       },
       {
         execute,
-        [trackedOperator]: execute,
-        [generatedWrite]: <T>(physical: string, run: () => T) => {
-          check();
-          if (target || !this.#scopes.length)
-            throw new Error('Workspace generated write requires an active scope.');
-          target = physical;
-          try {
-            return run();
-          } finally {
-            target = undefined;
-          }
-        },
+         [trackedOperator]: execute,
+         [generatedWrite]: <T>(physical: string, run: () => T) => {
+           check();
+            if (target || !this.#scopes.length)
+              throw new Error('Workspace generated write requires an active scope.');
+            target = physical;
+           try {
+              return run();
+            } finally {
+              target = undefined;
+           }
+         },
         [workspaceReadDependency]: <T>(
           table: ModelTable,
           where: string,
