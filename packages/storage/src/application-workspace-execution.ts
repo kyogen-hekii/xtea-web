@@ -469,6 +469,12 @@ export class WorkspaceExecution {
                 return admit(reply);
               if (
                 dialog.kind === 'header' &&
+                reply.action === 'headerPrompt' &&
+                reply.source
+              )
+                return admit(reply);
+              if (
+                dialog.kind === 'header' &&
                 ((reply.action === 'headerRows' &&
                   reply.selections &&
                   dialog.buttons.some(
@@ -558,8 +564,8 @@ export class WorkspaceExecution {
                   stage: 'main',
                   functionId: id,
                   title: fn.name,
-                  message: diagnostic ?? message ?? '',
-                  metadata,
+                  message: message ?? '',
+                  metadata: diagnostic ? { ...metadata, diagnostic } : metadata,
                   page,
                   fields: [],
                   options: [],

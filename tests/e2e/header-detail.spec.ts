@@ -387,8 +387,11 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
   expect(snapshot()).toEqual(beforeFailure);
   await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
   await expect(editor).toHaveCount(0);
+  const runtimeTab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+  if (!runtimeTab) throw new Error('Runtime tab identity is missing.');
   const saved = await (
     await page.request.post(base + '/execute/CHILD_BATCH/aggregate', {
+      headers: { 'X-Xtea-Tab': runtimeTab },
       data: { TENANT: '2026', CODE: 'A' },
     })
   ).json();

@@ -2320,6 +2320,8 @@ export class BorrowedXf000Execution {
                     const call = await addition.preparePrompt(operation);
                     const diagnosticsBefore = this.#diagnostics.length;
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    if (child.caughtScriptError)
+                      throw new NativeFunctionDispatchError(child.caughtScriptError);
                     if (this.#diagnostics.length > diagnosticsBefore)
                       throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
                     return addition.completePrompt(child.returnMap);
@@ -2425,7 +2427,11 @@ export class BorrowedXf000Execution {
         }
       }
     } finally {
-      retained.close();
+      try {
+        endEdit(true);
+      } finally {
+        retained.close();
+      }
     }
   }
 
@@ -3675,6 +3681,8 @@ export class BorrowedXf000Execution {
             const target = project(() => invocation.selection('prompt', source));
             const diagnosticsBefore = this.#diagnostics.length;
             const result = await child(target.functionId, target.parameters);
+            if (result.caughtScriptError)
+              throw new NativeFunctionDispatchError(result.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const { RETURN_TO, ...rest } = result.returnMap;
@@ -5063,6 +5071,8 @@ export class BorrowedXf000Execution {
             };
             const diagnosticsBefore = this.#diagnostics.length;
             const child = await this.#invoke(target.id, () => sent, frame);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const routed = xf100ReturnTo(

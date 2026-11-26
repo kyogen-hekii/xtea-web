@@ -345,33 +345,47 @@ export class AggregateRowAddition {
     });
     this.value = { draft };
     this.promptCompletion = async (returned) => {
-      const mapped = promptResult(call, returned, document, target, '00');
-      const linked = detailKeyMapping(
-        header,
-        document.tables.find((table) => table.id === detail.table)!,
-        detail,
-      );
-      const locked = row
-        ? row.operation === 'create'
-          ? linked.map((pair) => pair.detail)
-          : [...primaryKey(table), ...linked.map((pair) => pair.detail)]
-        : [...primaryKey(header), ...linked.map((pair) => pair.header)];
-      const changed = applyFormPrompt(document, table, values, mapped, locked);
-      const next = Object.fromEntries(
-        Object.entries(changed).filter(([id]) => table.fields.some((field) => field.id === id)),
-      );
-      await this.preview(async () => {
-        for (const [source, value] of Object.entries(changed))
-          if (sourceField(document, table, source)?.reference) scope[source] = value;
-        this.frame.rules.applyInput(table, next, scope);
+      try {
+        const mapped = promptResult(call, returned, document, target, '00');
+        const linked = detailKeyMapping(
+          header,
+          document.tables.find((table) => table.id === detail.table)!,
+          detail,
+        );
+        const locked = row
+          ? row.operation === 'create'
+            ? linked.map((pair) => pair.detail)
+            : [...primaryKey(table), ...linked.map((pair) => pair.detail)]
+          : [...primaryKey(header), ...linked.map((pair) => pair.header)];
+        const changed = applyFormPrompt(document, table, values, mapped, locked);
+        const next = Object.fromEntries(
+          Object.entries(changed).filter(([id]) => table.fields.some((field) => field.id === id)),
+        );
+        await this.preview(async () => {
+          for (const [source, value] of Object.entries(changed))
+            if (sourceField(document, table, source)?.reference) scope[source] = value;
+          this.frame.rules.applyInput(table, next, scope);
+          this.frame.refreshOffer();
+        });
+        if (row) row.values = next;
+        else draft.header = next;
+        this.reflectPromptOffers = true;
+        return this.stateWithoutChild();
+      } catch (error) {
+        if (isTerminalHostError(error)) throw error;
+        this.frame.rules.clearErrors(
+          scope,
+          row ? header.fields.map((field) => header.id + '.' + field.id) : [],
+        );
+        this.frame.rules.setFieldError(
+          scope,
+          field.source,
+          error instanceof Error ? error.message : String(error),
+        );
         this.frame.refreshOffer();
-      });
-      if (row) row.values = next;
-      else draft.header = next;
-      // Qualified reference cells are display state, not writable draft keys.
-      // Publish the current offers separately so GET and the next PUT agree.
-      this.reflectPromptOffers = true;
-      return this.stateWithoutChild();
+        this.reflectPromptOffers = true;
+        return this.stateWithoutChild();
+      }
     };
     return {
       functionId: target.id,
