@@ -3643,9 +3643,25 @@ export class RecordInvocation {
       else if (code != null) internal = code;
       else if (kind === 'list') internal = unavailable('native list selection is not retained');
       else if (state?.valueList != null) {
-        internal = insert
-          ? String(state.value ?? '')
-          : unavailable('dynamic editor state is not retained');
+        if (!insert) internal = unavailable('dynamic editor state is not retained');
+        else if (float) {
+          const value = String(state.value ?? '');
+          if (!value) internal = '';
+          else {
+            const input = javaNumericInput.parseDouble(value);
+            internal =
+              !Number.isFinite(input)
+                ? undefined
+                : field.scale < 0 || field.scale > 9
+                  ? ''
+                  : nativeTextFieldInternalValue(input, {
+                      type: 'FLOAT',
+                      size: field.size,
+                      scale: field.scale,
+                      options,
+                    });
+          }
+        } else internal = String(state.value ?? '');
       } else if (kind === 'choice') {
         // Keep the pre-U4 successor path when no exact selection survives.
         // This path reads post-AC values; it is not the INSERT fallback.

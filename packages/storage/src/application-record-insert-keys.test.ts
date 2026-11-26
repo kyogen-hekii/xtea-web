@@ -2641,24 +2641,41 @@ test.each([false, true])(
       table.fields = [
         makeField('ID', 'Id', 'INTEGER', 9, false),
         makeField('AMOUNT', 'Amount', 'BIGINT', 19, false),
+        makeField('FLOAT_AMOUNT', 'Float amount', 'DOUBLE', 18, false, 2),
       ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
-        script('bc', 'BC', `T_AMOUNT.setValueList(['1','2','3']);T_AMOUNT.setValue('003');`),
-        script('ac', 'AC', `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());`),
+        script(
+          'bc',
+          'BC',
+          `T_AMOUNT.setValueList(['1','2','3']);T_AMOUNT.setValue('003');
+T_FLOAT_AMOUNT.setValueList(['1.236','1','2']);T_FLOAT_AMOUNT.setValue('1.236');
+if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('FLOAT dynamic-list getter did not use scale-2 backing text');`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());instance.returnMap.put('AC_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());`,
+        ),
       ];
       const form = newFunction('FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;AMOUNT';
+      form.attributes.KeyFields = 'ID;AMOUNT;FLOAT_AMOUNT';
       doc.tables.push(table);
       doc.functions.push(form);
     });
     try {
       const done = await h.reply(await h.start('FORM'), {
         action: 'save',
-        values: { 'T.ID': '1', 'T.AMOUNT': '10' },
+        values: { 'T.ID': '1', 'T.AMOUNT': '10', 'T.FLOAT_AMOUNT': '10' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ AMOUNT: 3, AC_AMOUNT: 3 });
+      expect(done.result).toMatchObject({
+        AMOUNT: 3,
+        AC_AMOUNT: 3,
+        FLOAT_AMOUNT: 1.24,
+        AC_FLOAT_AMOUNT: 1.24,
+      });
+      expect(Number(h.rows('T')[0]!.FLOAT_AMOUNT)).toBe(1.236);
     } finally {
       await h.close();
     }

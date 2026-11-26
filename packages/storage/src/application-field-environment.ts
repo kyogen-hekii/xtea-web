@@ -353,7 +353,7 @@ export const fieldEnvironment = `
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
       this.raw=null; this.previous=null; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
-      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
+      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null; this.valueListBackingText=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
       this.binaryValue=null; this.binaryPrevious=null; this.binaryTypeField=null; this.binaryType='null'; this.binaryVisible=false;
@@ -401,6 +401,7 @@ export const fieldEnvironment = `
       if(combo?.kind==='mseq' && combo.mseqDeselected) throw Error('MSEQ component has no selected item.');
       const selected=combo?.selected;
       if(selected)return __insertKeyPublicValue(this,selected.code);
+      if(this.valueListBackingText!==null)return this.scriptValue(this.valueListBackingText,false);
       if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();
       if(this.kind==='screen' && this.raw===null && this.getBasicType()==='STRING') return '';
       return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
@@ -473,7 +474,15 @@ export const fieldEnvironment = `
           }
         }
       }
+      this.refreshValueListBackingText();
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
+    }
+    refreshValueListBackingText() {
+      const scale=this.definition.scale ?? 0;
+      if(this.kind!=='screen' || this.valueList===null || this.getBasicType()!=='FLOAT' || this.raw==null || this.raw==='') {
+        this.valueListBackingText=null;
+      } else if(scale<0 || scale>9) this.valueListBackingText='';
+      else this.valueListBackingText=Number.isFinite(Number(this.raw)) ? __reportNumericText(this.raw,scale,true) : null;
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
     // throw on invalid components rather than XF200's catch-and-zero. The
@@ -899,7 +908,7 @@ export const fieldEnvironment = `
       const nativeKeyText=__weakSetHas(__recordKeyText,this);
       if (value===null) {
         if(replacement && !nativeKeyText) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
-        this.valueList=null; return;
+        this.valueList=null; this.valueListBackingText=null; return;
       }
       // Native XF110 keeps the passed String[] (SubList:6627–6632). The
       // Web transfer limit is not a business exception the batch can recover.
@@ -924,6 +933,7 @@ export const fieldEnvironment = `
           if(this.raw==null || this.raw==='')this.raw=this.valueList[0];
         }
       } else if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
+      this.refreshValueListBackingText();
     }
     initializeCurrent() {
       this.load(this.getNullValue(),false);
