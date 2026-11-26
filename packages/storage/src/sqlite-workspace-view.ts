@@ -16,14 +16,21 @@ export type NativeAccess = <T>(
   policy: Authorizer,
   work: (db: DatabaseSync) => T,
   untracked: boolean,
+  sql?: string,
 ) => T;
+export const workspaceBoundedOperatorRead = Symbol('workspace bounded Operator read');
+export type WorkspaceBoundedOperatorRead = <T>(sql: string, run: () => T) => T;
+export const workspaceRecordVersionRead = Symbol('workspace record version read');
+export type WorkspaceRecordVersionRead = <T>(tableId: string, key: string, run: () => T) => T;
 
-// Exact host probes only. These inspect connection-local state or the binding
-// catalog already checked at merge. Never infer metadata from a SQL prefix.
+// Exact host probes only. These inspect connection-local state, resource limits,
+// or the binding catalog already checked at merge. Never infer metadata from a SQL prefix.
 const fixedMetadata = new Set([
   'PRAGMA database_list',
   'PRAGMA function_list',
   'PRAGMA data_version',
+  'PRAGMA page_count',
+  'PRAGMA page_size',
   'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
   'SELECT physical,definition FROM xtea_table_bindings WHERE document = ? AND table_id = ?',
   "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
@@ -33,8 +40,8 @@ const fixedMetadata = new Set([
  * hands out the backing connection or lets a borrower settle the physical transaction. */
 export function borrowedDatabase<Extras extends object>(access: NativeAccess, extras: Extras) {
   let policy: Authorizer = null;
-  const run = <T>(work: (db: DatabaseSync) => T, untracked = false) =>
-    access(policy, work, untracked);
+  const run = <T>(work: (db: DatabaseSync) => T, untracked = false, sql?: string) =>
+    access(policy, work, untracked, sql);
   const wrapStatement = (statement: StatementSync) =>
     new Proxy(statement, {
       get(target, name) {
@@ -85,9 +92,9 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
         switch (name) {
           case 'prepare':
             return (sql: string) =>
-              wrapStatement(run((db) => db.prepare(sql), !fixedMetadata.has(sql)));
+              wrapStatement(run((db) => db.prepare(sql), !fixedMetadata.has(sql), sql));
           case 'exec':
-            return (sql: string) => run((db) => db.exec(sql), true);
+            return (sql: string) => run((db) => db.exec(sql), true, sql);
           case 'isTransaction':
             return run((db) => db.isTransaction);
           case 'isOpen':

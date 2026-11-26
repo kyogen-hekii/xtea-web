@@ -1017,6 +1017,20 @@ test('native host SQL reads its pending image, fences prepared statements and me
   expect(data()).toHaveLength(2);
 });
 
+test('unsupported audit trigger writes cannot be merged after a successful local append', () => {
+  const { a, db, port, borrow, count, receipts } = setup();
+  db.exec(`CREATE TRIGGER unchecked_audit BEFORE INSERT ON xtea_app_history
+    BEGIN SELECT 1; END`);
+  const x = borrow();
+  const append = x.view.prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)');
+  expect(append.run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}').changes).toBe(1);
+  expect(port.commit({ ...checkpoint(a, 'root', 'audit'), use: x })).toMatchObject({
+    kind: 'failed',
+  });
+  expect(count('xtea_app_history')).toBe(0);
+  expect(receipts()).toBe(0);
+});
+
 test('SQL constructor writes merge disjoint predicates and a post-commit rebase fault preserves its receipt', () => {
   const { a, b, db, borrow, port, data, receipts } = setup();
   const x = borrow(),

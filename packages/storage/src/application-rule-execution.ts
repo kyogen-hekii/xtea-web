@@ -1013,6 +1013,7 @@ export class RuleExecution {
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
+        (ownerType === 'XF200' && this.syncRead?.suspendRecordCommit) ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
@@ -1039,6 +1040,7 @@ export class RuleExecution {
               !!this.recoverBatchEvaluatorInsert?.(message),
             this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
+            this.syncRead?.notice,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -4039,8 +4041,13 @@ export function directRecordRules(
     undefined,
     {
       suspendRecordCommit: true,
+      notice: log,
       withView,
-      classify: (view, request) => classifyTableOperatorConstruction(view, document, request),
+      classify: (view, request) =>
+        classifyTableOperatorConstruction(view, document, request, {
+          logicalReadIds: true,
+          logicalWriteIds: true,
+        }),
       execute: (request) =>
         withView((view) => {
           const release = bindOperatorStatementTurn(view, turn);

@@ -26,9 +26,11 @@ import {
 } from './application-reference-table';
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
 import {
+  bindRuntimeOperatorStatements,
   consumeOperatorStatement,
   executeOperatorStatement,
   executeTableOperator,
+  operatorStatementTurn,
   rejectGeneratedOperatorWrite,
   type OperatorRequest,
   type OperatorStatementTurn,
@@ -49,6 +51,10 @@ import { runtimeSession, restoreRuntimeSession, type RuntimeSession } from './ap
 import { StorageError, isTerminalHostError, terminalHostError, webLimitRefusal } from './errors';
 import { authorizeConnection } from './connection-authorization';
 import { operatorStatementRefusal } from './application-operator-input';
+import {
+  executeWorkspaceEvaluatorWrite,
+  withWorkspaceRecordVersionRead,
+} from './sqlite-workspace-image';
 import type {
   ApplicationTransactionCoordinator,
   TransactionFault,
@@ -217,6 +223,7 @@ export class TableEvaluators {
     private onInsertScriptError?: (message: string) => boolean,
     private statementTurn?: OperatorStatementTurn,
     private discardCheckOnlyScope = false,
+    private statementNotice?: (message: string) => void,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -230,6 +237,17 @@ export class TableEvaluators {
     const db = this.#view ?? this.#legacyDb;
     if (!db) throw terminalHostError(new Error('TableEvaluator: no active workspace view.'));
     return db;
+  }
+
+  private withGeneratedStatementTurn<T>(run: (turn: OperatorStatementTurn | undefined) => T) {
+    const current = operatorStatementTurn(this.db) ?? this.statementTurn;
+    if (current || !this.statementNotice) return run(current);
+    const release = bindRuntimeOperatorStatements(this.db, this.statementNotice);
+    try {
+      return run(operatorStatementTurn(this.db));
+    } finally {
+      release();
+    }
   }
 
   #fault(outcome: TransactionFault | { kind: 'refused'; reason: string }): never {
@@ -387,11 +405,17 @@ export class TableEvaluators {
       ),
     );
     return String(
-      this.db
-        .prepare(
-          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
-        )
-        .get(this.document.id, table.id, key)?.token ?? '',
+      withWorkspaceRecordVersionRead(
+        this.db,
+        table.id,
+        key,
+        () =>
+          this.db
+            .prepare(
+              'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+            )
+            .get(this.document.id, table.id, key)?.token ?? '',
+      ),
     );
   }
   private finish(op: Operation, abort: boolean) {
@@ -1113,21 +1137,27 @@ export class TableEvaluators {
           values[field.id] !== null &&
           (values[field.id]?.length ?? 0) > field.size,
       )
-    )
+    ) {
       // SQLite has no VARCHAR bound: the existing Derby rejection is already
       // proved here, after validation/numbering and before stepping any DML.
-      return {
-        count: this.statementTurn
-          ? rejectGeneratedOperatorWrite(this.db, this.statementTurn, {
+      const reject = (turn: OperatorStatementTurn | undefined) =>
+        turn
+          ? rejectGeneratedOperatorWrite(this.db, turn, {
               kind: 'business-constraint',
               reason: 'varchar-length',
               source: 'generated-sql',
               offset: 0,
             })
-          : -1,
+          : -1;
+      const workspaceWrite = executeWorkspaceEvaluatorWrite(this.db, table.id, () =>
+        this.withGeneratedStatementTurn(reject),
+      );
+      return {
+        count: workspaceWrite.handled ? workspaceWrite.value : reject(this.statementTurn),
         values,
         generated,
       };
+    }
     const fields: RecordValues = {};
     // DELETE consumes only its guarded PK/current-row snapshot, not an
     // INSERT/UPDATE payload or next counter. Never validate unused native values.
@@ -1183,24 +1213,27 @@ export class TableEvaluators {
       fields: '',
       distinct: false,
     };
-    const options = { literalValues: true, throwWriteFailure: true };
-    const count = this.statementTurn
-      ? consumeOperatorStatement(
-          executeOperatorStatement(
-            this.db,
-            this.document,
-            request,
-            this.functionId,
-            this.statementTurn,
-            options,
-          ),
-          this.statementTurn,
-          () => {
-            // Coordinated writes are already tracked by the workspace epoch.
-            if (operation.mode === 'legacy') operation.changed = true;
-          },
-        )
-      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    const execute = (turn: OperatorStatementTurn | undefined, throwWriteFailure: boolean) =>
+      turn
+        ? consumeOperatorStatement(
+            executeOperatorStatement(this.db, this.document, request, this.functionId, turn, {
+              literalValues: true,
+              throwWriteFailure,
+            }),
+            turn,
+            () => {
+              // Coordinated writes are already tracked by the workspace epoch.
+              if (operation.mode === 'legacy') operation.changed = true;
+            },
+          )
+        : executeTableOperator(this.db, this.document, request, this.functionId, {
+            literalValues: true,
+            throwWriteFailure,
+          });
+    const workspaceWrite = executeWorkspaceEvaluatorWrite(this.db, table.id, () =>
+      this.withGeneratedStatementTurn((turn) => execute(turn, false)),
+    );
+    const count = workspaceWrite.handled ? workspaceWrite.value : execute(this.statementTurn, true);
     if (operation.mode === 'legacy') {
       if (!this.statementTurn) operation.changed = true;
       operation.inserted = kind === 'insert' && count === 1;

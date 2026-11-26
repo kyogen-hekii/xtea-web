@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
+import { orderChangesetInserts } from './sqlite-changeset-order';
 import {
   automaticNumberTarget,
   automaticNumbers,
@@ -371,7 +372,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         key: id,
       });
       const result = setSystemVariant(db, document, id, value);
-      image.mirrorReservation((copies) =>
+      image.mirrorCommittedChanges((copies) =>
         mirrorWorkspaceReservation(db, copies, before, 'system-variant'),
       );
       return result;
@@ -409,7 +410,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
       const before = preflightWorkspaceReservation(db, [image.base, image.local], [target]);
       const result = operation(db, document, numberId);
-      image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
+      image.mirrorCommittedChanges((copies) => mirrorWorkspaceReservation(db, copies, before));
       return result;
     });
   }
@@ -450,7 +451,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
       const before = preflightWorkspaceReservation(db, [image.base, image.local], targets);
       const values = automaticNumbers(db, document, table);
-      image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
+      image.mirrorCommittedChanges((copies) => mirrorWorkspaceReservation(db, copies, before));
       return values;
     });
   }
@@ -594,9 +595,11 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     const write = isWorkspaceWrite(command);
     // This connection owns its transaction and authorization for exactly this statement.
     let db: DatabaseSync | undefined;
+    let changes: ReturnType<DatabaseSync['createSession']> | undefined;
     try {
       db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
       const connection = db;
+      if (write && origin.kind === 'owner') changes = connection.createSession();
       registerQueryFunctions(connection);
       const execution = transaction(connection, write, () => {
         const previous = connection
@@ -657,6 +660,30 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         return { kind: 'executed', result, receipt } as const;
       });
       if (
+        origin.kind === 'owner' &&
+        execution.kind === 'executed' &&
+        execution.receipt &&
+        changes
+      ) {
+        try {
+          state.image!.mirrorCommittedChanges((copies) => {
+            const delta = orderChangesetInserts(copies[0]!, changes!.changeset());
+            for (const copy of copies)
+              if (
+                delta.length &&
+                !copy.applyChangeset(delta, {
+                  onConflict: () => constants.SQLITE_CHANGESET_ABORT,
+                })
+              )
+                throw new DependencyConflict(
+                  'Independent workspace statement conflicts with owner.',
+                );
+          });
+        } catch {
+          // The independent receipt is durable; the retained owner will validate its stale image.
+        }
+      }
+      if (
         execution.kind === 'executed' &&
         !execution.receipt &&
         command.retainResult !== false &&
@@ -671,6 +698,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         return { kind: 'native-exception', error: error.error };
       return failed(error);
     } finally {
+      changes?.close();
       db?.close();
     }
   }
