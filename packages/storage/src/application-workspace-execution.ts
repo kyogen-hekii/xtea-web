@@ -258,6 +258,7 @@ export class WorkspaceExecution {
                   ['aggregateRowPrepare', 'ADD_ROW'],
                   ['aggregateRowDiscard', 'ADD_ROW'],
                   ['prompt', 'PROMPT_CALL'],
+                  ['batchPrompt', 'PROMPT_CALL'],
                 ]);
                 const operation = operations.get(reply.action ?? '');
                 return operation ? { kind: 'after-veto', operation } : unavailable();
@@ -350,7 +351,7 @@ export class WorkspaceExecution {
               }
               if (
                 'values' in reply &&
-                reply.action === 'prompt' &&
+                (reply.action === 'prompt' || reply.action === 'batchPrompt') &&
                 reply.aggregate &&
                 reply.source
               ) {
@@ -378,12 +379,11 @@ export class WorkspaceExecution {
               ) {
                 if (
                   !dialog.operations?.remove ||
-                  !dialog.buttons?.some(
+                  (reply.source !== undefined &&
+                    !dialog.buttons?.some(
                     ({ id, action, enabled }) =>
-                      (reply.source === undefined || id === reply.source) &&
-                      action === 'REMOVE_ROW' &&
-                      enabled,
-                  )
+                      id === reply.source && action === 'REMOVE_ROW' && enabled,
+                    ))
                 )
                   return unavailable();
                 return { kind: 'remove', source: reply.source, input: () => reply };
@@ -429,7 +429,15 @@ export class WorkspaceExecution {
             )
               return unavailable();
             if (
-              !['recordTab', 'recordList', 'recordZip', 'prompt', 'call', 'recordButton'].includes(
+              ![
+                'recordTab',
+                'recordList',
+                'recordZip',
+                'prompt',
+                'selectionPrompt',
+                'call',
+                'recordButton',
+              ].includes(
                 action,
               ) &&
               !dialog.actions.some((offered) => offered === action)
@@ -452,6 +460,12 @@ export class WorkspaceExecution {
               )
                 return admit(reply);
               if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
+                return admit(reply);
+              if (
+                dialog.kind === 'header' &&
+                reply.action === 'headerRow' &&
+                reply.selection
+              )
                 return admit(reply);
               if (
                 dialog.kind === 'header' &&
@@ -659,6 +673,18 @@ export class WorkspaceExecution {
                     reply.selections?.length &&
                     reply.selections.length <= 200 &&
                     reply.selections.every(offered) && { selections: reply.selections }),
+                } as const;
+              if (!batch && reply.action === 'selectionPrompt' && reply.source)
+                return {
+                  action: 'selectionPrompt',
+                  source: reply.source,
+                  values: reply.values,
+                } as const;
+              if (batch && reply.action === 'batchPrompt' && reply.source)
+                return {
+                  action: 'batchPrompt',
+                  source: reply.source,
+                  values: reply.values,
                 } as const;
               if (
                 !batch &&

@@ -718,6 +718,8 @@ type BorrowedSelectionReply =
   | { action: 'rows'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'null' }
   | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'batchPrompt'; source: string; values: ScriptParameters }
+  | { action: 'selectionPrompt'; source: string; values: ScriptParameters }
   | { action: 'batchSelect'; delta: NonNullable<ExecutionReply['selectionDelta']> }
   | { action: 'batchSelection'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
@@ -2314,7 +2316,10 @@ export class BorrowedXf000Execution {
                     return addition.cancel(operation.offerId);
                   case 'prompt': {
                     const call = await addition.preparePrompt(operation);
+                    const diagnosticsBefore = this.#diagnostics.length;
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    if (this.#diagnostics.length > diagnosticsBefore)
+                      throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
                     return addition.completePrompt(child.returnMap);
                   }
                   case 'call': {
@@ -2352,6 +2357,8 @@ export class BorrowedXf000Execution {
             )
               throw error;
             offer = refresh();
+            if (action.kind === 'addition' && action.input.action === 'prompt')
+              draft = makeDraft(action.input.draft);
             message = error.message;
           }
           continue;
@@ -3005,11 +3012,17 @@ export class BorrowedXf000Execution {
       if (action.kind === 'remove') {
         const { aggregate, rowIndex } = structuredClone(action.input());
         authorize();
-        return await one(
-          aggregate,
-          rowIndex,
-          await frame.prepareRetainedRemoval(aggregate, rowIndex, fault),
-        );
+        const prepared = await frame.prepareRetainedRemoval(aggregate, rowIndex, fault);
+        if (action.source === undefined && !prepared.diagnostic) {
+          const { input } = prepared.approve(false);
+          return {
+            kind: 'removal',
+            approved: false,
+            offer: frame.restore(),
+            input: frame.restoreDraft(input),
+          };
+        }
+        return await one(aggregate, rowIndex, prepared);
       }
       const { aggregate, removeNewRows = [] } = structuredClone(action.input());
       authorize();
@@ -3653,13 +3666,16 @@ export class BorrowedXf000Execution {
             message = listChildMessage(result.returnMap);
             continue;
           }
-          if (action === 'prompt') {
+          if (action === 'prompt' || action === 'selectionPrompt') {
             const source = reply.source ?? '';
-            const target = project(() => invocation.selection(action, source));
+            const target = project(() => invocation.selection('prompt', source));
+            const diagnosticsBefore = this.#diagnostics.length;
             const result = await child(target.functionId, target.parameters);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const { RETURN_TO, ...rest } = result.returnMap;
             if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
-            project(() => invocation.applySelection(action, source, rest));
+            project(() => invocation.applySelection('prompt', source, rest));
             continue;
           }
           if (action === 'edit' || action === 'copy') {
@@ -5006,6 +5022,74 @@ export class BorrowedXf000Execution {
                 reply.query.more && !reply.query.readAll && page
                   ? Math.min(offset, Math.max(0, page.records.length - 1))
                   : 0;
+          }
+        } else if (
+          (reply.action === 'batchPrompt' && retainedBatchMain && !firstReadMore) ||
+          (reply.action === 'selectionPrompt' && xf100)
+        ) {
+          const field = fn.filters.find(({ source }) => source === reply.source);
+          const call = field && promptCall(field.options);
+          if (!field || !call)
+            throw new StorageError('この項目から候補を選択できません: ' + reply.source, 422);
+          const filters = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+          } as Record<string, string>;
+          for (const index of fn.filters.keys())
+            if (Object.hasOwn(reply.values, String(index)))
+              filters[String(index)] = String(reply.values[String(index)] ?? '');
+          lastQuery = {
+            ...lastQuery,
+            offset: lastQuery?.offset ?? 0,
+            filters: JSON.stringify(filters),
+          };
+          diagnostic = undefined;
+          message = '';
+          try {
+            const target = recordPromptFunction(document, call);
+            const sent = {
+              ...promptParameters(
+                call,
+                (source) => {
+                  const index = fn.filters.findIndex((filter) => filter.source === source);
+                  return index < 0 ? undefined : filters[String(index)];
+                },
+              ),
+              RETURN_TO: fn.id,
+            };
+            const diagnosticsBefore = this.#diagnostics.length;
+            const child = await this.#invoke(target.id, () => sent, frame);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+            const routed = xf100ReturnTo(
+              fn.id,
+              snapshot().returnMap,
+              child.returnMap.RETURN_TO,
+            );
+            rules.routeReturnTo(child.returnMap.RETURN_TO);
+            if (routed.close) return await close();
+            const mapped = promptResult(call, child.returnMap, document, target, 'non99');
+            for (const [index, filter] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, filter.source) &&
+                !optionTokens(filter.options).some((token) =>
+                  ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+                )
+              )
+                filters[String(index)] = String(mapped[filter.source] ?? '');
+            lastQuery = { ...lastQuery, filters: JSON.stringify(filters) };
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+          } catch (error) {
+            if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+            if (
+              !(error instanceof NativeFunctionDispatchError) &&
+              (!(error instanceof StorageError) || ![409, 422].includes(error.status))
+            )
+              throw error;
+            diagnostic =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            message = undefined;
           }
         } else if (reply.action === 'batchSelection' && retainedBatchMain && !firstReadMore) {
           const rows = [...offers.values()].filter(

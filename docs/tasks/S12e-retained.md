@@ -47,6 +47,30 @@ is excluded from every commit.
   final check of the current worktree is pending. Rows 29–31, 33–34, and
   146–147 are closed; rows 249, 280–281, and other assigned rows remain open.
 
+## Prompt exchange group checkpoint (WIP)
+
+Exact CSV/spec mappings for the current group: row 233 is
+`header-detail.spec.ts:164` (test declaration at line 122); row 234 is
+`header-detail.spec.ts:335` (declaration at line 279); rows 521–523 are the
+filter/header/detail variants generated at `prompt-exchange.spec.ts:500`; row
+528 is the record-to-InputDialog prompt at line 812; row 559 is the legacy field
+prompt at `prompt.spec.ts:7` (CSV source line 50); row 561 is the
+definition-driven prompt at `prompt.spec.ts:175` (CSV source line 212). Row 237
+remains a separate assigned row and was not selected by this run.
+
+Current forced-ON focused command selected these 8 cases with
+`--workers=1`: rows 233, 234, 521–523, 528, 559, and 561. Result: **5 passed,
+3 failed (2.6m)**. Rows 233, 522–523, 528, and 559 passed this focused run;
+containing-file and direct-consumer validation is still pending, so they are not
+closed here. Row 234 first failed while filling row 2's `作業名` (30-second
+locator timeout); row 521 still lacked the expected recoverable-prompt alert;
+row 561's nested-prompt `検索` click ended with the target page/context closed.
+Log: `.orchestration/s12e-retained/prompt-group-corrected-on.log`. The preceding
+build passed (302 files, extraction verified). The guard recorder wrote no log,
+so there were no recorded hits in this run. Containing ON/OFF, direct consumer
+OFF, and `npm run check` remain pending. The exact row-237 CSV/spec mapping is
+still to be reconciled; it is not absorbed into row 234.
+
 ## Change → consumer → test impact
 
 | Change | Consumer | Test/evidence |
@@ -63,6 +87,7 @@ is excluded from every commit.
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
 | Re-offer retained XF310 field-state diagnostics after a refused validation save. | `AggregateEditor.save(false)` calls `retained.submit(input(), false)`; `ScriptLauncher` sends `action: 'save'`; `BorrowedXf000Execution.#aggregate` consumes the refusal from `#retainedAggregateAction`. For an `AggregateCheckDiagnostic` only, it now obtains `aggregate.restore()` and restores the submitted draft via `restoreDraft`. `AggregateEditor.receiveOffer` then receives the refreshed field-state maps while retaining user values. The legacy `ScriptExecution` and the separate retained CHECK path are unchanged. | Forced-ON exact cases in `tests/e2e/field-state.spec.ts` (lines 482 and 585) initially failed at `.field-error` visibility; response traces showed an aggregate message but empty header/row `fieldStates`. Both cases pass after the change. Despite the handoff's “CHECK” label, both requests were `action: "save"`. No assertion or oracle changed. |
 | Rejected candidate: distinguish row 249's bare-null invocation by API origin or a prior key-input cancel. | `HeaderInvocation.read` catches `NullHeaderKey` for the retained native owner and opens the unloaded-header modal. The initial-null O09 probes use the same `instance.callFunction` API; no original Driver source evidence was available to justify changing the result after an earlier cancellation. | Row 249 remains open. The API-origin-only candidate passed the row-249 browser test but caused four O09 explicit-null modal-return failures. A later shared-history candidate passed both sides, but was removed because no source-backed rule supports that sequence distinction. The original source paths/hashes and probe evidence are described below; no oracle changed. |
+| Admit retained header-row and XF100 selection-prompt replies; surface retained batch-prompt exceptions at error severity; stage component-origin aggregate row removal without invoking native removal approval. | `WorkspaceExecution` validates retained header/selection/record replies; `BorrowedXf000Execution.#header`, `#record`, `#selection`, and `#retainedRemove` consume them; `ScriptLauncher` and `AggregateEditor` preserve the pending state/draft. | Focused forced-ON run: 8 selected cases, 5 pass / 3 fail; exact first failures and log are above. `npm run build` passed with 302 files and extraction verified. Containing-file ON/OFF, direct-consumer OFF, and final `npm run check` are pending. |
 
 The `application-execution.ts` edit is needed because the retained `/reply`
 dispatcher only delivers an admitted reply to its parked wait; it does not own
@@ -126,7 +151,8 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
 | 249 | Still failing; source distinction unverified | Forced-ON first failure: `tests/e2e/header-key-input.spec.ts:330`, expected no `プロジェクトの詳細` dialog after cancellation but received 1 after the subsequent bare-null call. `HeaderInvocation.read`'s retained null catch is reachable; O09's initial-null cases use the same instance-call API. The captured `XF300.fetchHeaderRecord:1278` trace proves only the initial-null NPE; no original Driver source or cancel-then-null probe was available. No oracle change or owner reassignment; API-origin-only and shared-cancel-history candidates were removed as unsupported. |
 | 209, 629, 633–636, 638–639 | Closed | Retained disabled-control refusal probes in `field-state.spec.ts` and `r14-record-controls.spec.ts` pass forced ON after rebuilt server output; all 9 selected cases (including T4 row 203), 0 retries, 0 guard hits. Exact run: `.orchestration/s12e-retained/group-f-refusal-on-built.log`. |
-| 63, 261, 390–391, 399–400, 521–523, 528, 618–621, 632, 644 | Still failing | First assertion is `expect(locator).toBeVisible()`; exact locator, test title, and source assertion are keyed by physical row ID in CSV and the broad-run log. |
+| 63, 261, 390–391, 399–400, 521, 618–621, 632, 644 | Still failing | Row 521 is the retained filter prompt variant generated at `prompt-exchange.spec.ts:500`; latest focused ON failure is the missing recoverable-prompt alert. The remaining rows retain their recorded first failures. |
+| 522–523, 528 | Focused ON pass; validation pending | Rows 522–523 are the retained header/detail prompt variants at `prompt-exchange.spec.ts:500`; row 528 is the record-to-InputDialog prompt at line 812. All pass in the current focused ON run; containing ON/OFF and direct-consumer OFF checks remain pending. |
 | 105 | Still failing | First assertion is `expect(locator).toBeChecked()`; exact locator/source assertion is CSV row 105 and the broad-run log. |
 | 165, 168–170 | Still failing | First assertion is `expect(received).toContain(expected)`; exact values/source assertion are CSV rows and the broad-run log. |
 | 166 | Still failing | First assertion expected locator count 0 and received 1; exact locator/source assertion is keyed by CSV row 166 and the broad-run log. |
@@ -137,8 +163,9 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 193–201 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact first-failure blocks and source rows are in CSV and the broad-run log. |
 | 205 | Still failing | Fixture POST fails first with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`; the unchanged `response.ok()` assertion receives false at `field-state.spec.ts:299` (CSV row 205 / broad-run test at line 214). |
 | 206 | Still failing | Forged aggregate request expects 422 but receives 404 at `field-state.spec.ts:433`; this is the first failure for the row, before later UI assertions. |
-| 233 | Still failing | First failure is the 30-second test timeout at `prompt-exchange.spec.ts:500`; raw test report is in the broad-run log. |
-| 234, 237 | Still failing | First assertion is `expect(locator).toHaveText(expected)`; exact text/source assertion is keyed in CSV and the broad-run log. |
+| 233 | Focused ON pass; validation pending | CSV row 233 is `native definitions open header tabs from a list, edit a child and retain parent context` (`header-detail.spec.ts:164`; test declaration line 122). The focused ON case passes; containing ON/OFF and direct-consumer OFF checks remain pending. |
+| 234 | Still failing | CSV row 234 is `common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update` (`header-detail.spec.ts:335`; test declaration line 279). Latest focused ON first failure is a 30-second timeout filling row 2's `作業名`; see `.orchestration/s12e-retained/prompt-group-corrected-on.log`. |
+| 237 | Still failing; separate row | The previous ledger grouped 237 with 234. Row 237 was not selected in this focused run; its exact CSV title/spec and current first failure remain to be reconciled. It is not dropped or absorbed into row 234. |
 | 262 | Still failing | First assertion expected locator count 2 and received 0; exact selector/source assertion is CSV row 262 and the broad-run log. |
 | 294, 344, 615, 643, 658 | Still failing | First assertion is `expect(locator).toHaveValue(expected)`; exact value/source assertion is keyed by each row in CSV and the broad-run log. |
 | 346, 358, 360–362 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
@@ -147,7 +174,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382, 451–453, 456–458 | Still failing | First setup assertion expects `response.ok() === true` and receives false (record seed/write setup); exact request, test title, and source assertion are keyed by each CSV row. Downstream product assertions did not execute. |
 | 444 | Still open; row evidence conflicts | `S12d-t1.md` Chunk 06 assigns physical row 444 to the retained aggregate inline-invalid-header field-state gap, while this T1 ledger entry records a first failure of `TypeError: Cannot read properties of undefined (reading 'FocusAggregate_PROJECT.TITLE')` at `o08-accessibility.spec.ts:620`. The forced-ON field-state cases at lines 482 and 585 now pass after the retained save-response fix, but the sources do not map those cases to this row consistently. Keep open; do not close or reassign until the row/CSV mapping is reconciled. |
-| 561 | Still failing | First failure is a 90-second test timeout at `prompt.spec.ts:223`, waiting for the `検索` button in the `プロジェクトの選択` dialog; exact row is CSV 561. |
+| 561 | Still failing | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; test declaration line 175). Latest focused ON failure is the nested prompt's `検索` click ending with the target page/context closed; see `.orchestration/s12e-retained/prompt-group-corrected-on.log`. |
 | 616–617, 622–623 | Still failing | First failure is a seed/setup response with `Expected: true; Received: false`; the corresponding setup request/assertion is row-specific in CSV and the broad-run log. |
 | 637 | Still failing | First assertion expected selected tab `controls` and received `helper` at `r14-record-controls.spec.ts:1132`. |
 | 657 | Still failing | First assertion is `expect(locator).toContainText(expected)`; exact content/source assertion is CSV row 657 and the broad-run log. |
