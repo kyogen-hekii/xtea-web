@@ -268,6 +268,8 @@ export function independentOperatorReplay(plan: OperatorReplay, turn: OperatorSt
 type OperatorOptions = {
   /** Storage-only read dependency for a compiled, single-table predicate. */
   observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void;
+  /** Exact SQLite parameters for an executable insert compiled from setValueOf inputs. */
+  observeInsertValues?: (table: ModelTable, values: Record<string, SQLInputValue>) => void;
   /** On the independent lane only, report validated DML after its statement savepoint releases. */
   independentWrite?: (count: number) => void;
   literalValues?: boolean;
@@ -1080,6 +1082,11 @@ export function executeTableOperator(
         value = new Date().toISOString().replace('T', ' ').replace('Z', '');
       return value === null ? null : bindQueryValue(column, value);
     });
+    if (!input.renderSql && operation === 'insert' && !text && !explicit)
+      options.observeInsertValues?.(
+        table,
+        Object.fromEntries(entries.map(([id], index) => [field(id).id, bound[index]!])),
+      );
     const sql =
       explicit?.sql ??
       (operation === 'insert'
