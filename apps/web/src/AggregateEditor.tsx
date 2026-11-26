@@ -32,6 +32,14 @@ import {
   type AggregateAdditionState,
 } from '@xtea/model';
 import { useApi, readResponse, errorMessage } from './api';
+import {
+  aggregateFrameHeaders,
+  checkpointConflict,
+  checkpointRetry,
+  workspaceAttemptHeaders,
+  type CheckpointConflict,
+  type CheckpointRetry,
+} from './workspace-requests';
 import { Loading, Modal, Notice } from './components';
 import { ExecutionMessage } from './ExecutionMessage';
 import { PromptButton } from './FunctionPrompt';
@@ -44,6 +52,17 @@ import { AggregateRowAdditions, type AggregatePromptHandle } from './AggregateRo
 import './record-controls.css';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+
+function aggregateConflict(data: unknown, status: number) {
+  if (
+    status === 409 &&
+    data &&
+    typeof data === 'object' &&
+    'kind' in data &&
+    data.kind === 'checkpoint-conflict'
+  )
+    return checkpointConflict(data);
+}
 
 type DraftRow = AggregateWrite['rows'][number] & {
   id: string;
@@ -125,10 +144,17 @@ export function AggregateEditor({
   const [message, setMessage] = useState('');
   const [directEnding, setDirectEnding] = useState<string>();
   const [directApproval, setDirectApproval] = useState<OwnedAggregateApproval>();
-  const directAttempt = useRef<{ draft: AggregateWrite; check: boolean; id: string }>(undefined);
+  const directAttempt = useRef<{
+    draft: AggregateWrite;
+    check: boolean;
+    id: string;
+    frameId?: string;
+    retry?: CheckpointRetry;
+  }>(undefined);
   const [directUncertain, setDirectUncertain] = useState(false);
+  const [directConflict, setDirectConflict] = useState<CheckpointConflict>();
   const approvalRecovery = useRef(false);
-  const directRegistered = useRef(false);
+  const directRegistered = useRef<string>(undefined);
   const [refresh, setRefresh] = useState(0);
   // Like XF310's active cell row: focusing a definition button keeps the row selection.
   const [activeRow, setActiveRow] = useState<string>();
@@ -148,6 +174,7 @@ export function AggregateEditor({
   const recoveryBusy =
     busy ||
     directUncertain ||
+    !!directConflict ||
     !!directApproval ||
     !!retained?.busy ||
     !!previewing ||
@@ -162,6 +189,7 @@ export function AggregateEditor({
   const draftBusy =
     busy ||
     directUncertain ||
+    !!directConflict ||
     !!directApproval ||
     (!!retained?.busy && !previewing) ||
     previewExecuting ||
@@ -250,14 +278,16 @@ export function AggregateEditor({
         {
           headers: {
             ...(refresh === 0 && { 'x-xtea-restore': '1' }),
-            ...(directRegistered.current && { 'x-xtea-aggregate-owner': '1' }),
+            ...aggregateFrameHeaders(directRegistered.current),
           },
         },
       )
       .then(readResponse)
       .then((value) => {
         if (!live) return;
-        directRegistered.current = value.directWrite === true;
+        // The injected switch-OFF adapter has no frame. Its original restore
+        // sentinel still prevents a lost registration from falling through.
+        directRegistered.current = value.directWrite ? (value.frameId ?? '1') : undefined;
         rowPreviews.current = new Map(Object.entries(value.previewVersions ?? {}));
         for (const row of value.rowAddition?.added ?? [])
           rowPreviews.current.set(
@@ -449,7 +479,12 @@ export function AggregateEditor({
         const offered = await readResponse(
           await route.$post(
             { param, json: headerKey },
-            { headers: { 'x-xtea-restore': '1', 'x-xtea-aggregate-owner': '1' } },
+            {
+              headers: {
+                'x-xtea-restore': '1',
+                ...aggregateFrameHeaders(directRegistered.current),
+              },
+            },
           ),
         );
         if (!offered.directWrite || offered.offerRevision !== result.input.offerRevision)
@@ -475,17 +510,46 @@ export function AggregateEditor({
       }
     }
   }
+  async function closeDirect() {
+    if (!snapshot?.frameId || busy || directUncertain || directApproval) return;
+    if (dirty && !window.confirm('保存していない一括編集を終了しますか？')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await readResponse(
+        await route.close.$post(
+          { param },
+          {
+            headers: aggregateFrameHeaders(snapshot.frameId),
+          },
+        ),
+      );
+      directAttempt.current = undefined;
+      setDirty(false);
+      setDirectEnding('一括編集を終了しました。');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function answerDirect(approve: boolean) {
     if (!directApproval || busy) return;
     setBusy(true);
     setError('');
     try {
       const { stepId, approvalId, revision } = directApproval;
-      const response = await route.check.approval.$post({
-        param,
-        json: { stepId, approvalId, revision, approve },
-      });
+      const response = await route.check.approval.$post(
+        { param, json: { stepId, approvalId, revision, approve } },
+        { headers: aggregateFrameHeaders(snapshot?.frameId) },
+      );
       const data: unknown = await response.json();
+      const conflict = aggregateConflict(data, response.status);
+      if (conflict) {
+        setDirectApproval(undefined);
+        setDirectConflict(conflict);
+        return;
+      }
       if (
         !response.ok &&
         response.status < 500 &&
@@ -518,11 +582,11 @@ export function AggregateEditor({
       setBusy(false);
     }
   }
-  async function save(check = false, retry = false) {
+  async function save(check = false, recovery?: 'delivery' | 'checkpoint') {
     if (
       !snapshot ||
       busy ||
-      (retry ? !directAttempt.current : actionsBlocked()) ||
+      (recovery ? !directAttempt.current : actionsBlocked()) ||
       !(check ? operations.check : operations.save)
     )
       return;
@@ -541,16 +605,29 @@ export function AggregateEditor({
           draft: input(),
           check,
           id: crypto.randomUUID(),
+          frameId: snapshot.frameId,
         });
+        if (attempt.frameId !== snapshot.frameId) return;
+        if (recovery === 'checkpoint' && directConflict)
+          attempt.retry ??= checkpointRetry(directConflict);
         const headers = {
-          'x-xtea-aggregate-attempt': attempt.id,
-          ...(approvalRecovery.current && { 'x-xtea-aggregate-recover': '1' }),
+          ...aggregateFrameHeaders(attempt.frameId),
+          ...workspaceAttemptHeaders('Aggregate', attempt.id, attempt.retry),
+          ...(approvalRecovery.current && !attempt.frameId && { 'x-xtea-aggregate-recover': '1' }),
         };
         const request = { param, json: attempt.draft };
         const response = await (attempt.check
           ? route.check.$post(request, { headers })
           : route.$put(request, { headers }));
         const data: unknown = await response.json();
+        const conflict = aggregateConflict(data, response.status);
+        if (conflict) {
+          attempt.retry = undefined;
+          setDirectConflict(conflict);
+          setDirectUncertain(false);
+          approvalRecovery.current = false;
+          return;
+        }
         if (
           response.status < 500 &&
           !response.ok &&
@@ -559,7 +636,10 @@ export function AggregateEditor({
           'error' in data &&
           typeof data.error === 'string'
         ) {
-          if (!approvalRecovery.current) {
+          if (recovery && directConflict) {
+            attempt.retry = undefined;
+            setDirectUncertain(false);
+          } else if (!approvalRecovery.current) {
             directAttempt.current = undefined;
             setDirectUncertain(false);
           }
@@ -579,6 +659,7 @@ export function AggregateEditor({
                 ))
         )
           throw Error('一括編集の応答が一致しません。');
+        setDirectConflict(undefined);
         if (result.kind !== 'checked') {
           await receiveDirect(result);
           if (result.kind !== 'removal-approval') directAttempt.current = undefined;
@@ -598,7 +679,7 @@ export function AggregateEditor({
               {
                 headers: {
                   'x-xtea-restore': '1',
-                  ...(snapshot.directWrite && { 'x-xtea-aggregate-owner': '1' }),
+                  ...aggregateFrameHeaders(directRegistered.current),
                 },
               },
             ),
@@ -697,19 +778,22 @@ export function AggregateEditor({
     setPreviewing((count) => count + 1);
     try {
       const offer = await readResponse(
-        await previewRoute.$post({
-          param,
-          json: {
-            key: headerKey,
-            revision: snapshot.revision,
-            rowId,
-            version,
-            values,
-            header: headerInput,
-            offerRevision: snapshot.offerRevision,
-            rows: input(drafts).rows,
+        await previewRoute.$post(
+          {
+            param,
+            json: {
+              key: snapshot.frameId ? snapshot.header.key : headerKey,
+              revision: snapshot.revision,
+              rowId,
+              version,
+              values,
+              header: headerInput,
+              offerRevision: snapshot.offerRevision,
+              rows: input(drafts).rows,
+            },
           },
-        }),
+          { headers: aggregateFrameHeaders(snapshot.frameId) },
+        ),
       );
       if (!current()) return;
       if (offer.headerOffer) {
@@ -1094,12 +1178,35 @@ export function AggregateEditor({
         />
       )}
       {error && <Notice>{error}</Notice>}
+      {snapshot?.directWrite && snapshot.frameId && (
+        <button
+          className="button secondary"
+          type="button"
+          disabled={busy || directUncertain || !!directApproval}
+          onClick={() => void closeDirect()}
+        >
+          一括編集を終了
+        </button>
+      )}
+      {directConflict && (
+        <Notice>
+          {directConflict.message}{' '}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || directUncertain || !directAttempt.current}
+            onClick={() => void save(directAttempt.current?.check, 'checkpoint')}
+          >
+            保存の再試行を要求
+          </button>
+        </Notice>
+      )}
       {directUncertain && (
         <button
           type="button"
           className="button secondary"
           disabled={busy}
-          onClick={() => void save(directAttempt.current?.check, true)}
+          onClick={() => void save(directAttempt.current?.check, 'delivery')}
         >
           同じ操作の結果を確認
         </button>
