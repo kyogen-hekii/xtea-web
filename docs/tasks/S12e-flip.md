@@ -690,3 +690,20 @@ The first row-754 browser attempt did not reach the test: the custom server list
 | Final repository check | `npm run check` and `git diff --check` | `Found 0 errors and 17 warnings in 1566 files (274ms, 8 threads)`; diff check passed with no output. |
 
 Rows 754–756 are closed; no assertions changed. Latest area ledger is 42 closed, 25 reassigned to B, 14 to A, 0 C-open. Guard hits for the focused rejection cases and containing-file runs were zero. The original direct AUTO_NUMBER regression still passes in the containing file, but the separate CONTROL-read → reservation self-conflict finding has not been reproduced by a case that reads CONTROL first. The 46/44 discovery count remains unresolved for the specific missing-artifact reason above. `numbering.spec.ts` still has its historical pre-assertion timeout waiting for the design link; setup diagnosis is pending. Row 232 remains B-owned. No whole suite or `npm run gate` was run.
+
+### Independent recheck on 063b9046
+
+The remote advancement from 2ef043e0 was inspected and fast-forward merged. Its source change preserves precise conflict checks for matching plain-BINARY unique-index predicates on rejected inserts, keeps full-table validation for unsupported index shapes, and passes the borrowed XF000 Evaluator's existing log callback. The mapped Evaluator unique-insert failure now passes without changing its assertion.
+
+| Step | Current result |
+| --- | --- |
+| Focused forced-ON Evaluator cases | `table-evaluator.spec.ts`: 5/5 passed (mapped insert, rows 754–756, and AUTO_NUMBER rollback/no-reuse). |
+| Owner/scope/conflict unit tests | `sqlite-session-workspace.test.ts` and `application-transaction-coordinator.test.ts`: 2 files / 61 tests passed, including overlapping-version rejection and unrelated receipt survival on scope abort. |
+| Containing Evaluator file | ON: 10/11 passed; sole failure is I04's missing `Remote evaluator wait` dialog at line 216. OFF: 11/11 passed. The test's earlier focused response capture reported `サブDB: READ: SQLiteファイルが割り当てられていません。`; the latest full run did not recapture the response. This is a server-side SubDB binding/owner-path failure, not a B UI failure. No SubDB or UI behavior was changed. |
+| SubDB explicit rows 719–721 | `subdb-apply.spec.ts`: 2/2 passed ON and 2/2 passed OFF. |
+| U2 716 | The `S12b U2 retains ACT and replays authorized owner and Session SQL through HTTP` case passed in the containing file ON and OFF runs. |
+| Explicit row 232 | Focused header/detail case: ON fails at the unchanged `header-detail.spec.ts:92` assertion (`別の画面` expected, `Not committed; pending work retained` received); OFF passes 1/1. It remains assigned to Area B; no B UI code changed. |
+| Direct consumers OFF | Five affected files passed 157/157. Including `application-sync-read-owner.test.ts`, the six-file selection was 219/223: the same four pre-existing terminal unported-numbering/file expectation failures (62/66 in that file) recorded against baseline `37028727d02d46aaa7a4d5f19e40734d30c553b6`. |
+| Build | With the temporary force-host hook enabled for the built E2E server: `✔ Build complete in 1815ms`, `extractionVerified: true`. The hook was removed afterward. |
+
+The standard built-server Playwright runs did not create a guard log file, so this recheck alone cannot verify recorder activation. Earlier focused runs using the diagnostic source-server confirmed the recorder subscriber active and no guard events for rows 754–756; no guard bypass was added. Row 760 was not rerun in this group; its prior source-backed ON/OFF evidence remains the current disposition.
