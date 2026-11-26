@@ -1,6 +1,7 @@
 import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { newField } from '@xtea/model';
 import {
@@ -120,6 +121,11 @@ for (const imported of [false, true])
     } finally {
       db.close();
     }
+    if (process.env.XTEA_S12_FORCE_HOST === '1')
+      await page.addInitScript(
+        (tab) => sessionStorage.setItem('xtea-runtime-tab', tab),
+        randomUUID(),
+      );
     await page.goto('/#/projects/' + project.id + '/run');
     await page.getByRole('button', { name: /プロジェクト一覧.*BinaryDisplay_LIST/ }).click();
     await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
