@@ -2764,11 +2764,7 @@ test.each([false, true])(
       const zipno = makeField('FLOAT_ZIPNO', 'Float ZIPNO', 'DOUBLE', 18, true, 2);
       zipno.virtual = true;
       zipno.attributes.TypeOptions = 'VIRTUAL,ZIPNO';
-      table.fields = [
-        makeField('ID', 'Id', 'INTEGER', 9, false),
-        exponent,
-        zipno,
-      ];
+      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), exponent, zipno];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
         script(
@@ -2822,11 +2818,7 @@ test.each([false, true])(
           'BC',
           `T_FLOAT_NBSP.setValue(${JSON.stringify(nbsp)});if(T_FLOAT_NBSP.getValue()!==0)throw Error('Virtual NBSP FLOAT getter did not use the native zero fallback.');`,
         ),
-        script(
-          'ac',
-          'AC',
-          `instance.returnMap.put('AC_FLOAT_NBSP',T_FLOAT_NBSP.getValue());`,
-        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_FLOAT_NBSP',T_FLOAT_NBSP.getValue());`),
       ];
       const form = newFunction('FORM', table, 'XF200');
       form.attributes.KeyFields = 'ID;FLOAT_NBSP';

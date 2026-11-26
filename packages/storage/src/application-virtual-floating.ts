@@ -9,7 +9,12 @@ export const virtualFloatingField = (field: ModelField) =>
 
 export function virtualFloatingValue(field: ModelField, input: string): number {
   const choice = fieldOptionDefinition(field);
-  if (input.length > 0 && !input.trim() && choice?.kind === 'values' && choice.values.includes(input))
+  if (
+    input.length > 0 &&
+    !input.trim() &&
+    choice?.kind === 'values' &&
+    choice.values.includes(input)
+  )
     return 0;
   const value = input.trim();
   // XF100:3734–3740 and XFUtility:1005–1045 both pass the ORIGINAL text to

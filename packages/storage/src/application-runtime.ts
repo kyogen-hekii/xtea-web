@@ -3664,7 +3664,7 @@ export class RecordInvocation {
               ? undefined
               : field.scale < 0 || field.scale > 9
                 ? ''
-                : state.valueListBackingText ?? '';
+                : (state.valueListBackingText ?? '');
           }
         } else internal = String(state.value ?? '');
       } else if (kind === 'choice') {

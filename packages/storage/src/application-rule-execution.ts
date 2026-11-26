@@ -2257,6 +2257,7 @@ export class RuleExecution {
                   enabled: true,
                   color: 'black',
                   valueList: [],
+                  valueListBackingText: null,
                 },
               ]),
             ),
