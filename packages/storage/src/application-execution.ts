@@ -557,6 +557,7 @@ type BorrowedReturn = {
   returnMap: ScriptParameters;
   graph: MapTransfer;
   normalErrorReturn: boolean;
+  caughtScriptError?: string;
   reportFault?: string;
   reportFaultOutputId?: string;
   reportContinuationFault?: true;
@@ -2303,6 +2304,7 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
+              draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
                 switch (operation.action) {
@@ -2320,6 +2322,8 @@ export class BorrowedXf000Execution {
                   case 'call': {
                     const call = addition.prepareCall(operation.button, operation.draft);
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    if (child.caughtScriptError)
+                      throw new StorageError(child.caughtScriptError, 422);
                     const route = child.returnMap.RETURN_TO;
                     if (typeof route === 'string' && route && route !== fn.id) {
                       rules.routeReturnTo(route);
@@ -6251,16 +6255,17 @@ export class BorrowedXf000Execution {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         guard();
         snapshot();
+        const caughtScriptError = error instanceof Error ? error.message : String(error);
         // XF000:579–601: the outer native helper rolls back, then invokes the
         // setter (which closes/rewinds again). No normal execute close follows.
-        if (this.#options.dialog) appendLog(error instanceof Error ? error.message : String(error));
+        if (this.#options.dialog) appendLog(caughtScriptError);
         if (frame.depth === 0) this.#reportOutputs.clear();
         this.#rewind(frame);
         boot.close!.signal(receiver, {
           origin: 'native-catch',
           error: error instanceof Error ? error : new Error(String(error)),
         });
-        return snapshot();
+        return { ...snapshot(), caughtScriptError };
       }
       guard();
       const maps = snapshot();
