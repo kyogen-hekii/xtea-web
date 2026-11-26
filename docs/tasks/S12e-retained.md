@@ -654,23 +654,22 @@ behavior or option-dialog assertion change is present.
 - The trusted host override used for the exact ON run was temporary and has
   been removed. No switch-OFF behavior or option-dialog assertion changed.
 
-Follow-up on the pre-fix failures: the registered retained RuleExecution used
-a borrowed-header __borrowedXf000 TableOperator route and its own
-TableEvaluators instance; neither received aggregate CHECK preview state from
-BorrowedXf000Execution. The direct borrowed.withView operator path therefore
-bypassed the existing write-discard scope, and the evaluator constructor
-defaulted isPreviewWrite to false. Wiring the dynamic preview predicate and
-discard callback into that registered XF310 execution fixes both paths
-without changing assertions. The focused option filter now passes 10/10 ON
-and 10/10 OFF; recorder output is zero rows for both (recorder operation was
-previously verified by a synthetic event). Rows 451–453 and 456–458 are closed.
+The remote branch's registered RuleExecution marker and TableEvaluator
+predicate were an earlier candidate for the workspaceReplay dispatch path.
+The final implementation removes that marker plumbing and uses an
+epoch-owned scope around retained CHECK header preparation. The 4c matrix had
+shown that an unconditional abort after child rewind could discard post-rewind
+B; the epoch-aware close now finishes the reactivated scope.
 
-The whole option-dialog.spec.ts containing ON/OFF runs have not been repeated
-after the preview correction; the pre-correction broad results above remain
-historical. Direct consumers OFF now pass 356/356 across
+The full 83-test option-dialog.spec.ts file was not completed: a prior ON run
+was stopped when progress reached test 31 and non-target native DELETE cases
+hit 30-second timeouts. It has no final summary and is not containing
+validation. The merged-tree filtered 10-test set passes ON/OFF below.
+Direct storage consumers OFF passed 358/358 after the remote merge across
 application-frame-transactions, application-table-evaluator, and
-application-list-actions (the first two passed 257/257 before the focused
-expectation correction; the full list-actions file passes 99/99 after it).
+application-list-actions; list-actions is 101/101, including two retained
+filter-draft cases added by the remote merge. The pre-merge consumer run was
+356/356 with 99 list-actions cases.
 The warning-state mismatch at application-list-actions.test.ts:975 is
 corrected with an exact full-state expectation preserving the pending wait and
 commit count. The unique assigned-row ledger is 162 IDs: 74 closed, 88 open.
@@ -685,16 +684,20 @@ registered RuleExecution dispatch path without a matcher. Coordinator rewind
 rebinds scopes to the new epoch, so the close callback aborts only in the
 captured original epoch and finishes a reactivated scope after an epoch change.
 
-After marker removal, the filtered `resumed XF310` containing set passes 10/10
-ON and 10/10 OFF with one browser worker. It includes the six assigned
-ordinary/common-child check, decline, and failure cases plus the existing save
-and cancel controls. The full 83-test option-dialog file was stopped after
-31 tests when it reached non-target native DELETE 30-second timeouts; it is
-not used as containing validation. Direct storage consumers OFF pass 356/356
-across application-frame-transactions, application-table-evaluator, and
-application-list-actions. The OUTPUT test keeps the remote 15-digit warning
-assertion plus exact whole-state warning and sequence equality, unchanged
-pending wait, and unchanged commit count; its focused merged-tree run passed 1/1.
+After marker removal and the remote merge, the filtered `resumed XF310`
+containing set passes 10/10 ON and 10/10 OFF with one browser worker. It
+includes the six assigned ordinary/common-child check, decline, and failure
+cases plus the existing save and cancel controls. Logs:
+`.orchestration/s12e-retained/merged-xf310-containing-on.log` and
+`.orchestration/s12e-retained/merged-xf310-containing-off.log`.
+The 4c input-refusal / explicit-child / recovery matrix passes 6/6 within the
+merged direct consumer run. Existing assertions observe the active epoch
+transition, durable prefix and post-rewind B, audit/version state, committed
+receipts, and retained draft offer. The OUTPUT test keeps the remote 15-digit
+warning assertion plus exact whole-state warning and sequence equality,
+unchanged pending wait, and unchanged commit count; it passes within the
+101/101 list-actions file. Consumer log:
+`.orchestration/s12e-retained/merged-direct-consumers-off.log`.
 
 The 4c input-refusal / explicit-child / recovery selection passes 6/6 across
 imported and native fixtures. Existing assertions observe the active epoch
@@ -789,3 +792,39 @@ force-push occurred.
   rows closed. No broad browser run or visual verification was performed.
 - Final `npm run check`, after formatting the changed storage source/test files:
   `Found 0 errors and 18 warnings in 1566 files (301ms, 8 threads)`, exit 0.
+
+### Merged epoch-aware CHECK validation at 6da1b700
+
+The local epoch-scope commit `9367c6d4` was merged with remote tip
+`4cd949e2` and pushed as `6da1b700`. The merge retained the remote
+selection-filter draft propagation, staged-delete undo, and removal of the
+ON-only test-injected runtime cancellation; the storage conflict keeps the
+epoch-owned preview scope and omits the obsolete marker/TableEvaluator
+plumbing. The unique assigned-row ledger is 162 IDs: 74 closed, 88 open;
+rows 700–701 remain open after the unchanged full journey failed without the
+injected cancellation.
+
+- Direct storage consumers OFF: 3 files passed, 358/358 tests. The 4c
+  input-refusal / explicit-child / recovery matrix is 6/6 within this run;
+  application-list-actions is 101/101, including OUTPUT warning/wait
+  preservation and the two retained filter-draft child cases. Log:
+  `.orchestration/s12e-retained/merged-direct-consumers-off.log`.
+- The filtered `resumed XF310` browser set passed 10/10 ON and 10/10 OFF,
+  one worker each. Logs:
+  `.orchestration/s12e-retained/merged-xf310-containing-on.log` and
+  `.orchestration/s12e-retained/merged-xf310-containing-off.log`.
+- `AggregateEditor-race.test.tsx`: 10/10 passed after the merge. Log:
+  `.orchestration/s12e-retained/merged-aggregate-editor-race.log`.
+- Final override-free build: `✔ Build complete in 1905ms`, 302 files,
+  extraction verified, exit 0. Log:
+  `.orchestration/s12e-retained/merged-final-build.log`.
+- Final override-free `npm run check`: 0 errors and 18 warnings in 1566 files,
+  exit 0. Log:
+  `.orchestration/s12e-retained/merged-final-check-record.log`.
+- `git diff --check` is clean. The temporary `XTEA_S12_FORCE_HOST` hook was
+  removed before these final checks and is absent from the pushed tree.
+
+The ordinary CHECK diagnostic trace captured preview begin/end owner, frame,
+and header-preparation stack, but did not capture the actual side-effect
+INSERT's owner/frame or TableOperator/TableEvaluator call stack. The dynamic
+dispatch link remains unverified; the temporary instrumentation was removed.
