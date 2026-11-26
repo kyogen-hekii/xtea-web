@@ -14,21 +14,26 @@ I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
 
-Rows 280–281 are closed on their unchanged assertions at merged tip
-`d16e8346`. With the temporary `createApp` override compiled into the E2E
-server bundle, focused continuation ON passed 2/2 and the containing
-`initial-continuation-review.spec.ts` passed 5/5 ON and 5/5 OFF. The earlier
-all-reads failure was `Expected: 1 / Received: 0` at line 249. A forced-ON
-request trace showed only the POST start request before that assertion; its 200
-response already contained `pending.dialog.page` with the initial selection
-rows. The request counter recognizes later `/query` and `reply` selectionQuery
-requests, so it did not count the initial page embedded in start. The
-runtime-presentation start path calls `startExecution` and projects that
-page. The test now counts that embedded page as the initial logical read only
-when no retained query request occurred; all numeric query-count and read-effect
-assertions remain unchanged and pass. This was a measurement correction, not a
-product-code change or assigned-row closure. The E2E harness emitted no guard
-event count for these runs, so no zero-hit claim is made.
+Rows 280–281 remain closed on their unchanged assertions at merged tip
+`d16e8346`; focused continuation ON passed 2/2, and both target cases pass in
+the containing ON/OFF runs. The separate 52-row all-reads test is not an
+assigned row. Its original query-request oracle is restored: the forced-ON
+containing file currently passes 4/5 and fails at line 249 with `Expected: 1 /
+Received: 0`; the forced-OFF containing file passes 5/5. The earlier trace
+showed only the POST start request before the assertion; its response included
+`pending.dialog.page`, but that page object is not a query request. The query
+counter continues to count only `/query` and `selectionQuery` reply requests.
+No original Driver source proof or same-event observer was verified to justify
+retargeting that oracle, so the ON failure remains unresolved and the inline
+page is not synthesized as a query. This does not change the assigned-row
+ledger.
+
+The guard recorder was preloaded by absolute file URL with a separate
+`XTEA_S12_GUARD_LOG` per run. The corrected-oracle containing ON and OFF runs
+recorded 0 owner-close guard events each; the recorder positive control passed
+`application-owner-close.test.ts` (24/24) and recorded 6 actual
+`observeUnportedOwnerClose` events. The standalone recorder smoke probe also
+recorded 1 event.
 
 The filtered resumed-XF310 option-dialog cases pass 10/10 forced ON and 10/10
 OFF. Ten direct storage consumer suites pass 581/581 with no host override;
@@ -36,8 +41,11 @@ roots-enabled unit fixtures opt in explicitly, including the roots-OFF CHECK
 compatibility regression. Override-free build: `✔ Build complete in 1762ms`,
 302 files, `extractionVerified: true`. Final `npm run check`: `Found 0 errors
 and 19 warnings in 1566 files (304ms, 8 threads)`, exit 0.
-`git diff --check` is clean. The temporary host override and trace
-instrumentation are absent from `app.ts`/`start.ts` and the rebuilt bundle.
+The all-reads correction `npm run check` passed with `Found 0 errors and 19
+warnings in 1566 files (270ms, 8 threads)`. `git diff --check` is clean. The
+temporary host override is absent from the correction commit and from
+`app.ts`/`start.ts` at this checkpoint; it will be re-added only for forced-ON
+BYTEA tracing and removed before that group's commit.
 
 The first forced-ON option attempt happened before rebuilding the dist server
 after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
@@ -47,19 +55,29 @@ compiled, the forced-ON set passed 10/10. The hook was then removed and the
 override-free bundle rebuilt before OFF tests and the final check. No override
 was committed; `apps/server/src/start.ts` was not changed.
 
-Current-tip logs:
+Prior completed retained-group logs (not rerun for the all-reads oracle correction):
 `.orchestration/s12e-retained/final-latest-focused-on-built.log`,
 `final-latest-containing-on-built.log`,
 `final-latest-containing-off.log`,
-`allreads-trace-focused-on.log`, `allreads-logical-count-focused-on.log`,
-`allreads-containing-on.log`, `allreads-final-containing-off.log`,
-`allreads-final-build-override-free.log`, and `allreads-final-check.log`,
+`allreads-trace-focused-on.log`, `allreads-containing-on.log`,
+`allreads-final-containing-off.log`, `allreads-final-build-override-free.log`,
+and `allreads-final-check.log`. The `allreads-logical-count-focused-on.log`
+candidate used the now-reverted page-object counter and is not current oracle
+evidence.
 `final-latest-options-on-built.log`,
 `final-latest-options-off.log`,
 `final-latest-storage-off.log`,
 `final-latest-build-on.log`,
 `final-latest-build-override-free.log`, and
 `final-latest-check.log`.
+
+Restored-oracle logs:
+`.orchestration/s12e-retained/allreads-restored-oracle-on.log`,
+`.orchestration/s12e-retained/allreads-restored-oracle-off.log`,
+`.orchestration/s12e-retained/guard-recorder-owner-close-unit-valid.log`,
+`.orchestration/s12e-retained/guard-recorder-owner-close-unit-valid.jsonl`,
+`.orchestration/s12e-retained/guard-recorder-smoke-current.jsonl`, and
+`.orchestration/s12e-retained/oracle-correction-check.log`.
 
 The scoped trace from the pre-merge source records row 280's one-row initial page,
 the retained query handoff, suppression of its duplicate read, auto-selection
@@ -257,7 +275,7 @@ unchanged.
 | Preserve retained edit validation alerts and the status after a valid draft-only `batchEdit`; do not classify CHECK's field-state summary as a second page alert. | The `BatchDialog` is consumed by `apps/web/src/ExecutionBatch.tsx` through `ExecutionMessage` and the `FieldStateMessages` controls. | `tests/e2e/batch-list.spec.ts` asserts both the invalid-input alert and the later unsaved-draft status; `tests/e2e/batch-update.spec.ts` guards against duplicate summary/field alerts. |
 | Remove the accidental 200-row total cap from the switched XF110 server-owned selection set and NEXT dispatch; preserve the separate 200-row contract for non-batch RETURN_ROWS. | `application-workspace-execution.ts` validates batch replies; `BorrowedXf000Execution.#selection` accumulates page deltas and starts `#subList`; `ExecutionBatch.tsx` selects each visible page. | `tests/e2e/batch-list.spec.ts` has the 251-target cross-page test. `packages/model/src/execution.ts` documents that XF110 has a server-owned target set with no business cardinality cap, unlike other frames. |
 | Apply the repository's required formatting to the retained `#selection` uniqueness guard (no semantic change). | The guard accepts a de-duplicated row selection before `#subList` consumes the retained XF110 reply. | `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 77 tests pass with the switch ON and OFF; `npm run check` passes. |
-| Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close. | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. The initial query handoff keeps the HTTP owner pending until the child result; the post-write route-less relist suppresses recursion. | Rows 280–281 pass their unchanged ON assertions 2/2 focused and within the 5/5 containing ON/OFF runs. Row 280 observes `child 1` and one retained query; row 281 observes `row1 updated` and two queries after relisting. The separate all-reads test now counts its start-embedded initial page as one logical read; its other count and read-effect assertions pass unchanged. Logs are in the authoritative status above. |
+| Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close. | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. The initial query handoff keeps the HTTP owner pending until the child result; the post-write route-less relist suppresses recursion. | Rows 280–281 pass their unchanged ON assertions 2/2 focused and both pass in the containing ON/OFF runs. Row 280 observes `child 1` and one retained query; row 281 observes `row1 updated` and two queries after relisting. The separate all-reads case remains unresolved: containing ON is 4/5 with line 249 `Expected: 1 / Received: 0`; containing OFF is 5/5. No page-object value is counted as a query. |
 | Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Reject changed values for disabled retained record controls and batch-edit controls in `WorkspaceExecution.#present` before resolving the parked wait. | `apps/server/src/app.ts` routes switched runtime replies to the workspace owner; `WorkspaceExecution.reply()` calls the active `#present.send`, while `BorrowedXf000Execution.#subList` previously caught `nav.validate()` failures after the wait resumed and returned a re-offered state (HTTP 200). The validation is now a pure admission check against the offered `RecordDialog.controls` / `BatchDialog.editable` state, so rejected edits do not consume the step or mutate the draft. | Existing refusal assertions in `tests/e2e/field-state.spec.ts` (batch and record replies) and `tests/e2e/r14-record-controls.spec.ts` (protected record replies) remain unchanged. The earlier focused refusal run passed 9/9; the containing 26-execution ON result (15 pass/11 fail, 4 CHECK guard hits) was historical and predates the guard-path fix below. Current combined containing ON/OFF results are recorded in the guard-fix row. |
 | Give forced-ON `detail-row-add.spec.ts` record-count probes a stable observer `X-Xtea-Tab`, while leaving switch-OFF requests unchanged. The probe reads committed rows in a separate Session instead of attempting another borrow from the active aggregate Session. | `apps/server/src/app.ts` derives `runtimeClient` from `X-Xtea-Tab`; the switched `/records` route delegates to the workspace list owner. This is test setup only; application storage admission and record-count assertions are unchanged. | Initial same-tab forced-ON candidate polls returned 409 with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`. Focused candidate cases pass 2/2 ON and 2/2 OFF; the full `detail-row-add.spec.ts` now passes 21/21 ON and 21/21 OFF after the row-190 fix, 0 retries and 0 guard hits. |
@@ -369,7 +387,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 33, 34 | Closed | The selected `BatchUpdateBrowser` and `DifferentUpdateBrowser` cases exercise CHECK/retry/restore, UPDATE, close, and the exact return path. Latest forced-ON run passes both; the duplicate-alert regression from the first severity patch was removed by leaving CHECK field-state summaries at status severity. Switch-OFF consumer tests also pass. |
 | 203 | Closed | Forced-ON `XF110 list, detail and batch controls render native state and survive rejection/reload/correction` refusal probe now returns 422 before consuming the held reply; focused rebuilt browser run passed (1/1, 0 guard hits). |
 | 146–147 | Closed | Baseline forced-ON Web and imported XF310 cases failed at `clob-detail-review.spec.ts` line 59: retained `action:'check'` closed `Launch` with `RETURN_CODE=99` and `old Clob advanced`. `listRecordSteps` reused one retained detail scope and copied values into the row snapshot; the later CHECK rebound fresh detail fields. It now allocates a separate scope for each retained aggregate row and retains the live scope as that row's values. The unchanged Web/imported XF310 assertions both pass with the switch ON; the full containing spec passes ON and OFF. 0 recorded guard hits. |
-| 280, 281 | Closed | Exact unchanged acceptance cases pass focused forced ON (2/2), containing ON (5/5), and containing OFF (5/5). Row 280 observes `child 1`, `row1`, one retained query, and stable reload. Row 281 observes `row1 updated`, two queries including the post-write relist, and no recursive child after reload. The separate 52-row all-reads test also passes ON/OFF: its unchanged query-count assertions include the initial page embedded in the ON start response as one logical read. This is not an assigned-row status change. |
+| 280, 281 | Closed | Exact unchanged acceptance cases pass focused forced ON (2/2) and both target cases pass within containing ON/OFF runs. Row 280 observes `child 1`, `row1`, one retained query, and stable reload. Row 281 observes `row1 updated`, two queries including the post-write relist, and no recursive child after reload. The separate unassigned 52-row all-reads case remains unresolved: containing ON is 4/5, failing at line 249 with `Expected: 1 / Received: 0`; containing OFF is 5/5. The initial page embedded in the start response is not counted as an HTTP query. |
 | 157, 160, 303–304, 392–393, 397, 447–448, 696 | Closed | Forced-ON baseline passed each selected case once. These are 10 distinct assigned rows (not retry counts); the full baseline had 153 executions and no Playwright retries. |
 | 156, 158–159, 161, 343, 383–384, 646, 648 | Still failing | First assertion is `expect(locator).toBeVisible()`; exact test title, assertion line, and locator are keyed by the same physical row ID in `.orchestration/s12c/browser-classification.csv`; raw run: `.orchestration/s12e-retained/step1-assigned-browser-on.log`. |
 | 162 | Still failing | First failure is a locator click against a closed page/context/browser in the broad-run result; exact assertion and source row: CSV row 162 and `step1-assigned-browser-on.log`. |
