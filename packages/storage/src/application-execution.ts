@@ -5020,8 +5020,7 @@ export class BorrowedXf000Execution {
             );
             if (reply.delta.select)
               next.push(...changed.map((row) => offers.get(rowKey(row.key))!));
-            if (new Set(next.map((row) => rowKey(row.key))).size === next.length)
-              selected = next;
+            if (new Set(next.map((row) => rowKey(row.key))).size === next.length) selected = next;
           }
         } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
           if (

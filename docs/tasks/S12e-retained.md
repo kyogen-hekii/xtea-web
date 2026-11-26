@@ -37,14 +37,10 @@ is excluded from every commit.
   added; those targeted runs recorded 0 post-fix guard hits. The retained XF310
   CLOB cases also pass with 0 recorded guard hits. The recorder writes only on
   an unported-guard event.
-- `npm run check` failed before and after the concurrent XF300 dispatch commit
-  was merged, both times at formatting in
-  `packages/storage/src/application-execution.ts`. The first failure preceded
-  the XF300 addition; the file already had earlier branch changes relative to
-  `origin/task/s12b-compose` and was not part of the XF310 Group E1 diff.
-  `tsc --noEmit` completed in both runs; `node tools/check-e2e-sync.mjs` was not
-  reached. T4 rows 29–31, 33–34, and 146–147 are closed; rows 280–281 still fail
-  and other assigned rows remain open.
+- The `application-execution.ts` formatting issue has been corrected in the
+  retained `#selection` guard. `npm run check` now completes: 0 errors and 17
+  warnings across 1,566 files; T4 rows 29–31, 33–34, and 146–147 are closed,
+  while rows 280–281 and other assigned rows remain open.
 
 ## Change → consumer → test impact
 
@@ -53,6 +49,7 @@ is excluded from every commit.
 | Mark recoverable retained XF110 batch-reply validation/refusal messages as errors in `BorrowedXf000Execution.#subList`, while leaving the legacy `ScriptExecution` path unchanged. | The `BatchDialog` is consumed by `apps/web/src/ExecutionBatch.tsx` through `ExecutionMessage`; error severity renders the alert expected by retained edit validation. | Exact browser acceptance: `tests/e2e/batch-list.spec.ts` cases `BatchBrowser` and `OtherBatchBrowser` assert the input-digit error alert and retry. Source-level regressions: `packages/storage/src/application-borrowed-batch.test.ts` and the switched case in `application-list-lifecycle.test.ts`; OFF consumer coverage: `application-batch-navigation.test.ts`. |
 | Preserve retained edit validation alerts and the status after a valid draft-only `batchEdit`; do not classify CHECK's field-state summary as a second page alert. | The `BatchDialog` is consumed by `apps/web/src/ExecutionBatch.tsx` through `ExecutionMessage` and the `FieldStateMessages` controls. | `tests/e2e/batch-list.spec.ts` asserts both the invalid-input alert and the later unsaved-draft status; `tests/e2e/batch-update.spec.ts` guards against duplicate summary/field alerts. |
 | Remove the accidental 200-row total cap from the switched XF110 server-owned selection set and NEXT dispatch; preserve the separate 200-row contract for non-batch RETURN_ROWS. | `application-workspace-execution.ts` validates batch replies; `BorrowedXf000Execution.#selection` accumulates page deltas and starts `#subList`; `ExecutionBatch.tsx` selects each visible page. | `tests/e2e/batch-list.spec.ts` has the 251-target cross-page test. `packages/model/src/execution.ts` documents that XF110 has a server-owned target set with no business cardinality cap, unlike other frames. |
+| Apply the repository's required formatting to the retained `#selection` uniqueness guard (no semantic change). | The guard accepts a de-duplicated row selection before `#subList` consumes the retained XF110 reply. | `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 77 tests pass with the switch ON and OFF; `npm run check` passes. |
 | Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close (incomplete WIP). | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. | `tests/e2e/initial-continuation-review.spec.ts`: row 280 still fails at line 154 (`child 1` absent); row 281 shows `row1 updated` after this change but fails the query-count assertion (1 received, 2 expected). |
 | Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
@@ -126,7 +123,9 @@ OFF-control fixture and remains OFF.
 | Group E1 (XF310) retained aggregate consumer files | OFF | Same 2 files: 578 passed, 4 expected failures. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-consumers-off.log`. |
 | Group E1 (XF310) CLOB field-value consumer | OFF | `application-field-values-review-round2.test.ts`: 1 file, 12 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-clob-consumer-off.log`. |
 | Group E1 (XF310) build | ON | `npm run build` passed; verified 302 files. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-build.log`. |
-| `npm run check` | OFF/default | Two runs failed at `vp check` in the same file. Before merging XF300: `packages/storage/src/application-execution.ts (43ms)`; `Found formatting issues in 1 file (682ms, 8 threads). Run vp check --fix to fix them.` After merge: `packages/storage/src/application-execution.ts (32ms)`; `Found formatting issues in 1 file (593ms, 8 threads). Run vp check --fix to fix them.` `tsc --noEmit` completed; `node tools/check-e2e-sync.mjs` was not reached. The first failure preceded the XF300 addition and XF310 Group E1 did not edit this file. Latest log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-merged-check.log`. |
+| Formatting-fix consumer files | ON, `XTEA_S12_FORCE_HOST=1` | `application-borrowed-batch`, `application-list-lifecycle`, `application-batch-navigation`: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-on.log`. |
+| Formatting-fix consumer files | OFF/default | Same 3 files: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-off.log`. |
+| `npm run check` | OFF/default | Passed after formatting fix; output: `Found 0 errors and 17 warnings in 1566 files (304ms, 8 threads)`. Command chain `tsc --noEmit && vp check && node tools/check-e2e-sync.mjs` exited 0. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-check.log`. |
 
 Merged checkpoint `9140eae0` (including the concurrent XF300 dispatch commit
 `7238d493` and the XF310 CLOB commit `319979e8`) is pushed to
