@@ -29,6 +29,7 @@ import { writeSqlContext } from './sql-compatibility-context';
 import { referenceTable } from './application-reference-table';
 import { ListReadSnapshot } from './application-list-read-snapshot';
 import { optionOwnerFixture } from '../../../tests/fixtures/option-owners';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
 import type { WorkspaceSession } from './application-workspace-port';
 
 function kind<T extends { kind: string }, K extends T['kind']>(value: T, want: K) {
@@ -479,6 +480,59 @@ test.each(['value', 'version', 'position', 'none'] as const)(
     expect(events()).toEqual(journalBefore);
   },
 );
+
+test('F9 nested savepoint abort preserves an independent system-variant reservation', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-variants-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const fixture = systemVariantsFixture('WorkspaceVariants');
+  const projectId = store.create({ name: 'Workspace variants' }).id;
+  store.saveApplication(projectId, 0, fixture.definition);
+  store.applyApplication(projectId, 1, fixture.document.id);
+  const path = join(root, projectId, 'data.sqlite3');
+  using db = openDatabase(path);
+  const physical = q(physicalTable(db, fixture.document.id, fixture.table.id));
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const session: WorkspaceSession = {
+    sessionId: 'workspace-variants',
+    projectId,
+    definitionId: fixture.document.id,
+    definitionRevision: 1,
+  };
+  port.register(session, false);
+  const use = kind(port.borrow({ session, ownerId: 'create' }), 'borrowed').borrow;
+  const baseline = (view: DatabaseSync) => ({
+    variants: view.prepare(`SELECT * FROM ${physical} ORDER BY IDVARIANT`).all(),
+    audit: view.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+    versions: view.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+  });
+  const events = () => {
+    using journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+    return journal.prepare('SELECT * FROM events ORDER BY sequence').all();
+  };
+  use.view.scope('savepoint', 'outer');
+  use.view.scope('savepoint', 'inner');
+  expect(port.setSystemVariant(use, 'NESTED_SYSTEM_VARIANT', 'kept', () => {})).toBeNull();
+  expect(events()).toHaveLength(1);
+  const reserved = baseline(use.view);
+  use.view
+    .prepare(`UPDATE ${physical} SET TXVALUE=? WHERE IDVARIANT=?`)
+    .run('temporary', 'NESTED_SYSTEM_VARIANT');
+  use.view.scope('rollback-to', 'inner');
+  use.view.scope('release', 'inner');
+  use.view.scope('rollback-to', 'outer');
+  use.view.scope('release', 'outer');
+  expect(baseline(use.view)).toEqual(reserved);
+  expect(events()).toHaveLength(1);
+  const committed = kind(
+    port.commit({ ...checkpoint(session, 'create', 'nested-variant'), use }),
+    'committed',
+  );
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(baseline(db)).toEqual(reserved);
+  expect(events()).toHaveLength(1);
+});
 
 test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
   'F10 tracked manual facade: %s dependency',

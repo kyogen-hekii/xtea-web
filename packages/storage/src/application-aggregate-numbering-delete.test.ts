@@ -1532,6 +1532,16 @@ test('direct workspace CHECK with trial numbering does not request a merge after
     definitionRevision: revision,
     values: { ...f.key, TITLE: 'unrelated original' },
   });
+  const journalPath = join(f.store.root, f.id, 'data.sqlite3.numbers');
+  const journalEvents = () => {
+    const journal = new DatabaseSync(journalPath, { readOnly: true });
+    try {
+      return Number(journal.prepare('SELECT count(*) AS n FROM events').get()!.n);
+    } finally {
+      journal.close();
+    }
+  };
+  const before = journalEvents();
   let state = await f.start();
   const commits = state.commits;
   const unrelated = f.store.applicationRecord(f.id, 'DirectCheckUnrelatedEdit', f.key);
@@ -1552,6 +1562,7 @@ test('direct workspace CHECK with trial numbering does not request a merge after
   expect(state.pending.dialog.message).toContain('まだ保存');
   expect(state.checkpointConflict).toBeUndefined();
   expect(state.commits).toBe(commits);
+  expect(journalEvents()).toBe(before);
   expect(
     f.store.applicationRecord(f.id, 'DirectCheckUnrelatedEdit', f.key).values[
       unrelatedTable.id + '.TITLE'
