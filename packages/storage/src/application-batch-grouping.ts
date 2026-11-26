@@ -620,6 +620,7 @@ export class BatchGrouping {
       projectedRows: RecordValues[],
     ) => Promise<void>,
     invoke: BatchFollowUp,
+    reserveNumbers?: () => RecordValues,
   ) {
     const config = this.configuration;
     this.rules = rules;
@@ -662,6 +663,7 @@ export class BatchGrouping {
         config.table,
         this.fn,
         scope,
+        reserveNumbers,
       );
       if (!inserted) throw new Error('バッチレコードを作成できません。');
       // persistWrite supplies generated fields in scope. Capture component-internal

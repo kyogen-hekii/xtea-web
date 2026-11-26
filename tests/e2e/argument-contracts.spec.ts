@@ -1652,11 +1652,14 @@ test('RV17 ordinary-script synchronous XF100 query releases the wait on VM exhau
   page,
 }) => {
   const f = await install(page.request, 'QueryHeapLimit', (m) => {
+    // Exercise failure on the explicit /query, not the initial retained read.
+    m.list.attributes.InitialListing = 'F';
     m.root.scripts = [headerRule(`instance.callFunction('${m.list.id}');`, 'execute')];
     m.list.scripts = [
       headerRule(
         `
-      instance.createTableOperator("update ${m.edit.table} set TITLE='query tail' where CODE='A'").execute();
+      var op=instance.createTableOperator('Update','${m.edit.table}');
+      op.addKeyValue('CODE','A');op.setValueOf('TITLE','query tail');op.execute();
       ${exhaustQuickJSHeap}
     `,
         'AR',
@@ -1695,7 +1698,8 @@ test('RV17 ordinary-script XF310 CALL_TO_ADD does not reopen editing after termi
       action: `CALL_TO_ADD(${m.child.id}) GET_FROM(SEQ) GET_TO(${detail}.SEQ)`,
     });
     m.child.scripts[0]!.text = `
-      instance.createTableOperator("update ${m.aggregate.table} set TITLE='child tail' where CODE='A'").execute();
+      var op=instance.createTableOperator('Update','${m.aggregate.table}');
+      op.addKeyValue('CODE','A');op.setValueOf('TITLE','child tail');op.execute();
       instance.returnMap.put('INVALID',Object.assign([1],{label:'refuse'}));
     `;
   });

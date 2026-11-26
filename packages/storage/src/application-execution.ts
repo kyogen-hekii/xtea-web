@@ -606,7 +606,8 @@ export type RetainedAggregateAction =
       input: () => { aggregate: AggregateWrite; rowIndex: number };
     }
   | { kind: 'exit' }
-  | { kind: 'menu' };
+  | { kind: 'menu' }
+  | { kind: 'after-veto'; operation: string };
 type RetainedAggregateActionResult =
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'declined' }
@@ -897,6 +898,8 @@ export type BorrowedXf000Options = Readonly<{
   assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
+  reserveBatchNumbers?: (functionId: string) => RecordValues;
+  stageAggregateGridRemoval?: true;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -1962,12 +1965,10 @@ export class BorrowedXf000Execution {
             previews: offer.previews ?? {},
             previewIntent: aggregate.rowPreviewIntent,
             choices,
-            operations: closeOnly
-              ? { save: false, check: false, add: false, remove: false, delete: false }
-              : aggregateOperations(document, fn, input),
+            operations: aggregateOperations(document, fn, input),
             buttons: aggregateButtons(document, fn, input),
             closingAfterDeleteVeto: closeOnly || undefined,
-            removalApproval: true,
+            removalApproval: this.#options.stageAggregateGridRemoval ? undefined : true,
             ...(draft && { input: draft }),
           },
         });
@@ -2062,6 +2063,7 @@ export class BorrowedXf000Execution {
         aggregate.finishRowPreview();
         let result: RetainedAggregateActionResult;
         if (action.kind === 'delete' && !action.confirm) {
+          const submitted = action.input();
           const confirm = {
             kind: 'option' as const,
             title: '見出し削除の確認',
@@ -2076,6 +2078,8 @@ export class BorrowedXf000Execution {
             choice.cancel || choice.choice !== 0
               ? { kind: 'declined' }
               : await act({ ...action, confirm: async () => true });
+          if (this.#options.stageAggregateGridRemoval && result.kind !== 'closed')
+            draft = this.#manual(frame, () => aggregate.restoreDraft(submitted));
         } else result = await act(action);
         if (result.kind === 'closed') return result.result;
         message =
@@ -2248,6 +2252,10 @@ export class BorrowedXf000Execution {
         aggregateRetained = true;
         return async (action) => {
           idle();
+          if (action.kind === 'after-veto') {
+            assertNotVetoed(action.operation);
+            throw this.#terminal(new Error('Expected a close-only aggregate.'));
+          }
           if (action.kind !== 'exit' && action.kind !== 'menu')
             assertNotVetoed(
               action.kind === 'save'
@@ -2326,7 +2334,7 @@ export class BorrowedXf000Execution {
     isClosing: () => boolean,
     action: Exclude<
       RetainedAggregateAction,
-      RetainedAggregateEdit | { kind: 'remove' | 'check' | 'reload' }
+      RetainedAggregateEdit | { kind: 'remove' | 'check' | 'reload' | 'after-veto' }
     >,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
@@ -2383,6 +2391,7 @@ export class BorrowedXf000Execution {
         action.kind,
         input,
         {
+          stagedRemoval: this.#options.stageAggregateGridRemoval,
           beforePersistence: () => {
             reachedWrite = true;
           },
@@ -2434,6 +2443,14 @@ export class BorrowedXf000Execution {
         );
         await commit(); // Native update validation can reach the tail without any generated write.
       }
+      if (this.#options.stageAggregateGridRemoval && diagnostic && action.kind === 'save')
+        return projectRetainedCheck(db, projection, () => ({
+          kind: 'removal',
+          approved: false,
+          offer: frame.restore(),
+          input: frame.restoreDraft(action.input()),
+          error,
+        }));
       return { kind: 'refused', error };
     }
     authorize();
@@ -2700,6 +2717,8 @@ export class BorrowedXf000Execution {
         !operations.remove
       )
         return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
+      if (this.#options.stageAggregateGridRemoval && !removeNewRows.length)
+        return await runCheck(aggregate, undefined, false);
       const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
       let input = batch.input;
       if (!batch.indices.length) return await runCheck(input, batch.check, false);
@@ -2824,6 +2843,7 @@ export class BorrowedXf000Execution {
             recoverAggregate = recover;
           },
           removal,
+          this.#options.stageAggregateGridRemoval,
         );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
@@ -3281,12 +3301,24 @@ export class BorrowedXf000Execution {
         }
       });
       await invocation.open();
+      let callScope: import('./application-transaction-coordinator').TransactionScope | undefined;
+      const settleCall = (discard: boolean) => {
+        if (!callScope) return;
+        const scope = callScope;
+        callScope = undefined;
+        if (coordinator.scopeState(bound.owner, scope) === 'ended') return;
+        const outcome = discard
+          ? coordinator.abortScope(bound.owner, scope)
+          : coordinator.finishScope(bound.owner, scope);
+        if (outcome.kind !== 'closed') throw this.#outcomeError('record CALL scope', outcome);
+      };
       let message: string | undefined;
       let checked = false;
       while (!invocation.isClosing) {
         const dialog = project(() => invocation.dialog(message, checked ? 'success' : 'error'));
         const reply = await wait(dialog);
         if (reply.cancel || reply.menu) {
+          settleCall(true);
           if (reply.menu) rules.routeReturnTo('MENU');
           break;
         }
@@ -3306,9 +3338,26 @@ export class BorrowedXf000Execution {
           }
           if (action === 'call' || action === 'recordButton') {
             const target = project(() => invocation.callTarget(reply.source ?? ''));
+            if (!callScope) {
+              const opened = coordinator.openScope(bound.owner, () => {
+                // A replacement epoch starts after the actual checkpoint/rewind.
+                // The fresh scope cannot undo an accepted receipt or prior caller work.
+                const name = 'record_call_' + randomUUID().replaceAll('-', '');
+                return {
+                  activate: (view) => view.exec('SAVEPOINT ' + name),
+                  finish: (view) => view.exec('RELEASE ' + name),
+                  abort: (view) => view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name),
+                };
+              });
+              if (opened.kind !== 'opened') throw this.#outcomeError('record CALL scope', opened);
+              callScope = opened.scope;
+            }
             const result = await child(target.functionId, target.parameters);
             const called = await invocation.afterCall(result.returnMap);
-            if (called.close) return finish(true);
+            if (called.close) {
+              settleCall(false);
+              return finish(true);
+            }
             message = listChildMessage(result.returnMap);
             continue;
           }
@@ -3375,6 +3424,7 @@ export class BorrowedXf000Execution {
         );
         // No success notification, Map edit or successor before the receipt.
         // A merge conflict parks here, outside the native action's catch.
+        settleCall(false);
         await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
         withView(() => {});
         if (after?.functionId && successor) {
@@ -3400,6 +3450,7 @@ export class BorrowedXf000Execution {
         }
         return result;
       }
+      settleCall(true);
       return finish();
     } finally {
       try {
@@ -3840,10 +3891,11 @@ export class BorrowedXf000Execution {
       ));
       const { rules } = invocation;
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
-      const snapshot = (): BorrowedReturn => {
+      const snapshot = (closing = true): BorrowedReturn => {
         withView(() => {});
         const maps = rules.snapshotMaps(true);
-        const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+        const decoded = readCallWireParameters(maps.returnMap);
+        const returnMap = closing ? validateReturnMap(decoded, fn.id) : decoded;
         return { ...maps, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
       };
       const finish = async (exit = false) => {
@@ -3904,7 +3956,7 @@ export class BorrowedXf000Execution {
       for (;;) {
         if (invocation.closedByKeyInput) return await finish();
         if (invocation.skipInitialDisplay) return snapshot();
-        const maps = snapshot();
+        const maps = snapshot(closeSignals > 0);
         if (
           lastShownSignals !== undefined
             ? lastShownSignals !== closeSignals
@@ -4097,9 +4149,10 @@ export class BorrowedXf000Execution {
       },
     );
     rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
-    const snapshot = (): BorrowedReturn => {
+    const snapshot = (closing = true): BorrowedReturn => {
       const maps = rules.snapshotMaps(true);
-      const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
+      const decoded = readCallWireParameters(maps.returnMap);
+      const returnMap = closing ? validateReturnMap(decoded, fn.id) : decoded;
       return {
         parameters: readCallWireParameters(maps.parameters),
         returnMap,
@@ -4301,8 +4354,8 @@ export class BorrowedXf000Execution {
             cursor,
           );
           if (!read.hasMore) clearCursor();
-          // The list tail still owns this Map mutation even after a setter.
-          const maps = snapshot();
+          // XF100 defers RETURN_CODE dereference until the actual close, not a read.
+          const maps = snapshot(!xf100 || !this.#options.retainInitialSelectionFault);
           if (xf100 && (read.records.length || (query.more && page?.records.length))) {
             const initial = consumeInitialMessage(maps.parameters, false);
             if (initial !== undefined) {
@@ -4382,7 +4435,7 @@ export class BorrowedXf000Execution {
           (!retainedBatchMain || hidden || snapshot().returnMap.RETURN_CODE === '99');
         offers.clear();
         if (!firstReadMore) {
-          const maps = snapshot();
+          const maps = snapshot(!xf100 || !this.#options.retainInitialSelectionFault);
           if (!initialReadFault && !canPresent(maps)) return maps;
           for (const row of page?.records ?? [])
             if (liveOffer(row)) offers.set(rowKey(row.key), row);
@@ -4779,6 +4832,7 @@ export class BorrowedXf000Execution {
             withView(() => {});
             return true; // Ignore every returned child Map and its routing.
           },
+          this.#options.reserveBatchNumbers && (() => this.#options.reserveBatchNumbers!(fn.id)),
         );
         // Reaching UPDATE overrides SubList ERROR. Prepare the parent's final
         // NEXT reply (including its graph) before settling; no guest work on delivery.

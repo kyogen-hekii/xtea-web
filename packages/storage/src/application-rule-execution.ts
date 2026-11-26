@@ -1652,7 +1652,8 @@ export class RuleExecution {
             if (this.vmFailure || Date.now() > this.deadline)
               throw new RuleVMError(this.vmFailure ?? 'ルールの実行時間が上限を超えました。');
             this.countApi();
-            evaluators!.assertActive();
+            if (this.borrowedHeader) this.borrowedHeader.withView(authorizeConnection);
+            else evaluators!.assertActive();
             cancelAggregateLoad();
           } catch (error) {
             const refusal = terminalHostError(error);

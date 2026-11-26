@@ -849,8 +849,8 @@ export function AggregateEditor({
       setPreviewing((count) => count - 1);
     }
   }
-  /** The public editor stages a local draft; only the borrowed presentation
-   * sends REMOVE_ROW immediately, so its server can validate before asking. */
+  /** The ordinary editor stages a draft. A separately registered private
+   * removal presenter can validate a row before asking for approval. */
   function toggleRemoval(row: DraftRow, index: number) {
     if (removalBusy || previewExecution.current || binaryReads.isPending() || !operations.remove)
       return;
