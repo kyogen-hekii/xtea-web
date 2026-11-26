@@ -1087,6 +1087,10 @@ export function mirrorWorkspaceReservation(
       events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')))
   )
     failure('採番の基準が変更されました。');
+  const expected = new Map<
+    string,
+    { record: boolean; state: NumberState | RecordState }
+  >();
   for (const event of events) {
     const { document, table, recordKey } = event.target;
     const version = (db: DatabaseSync) =>
@@ -1095,16 +1099,34 @@ export function mirrorWorkspaceReservation(
           'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
         )
         .get(document, table, recordKey)?.token;
-    if (
-      copies.some((db) =>
-        isRecordEvent(event)
-          ? !isDeepStrictEqual(readRecord(db, event.target), event.before)
-          : !same(read(db, event.target), event.before),
+    const record = isRecordEvent(event);
+    const targetKey = JSON.stringify([
+      record ? 'record' : 'number',
+      event.target.physical,
+      document,
+      table,
+      event.target.key,
+      recordKey,
+    ]);
+    const previous = expected.get(targetKey);
+    if (previous) {
+      const continuous = record
+        ? previous.record && isDeepStrictEqual(previous.state, event.before)
+        : !previous.record && same(previous.state as NumberState, event.before);
+      if (!continuous) failure('未反映の採番・システム変数と制御行が一致しません。');
+    } else {
+      if (
+        copies.some((db) =>
+          record
+            ? !isDeepStrictEqual(readRecord(db, event.target), event.before)
+            : !same(read(db, event.target), event.before),
+        )
       )
-    )
-      failure('未反映の採番・システム変数と制御行が一致しません。');
-    if (copies.some((db) => version(db) !== version(copies[0]!)))
-      failure('採番制御行の変更を先に確定してください。');
+        failure('未反映の採番・システム変数と制御行が一致しません。');
+      if (copies.some((db) => version(db) !== version(copies[0]!)))
+        failure('採番制御行の変更を先に確定してください。');
+    }
+    expected.set(targetKey, { record, state: event.after });
   }
   for (const db of copies) replayEvents(db, log, id, events);
   return latest;
