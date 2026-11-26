@@ -1663,8 +1663,18 @@ export class BorrowedXf000Execution {
         frame = Object.freeze({ ...frame, rootCancellationScope: true });
       }
       const input = parameters();
-      if (timer && timer.kind !== 'none')
-        return await this.#openConsole(frame, fn, timer.kind, input, transfer);
+      if (timer && timer.kind !== 'none') {
+        const { result, backgroundScheduled } = await this.#openConsole(
+          frame,
+          fn,
+          timer.kind,
+          input,
+          transfer,
+        );
+        if (!backgroundScheduled && frame.timerWrites?.dirty && frame.timerWrites.parent)
+          frame.timerWrites.parent.dirty = true;
+        return result;
+      }
       const result = await (selection
         ? this.#selection(frame, fn, input, transfer, selection)
         : header
@@ -3358,7 +3368,7 @@ export class BorrowedXf000Execution {
     mode: BorrowedConsoleMode,
     parameters: ScriptParameters,
     transfer?: MapTransfer,
-  ) {
+  ): Promise<{ result: BorrowedReturn; backgroundScheduled: boolean }> {
     const clock = this.#options.consoleClock!;
     const modal = deferred<BorrowedReturn>();
     const calendar = this.#manual(frame, (view) => {
@@ -3403,7 +3413,10 @@ export class BorrowedXf000Execution {
       .finally(() => this.#visibleConsoles.delete(frame.id));
     this.#consoleTasks.add(task);
     void task.then(() => this.#consoleTasks.delete(task));
-    return modal.promise;
+    return modal.promise.then((result) => ({
+      result,
+      backgroundScheduled: console.schedule?.armed === true && !this.#retiringConsoles,
+    }));
   }
 
   #waitConsole(

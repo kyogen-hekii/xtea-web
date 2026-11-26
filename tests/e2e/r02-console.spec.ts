@@ -625,6 +625,44 @@ test('R02 C4.3/C5.3: an uncommitted tick is rolled back and its error stays visi
   expect(rows.records).toEqual([]);
 });
 
+test('R02 C4.3/C5.3: a dirty scheduled child makes its NOW parent roll back', async ({ page }) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `instance.callFunction('$CHILD');instance.setStatusMessage('parent resumed');`,
+    '',
+    `var insert=instance.createTableOperator('Insert','$TABLE');insert.setValueOf('ID',2);insert.setValueOf('COUNT',2);insert.execute();`,
+    (model) => {
+      model.child.attributes = {
+        TimerOption: 'REPEAT(00:00,23:59,60)',
+        TimerMessage: 'scheduled child',
+      };
+    },
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  await expect(f.console.getByRole('heading')).toHaveText(f.model.child.name);
+  const opening = (await (await page.request.get(f.base + '/execute')).json()).execution;
+  expect(opening.console).toMatchObject({ mode: 'schedule', executed: false });
+  await expect(f.console.getByLabel('今すぐ実行')).toBeEnabled();
+  await f.console.getByLabel('今すぐ実行').check();
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  await expect(f.console.getByRole('log')).toContainText('処理は正常に完了しました。');
+  const waiting = (await (await page.request.get(f.base + '/execute')).json()).execution;
+  expect(waiting.status).toBe('waiting');
+  expect(waiting.console).toMatchObject({ mode: 'schedule', executed: true });
+  expect(waiting.commits).toBe(0);
+
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  await expect(f.console.getByRole('alert')).toContainText('未確定');
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records).toEqual([]);
+});
+
 test('R02 C4.3: zero-row UPDATE and DELETE do not dirty an immediate tick', async ({ page }) => {
   const f = await project(
     page,
