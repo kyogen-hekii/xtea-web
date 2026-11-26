@@ -157,7 +157,11 @@ export class ApplicationSessionWorkspaces {
     const entry = {
       port,
       coordinator,
-      independent: createIndependentOperators(port, coordinator, publish),
+      independent: createIndependentOperators(port, coordinator, publish, {
+        logicalReadIds: true,
+        logicalWriteIds: true,
+        publicRaw: true,
+      }),
       view: facade,
       assertOffer: (rows: Parameters<SqliteSessionWorkspacePort['assertCurrentOffer']>[1]) =>
         !!current && port.assertCurrentOffer(current, rows),

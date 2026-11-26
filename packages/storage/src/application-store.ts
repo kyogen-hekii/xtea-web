@@ -479,6 +479,8 @@ export function controlKeyEquals(table: ModelTable, id: string): string {
     : `${column} = ? COLLATE BINARY`;
 }
 
+export class ReadOnlySubDbWrite extends StorageError {}
+
 /** A DB-tagged table is never a writable destination, even if an older import
  * left a physical main-DB copy. Invoke before rules, numbering or other effects. */
 export function assertMainWrite(
@@ -497,7 +499,7 @@ export function assertMainWrite(
     : undefined;
   const subDb = table.attributes.DB || definition?.attributes?.DB;
   if (subDb)
-    throw new StorageError(
+    throw new ReadOnlySubDbWrite(
       (context ? context + ': ' : '') +
         'サブDB ' +
         subDb +

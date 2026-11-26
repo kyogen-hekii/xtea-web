@@ -401,7 +401,7 @@ test('public TableOperator continues after raw and replay rejections across star
     return (await response.json()) as ExecutionState;
   };
   const waiting = await start(f.root.id);
-  expect(waiting).toMatchObject({ status: 'waiting', commits: 0 });
+  expect(waiting, JSON.stringify(waiting)).toMatchObject({ status: 'waiting', commits: 0 });
   expect(waiting.logs).toEqual([expect.stringContaining('primary-key')]);
   const data = { stepId: waiting.pending!.stepId, cancel: false, choice: 0, values: {} };
   const reply = async () => {

@@ -28,6 +28,7 @@ import { compileFixedWhere } from './application-fixed-where';
 import { writeSqlContext } from './sql-compatibility-context';
 import { referenceTable } from './application-reference-table';
 import { ListReadSnapshot } from './application-list-read-snapshot';
+import { optionOwnerFixture } from '../../../tests/fixtures/option-owners';
 import type { WorkspaceSession } from './application-workspace-port';
 
 function kind<T extends { kind: string }, K extends T['kind']>(value: T, want: K) {
@@ -186,6 +187,13 @@ test('S12d runtime raw DML resolves mixed-case logical IDs without widening the 
       const insert = instance.createTableOperator('INSERT INTO MixedRows (ID) VALUES (1)');
       instance.returnMap.put('INSERTED', insert.execute());
       instance.returnMap.put('DELETED', instance.createTableOperator('DELETE FROM MixedRows WHERE ID=1').execute());
+      const read = session.createTableOperator('WITH Q AS (SELECT ID FROM MixedRows) SELECT ID FROM Q');
+      instance.returnMap.put('CTE', read.execute());
+      const independent = session.createTableOperator('DELETE FROM MixedRows WHERE ID=99');
+      instance.returnMap.put('UNMATCHED', independent.execute());
+      let caught = false;
+      try { instance.createTableOperator('PRAGMA database_list'); } catch(e) { caught = true; }
+      instance.returnMap.put('REFUSED', caught);
       instance.commit();
     `,
       },
@@ -211,7 +219,7 @@ test('S12d runtime raw DML resolves mixed-case logical IDs without widening the 
     expect(state, state.error).toMatchObject({
       status: 'completed',
       commits: 1,
-      result: { INSERTED: 1, DELETED: 1 },
+      result: { INSERTED: 1, DELETED: 1, CTE: 0, UNMATCHED: 0, REFUSED: true },
     });
     expect(
       db.prepare(`SELECT * FROM ${q(physicalTable(db, document.id, table.id))}`).all(),
@@ -273,6 +281,74 @@ test('S12d XF100 initial page evaluates pinned FixedWhere on the admitted reader
     expect(updated, updated.error).toMatchObject({
       status: 'waiting',
       pending: { dialog: { kind: 'selection', page: { records: [{ key: { ID: '2' } }] } } },
+    });
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('S12d XF110 cancel during Evaluator AC returns the parked graph and aborts its scope', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-batch-retire-'));
+  const store = new ProjectStore(root);
+  const f = optionOwnerFixture('XF110', true);
+  try {
+    store.enableSessionWorkspaceRoots();
+    const project = store.create({ name: 'Batch retirement' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const start = (fn: string) =>
+      store.startExecution(project, fn, {
+        requestId: randomUUID(),
+        definitionRevision: 1,
+        parameters: {},
+      });
+    expect(await start(f.batch.seed.id)).toMatchObject({ status: 'completed' });
+    let state = await start(f.root.id);
+    const id = state.id;
+    const reply = async (extra: Partial<Parameters<ProjectStore['replyExecution']>[2]>) => {
+      expect(state, JSON.stringify(state)).toMatchObject({ status: 'waiting' });
+      state = await store.replyExecution(project, id, {
+        stepId: state.pending!.stepId,
+        cancel: false,
+        values: {},
+        ...extra,
+      });
+      return state.pending?.dialog;
+    };
+    const page = await reply({
+      action: 'batchQuery',
+      query: { offset: 0, search: '', direction: 'asc' },
+    });
+    if (page?.kind !== 'batch') throw new Error(JSON.stringify(state));
+    const row = page.page?.records.find(({ key }) => key.ID === '1');
+    if (!row) throw new Error('Missing selected row');
+    const selected = { key: row.key, revision: row.revision };
+    await reply({ action: 'batchSelect', selectionDelta: { select: true, rows: [selected] } });
+    await reply({ action: 'batchButton', source: '1' });
+    expect(
+      await reply({
+        action: 'batchButton',
+        source: '3',
+        edits: [{ ...selected, values: { [f.batch.table.id + '.COUNT']: '12' } }],
+      }),
+    ).toMatchObject({ title: 'Before write' });
+    expect(await reply({ choice: 1 })).toMatchObject({ title: 'After write' });
+    expect(await store.cancelExecution(project, id)).toMatchObject({
+      status: 'cancelled',
+      commits: 0,
+    });
+    const next = await start(f.effectsList.id);
+    expect(next, JSON.stringify(next)).toMatchObject({ status: 'waiting' });
+    const empty = await store.replyExecution(project, next.id, {
+      stepId: next.pending!.stepId,
+      action: 'selectionQuery',
+      query: { offset: 0, search: '', direction: 'asc' },
+      cancel: false,
+      values: {},
+    });
+    expect(empty, JSON.stringify(empty)).toMatchObject({
+      pending: { dialog: { kind: 'selection', page: { records: [] } } },
     });
   } finally {
     await store.closeExecutions();

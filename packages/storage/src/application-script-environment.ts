@@ -116,12 +116,13 @@ export function xf000Environment(
   ownerEvaluator = false,
   independentSessionOperators = false,
   workspaceReplay = false,
+  publicRaw = false,
 ) {
   return `
     (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator, false, false, independentSessionOperators, workspaceReplay)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator, false, false, independentSessionOperators, workspaceReplay, publicRaw)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -203,7 +204,7 @@ export type InitialReturnEdits = { put: Record<string, unknown>; remove: string[
 
 // Pin the construction receiver and binding; changing guest properties cannot
 // turn a Session operator, or a forged object, into a manual operator.
-const borrowedOperatorBinding = (workspaceReplay: boolean) => `
+const borrowedOperatorBinding = (workspaceReplay: boolean, publicRaw: boolean) => `
     const __operatorToken={}, __operatorBindings=new WeakMap();
     const __borrowedRequest=value=>__adapterBridge(__borrowedXf000,()=>__hostWireJSON(value),__nativeParse);
     const __makeBorrowedOperator=(receiver,operation,table)=>{
@@ -230,8 +231,12 @@ const borrowedOperatorBinding = (workspaceReplay: boolean) => `
       const request=__adapterWire(()=>{
         const {keys,order,fields,distinct,additionalWhere,values}=__operatorPayload(op);
         const sqlText=op.sqlText;
-        if(sqlText!=='' && (binding.form.kind!=='sql' || binding.form.text!==sqlText))
-          __transportRefusal('Unported borrowed TableOperator SQL replacement');
+        ${
+          publicRaw
+            ? ''
+            : `if(sqlText!=='' && (binding.form.kind!=='sql' || binding.form.text!==sqlText))
+          __transportRefusal('Unported borrowed TableOperator SQL replacement');`
+        }
         return {operation:binding.operation,table:binding.tableId,sqlConstructor:binding.form.kind==='sql',keys,order,fields,distinct,additionalWhere,values,sqlText};
       });
       return __borrowedRequest({action:'execute',receiver,request});
@@ -243,9 +248,9 @@ const borrowedXf000Routing = `
     const __borrowedMaps=(adopting=false)=>{
       const own=__wireDescriptor, parm=own(instance,'parmMap'), ret=own(instance,'returnMap');
       if(!parm || !__wireHasOwn(parm,'value') || !__isScriptMap(parm.value))
-        __transportRefusal('parmMap must be a Map in an owned data slot');
+        __transportRefusal('Expected registered parameter and return Map slots: parmMap must be a Map in an owned data slot');
       if(!ret || !__wireHasOwn(ret,'value') || !__isScriptMap(ret.value))
-        __transportRefusal('returnMap must be a Map in an owned data slot');
+        __transportRefusal('Expected registered parameter and return Map slots: returnMap must be a Map in an owned data slot');
       if(adopting && !ret.writable) __transportRefusal('returnMap slot is not writable');
       return {parmMap:parm.value,returnMap:ret.value};
     };
@@ -280,6 +285,7 @@ export function scriptHostEnvironment(
   ownerlessLogin = false,
   independentSessionOperators = false,
   workspaceReplay = false,
+  publicRaw = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -380,7 +386,7 @@ export function scriptHostEnvironment(
       }
       return value;
     }));
-    ${borrowedXf000 ? borrowedOperatorBinding(workspaceReplay) : ''}
+    ${borrowedXf000 ? borrowedOperatorBinding(workspaceReplay, publicRaw) : ''}
     ${ownerlessLogin ? 'const __loginOperatorToken={};' : ''}
     ${
       independentSessionOperators
@@ -459,7 +465,7 @@ export function scriptHostEnvironment(
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
-      setSqlText(value) { ${borrowedXf000 ? `if(${independentSessionOperators ? '!__sessionOperators.has(this) && ' : ''}${workspaceReplay ? '!__sqlReplay.has(value)' : 'true'}) __transportRefusal('Unported borrowed TableOperator SQL replacement');` : ''} this.sqlText=__sqlReplay.has(value)?value:String(value); }
+      setSqlText(value) { ${borrowedXf000 && !publicRaw ? `if(${independentSessionOperators ? '!__sessionOperators.has(this) && ' : ''}${workspaceReplay ? '!__sqlReplay.has(value)' : 'true'}) __transportRefusal('Unported borrowed TableOperator SQL replacement');` : ''} this.sqlText=__sqlReplay.has(value)?value:String(value); }
       getSqlText() {
         if (this.sqlText) return this.sqlText;
         ${independentSessionOperators ? 'if(__sessionOperators.has(this)) return __sessionOperators.mint(this);' : ''}

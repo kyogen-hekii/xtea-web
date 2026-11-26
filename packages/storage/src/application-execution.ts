@@ -128,8 +128,10 @@ import {
   terminalHostError,
   webLimitRefusal,
 } from './errors';
-import { assertMainWrite } from './application-store';
+import { assertMainWrite, ReadOnlySubDbWrite } from './application-store';
+import { PublicOperatorConstructionError } from './application-operator-sql';
 import { ListReadSnapshot } from './application-list-read-snapshot';
+import { saveFilterValues } from './application-filter-history';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
   applicationList,
@@ -311,6 +313,7 @@ type BorrowedXf000Bridges = Readonly<{
   dispatch: QuickJSHandle;
   independentSessionOperators?: boolean;
   workspaceReplay?: boolean;
+  publicRaw?: boolean;
   evaluator?: Readonly<{ request: QuickJSHandle; compile: QuickJSHandle }>;
 }>;
 
@@ -477,6 +480,7 @@ export function createXf000VmOwner(
           !!borrowed?.evaluator,
           !!borrowed?.independentSessionOperators,
           !!borrowed?.workspaceReplay,
+          !!borrowed?.publicRaw,
         ),
       ),
       'environment',
@@ -873,6 +877,7 @@ function validateBorrowedScriptReply(
 }
 
 export type BorrowedXf000Options = Readonly<{
+  publicRaw?: true;
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   parent?: TransactionOwner;
@@ -1693,7 +1698,18 @@ export class BorrowedXf000Execution {
       if (!admitted) throw new Error('Borrowed dialog resolved without admission.');
       return reply;
     } catch (cause) {
-      if (cause === retireBorrowedWait) throw cause;
+      if (cause === retireBorrowedWait) {
+        // Clean up the exact parked stack before crossing the async VM
+        // boundary. An atomic Evaluator scope cannot be aborted once a host
+        // exception has unwound into rule cleanup without the use-right.
+        const retired = coordinator.retire(frame.owner, true);
+        if (
+          retired.kind !== 'returned' &&
+          !(retired.kind === 'refused' && retired.reason === 'stale')
+        )
+          throw this.#retirementFailure(retired);
+        throw cause;
+      }
       const error = this.#terminal(cause);
       if (!admitted) {
         const resumed = resume();
@@ -4660,6 +4676,28 @@ export class BorrowedXf000Execution {
             cursor,
           );
           if (!read.hasMore) clearCursor();
+          if (
+            xf100 &&
+            query.refresh &&
+            !query.more &&
+            (query.remember === true || query.remember === 'true') &&
+            document.tables.some(
+              ({ id, attributes }) =>
+                id === document.attributes.UserFilterValueTable && !!attributes.DB,
+            )
+          ) {
+            // Use the same eligibility and native read-only refusal as the
+            // legacy search; never route a MAIN sidecar write on this borrow.
+            withView((view) =>
+              saveFilterValues(
+                view,
+                document,
+                document.tables.find(({ id }) => id === fn.table)!,
+                fn,
+                { ...read.filterDefaults, ...JSON.parse(query.filters ?? '{}') },
+              ),
+            );
+          }
           // XF100 defers RETURN_CODE dereference until the actual close, not a read.
           const maps = snapshot(!xf100 || !this.#options.retainInitialSelectionFault);
           if (xf100 && (read.records.length || (query.more && page?.records.length))) {
@@ -4699,6 +4737,7 @@ export class BorrowedXf000Execution {
           };
           lastQuery = requested;
         } catch (error) {
+          if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;
           if (isRuleBodyError(error) || error instanceof ListReferReadError) {
             // Native list helpers rewind BEFORE calling the setter. XF100's
@@ -5604,6 +5643,23 @@ export class BorrowedXf000Execution {
           snapshot();
         },
       );
+    // Expose the source-backed rejection for DB-tagged controls only.
+    // MAIN setters require independent write admission and stay unported here.
+    const remoteControls = new Set<string>(
+      (
+        [
+          ['setSystemVariant', 'VariantsTable'],
+          ['setFilterValue', 'UserFilterValueTable'],
+        ] as const
+      )
+        .filter(([, control]) =>
+          document.tables.some(
+            (table) => table.id === document.attributes[control] && !!table.attributes.DB,
+          ),
+        )
+        .map(([method]) => method),
+    );
+    const sessionMethods = [...borrowedSessionMethods, ...remoteControls];
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
@@ -5611,14 +5667,24 @@ export class BorrowedXf000Execution {
             name: string;
             args: unknown[];
           };
-          if (!borrowedSessionMethods.includes(name)) throw unportedBorrow(name);
+          if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();
-          const result = this.#manual(frame, (view) => {
-            authorizeConnection(view);
-            return sessionApi(view, document)[name]!(...args);
-          });
-          if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
-          return wire(result);
+          try {
+            const result = this.#manual(frame, (view) => {
+              authorizeConnection(view);
+              return sessionApi(view, document)[name]!(...args);
+            });
+            if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
+            return wire(result);
+          } catch (error) {
+            if (
+              remoteControls.has(name) &&
+              !isTerminalHostError(error) &&
+              error instanceof ReadOnlySubDbWrite
+            )
+              return { error: vm.newError(error.message) };
+            throw error;
+          }
         }),
       );
       using evaluator = nativeEvaluator
@@ -5686,6 +5752,8 @@ export class BorrowedXf000Execution {
           return work();
         } catch (error) {
           if (error instanceof IndependentNativeException) throw error.error;
+          if (error instanceof PublicOperatorConstructionError && !isTerminalHostError(error))
+            throw error;
           if (isIndependentOperatorNativeException(error) && !isTerminalHostError(error))
             throw error;
           throw this.#terminal(error);
@@ -5924,7 +5992,7 @@ export class BorrowedXf000Execution {
       boot = createXf000VmOwner(
         vm,
         fn.id,
-        borrowedSessionMethods,
+        sessionMethods,
         parameters,
         transfer,
         [
@@ -5957,6 +6025,7 @@ export class BorrowedXf000Execution {
           dispatch: borrowed,
           independentSessionOperators: !!independent,
           workspaceReplay: !!independent && !!evaluators,
+          publicRaw: this.#options.publicRaw,
           evaluator: nativeEvaluator
             ? { request: evaluator, compile: evaluatorCompile }
             : undefined,
