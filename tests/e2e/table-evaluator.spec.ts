@@ -532,6 +532,9 @@ test('direct XF200 Evaluator AUTO_NUMBER survives a business rollback without ke
     phase: 'BR()',
     attributes: {},
     text: `
+      var controlRead=instance.createTableEvaluator('${numbers.id}');
+      controlRead.addKeyValue('IDNUMBER','PLAIN');
+      if(controlRead.select()!==1 || !controlRead.next()) throw Error('CONTROL read failed');
       var evaluator=instance.createTableEvaluator('${target.id}');
       evaluator.setValueOf('${target.id}_LABEL','saved by Evaluator');
       if(evaluator.insert()!==1) throw Error('AUTO_NUMBER Evaluator insert failed');
