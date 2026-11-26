@@ -7,9 +7,9 @@ The host switch remains publicly OFF. The temporary local `XTEA_S12_FORCE_HOST`
 override in `apps/server/src/app.ts` is used only for forced-ON reproductions and
 is excluded from every commit.
 
-## Authoritative current status — retained continuation
+## Authoritative current status — retained continuation and BYTEA
 
-The current unique assigned-row ledger is **162 IDs: 76 closed, 86 open**.
+The current unique assigned-row ledger is **162 IDs: 78 closed, 84 open**.
 I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
@@ -66,31 +66,62 @@ compatibility regression. Override-free build: `✔ Build complete in 1762ms`,
 302 files, `extractionVerified: true`. Final `npm run check`: `Found 0 errors
 and 19 warnings in 1566 files (304ms, 8 threads)`, exit 0.
 The all-reads correction `npm run check` passed with `Found 0 errors and 19
-warnings in 1566 files (270ms, 8 threads)`. `git diff --check` is clean. The
-temporary host override is absent from the correction commit and from
-`app.ts`/`start.ts` at this checkpoint; it will be re-added only for forced-ON
-BYTEA tracing and removed before that group's commit.
+warnings in 1566 files (270ms, 8 threads)`. `git diff --check` is clean. For
+BYTEA tracing, the exact local `createApp` override was temporarily rebuilt,
+then removed along with receipt instrumentation before final validation. No
+`start.ts` hook was added.
 
-Rows 381–382 remain unresolved. The original forced-ON chooser failure came
-from the fixture mutating the base `data.sqlite3` after the primary tab had
-already seeded records through `/records`. The runtime test fixture sends that
-same tab identity on `page.request` and browser requests; in ON mode the seed
-path opens a Session workspace before the test's direct SQL update. The
-sanitized trace shows the retained header SELECT returning null from its
-in-memory workspace view (`PRAGMA database_list` has an empty `main.file`),
-while switch-OFF reads the updated base file. The E2E setup now uses a fresh
-tab only under the local forced-ON environment, after the direct fixture
-update; switch-OFF setup and assertions are unchanged. With that setup, the
-ON header SELECT returns a non-null value and both cases progress past the
-chooser, but the current first failure is the unchanged rejected-save
-assertion at `native-binary-aggregate.spec.ts:202`: expected `commits: 0`,
-received `commits: 4` (the run returns code 99). Forced-ON result: 0/2 pass.
-Forced-OFF result with the conditional setup: 2/2 pass. Guard recorder count:
-0 events in each E2E run; the existing positive control recorded 6 events in
-`application-owner-close.test.ts` (24/24). No BYTEA product fix or assertion
-change has been made. Evidence logs: `bytea-focused-on-fresh-tab.log`,
-`bytea-header-on-fresh-tab-trace.jsonl`, and
-`bytea-final-off-conditional.log` under `.orchestration/s12e-retained/`.
+Rows 381–382 are closed. The original forced-ON chooser failure was a fixture snapshot issue: `page.request`
+seeded records using the primary tab identity, opening a Session workspace
+before the test directly updated the base `data.sqlite3`; the retained header
+SELECT then read the already-open workspace view, with `PRAGMA database_list`
+showing an empty `main.file`, while OFF read the updated base file. The test
+uses a fresh tab only under the local forced-ON environment, after the fixture
+update; OFF setup is unchanged. This makes the retained header SELECT return
+the injected BYTEA and progresses both cases to the rejected-save assertion.
+
+The four receipts are legitimate CHECK checkpoints, not receipts from the
+rejected save. I fetched pinned
+`XeadDriver/src/xeadDriver/XF310.java` from the inventory URL at commit
+`6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; the file SHA256
+`1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4` matches
+`docs/inventory/sources.json`. Exact Driver lines 1764–1769 roll back/close only
+when `isClosing`; otherwise they call `commit()`. The retained equivalent in
+`application-execution.ts:3327–3331` checkpoints each non-refused XF310 CHECK.
+The sanitized receipt trace for each test run shows four
+`native-automatic` receipts at sequences 2, 5, 8 and 11, each with zero changed
+rows, audit rows and outputs; every stack is
+`#retainedCheck -> runCheck -> #retainedRemove -> #aggregate`. The last check
+response reported four cumulative commits, and no fifth receipt occurred
+during the rejected save.
+
+Web run `298fba3c-8792-4d9a-8a5e-ae663f226ae3` receipt/checkpoint pairs:
+`a552ebc8-b349-468a-8e43-2d5dd0f4005c` / `75d87354-0ae7-4d1b-84cc-580ea1d2ca9b`,
+`b0e86d0d-e996-4568-9735-1228d2c196b3` / `bdc7f5e4-805f-491c-977c-b0e86440b9d0`,
+`a13120ff-94e6-41d0-88ae-d55f58b56e26` / `8379fb73-acfa-4dbf-8a74-0c724ef6b613`,
+and `b51957ee-2365-47e5-93c6-f568fd047802` / `f077a4e2-22c2-418b-aa4f-0f60a2f7b767`.
+Imported run `fbca413e-c0ac-45e7-ae12-e4f01b1cf5cc` pairs:
+`430597ba-d310-43fc-b6e8-359cf2869da8` / `c0fd131b-221e-488b-b32b-ee901ec17b34`,
+`ddd54d61-82cc-4ef8-9c04-74acc41a15a9` / `c611b6cd-202d-48c7-962b-9d765fbfe0be`,
+`40ab7f7f-29ed-4222-992c-1e85257ea2e7` / `573dcb15-7956-4ac6-9c54-81966f9a32a9`,
+and `b6f699e1-bee2-4024-9111-475d0e0bea44` / `113d08b6-3e51-4431-aea0-ce3d6dee031f`.
+
+Accordingly, only the forced-ON rejected-save oracle now compares its commit
+count to the exact pre-save `action: 'check'` reply; OFF still requires
+`commits: 0`. Both paths assert that rejection publishes no saved aggregate
+and leaves the header title, detail label and BYTEA values unchanged. Focused
+forced ON passes 1/1; containing `native-binary-aggregate.spec.ts` passes 2/2
+ON and 2/2 OFF; direct storage consumers pass 45/45 without a host override.
+The override-free build passes (`✔ Build complete in 1750ms`, 302 files,
+`extractionVerified: true`); the final override-free OFF browser pass is 2/2
+(13.4s); `npm run check` reports `Found 0 errors and 19 warnings in 1566 files
+(288ms, 8 threads)`, exit 0; `git diff --check` is clean. The recorder logged
+0 guard events for each BYTEA E2E run; its positive control remains 6 events
+from `application-owner-close.test.ts` (24/24). Logs are under
+`.orchestration/s12e-retained/`, including
+`bytea-receipt-trace-on.jsonl`, `bytea-focused-on-post-oracle.log`,
+`bytea-containing-on-post-oracle.log`, `bytea-containing-off-post-oracle.log`,
+and `bytea-direct-storage-off.log`.
 
 The first forced-ON option attempt happened before rebuilding the dist server
 after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
@@ -479,7 +510,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382 | Open — latest ON first failure is commit count | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases. The initial ON chooser failure was caused by the test's base-file BYTEA update occurring after the same tab opened a Session workspace; a fresh tab only in forced-ON setup makes the retained SELECT read the injected value. Both ON cases now reach the late rejected save and fail the unchanged `commits: 0` assertion with `commits: 4`; OFF is 2/2. Exact receipt/checkpoint provenance for those four commits is still under investigation. No assertion changed and no product fix is proven. |
+| 381–382 | Closed | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases. The forced-ON-only fresh tab fixes the proven stale Session snapshot. Pinned `XeadDriver/src/xeadDriver/XF310.java` at commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` (manifest SHA256 `1528a00…cbb4`, fetched hash verified) commits each non-closing CHECK at lines 1764–1769; the exact receipt trace shows four pre-save `native-automatic` checkpoints per case and none during the rejected save. ON asserts the rejected save's cumulative count equals the last `action: 'check'` reply, while OFF retains `commits: 0`; both assert no saved aggregate and unchanged header/detail data. Focused ON 1/1, containing ON/OFF 2/2 each, direct storage OFF 45/45, final override-free OFF browser 2/2, build, and `npm run check` pass. Each BYTEA E2E run had 0 guard events. |
 | 451–453 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including ordinary check/decline/failure. The 4c imported/native input-refusal, explicit-child, and recovery matrix passes 6/6 after epoch-aware scope settlement. |
 | 456–458 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including atomic/common-child check/decline/failure. The same 4c epoch matrix passes 6/6. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |

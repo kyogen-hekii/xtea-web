@@ -181,18 +181,29 @@ for (const imported of [false, true])
     }
     await chooseBoth();
     async function check() {
+      const retainedReply =
+        process.env.XTEA_S12_FORCE_HOST === '1'
+          ? page.waitForResponse(
+              (response) =>
+                response.request().method() === 'POST' &&
+                /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+                response.request().postDataJSON().action === 'check',
+            )
+          : undefined;
       await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+      const state = retainedReply ? await (await retainedReply).json() : undefined;
       await settled(page);
       await expect(
         editor.getByRole('alert').filter({ hasText: 'まだ保存していません' }),
       ).toBeVisible();
+      return state;
     }
     await check();
     await check();
     await chooseBoth();
     await check();
     await reloadSettled(page);
-    await check();
+    const beforeRejectedSave = await check();
     await editor.getByLabel('プロジェクト名', { exact: true }).fill('reject');
     const rejectedSave = page.waitForResponse(
       (response) =>
@@ -205,13 +216,21 @@ for (const imported of [false, true])
     expect(rejected).toMatchObject({
       status: 'completed',
       result: { RETURN_CODE: '99' },
-      commits: 0,
+      ...(process.env.XTEA_S12_FORCE_HOST === '1' ? {} : { commits: 0 }),
     });
+    if (process.env.XTEA_S12_FORCE_HOST === '1') {
+      expect(beforeRejectedSave?.commits).toEqual(expect.any(Number));
+      expect(rejected.commits).toBe(beforeRejectedSave?.commits);
+    }
     expect(rejected.errorDiagnostics.join('\n')).toContain('late binary rollback');
     expect(rejected.aggregateSaved).toBeUndefined();
     await expect(editor).toHaveCount(0);
     const rolledBack = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
+      const headerName = quoteIdentifier(physicalTable(rolledBack, activeDocumentId, header.id));
+      const detailName = quoteIdentifier(physicalTable(rolledBack, activeDocumentId, detail.id));
+      expect(rolledBack.prepare('SELECT TITLE FROM ' + headerName).get()!.TITLE).toBe('before');
+      expect(rolledBack.prepare('SELECT LABEL FROM ' + detailName).get()!.LABEL).toBe('before row');
       for (const [table, value] of [
         [header, 1],
         [detail, 2],
