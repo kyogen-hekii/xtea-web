@@ -76,8 +76,26 @@ export class WorkspaceExecution {
     return output;
   }
   readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
-  readonly hostChooserField = unavailable;
-  readonly rememberHostChoice = unavailable;
+  readonly #hostChoices = new Map<string, { step: string; path: string; validate: () => void }>();
+
+  hostChooserField(stepId: string, key: string) {
+    this.assertPresentation();
+    const pending = this.state.pending;
+    if (
+      this.state.status !== 'waiting' ||
+      pending?.stepId !== stepId ||
+      pending.dialog.kind !== 'input'
+    )
+      throw new StorageError('この入力要求は終了しています。', 409);
+    const field = pending.dialog.fields.find((item) => item.key === key);
+    if (!field?.chooser || field.type !== 'ALPHA' || !field.editable || field.area === -1)
+      throw new StorageError('この項目ではホストを選択できません。', 422);
+    return field.chooser;
+  }
+
+  rememberHostChoice(step: string, field: string, path: string, validate: () => void) {
+    this.#hostChoices.set(field, { step, path, validate });
+  }
   #console?: BorrowedConsoleOffer;
   #wake?: ReturnType<typeof setTimeout>;
   #timerWork?: Promise<unknown>;
@@ -104,7 +122,7 @@ export class WorkspaceExecution {
     this.#originalConflict = undefined;
     this.#run.expireConsoleReplay();
   }
-  readonly hostActor = '';
+  readonly hostActor: string;
   observer?: ExecutionFrameObserver;
   readonly #frames: ExecutionFrame[] = [];
   readonly #run: BorrowedXf000Execution;
@@ -113,7 +131,7 @@ export class WorkspaceExecution {
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
-  #initialReadFaultStep?: string;
+  #initialReadFault?: { stepId: string; scopedRefusal?: string };
   #queries = new Map<
     string,
     { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
@@ -142,7 +160,7 @@ export class WorkspaceExecution {
       | 'reports'
       | 'assertAggregateOffer'
       | 'reports'
-    >,
+    > & { hostActor?: string },
 
     functionId: string,
     input: ScriptParameters,
@@ -151,6 +169,7 @@ export class WorkspaceExecution {
     private readonly claimTimer?: () => (() => void) | undefined,
     private readonly timerFinished?: (acknowledgeDisposal?: boolean) => void,
   ) {
+    this.hostActor = options.hostActor ?? '';
     this.#clock = options.consoleClock;
     this.#authorize = options.authorize;
     this.state = {
@@ -313,8 +332,10 @@ export class WorkspaceExecution {
           message,
           selectable,
           autoSelection,
+          scopedReadRefusal,
         }) => {
-          this.#initialReadFaultStep = phase === 'read-failure' ? stepId : undefined;
+          this.#initialReadFault =
+            phase === 'read-failure' ? { stepId, scopedRefusal: scopedReadRefusal } : undefined;
           const fn = options.document.functions.find((fn) => fn.id === id)!;
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
@@ -647,6 +668,7 @@ export class WorkspaceExecution {
   }
 
   #terminal(state: Partial<ExecutionState>) {
+    this.#hostChoices.clear();
     this.#reply = undefined;
     this.#console = undefined;
     this.#set(
@@ -725,7 +747,11 @@ export class WorkspaceExecution {
     if (!this.#reply || this.state.pending?.stepId !== input.stepId)
       throw new StorageError('この入力要求は終了しています。', 409);
     if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+    if ('cancel' in input && !input.cancel)
+      for (const [key, choice] of this.#hostChoices)
+        if (choice.step === input.stepId && input.values[key] === choice.path) choice.validate();
     this.#reply.send(input); // Throws before any reply is consumed if the operation isn't admitted.
+    this.#hostChoices.clear();
     this.#reply = undefined;
     this.#next = response<ExecutionState>();
     this.#set({ status: 'running', pending: undefined }, false);
@@ -754,7 +780,8 @@ export class WorkspaceExecution {
     }
     if (this.#queries.size >= 128) throw new StorageError('検索回数が上限を超えました。', 422);
     let delivery;
-    const initialReadFault = this.#initialReadFaultStep === stepId;
+    const initialReadFault =
+      this.#initialReadFault?.stepId === stepId ? this.#initialReadFault : undefined;
     this.#queryDispatch = true;
     try {
       delivery = this.reply({ stepId, action: 'selectionQuery', query, cancel: false, values: {} });
@@ -772,7 +799,10 @@ export class WorkspaceExecution {
         current.status === 'failed' ||
         (!page && current.pending?.dialog.kind === 'selection')
       )
-        throw new StorageError('一覧を読み取れませんでした。', 422);
+        throw new StorageError(
+          initialReadFault?.scopedRefusal ?? '一覧を読み取れませんでした。',
+          422,
+        );
       return page || { kind: 'closed' };
     });
     this.#queries.set(stepId, { functionId, query: structuredClone(query), result });

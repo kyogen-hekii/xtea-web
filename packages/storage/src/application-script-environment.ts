@@ -324,6 +324,15 @@ export function scriptHostEnvironment(
     ${evaluatorEnvironment}
     let __deniedFieldBindings=Object.create(null);
     const __deniedFieldGlobals=new Map();
+    ${
+      borrowedXf000
+        ? `const [__deniedFieldError,__deniedFieldMessage]=(()=>{
+      const errors=new WeakMap(), NativeError=Error;
+      const set=WeakMap.prototype.set.bind(errors), get=WeakMap.prototype.get.bind(errors);
+      return [message=>{const error=new NativeError(message);set(error,message);return error;},get];
+    })();`
+        : 'const __deniedFieldError=message=>new Error(message);'
+    }
     function __setDeniedFieldBindings(fields) {
       __wireMapItems(__deniedFieldGlobals,(descriptor,id)=>{
         if(descriptor) Object.defineProperty(globalThis,id,descriptor); else delete globalThis[id];
@@ -333,11 +342,11 @@ export function scriptHostEnvironment(
       for(let i=0;i<pairs.length;i++) {
         const id=pairs[i][0], message=pairs[i][1];
         __mapSet(__deniedFieldGlobals,id,Object.getOwnPropertyDescriptor(globalThis,id));
-        Object.defineProperty(globalThis,id,{configurable:true,get(){throw new Error(message);},set(){throw new Error(message);}});
+        Object.defineProperty(globalThis,id,{configurable:true,get(){throw __deniedFieldError(message);},set(){throw __deniedFieldError(message);}});
       }
     }
     function __guardFieldBinding(id) {
-      if(Object.hasOwn(__deniedFieldBindings,id)) throw new Error(__deniedFieldBindings[id]);
+      if(Object.hasOwn(__deniedFieldBindings,id)) throw __deniedFieldError(__deniedFieldBindings[id]);
     }
     String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };

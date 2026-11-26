@@ -942,6 +942,8 @@ test.each([false, true])(
         "var refused=false;try{instance.getFieldObjectByID('OwnerInfo','TXPASSWORD');}catch(e){refused=String(e).indexOf('prohibited')>=0;} if(!refused) throw Error('Field lookup was not refused'); AssignedWork_ECHO.setValue(OwnerInfo_TXPASSWORD.getValue());";
       h.store.saveApplication(h.id, 1, h.definition);
       h.store.applyApplication(h.id, 2, h.document.id);
+      // Initialize the host receipt schema before taking the exact-byte oracle.
+      if (h.workspaceEnabled) expect((await h.request('/presentation')).status).toBe(200);
       const before = readFileSync(h.file);
       const evaluated = await h.request('/EvaluateWork/start', 'POST', {
         requestId: randomUUID(),
@@ -965,7 +967,9 @@ test.each([false, true])(
         query: {},
       });
       expect(denied.ok).toBe(false);
-      expect(await denied.text()).toMatch(/TXPASSWORD.*prohibited/);
+      const refusal = await denied.text();
+      expect(refusal).toMatch(/TXPASSWORD.*prohibited/);
+      expect(refusal).not.toContain('5f4dcc3b');
       expect(readFileSync(h.file)).toEqual(before);
     } finally {
       await h.close();
