@@ -891,7 +891,8 @@ The strict row-760 test passed with the switch forced ON, requiring the unsuppor
 | Check | Result |
 | --- | --- |
 | Build with temporary local host hook | `✔ Build complete in 1915ms`; `extractionVerified: true`; exit 0. |
-| Strict row 760, ON, focused | 1 passed (`1 passed (7.5s)`). |
+| Strict row 760, ON, focused with verified recorder | 1 passed (`1 passed (8.2s)`); the pre-initialized guard log remained at 0 events. |
+| Server preload proof | One server-process record confirmed `forceHost: "1"`, the configured guard-log path, and `recorderPreloadInNodeOptions: true`; proof: `/home/ubuntu/.devin-files/s12e-row760-preload-proof.jsonl`. The initialized guard log `/home/ubuntu/.devin-files/s12e-row760-final.guard.jsonl` contains 0 lines. |
 | `table-operator-reads.spec.ts`, ON / OFF | 4/4 ON (`4 passed (18.9s)`); 4/4 OFF (`4 passed (13.3s)`). |
 | Trigger-policy selections in `sqlite-session-workspace.test.ts`, OFF | 2 passed / 46 skipped (`Test Files 1 passed`; `Tests 2 passed | 46 skipped`). |
 | Keyed CONTROL-read → AUTO_NUMBER rollback/no-reuse case, ON / OFF | 1/1 ON (`1 passed (5.9s)`); 1/1 OFF (`1 passed (6.2s)`). |
