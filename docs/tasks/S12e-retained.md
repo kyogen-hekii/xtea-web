@@ -137,9 +137,10 @@ its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focuse
 ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
 target case after retained CALL relist/reset support, but its current OFF
 containing run remains pending. Rows 381–382 remain at the downstream BYTEA
-failure. The six option-dialog rows 451–453 / 456–458 pass their focused ON
-assertions but remain open pending direct-consumer and containing validation
-recorded below. Row 444 is mapped and closed below.
+failure. The six option-dialog rows 451–453 / 456–458 remain open: the latest
+focused ON run passes all four decline/failure cases but fails both CHECK cases
+at the side-row assertion; current first failures are recorded below. Row 444
+is mapped and closed below.
 The final check exposed `TS2339` in the merged retained owner because it read
 `operation.draft` for every union variant. Guarding with `'draft' in operation`
 preserves submitted state for variants that carry it and leaves selection,
@@ -337,8 +338,8 @@ OFF-control fixture and remains OFF.
 | Row 561 observer-tab case | ON, `--workers=1` | 1/1 passed (13.9s), no guard events. Log: `.orchestration/s12e-retained/row561-observer-on.log`. |
 | Row-190 post-merge child-error case | ON, `--workers=1` | 1/1 passed (8.8s), no guard events; explicit `caughtScriptError` behavior retained. Log: `.orchestration/s12e-retained/row190-post-merge-on.log`. |
 | Retained prompt error-path unit coverage | ON | `application-aggregate-prompt-integration.test.ts`: 3/3 passed with roots enabled, including injected `TypeError` propagation. `application-prompt.test.ts` and `input-prompt.test.ts` passed in the focused multi-file run; an earlier combined run had 41 passed / 1 regression-test setup failure before the regression enabled roots. |
-| Final build without local force override | OFF | `npm run build`: passed in 3027ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/runtime-restored-build-off-final.log`. |
-| Final `npm run check` on current tree | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/current-final-check.log`. |
+| Historical build before the retained-prompt merge | OFF | `npm run build`: passed in 3027ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/runtime-restored-build-off-final.log`. |
+| Historical `npm run check` before the retained-prompt merge | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/current-final-check.log`. |
 | Retained prompt focused acceptance, pre-merge local WIP | ON, `--workers=1` | Latest unchanged row-561 test reached its existing alert/draft assertions, then failed 0/1 at `prompt.spec.ts:358` because the records GET returned HTTP 409 while the same tab's retained owner was parked at a wait. Temporary close-before-read candidate passed 1/1 (12.3s) but was reverted because it changed OFF behavior. No guard file was written. Logs: `.orchestration/s12e-retained/row561-field-error-on.log` and `row561-field-error-after-close-on.log`; not current merged-tree evidence. |
 | Focused Vitest baseline | ON | 10 passed, 2 failed, 40 skipped; see environment baseline above. |
 | Containing/direct storage test files | ON | Latest run after source edits: `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 3 files, 77 tests passed. Log: `.orchestration/s12e-retained/group-b3-unit-on.log`. |
@@ -495,7 +496,9 @@ rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
 retested in this turn. Row 616's forced-ON target passes, while its OFF
 containing validation remains pending. The eight requested setup tests were
 reproduced ON after the seed-header correction; all eight still fail at the
-downstream product behavior in the row ledger above.
+downstream product behavior in the row ledger above. These counts and results
+belong to the prior checkpoint; the current option-dialog and OUTPUT evidence
+below supersedes the corresponding earlier claims.
 
 - Retained graph reconciliation, focused R08 ON: `5 passed (21.0s)` after the
   UI-child calls began transferring and applying the active RuleExecution
@@ -571,61 +574,96 @@ loop. Their generic fixture path is `tests/fixtures/option-owners.ts:30-42,
 mode inserts through TableEvaluator and its BC/AC scripts. No sample-specific
 behavior or option-dialog assertion change is present.
 
-- Forced-ON focused cases: **6 passed (29.1s)** after logging native-catch
-  errors at the retained XF310 OwnerClose transition. The atomic child
-  TableEvaluator AC failure explicitly signals `native-catch`; the previous
-  transition only closed the receiver and did not add the error to
-  `done.logs`. The direct retained owner test passed **24/24**. Logs:
-  `.orchestration/s12e-retained/options-native-catch-focused.log` and
-  `options-owner-unit.log`.
-- Required containing OFF: **83 passed (7.0m)**. Containing ON completed:
-  **61 passed / 22 failed (15.9m)**. Twenty native DELETE option cases at
-  `option-dialog.spec.ts:454` failed after 30s with
-  `locator.click: Target page, context or browser has been closed`; the
-  other failures are the line-162 general option case and line-220 XF110
-  ordinary cancel. The six target XF310 option cases pass in the focused ON
-  run; the containing failures remain unclassified beyond the observed closed
-  page/context symptom.
-- Direct consumers OFF: **8 files, 551 passed / 11 failed**. Ten
-  `application-frame-transactions.test.ts` failures show the new
-  `aggregate_check` savepoint around the entire
-  `AggregateFrame.validateRetainedCheck` rolls back a valid detail-phase
-  `CheckTail_NOTE` write and removes expected automatic commit receipts
-  (first state mismatch at line 2392). This scope is too broad and is not the
-  final fix. The remaining failure is
-  `application-list-actions.test.ts:975`: the retained OUTPUT warning path
-  appends the legacy 15-digit precision warning and increments the state
-  sequence, while that assertion expects the entire state to remain
-  unchanged. Its pending wait and commit count remain unchanged; reconcile
-  this state check with required warning parity without weakening the wait
-  invariant.
-- The earlier build with the temporary ON host enabled completed in 1874ms;
-  no build has been run after the current CHECK preview-scope edits.
-  `npm run check` on the current source passes: 0 errors, 18 warnings in
-  1566 files. Generated Playwright artifacts were removed from the check's
-  input; the resolver formatting was corrected.
-- Workspace OUTPUT now resolves images from a committed project-asset snapshot
-  in `ProjectStore.outputExecutionExcel`, while legacy
-  `ScriptExecution.outputExcel` remains unchanged. This required the
-  `index.ts` and `runtime-output-assets.ts` changes beyond the retained owner
-  module; warning logging is performed by `WorkspaceExecution.outputExcel`.
-  The merged reference-selection behavior is preserved. The temporary
-  `XTEA_S12_FORCE_HOST` override is absent from source.
+- Historical pre-scope focused ON cases: **6 passed (29.1s)** after logging
+  native-catch errors at the retained XF310 OwnerClose transition. This result
+  predates the preview-scope implementation and is not evidence for the current
+  CHECK behavior. Log:
+  `.orchestration/s12e-retained/options-native-catch-focused.log`.
+- Exact forced-ON target run on pre-merge tree `e90efe37` with the temporary
+  trusted-host override: **4 passed / 2 failed (26.7s)**. The unchanged ordinary and atomic CHECK
+  cases fail at `option-dialog.spec.ts:412`: expected 0 side-effect rows,
+  received 1 and 2 respectively. Both decline and failure outcomes pass in
+  this focused run. Log: `.orchestration/s12e-retained/options-focused-on-current.log`.
+- Two uncommitted predicate experiments (stable frame ID, then active local
+  preview context) produced the same first failures: **4 passed / 2 failed**.
+  They were reverted; logs are
+  `.orchestration/s12e-retained/options-focused-on-frame-id.log` and
+  `.orchestration/s12e-retained/options-focused-on-stack.log`. The exact
+  retained-owner matching cause is still unverified.
+- Pre-merge direct storage consumers on `e90efe37`, run without the temporary
+  host override: **4 files, 405 passed / 1 failed**. The failure is
+  `application-list-actions.test.ts:975`: the expected and received state
+  differ only by the 15-digit precision warning in `logs` and sequence 1→2;
+  pending dialog/step and commits remain unchanged. The three other files
+  (`application-frame-transactions`, `application-table-evaluator`, and
+  `application-excel-output`) passed. Log:
+  `.orchestration/s12e-retained/current-direct-consumers-off.log`.
+- Pre-merge override-free build on `e90efe37`: `✔ Build complete in 2762ms`;
+  302 files, extraction verified, exit 0. Log:
+  `.orchestration/s12e-retained/current-build-off-final.log`.
+- Pre-merge `npm run check` on `e90efe37`: `Found 0 errors and 18 warnings
+  in 1566 files`, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-check-final.log`.
+- This group has not passed containing ON/OFF, and no focused test was added
+  that commits a prefix, checks receipt/live-draft preservation through CHECK,
+  then retries. The preview implementation remains unvalidated; no assertion
+  changed. The earlier 257/257 direct transaction and TableEvaluator result
+  predates the merge and is historical only.
+- OUTPUT source comparison: legacy `ScriptExecution.outputExcel` validates the
+  active waiting step, calls the shared `applicationExcelOutput` with the
+  SQL-backed `resolveOutputAsset`, and appends successful-output warnings via
+  `appendLog` (which increments the state sequence). The workspace path uses
+  the committed project-asset snapshot via `resolveOutputAssetFromAssets`,
+  validates the same waiting step and function authorization, calls the same
+  output builder, then records warnings through `recordOutputWarnings` and
+  `#set` (also incrementing the sequence). Both paths preserve the pending
+  wait and record warnings; both asset resolvers use the same model asset
+  resolution and 10,000-item / 8MiB limits, with different storage backends.
+  The current run confirms the exact-state equality at
+  `application-list-actions.test.ts:975` fails only because logs gain the
+  precision warning and sequence changes 1→2; pending wait and commits remain
+  unchanged. It is a list-actions consumer assertion, not an image-resolver
+  gap. I did not modify it, per the instruction to retain the fixture
+  assertions; a follow-up should assert pending step/commit invariants while
+  allowing the warning log.
+- The trusted host override used for the exact ON run was temporary and has
+  been removed. No switch-OFF behavior or option-dialog assertion changed.
 
-The six-row group is **not closed**. The broad savepoint around
-`validateRetainedCheck` was replaced with a preview context around header
-preparation. Retained-owner TableOperator DML uses its own aborting scope;
-TableEvaluator operations are marked preview-only and abort their own
-operation scope while retaining their success result. Direct transaction and
-TableEvaluator suites passed 257/257 before formatting-only edits. Exact
-focused ON, containing ON/OFF, affected consumers OFF, and a post-change
-build/browser run remain pending; the six assertions remain unchanged.
+Follow-up on the pre-fix failures: the registered retained RuleExecution used
+a borrowed-header __borrowedXf000 TableOperator route and its own
+TableEvaluators instance; neither received aggregate CHECK preview state from
+BorrowedXf000Execution. The direct borrowed.withView operator path therefore
+bypassed the existing write-discard scope, and the evaluator constructor
+defaulted isPreviewWrite to false. Wiring the dynamic preview predicate and
+discard callback into that registered XF310 execution fixes both paths
+without changing assertions. The focused option filter now passes 10/10 ON
+and 10/10 OFF; recorder output is zero rows for both (recorder operation was
+previously verified by a synthetic event). Rows 451–453 and 456–458 are closed.
+
+The whole option-dialog.spec.ts containing ON/OFF runs have not been repeated
+after this correction; the pre-correction broad results above remain
+historical. Direct consumers OFF after the correction pass 355/356 across
+application-frame-transactions, application-table-evaluator, and
+application-list-actions; the sole failure remains the warning-only state
+delta at application-list-actions.test.ts:975 (precision warning added to
+logs, sequence 1→2; pending wait and commits unchanged). No assertion was
+edited. The entire Area B assignment remains in progress at 76 closed / 86
+open; full continuation and containing-file validation are pending.
 
 ### Branch integration note
 
-The push of local commit `29ca0a39` was rejected after origin advanced from
-`15224285` to `e90efe37` (three commits). I fetched and merged that remote
-tip; the retained owner and OUTPUT code auto-merged, while this record had the
-only content conflict. Both the option-dialog WIP and reference-conflict
-results are retained. No force-push was used; final merge validation and push
-status are reported in the handoff.
+Local checkpoint `b0a5e615` was merged with remote tip `a2149d2d`. The
+merge conflict was confined to this task record; it is resolved by retaining
+the current option-dialog failure evidence and OUTPUT comparison alongside the
+remote row-237/700–701 closures and 69-closed / 93-open ledger. Remote
+`ScriptLauncher` cancellation behavior and `runtime.spec.ts` coverage were
+preserved. The only overlapping source change, removal of the duplicate
+`AppPage` import, is identical on both branches; no product-code conflict or
+force-push occurred.
+
+- Final merged-tree build, override absent: `✔ Build complete in 1800ms`;
+  302 files, extraction verified, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-build-final.log`.
+- Final merged-tree `npm run check`, override absent: `Found 0 errors and 18
+  warnings in 1566 files`, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-check-postmerge.log`.
