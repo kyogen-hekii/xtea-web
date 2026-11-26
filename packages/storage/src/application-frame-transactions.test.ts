@@ -1988,6 +1988,191 @@ test('retained XF310 CHECK self-writes advance the save baseline but later exter
   }
 });
 
+test('retained XF310 CHECK detail self-writes rebase the client draft before save', async () => {
+  const prefix = 'CheckDetailSelfWriteSave';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkDetailWrite')!=='done'){
+              session.setAttribute('checkDetailWrite','done');
+              var op=instance.createTableOperator('Update','${prefix}_TASK');
+              op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');
+              op.setValueOf('LABEL','CHECK detail write');
+              if(op.execute()!==1) throw Error('CHECK detail update failed');
+            }`,
+          'BU',
+          'AR()',
+        ),
+      );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const before = f.dialog(state);
+    const input = f.input(state, 'child');
+    input.offerRevision = before.snapshot.offerRevision;
+    input.rows[0]!.values = { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'user draft' };
+    const checked = await f.reply(state, { action: 'check', aggregate: input });
+    const checkedDialog = f.dialog(checked);
+    const row = checkedDialog.snapshot.rows[0]!;
+    expect(row.revision).not.toBe(before.snapshot.rows[0]!.revision);
+    expect(checkedDialog.input?.rows[0]?.revision).toBe(row.revision);
+    expect(checkedDialog.input?.rows[0]?.values.LABEL).toBe('user draft');
+    expect(f.raw().tables[1]).toMatchObject([{ LABEL: 'CHECK detail write' }]);
+
+    const clientDraft = checkedDialog.input!;
+    const saved = await f.reply(checked, {
+      action: 'save',
+      aggregate: {
+        ...clientDraft,
+        offerRevision: checkedDialog.snapshot.offerRevision,
+        revision: checkedDialog.snapshot.revision,
+        header: { ...clientDraft.header, TITLE: 'saved after CHECK' },
+      },
+    });
+    expect(saved.status, saved.error).toBe('completed');
+    expect(
+      f.store.applicationRecord(f.id, prefix + '_TASK_EDIT', row.key).values[
+        prefix + '_TASK.LABEL'
+      ],
+    ).toBe('user draft');
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
+test.each(['insert', 'delete'] as const)(
+  'retained XF310 CHECK %s of an aggregate detail keeps the old membership fence until reload',
+  async (operation) => {
+    const prefix = operation === 'insert' ? 'CheckDetailInsert' : 'CheckDetailDelete';
+    const write =
+      operation === 'insert'
+        ? `var op=instance.createTableOperator('Insert','${prefix}_TASK');
+           op.setValueOf('YEAR','2026'); op.setValueOf('OWNER','A'); op.setValueOf('SEQ','2');
+           op.setValueOf('LABEL','CHECK inserted detail');`
+        : `var op=instance.createTableOperator('Delete','${prefix}_TASK');
+           op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');`;
+    const f = aggregateSetup(
+      prefix,
+      (definition) => {
+        definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkMembershipWrite')!=='done'){
+                session.setAttribute('checkMembershipWrite','done');
+                ${write}
+                if(op.execute()!==1) throw Error('CHECK detail membership write failed');
+              }`,
+            'BU',
+            'AR()',
+          ),
+        );
+      },
+      '',
+      true,
+    );
+    try {
+      const state = await f.start();
+      const snapshot = f.dialog(state).snapshot;
+      const input = f.input(state, 'child');
+      input.offerRevision = snapshot.offerRevision;
+      input.rows[0]!.values = { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' };
+      const checked = await f.reply(state, { action: 'check', aggregate: input });
+      const dialog = f.dialog(checked);
+      expect(dialog.message).toBe('入力内容を確認しました。まだ保存していません。');
+      expect(f.raw().tables[1]).toHaveLength(operation === 'insert' ? 2 : 0);
+      expect(dialog.snapshot.rows).toHaveLength(1);
+      const refused = await f.reply(checked, {
+        action: 'save',
+        aggregate: {
+          ...dialog.input!,
+          offerRevision: dialog.snapshot.offerRevision,
+          revision: dialog.snapshot.revision,
+        },
+      });
+      expect(refused.status, refused.error).toBe('waiting');
+      expect(f.dialog(refused).message).toBe(
+        '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+      );
+      expect(f.raw().tables[1]).toHaveLength(operation === 'insert' ? 2 : 0);
+      const reloaded = await f.reply(refused, { action: 'aggregateReload' });
+      expect(f.dialog(reloaded).snapshot.rows).toHaveLength(operation === 'insert' ? 2 : 0);
+      expect(f.dialog(reloaded).operations?.save).toBe(true);
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(['insert', 'delete'] as const)(
+  'retained XF310 CHECK %s rolled back by a child keeps the original aggregate usable',
+  async (operation) => {
+    const prefix = operation === 'insert' ? 'CheckRolledBackInsert' : 'CheckRolledBackDelete';
+    const f = aggregateSetup(
+      prefix,
+      (definition) => {
+        const document = definition.documents[0]!;
+        const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
+        child.table = '';
+        child.scripts = [script('instance.rollback();')];
+        document.functions.push(child);
+        const write =
+          operation === 'insert'
+            ? `var op=instance.createTableOperator('Insert','${prefix}_TASK');
+               op.setValueOf('YEAR','2026'); op.setValueOf('OWNER','A'); op.setValueOf('SEQ','2');
+               op.setValueOf('LABEL','rolled back');`
+            : `var op=instance.createTableOperator('Delete','${prefix}_TASK');
+               op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');`;
+        document.functions
+          .find((fn) => fn.type === 'XF310')!
+          .scripts.push(
+            script(
+              `if(${prefix}_PROJECT_TITLE.value==='child'){
+                ${write}
+                if(op.execute()!==1) throw Error('CHECK detail write failed');
+                instance.callFunction('${child.id}');
+              }`,
+              'BU',
+              'AR()',
+            ),
+          );
+      },
+      '',
+      true,
+    );
+    try {
+      const state = await f.start();
+      const before = f.dialog(state).snapshot;
+      const input = f.input(state, 'child');
+      input.offerRevision = before.offerRevision;
+      input.rows[0]!.values = { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' };
+      const checked = await f.reply(state, { action: 'check', aggregate: input });
+      const dialog = f.dialog(checked);
+      expect(dialog.message).toBe('入力内容を確認しました。まだ保存していません。');
+      expect(dialog.snapshot.rows.map((row) => row.key)).toEqual(before.rows.map((row) => row.key));
+      expect(f.raw().tables[1]).toHaveLength(1);
+      const saved = await f.reply(checked, {
+        action: 'save',
+        aggregate: {
+          ...dialog.input!,
+          offerRevision: dialog.snapshot.offerRevision,
+          revision: dialog.snapshot.revision,
+        },
+      });
+      expect(saved.status, saved.error).toBe('completed');
+      expect(f.raw().tables[1]).toHaveLength(1);
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('retained XF310 CHECK save still rejects a concurrent header update', async () => {
   const prefix = 'CheckSelfWriteConcurrent';
   const f = aggregateSetup(

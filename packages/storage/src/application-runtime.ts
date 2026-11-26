@@ -8436,21 +8436,40 @@ export class AggregateFrame {
     this.pendingRowPreview = undefined;
   }
   rebaseCheckOwnerState() {
+    if (this.membership === undefined) return false;
     const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
-    const headerRevision = record(
-      this.db,
-      document,
-      headerTable,
-      rawRecord(this.db, document, headerTable, this.snapshot.header.key, fn),
-    ).revision;
+    let currentHeader: AppRecord;
+    try {
+      currentHeader = record(
+        this.db,
+        document,
+        headerTable,
+        rawRecord(this.db, document, headerTable, this.snapshot.header.key, fn),
+      );
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) {
+        return false;
+      }
+      throw error;
+    }
+    const headerValues = { ...this.snapshot.header.values };
+    for (const field of runtimeTableFields(this.db, document, headerTable))
+      headerValues[headerTable.id + '.' + field.id] = currentHeader.values[field.id] ?? null;
+    const currentRows = aggregateDetailRecords(this.db, this.functionId, headerValues);
+    const identity = (key: RecordValues) =>
+      JSON.stringify(
+        primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
+      );
+    const currentByKey = new Map(currentRows.map((row) => [identity(row.key), row]));
+    const snapshotKeys = this.snapshot.rows.map((row) => identity(row.key));
+    if (
+      currentByKey.size !== snapshotKeys.length ||
+      snapshotKeys.some((key) => !currentByKey.has(key))
+    )
+      return false;
+    const headerRevision = currentHeader.revision;
     const rowRevisions = this.snapshot.rows.map(
-      (row) =>
-        record(
-          this.db,
-          document,
-          table,
-          rawRecord(this.db, document, table, row.key, detailFunction(fn, detail)),
-        ).revision,
+      (row) => currentByKey.get(identity(row.key))!.revision,
     );
     const revision = createHash('sha256')
       .update(
@@ -8470,6 +8489,7 @@ export class AggregateFrame {
       aggregate.revision = revision;
     }
     this.membership = aggregateMembership(this.db, this.functionId, this.snapshot.header.values);
+    return true;
   }
   refreshOffer() {
     this.rules.projectOffer(() => this.refreshProjectedFields());
@@ -8602,18 +8622,24 @@ export class AggregateFrame {
       ...input,
       ...(input.offerRevision ? { offerRevision: this.offerRevision } : {}),
       header: values(headerTable, input.header, this.offer.header, this.accepted.header),
-      rows: input.rows.map((row) => ({
-        ...row,
-        values: values(
-          table,
-          row.values,
-          row.rowId ? this.rowPreviews.get(row.rowId)?.offer : existing(this.offer.rows, row.key),
-          row.rowId
-            ? this.rowPreviews.get(row.rowId)?.accepted
-            : existing(this.accepted.rows, row.key),
-          row.operation === 'create',
-        ),
-      })),
+      rows: input.rows.map((row) => {
+        const offered = row.rowId
+          ? this.rowPreviews.get(row.rowId)?.offer
+          : existing(this.offer.rows, row.key);
+        return {
+          ...row,
+          ...(row.operation !== 'create' && offered && { revision: offered.revision }),
+          values: values(
+            table,
+            row.values,
+            offered,
+            row.rowId
+              ? this.rowPreviews.get(row.rowId)?.accepted
+              : existing(this.accepted.rows, row.key),
+            row.operation === 'create',
+          ),
+        };
+      }),
     };
   }
   previewRow(
@@ -9445,6 +9471,33 @@ export class AggregateFrame {
 
 /** Detect membership changes without replaying read rules (including evaluated reference predicates).
  * Reference tables are conservatively guarded: a changed join can alter predicate membership. */
+function aggregateDetailRecords(
+  db: DatabaseSync,
+  functionId: string,
+  header: RecordValues,
+): AppRecord[] {
+  const { document, fn, table, headerTable, detail } = aggregateContext(db, functionId);
+  const query = compileQuery(
+    db,
+    document,
+    table,
+    detailFunction(fn, detail),
+    {},
+    detailCondition(headerTable, table, detail, header),
+  );
+  const statement = db.prepare(
+    'SELECT ' +
+      runtimeReadProjection(db, document, table) +
+      ' FROM ' +
+      query.from +
+      query.where +
+      ' ORDER BY ' +
+      primaryKey(table).map(quote).join(', '),
+  );
+  statement.setReadBigInts(true);
+  return statement.all(...query.params).map((row) => record(db, document, table, row));
+}
+
 function aggregateMembership(db: DatabaseSync, functionId: string, header: RecordValues) {
   const { document, fn, table, headerTable, detail } = aggregateContext(db, functionId);
   const query = compileQuery(
@@ -11185,9 +11238,12 @@ function* aggregateWritePass(
   // CHECK still validates keys, but will neither re-offer nor persist it.
   if (retainedRemoval) retainedRemoval.assertSameWriter();
   else if (!checkHeaderFailed && !writeReferenceRewound) {
-    if (checkWritesBefore !== undefined && aggregateSqlChanges(db) !== checkWritesBefore)
-      frame.rebaseCheckOwnerState();
-    assertAggregateFresh(db, frame);
+    if (
+      checkWritesBefore === undefined ||
+      aggregateSqlChanges(db) === checkWritesBefore ||
+      frame.rebaseCheckOwnerState()
+    )
+      assertAggregateFresh(db, frame);
   }
   try {
     validateAggregateKeys(db, document, header, prepared, rules);
