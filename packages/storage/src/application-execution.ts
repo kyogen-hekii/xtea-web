@@ -1569,13 +1569,21 @@ export class BorrowedXf000Execution {
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     this.#contentFunctions.add(fn.id);
     const report = this.#options.reports && (fn.type === 'XF290' || fn.type === 'XF390');
-    if (parent?.checkView && fn.type !== 'XF000' && !report)
-      throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
     const header = fn.type === 'XF300' && this.#options.header;
     const record = fn.type === 'XF200' && this.#options.record;
     const aggregate = fn.type === 'XF310' && this.#options.aggregate;
+    if (
+      parent?.checkView &&
+      fn.type !== 'XF000' &&
+      !report &&
+      !selection &&
+      !header &&
+      !record &&
+      !aggregate
+    )
+      throw unportedBorrow('retained CHECK child');
     if (
       ((selection || header || record || aggregate || report) && adapter) ||
       (fn.type !== 'XF000' &&
