@@ -10,18 +10,23 @@ async function project(
   script: string,
   message = '',
   childScript?: string,
+  prepare?: (model: ReturnType<typeof executionFixture>) => void,
 ) {
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Immediate console' } })
   ).json();
   const base = '/api/projects/' + project.id;
   const model = executionFixture(configured ? 'AutomaticConsole' : 'ManualConsole');
+  prepare?.(model);
+  const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
   model.root.attributes.TimerOption = mode;
   model.root.attributes.TimerMessage = message;
   model.root.scripts[0]!.text = script
     .replaceAll('$TABLE', model.table.id)
-    .replaceAll('$CHILD', model.child.id);
-  if (childScript !== undefined) model.child.scripts[0]!.text = childScript;
+    .replaceAll('$CHILD', model.child.id)
+    .replaceAll('$EDIT', edit.id);
+  if (childScript !== undefined)
+    model.child.scripts[0]!.text = childScript.replaceAll('$TABLE', model.table.id);
   if (configured) model.document.attributes.WebStartFunction = model.root.id;
   expect(
     (
@@ -47,7 +52,7 @@ async function project(
   }
   const console = page.getByRole('region', { name: 'タイマー・コンソール', exact: true });
   await expect(console).toBeVisible();
-  return { base, model, console };
+  return { base, model, edit, console };
 }
 
 for (const [mode, configured] of [
@@ -670,6 +675,111 @@ test('R02 C4.3: a child checkpoint clears its parent tick pending writes', async
   const current = (await (await page.request.get(f.base + '/execute')).json()).execution;
   expect(current.status).toBe('waiting');
   expect(current.commits).toBe(1);
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
+});
+
+test('R02 C4.3: a child shared rewind clears parent tick writes but preserves the committed prefix', async ({
+  page,
+}) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `
+    var committed=instance.createTableOperator('Insert','$TABLE');committed.setValueOf('ID',1);committed.setValueOf('COUNT',1);committed.execute();instance.commit();
+    var pending=instance.createTableOperator('Insert','$TABLE');pending.setValueOf('ID',2);pending.setValueOf('COUNT',2);pending.execute();
+    session.executeFunction('$CHILD');instance.returnMap.put('RETURN_CODE','00');instance.setStatusMessage('shared rewind completed');
+  `,
+    '',
+    'instance.rollback();',
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  await expect(f.console.getByRole('alert')).toBeHidden();
+  await expect(f.console.getByRole('log')).toContainText('shared rewind completed');
+  await expect(f.console.getByRole('button', { name: 'コンソール終了', exact: true })).toBeEnabled();
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
+});
+
+test('R02 C5.3: cancelling a record child discards its scope writes without dirtying a committed parent tick', async ({
+  page,
+}) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `
+    var seed=instance.createTableOperator('Insert','$TABLE');seed.setValueOf('ID',1);seed.setValueOf('COUNT',1);seed.execute();instance.commit();
+    instance.parmMap.put('ID',1);instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('$EDIT');instance.returnMap.put('RETURN_CODE','00');
+    instance.setStatusMessage('record child cancelled');
+  `,
+    '',
+    `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
+    (model) => {
+      model.child.table = model.table.id;
+      const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
+      edit.buttons = [{ caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 }];
+    },
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+  await expect(record).toBeVisible();
+  const runChild = record.getByRole('button', { name: 'Run child', exact: true });
+  await expect(runChild).toBeEnabled();
+  await runChild.click();
+  await expect(record).toContainText('child write attempted');
+  await expect(record).toBeVisible();
+  await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(f.console.getByRole('alert')).toBeHidden();
+  await expect(f.console.getByRole('log')).toContainText('record child cancelled');
+  await expect(f.console.getByRole('alert')).toBeHidden();
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
+});
+
+test('R02 C5.3: cancelling a record child preserves pending parent tick effects', async ({ page }) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `
+    var seed=instance.createTableOperator('Insert','$TABLE');seed.setValueOf('ID',1);seed.setValueOf('COUNT',1);seed.execute();
+    instance.parmMap.put('ID',1);instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('$EDIT');instance.returnMap.put('RETURN_CODE','00');
+    instance.commit();instance.setStatusMessage('pre-scope write committed after cancel');
+  `,
+    '',
+    `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
+    (model) => {
+      model.child.table = model.table.id;
+      const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
+      edit.buttons = [{ caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 }];
+    },
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+  await expect(record).toBeVisible();
+  const runChild = record.getByRole('button', { name: 'Run child', exact: true });
+  await expect(runChild).toBeEnabled();
+  await runChild.click();
+  await expect(record).toContainText('child write attempted');
+  await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(f.console.getByRole('log')).toContainText('pre-scope write committed after cancel');
   await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
   const rows = await readRecords(
     page,

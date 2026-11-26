@@ -571,6 +571,16 @@ type BorrowedReturn = {
 type BorrowedTimerWrites = {
   dirty: boolean;
   parent?: BorrowedTimerWrites;
+  state: BorrowedTimerState;
+};
+type BorrowedTimerState = {
+  markers: Set<BorrowedTimerWrites>;
+  snapshots: Set<BorrowedTimerSnapshot>;
+};
+type BorrowedTimerSnapshot = {
+  active: boolean;
+  state?: BorrowedTimerState;
+  markers: Map<BorrowedTimerWrites, boolean>;
 };
 type BorrowedFrame = Readonly<{
   id: string;
@@ -1598,12 +1608,12 @@ export class BorrowedXf000Execution {
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
-    const timerWrites =
-      timer && timer.kind !== 'none'
-        ? { dirty: false }
-        : parent?.timerWrites
-          ? { dirty: false, parent: parent.timerWrites }
-          : undefined;
+    const timerWrites = parent?.timerWrites
+      ? { dirty: false, parent: parent.timerWrites, state: parent.timerWrites.state }
+      : timer && timer.kind !== 'none'
+        ? { dirty: false, state: { markers: new Set(), snapshots: new Set() } }
+        : undefined;
+    if (timerWrites) timerWrites.state.markers.add(timerWrites);
     // 4c owns the live CHECK lane; it does not admit another modal owner.
     if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
       throw unportedBorrow('XF000 console');
@@ -1680,6 +1690,7 @@ export class BorrowedXf000Execution {
       } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
+      if (parent && frame?.timerWrites) frame.timerWrites.state.markers.delete(frame.timerWrites);
       this.#options.frameObserver?.leave(observed);
     }
   }
@@ -1911,36 +1922,48 @@ export class BorrowedXf000Execution {
 
   #openCancellationScope(frame: BorrowedFrame, purpose: string) {
     const { coordinator } = this.#options;
-    const opened = coordinator.openScope(frame.owner, (view) => {
-      const name = purpose + '_' + randomUUID().replaceAll('-', '');
-      const workspaceScope = (view: DatabaseSync) =>
-        (
-          view as DatabaseSync & {
-            scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
-          }
-        ).scope;
-      return {
-        activate: (view) => {
-          const scope = workspaceScope(view as DatabaseSync);
-          if (scope) scope.call(view, 'savepoint', name);
-          else view.exec('SAVEPOINT ' + name);
-        },
-        finish: (view) => {
-          const scope = workspaceScope(view as DatabaseSync);
-          if (scope) scope.call(view, 'release', name);
-          else view.exec('RELEASE ' + name);
-        },
-        abort: (view) => {
-          const scope = workspaceScope(view as DatabaseSync);
-          if (scope) {
-            scope.call(view, 'rollback-to', name);
-            scope.call(view, 'release', name);
-          } else view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
-        },
-        abortOnRetire: true,
-      };
-    });
-    if (opened.kind !== 'opened') throw this.#outcomeError(purpose, opened);
+    const timerSnapshot = this.#captureTimerWrites(frame);
+    let opened: ReturnType<typeof coordinator.openScope>;
+    try {
+      opened = coordinator.openScope(frame.owner, (view) => {
+        const name = purpose + '_' + randomUUID().replaceAll('-', '');
+        const workspaceScope = (view: DatabaseSync) =>
+          (
+            view as DatabaseSync & {
+              scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+            }
+          ).scope;
+        return {
+          activate: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) scope.call(view, 'savepoint', name);
+            else view.exec('SAVEPOINT ' + name);
+          },
+          finish: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) scope.call(view, 'release', name);
+            else view.exec('RELEASE ' + name);
+            this.#settleTimerWriteSnapshot(timerSnapshot, false);
+          },
+          abort: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) {
+              scope.call(view, 'rollback-to', name);
+              scope.call(view, 'release', name);
+            } else view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+            this.#settleTimerWriteSnapshot(timerSnapshot, true);
+          },
+          abortOnRetire: true,
+        };
+      });
+    } catch (error) {
+      this.#settleTimerWriteSnapshot(timerSnapshot, false);
+      throw error;
+    }
+    if (opened.kind !== 'opened') {
+      this.#settleTimerWriteSnapshot(timerSnapshot, false);
+      throw this.#outcomeError(purpose, opened);
+    }
     return (discard: boolean) => {
       const state = coordinator.scopeState(frame.owner, opened.scope);
       // A parked child or retired epoch is unwound by the host, not this finally.
@@ -1974,12 +1997,33 @@ export class BorrowedXf000Execution {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
-    if (frame.timerWrites) frame.timerWrites.dirty = false;
+    this.#clearTimerWrites(frame);
     if (frame.checkView) this.#manual(frame, authorizeConnection);
   }
 
+  #captureTimerWrites(frame: BorrowedFrame): BorrowedTimerSnapshot {
+    const state = frame.timerWrites?.state;
+    const markers = new Map([...(state?.markers ?? [])].map((marker) => [marker, marker.dirty]));
+    const snapshot = { active: true, state, markers };
+    state?.snapshots.add(snapshot);
+    return snapshot;
+  }
+
+  #settleTimerWriteSnapshot(snapshot: BorrowedTimerSnapshot, restore: boolean) {
+    if (!snapshot.active) return;
+    if (restore && snapshot.state)
+      for (const marker of snapshot.state.markers)
+        marker.dirty = snapshot.markers.get(marker) ?? false;
+    snapshot.active = false;
+    snapshot.state?.snapshots.delete(snapshot);
+  }
+
   #clearTimerWrites(frame: BorrowedFrame) {
-    for (let current = frame.timerWrites; current; current = current.parent) current.dirty = false;
+    const state = frame.timerWrites?.state;
+    if (!state) return;
+    for (const marker of state.markers) marker.dirty = false;
+    for (const snapshot of state.snapshots)
+      if (snapshot.active) for (const marker of state.markers) snapshot.markers.set(marker, false);
   }
 
   #assertCommitView(view: DatabaseSync) {

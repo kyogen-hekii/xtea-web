@@ -996,8 +996,10 @@ function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberS
         return constants.SQLITE_OK;
       },
       () => {
-        const apply = () => trackNumberingChanges(db, () => mirror(db, target, state));
-        return withUncountedWorkspaceAccounting ? withUncountedWorkspaceAccounting(apply) : apply();
+        const apply = () => mirror(db, target, state);
+        trackNumberingChanges(db, () =>
+          withUncountedWorkspaceAccounting ? withUncountedWorkspaceAccounting(apply) : apply(),
+        );
       },
     );
   } catch (error) {
