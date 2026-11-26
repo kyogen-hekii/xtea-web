@@ -214,15 +214,29 @@ Retained batch presentation changes are limited to `BorrowedXf000Execution.#subL
 | Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | Focused forced-on case: 2 passed, 168 skipped. Containing files: ON 184/184, OFF 184/184. Direct consumers OFF: 15/15. Logs: `.orchestration/s12e-retained/ref-reference-focused-final.log`, `on-containing.log`, `off-containing.log`, `off-consumers.log`. |
 | Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. |
 | Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Not yet directly tested; pending runtime consumer suite/browser rows. |
+| Add the existing record-attempt header to the imported runtime journey's direct conflict probe. | The switched XF200 write endpoint requires an attempt ID before admitting the request; the original 409, draft retention, and save assertions stay unchanged. | Both viewports pass the original conflict probe with ON; final `runtime.spec.ts`: ON 0/2 at later backup/apply, OFF 2/2. |
+| Preserve the retained reference-page result type, narrow Excel output to function-bearing dialogs, and make non-selection button replies type-safe. | `AppPage` is imported for retained reference reads; reference identity is captured only after selection validation; unsupported Excel output and list-button dispatch remain rejected without changing switch-OFF execution. | `npm run check` passes `tsc --noEmit` but stops at formatting diagnostics; focused consumers OFF: 282/282 tests pass (`retained-type-consumers.log`). |
 
-This group remains open: its first forced-ON browser failure was CSV rows 700–701,
-`POST /api/projects/<id>/execute/runs/<id>/reply -> 422 このワークスペース実行では使用できない操作です。`
-The forced-ON browser rerun now reaches the conflict-protection probe, where both
-viewports fail at `runtime.spec.ts:84` (expected 409, received 422). Build passed;
-`npm run check` currently fails with TypeScript errors recorded in
-`.orchestration/s12e-retained/ref-final-check.log`. The guard recorder did not
-create its log file. No oracle was changed. The temporary local host override
-was removed before the commit and re-added locally for the browser run.
+This group remains open. Earlier forced-ON runs first failed with a reference
+`/reply` 422 and then at the direct conflict-protection probe (expected 409,
+received 422). With the attempt header, both viewports pass that probe and
+preserve and save the local edit. The final forced-ON trace shows the old XF100
+close reply (`cancel: true`) returning 409 with `Not committed; pending work
+retained.` and status `waiting`; the next definition-plan request is refused
+because the project is busy, so the backup/apply button never appears. The
+scope/dependency causing the checkpoint conflict is not yet known. Exploratory
+Session-end and cancel-button setup probes were removed; they did not resolve
+the retained wait. No oracle changed.
+
+- Build: `✔ Build complete in 1906ms`, `"extractionVerified": true`.
+- Browser, `--workers=1`, `runtime.spec.ts`: final ON 0/2, OFF 2/2.
+  The guard recorder created no log file; guard-hit count is unverified.
+  Logs: `/home/ubuntu/.orchestration/s12e-retained/ref-final-on.log`,
+  `ref-final-off.log`, and `ref-final-build.log`.
+- Focused direct consumer files, switch OFF: 282/282 tests passed.
+- `npm run check`: `tsc --noEmit` passes; `vp check` fails on formatting in
+  four files, including `application-list-actions.test.ts` which this step did
+  not edit. Log: `/home/ubuntu/.orchestration/s12e-retained/final-check-attempt.log`.
 
 ## Assigned row ledger
 
@@ -247,7 +261,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 347 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entry: CSV row 347 and broad-run log. |
 | 437, 441 | Still failing | First failure is `scrollIntoViewIfNeeded`: target page/context/browser closed; exact source/test entry: CSV rows 437 and 441 and broad-run log. |
 | 647 | Still failing | First assertion expected 2 and received 3; exact test and assertion are CSV row 647 and the broad-run log. |
-| 700–701 | Still failing | After retained reference support, both viewports pass the reference-picker interaction and first fail at `tests/e2e/runtime.spec.ts:84`: conflict-protection request expected 409 but received 422. Earlier first failure was the refused reference `/reply` (422); this later assertion is now the current blocker. Log: `.orchestration/s12e-retained/ref-browser-on.log`. |
+| 700–701 | Still failing | Both viewports pass the retained reference picker and 409 conflict probe after supplying the required attempt header. The first downstream assertion fails at `tests/e2e/runtime.spec.ts:109`: the backup/apply button is absent after the plan request is refused. The trace shows the preceding XF100 close reply (`cancel:true`) returned 409 `Not committed; pending work retained.` with status `waiting`; see the reference checkpoint above. |
 | 420–435 | Still failing | The forced-ON rerun included the complete O01 spec and prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases. The exact first failures and setup fallout are recorded above; no reassignment is inferred. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”

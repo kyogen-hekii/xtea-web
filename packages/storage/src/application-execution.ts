@@ -56,6 +56,7 @@ import {
   type AggregateDialog,
   type AggregateRemovalApprovalDialog,
   type RetainedAggregateRemovalReply,
+  type AppPage,
   type AppRecord,
   type ExecutionState,
   type TimerConsoleState,

@@ -111,7 +111,7 @@ export class WorkspaceExecution {
       throw new StorageError('この出力要求は終了しています。', 409);
     if (!('functionId' in pending.dialog))
       throw new StorageError('この画面ではExcel出力を利用できません。', 422);
-    this.#authorize?.('dispatch', pending.dialog.functionId);
+    this.#authorize('dispatch', pending.dialog.functionId);
     const output = applicationExcelOutput(
       this.#document,
       pending.dialog,
