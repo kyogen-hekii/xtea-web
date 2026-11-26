@@ -131,15 +131,16 @@ and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 67 closed, 95 open. Row 237's retained `RETURN_ROWS` branch
+ledger is 162 IDs: 69 closed, 93 open. Row 237's retained `RETURN_ROWS` branch
 now sets `選択行を返信しました。` when the rows are returned without routing;
 its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focused
 ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
 target case after retained CALL relist/reset support, but its current OFF
 containing run remains pending. Rows 381–382 remain at the downstream BYTEA
-failure. The six option-dialog rows 451–453 / 456–458 pass their focused ON
-assertions but remain open pending direct-consumer and containing validation
-recorded below. Row 444 is mapped and closed below.
+failure. The six option-dialog rows 451–453 / 456–458 remain open: the latest
+focused ON run passes all four decline/failure cases but fails both CHECK cases
+at the side-row assertion; current first failures are recorded below. Row 444
+is mapped and closed below.
 The final check exposed `TS2339` in the merged retained owner because it read
 `operation.draft` for every union variant. Guarding with `'draft' in operation`
 preserves submitted state for variants that carry it and leaves selection,
@@ -213,30 +214,35 @@ Retained batch presentation changes are limited to `BorrowedXf000Execution.#subL
 | --- | --- | --- |
 | Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | Focused forced-on case: 2 passed, 168 skipped. Containing files: ON 184/184, OFF 184/184. Direct consumers OFF: 15/15. Logs: `.orchestration/s12e-retained/ref-reference-focused-final.log`, `on-containing.log`, `off-containing.log`, `off-consumers.log`. |
 | Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. |
-| Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Not yet directly tested; pending runtime consumer suite/browser rows. |
-| Add the existing record-attempt header to the imported runtime journey's direct conflict probe. | The switched XF200 write endpoint requires an attempt ID before admitting the request; the original 409, draft retention, and save assertions stay unchanged. | Both viewports pass the original conflict probe with ON; final `runtime.spec.ts`: ON 0/2 at later backup/apply, OFF 2/2. |
-| Preserve the retained reference-page result type, narrow Excel output to function-bearing dialogs, and make non-selection button replies type-safe. | `AppPage` is imported for retained reference reads; reference identity is captured only after selection validation; unsupported Excel output and list-button dispatch remain rejected without changing switch-OFF execution. | `npm run check` passes `tsc --noEmit` but stops at formatting diagnostics; focused consumers OFF: 282/282 tests pass (`retained-type-consumers.log`). |
+| Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Imported runtime browser path passes in both viewports ON and OFF; final counts are recorded below. |
+| Add the existing record-attempt header to the imported runtime journey's direct conflict probe. | The switched XF200 write endpoint requires an attempt ID before admitting the request; the original 409, draft retention, and save assertions stay unchanged. | Both viewports pass the original conflict probe; the final forced-ON run also exercises the recoverable close conflict and reaches the unchanged apply assertions. |
+| Expose cancellation for the exact retained run in checkpoint-conflict state; keep retry and unrelated actions fenced. | `ScriptLauncher.act` admits only DELETE `/runs/<current-id>` while `checkpointConflict` is present; `WorkspaceExecution.cancel` retires the current execution scope. | `runtime.spec.ts` passes 2/2 ON and 2/2 OFF; `ScriptLauncher-runtime-scope.test.tsx` passes 19/19 OFF; `application-delete-transactions.test.ts` passes 30/30 ON and OFF. |
+| Preserve the retained reference-page result type, narrow Excel output to function-bearing dialogs, and make non-selection button replies type-safe. | `AppPage` is imported for retained reference reads; reference identity is captured only after selection validation; unsupported Excel output and list-button dispatch remain rejected without changing switch-OFF execution. | Focused consumers OFF: 282/282 tests pass (`retained-type-consumers.log`); final `npm run check` is recorded below. |
 
-This group remains open. Earlier forced-ON runs first failed with a reference
-`/reply` 422 and then at the direct conflict-protection probe (expected 409,
-received 422). With the attempt header, both viewports pass that probe and
-preserve and save the local edit. The final forced-ON trace shows the old XF100
-close reply (`cancel: true`) returning 409 with `Not committed; pending work
-retained.` and status `waiting`; the next definition-plan request is refused
-because the project is busy, so the backup/apply button never appears. The
-scope/dependency causing the checkpoint conflict is not yet known. Exploratory
-Session-end and cancel-button setup probes were removed; they did not resolve
-the retained wait. No oracle changed.
+The first checkpoint conflict is now explained. The draft save in the browser
+journey advanced `xtea_definition_versions` to draft revision 2 while the
+active Session remained pinned to applied revision 1. The trace captured
+`Workspace dependency changed in xtea_definition_versions`. The reachable
+chain is the retained XF100 close reply (`cancel: true`) →
+`BorrowedXf000Execution.#selection` close/native-automatic checkpoint →
+`SqliteSessionWorkspacePort.commit` →
+`WorkspaceImage.validate` at `packages/storage/src/sqlite-workspace-image.ts:523`,
+which scans that changed metadata table and returns a dependency conflict. This
+protective conflict is not suppressed or settled as a successful reply.
 
-- Build: `✔ Build complete in 1906ms`, `"extractionVerified": true`.
-- Browser, `--workers=1`, `runtime.spec.ts`: final ON 0/2, OFF 2/2.
-  The guard recorder created no log file; guard-hit count is unverified.
-  Logs: `/home/ubuntu/.orchestration/s12e-retained/ref-final-on.log`,
-  `ref-final-off.log`, and `ref-final-build.log`.
-- Focused direct consumer files, switch OFF: 282/282 tests passed.
-- `npm run check`: `tsc --noEmit` passes; `vp check` fails on formatting in
-  four files, including `application-list-actions.test.ts` which this step did
-  not edit. Log: `/home/ubuntu/.orchestration/s12e-retained/final-check-attempt.log`.
+The in-scope recovery was missing from the conflict panel: it offered retry but
+did not let the user cancel the pending run. `ScriptLauncher` now exposes
+`処理を中止`; its dispatcher permits only DELETE for that exact current run
+while conflicted. The cancelled state is observed by the test, then the
+unchanged definition-apply and list assertions pass. No server override, stale
+reply, or oracle behavior was changed. The Session-end experiment after
+cancellation still reports `セッションを終了できません。変更は確定していません。`;
+it is not required by this reference/apply journey and is recorded as an
+adjacent storage-level dependency-validation issue, not claimed fixed here.
+
+The guard recorder was verified with a synthetic diagnostics-channel event,
+which wrote exactly one JSONL entry. The final forced-ON browser run produced
+no guard log, establishing 0 guard hits for the run.
 
 ## Assigned row ledger
 
@@ -261,7 +267,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 347 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entry: CSV row 347 and broad-run log. |
 | 437, 441 | Still failing | First failure is `scrollIntoViewIfNeeded`: target page/context/browser closed; exact source/test entry: CSV rows 437 and 441 and broad-run log. |
 | 647 | Still failing | First assertion expected 2 and received 3; exact test and assertion are CSV row 647 and the broad-run log. |
-| 700–701 | Still failing | Both viewports pass the retained reference picker and 409 conflict probe after supplying the required attempt header. The first downstream assertion fails at `tests/e2e/runtime.spec.ts:109`: the backup/apply button is absent after the plan request is refused. The trace shows the preceding XF100 close reply (`cancel:true`) returned 409 `Not committed; pending work retained.` with status `waiting`; see the reference checkpoint above. |
+| 700–701 | Closed | The retained reference picker and expected 409 write-conflict probe pass; for the later XF100 close conflict, the test cancels only the exact waiting run and observes `status: cancelled`. The original apply/list assertions then pass unchanged in both viewports ON and OFF. Cause and recovery chain are in the reference checkpoint above. |
 | 420–435 | Still failing | The forced-ON rerun included the complete O01 spec and prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases. The exact first failures and setup fallout are recorded above; no reassignment is inferred. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”
@@ -485,7 +491,7 @@ is for the earlier merged checkpoint, not the current WIP.
 
 ## Seed/setup and retained list-action group (prior WIP; updated below)
 
-The ledger remains **162 unique assigned IDs: 67 closed, 95 open**. Row 237 and
+The ledger remains **162 unique assigned IDs: 69 closed, 93 open**. Row 237 and
 rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
 retested in this turn. Row 616's forced-ON target passes, while its OFF
 containing validation remains pending. The eight requested setup tests were
@@ -523,6 +529,41 @@ The temporary host override was removed before this checkpoint and is absent
 from the commit. This is a safe WIP checkpoint, not a claim that the 12-row
 setup group is closed.
 
+## Reference-conflict recovery continuation
+
+| Change | Consumer | Test evidence |
+| --- | --- | --- |
+| Add a cancel action to the retained checkpoint-conflict panel and permit only its current-run DELETE through the client guard. | `ScriptLauncher` dispatches to the existing `WorkspaceExecution.cancel` route; all non-cancel operations remain fenced while conflicted. | `runtime.spec.ts` ON: 2 passed; OFF: 2 passed. |
+| Verify that cancellation does not discard an earlier explicit checkpoint. | Existing workspace transaction cancellation semantics; no storage behavior was changed in this step. | `application-delete-transactions.test.ts`: 30 passed ON and 30 passed OFF. `ScriptLauncher-runtime-scope.test.tsx`: 19 passed OFF. |
+
+The forced-ON runtime trace exposed the first cause exactly as
+`Workspace dependency changed in xtea_definition_versions`; after the
+client-only cancellation path, both viewport journeys passed. Recorder probe:
+one synthetic event produced one JSONL row; the post-merge ON and OFF runs
+wrote no guard events (0 hits each). The temporary host override was removed
+before the final build and will be excluded from the merge commit.
+
+- Post-merge forced-ON build: `✔ Build complete in 1805ms`,
+  `"extractionVerified": true`. Log:
+  `.orchestration/s12e-retained/merge-runtime-build-on.log`.
+- Post-merge final build without the local override: `✔ Build complete in
+  1726ms`, `"extractionVerified": true`. Log:
+  `.orchestration/s12e-retained/merge-runtime-build-final.log`.
+- Browser, `runtime.spec.ts --workers=1`: post-merge ON 2/2 (20.5s) and OFF
+  2/2 (14.2s); 0 guard hits in both runs. Logs:
+  `.orchestration/s12e-retained/merge-runtime-on.log` and
+  `merge-runtime-off.log`.
+- Post-merge `application-delete-transactions.test.ts`: 30/30 ON and 30/30
+  OFF. `ScriptLauncher-runtime-scope.test.tsx` passed 19/19 OFF before the
+  remote integration; `ScriptLauncher.tsx` was unchanged by that integration.
+- Final post-merge `npm run check` output is included in the handoff.
+
+`application-list-actions.test.ts` already contained retained tests at the
+pre-merge branch HEAD; the local formatting-only change is one assertion
+reflow. The remote integration also adds OUTPUT tests, so the current merged
+diff includes that work separately. The earlier check had reported the
+pre-existing formatting drift, and the formatter fix is minimal.
+
 ## Option-dialog retained XF310 CHECK (current WIP)
 
 Rows 451–453 map to the unchanged `resumed XF310 ordinary options: check`,
@@ -538,8 +579,8 @@ behavior or option-dialog assertion change is present.
   predates the preview-scope implementation and is not evidence for the current
   CHECK behavior. Log:
   `.orchestration/s12e-retained/options-native-catch-focused.log`.
-- Current exact forced-ON target run with the temporary trusted-host override:
-  **4 passed / 2 failed (26.7s)**. The unchanged ordinary and atomic CHECK
+- Exact forced-ON target run on pre-merge tree `e90efe37` with the temporary
+  trusted-host override: **4 passed / 2 failed (26.7s)**. The unchanged ordinary and atomic CHECK
   cases fail at `option-dialog.spec.ts:412`: expected 0 side-effect rows,
   received 1 and 2 respectively. Both decline and failure outcomes pass in
   this focused run. Log: `.orchestration/s12e-retained/options-focused-on-current.log`.
@@ -549,20 +590,20 @@ behavior or option-dialog assertion change is present.
   `.orchestration/s12e-retained/options-focused-on-frame-id.log` and
   `.orchestration/s12e-retained/options-focused-on-stack.log`. The exact
   retained-owner matching cause is still unverified.
-- Direct storage consumers, run without the temporary host override: **4 files,
-  405 passed / 1 failed**. The failure is
+- Pre-merge direct storage consumers on `e90efe37`, run without the temporary
+  host override: **4 files, 405 passed / 1 failed**. The failure is
   `application-list-actions.test.ts:975`: the expected and received state
   differ only by the 15-digit precision warning in `logs` and sequence 1→2;
   pending dialog/step and commits remain unchanged. The three other files
   (`application-frame-transactions`, `application-table-evaluator`, and
   `application-excel-output`) passed. Log:
   `.orchestration/s12e-retained/current-direct-consumers-off.log`.
-- Override-free merged-tree build: `✔ Build complete in 2762ms`; 302 files,
-  extraction verified, exit 0. Log:
+- Pre-merge override-free build on `e90efe37`: `✔ Build complete in 2762ms`;
+  302 files, extraction verified, exit 0. Log:
   `.orchestration/s12e-retained/current-build-off-final.log`.
-- Current merged-tree `npm run check` with the override absent, run after this
-  record update: `Found 0 errors and 18 warnings in 1566 files`, exit 0.
-  Log: `.orchestration/s12e-retained/current-merged-check-final.log`.
+- Pre-merge `npm run check` on `e90efe37`: `Found 0 errors and 18 warnings
+  in 1566 files`, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-check-final.log`.
 - This group has not passed containing ON/OFF, and no focused test was added
   that commits a prefix, checks receipt/live-draft preservation through CHECK,
   then retries. The preview implementation remains unvalidated; no assertion
@@ -592,6 +633,23 @@ The six-row group is **not closed**. The preview context currently wraps
 retained CHECK header preparation; the owner TableOperator and TableEvaluator
 write scopes still fail the focused ON CHECK side-row assertions. The cause
 has not been confirmed, and no external ownership dependency or owner has been
-demonstrated. The remote merge remains on the authorized branch; the duplicate
-`AppPage` type import found by the first post-merge build was removed as a
-mechanical build fix.
+demonstrated. The prefix/receipt/retry invariant is not directly covered by a
+new focused preview test, and the six option-dialog assertions are unchanged.
+
+### Branch integration note
+
+Local checkpoint `b0a5e615` was merged with remote tip `a2149d2d`. The
+merge conflict was confined to this task record; it is resolved by retaining
+the current option-dialog failure evidence and OUTPUT comparison alongside the
+remote row-237/700–701 closures and 69-closed / 93-open ledger. Remote
+`ScriptLauncher` cancellation behavior and `runtime.spec.ts` coverage were
+preserved. The only overlapping source change, removal of the duplicate
+`AppPage` import, is identical on both branches; no product-code conflict or
+force-push occurred.
+
+- Final merged-tree build, override absent: `✔ Build complete in 1800ms`;
+  302 files, extraction verified, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-build-final.log`.
+- Final merged-tree `npm run check`, override absent: `Found 0 errors and 18
+  warnings in 1566 files`, exit 0. Log:
+  `.orchestration/s12e-retained/current-merged-check-postmerge.log`.
