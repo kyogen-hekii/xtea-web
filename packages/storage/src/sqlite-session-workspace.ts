@@ -465,18 +465,21 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
   }
 
   reserveRecordNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
-    return this.#reserveNumbers(use, functionId, authorize, 'XF200');
+    return this.#reserveNumbers(use, { functionId, type: 'XF200' }, authorize);
   }
 
   reserveBatchNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
-    return this.#reserveNumbers(use, functionId, authorize, 'XF110');
+    return this.#reserveNumbers(use, { functionId, type: 'XF110' }, authorize);
+  }
+
+  reserveEvaluatorNumbers(use: WorkspaceUse, tableId: string, authorize: () => void) {
+    return this.#reserveNumbers(use, { tableId }, authorize);
   }
 
   #reserveNumbers(
     use: WorkspaceUse,
-    functionId: string,
+    target: { tableId: string } | { functionId: string; type: 'XF200' | 'XF110' },
     authorize: () => void,
-    type: 'XF200' | 'XF110',
   ) {
     const state = this.#owned(use);
     if (!state) throw new Error('Numbering requires a current workspace use-right.');
@@ -488,15 +491,22 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       recoverNumbering(db);
       const document = applicationFor(db, state.identity);
       bindCredentialSqlPolicy(db, document, state.runtime);
-      const fn = document.functions.find((item) => item.id === functionId && item.type === type);
+      const fn =
+        'functionId' in target
+          ? document.functions.find(
+              (item) => item.id === target.functionId && item.type === target.type,
+            )
+          : undefined;
       const table =
-        fn &&
-        (type === 'XF110'
-          ? batchConfiguration(document, fn)?.table
-          : document.tables.find((item) => fn.table === item.id));
+        'tableId' in target
+          ? document.tables.find((item) => item.id === target.tableId)
+          : fn &&
+            (target.type === 'XF110'
+              ? batchConfiguration(document, fn)?.table
+              : document.tables.find((item) => fn.table === item.id));
       if (!table) throw new Error('Invalid workspace numbering owner.');
       const targets = automaticNumberTargets(db, document, table);
-      if (type === 'XF110' && !targets.length) return {};
+      if ('type' in target && target.type === 'XF110' && !targets.length) return {};
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
       this.#reconcileWorkspaceJournal(db, image);
       const before = preflightWorkspaceReservation(db, [image.base, image.local], targets);

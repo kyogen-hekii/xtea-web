@@ -232,6 +232,7 @@ type SyncReadBinding = BorrowedRuleBinding &
     suspendRecordCommit?: true;
     notice?: (text: string) => void;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
+    reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
   }>;
 
 // The real synchronous owner has no dialog/child driver. Empty cancellation is
@@ -1041,6 +1042,7 @@ export class RuleExecution {
             this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
             this.syncRead?.notice,
+            this.syncRead?.reserveEvaluatorNumbers,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -4013,6 +4015,7 @@ export function directRecordRules(
   projection: RegisteredOfferProjection,
   withView: BorrowedRuleBinding['withView'],
   log: (message: string) => void,
+  reserveEvaluatorNumbers?: (tableId: string) => RecordValues,
 ) {
   let attempt = 0;
   const turn: OperatorStatementTurn = {
@@ -4052,6 +4055,12 @@ export function directRecordRules(
         withView((view) => {
           const release = bindOperatorStatementTurn(view, turn);
           try {
+            const workspaceResult = executeWorkspaceOperator(view, {
+              input: request,
+              functionId,
+              statement: { notice: log },
+            });
+            if (workspaceResult !== undefined) return workspaceResult;
             return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
           } finally {
             release();
@@ -4059,6 +4068,11 @@ export function directRecordRules(
         }),
       control: () => {
         throw terminalHostError(new Error('Direct XF200 requires its checkpoint continuation.'));
+      },
+      reserveEvaluatorNumbers: (tableId) => {
+        if (!reserveEvaluatorNumbers)
+          throw new Error('Direct Evaluator AUTO_NUMBER requires workspace reservation.');
+        return reserveEvaluatorNumbers(tableId);
       },
     },
   );

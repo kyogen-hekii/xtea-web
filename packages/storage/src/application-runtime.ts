@@ -5800,6 +5800,7 @@ type DirectRecordOwner = SyncReadOwner & {
   independent?: import('./application-independent-operators').IndependentOperators;
   notice?: (message: string) => void;
   reserveNumbers?: () => RecordValues;
+  reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
 };
 
 export type DirectRecordRetry = { checkpointId: string; retryId: string };
@@ -6095,6 +6096,7 @@ async function runSyncRecordWrite(
       projection,
       withView,
       ownership.notice ?? (() => {}),
+      ownership.reserveEvaluatorNumbers,
     ));
     if (ownership.independent)
       vm.bindIndependentOperators(

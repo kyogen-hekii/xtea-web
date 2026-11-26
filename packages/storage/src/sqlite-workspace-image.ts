@@ -475,10 +475,15 @@ export class WorkspaceImage {
           const physical = physicalTable(this.local, this.identity.definitionId, tableId);
           if (!this.#evaluatorChecked.has(physical))
             throw new Error('Unsupported generated workspace Evaluator write for ' + physical);
-          this.#full = true;
+          const full = this.#full;
           this.#generatedEvaluatorTarget = physical;
           try {
-            return run();
+            const value = run();
+            if (value !== -1 && value !== 0) this.#full = true;
+            return value;
+          } catch (error) {
+            this.#full = full;
+            throw error;
           } finally {
             this.#generatedEvaluatorTarget = undefined;
           }
