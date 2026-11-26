@@ -3,16 +3,49 @@
 Base: `origin/task/s12b-compose` at `b35ea779dc2aa3fdd29a459c11efab215a6addba`.
 Branch: `devin/s12e-retained`.
 
-The host switch remains publicly OFF. The temporary local `XTEA_S12_FORCE_HOST`
-override in `apps/server/src/app.ts` is used only for forced-ON reproductions and
-is excluded from every commit.
+The host switch remains publicly OFF. The temporary local
+`XTEA_S12_FORCE_HOST` `createApp` override was used only for forced-ON
+reproductions, then removed before final checks; it is absent from the worktree.
 
-## Authoritative current status — continuation, BYTEA, R08, and row 249
+## Authoritative current status — bounded assigned-row recheck
 
-The current unique assigned-row ledger is **162 IDs: 84 closed, 78 open**.
-I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
-counting each row's current ledger status. This is the sole current total in
-this record; ledger numbers in older checkpoint sections are historical.
+The current unique assigned-row ledger is **162 IDs: 109 closed, 53 open**.
+The pushed `9102ac54` checkpoint began at 84 closed / 78 open. I reran exactly
+those 78 then-open IDs from the ledger and CSV; 27 passed and 51 failed. The
+additional two rows 381–382 are open again because the local retained-notice
+marker change fails one of their ON/OFF variants. Older checkpoint totals and
+the detailed ledger below are historical, not a second current count.
+This run used tree `9102ac54`; it preceded the newly fetched remote commits
+`372a37a6` and `a6a94c6b`, whose retained-CHECK changes are not included in
+these results.
+
+The bounded run used the rebuilt forced-ON server, `--workers=1`, exact CSV
+title filters, and the verified recorder across 23 groups. It executed 98
+tests total (78 assigned plus 20 O01 prerequisites); 27 assigned cases passed
+and 51 failed. All 23 per-group guard logs were parsed: 0 events and 0 invalid
+lines. The recorder positive control passed 24/24 and emitted six real events.
+Group files and raw logs are under
+`.orchestration/s12e-retained/recheck78-verified-final-*`; group IDs are in
+`recheck78-verified-final-groups.tsv`. O01 was the only full-file filter because
+20 tests were required setup for its 16 assigned cases.
+
+The 27 recheck passes are rows 165–166, 168–170, 193–201, 262, 344, 346–347,
+358, 360–361, 383–384, 390–391, and 399–400. The 51 remaining recheck failures
+are rows 63, 105, 156, 158–159, 161–162, 261, 292–294, 305–307, 343, 359,
+362, 376–377, 385, 420–435, 437, 441, 632, 640, 643–644, 646–648, 657–658,
+661, 663, and 700–701, with exact first failures recorded in the group logs
+and the handoff report. The current open set adds rows 381–382 to that list. The ledger and
+group file both contain 78 original open IDs; neither includes row 167, so no
+closure or assignment is inferred for it.
+
+Rows 381–382 currently remain open. On the local retained-only marker build,
+the Web BYTEA case passes ON but fails OFF at its success-notice assertion; the
+imported case passes OFF but fails ON at the same assertion. The direct
+`ScriptLauncher` consumer suites and source review are recorded below; this
+indicates the marker is not yet a finished checkpoint and the exact returned
+marker for the imported case was not captured. No notice assertion was changed.
+The marker implementation itself remains uncommitted WIP and is excluded from
+the recheck-record/fresh-tab checkpoint.
 
 Rows 280–281 remain closed on their unchanged assertions at merged tip
 `d16e8346`; focused continuation ON passed 2/2, and both target cases pass in
@@ -145,7 +178,7 @@ BYTEA tracing, the exact local `createApp` override was temporarily rebuilt,
 then removed along with receipt instrumentation before final validation. No
 `start.ts` hook was added.
 
-Rows 381–382 are closed. The original forced-ON chooser failure was a fixture snapshot issue: `page.request`
+Rows 381–382 were closed at `9102ac54` based on the snapshot and exact-four-checkpoint evidence below. The current retained-notice marker review reopens them as recorded above. The original forced-ON chooser failure was a fixture snapshot issue: `page.request`
 seeded records using the primary tab identity, opening a Session workspace
 before the test directly updated the base `data.sqlite3`; the retained header
 SELECT then read the already-open workspace view, with `PRAGMA database_list`
@@ -185,16 +218,40 @@ and equality after rejection; OFF still requires `commits: 0`. Both paths retain
 the no-saved-aggregate and unchanged-data assertions. The earlier imported
 failure followed a completed code-20 reply with `aggregateSaved`; `ScriptLauncher`
 rendered terminal success via `listChildMessage`, which maps code 20 to a generic
-update message and ignored the aggregate-save flag. It now renders the existing
-aggregate-save success text when that flag is present. Targeted BYTEA passed
-2/2 ON and 2/2 OFF after this change; exact-four/rejected-save and persistence
-assertions passed. Logs: `.orchestration/s12e-retained/notice-fix-bytea-on.log`
-and `notice-fix-bytea-off.log`. The earlier receipt trace remains at
-`.orchestration/s12e-retained/bytea-receipt-trace-on.jsonl`.
+update message. Source review showed `aggregateSaved` is **not** workspace-only:
+when the host switch is OFF, `ProjectStore.startExecution` falls through to
+`ScriptExecution` (`packages/storage/src/index.ts:2421,2581–2604`), and an
+ordinary root XF310 SAVE sets `state.aggregateSaved`
+(`packages/storage/src/application-execution.ts:10585`). Therefore the new
+notice is keyed only by `retainedAggregateSaved`, which `WorkspaceExecution`
+projects on its terminal result
+(`packages/storage/src/application-workspace-execution.ts:1032–1035`); the
+runtime DTO accepts that marker in
+`apps/server/src/runtime-execution-presentation.ts:829`. `ScriptLauncher` leaves
+ordinary `aggregateSaved` states on their existing `listChildMessage` path. Its
+focused test covers ordinary fallback versus retained marker, 21/21
+(`ScriptLauncher-runtime-scope.test.tsx`). The marker-build aggregate E2E is
+only 1/2 ON and 1/2 OFF: Web passes ON/fails OFF; imported passes OFF/fails ON.
+Both first fail at the success-notice assertion in
+`native-binary-aggregate.spec.ts:259`. These results reopen rows 381–382. The
+exact returned marker for the imported case was not captured. The earlier
+`notice-fix-bytea-on.log` and `notice-fix-bytea-off.log` are historical evidence
+from before the retained-only marker change, not current validation.
 
-The E2E run did not emit a guard-recorder count. The recorder's prior positive
-control remains 6 events from `application-owner-close.test.ts` (24/24); no
-zero-hit claim is made for these two E2E runs.
+The direct `ScriptLauncher` consumers are `ApplicationRunner`,
+`RuntimeApplicationRunner` (three call sites), `AggregateRowAdditions`,
+`FunctionPrompt`, `OrdinaryAggregateLauncher`, `RecordForm`, and
+`OrdinaryHeaderLauncher`. Available affected OFF suites passed: the three
+direct-consumer files 77/77; the six-file runtime/list/prompt set 80/80; the
+three-file request/bound-fetch/retirement set 12/12; and
+`ScriptLauncher-runtime-scope.test.tsx` 21/21. There are no
+dedicated `ApplicationRunner`, `OrdinaryAggregateLauncher`, `RecordForm`, or
+`OrdinaryHeaderLauncher` unit suites. The marker-build aggregate E2E user-flow
+checks are not fully passing as detailed above.
+
+The guard recorder positive control passed
+`application-owner-close.test.ts` 24/24 and recorded six real events; per-run
+guard counts for the bounded recheck are recorded below.
 
 The first forced-ON option attempt happened before rebuilding the dist server
 after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
@@ -419,6 +476,7 @@ unchanged.
 
 | Change | Consumer | Test/evidence |
 | --- | --- | --- |
+| Show the aggregate-save terminal notice only for retained workspace completions while preserving the ordinary OFF fallback. | Ordinary `ScriptExecution` can set `aggregateSaved`; `WorkspaceExecution` projects `retainedAggregateSaved`; `ScriptLauncher` uses the retained marker. Direct consumers: `ApplicationRunner`, `RuntimeApplicationRunner` (3), `AggregateRowAdditions`, `FunctionPrompt`, `OrdinaryAggregateLauncher`, `RecordForm`, and `OrdinaryHeaderLauncher`. | Marker/fallback unit coverage 21/21; available direct-consumer OFF suites 77/77, 80/80, and 12/12. BYTEA E2E is 1/2 in each mode (Web fails OFF; imported fails ON), so rows 381–382 remain open. |
 | Compare retained CHECK candidate membership across owner writes without equating unfiltered SQL candidates with read-rule/reference-filtered editor rows. | After pre-rule `assertAggregateFresh`, `aggregateWritePass` captures raw candidate detail keys; `AggregateFrame.rebaseCheckOwnerState` compares that baseline with the post-write candidate set and refreshes revisions only for already-offered rows. `listRecordSteps` continues to own reference/read-rule selection. | Reproduced at `acb5342e`: roots-enabled fixture with two raw candidate details and `lookup.TEXT EQ visible` offering only row 1; header BU changed only non-key `TITLE`, but pre-fix save returned `waiting` (expected `completed`) because candidate count differed from visible snapshot rows. The direct client-shaped CHECK→SAVE regression passes 1/1 focused; containing transaction plus aggregate-execution tests pass 212/212. The returned and reloaded aggregate still offers only row 1 while both rows remain stored. Existing detail insert/delete, child rollback, independent `concurrent-tab` stale-save cases, and the evaluated-reference stale-membership test pass. Pre-fix log: `/home/ubuntu/.orchestration/s12e-retained/filtered-check-repro.log`; focused pass: `/home/ubuntu/.orchestration/s12e-retained/filtered-check-after-fix-focused.log`; containing log: `/home/ubuntu/.orchestration/s12e-retained/filtered-check-containing.log`. |
 | QueryPage review item — unconfirmed / escalated, not closed. | The first-party `ReferencePicker` path dispatches `reference`; `WorkspaceExecution.queryPage` returns its registered `reference.page(query)` before the `#queryDispatch` / `deferAuto` path. `RuntimePresentationService.workspaceQuery` permits `referenceId` only for XF200. Non-reference `FunctionPrompt` searches use `/reply` with `selectionQuery`. | The one-row browser probe reached a one-record `/query` response and a visible reference option, then observed a reply carrying `selection` before its manual-click assertion. The setup did not establish the reply's source. The incomplete regression was removed per user triage; latest review omitted this item. It remains unconfirmed/escalated, with no production change or assigned-row closure. |
 | Rebase retained XF310 aggregate freshness after the owner’s real CHECK BU write, preserving draft values and stale-write protection. | `BorrowedXf000Execution.#retainedCheck` commits after `AggregateFrame.validateRetainedCheck`; `aggregateWritePass` calls `assertAggregateFresh` before rule execution, then `rebaseCheckOwnerState` refreshes only revision tokens and `aggregateMembership`. Aggregate projection values remain untouched. `aggregateMembership` includes referenced-header rows, so a non-key `TITLE` write changes the fingerprint. | Roots-ON tests preserve the complete `f.input` aggregate and change only non-key header `TITLE` in BU. The self-write case confirms the header revision changed, the checked snapshot owns the live revision, and save completes. A distinct `concurrent-tab` writes after CHECK; owner save remains pending with a workspace `checkpointConflict` and the independent value remains stored. The roots-OFF CHECK test is unchanged. Focused 2/2; final containing `application-frame-transactions.test.ts` 175/175. The containing file plus three direct OFF consumers passed 404/404 before the final test-only revision assertion; runtime sources were unchanged, and the final containing file rerun passed. Targeted option-dialog CHECK browser passed 1/1 ON and 1/1 OFF; ON/OFF builds completed. The specified `owner-close-guard-recorder.mjs` preload was verified with a synthetic event and recorded 0 guard events in both browser runs. |
@@ -531,7 +589,7 @@ The guard recorder was verified with a synthetic diagnostics-channel event,
 which wrote exactly one JSONL entry. The final forced-ON browser run produced
 no guard log, establishing 0 guard hits for the run.
 
-## Assigned row ledger
+## Historical assigned row ledger at 9102ac54 (pre-recheck; superseded)
 
 Row numbers are the physical source rows (including the header) from the assigned
 S12d files. Untested rows are explicitly left open until reproduced or covered.
