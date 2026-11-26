@@ -135,6 +135,7 @@ test('I04 Evaluator reads a remote primary across a retained wait and cancels on
       ).ok(),
     ).toBe(true);
     const seeded = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      // The test Session must start after the synthetic SubDB binding is installed.
       headers: recordSeedHeaders({ 'X-Xtea-Tab': randomUUID() }),
       data: { definitionRevision: 1, values: { ID: '7', COUNT: '1', NOTE: 'main shadow' } },
     });
