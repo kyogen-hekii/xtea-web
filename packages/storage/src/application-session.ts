@@ -43,9 +43,31 @@ export function bindSession(
   document: ModelDocument,
   preparation?: FunctionPreparation,
 ) {
+  assertSessionPreparation(document, preparation);
+  bindCredentialSqlPolicy(db, document, session.principalRole === 'runtime');
+  setSessionMetadata(db, session, document, preparation);
+}
+
+/** Bind a revocable view's metadata without replacing the real port's SQL policy. */
+export function bindWorkspaceSession(
+  db: DatabaseSync,
+  session: RuntimeSession,
+  document: ModelDocument,
+  preparation?: FunctionPreparation,
+) {
+  assertSessionPreparation(document, preparation);
+  setSessionMetadata(db, session, document, preparation);
+}
+function assertSessionPreparation(document: ModelDocument, preparation?: FunctionPreparation) {
   if (preparation && preparation.document !== document)
     throw new StorageError('実行定義と事前準備が一致しません。', 422);
-  bindCredentialSqlPolicy(db, document, session.principalRole === 'runtime');
+}
+function setSessionMetadata(
+  db: DatabaseSync,
+  session: RuntimeSession,
+  document: ModelDocument,
+  preparation?: FunctionPreparation,
+) {
   sessions.set(db, session);
   documents.set(db, document);
   if (preparation) preparations.set(db, preparation);

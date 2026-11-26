@@ -54,6 +54,34 @@ function paths() {
   ] as const;
 }
 
+test('checkpoint retry is private and remains an exact retained-run route', () => {
+  const path = `${base}/runs/${run}/checkpoint/retry`;
+  expect(classifyRuntimeProjectRoute('POST', path, project)).toBeUndefined();
+  expect(classifyRuntimeProjectRoute('POST', path, project, false, true)).toEqual({
+    kind: 'retained',
+    runId: run,
+    operation: 'checkpoint/retry',
+  });
+  expect(classifyRuntimeProjectRoute('POST', path, other, false, true)).toBeUndefined();
+  expect(classifyRuntimeProjectRoute('GET', path, project, false, true)).toBeUndefined();
+  expect(
+    classifyRuntimeProjectRoute('POST', path.replace('/retry', '/%72etry'), project, false, true),
+  ).toBeUndefined();
+});
+
+test('direct aggregate DELETE alias is private, including a function named runs', () => {
+  for (const fn of ['batch', 'runs']) {
+    const path = `${base}/${fn}/aggregate/delete`;
+    expect(classifyRuntimeProjectRoute('POST', path, project)).toBeUndefined();
+    expect(classifyRuntimeProjectRoute('POST', path, project, false, true)).toEqual({
+      kind: 'function',
+      functionId: fn,
+      operation: 'aggregate/delete',
+    });
+    expect(classifyRuntimeProjectRoute('GET', path, project, false, true)).toBeUndefined();
+  }
+});
+
 test('classifies every actual direct function method, and every proposed safe/retained operation', () => {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-route-policy-'));

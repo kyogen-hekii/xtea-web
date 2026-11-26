@@ -73,6 +73,30 @@ export type FilterSelectionStep =
 function fail(message: string): never {
   throw new StorageError(message, 422);
 }
+/** Validate a submitted filter against an already offered prompt list, without SQL or rules. */
+export function validateOfferedFilterValue(
+  field: ModelField,
+  options: string,
+  value: string | null,
+  list: Parameters<typeof promptListValue>[0],
+) {
+  if (value !== null && value.length > 1000) fail('検索条件の形式を確認してください。');
+  const entered = promptListValue(list, value ?? '', true);
+  if (!entered) return;
+  const operand = filterOperand(options);
+  if (operand === 'REFLECT') normalizeFieldValue(field, entered);
+  else if (temporalFilterField(field)) temporalFilterValue(field, entered, operand);
+  else if (operand !== 'SCAN' && operand !== 'GENERIC' && !emptyFilterLiteral(operand, entered))
+    bind(field, entered);
+}
+
+function emptyFilterLiteral(operand: ReturnType<typeof filterOperand>, value: string) {
+  return (
+    (operand === 'EQ' || operand === 'NE') &&
+    ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(value)
+  );
+}
+
 type Clause = {
   before: string;
   after: string;
@@ -305,7 +329,7 @@ export function compileQuery(
             ') ' +
             (operand === 'GENERIC' ? '= 1' : '> 0');
       params = [temporal ? timeValue : empty && operand === 'SCAN' ? '' : value];
-    } else if ((operand === 'EQ' || operand === 'NE') && empty && !temporal) {
+    } else if (!temporal && emptyFilterLiteral(operand, value)) {
       const blank = (sql: string) =>
         '(' + sql + ' IS NULL OR rtrim(CAST(' + sql + " AS TEXT)) = '')";
       predicate = (sql) => (operand === 'NE' ? 'NOT ' : '') + blank(sql);

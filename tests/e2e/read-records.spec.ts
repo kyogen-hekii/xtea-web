@@ -7,6 +7,89 @@ import { DatabaseSync } from 'node:sqlite';
 import { businessSnapshot, committedRows } from './support/business-snapshot';
 import { e2eDataRoot } from './support/data-root';
 import { readRecords } from './support/read-records';
+import { timerServer } from './support/timer-server';
+import { workspaceRecordBrowser } from './support/workspace-record';
+import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+import { join } from 'node:path';
+
+for (const mode of ['owner', 'runtime', 'runtime-conflict'] as const)
+  test(`${mode === 'owner' ? 'W1e' : 'W1h'} ${mode} direct record: BR prefix and private AR suffix`, async ({
+    page,
+  }) => {
+    const server = await timerServer({ workspaceRoots: true, authorizeRetry: () => true });
+    try {
+      const { id, f, base, record, headers } = await workspaceRecordBrowser(
+        page,
+        server,
+        true,
+        mode !== 'owner',
+      );
+      using observer = new DatabaseSync(join(server.root, id, 'data.sqlite3'));
+      const physical = quoteIdentifier(physicalTable(observer, f.document.id, f.table.id));
+      const rows = () => observer.prepare(`SELECT ID,NOTE FROM ${physical} ORDER BY ID`).all();
+      const receipts = () =>
+        observer.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+      const before = receipts();
+      const attempt = { ...headers, 'x-xtea-record-attempt': randomUUID() };
+      const send = (extra = {}, ID = '1') =>
+        page.request.post(base + '/execute/' + record.id + '/record', {
+          headers: { ...attempt, ...extra },
+          data: { ID },
+        });
+      const start = () =>
+        page.request.post(base + '/execute/' + f.root.id + '/start', {
+          headers,
+          data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        });
+      let retry: Record<string, string> = {};
+      if (mode === 'runtime-conflict') {
+        expect(await (await start()).json()).toMatchObject({ status: 'completed' });
+        observer.prepare(`UPDATE ${physical} SET NOTE=? WHERE ID=2`).run('peer');
+        const response = await send();
+        expect(response.status(), await response.text()).toBe(409);
+        const conflict = await response.json();
+        expect(conflict).toMatchObject({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
+        });
+        expect(await (await send()).json()).toEqual(conflict);
+        expect(receipts()).toEqual(before);
+        expect(rows()[1]?.NOTE).toBe('peer');
+        observer.prepare(`UPDATE ${physical} SET NOTE=? WHERE ID=2`).run('seed 2');
+        retry = {
+          'x-xtea-record-checkpoint': conflict.checkpointId,
+          'x-xtea-record-retry': randomUUID(),
+        };
+      }
+      const response = await send(retry);
+      expect(response.status(), await response.text()).toBe(200);
+      const returned = await response.json();
+      expect(returned).toMatchObject({ key: { ID: '1' } });
+      expect(rows()).toEqual([
+        { ID: 1, NOTE: 'seed 1' },
+        { ID: 2, NOTE: 'prefix' },
+        { ID: 3, NOTE: 'seed 3' },
+      ]);
+      expect(receipts()).toHaveLength(before.length + 1);
+      expect(await (await send(retry)).json()).toEqual(returned);
+      expect(receipts()).toHaveLength(before.length + 1);
+      const probe = await start();
+      expect(await probe.json()).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: { NOTE: 'private suffix' },
+      });
+      if (mode === 'runtime') {
+        const closed = await send({ 'x-xtea-record-attempt': randomUUID() }, '3');
+        expect(await closed.json()).toMatchObject({ kind: 'closed', returnCode: '99' });
+        expect(receipts()).toHaveLength(before.length + 1);
+        expect(rows()[2]?.NOTE).toBe('seed 3');
+      }
+    } finally {
+      await page.context().close();
+      await server.close();
+    }
+  });
 
 test('records reads support API-only contexts and report the response text on failure', async ({
   request,

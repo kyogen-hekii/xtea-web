@@ -8,7 +8,68 @@ import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
 import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';
 import { HostAccessPolicy, bindHostProject, presentHostAccess } from './host-access';
 import { HostFeedbackJournal } from './host-feedback';
-import { bindRuntimeOperatorStatements } from './application-table-operator';
+import {
+  bindRuntimeOperatorStatements,
+  classifyTableOperatorConstruction,
+} from './application-table-operator';
+import { ApplicationSessionWorkspaces } from './application-session-workspaces';
+import { WorkspaceExecution } from './application-workspace-execution';
+import type { WorkspaceMergeConflict } from './application-workspace-port';
+export { ApplicationSessionWorkspaces } from './application-session-workspaces';
+type LogoutSessionOutcome = Readonly<{
+  project: string;
+  name: string;
+  status: 'ended' | 'committed-with-issues' | 'conflict' | 'busy' | 'failed' | 'pending';
+  closingScript?: 'ran' | 'failed' | 'not-run';
+  closingScriptFailed?: true;
+  cleanupFailed?: true;
+}>;
+type LogoutSettlement = Readonly<{ complete: boolean; sessions: LogoutSessionOutcome[] }>;
+type WorkspaceListEntry = {
+  client: string;
+  sessionId: string;
+  searchId: string;
+  reader: OwnedListInvocation;
+  ownership: CachedListOwner;
+  operations: Set<string>;
+  readerOperations: Set<string>;
+  retryDeliveries: Map<string, WorkspaceListRetryDelivery>;
+  dispatch: (
+    input: CachedListRequest['query'],
+    operationId: string,
+    ownership: CachedListOwner,
+    retry: { id: string; checkpointId: string } | undefined,
+    remember: boolean,
+  ) => { result: Promise<WorkspaceListReply>; conflict: WorkspaceMergeConflict | undefined };
+  turn?: object;
+  expiry?: ReturnType<typeof setTimeout>;
+  disposal?: Promise<void>;
+};
+
+type WorkspaceListRetryDelivery = {
+  operationId: string;
+  input: CachedListRequest['query'];
+  remember: boolean;
+  conflict: WorkspaceMergeConflict;
+  reply: WorkspaceListReply;
+};
+
+type LogoutState = {
+  remaining: { key: string; client: string; project: string; sessionId: string }[];
+  outcomes: Map<string, LogoutSessionOutcome>;
+  attempts: Map<string, LogoutSettlement>;
+  latest?: LogoutSettlement;
+  settling?: { attempt: string; result: Promise<LogoutSettlement> };
+  releasing?: Promise<number>;
+};
+type WorkspaceRetryAuthority = (
+  request: Readonly<{
+    project: string;
+    client: string;
+    functionId: string;
+    conflict: WorkspaceMergeConflict;
+  }>,
+) => boolean;
 export { HostAccessPolicy, hostPolicySchema } from './host-access';
 export { hostPathWithin, hostPathLexicallyWithin } from './host-path';
 import { HostChooser, type HostChooserInput } from './host-chooser';
@@ -18,7 +79,7 @@ import {
   readWorkspaceFile,
   removeWorkspaceFile,
 } from './workspace-files';
-import { claimExecutionRequest } from './execution-requests';
+import { claimExecutionRequest, executionRequestClaimed } from './execution-requests';
 import {
   consoleDatabases,
   prepareConsoleModules,
@@ -41,6 +102,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import {
   projectIdSchema,
+  autoNumberId,
   applicationSchema,
   editorSystemOf,
   contentPath,
@@ -96,6 +158,9 @@ import {
   applicationSyncRead,
   openSyncAggregateOwner,
   openSyncRecordOwner,
+  type SyncAggregateOutcome,
+  type WorkspaceAggregateRowInput,
+  type WorkspaceAdditionChild,
   type ApplicationSyncRead,
   AggregateFrame,
   writeApplicationRecord,
@@ -127,7 +192,11 @@ import {
   runtimeSession,
   type RuntimeSession,
 } from './application-session';
-import { evaluateLoginScript } from './application-rules';
+import { evaluateLoginScript, loginScriptSources } from './application-rules';
+import { SessionLoginScriptLifecycle } from './application-session-login-script';
+import type { TransactionOwner } from './application-transaction-coordinator';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
+
 import type { SyncReadOwner } from './application-rule-execution';
 import { runtimeLoginAllowed } from './runtime-login-policy';
 import {
@@ -143,6 +212,8 @@ import {
   type TimerExecutionLimits,
 } from './application-execution';
 export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
+
+type ObserveIndependentReceipt = (receipt: WorkspaceIndependentReceipt) => void;
 
 /** Only trusted host adapters receive lifecycle events. Request bodies, function
  * definitions and cookies cannot register an observer. */
@@ -161,8 +232,11 @@ import {
   type CachedListOwner,
   type CachedListReply,
   type CachedListRequest,
+  type WorkspaceListReply,
 } from './application-list-invocation';
+import { workspaceAccounting } from './sqlite-workspace-view';
 import { runtimePreparation, runtimeUserPreparation } from './application-preparation';
+import { getFilterValueMap, saveFilterValues } from './application-filter-history';
 import type { ReportAdapters } from './application-report-text';
 import { defaultReportAdapters } from './application-report-adapters';
 export { defaultReportAdapters, formatReportData } from './application-report-adapters';
@@ -363,7 +437,7 @@ export class ProjectStore {
   }
   private assertBindingIdle(id: string) {
     this.assertAcceptingWork();
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       throw new StorageError('実行中の処理を終了してからサブDBの接続先を変更してください。', 409);
   }
 
@@ -394,13 +468,16 @@ export class ProjectStore {
     );
     bindRuntimeOperatorStatements(db, (message) => {
       authorize();
-      try {
-        this.hostFeedbackJournal.add(project, client, { message });
-      } catch (error) {
-        // Existing notice delivery is best-effort after the statement rolled back.
-        if (!(error instanceof StorageError) || error.status !== 503) throw error;
-      }
+      this.recordStatementNotice(project, client, message);
     });
+  }
+  private recordStatementNotice(project: string, client: string, message: string) {
+    try {
+      this.hostFeedbackJournal.add(project, client, { message });
+    } catch (error) {
+      // Existing notice delivery is best-effort after the statement rolled back.
+      if (!(error instanceof StorageError) || error.status !== 503) throw error;
+    }
   }
   hasHostFeedback(project: string, client: string) {
     return this.hostFeedbackJournal.list(project, client).length > 0;
@@ -421,10 +498,13 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
-  private readonly ownerlessLoginProjects = new Set<string>();
-  /** Host-only 7d registration. No request, user grant or definition selects it. */
-  registerOwnerlessLoginScript(project: string) {
-    this.ownerlessLoginProjects.add(project);
+  private readonly ownerlessLoginProjects = new Map<
+    string,
+    ObserveIndependentReceipt | undefined
+  >();
+  /** Host-only 7d registration; an optional observer receives committed W4 receipts. */
+  registerOwnerlessLoginScript(project: string, observe?: ObserveIndependentReceipt) {
+    this.ownerlessLoginProjects.set(project, observe);
     return () => this.ownerlessLoginProjects.delete(project);
   }
   private readonly authenticatedIdentities = new Set<
@@ -616,7 +696,23 @@ export class ProjectStore {
     this.invalidateListings((entry, key) => entry.project === project && key !== origin);
     scope.observed = change;
   }
-  private invalidateListingCache(project: string, client?: string) {
+  private invalidateListingCache(
+    project: string,
+    client?: string,
+    rebasedOrigin?: CachedListOwner['coordinator'],
+  ) {
+    // Mark the W2 reader, rather than dropping its frozen cursor, retry or
+    // last delivery. A distinct head read below starts a new snapshot.
+    if (this.#workspaceEnabled) {
+      for (const [key, session] of this.sessions) {
+        if (client ? key !== client + ':' + project : !key.endsWith(':' + project)) continue;
+        const workspace = this.sessionWorkspaces.lookup(session.id);
+        if (!workspace || !this.workspaceListSearches.has(workspace.coordinator)) continue;
+        if (workspace.coordinator === rebasedOrigin)
+          this.staleWorkspaceListImages.delete(workspace.coordinator);
+        else this.staleWorkspaceListImages.add(workspace.coordinator);
+      }
+    }
     this.invalidateListings(
       (entry) => entry.project === project && (!client || entry.client === client),
     );
@@ -743,7 +839,7 @@ export class ProjectStore {
     if (errors.length) throw new AggregateError(errors, 'Aggregate disposal failed.');
   }
   private async drainOwners(
-    executions: ScriptExecution[],
+    executions: (ScriptExecution | WorkspaceExecution)[],
     aggregateKeys: string[],
     message: string,
     scope: 'shutdown' | { clientPrefix: string },
@@ -774,6 +870,31 @@ export class ProjectStore {
     if (errors.length) throw new AggregateError(errors, 'Runtime connection disposal failed.');
   }
   private readonly runningProjects = new Set<string>();
+  private readonly workspaceTurns = new Map<string, string>();
+  readonly sessionWorkspaces = new ApplicationSessionWorkspaces();
+  #workspaceEnabled = false;
+  #authorizeWorkspaceRetry?: WorkspaceRetryAuthority;
+  get sessionWorkspaceRootsEnabled() {
+    return this.#workspaceEnabled;
+  }
+  /** Trusted host opt-in, before opening any execution Session. No request can enable it. */
+  enableSessionWorkspaceRoots(authorizeRetry?: WorkspaceRetryAuthority) {
+    if (this.sessions.size || this.runningProjects.size)
+      throw new Error('Enable workspace roots before serving runtime requests.');
+    this.#workspaceEnabled = true;
+    this.#authorizeWorkspaceRetry = authorizeRetry;
+  }
+  private workspaceProjectBusy(project: string) {
+    return (
+      [...this.workspaceTurns.values()].includes(project) ||
+      [...this.workspaceAggregates.values()].some(
+        (entry) => entry.project === project && !entry.owner.ended,
+      )
+    );
+  }
+  private projectBusy(project: string) {
+    return this.runningProjects.has(project) || this.workspaceProjectBusy(project);
+  }
   private shuttingDown = false;
   private assertAcceptingWork() {
     if (this.shuttingDown)
@@ -789,7 +910,7 @@ export class ProjectStore {
       client: string;
       user?: RuntimeUser;
       requestId: string;
-      execution: ScriptExecution;
+      execution: ScriptExecution | WorkspaceExecution;
       finishedAt?: number;
       fingerprint: string;
       /** Host-recorded launch anchor, never a request-supplied parent. */
@@ -907,9 +1028,16 @@ export class ProjectStore {
     };
   }
 
+  /** Keep writes to the asset store out of a switched project's maintenance barrier. */
+  assertAssetMaintenance(id: string) {
+    if (this.#workspaceEnabled && this.projectBusy(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
+  }
+
   /** Explicitly imported project assets only; no access to arbitrary host paths. */
   putContent(id: string, path: string, mime: string, base64: string) {
     this.get(id);
+    this.assertAssetMaintenance(id);
     if (contentPath(path) !== path) throw new StorageError('安全でないコンテンツパスです', 422);
     if (
       !['text/html', 'text/css', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
@@ -971,7 +1099,7 @@ export class ProjectStore {
     this.get(id);
     // Only live-execution asset reads use a committed, read-only snapshot. In
     // particular they must not recover durable numbers into a locked main DB.
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       return readCommittedAssetSnapshot(join(this.directory(id), 'data.sqlite3'));
     return this.withApplication(id, (db) => readAssets(db));
   }
@@ -1202,7 +1330,7 @@ export class ProjectStore {
   }
 
   private withLegacyData<T>(id: string, action: (db: DatabaseSync, bundle: LegacyBundle) => T): T {
-    if (this.runningProjects.has(id))
+    if (this.projectBusy(id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     const bundle = this.legacy(id);
     const file = sqlitePath(join(this.directory(id), 'data.sqlite3'));
@@ -1250,9 +1378,13 @@ export class ProjectStore {
     action: (db: DatabaseSync, initial: ApplicationDefinition) => T,
     allowIdleAggregate = false,
     initialize = true,
+    workspaceRuntime = false,
   ): T {
     this.assertAcceptingWork();
-    if (this.runningProjects.has(id) && !allowIdleAggregate)
+    if (
+      (this.runningProjects.has(id) && !allowIdleAggregate) ||
+      (!workspaceRuntime && this.workspaceProjectBusy(id))
+    )
       throw new StorageError(
         'このプロジェクトは処理の実行・入力待ちです。実行中の処理を完了または中止してください。',
         409,
@@ -1366,14 +1498,20 @@ export class ProjectStore {
   }
 
   application(id: string) {
-    if (this.runningProjects.has(id)) {
+    if (this.projectBusy(id)) {
       const running = [...this.executions.values()].find(
         (entry) =>
           entry.project === id && ['running', 'waiting'].includes(entry.execution.state.status),
       );
       if (running) return structuredClone(running.design);
     }
-    return this.withApplication(id, (db, initial) => applicationState(db, initial));
+    return this.withApplication(
+      id,
+      (db, initial) => applicationState(db, initial),
+      false,
+      !this.workspaceProjectBusy(id),
+      this.#workspaceEnabled,
+    );
   }
   saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
     return this.withApplication(id, (db, initial) =>
@@ -1562,7 +1700,12 @@ export class ProjectStore {
       preparation: ReturnType<typeof runtimePreparation>,
     ) => T,
   ): T {
+    const sessionKey = (client ?? this.localClient) + ':' + id;
+    this.assertNotLoggingOut(client ?? this.localClient);
     this.assertRuntimeClient(client ?? this.localClient);
+    if (this.workspaceTurns.has(sessionKey))
+      throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+    this.assertSessionNotEnding(id, client ?? this.localClient);
     return this.withApplication(
       id,
       (db) => {
@@ -1589,6 +1732,7 @@ export class ProjectStore {
             422,
           );
         if (previous && !reusable) {
+          this.sessionWorkspaces.discard(previous.id);
           this.invalidateListingCache(id, owner);
           this.hostFeedbackJournal.clearClient(id, owner);
         }
@@ -1602,13 +1746,84 @@ export class ProjectStore {
         this.bindStandaloneHostFeedback(db, id, owner);
         // Publish only after the complete request succeeds. Failed reads/writes also discard attributes.
         try {
-          if (!reusable)
-            evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
+          if (!reusable) {
+            const registration = this.#workspaceEnabled
+              ? this.sessionWorkspaces.register(
+                  join(this.directory(id), 'data.sqlite3'),
+                  {
+                    projectId: id,
+                    sessionId: session.id,
+                    definitionId: session.document,
+                    definitionRevision: session.revision,
+                  },
+                  identity.runtime,
+                  (receipt) => {
+                    if (receipt.changedRows) this.invalidateListingCache(id);
+                    this.ownerlessLoginProjects.get(id)?.(receipt);
+                  },
+                )
+              : undefined;
+            if (!registration) {
+              evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
+            } else if (loginScriptSources(active.document).length) {
+              // The request DB closes on return. This idle connection carries only
+              // the retained LoginScript's Session context, not a workspace writer.
+              const loginDb = this.openProjectDatabase(id);
+              const loginState = structuredClone(session);
+              let origin: TransactionOwner | 'startup' = 'startup';
+              const check = () => {
+                this.assertAcceptingWork();
+                authorize?.();
+              };
+              try {
+                bindSession(loginDb, loginState, active.document, preparation);
+                bindTransactionGuard(loginDb, check);
+                this.bindStandaloneHostFeedback(loginDb, id, owner);
+                const lifecycle = new SessionLoginScriptLifecycle(
+                  loginDb,
+                  active.document,
+                  registration.independent(() => origin, check),
+                );
+                registration.login = {
+                  lifecycle,
+                  prepareEnd: (latest, ending) => {
+                    Object.assign(loginState, structuredClone(latest));
+                    origin = ending;
+                  },
+                  close: () => {
+                    try {
+                      lifecycle.discard();
+                    } finally {
+                      closeDatabase(loginDb);
+                    }
+                  },
+                };
+                session.attributes = { ...loginState.attributes };
+              } catch (error) {
+                if (!registration.login) closeDatabase(loginDb);
+                throw error;
+              }
+            }
+          }
           this.invalidatePersistedListings(id, db);
           const result = action(db, session, preparation);
           authorize?.();
+          if (this.#workspaceEnabled)
+            this.sessionWorkspaces.register(
+              join(this.directory(id), 'data.sqlite3'),
+              {
+                projectId: id,
+                sessionId: session.id,
+                definitionId: session.document,
+                definitionRevision: session.revision,
+              },
+              identity.runtime,
+            );
           this.sessions.set(key, session);
           return result;
+        } catch (error) {
+          if (!reusable && this.#workspaceEnabled) this.sessionWorkspaces.discard(session.id);
+          throw error;
         } finally {
           this.invalidatePersistedListings(id, db);
         }
@@ -1616,6 +1831,8 @@ export class ProjectStore {
       [...this.executions.values()].some(
         (entry) => entry.project === id && entry.execution.runtimeIdleAggregate === true,
       ),
+      true,
+      true,
     );
   }
   /** Return a caller-owned snapshot. Mutating it must not poison prepared runtime plans. */
@@ -1636,7 +1853,7 @@ export class ProjectStore {
     preparation: ReturnType<typeof runtimePreparation>;
   } {
     this.assertRuntimeClient(client ?? this.localClient);
-    if (this.runningProjects.has(id)) {
+    if (this.projectBusy(id)) {
       const running = [...this.executions.values()].find(
         (entry) =>
           entry.project === id &&
@@ -1679,16 +1896,397 @@ export class ProjectStore {
       },
     }));
   }
-  endApplicationSession(id: string, client?: string) {
-    this.assertRuntimeClient(client ?? this.localClient);
+  /** Check only the already admitted client/project; never start a Session here. */
+  assertSessionNotEnding(project: string, client: string) {
+    const current = this.sessions.get(client + ':' + project);
+    if (current && this.sessionWorkspaces.lookup(current.id)?.endConflict)
+      throw new StorageError(
+        'セッション終了の競合を解決してください。変更は確定していません。',
+        409,
+      );
+  }
+
+  endApplicationSession(id: string, client: string = this.localClient) {
+    const finish = () => {
+      this.assertNotLoggingOut(client);
+      const { closingScript: _closingScript, ...result } = this.settleApplicationSession(
+        id,
+        client,
+      );
+      return result;
+    };
+    this.assertNotLoggingOut(client);
+    const drain = this.stopIdleSessionTimers(id, client);
+    return drain ? drain.then(finish) : finish();
+  }
+
+  /** T2 owns the timer state machine. Here a finished replay is live only
+   * while its exact Session still owns a wake or hidden tick. An active tick
+   * keeps its turn; only an explicit busy release cancels that continuation. */
+  private stopIdleSessionTimers(project: string, client: string) {
+    if (!this.#workspaceEnabled) return;
+    const key = client + ':' + project;
+    if (this.runningProjects.has(project) || this.workspaceTurns.has(key)) return;
+    const session = this.sessions.get(key);
+    if (!session) return;
+    const timers = [...this.executions.values()].flatMap((entry) =>
+      entry.project === project &&
+      entry.client === client &&
+      entry.active.session.id === session.id &&
+      entry.execution instanceof WorkspaceExecution &&
+      entry.execution.hasDetachedTimer
+        ? [entry.execution]
+        : [],
+    );
+    if (!timers.length) return;
+    this.workspaceTurns.set(key, project);
+    return Promise.allSettled(timers.map((timer) => timer.retireTimers())).then((results) => {
+      this.workspaceTurns.delete(key);
+      if (results.some(({ status }) => status === 'rejected'))
+        throw new StorageError('実行を安全に解除できませんでした。', 503);
+      if (this.sessions.get(key)?.id !== session.id)
+        throw new StorageError('認証セッションが終了しました。', 401);
+    });
+  }
+
+  private settleApplicationSession(id: string, client: string, retryId?: string) {
+    this.assertRuntimeClient(client);
     this.get(id);
-    if (this.runningProjects.has(id))
+    const key = client + ':' + id;
+    const session = this.sessions.get(key);
+    const registration = session && this.sessionWorkspaces.lookup(session.id);
+    const conflict = () =>
+      new StorageError('セッションを終了できません。変更は確定していません。', 409);
+    const blocked = registration?.endConflict;
+    if (blocked && !retryId) throw conflict();
+    if (this.runningProjects.has(id) || this.workspaceTurns.has(key))
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
-    this.invalidateListingCache(id, client ?? this.localClient);
-    this.closeAggregateFrames(id, client ?? this.localClient);
-    this.sessions.delete((client ?? this.localClient) + ':' + id);
-    this.hostFeedbackJournal.clearClient(id, client ?? this.localClient);
-    this.checkLists.delete((client ?? this.localClient) + ':' + id);
+    let closingScriptFailed = false;
+    let closingScript: LogoutSessionOutcome['closingScript'] = 'not-run';
+    let cleanupFailed = false;
+    let durable = false;
+    let changed = false;
+    if (this.#workspaceEnabled && session) {
+      this.assertAcceptingWork();
+      if (!registration) throw new Error('Session workspace registration is missing.');
+      const identity = this.authenticatedContext(id, client);
+      if (
+        session.principalRole !== identity.principalRole ||
+        !isDeepStrictEqual(session.user, identity.user)
+      )
+        throw new StorageError('認証セッションが終了しました。', 401);
+      const { coordinator, login } = registration;
+      let owner: TransactionOwner;
+      let result;
+      if (blocked) {
+        owner = blocked.owner;
+        result = coordinator.retryCheckpoint(
+          owner,
+          retryId!,
+          blocked.conflict,
+          () =>
+            this.#authorizeWorkspaceRetry?.({
+              project: id,
+              client,
+              functionId: '',
+              conflict: blocked.conflict,
+            }) === true && isDeepStrictEqual(identity, this.authenticatedContext(id, client)),
+        );
+        if (result.kind === 'refused') {
+          this.assertRuntimeClient(client);
+          throw conflict();
+        }
+      } else {
+        // W2's idle listing can hold a parked borrow between windows. Return
+        // that borrow without settling SQL before asking for exclusive end.
+        // Active requests were rejected above, and the W2 adapter independently
+        // refuses eviction of an in-flight reader.
+        this.evictWorkspaceList(id, client);
+        this.retireWorkspaceAggregate(key);
+        this.assertRuntimeClient(client);
+        const ending = coordinator.beginEnd(randomUUID());
+        if (ending.kind === 'refused')
+          throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+        if (ending.kind !== 'owned')
+          throw new Error('Session end admission failed.', { cause: ending });
+        owner = ending.owner;
+        result = coordinator.checkpoint(owner, randomUUID(), { kind: 'explicit-end' });
+        if (result.kind === 'refused') this.assertRuntimeClient(client);
+      }
+      if (result.kind === 'merge-conflict') {
+        registration.endConflict = { owner, conflict: result };
+        throw conflict();
+      }
+      registration.endConflict = undefined;
+      if (result.kind === 'committed') {
+        durable = true;
+        changed = result.receipt.changedRows > 0;
+        try {
+          this.assertRuntimeClient(client);
+          login?.prepareEnd(session, owner);
+          if (login) {
+            const close = login.lifecycle.completeEnd(result.receipt);
+            closingScriptFailed = !!close.diagnostic;
+            closingScript = closingScriptFailed ? 'failed' : 'ran';
+          }
+        } catch {
+          closingScriptFailed = true;
+        } finally {
+          if (coordinator.finishEnd(owner).kind !== 'ended') cleanupFailed = true;
+        }
+      } else if (result.kind === 'terminal' && result.receipt) {
+        // Commit succeeded but rebase did not: never start the closing script
+        // on an unadmitted view or report acknowledged writes as rolled back.
+        durable = true;
+        changed = result.receipt.changedRows > 0;
+        cleanupFailed = true;
+      } else {
+        // A failed ending turn may have been disposed by the port. Retire its
+        // VM and metadata, but do not report a committed Session end.
+        this.retireApplicationSession(id, client);
+        throw new Error('Session end checkpoint failed.', { cause: result });
+      }
+    }
+    try {
+      this.retireApplicationSession(id, client);
+    } catch (error) {
+      if (!durable) throw error;
+      cleanupFailed = true;
+    }
+    if (changed) {
+      try {
+        this.invalidateListingCache(id);
+      } catch {
+        cleanupFailed = true;
+      }
+    }
+    return {
+      ended: true as const,
+      ...(closingScriptFailed ? { closingScriptFailed: true as const } : {}),
+      ...(cleanupFailed ? { cleanupFailed: true as const } : {}),
+      closingScript,
+    };
+  }
+
+  #logoutSettlements = new Map<string, LogoutState>();
+
+  workspaceLogoutStatus(authKey: string) {
+    return this.#logoutSettlements.get(authKey)?.latest;
+  }
+
+  /** Auth route only. Raise the barrier and enumerate lifetimes before any
+   * timer drain can yield; serialize settlement and busy release. */
+  async settleAuthenticatedLogout(
+    authKey: string,
+    projectScope?: string,
+    retryId?: string,
+  ): Promise<LogoutSettlement> {
+    this.assertAcceptingWork();
+    if (
+      !this.#workspaceEnabled ||
+      !/^[0-9a-f]{64}$/.test(authKey) ||
+      this.revokedAuthSessions.has(authKey)
+    )
+      throw new StorageError('認証セッションが終了しました。', 401);
+    let state = this.#logoutSettlements.get(authKey);
+    const attempt = retryId ?? 'initial';
+    if (!state) {
+      if (retryId) throw new StorageError('ログアウトを開始してください。', 409);
+      const prefix = `xtea-auth:${authKey}:`;
+      const remaining = [...this.sessions].flatMap(([key, session]) => {
+        if (!key.startsWith(prefix)) return [];
+        const split = key.lastIndexOf(':');
+        const project = key.slice(split + 1);
+        return projectScope && projectScope !== project
+          ? []
+          : [{ key, project, client: key.slice(0, split), sessionId: session.id }];
+      });
+      state = { remaining, outcomes: new Map(), attempts: new Map() };
+      this.#logoutSettlements.set(authKey, state);
+      for (const entry of remaining)
+        state.outcomes.set(entry.key, {
+          project: entry.project,
+          name: this.get(entry.project).name,
+          status: 'pending',
+        });
+    }
+    const prior = state.attempts.get(attempt);
+    if (prior) return prior;
+    if (state.settling?.attempt === attempt) return state.settling.result;
+    if (state.settling || state.releasing) throw new StorageError('ログアウト処理中です。', 409);
+    if (state.attempts.size >= 128) throw new StorageError('確定の再試行回数が上限です。', 409);
+    const result = this.finishAuthenticatedLogout(state, retryId, attempt);
+    state.settling = { attempt, result };
+    try {
+      return await result;
+    } finally {
+      state.settling = undefined;
+    }
+  }
+
+  private async finishAuthenticatedLogout(
+    state: LogoutState,
+    retryId: string | undefined,
+    attempt: string,
+  ): Promise<LogoutSettlement> {
+    for (const entry of state.remaining) {
+      const { key, project, client, sessionId } = entry;
+      const base = state.outcomes.get(key)!;
+      if (
+        base.status === 'ended' ||
+        base.status === 'committed-with-issues' ||
+        base.status === 'failed'
+      )
+        continue;
+      let outcome: LogoutSessionOutcome;
+      if (this.sessions.get(key)?.id !== sessionId) outcome = { ...base, status: 'failed' };
+      else {
+        try {
+          const drain = this.stopIdleSessionTimers(project, client);
+          if (drain) await drain;
+          const end = this.settleApplicationSession(project, client, retryId);
+          outcome = {
+            ...base,
+            status:
+              end.cleanupFailed || end.closingScriptFailed ? 'committed-with-issues' : 'ended',
+            closingScript: end.closingScript,
+            closingScriptFailed: end.closingScriptFailed,
+            cleanupFailed: end.cleanupFailed,
+          };
+        } catch (error) {
+          const conflict = this.sessionWorkspaces.lookup(sessionId)?.endConflict;
+          outcome = {
+            ...base,
+            status: conflict
+              ? 'conflict'
+              : error instanceof StorageError && error.status === 409
+                ? 'busy'
+                : 'failed',
+          };
+        }
+      }
+      state.outcomes.set(key, outcome);
+    }
+    const sessions = [...state.outcomes.values()];
+    const result = {
+      complete: sessions.every(
+        ({ status }) => status === 'ended' || status === 'committed-with-issues',
+      ),
+      sessions,
+    };
+    state.attempts.set(attempt, result);
+    state.latest = result;
+    return result;
+  }
+
+  /** Explicitly abandon only executions belonging to the busy lifetimes of this logout. */
+  async releaseAuthenticatedLogout(authKey: string, projectScope?: string) {
+    const state = this.#logoutSettlements.get(authKey);
+    if (!state || this.revokedAuthSessions.has(authKey)) return 0;
+    if (state.releasing) return state.releasing;
+    if (state.settling) throw new StorageError('ログアウト処理中です。', 409);
+    const release = this.releaseLogoutContinuations(state, projectScope);
+    state.releasing = release;
+    try {
+      return await release;
+    } finally {
+      state.releasing = undefined;
+    }
+  }
+
+  private async releaseLogoutContinuations(state: LogoutState, projectScope?: string) {
+    const releases: Promise<unknown>[] = [];
+    for (const { key, project, client, sessionId } of state.remaining) {
+      if (
+        (projectScope && project !== projectScope) ||
+        state.outcomes.get(key)?.status !== 'busy' ||
+        this.sessions.get(key)?.id !== sessionId
+      )
+        continue;
+      for (const entry of this.executions.values()) {
+        if (
+          entry.project !== project ||
+          entry.client !== client ||
+          entry.active.session.id !== sessionId
+        )
+          continue;
+        if (
+          !entry.finishedAt ||
+          (entry.execution instanceof WorkspaceExecution && entry.execution.hasDetachedTimer)
+        )
+          releases.push(Promise.resolve().then(() => entry.execution.cancel()));
+      }
+      const aggregate = this.workspaceAggregates.get(key);
+      if (aggregate?.sessionId === sessionId && aggregate.reserved())
+        releases.push(
+          Promise.resolve().then(async () => {
+            if (this.workspaceAggregates.get(key) === aggregate)
+              await this.drainWorkspaceAggregate(key, aggregate);
+          }),
+        );
+      const list = this.workspaceLists.get(key);
+      if (list?.sessionId === sessionId && list.turn)
+        releases.push(this.disposeWorkspaceList(key, list));
+      const direct = this.workspaceDirectRecords.get(key);
+      if (direct?.sessionId === sessionId) {
+        this.workspaceDirectRecords.delete(key);
+        for (const owner of direct.functions.values())
+          releases.push(Promise.resolve().then(() => owner.close()));
+      }
+    }
+    const results = await Promise.allSettled(releases);
+    if (results.some((result) => result.status === 'rejected'))
+      throw new StorageError('実行を安全に解除できませんでした。', 503);
+    return results.length;
+  }
+
+  private isLoggingOut(client: string) {
+    const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
+    return key !== undefined && this.#logoutSettlements.has(key);
+  }
+
+  private assertNotLoggingOut(client: string) {
+    if (this.isLoggingOut(client))
+      throw new StorageError('ログアウトのため実行を停止しました。', 409);
+  }
+
+  private retireApplicationSession(id: string, client: string) {
+    const key = client + ':' + id;
+    this.evictWorkspaceList(id, client);
+    const session = this.sessions.get(key);
+    const registration = session && this.sessionWorkspaces.lookup(session.id);
+    if (registration) {
+      // An acknowledged end must never leave stale Session metadata available,
+      // even when disposing a cache or the engine fails.
+      const cache = this.ownedListingCache.get(registration.coordinator);
+      this.ownedListingCache.delete(registration.coordinator);
+      this.ownedListingSearches.delete(registration.coordinator);
+      const failures: unknown[] = [];
+      for (const dispose of [
+        () => cache?.reader.close(),
+        () => this.sessionWorkspaces.discard(session!.id),
+        () => this.invalidateListingCache(id, client),
+        () => this.closeAggregateFrames(id, client),
+      ]) {
+        try {
+          dispose();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      this.sessions.delete(key);
+      this.workspaceDirectRecords.delete(key);
+      this.hostFeedbackJournal.clearClient(id, client);
+      this.checkLists.delete(key);
+      if (failures.length) throw new AggregateError(failures, 'Session disposal failed.');
+    } else {
+      this.invalidateListingCache(id, client);
+      this.closeAggregateFrames(id, client);
+      this.sessions.delete(key);
+      this.workspaceDirectRecords.delete(key);
+      this.hostFeedbackJournal.clearClient(id, client);
+      this.checkLists.delete(key);
+    }
   }
   startExecution(
     id: string,
@@ -1706,7 +2304,7 @@ export class ProjectStore {
     const authorize = this.executionAuthorization(id, client);
     const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
     for (const [key, entry] of this.executions) {
-      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.executions.delete(key);
+      if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.expireExecution(key);
       else if (
         entry.project === id &&
         entry.client === client &&
@@ -1716,10 +2314,12 @@ export class ProjectStore {
           throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
-        return entry.execution.nextState();
+        return entry.execution instanceof WorkspaceExecution
+          ? entry.execution.replayStart()
+          : entry.execution.nextState();
       }
     }
-    if (this.runningProjects.has(id))
+    if (this.runningProjects.has(id) || this.workspaceTurns.has(client + ':' + id))
       throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
     if ([...this.executions.values()].filter((entry) => !entry.finishedAt).length >= 100)
       throw new StorageError(
@@ -1751,6 +2351,144 @@ export class ProjectStore {
       throw new StorageError('この経路で起動できる機能がありません。', 422);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
+    if (this.#workspaceEnabled) {
+      const fn = active.document.functions.find(({ id }) => id === functionId)!;
+      const identity = this.authenticatedContext(id, client);
+      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310', 'XF390'].includes(fn.type))
+        throw new StorageError('この機能はワークスペース実行に未対応です。', 422);
+      const registration = this.sessionWorkspaces.lookup(session.id);
+      if (!registration) throw new Error('Authenticated Session has no workspace registration.');
+      const { coordinator } = registration;
+      // The projection can retain a physical scope. Return an idle offer
+      // before borrowing the Session for a new root; live approvals were
+      // refused above. The old frame never authorizes a subsequent write.
+      const idleAggregate = this.workspaceAggregates.get(sessionKey);
+      if (idleAggregate && !idleAggregate.owner.ended) this.retireWorkspaceAggregate(sessionKey);
+      // A displayed list can likewise keep a physical cursor between windows.
+      // Active/conflicted reads were refused before reaching this handoff.
+      if (this.workspaceLists.get(sessionKey)?.reader.needsReturn)
+        this.evictWorkspaceList(id, client);
+      const appliedGeneration = this.hostFeedbackGenerations.get(id);
+      const authorizeWorkspace = () => {
+        this.assertAcceptingWork();
+        this.assertRuntimeClient(client);
+        authorize?.();
+        if (
+          this.sessions.get(sessionKey)?.id !== session.id ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(id, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+      };
+      const authorizeTimer = () => {
+        authorizeWorkspace();
+        const current = this.authorizationDefinition(id);
+        if (
+          this.hostFeedbackGenerations.get(id) !== appliedGeneration ||
+          current.revision !== active.revision ||
+          current.document.id !== active.document.id
+        )
+          throw new StorageError('実行定義が変更されています。', 409);
+      };
+      const execution = new WorkspaceExecution(
+        {
+          ...{
+            independentOperators: registration.independent,
+            assertAggregateOffer: (rows: Parameters<typeof registration.assertOffer>[0]) => {
+              if (!registration.assertOffer(rows))
+                throw new StorageError('明細の版が変更されています。', 409);
+            },
+            nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
+              registration.login.lifecycle,
+            ),
+          },
+          document: active.document,
+          coordinator,
+          reports: true,
+          consoleClock: {
+            now: this.timerClock,
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          bindDetachedTimer: (view) => {
+            authorizeWorkspace();
+            bindSession(view, this.sessions.get(sessionKey)!, active.document, preparation);
+            bindTransactionGuard(view, authorizeWorkspace);
+          },
+          classifyOperator: classifyTableOperatorConstruction,
+          authorize: (phase, functionId, conflict) => {
+            if (phase === 'timer') authorizeTimer();
+            else authorizeWorkspace();
+            if (
+              phase === 'retry' &&
+              (!conflict ||
+                this.#authorizeWorkspaceRetry?.({ project: id, client, functionId, conflict }) !==
+                  true)
+            )
+              throw new StorageError('確定の再試行は許可されていません。', 401);
+          },
+          bindRoot: (view) => {
+            bindSession(view, session, active.document, preparation);
+            bindTransactionGuard(view, authorizeWorkspace);
+          },
+        },
+        functionId,
+        input.parameters,
+        (state) => {
+          this.workspaceTurns.delete(sessionKey);
+          if (this.sessions.get(sessionKey)?.id === session.id && !this.shuttingDown)
+            this.sessions.set(sessionKey, session);
+          this.finishExecution(state.id);
+        },
+        (receipt) => {
+          if (receipt.changedRows) this.invalidateListingCache(id);
+        },
+        () => {
+          authorizeWorkspace();
+          if (
+            this.isLoggingOut(client) ||
+            this.workspaceTurns.has(sessionKey) ||
+            this.runningProjects.has(id)
+          )
+            return;
+          this.workspaceTurns.set(sessionKey, id);
+          return () => this.workspaceTurns.delete(sessionKey);
+        },
+        (acknowledgeDisposal) => {
+          const executionId = execution.state.id;
+          const entry = this.executions.get(executionId);
+          if (!entry?.finishedAt || Date.now() - entry.finishedAt <= 600000) return;
+          if (acknowledgeDisposal) {
+            // Keep the final acknowledgement available to the HTTP projector.
+            // Old start/reply history remains expired.
+            entry.finishedAt = Date.now();
+            setTimeout(() => this.expireExecution(executionId), 600001).unref();
+          } else this.expireExecution(executionId);
+        },
+      );
+      execution.observer = this.executionFrameObserver(
+        { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
+        !!authorize,
+      );
+      claimExecutionRequest(
+        join(this.directory(id), '.execution-requests.sqlite3'),
+        client,
+        session.user?.ID,
+        input.requestId,
+      );
+      this.executions.set(execution.state.id, {
+        project: id,
+        client,
+        user: session.user,
+        requestId: input.requestId,
+        execution,
+        fingerprint,
+        authorityRoot: functionId,
+        aggregateOwned: false,
+        active,
+        design,
+      });
+      this.workspaceTurns.set(sessionKey, id);
+      return execution.start();
+    }
     let publishedBaseline = structuredClone(session);
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
       this.checkLists.set(sessionKey, { sessionId: session.id, dialog: new CheckList() });
@@ -1848,7 +2586,7 @@ export class ProjectStore {
       // A borrowed child and its retained parent share the same SQL owner. Do
       // not let the parent reuse a connection whose child failed to dispose.
       const owner = entry.execution.state.aggregateOwner;
-      if (owner) {
+      if (owner && entry.execution instanceof ScriptExecution) {
         const key = this.aggregateFrameKey(
           entry.project,
           entry.client,
@@ -1867,7 +2605,16 @@ export class ProjectStore {
     }
     entry.finishedAt = Date.now();
     // Reclaim replay graphs/VM state even if no subsequent request arrives.
-    setTimeout(() => this.executions.delete(executionId), 600001).unref();
+    setTimeout(() => this.expireExecution(executionId), 600001).unref();
+  }
+  private expireExecution(executionId: string) {
+    const entry = this.executions.get(executionId);
+    if (!entry?.finishedAt || Date.now() - entry.finishedAt <= 600000) return;
+    if (entry.execution instanceof WorkspaceExecution && entry.execution.hasDetachedTimer) {
+      entry.execution.expireReplayHistory();
+      return;
+    }
+    this.executions.delete(executionId);
   }
   private execution(id: string, executionId: string, client: string = this.localClient) {
     this.assertRuntimeClient(client);
@@ -1877,16 +2624,20 @@ export class ProjectStore {
       !entry ||
       entry.project !== id ||
       entry.client !== client ||
+      (entry.execution instanceof WorkspaceExecution &&
+        this.sessions.get(client + ':' + id)?.id !== entry.active.session.id) ||
       !isDeepStrictEqual(entry.user, this.authenticatedUser(id, client))
     )
       throw new StorageError('実行中の処理が見つかりません。', 404);
     if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) {
-      this.executions.delete(executionId);
-      throw new StorageError(
-        '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
-        404,
-      );
+      this.expireExecution(executionId);
+      if (!this.executions.has(executionId))
+        throw new StorageError(
+          '処理の有効時間が終了しました。再実行前に保存済みデータを確認してください。',
+          404,
+        );
     }
+    if (entry.execution instanceof WorkspaceExecution) entry.execution.assertPresentation();
     return entry.execution;
   }
   /** Host-only check of a live retained execution. A request-supplied run ID is
@@ -1908,7 +2659,17 @@ export class ProjectStore {
       return undefined;
     const owner = entry.execution.state.aggregateOwner;
     let aggregateOwner: { functionId: string; frameId: string } | undefined;
-    if (owner) {
+    if (owner && entry.execution instanceof WorkspaceExecution) {
+      const parent = this.workspaceAggregates.get(client + ':' + id);
+      if (
+        !parent ||
+        parent.functionId !== owner.functionId ||
+        parent.sessionId !== entry.active.session.id ||
+        !parent.owner.ownsAddition(entry.execution)
+      )
+        return undefined;
+      aggregateOwner = { functionId: owner.functionId, frameId: parent.frameId };
+    } else if (owner) {
       const parent = this.aggregateFrames.get(
         this.aggregateFrameKey(id, client, owner.functionId, owner.key),
       );
@@ -1917,6 +2678,7 @@ export class ProjectStore {
         parent.expires < Date.now() ||
         parent.frame.snapshot.definitionRevision !== entry.active.revision ||
         !isDeepStrictEqual(parent.sessionBaseline.user, entry.user) ||
+        !(entry.execution instanceof ScriptExecution) ||
         !aggregateRowAddition(parent.frame).ownsExecution(entry.execution)
       )
         return undefined;
@@ -1973,6 +2735,30 @@ export class ProjectStore {
     if (!session) return undefined;
     const user = this.authenticatedUser(id, client);
     const candidates: { execution: ExecutionState; revision: number; definitionTag: string }[] = [];
+    const workspace = this.workspaceAggregates.get(client + ':' + id);
+    const child = workspace?.owner.terminalAddition();
+    const run = child && this.executions.get(child.state.id);
+    if (
+      child &&
+      workspace?.sessionId === session.id &&
+      run?.execution === child &&
+      run?.finishedAt &&
+      Date.now() - run.finishedAt <= 600000 &&
+      run.aggregateOwned &&
+      run.client === client &&
+      run.project === id &&
+      run.authorityRoot === workspace.functionId &&
+      run.active.session.id === session.id &&
+      isDeepStrictEqual(run.user, user)
+    ) {
+      candidates.push({
+        execution: child.snapshot(),
+        revision: run.active.revision,
+        definitionTag: createHash('sha256')
+          .update(JSON.stringify(run.active.document))
+          .digest('hex'),
+      });
+    }
     for (const [key, parent] of this.aggregateFrames) {
       if (
         parent.project !== id ||
@@ -2022,48 +2808,59 @@ export class ProjectStore {
     // Install the barrier before the first await, including for already-admitted
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
+    const prefix = `xtea-auth:${sessionKey}:`;
+    if (this.#workspaceEnabled)
+      for (const [key, session] of this.sessions)
+        if (key.startsWith(prefix))
+          this.sessionWorkspaces.lookup(session.id)?.coordinator.fenceForRevocation();
+    this.#logoutSettlements.delete(sessionKey);
     this.hostFeedbackJournal.clearAuthentication(`xtea-auth:${sessionKey}:`);
     const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
     for (const job of consoles) job.controller.abort();
     const consoleDrain = Promise.allSettled(consoles.map((job) => job.work));
     const limitReached = this.revokedAuthSessions.size > 50000;
-    const prefix = `xtea-auth:${sessionKey}:`;
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );
     // Synchronous HTTP readers have no pending guest turn: release their VMs,
     // snapshots and connections before awaiting native-owner/console drains.
-    let listingFailure: unknown;
+    const failures: unknown[] = [];
     try {
       this.invalidateListings((entry) => entry.client.startsWith(prefix));
     } catch (error) {
-      listingFailure = error;
+      failures.push(error);
     }
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
-    try {
-      await Promise.all([
-        consoleDrain,
-        this.drainOwners(
-          owned.map(([, entry]) => entry.execution),
-          frames.map(([key]) => key),
-          '認証セッションが終了したため処理を中止しました。',
-          { clientPrefix: prefix },
-        ),
-      ]);
-    } finally {
-      this.hostFeedbackJournal.clearAuthentication(prefix);
-      for (const [id] of owned) this.executions.delete(id);
-      for (const key of this.sessions.keys())
-        if (key.startsWith(prefix)) {
-          this.sessions.delete(key);
-        }
-      for (const key of this.checkLists.keys())
-        if (key.startsWith(prefix)) this.checkLists.delete(key);
+    const drained = await Promise.allSettled([
+      consoleDrain,
+      this.closeWorkspaceDirectRecords(prefix),
+      this.drainWorkspaceLists(prefix),
+      Promise.resolve().then(() => this.drainWorkspaceAggregates(prefix)),
+      this.drainOwners(
+        owned.map(([, entry]) => entry.execution),
+        frames.map(([key]) => key),
+        '認証セッションが終了したため処理を中止しました。',
+        { clientPrefix: prefix },
+      ),
+    ]);
+    for (const result of drained) if (result.status === 'rejected') failures.push(result.reason);
+    this.hostFeedbackJournal.clearAuthentication(prefix);
+    for (const [id] of owned) this.executions.delete(id);
+    for (const [key, session] of this.sessions) {
+      if (!key.startsWith(prefix)) continue;
+      this.sessions.delete(key);
+      try {
+        this.sessionWorkspaces.discard(session.id);
+      } catch (error) {
+        failures.push(error);
+      }
     }
-    if (listingFailure) throw listingFailure;
-    // Capacity failure blocks new auth admission, but must not skip retirement
-    // of the very owner whose barrier filled the registry.
-    if (limitReached) throw new Error('Revoked session limit reached.');
+    for (const key of this.checkLists.keys())
+      if (key.startsWith(prefix)) this.checkLists.delete(key);
+    if (limitReached) failures.push(new Error('Revoked session limit reached.'));
+    if (failures.length === 1) throw failures[0];
+    if (failures.length)
+      throw new AggregateError(failures, 'Authentication Session disposal failed.');
   }
   /** Graceful shutdown cancels live owners and awaits rollback/connection disposal. */
   async closeExecutions() {
@@ -2082,10 +2879,13 @@ export class ProjectStore {
     for (const job of consoles) job.controller.abort();
     const results = await Promise.allSettled([
       Promise.allSettled(consoles.map((job) => job.work)), // console cancellation is reported by its job
+      this.closeWorkspaceDirectRecords(),
+      this.drainWorkspaceLists(),
+      Promise.resolve().then(() => this.drainWorkspaceAggregates()),
       ...ownedLists.map(async ([coordinator, entry]) => {
         await entry.inFlight?.catch(() => {});
-        entry.reader.close();
         this.ownedListingCache.delete(coordinator);
+        entry.reader.close();
       }),
       this.drainOwners(
         [...this.executions.values()].map((entry) => entry.execution),
@@ -2097,6 +2897,12 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
+    if (this.#workspaceEnabled) this.sessions.clear();
+    try {
+      this.sessionWorkspaces.close();
+    } catch (error) {
+      failures.push(error);
+    }
     if (failures.length === 1) throw failures[0];
     if (failures.length) throw new AggregateError(failures, 'Runtime connection disposal failed.');
   }
@@ -2114,7 +2920,7 @@ export class ProjectStore {
       this.sessions.get(client + ':' + id)?.id !== entry.active.session.id
     ) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000)
-        this.executions.delete(executionId);
+        this.expireExecution(executionId);
       throw new StorageError('出力ファイルが見つかりません。', 404);
     }
     return execution.output(outputId);
@@ -2162,8 +2968,41 @@ export class ProjectStore {
     }
     return result;
   }
+  retryExecutionCheckpoint(
+    id: string,
+    executionId: string,
+    input: { checkpointId: string; retryId: string },
+    client?: string,
+  ) {
+    const execution = this.execution(id, executionId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('確定要求が見つかりません。', 404);
+    return execution.retryCheckpoint(input.checkpointId, input.retryId);
+  }
   replyExecution(id: string, executionId: string, input: ExecutionReply, client?: string) {
     return this.execution(id, executionId, client).reply(input);
+  }
+  workspaceExecutionQuery(id: string, runId: string, stepId: string, client?: string) {
+    const execution = this.execution(id, runId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('この検索要求は終了しています。', 409);
+    const functionId = execution.queryFunction(stepId);
+    return {
+      functionId,
+      page: (query: Parameters<WorkspaceExecution['queryPage']>[1]) =>
+        execution.queryPage(stepId, query),
+    };
+  }
+  replyWorkspaceAggregate(
+    id: string,
+    runId: string,
+    input: import('./application-workspace-execution').WorkspaceReply,
+    client?: string,
+  ) {
+    const execution = this.execution(id, runId, client);
+    if (!(execution instanceof WorkspaceExecution))
+      throw new StorageError('この入力要求は終了しています。', 409);
+    return execution.reply(input);
   }
   queryExecution(
     id: string,
@@ -2289,6 +3128,384 @@ export class ProjectStore {
       }
     });
   }
+  private readonly workspaceLists = new Map<string, WorkspaceListEntry>();
+  private readonly staleWorkspaceListImages = new WeakSet<CachedListOwner['coordinator']>();
+  private readonly workspaceListSearches = new WeakMap<
+    CachedListOwner['coordinator'],
+    Set<string>
+  >();
+
+  /** Real HTTP listing admission uses the same registry as retained roots. */
+  async applicationWorkspaceList(
+    project: string,
+    client: string,
+    fn: string,
+    query: Parameters<typeof applicationList>[2],
+    operationId: string,
+    retry: { id: string; checkpointId: string } | undefined,
+    authorizeFunction: () => void,
+  ) {
+    if (!this.#workspaceEnabled) return;
+    this.assertAcceptingWork();
+    this.assertNotLoggingOut(client);
+    this.assertSessionNotEnding(project, client);
+    this.assertRuntimeClient(client);
+    const key = client + ':' + project;
+    const identity = this.authenticatedContext(project, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    authorizeFunction();
+    const { refresh, remember, sort, ...rest } = query;
+    const input = { ...rest, ...(sort ? { sort } : {}) };
+    const rememberSearch = !!refresh && (remember === true || remember === 'true');
+    const searchId = JSON.stringify([
+      fn,
+      refresh ?? null,
+      refresh === undefined
+        ? { ...input, offset: undefined, more: undefined, readAll: undefined }
+        : null,
+    ]);
+    if (
+      !operationId ||
+      operationId.length > 256 ||
+      (retry &&
+        (!retry.id ||
+          retry.id.length > 256 ||
+          !retry.checkpointId ||
+          retry.checkpointId.length > 256))
+    )
+      throw new StorageError('一覧の操作IDを確認してください。', 422);
+    let entry = this.workspaceLists.get(key);
+    if (entry) {
+      const active = this.authorizationDefinition(project);
+      const bound = entry.ownership.coordinator.session;
+      if (
+        active.document.id !== bound.definitionId ||
+        active.revision !== bound.definitionRevision
+      ) {
+        this.evictWorkspaceList(project, client);
+        entry = undefined;
+        if (retry || query.more !== undefined || Number(query.offset ?? 0) !== 0)
+          throw new StorageError('一覧の定義が変更されました。再検索してください。', 409);
+      }
+    }
+    const matching =
+      entry &&
+      entry.sessionId === this.sessions.get(key)?.id &&
+      entry.searchId === searchId &&
+      entry.reader.functionId === fn
+        ? entry
+        : undefined;
+    const stale = () => new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+    if (matching && retry) {
+      const saved = matching.retryDeliveries.get(retry.id);
+      if (saved) {
+        if (
+          saved.operationId !== operationId ||
+          saved.remember !== rememberSearch ||
+          saved.conflict.checkpoint.checkpointId !== retry.checkpointId ||
+          !isDeepStrictEqual(saved.input, input)
+        )
+          throw stale();
+        matching.ownership.authorize(fn);
+        this.authorizeWorkspaceListRetry(project, client, fn, saved.conflict);
+        return structuredClone(saved.reply);
+      }
+      if (matching.retryDeliveries.size >= 10_000)
+        throw new StorageError('一覧の操作数が上限を超えました。', 409);
+    }
+    if (matching?.operations.has(operationId) && !matching.readerOperations.has(operationId))
+      throw stale();
+    const renew =
+      matching &&
+      this.staleWorkspaceListImages.has(matching.ownership.coordinator) &&
+      !matching.operations.has(operationId) &&
+      !matching.turn &&
+      !matching.reader.workspacePending &&
+      !retry &&
+      query.more === undefined &&
+      !query.readAll &&
+      Number(query.offset ?? 0) === 0
+        ? matching
+        : undefined;
+    if (!matching || renew) {
+      if (
+        retry ||
+        query.more !== undefined ||
+        Number(query.offset ?? 0) !== 0 ||
+        entry?.reader.workspacePending
+      )
+        throw new StorageError('続きの読取位置が変わりました。再検索してください。', 409);
+      const admission = this.withRuntime(project, client, (db, session, preparation) => ({
+        document: runtimeApplication(db).document,
+        session,
+        preparation,
+      }));
+      const { document, session, preparation } = admission;
+      const definition = document.functions.find(({ id }) => id === fn);
+      if (!definition || !['XF100', 'XF110'].includes(definition.type)) return;
+      const registration = this.sessionWorkspaces.lookup(session.id)!;
+      const { coordinator } = registration;
+      let seen = this.workspaceListSearches.get(coordinator);
+      if (!entry && this.workspaceLists.size >= 8 && !seen?.has(searchId)) {
+        // Reclaim only a finished reader under pressure. Do not evict a parked
+        // continuation or release another root's reservation.
+        for (const [oldKey, old] of this.workspaceLists) {
+          if (
+            old.turn ||
+            old.reader.workspacePending ||
+            old.reader.needsReturn ||
+            this.workspaceTurns.has(oldKey)
+          )
+            continue;
+          old.reader.close();
+          clearTimeout(old.expiry);
+          this.workspaceLists.delete(oldKey);
+          break;
+        }
+      }
+      if (
+        (!renew && (seen?.has(searchId) || (seen?.size ?? 0) >= 1000)) ||
+        (!entry && this.workspaceLists.size >= 8)
+      )
+        throw new StorageError(
+          '一覧の保持期間が終了しました。新しい検索で読み直してください。',
+          409,
+        );
+      const operations = renew?.operations ?? new Set<string>();
+      const retryDeliveries =
+        renew?.retryDeliveries ?? new Map<string, WorkspaceListRetryDelivery>();
+      if (operations.size >= 10_000)
+        throw new StorageError('一覧の操作数が上限を超えました。', 409);
+      if (this.staleWorkspaceListImages.has(coordinator)) {
+        this.refreshWorkspaceListImage(coordinator, project, client);
+        this.staleWorkspaceListImages.delete(coordinator);
+      } else if (entry) this.evictWorkspaceList(project, client);
+      if (!seen) this.workspaceListSearches.set(coordinator, (seen = new Set()));
+      seen.add(searchId);
+      const authorize = () => {
+        this.assertAcceptingWork();
+        this.assertRuntimeClient(client);
+        if (
+          this.sessions.get(key)?.id !== session.id ||
+          this.sessionWorkspaces.lookup(session.id) !== registration ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+      };
+      // Retry admission is synchronous, before the reader yields its delivery.
+      // Export only trusted conflict provenance and the reply, not the old VM.
+      let admittedConflict: WorkspaceMergeConflict | undefined;
+      const reader = new OwnedListInvocation(
+        coordinator,
+        fn,
+        input,
+        Number(definition.attributes.InitialReadCount ?? 0) > 0 ? {} : undefined,
+        registration.independent,
+        {
+          bindView: (view) => {
+            authorize();
+            bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindTransactionGuard(view, authorize);
+          },
+          authorizeRetry: (conflict) => {
+            this.authorizeWorkspaceListRetry(project, client, fn, conflict);
+            admittedConflict = conflict;
+          },
+          onReceipt: (receipt) => {
+            // This checkpoint has already replaced the originating SQL image.
+            if (receipt.changedRows) this.invalidateListingCache(project, undefined, coordinator);
+            else this.staleWorkspaceListImages.delete(coordinator);
+          },
+          onNativeClose: (returnCode) =>
+            registration.login?.lifecycle.observeFunctionClose({ functionId: fn, returnCode }),
+          onDiagnostic: (message) => {
+            authorize();
+            try {
+              this.hostFeedbackJournal.add(project, client, { message });
+            } catch (error) {
+              if (!(error instanceof StorageError) || error.status !== 503) throw error;
+            }
+          },
+          history: (owner, values) => {
+            if (!document.attributes.UserFilterValueTable || definition.type !== 'XF100') return {};
+            const result = coordinator.independentTurn(owner, (origin) =>
+              registration.port.inspectIndependent(
+                coordinator.session,
+                origin,
+                authorize,
+                (db, active) => {
+                  bindSession(db, this.sessions.get(key)!, active);
+                  if (!values) return getFilterValueMap(db, active, fn);
+                  const activeFn = active.functions.find(({ id }) => id === fn)!;
+                  const table = active.tables.find(({ id }) => id === activeFn.table)!;
+                  saveFilterValues(db, active, table, activeFn, values);
+                  return {};
+                },
+              ),
+            );
+            if (result.kind !== 'inspected') {
+              if (result.kind === 'terminal' && result.fault?.kind === 'failed')
+                throw result.fault.cause;
+              throw new StorageError('検索履歴を利用できません。', 409);
+            }
+            return result.value;
+          },
+        },
+      );
+      entry = {
+        client,
+        sessionId: session.id,
+        searchId,
+        reader,
+        operations,
+        readerOperations: new Set(),
+        retryDeliveries,
+        dispatch: (input, operationId, ownership, retry, remember) => {
+          admittedConflict = undefined;
+          const result = reader.workspaceQuery(input, operationId, ownership, retry, remember);
+          const conflict = admittedConflict;
+          admittedConflict = undefined;
+          return { result, conflict };
+        },
+        ownership: { coordinator, authorize, currentView: () => registration.view },
+      };
+      this.workspaceLists.set(key, entry);
+    } else entry = matching;
+    const { reader, ownership } = entry;
+    if (!entry.operations.has(operationId) && entry.operations.size >= 10_000)
+      throw new StorageError('一覧の操作数が上限を超えました。', 409);
+    if (!reader.workspacePending) {
+      if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
+        throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+      clearTimeout(entry.expiry);
+      entry.turn = {};
+      this.workspaceTurns.set(key, project);
+    }
+    const turn = entry.turn;
+    entry.operations.add(operationId);
+    entry.readerOperations.add(operationId);
+    try {
+      const { result, conflict } = entry.dispatch(
+        input,
+        operationId,
+        {
+          ...ownership,
+          authorize: () => {
+            ownership.authorize(fn);
+            authorizeFunction();
+          },
+        },
+        retry,
+        rememberSearch,
+      );
+      const reply = await result;
+      if (retry && conflict && !entry.retryDeliveries.has(retry.id)) {
+        entry.retryDeliveries.set(retry.id, {
+          operationId,
+          input: structuredClone(input),
+          remember: rememberSearch,
+          conflict,
+          reply: structuredClone(reply),
+        });
+      }
+      return reply;
+    } finally {
+      if (turn && entry.turn === turn && !reader.workspacePending) {
+        entry.turn = undefined;
+        this.workspaceTurns.delete(key);
+        if (!reader.needsReturn && this.workspaceLists.get(key) === entry) {
+          const completed = entry;
+          completed.expiry = setTimeout(() => {
+            if (
+              this.workspaceLists.get(key) === completed &&
+              !completed.turn &&
+              !reader.workspacePending &&
+              !reader.needsReturn
+            ) {
+              reader.close();
+              this.workspaceLists.delete(key);
+            }
+          }, 300000).unref();
+        }
+      }
+    }
+  }
+
+  private authorizeWorkspaceListRetry(
+    project: string,
+    client: string,
+    functionId: string,
+    conflict: WorkspaceMergeConflict,
+  ) {
+    if (this.#authorizeWorkspaceRetry?.({ project, client, functionId, conflict }) !== true)
+      throw new StorageError('確定の再試行は許可されていません。', 401);
+  }
+
+  /** The workspace's business-write ledger is transactional and backs its
+   * audit/version merge. It excludes writes undone by a statement savepoint
+   * and independently mirrored numbering; total_changes() includes both. */
+  private refreshWorkspaceListImage(
+    coordinator: CachedListOwner['coordinator'],
+    project: string,
+    client: string,
+  ) {
+    const stale = () =>
+      new StorageError('一覧を更新できません。保留中の変更を確定または取消してください。', 409);
+    const loan = coordinator.borrow(randomUUID());
+    if (loan.kind !== 'owned') throw stale();
+    let returned: ReturnType<typeof coordinator.retire>;
+    let count;
+    try {
+      count = coordinator.manual(loan.owner, workspaceAccounting);
+    } finally {
+      returned = coordinator.retire(loan.owner);
+    }
+    if (returned.kind !== 'returned' || count !== 0n) throw stale();
+    this.evictWorkspaceList(project, client);
+    const fresh = coordinator.borrow(randomUUID());
+    if (fresh.kind !== 'owned') throw stale();
+    const result = coordinator.rewind(fresh.owner);
+    if (result.kind !== 'rewound')
+      throw new Error('Workspace list snapshot refresh failed.', { cause: result });
+    if (coordinator.retire(fresh.owner).kind !== 'returned') throw stale();
+  }
+
+  /** Host eviction returns the parked list borrow, not the Session workspace. */
+  evictWorkspaceList(project: string, client: string) {
+    const key = client + ':' + project;
+    const entry = this.workspaceLists.get(key);
+    if (!entry) return;
+    if (entry.reader.workspacePending) throw new StorageError('一覧を読取中です。', 409);
+    entry.reader.close();
+    clearTimeout(entry.expiry);
+    this.workspaceLists.delete(key);
+  }
+
+  private disposeWorkspaceList(key: string, entry: WorkspaceListEntry) {
+    return (entry.disposal ??= (async () => {
+      clearTimeout(entry.expiry);
+      await entry.reader.disposeWorkspace();
+      if (this.workspaceLists.get(key) === entry) {
+        this.workspaceLists.delete(key);
+        if (entry.turn) this.workspaceTurns.delete(key);
+      }
+    })());
+  }
+
+  private async drainWorkspaceLists(prefix?: string) {
+    const results = await Promise.allSettled(
+      [...this.workspaceLists].flatMap(([key, entry]) =>
+        prefix === undefined || entry.client.startsWith(prefix)
+          ? [this.disposeWorkspaceList(key, entry)]
+          : [],
+      ),
+    );
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length) throw new AggregateError(failures, 'Workspace list disposal failed.');
+  }
+
   /** Host-owned positive-block reader. It retains only the VM/position and the
    * last delivery; neither the public list cache nor the 7a cache is consulted. */
   openApplicationListBypassOnOwner(
@@ -2427,6 +3644,368 @@ export class ProjectStore {
       throw new StorageError('同期読取のプロジェクトが一致しません。', 409);
     return applicationSyncRead(ownership, request);
   }
+  private readonly workspaceAggregates = new Map<
+    string,
+    {
+      client: string;
+      functionId: string;
+      sessionId: string;
+      owner: Extract<ReturnType<typeof openSyncAggregateOwner>, { kind: 'read' }>['value'];
+      project: string;
+      frameId: string;
+      release: () => void;
+      reserved: () => boolean;
+      perform: (action: () => SyncAggregateOutcome) => SyncAggregateOutcome;
+      preview: (
+        input: WorkspaceAggregateRowInput,
+      ) => ReturnType<ProjectStore['previewAggregateRow']>;
+      add: (
+        input: AggregateAdditionInput,
+        attempt: string,
+      ) => ReturnType<
+        Extract<ReturnType<typeof openSyncAggregateOwner>, { kind: 'read' }>['value']['add']
+      >;
+      child: () => WorkspaceExecution | undefined;
+      expiry: ReturnType<typeof setTimeout>;
+      document: ModelDocument;
+      fn: ModelDocument['functions'][number];
+    }
+  >();
+
+  workspaceAggregate(project: string, client: string, fn: string) {
+    this.assertAcceptingWork();
+    this.assertNotLoggingOut(client);
+    this.assertSessionNotEnding(project, client);
+    this.authenticatedContext(project, client);
+    const key = client + ':' + project;
+    const entry = this.workspaceAggregates.get(key);
+    if (!entry || entry.functionId !== fn || this.sessions.get(key)?.id !== entry.sessionId) return;
+    return entry;
+  }
+
+  openWorkspaceAggregate(
+    project: string,
+    client: string,
+    functionId: string,
+    input: RecordValues,
+    authorizeFunction: () => void,
+  ) {
+    this.assertAcceptingWork();
+    if (!this.#workspaceEnabled) throw new StorageError('一括編集の機能が見つかりません。', 404);
+    authorizeFunction();
+    const key = client + ':' + project;
+    const previous = this.workspaceAggregate(project, client, functionId);
+    if (previous && !previous.owner.ended) return previous;
+    if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
+      throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+    if (!this.workspaceAggregates.has(key) && this.workspaceAggregates.size >= 100)
+      throw new StorageError('一括編集の入力待ちは100件までです。', 409);
+    const identity = this.authenticatedContext(project, client);
+    const { session, document, preparation } = this.withRuntime(
+      project,
+      client,
+      (db, session, preparation) => ({
+        session,
+        document: runtimeApplication(db).document,
+        preparation,
+      }),
+    );
+    const fn = document.functions.find((item) => item.id === functionId && item.type === 'XF310');
+    if (!fn) throw new StorageError('一括編集の機能が見つかりません。', 404);
+    const registration = this.sessionWorkspaces.lookup(session.id)!;
+    const authorize = () => {
+      this.assertAcceptingWork();
+      this.assertRuntimeClient(client);
+      this.assertNotLoggingOut(client);
+      if (
+        this.sessions.get(key)?.id !== session.id ||
+        !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+      )
+        throw new StorageError('認証セッションが終了しました。', 401);
+      authorizeFunction();
+    };
+    this.retireWorkspaceAggregate(key);
+    this.workspaceTurns.set(key, project);
+    try {
+      const result = openSyncAggregateOwner(
+        {
+          coordinator: registration.coordinator,
+          authorize,
+          authorizeApproval: authorize,
+          workspace: {
+            independent: registration.independent,
+            onNativeClose: (returnCode) =>
+              registration.login?.lifecycle.observeFunctionClose({ functionId, returnCode }),
+            bind: (view) => {
+              bindSession(view, session, document, preparation);
+              bindTransactionGuard(view, authorize);
+            },
+            onReceipt: (receipt) => {
+              if (receipt.changedRows) this.invalidateListingCache(project);
+            },
+            assertOffer: (rows) => {
+              if (!registration.assertOffer(rows))
+                throw new StorageError('明細の版が変更されています。', 409);
+            },
+          },
+        },
+        functionId,
+        input,
+        (attemptId) =>
+          claimExecutionRequest(
+            join(this.directory(project), '.execution-requests.sqlite3'),
+            client,
+            identity.user?.ID,
+            'direct-aggregate:' + attemptId,
+          ),
+      );
+      if (result.kind !== 'read') throw new StorageError('一括編集の読取を終了しました。', 409);
+      // Merely displaying the offer parks a read borrow. Only an admitted
+      // operation, a live approval or a checkpoint conflict reserves the turn.
+      let reserved = false;
+      let additionReserved = false;
+      const delivered = new WeakSet<SyncAggregateOutcome>();
+      const release = () => {
+        if (!reserved && !additionReserved) return;
+        reserved = additionReserved = false;
+        this.workspaceTurns.delete(key);
+      };
+      const perform = (action: () => SyncAggregateOutcome) => {
+        const wasReserved = reserved;
+        if (!reserved && (this.workspaceTurns.has(key) || this.runningProjects.has(project)))
+          throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+        reserved = true;
+        this.workspaceTurns.set(key, project);
+        let retain = wasReserved;
+        try {
+          const outcome = action();
+          // An old approval response may be replayed after its wait has ended.
+          if (!delivered.has(outcome)) {
+            delivered.add(outcome);
+            retain =
+              outcome.kind === 'checkpoint-conflict' ||
+              (outcome.kind === 'action' && outcome.value.kind === 'removal-approval');
+          }
+          return outcome;
+        } finally {
+          if (!retain || result.value.ended) release();
+        }
+      };
+      const frameId = randomUUID();
+      let child: WorkspaceExecution | undefined;
+      let adding = 0;
+      const startChild: WorkspaceAdditionChild = async (parent, call, attach, deliver) => {
+        authorize();
+        if (
+          !document.functions.some(
+            (fn) =>
+              fn.id === call.functionId &&
+              ['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(
+                fn.type,
+              ),
+          )
+        )
+          throw new StorageError('行追加の子機能はワークスペース実行に未対応です。', 422);
+        const design = this.application(project);
+        const active = { document, revision: session.revision, session };
+        let heldTimer = false;
+        const authorizeChild = (detached = false) => {
+          authorize();
+          if (!detached && !heldTimer && this.workspaceAggregates.get(key)?.frameId !== frameId)
+            throw new StorageError('一括編集の取引が終了しています。', 409);
+        };
+        const execution = new WorkspaceExecution(
+          {
+            ...{ independentOperators: registration.independent },
+            document,
+            coordinator: registration.coordinator,
+            parent,
+            reports: true,
+            consoleClock: {
+              now: this.timerClock,
+              timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            },
+            classifyOperator: classifyTableOperatorConstruction,
+            bindDetachedTimer: (view) => {
+              authorizeChild(true);
+              bindSession(view, session, document, preparation);
+              bindTransactionGuard(view, () => authorizeChild(true));
+            },
+            authorize: (phase, fn, conflict) => {
+              authorizeChild(phase === 'timer' || phase === 'replay');
+              if (
+                phase === 'retry' &&
+                (!conflict ||
+                  this.#authorizeWorkspaceRetry?.({ project, client, functionId: fn, conflict }) !==
+                    true)
+              )
+                throw new StorageError('確定の再試行は許可されていません。', 401);
+            },
+          },
+          call.functionId,
+          call.parameters,
+          (state) => this.finishExecution(state.id),
+          (receipt) => {
+            if (receipt.changedRows) this.invalidateListingCache(project);
+          },
+          () => {
+            authorizeChild(true);
+            if (this.workspaceTurns.has(key) || this.runningProjects.has(project)) return;
+            heldTimer = true;
+            this.workspaceTurns.set(key, project);
+            return () => {
+              heldTimer = false;
+              this.workspaceTurns.delete(key);
+            };
+          },
+        );
+        execution.state.aggregateOwner = { functionId, key: structuredClone(input) };
+        execution.observer = this.executionFrameObserver(
+          {
+            project,
+            client,
+            executionId: execution.state.id,
+            rootFunctionId: call.functionId,
+            aggregateOwner: { functionId, key: structuredClone(input) },
+          },
+          identity.runtime,
+        );
+        attach(execution);
+        child = execution;
+        this.executions.set(execution.state.id, {
+          project,
+          client,
+          user: session.user,
+          requestId: execution.state.id,
+          execution,
+          fingerprint: call.action,
+          authorityRoot: functionId,
+          aggregateOwned: true,
+          active,
+          design,
+        });
+        await execution.start();
+        deliver();
+        await execution.completion();
+        await execution.nextState();
+      };
+      const expiry = setTimeout(() => {
+        const entry = this.workspaceAggregates.get(key);
+        if (entry?.frameId !== frameId) return;
+        void this.drainWorkspaceAggregate(key, entry).catch((error: unknown) => {
+          this.recordDisposalFailure('workspace aggregate:' + frameId, error);
+        });
+      }, 600000).unref();
+      const entry = {
+        client,
+        project,
+        functionId,
+        sessionId: session.id,
+        owner: result.value,
+        document,
+        fn,
+        frameId,
+        release,
+        reserved: () => reserved || additionReserved,
+        perform,
+        child: () => child,
+        add: async (input: AggregateAdditionInput, attempt: string) => {
+          if (
+            reserved ||
+            (!additionReserved &&
+              (this.workspaceTurns.has(key) || this.runningProjects.has(project)))
+          )
+            throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+          adding++;
+          additionReserved = true;
+          this.workspaceTurns.set(key, project);
+          try {
+            return await result.value.add(input, attempt, startChild);
+          } finally {
+            // A child conflict retains the physical parent/child stack even
+            // after the first HTTP delivery. Do not release turn admission.
+            void result.value.drainAddition().then(() => {
+              if (
+                --adding === 0 &&
+                this.workspaceAggregates.get(key)?.frameId === frameId &&
+                !result.value.additionPending()
+              )
+                release();
+            });
+          }
+        },
+        preview: (input: WorkspaceAggregateRowInput) => {
+          if (reserved || this.workspaceTurns.has(key) || this.runningProjects.has(project))
+            throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+          this.workspaceTurns.set(key, project);
+          try {
+            return result.value.preview(input);
+          } finally {
+            this.workspaceTurns.delete(key);
+          }
+        },
+        expiry,
+      };
+      this.workspaceAggregates.set(key, entry);
+      return entry;
+    } finally {
+      this.workspaceTurns.delete(key);
+    }
+  }
+
+  closeWorkspaceAggregate(project: string, client: string, functionId: string, frameId: string) {
+    const entry = this.workspaceAggregate(project, client, functionId);
+    if (!entry || entry.frameId !== frameId)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    if (entry.owner.additionActive())
+      throw new StorageError('先に行追加の子処理を終了してください。', 409);
+    this.retireWorkspaceAggregate(client + ':' + project);
+  }
+
+  private retireWorkspaceAggregate(key: string) {
+    const entry = this.workspaceAggregates.get(key);
+    if (!entry) return;
+    clearTimeout(entry.expiry);
+    try {
+      entry.owner.dispose();
+    } finally {
+      entry.release();
+      this.workspaceAggregates.delete(key);
+    }
+  }
+
+  authorizeWorkspaceAggregateRetry(
+    project: string,
+    client: string,
+    functionId: string,
+    conflict: WorkspaceMergeConflict,
+  ) {
+    if (this.#authorizeWorkspaceRetry?.({ project, client, functionId, conflict }) !== true)
+      throw new StorageError('確定の再試行は許可されていません。', 401);
+  }
+
+  private async drainWorkspaceAggregate(
+    key: string,
+    entry: NonNullable<ReturnType<ProjectStore['workspaceAggregate']>>,
+  ) {
+    await entry.child()?.cancel();
+    await entry.owner.drainAddition();
+    if (this.workspaceAggregates.get(key) === entry) this.retireWorkspaceAggregate(key);
+  }
+
+  private async drainWorkspaceAggregates(prefix?: string) {
+    const failures: unknown[] = [];
+    for (const [key, entry] of this.workspaceAggregates) {
+      if (prefix !== undefined && !entry.client.startsWith(prefix)) continue;
+      try {
+        await this.drainWorkspaceAggregate(key, entry);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Workspace aggregate disposal failed.');
+  }
+
   /** Host-only 10c registration, independent of the retained /reply owner. */
   openApplicationAggregateOnOwner(
     id: string,
@@ -2454,6 +4033,7 @@ export class ProjectStore {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const frameKey = this.aggregateFrameKey(id, owner, functionId, key);
     // This selector is needed only by authenticated runtime prompt requests.
     // Owner/local aggregate DTOs retain their original business-only shape;
@@ -2486,7 +4066,7 @@ export class ProjectStore {
     const idle = [...this.executions.values()].some(
       (entry) => entry.project === id && !entry.finishedAt && entry.execution.runtimeIdleAggregate,
     );
-    if (this.runningProjects.has(id) && !idle)
+    if (this.projectBusy(id) && !idle)
       throw new StorageError('行追加の子処理を終了してください。', 409);
     if (previous) {
       if (aggregateRowAddition(previous.frame).busy())
@@ -2540,13 +4120,14 @@ export class ProjectStore {
     client?: string,
   ) {
     const owner = client ?? this.localClient;
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
       throw new StorageError('表示された一括編集画面を読み直してください。', 409);
     if (!isDeepStrictEqual(entry.sessionBaseline.user, this.authenticatedUser(id, owner)))
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
-    if (this.runningProjects.has(id) || aggregateRowAddition(entry.frame).pendingReply())
+    if (this.projectBusy(id) || aggregateRowAddition(entry.frame).pendingReply())
       throw new StorageError('行追加の子処理・返信・共通処理が待機しています。', 409);
     this.hostFeedbackJournal.assertAvailable(id, owner);
     const previousVersion = entry.frame.rowPreviews.get(input.rowId)?.version ?? -1;
@@ -2571,6 +4152,7 @@ export class ProjectStore {
     this.assertAcceptingWork();
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (!entry || entry.expires < Date.now() || entry.frame.snapshot.revision !== input.revision)
@@ -2583,7 +4165,7 @@ export class ProjectStore {
     const addition = aggregateRowAddition(entry.frame);
     if (input.action === 'prompt' && input.frameId !== entry.frameId)
       throw new StorageError('表示されたプロンプト画面を読み直してください。', 409);
-    if (this.runningProjects.has(id) && !addition.busy())
+    if (this.projectBusy(id) && !addition.busy())
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     // runtimeState may use a live idle aggregate without opening a fresh DB.
     // List/select and terminal-child finish can all evaluate retained rules.
@@ -2599,7 +4181,7 @@ export class ProjectStore {
     if (this.runningProjects.has(id))
       throw new StorageError('このプロジェクトは処理の入力待ちです。', 409);
     for (const [runId, run] of this.executions)
-      if (run.finishedAt && Date.now() - run.finishedAt > 600000) this.executions.delete(runId);
+      if (run.finishedAt && Date.now() - run.finishedAt > 600000) this.expireExecution(runId);
     if (
       [...this.executions.values()].filter((run) => run.project === id && run.client === owner)
         .length >= 100
@@ -2750,6 +4332,7 @@ export class ProjectStore {
   ) {
     const owner = client ?? this.localClient;
     this.assertRuntimeClient(owner);
+    this.assertSessionNotEnding(id, owner);
     const key = this.aggregateFrameKey(id, owner, functionId, input.key);
     const entry = this.aggregateFrames.get(key);
     if (entry && entry.expires < Date.now()) this.retireAggregateFrame(key);
@@ -2764,7 +4347,7 @@ export class ProjectStore {
       throw new StorageError('行追加の返信を完了してから保存してください。', 409);
     const currentSession = this.sessions.get(owner + ':' + id);
     if (
-      this.runningProjects.has(id) ||
+      this.projectBusy(id) ||
       !currentSession ||
       !isDeepStrictEqual(structuredClone(currentSession), entry.sessionBaseline)
     )
@@ -2796,6 +4379,159 @@ export class ProjectStore {
       applicationDetail(db, functionId, detailId, key, query),
     );
   }
+  private readonly workspaceDirectRecords = new Map<
+    string,
+    {
+      client: string;
+      project: string;
+      sessionId: string;
+      functions: Map<string, ReturnType<typeof openSyncRecordOwner>>;
+    }
+  >();
+
+  /** Real direct records use the same lifetime and reservation as retained roots. */
+  openWorkspaceDirectRecord(
+    project: string,
+    client: string,
+    functionId: string,
+    authorizeFunction: () => void,
+    revision: number,
+    retry: boolean,
+    attemptId: string,
+  ) {
+    if (!this.#workspaceEnabled) return;
+    const key = client + ':' + project;
+    this.assertSessionNotEnding(project, client);
+    const identity = this.authenticatedContext(project, client);
+    if (!identity.principalRole) throw new StorageError('認証セッションを確認できません。', 401);
+    authorizeFunction();
+    let entry = this.workspaceDirectRecords.get(key);
+    const runtime = this.sessions.get(key);
+    const applied = this.authorizationDefinition(project);
+    if (applied.revision !== revision)
+      throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
+    const cached = entry?.sessionId === runtime?.id && entry?.functions.get(functionId);
+    if (
+      cached &&
+      cached.definitionRevision === applied.revision &&
+      cached.definitionId === applied.document.id
+    )
+      return { ...cached, client };
+    if (
+      retry ||
+      executionRequestClaimed(
+        join(this.directory(project), '.execution-requests.sqlite3'),
+        client,
+        identity.user?.ID,
+        'direct-record:' + attemptId,
+      )
+    )
+      throw new StorageError('同期単票の登録は終了しています。', 409);
+    return this.withRuntime(project, client, (db, session, preparation) => {
+      const { document } = runtimeApplication(db);
+      const registration = this.sessionWorkspaces.lookup(session.id);
+      // withRuntime publishes (and registers) a new Session only on return.
+      const coordinator = (
+        registration ??
+        this.sessionWorkspaces.register(
+          join(this.directory(project), 'data.sqlite3'),
+          {
+            projectId: project,
+            sessionId: session.id,
+            definitionId: session.document,
+            definitionRevision: session.revision,
+          },
+          identity.runtime,
+        )
+      ).coordinator;
+      if (entry?.sessionId !== session.id) {
+        entry = { project, client, sessionId: session.id, functions: new Map() };
+        this.workspaceDirectRecords.set(key, entry);
+      }
+      const authorize = () => {
+        this.assertAcceptingWork();
+        if (
+          this.sessions.get(key)?.id !== session.id ||
+          !isDeepStrictEqual(identity, this.authenticatedContext(project, client))
+        )
+          throw new StorageError('認証セッションが終了しました。', 401);
+        authorizeFunction();
+      };
+      const owner = openSyncRecordOwner(
+        {
+          coordinator,
+          authorize,
+          independent: registration?.independent,
+          onNativeClose: (returnCode) =>
+            this.sessionWorkspaces
+              .lookup(session.id)
+              ?.login?.lifecycle.observeFunctionClose({ functionId, returnCode }),
+          authorizeRetry: (id, conflict) => {
+            if (
+              !conflict ||
+              this.#authorizeWorkspaceRetry?.({ project, client, functionId: id, conflict }) !==
+                true
+            )
+              throw new StorageError('確定の再試行は許可されていません。', 401);
+          },
+          bindView: (view) => {
+            authorize();
+            bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindTransactionGuard(view, authorize);
+            return () => bindTransactionGuard(view, undefined);
+          },
+          reserveNumbers: () => {
+            const table = document.tables.find(
+              ({ id }) => id === document.functions.find(({ id }) => id === functionId)?.table,
+            );
+            if (!table?.fields.some((field) => !field.virtual && autoNumberId(field))) return {};
+            return this.sessionWorkspaces
+              .lookup(session.id)!
+              .reserveRecordNumbers(functionId, authorize);
+          },
+          notice: (message) => {
+            authorize();
+            this.recordStatementNotice(project, client, message);
+          },
+          reserve: (attemptId) => {
+            authorize();
+            if (this.workspaceTurns.has(key) || this.runningProjects.has(project))
+              throw new StorageError('このセッションは処理の実行・入力待ちです。', 409);
+            claimExecutionRequest(
+              join(this.directory(project), '.execution-requests.sqlite3'),
+              client,
+              identity.user?.ID,
+              'direct-record:' + attemptId,
+            );
+            this.workspaceTurns.set(key, project);
+            return () => {
+              this.workspaceTurns.delete(key);
+            };
+          },
+        },
+        functionId,
+        () => this.invalidateListingCache(project),
+      );
+      entry.functions.set(functionId, owner);
+      return { ...owner, client };
+    });
+  }
+
+  private async closeWorkspaceDirectRecords(clientPrefix?: string) {
+    const drains: Promise<void>[] = [];
+    for (const [key, entry] of this.workspaceDirectRecords) {
+      if (clientPrefix !== undefined && !entry.client.startsWith(clientPrefix)) continue;
+      this.workspaceDirectRecords.delete(key);
+      for (const owner of entry.functions.values())
+        drains.push(Promise.resolve().then(() => owner.close()));
+    }
+    const failures = (await Promise.allSettled(drains)).flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    if (failures.length === 1) throw failures[0];
+    if (failures.length) throw new AggregateError(failures, 'Direct record disposal failed.');
+  }
+
   /** Private 5b registration. Refresh cached lists on a durable receipt, not
    * merely on a write attempt, diagnostic, merge conflict or native rewind. */
   private readonly recordOwnerClients = new WeakMap<

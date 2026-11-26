@@ -466,8 +466,12 @@ function mirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
 function replay(db: DatabaseSync, log: DatabaseSync, id: string) {
   trackNumberingChanges(db, () => replayEvents(db, log, id));
 }
-function replayEvents(db: DatabaseSync, log: DatabaseSync, id: string) {
-  const events = pending(db, log, id);
+function replayEvents(
+  db: DatabaseSync,
+  log: DatabaseSync,
+  id: string,
+  events = pending(db, log, id),
+) {
   if (!events.length) return;
   db.exec(
     'CREATE TABLE IF NOT EXISTS ' +
@@ -1041,6 +1045,68 @@ export function withTrialNumbering(db: DatabaseSync, probe: () => void) {
 }
 
 /** Main DB's writer lock serializes callers; a separate FULL-synchronous DB commits the number. */
+// Import only this reservation into a private baseline and its manual image.
+// A gap is another writer's journal work; never bless it as our own dependency.
+export function mirrorWorkspaceReservation(
+  main: DatabaseSync,
+  copies: readonly DatabaseSync[],
+  before: number,
+) {
+  using log = journal(numberingJournalPath(main), true).log;
+  const id = String(main.prepare('SELECT journal FROM ' + identityTable).get()!.journal);
+  const events = pending(copies[0]!, log, id).filter(
+    (event) => event.sequence <= checkpoint(main, id),
+  );
+  if (events.some(isRecordEvent) || checkpoint(copies[0]!, id) !== before)
+    failure('採番の基準が変更されました。');
+  for (const event of events) {
+    const { document, table, recordKey } = event.target;
+    const version = (db: DatabaseSync) =>
+      db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(document, table, recordKey)?.token;
+    if (copies.some((db) => version(db) !== version(copies[0]!)))
+      failure('採番制御行の変更を先に確定してください。');
+  }
+  for (const db of copies) replayEvents(db, log, id, events);
+}
+/** Before publishing any new reservation, compare every target under the main
+ * writer lease. Journal COMMIT cannot be undone by rolling back that lease. */
+export function preflightWorkspaceReservation(
+  main: DatabaseSync,
+  copies: readonly DatabaseSync[],
+  targets: readonly NumberTarget[],
+) {
+  if (!main.isTransaction) throw new Error('Workspace numbering requires a writer lease.');
+  const identity = (db: DatabaseSync) =>
+    db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
+  const id = identity(main);
+  if (typeof id !== 'string') return failure('採番の基準が変更されました。');
+  const before = checkpoint(main, id);
+  if (copies.some((db) => identity(db) !== id || checkpoint(db, id) !== before))
+    failure('採番の基準が変更されました。');
+  for (const { physical, key, document, table, recordKey } of targets) {
+    const row = (db: DatabaseSync) => {
+      const query = db.prepare('SELECT * FROM ' + quote(physical) + ' WHERE IDNUMBER=?');
+      query.setReadBigInts(true);
+      return query.all(key);
+    };
+    const version = (db: DatabaseSync) =>
+      db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(document, table, recordKey)?.token;
+    const value = row(main),
+      token = version(main);
+    if (copies.some((db) => !isDeepStrictEqual(row(db), value) || version(db) !== token))
+      failure('採番制御行の変更を先に確定してください。');
+  }
+  return before;
+}
+
 export function reserveNumber<T>(
   db: DatabaseSync,
   target: NumberTarget,

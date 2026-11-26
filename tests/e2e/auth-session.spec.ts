@@ -21,8 +21,275 @@ import { executionFixture } from '../fixtures/execution';
 import { numberingFixture } from '../fixtures/numbering';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { startAndSettle } from './support/settle';
+import { timerOwner, timerServer } from './support/timer-server';
+import { loginOwner } from './support/owner-auth';
+import { ProjectUsers } from '../../apps/server/src/project-users';
+import { createStrongCredential } from '../../apps/server/src/owner-credentials';
+import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
 
 const empty = { cookies: [], origins: [] };
+
+for (const role of ['owner', 'runtime'] as const)
+  test(`W6 ${role} logout keeps the original login through a real settlement conflict`, async ({
+    page,
+    playwright,
+  }) => {
+    let resolved = false;
+    const server = await timerServer({
+      workspaceRoots: true,
+      authorizeRetry: ({ conflict }) => resolved && conflict.checkpoint.reason === 'explicit-end',
+    });
+    const owner = timerOwner(server.origin)!;
+    const api = await playwright.request.newContext({
+      baseURL: server.origin,
+      extraHTTPHeaders: { Origin: server.origin },
+    });
+    await page.context().clearCookies();
+    await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+    try {
+      await loginOwner(api, server.origin, owner.id, owner.password);
+      const create = async (name: string) => {
+        const f = workspaceSessionEndFixture();
+        const { project } = await (await api.post('/api/projects', { data: { name } })).json();
+        const path = `/api/projects/${project.id}`;
+        for (const response of [
+          await api.put(path + '/application', { data: { revision: 0, definition: f.definition } }),
+          await api.post(path + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          }),
+        ])
+          expect(response.ok(), await response.text()).toBe(true);
+        return { f, project: project.id as string, base: path + '/execute' };
+      };
+      const first = await create('W6 first project');
+      const second = await create('W6 conflicting project');
+      const tab = { 'x-xtea-tab': randomUUID() };
+      await page.addInitScript(
+        (id) => sessionStorage.setItem('xtea-runtime-tab', id),
+        tab['x-xtea-tab'],
+      );
+      await page.goto(server.origin + '/');
+      const password = 'Runtime logout test secret';
+      if (role === 'runtime') {
+        new ProjectUsers(server.root).create(
+          second.project,
+          {
+            id: 'alice',
+            name: 'Alice',
+            employeeNumber: '',
+            email: '',
+            validFrom: '2020-01-01T00:00:00.000Z',
+            validUntil: null,
+            enabled: true,
+            menuGrant: 'MAIN',
+          },
+          await createStrongCredential(password),
+        );
+        await page.getByRole('button', { name: '利用者としてログイン' }).click();
+        await page.getByLabel('プロジェクトID').fill(second.project);
+      }
+      await page
+        .getByLabel(role === 'runtime' ? '利用者ID' : '所有者ID')
+        .fill(role === 'runtime' ? 'alice' : owner.id);
+      await page
+        .getByLabel('パスワード', { exact: true })
+        .fill(role === 'runtime' ? password : owner.password);
+      const loginResponse = page.waitForResponse((r) =>
+        r.url().endsWith(role === 'runtime' ? '/api/auth/runtime/login' : '/api/auth/login'),
+      );
+      const presentation =
+        role === 'runtime'
+          ? page.waitForResponse((r) => r.url().endsWith(second.base + '/presentation') && r.ok())
+          : undefined;
+      await page.getByRole('button', { name: 'ログイン', exact: true }).click();
+      const login = await (await loginResponse).json();
+      // Let the real shell acquire the tab's runtime cookie before issuing test requests.
+      await presentation;
+      expect(login.workspaceLogout).toBe(true);
+      const lifetime = login.runtimeLifetime;
+      const ownerLabel = login.ownerLogoutLifetime;
+      const headers = {
+        ...tab,
+        ...(lifetime
+          ? { 'X-Xtea-Runtime-Lifetime': lifetime }
+          : { 'X-Xtea-Owner-Logout-Lifetime': ownerLabel }),
+      };
+      const start = async (
+        client: APIRequestContext,
+        f: typeof first,
+        requestHeaders: Record<string, string>,
+        parameters: Record<string, string> = {},
+      ) => {
+        const r = await client.post(server.origin + f.base + '/' + f.f.root.id + '/start', {
+          headers: requestHeaders,
+          data: { requestId: randomUUID(), definitionRevision: 1, parameters },
+        });
+        expect(r.ok(), await r.text()).toBe(true);
+        expect(await r.json()).toMatchObject({ status: 'completed', commits: 0 });
+      };
+      if (role === 'owner') await start(page.request, first, headers);
+      await start(page.request, second, headers);
+      const read = (f: typeof first) => {
+        using db = new DatabaseSync(join(server.root, f.project, 'data.sqlite3'));
+        const table = quoteIdentifier(physicalTable(db, f.f.document.id, f.f.table.id));
+        return {
+          rows: db.prepare('SELECT ID,NOTE FROM ' + table + ' ORDER BY ID').all(),
+          audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+          receipts: db
+            .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+            .all()
+            .map((r) => JSON.parse(String(r.body))),
+        };
+      };
+      const expectSettled = (image: ReturnType<typeof read>, precedingReceipts: number) => {
+        const end = image.receipts[precedingReceipts];
+        const marker = `END:A:${end.session.sessionId}`;
+        expect(image.rows).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 100, NOTE: marker },
+        ]);
+        expect(
+          image.audit.map(({ operation, before_json, after_json }) => ({
+            operation,
+            before: JSON.parse(String(before_json)).rows,
+            after: JSON.parse(String(after_json)).rows.map(
+              ({ ID, NOTE }: { ID: string; NOTE: string }) => ({ ID, NOTE }),
+            ),
+          })),
+        ).toEqual([
+          { operation: 'operator-insert', before: [], after: [{ ID: '1', NOTE: 'A' }] },
+          { operation: 'operator-insert', before: [], after: [{ ID: '100', NOTE: marker }] },
+        ]);
+        expect(image.versions).toMatchObject([
+          { record_key: '["1"]', token: expect.any(String) },
+          { record_key: '["100"]', token: expect.any(String) },
+        ]);
+        expect(image.receipts.slice(precedingReceipts)).toMatchObject([
+          { reason: 'explicit-end', changedRows: 1, auditRows: 1 },
+          { statementId: expect.any(String), session: end.session, changedRows: 1, auditRows: 1 },
+        ]);
+      };
+      const emptyImage = { rows: [], audit: [], versions: [], receipts: [] };
+      expect(read(second)).toEqual(emptyImage);
+      if (role === 'owner') expect(read(first)).toEqual(emptyImage);
+      await start(api, second, { 'x-xtea-tab': randomUUID() }, { MODE: 'external' });
+      const external = read(second);
+      expect(external.rows).toEqual([{ ID: 1, NOTE: 'external' }]);
+      const authCookie = (await page.context().cookies(server.origin)).find(
+        (c) => c.name === 'xtea-auth',
+      )!.value;
+      const capture = () =>
+        page.waitForResponse(
+          (r) => r.url() === server.origin + '/api/auth/logout' && r.request().method() === 'POST',
+        );
+      let loseResponse!: () => void;
+      const loss = new Promise<void>((resolve) => {
+        loseResponse = resolve;
+      });
+      await page.route(
+        '**/api/auth/logout',
+        async (route) => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(409);
+          await loss;
+          await route.abort();
+        },
+        { times: 1 },
+      );
+      await page.getByRole('button', { name: 'ログアウト', exact: true }).click();
+      await expect(page.getByText('通常の操作を停止しています。')).toBeVisible();
+      loseResponse();
+      await expect(page.getByText('ログアウトの応答を確認できませんでした。')).toBeVisible();
+      const firstResponse = capture();
+      await page.getByRole('button', { name: '確定を再試行' }).click();
+      const blocked = await firstResponse;
+      expect(blocked.request().postDataJSON()).toEqual({});
+      expect(blocked.status()).toBe(409);
+      expect((await blocked.request().allHeaders())['x-xtea-runtime-lifetime']).toBe(lifetime);
+      await expect(page.getByText(/W6 conflicting project：競合/)).toBeVisible();
+      await expect(page.getByText('通常の操作を停止しています。')).toBeVisible();
+      expect(read(second)).toEqual(external);
+      const firstCommitted = role === 'owner' ? read(first) : undefined;
+      if (firstCommitted) {
+        await expect(page.getByText(/W6 first project：確定・終了済み/)).toBeVisible();
+        expectSettled(firstCommitted, 0);
+      }
+      const ordinary = await page.request.get(server.origin + second.base + '/presentation', {
+        headers,
+      });
+      expect(ordinary.status()).toBe(409);
+      if (role === 'runtime') {
+        const unknown = await page.request.get(server.origin + first.base + '/presentation', {
+          headers,
+        });
+        expect(unknown.status()).toBe(403);
+        for (const value of [undefined, 'x'.repeat(22)]) {
+          const invalid = await page.request.post(server.origin + '/api/auth/logout', {
+            headers: value ? { 'X-Xtea-Runtime-Lifetime': value } : {},
+            data: { retryId: randomUUID() },
+          });
+          expect(invalid.status()).toBe(401);
+        }
+      }
+      expect(
+        (await page.context().cookies(server.origin)).find((c) => c.name === 'xtea-auth')?.value,
+      ).toBe(authCookie);
+      const original = await blocked.json();
+      const resend = await page.request.post(server.origin + '/api/auth/logout', {
+        headers,
+        data: {},
+      });
+      expect(resend.status()).toBe(409);
+      expect(await resend.json()).toEqual(original);
+      const deniedId = randomUUID();
+      const denied = await page.request.post(server.origin + '/api/auth/logout', {
+        headers,
+        data: { retryId: deniedId },
+      });
+      expect(denied.status()).toBe(409);
+      expect(read(second)).toEqual(external);
+      // FIX-1124d's resolution fixture restores the exact committed dependency
+      // image after the peer commit. Leave its durable receipt as evidence.
+      {
+        using db = new DatabaseSync(join(server.root, second.project, 'data.sqlite3'));
+        const table = quoteIdentifier(physicalTable(db, second.f.document.id, second.f.table.id));
+        db.exec(
+          'BEGIN IMMEDIATE; DELETE FROM ' +
+            table +
+            '; DELETE FROM xtea_app_history; DELETE FROM xtea_app_versions; COMMIT',
+        );
+      }
+      resolved = true;
+      const deniedReplay = await page.request.post(server.origin + '/api/auth/logout', {
+        headers,
+        data: { retryId: deniedId },
+      });
+      expect(deniedReplay.status()).toBe(409); // a retry attempt ID cannot become a new checkpoint request
+      expect(read(second).rows).toEqual([]);
+      const retryResponse = capture();
+      await page.getByRole('button', { name: '確定を再試行' }).click();
+      const done = await retryResponse;
+      expect(done.status(), await done.text()).toBe(200);
+      expect((await done.request().allHeaders())['x-xtea-runtime-lifetime']).toBe(lifetime);
+      expect((await done.request().allHeaders())['x-xtea-owner-logout-lifetime']).toBe(ownerLabel);
+      expect((await done.request().allHeaders()).cookie).toContain('xtea-auth=' + authCookie);
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(server.origin + '/api/auth/session')).json())
+              .authenticated,
+        )
+        .toBe(false);
+      expectSettled(read(second), 1);
+      if (firstCommitted) expect(read(first)).toEqual(firstCommitted);
+      expect((await (await api.get('/api/auth/session')).json()).authenticated).toBe(true);
+    } finally {
+      await api.dispose();
+      await page.context().close();
+      await server.close();
+    }
+  });
 
 async function freePort() {
   const server = createServer();

@@ -21,6 +21,7 @@ import {
   withOperatorBusinessWrite,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
+import { probeCredentialRead } from './connection-sql-policy';
 import {
   driverPromptTrim,
   editorSystemOf,
@@ -30,11 +31,13 @@ import {
   nativeBinaryType,
   sqlTypeBinary,
   type ModelDocument,
+  type ModelTable,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   runtimeReadProjection,
   runtimeTableFields,
+  ProtectedFieldReadError,
   assertRuntimeReadFields,
 } from './application-reference-table';
 import {
@@ -252,7 +255,21 @@ export function bindRuntimeOperatorStatements(db: DatabaseSync, notice: (message
   });
 }
 
+/** A verified VM carrier may cross to the committed connection for the same
+ * authorized definition. The caller admits that definition before rebinding;
+ * the execution path still authorizes the actual targets, columns and query. */
+export function independentOperatorReplay(plan: OperatorReplay, turn: OperatorStatementTurn) {
+  const rebound = { ...plan };
+  replayPolicies.set(rebound, turn.policy);
+  if (!('write' in rebound)) replayReadTurns.set(rebound, turn);
+  return rebound;
+}
+
 type OperatorOptions = {
+  /** Storage-only read dependency for a compiled, single-table predicate. */
+  observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void;
+  /** On the independent lane only, report validated DML after its statement savepoint releases. */
+  independentWrite?: (count: number) => void;
   literalValues?: boolean;
   /** Evaluator-generated writes retain their legacy error/rollback contract. */
   throwWriteFailure?: boolean;
@@ -268,6 +285,8 @@ export type OperatorStatementResult =
   | { kind: 'success'; value: OperatorValue; effect?: OperatorStatementEffect }
   | { kind: 'rejected'; diagnostic: StatementDiagnostic }
   | { kind: 'native-exception' | 'failure'; error: Error };
+
+import { workspaceAccounting } from './sqlite-workspace-view';
 
 type StatementAttempt = { publicRuntime: boolean; effect?: OperatorStatementEffect };
 class NativeReadOnlyOperatorWrite extends Error {}
@@ -309,18 +328,24 @@ export function executeOperatorStatement(
       throw new Error('Invalid statement execution request.');
     const ordinal = turn.record.nextAttempt();
     const attempt: StatementAttempt = { publicRuntime: !!turn.notice };
+    const credential = { denied: false };
     try {
-      const value = executeTableOperator(
-        db,
-        document,
-        input,
-        functionId,
-        {
-          ...options,
-          statementPolicy: turn.policy,
-        },
-        attempt,
-      );
+      const execute = () =>
+        executeTableOperator(
+          db,
+          document,
+          input,
+          functionId,
+          {
+            ...options,
+            statementPolicy: turn.policy,
+          },
+          attempt,
+        );
+      const value =
+        options.independentWrite && !isOperatorDml(input.operation.toLowerCase())
+          ? probeCredentialRead(db, credential, execute)
+          : execute();
       if (value == null || typeof value === 'string') throw new Error('Invalid statement result.');
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
@@ -330,7 +355,14 @@ export function executeOperatorStatement(
       }
       // Keep the public bridge's existing ordinary exceptions (e.g. a
       // cross-DB query); only positive statement evidence yields −1.
-      if (turn.notice && error instanceof Error && !isTerminalHostError(error))
+      if (
+        turn.notice &&
+        (!options.independentWrite ||
+          credential.denied ||
+          error instanceof ProtectedFieldReadError) &&
+        error instanceof Error &&
+        !isTerminalHostError(error)
+      )
         return { kind: 'native-exception', error };
       throw error;
     }
@@ -548,7 +580,7 @@ export function executeTableOperator(
   };
   if (attempt && writeOperation) {
     if (constructorTable?.attributes.DB) {
-      if (attempt.publicRuntime)
+      if (attempt.publicRuntime && !options.independentWrite)
         assertMainWrite(db, document.id, constructorTable, 'TableOperator');
       throw new NativeReadOnlyOperatorWrite(
         'TableOperator SQL: 読み取り専用DBには更新できません。',
@@ -678,6 +710,21 @@ export function executeTableOperator(
       )
     )
       throw new Error('TableOperator SQL: 構築時のDBと参照先DBが一致しません。');
+
+    if (options.independentWrite && replay && 'query' in replay) {
+      for (const id of query.sources) {
+        const table = document.tables.find((candidate) => candidate.id === id);
+        if (!table) throw terminalHostError(new Error('Verified SQL source no longer exists.'));
+        if (!table.attributes.DB) continue;
+        const current = resolveSubDbTable(db, document, table);
+        if (
+          !query.remote.some(
+            ({ schema, physical }) => schema === current.schema && physical === current.physical,
+          )
+        )
+          throw terminalHostError(new Error('Verified SQL sub-DB source no longer matches.'));
+      }
+    }
 
     // Explicit SQL overrides the operation-name constructor's filters and projections.
     // Authorize the exact prepared statement before it leaves this connection.
@@ -996,6 +1043,10 @@ export function executeTableOperator(
   const selectParams = options.selectPredicate?.sql
     ? [...params, ...options.selectPredicate.params]
     : params;
+  if (!remote && !replay && !compiledExtra && !extraWrite && !options.selectPredicate) {
+    if (!text) options.observePredicate?.(table, where, params);
+    else if (explicit) options.observePredicate?.(table, explicit.where, explicit.whereParams);
+  }
   if (operation === 'insert' || operation === 'update' || operation === 'delete') {
     if (!input.renderSql && !db.isTransaction)
       throw new Error('TableOperatorの更新には実行中のトランザクションが必要です。');
@@ -1164,7 +1215,10 @@ export function executeTableOperator(
       const returning = ' RETURNING ' + runtimeReadProjection(db, document, table);
       let checkDelete: ReturnType<typeof prepareRuntimeOperatorDelete>['check'];
       const prepareReturning = (sql: string) => {
-        const finalSql = (attempt ? abortOperatorWriteOnConflict(operation, sql) : sql) + returning;
+        const finalSql =
+          (attempt || options.independentWrite
+            ? abortOperatorWriteOnConflict(operation, sql)
+            : sql) + returning;
         const prepared =
           attempt?.publicRuntime && operation === 'delete' && rowids.length
             ? prepareRuntimeOperatorDelete(db, finalSql)
@@ -1177,9 +1231,12 @@ export function executeTableOperator(
       // retained triggers can contribute counted side effects to a write.
       const location = statementLocation();
       const changedBefore: typeof before = [];
-      const changeCount = attempt ? db.prepare('SELECT total_changes() AS n') : undefined;
+      const changeCount =
+        attempt || options.independentWrite ? db.prepare('SELECT total_changes() AS n') : undefined;
       changeCount?.setReadBigInts(true);
-      const initialChanges = changeCount?.get()!.n as bigint | undefined;
+      const initialChanges = changeCount
+        ? (changeCount.get()!.n as bigint) - workspaceAccounting(db)
+        : undefined;
       const returned = function* () {
         if (explicit?.insertRows) {
           for (const tuple of explicit.insertRows) {
@@ -1220,14 +1277,18 @@ export function executeTableOperator(
       // step, a row trigger cannot run; don't apply the trigger write guard.
       const canStep = operation === 'insert' || rowids.length > 0;
       const rows =
-        attempt && !attempt.publicRuntime && canStep
+        ((attempt && !attempt.publicRuntime) || options.independentWrite) && canStep
           ? withOperatorBusinessWrite(db, writeRows)
           : writeRows();
       if (changeCount) {
         const direct = BigInt(rows.length);
-        const changed = (changeCount.get()!.n as bigint) - initialChanges!;
+        const changed =
+          (changeCount.get()!.n as bigint) - workspaceAccounting(db) - initialChanges!;
         checkDelete?.(direct, changed);
-        if (changed < direct || (changed !== direct && (!attempt?.publicRuntime || !direct)))
+        if (
+          changed < direct ||
+          (changed !== direct && (options.independentWrite || !attempt?.publicRuntime || !direct))
+        )
           throw terminalHostError(
             new Error('TableOperator SQL: 更新対象外の変更を記録できません。'),
           );
@@ -1258,6 +1319,7 @@ export function executeTableOperator(
         );
       checkDeadline();
       db.exec('RELEASE ' + savepoint);
+      options.independentWrite?.(rows.length);
       if (attempt && rows.length)
         attempt.effect = { operation, count: rows.length, tables: [table.id], lane: db };
       return rows.length;
@@ -1275,7 +1337,7 @@ export function executeTableOperator(
       // compilation, resource and transaction failures must remain visible errors.
       if (
         !attempt &&
-        !options.throwWriteFailure &&
+        (!options.throwWriteFailure || (options.independentWrite && !businessComplete)) &&
         error instanceof Error &&
         'errcode' in error &&
         typeof error.errcode === 'number' &&

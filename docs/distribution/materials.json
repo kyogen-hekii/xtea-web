@@ -7852,6 +7852,36 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Host-only Session workspace contract for native checkpoint and operator compatibility; no Java bodies copied or production routing changed."
     },
+    "packages/storage/src/application-session-workspaces.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only registry and coordinator binding for real SQLite Session workspaces."
+    },
+    "packages/storage/src/application-workspace-execution.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only retained execution transport for borrowed owners."
+    },
+    "packages/storage/src/application-independent-operators.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host-only bridge from Session factory capabilities to the real SQLite independent workspace lane; no Java bodies copied."
+    },
+    "packages/storage/src/sqlite-session-workspace.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Host implementation of Session workspace admission, settlement and independent receipts."
+    },
+    "packages/storage/src/sqlite-workspace-view.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Revocable host access to SQLite statements and cursors on a private Session view."
+    },
+    "packages/storage/src/sqlite-workspace-image.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Private SQLite images, dependency validation and changeset merge for native transaction boundaries."
+    },
     "packages/storage/src/application-transaction-coordinator.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
@@ -7966,6 +7996,14 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-session-login-script.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "XeadDriver/src/xeadDriver/Session.java",
+        "XeadDriver/src/xeadDriver/XFScriptable.java"
+      ],
+      "change": "S11 host-only per-Session LoginScript lifecycle and native function-close status observation; no production routing or Java bodies copied."
     },
     "packages/storage/src/application-sql.ts": {
       "classification": "ported",

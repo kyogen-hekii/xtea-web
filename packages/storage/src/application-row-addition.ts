@@ -32,6 +32,8 @@ import {
 import { runtimeApplication, runtimeSession } from './application-session';
 import { isTerminalHostError, StorageError } from './errors';
 import type { ScriptExecution } from './application-execution';
+import type { WorkspaceExecution } from './application-workspace-execution';
+type AdditionChild = ScriptExecution | WorkspaceExecution;
 
 const identity = (key: RecordValues) =>
   JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
@@ -43,7 +45,7 @@ export class AggregateRowAddition {
     offset: 0,
     direction: 'asc',
   };
-  private call?: { action: string; execution: ScriptExecution; consumed: boolean };
+  private call?: { action: string; execution: AdditionChild; consumed: boolean };
   private promptCompletion?: (returned: ScriptParameters) => Promise<AggregateAdditionState>;
   private reflectPromptOffers = false;
   private reflectedOffers() {
@@ -89,7 +91,7 @@ export class AggregateRowAddition {
     return !!this.call && !this.call.consumed;
   }
   /** Host-only proof that the actual aggregate frame owns this detached child. */
-  ownsExecution(execution: ScriptExecution) {
+  ownsExecution(execution: AdditionChild) {
     return !!this.call && !this.call.consumed && this.call.execution === execution;
   }
   /** Restore hint only; a terminal child never grants a live frame capability. */
@@ -417,26 +419,42 @@ export class AggregateRowAddition {
     this.value = { draft: structuredClone(draft) };
     return { ...parsed, parameters, action, session: runtimeSession(this.frame.db) };
   }
-  attach(action: string, execution: ScriptExecution) {
+  attach(action: string, execution: AdditionChild) {
     this.call = { action, execution, consumed: false };
   }
   /** Host cleanup only: cancel() cannot settle an execution that never started. */
-  detachUnstarted(execution: ScriptExecution) {
+  detachUnstarted(execution: AdditionChild) {
     if (this.call?.execution === execution) this.call = undefined;
   }
-  async finish(executionId: string) {
+  async finish(executionId: string, routeWorkspaceExit = false) {
     this.idle(true);
     if (!this.call || this.call.consumed || this.call.execution.state.id !== executionId)
       throw new StorageError('この行追加返信は終了しています。', 409);
     const state = this.call.execution.state;
     try {
+      const target = state.status === 'completed' ? state.result?.RETURN_TO : undefined;
+      if (
+        routeWorkspaceExit &&
+        typeof target === 'string' &&
+        target &&
+        target !== this.frame.functionId
+      ) {
+        this.value.returnTo = target;
+        return this.stateWithoutChild();
+      }
       if (this.call.action === 'prompt')
         return state.status === 'completed' && state.result
           ? await this.completePrompt(state.result)
           : this.stateWithoutChild();
       const rows =
         state.status === 'completed' && state.result
-          ? externalAdditionRows(this.call.action, state.result, this.frame.functionId)
+          ? externalAdditionRows(
+              this.call.action,
+              routeWorkspaceExit && target === ''
+                ? { ...state.result, RETURN_TO: null }
+                : state.result,
+              this.frame.functionId,
+            )
           : [];
       return rows.length ? await this.stage(rows) : this.stateWithoutChild();
     } catch (error) {

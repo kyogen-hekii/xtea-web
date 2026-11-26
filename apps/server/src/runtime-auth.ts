@@ -891,7 +891,7 @@ export class RuntimeSessions {
   private readonly owner: OwnerIdentityCache;
   private readonly detachedIntents: DetachedIntentStore;
   private readonly sessions = new Map<string, RuntimeSession>();
-  private readonly revocations = new Set<Promise<void>>();
+  private readonly revocations = new Map<string, { lifetime: string; work: Promise<void> }>();
   private revocationFailed = false;
   private readonly dummySalt = randomBytes(16);
   private readonly dummyVerifier = randomBytes(32);
@@ -1363,7 +1363,9 @@ export class RuntimeSessions {
   /** Install the storage barrier synchronously, then drain every owned execution,
    * tab and aggregate frame. A failed cleanup blocks further admission. */
   private revoke(key: string) {
-    if (!this.sessions.delete(key)) return;
+    const session = this.sessions.get(key);
+    if (!session) return;
+    this.sessions.delete(key);
     let work: Promise<void>;
     try {
       work = Promise.resolve(this.store.revokeAuthenticatedSession(key));
@@ -1371,17 +1373,28 @@ export class RuntimeSessions {
       this.revocationFailed = true;
       return;
     }
-    this.revocations.add(work);
+    this.revocations.set(key, { lifetime: session.lifetime, work });
     void work.then(
-      () => this.revocations.delete(work),
+      () => this.revocations.delete(key),
       () => {
-        this.revocations.delete(work);
+        this.revocations.delete(key);
         this.revocationFailed = true;
       },
     );
   }
   async waitForRevocations() {
-    while (this.revocations.size) await Promise.allSettled(this.revocations);
+    while (this.revocations.size)
+      await Promise.allSettled([...this.revocations.values()].map(({ work }) => work));
+    if (this.revocationFailed) throw Error('Runtime session cleanup failed.');
+  }
+  async waitForRequestRevocations(key: string) {
+    // Host loss fences every lifetime. Ordinary account revocation must not
+    // stall another Session using a disjoint workspace in the same project.
+    if (!this.store.sessionWorkspaceRootsEnabled || this.recoveryError)
+      return this.waitForRevocations();
+    const pending = this.revocations.get(key);
+    if (pending) await Promise.allSettled([pending.work]);
+    if (this.recoveryError) return this.waitForRevocations();
     if (this.revocationFailed) throw Error('Runtime session cleanup failed.');
   }
   private snapshot(project: string, id: string) {
@@ -1695,26 +1708,41 @@ export class RuntimeSessions {
     if (input.instance !== this.recoveryInstance) {
       // Only this host can admit runtime sessions; a different generation has
       // released the OS lock regardless of whether its PID has since been reused.
-      await this.waitForRevocations();
-      return this.sessionLifetime(principal) ? 'ended' : undefined;
+      // The old host's workspaces no longer exist, so the switched path waits
+      // only for this caller; the public path keeps its global drain.
+      if (this.store.sessionWorkspaceRootsEnabled)
+        await this.waitForRequestRevocations(principal.sessionKey);
+      else await this.waitForRevocations();
+    } else {
+      const current = this.sessions.get(principal.sessionKey);
+      if (current?.lifetime === input.lifetime) return 'current';
+      const found = [...this.sessions].find(
+        ([, session]) =>
+          session.lifetime === input.lifetime &&
+          session.project === principal.project &&
+          session.snapshot.user.id === principal.id,
+      );
+      if (found) {
+        // Invalid/expired snapshots revoke synchronously here and still need a drain.
+        const active = this.resolveKey(found[0], false);
+        if (active && !end) return 'alive';
+        if (active) this.revoke(found[0]);
+      }
+      if (this.store.sessionWorkspaceRootsEnabled) {
+        // An expired old lifetime can already be absent from the auth map while
+        // its workspace is still draining. The intent names that exact lifetime.
+        const key =
+          found?.[0] ??
+          [...this.revocations].find(([, pending]) => pending.lifetime === input.lifetime)?.[0];
+        if (key) await this.waitForRequestRevocations(key);
+        await this.waitForRequestRevocations(principal.sessionKey);
+      } else await this.waitForRevocations();
     }
-    const current = this.sessions.get(principal.sessionKey);
-    if (current?.lifetime === input.lifetime) return 'current';
-    const found = [...this.sessions].find(
-      ([, session]) =>
-        session.lifetime === input.lifetime &&
-        session.project === principal.project &&
-        session.snapshot.user.id === principal.id,
-    );
-    if (found) {
-      // Invalid/expired snapshots revoke synchronously here and still need a drain.
-      const active = this.resolveKey(found[0], false);
-      if (active && !end) return 'alive';
-      if (active) this.revoke(found[0]);
-    }
-    await this.waitForRevocations();
     // A caller revoked while the old session drained receives no evidence.
-    if (!this.sessionLifetime(principal)) return undefined;
+    if (!this.sessionLifetime(principal)) {
+      await this.waitForRequestRevocations(principal.sessionKey);
+      return undefined;
+    }
     return 'ended';
   }
   logout(token: string | undefined) {
@@ -1724,6 +1752,7 @@ export class RuntimeSessions {
     token: string | undefined,
     currentPassword: string,
     password: string,
+    checkBeforeWrite?: () => void,
   ): Promise<boolean> {
     if (!newProjectPasswordSchema.safeParse(password).success) return false;
     return (
@@ -1741,6 +1770,7 @@ export class RuntimeSessions {
         const latest = this.snapshot(principal.project, principal.id);
         if (!current || current.sessionKey !== principal.sessionKey || !same(initial, latest))
           return false;
+        checkBeforeWrite?.();
         try {
           this.users.reset(principal.project, principal.id, principal.revision, credential);
         } catch {

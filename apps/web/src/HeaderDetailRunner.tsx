@@ -56,6 +56,7 @@ export function HeaderDetailRunner({
       .$post({ param: { id, functionId: fn.id }, json: selected })
       .then(readResponse)
       .then((value) => {
+        if ('kind' in value) throw new Error('レコードの読取が終了しました。');
         if (live) setHeader(value);
       })
       .catch((error) => {

@@ -90,6 +90,7 @@ export type WorkspaceIndependentReceipt = WorkspaceCommitEffects &
  * Refusals, ownership loss and failures before durability never carry a receipt. */
 export type WorkspaceIndependentOutcome<Result> =
   | Readonly<{ kind: 'executed'; result: Result; receipt?: WorkspaceIndependentReceipt }>
+  | Readonly<{ kind: 'native-exception'; error: Error }>
   | WorkspaceRefusal
   | WorkspaceFault;
 

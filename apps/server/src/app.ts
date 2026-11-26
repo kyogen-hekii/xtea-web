@@ -34,6 +34,9 @@ import {
   executionQuerySchema,
   excelOutputSchema,
   executionReplySchema,
+  retainedAggregateRemovalReplySchema,
+  retainedAggregateRemovalRequestSchema,
+  retainedAggregateCheckRequestSchema,
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
@@ -80,6 +83,7 @@ import {
   checkScriptSyntax,
   SCRIPT_SYNTAX_MAX_TEXT,
   SCRIPT_SYNTAX_BODY_LIMIT,
+  type SyncAggregateOutcome,
 } from '@xtea/storage';
 
 const modelerSqlitePreviewSchema = z
@@ -92,6 +96,10 @@ const modelerSqlitePreviewSchema = z
 
 function jsonBody<T extends z.ZodType>(schema: T) {
   return zValidator('json', schema, (result, c) => {
+    const admitted = c as unknown as Context<ApplicationEnvironment>;
+    if (admitted.get('logoutBlocked')?.() && !admitted.get('logoutCancel'))
+      return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
+    admitted.get('checkSessionEnd')?.();
     if (!result.success) {
       return c.json(
         {
@@ -109,13 +117,19 @@ function jsonBody<T extends z.ZodType>(schema: T) {
 /** A retained validator must not consume a direct function's differently shaped
  * body when Hono matches both paths. The direct route still validates its own
  * body, and the paired retained handler also falls through for that same path. */
-function retainedJsonBody<T extends z.ZodType>(schema: T) {
+function retainedJsonBody<T extends z.ZodType>(
+  schema: T,
+  directAlias?: (method: string, path: string) => boolean,
+) {
   const validator = jsonBody(schema);
   const middleware: typeof validator = (c, next) => {
     // This validator runs only after admission populates the principal;
     // zValidator's generic environment does not carry application variables.
     const principal = (c as unknown as Context<ApplicationEnvironment>).get('principal');
-    return isRuntimeDirectRoute(principal, c.req.method, c.req.url) ? next() : validator(c, next);
+    return isRuntimeDirectRoute(principal, c.req.method, c.req.url) ||
+      directAlias?.(c.req.method, c.req.path)
+      ? next()
+      : validator(c, next);
   };
   return middleware;
 }
@@ -124,12 +138,19 @@ function retainedJsonBody<T extends z.ZodType>(schema: T) {
 export function runtimeRetainedGuard(
   service: RuntimePresentationService,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const principal = c.get('principal');
     if (
       principal.role === 'runtime' &&
-      !isRuntimeDirectRoute(principal, c.req.method, c.req.url, privateRecordPatch)
+      !isRuntimeDirectRoute(
+        principal,
+        c.req.method,
+        c.req.url,
+        privateRecordPatch,
+        privateCheckpointRetry,
+      )
     ) {
       const cookie = getCookie(c, 'xtea-runtime');
       const tab = c.req.header('X-Xtea-Tab');
@@ -209,7 +230,12 @@ export function runtimeResponseGuard(
 }
 
 type ApplicationEnvironment = {
-  Variables: AuthEnvironment['Variables'] & { runtimeClient: string };
+  Variables: AuthEnvironment['Variables'] & {
+    runtimeClient: string;
+    logoutBlocked?: () => boolean;
+    logoutCancel?: string;
+    checkSessionEnd?: () => void;
+  };
 };
 
 /** Owner errors preserve existing detail. A runtime diagnostic is display text,
@@ -309,6 +335,7 @@ export function createApp(
   const revokers: ((owner: string) => void)[] = [];
   const ownerSessions = new OwnerSessions(store.root, {
     devSkipLogin: options.devSkipLogin,
+    isolateRevocationDrains: store.sessionWorkspaceRootsEnabled,
     onRevoke: async (key) => {
       // Install the runtime barrier before awaiting and attempt every cleanup.
       const work: Promise<unknown>[] = [store.revokeAuthenticatedSession(key)];
@@ -334,6 +361,35 @@ export function createApp(
   // A lease cannot migrate to another tab, owner, or search. Keep the first
   // trusted binding with the lease, without retaining dead lease objects.
   const bypassBindings = new WeakMap<object, string>();
+  const workspaceAggregate = (c: Context<ApplicationEnvironment>) => {
+    const project = c.req.param('id')!,
+      fn = c.req.param('functionId')!,
+      client = c.get('runtimeClient');
+    const principal = c.get('principal');
+    const authorize = () => {
+      if (!functions.authorize(principal, project, fn, client))
+        throw new StorageError('一括編集の機能が見つかりません。', 404);
+    };
+    authorize();
+    return { project, fn, client, authorize };
+  };
+  const workspaceAggregateOwner = (c: Context<ApplicationEnvironment>) => {
+    const scope = workspaceAggregate(c);
+    const entry = store.workspaceAggregate(scope.project, scope.client, scope.fn);
+    if (!entry || c.req.header('x-xtea-aggregate-owner') !== entry.frameId)
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    return { ...scope, entry };
+  };
+  const workspaceAggregateResult = (
+    entry: NonNullable<ReturnType<ProjectStore['workspaceAggregate']>>,
+    perform: () => SyncAggregateOutcome,
+  ) => {
+    const result = entry.perform(perform);
+    const view = ownedAggregateWritePresentation(result, entry.document, entry.fn);
+    return result.kind === 'checkpoint-conflict'
+      ? { ...view, checkpointId: result.conflict.checkpoint.checkpointId }
+      : view;
+  };
   const directAggregate = (c: Context<ApplicationEnvironment>) => {
     if (c.get('principal').role !== 'owner') return;
     const project = c.req.param('id')!;
@@ -356,9 +412,36 @@ export function createApp(
   };
   const ownedWrite = (
     c: Context<ApplicationEnvironment>,
-    action: 'check' | 'save',
+    action: 'check' | 'save' | 'delete',
     input: AggregateWrite,
   ) => {
+    if (store.sessionWorkspaceRootsEnabled) {
+      const { entry, project, client, fn } = workspaceAggregateOwner(c);
+      const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
+      const checkpoint = c.req.header('x-xtea-aggregate-checkpoint');
+      const retry = c.req.header('x-xtea-aggregate-retry');
+      const retryInput = z
+        .object({ checkpointId: z.uuid(), retryId: z.uuid() })
+        .safeParse({ checkpointId: checkpoint, retryId: retry });
+      if (
+        !attempt.success ||
+        ((checkpoint !== undefined || retry !== undefined) && !retryInput.success)
+      )
+        throw new StorageError('一括編集の操作IDが必要です。', 422);
+      return workspaceAggregateResult(entry, () =>
+        retryInput.success
+          ? entry.owner.retry(
+              attempt.data,
+              {
+                ...retryInput.data,
+                authorize: (conflict) =>
+                  store.authorizeWorkspaceAggregateRetry(project, client, fn, conflict),
+              },
+              { action, input },
+            )
+          : entry.owner.run(action, attempt.data, input),
+      );
+    }
     const registered = directAggregate(c);
     if (!registered) {
       requireDirectRegistration(c);
@@ -381,10 +464,12 @@ export function createApp(
     operation: 'create' | 'update' | 'delete',
     input: RecordWrite,
   ) => {
-    if (!options.directRecord) return; // Public handlers have never interpreted these headers.
+    if (!options.directRecord && !store.sessionWorkspaceRootsEnabled) return; // Public handlers ignore private headers.
     const project = c.req.param('id')!;
     const functionId = c.req.param('functionId')!;
     const client = c.get('runtimeClient');
+    if (c.get('logoutBlocked')?.())
+      throw new StorageError('ログアウトのため実行を停止しました。', 409);
     const principal = c.get('principal');
     const authorize = () => {
       if (!functions.authorize(principal, project, functionId, client))
@@ -392,7 +477,29 @@ export function createApp(
     };
     const attempt = c.req.header('x-xtea-record-attempt');
     const retry = c.req.header('x-xtea-record-retry');
-    const registered = options.directRecord(project, client, functionId, authorize);
+    const checkpoint = c.req.header('x-xtea-record-checkpoint');
+    const real = store.sessionWorkspaceRootsEnabled;
+    const id = z.uuid().safeParse(attempt);
+    const retryId = z.uuid().safeParse(retry);
+    const checkpointId = z.uuid().safeParse(checkpoint);
+    if (
+      real &&
+      (!id.success ||
+        ((retry !== undefined || checkpoint !== undefined) &&
+          (!retryId.success || !checkpointId.success)))
+    )
+      throw new StorageError('単票の操作IDを確認してください。', 422);
+    const registered = real
+      ? store.openWorkspaceDirectRecord(
+          project,
+          client,
+          functionId,
+          authorize,
+          input.definitionRevision,
+          retry !== undefined,
+          id.data!,
+        )
+      : options.directRecord?.(project, client, functionId, authorize);
     if (
       !registered ||
       registered.projectId !== project ||
@@ -410,10 +517,19 @@ export function createApp(
       input.definitionRevision !== registered.definitionRevision
     )
       throw new StorageError('実行中の定義が変更されています。最新の画面を開いてください。', 409);
-    const id = z.uuid().safeParse(attempt);
-    if (!id.success || (retry !== undefined && retry !== '1'))
+    if (!id.success || (!real && retry !== undefined && retry !== '1'))
       throw new StorageError('単票の操作IDを確認してください。', 422);
-    const run = () => registered.run(operation, id.data, input, retry === '1');
+    const run = () =>
+      registered.run(
+        operation,
+        id.data,
+        input,
+        real
+          ? retryId.success && checkpointId.success
+            ? { retryId: retryId.data, checkpointId: checkpointId.data }
+            : false
+          : retry === '1',
+      );
     const result = await (principal.role === 'runtime'
       ? runtimePresentation.writeRecordOnOwner(
           principal,
@@ -428,6 +544,7 @@ export function createApp(
       return c.json(
         {
           kind: 'checkpoint-conflict' as const,
+          ...(real && { checkpointId: result.conflict.checkpoint.checkpointId }),
           error: '確定できませんでした。未確定の変更は保持されています。',
         },
         409,
@@ -500,15 +617,58 @@ export function createApp(
   });
   // All API routes, including sub-apps and unknown paths, pass this boundary
   // before runtime cookies, request bodies or project stores are touched.
-  const admit = admission(ownerSessions, allowedOrigins, runtimeSessions, !!options.directRecord);
+  const admit = admission(
+    ownerSessions,
+    allowedOrigins,
+    runtimeSessions,
+    !!options.directRecord,
+    store.sessionWorkspaceRootsEnabled,
+  );
   app.use('/api/*', admit);
   // Defense in depth: runtime admission and this independent middleware both
   // enforce the exact project-route allowlist before any allocation.
-  app.use('/api/*', runtimeProjectAllowlist(!!options.directRecord));
+  app.use(
+    '/api/*',
+    runtimeProjectAllowlist(!!options.directRecord, store.sessionWorkspaceRootsEnabled),
+  );
   // A supplied runtime label must never be accepted under an owner cookie on
   // any API path, including project creation or other control-plane routes.
   app.use('/api/*', runtimeLifetimeGuard(runtimeSessions));
   app.use('/api/*', runtimeResponseGuard(ownerSessions, runtimeSessions));
+  if (store.sessionWorkspaceRootsEnabled)
+    app.use('/api/*', async (c, next) => {
+      const principal = c.get('principal');
+      if (
+        !principal ||
+        (c.req.method === 'GET' && c.req.path === '/api/auth/session') ||
+        (c.req.method === 'POST' && c.req.path === '/api/auth/logout')
+      )
+        return next();
+      const blocked = () => !!store.workspaceLogoutStatus(principal.sessionKey);
+      const cancel =
+        c.req.method === 'DELETE' &&
+        /^\/api\/projects\/([^/]+)\/execute\/runs\/([^/]+)$/.exec(c.req.path);
+      if (cancel && z.uuid().safeParse(cancel[2]).success) {
+        const cookie = getCookie(c, 'xtea-runtime');
+        const tab = c.req.header('X-Xtea-Tab');
+        if (
+          cookie &&
+          z.uuid().safeParse(cookie).success &&
+          (tab === undefined || z.uuid().safeParse(tab).success)
+        ) {
+          const client =
+            `xtea-auth:${principal.sessionKey}:` + (tab ? `xtea-tab:${tab}:${cookie}` : cookie);
+          if (store.authorizationRun(cancel[1]!, cancel[2]!, client)) {
+            c.set('logoutBlocked', blocked);
+            c.set('logoutCancel', cancel[2]);
+            return next();
+          }
+        }
+      }
+      if (blocked()) return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
+      c.set('logoutBlocked', blocked);
+      return next();
+    });
   // Authorize each direct function before allocating a runtime cookie, reading
   // business data, running LoginScript, parsing bodies or emitting outputs.
   // Retained /runs paths have a separate owner check.
@@ -524,7 +684,10 @@ export function createApp(
     'aggregate/row',
     'aggregate/add',
     'aggregate/check',
-    ...(options.directAggregate ? ['aggregate/check/approval'] : []),
+    ...(options.directAggregate || store.sessionWorkspaceRootsEnabled
+      ? ['aggregate/check/approval']
+      : []),
+    ...(store.sessionWorkspaceRootsEnabled ? ['aggregate/delete'] : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -565,7 +728,11 @@ export function createApp(
     });
   // The runtime cookie is not an identity. Prove exact tab ownership before
   // allocating/replacing it.
-  const retainedGuard = runtimeRetainedGuard(runtimePresentation, !!options.directRecord);
+  const retainedGuard = runtimeRetainedGuard(
+    runtimePresentation,
+    !!options.directRecord,
+    store.sessionWorkspaceRootsEnabled,
+  );
   app.use('/api/projects/:id/execute/runs/:executionId', retainedGuard);
   app.use('/api/projects/:id/execute/runs/:executionId/*', retainedGuard);
   const standardLimit = bodyLimit({
@@ -612,7 +779,14 @@ export function createApp(
     if (tab !== undefined && !z.uuid().safeParse(tab).success)
       return c.json({ error: 'タブの識別子が不正です。再読み込みしてください。' }, 422);
     const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
-    c.set('runtimeClient', namespace + (tab ? `xtea-tab:${tab}:${client}` : client));
+    const runtimeClient = namespace + (tab ? `xtea-tab:${tab}:${client}` : client);
+    c.set('runtimeClient', runtimeClient);
+    const sessionEnd = c.req.method === 'DELETE' && classified?.kind === 'session';
+    if (store.sessionWorkspaceRootsEnabled && !sessionEnd) {
+      const guard = () => store.assertSessionNotEnding(c.req.param('id'), runtimeClient);
+      guard();
+      c.set('checkSessionEnd', guard);
+    }
     await next();
     c.header(
       'X-Xtea-Host-Feedback',
@@ -691,6 +865,8 @@ export function createApp(
     } catch {
       return c.json({ error: '認証セッションを終了できません。' }, 503);
     }
+    if (c.get('logoutBlocked')?.() && !c.get('logoutCancel'))
+      return c.json({ error: 'ログアウトのため実行を停止しました。' }, 409);
     return next();
   });
   app.onError(runtimeErrorHandler(functions));
@@ -891,7 +1067,12 @@ export function createApp(
   // These routes share the same session service as the default-deny boundary.
   const appWithAuth = app.route(
     '/',
-    ownerAuthRoutes(ownerSessions, allowedOrigins, runtimeSessions),
+    ownerAuthRoutes(
+      ownerSessions,
+      allowedOrigins,
+      runtimeSessions,
+      store.sessionWorkspaceRootsEnabled ? store : undefined,
+    ),
   );
   // The merged value exposes both small sub-apps on the main web client.
   const appWithSyntax = appWithAuth.route('/', scriptSyntaxApp);
@@ -900,11 +1081,18 @@ export function createApp(
   const approvalRoutes = new Hono<ApplicationEnvironment>().post(
     '/api/projects/:id/execute/:functionId/aggregate/check/approval',
     async (c, next) => {
-      if (!directAggregate(c)) return c.notFound();
+      if (!store.sessionWorkspaceRootsEnabled && !directAggregate(c)) return c.notFound();
       return next();
     },
     jsonBody(ownedAggregateApprovalReplySchema),
     (c) => {
+      if (store.sessionWorkspaceRootsEnabled) {
+        const { entry } = workspaceAggregateOwner(c);
+        const result = workspaceAggregateResult(entry, () =>
+          entry.owner.resume(c.req.valid('json')),
+        );
+        return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+      }
       const registered = directAggregate(c);
       if (!registered) return c.notFound();
       const result = ownedAggregateWritePresentation(
@@ -915,14 +1103,47 @@ export function createApp(
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
     },
   );
+  const aggregateDeleteRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/delete',
+    jsonBody(aggregateWriteSchema),
+    (c) => {
+      const result = ownedWrite(c, 'delete', c.req.valid('json'))!;
+      return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
+    },
+  );
+  const aggregateCloseRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/close',
+    (c) => {
+      const { entry, project, client, fn } = workspaceAggregateOwner(c);
+      store.closeWorkspaceAggregate(project, client, fn, entry.frameId);
+      return c.json({ closed: true as const });
+    },
+  );
   const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
     '/api/projects/:id/execute/:functionId/records',
     jsonBody(recordWriteSchema),
     async (c) => (await ownedRecord(c, 'update', c.req.valid('json'))) ?? c.notFound(),
   );
   return appWithSyntax
-    .route('/', options.directAggregate ? approvalRoutes : new Hono<ApplicationEnvironment>())
+    .route(
+      '/',
+      options.directAggregate || store.sessionWorkspaceRootsEnabled
+        ? approvalRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
     .route('/', options.directRecord ? recordPatchRoutes : new Hono<ApplicationEnvironment>())
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled
+        ? aggregateCloseRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled
+        ? aggregateDeleteRoutes
+        : new Hono<ApplicationEnvironment>(),
+    )
     .get('/api/health', (c) => c.json({ status: 'ok' as const }))
     .get('/api/projects', (c) => c.json(store.list()))
     .post('/api/imports', jsonBody(legacyImportInputSchema), (c) =>
@@ -1224,6 +1445,38 @@ export function createApp(
     )
     .post(
       '/api/projects/:id/execute/runs/:executionId/reply',
+      async (c, next) => {
+        const principal = c.get('principal');
+        if (
+          !store.sessionWorkspaceRootsEnabled ||
+          isRuntimeDirectRoute(principal, c.req.method, c.req.url)
+        )
+          return next();
+        if (c.get('logoutBlocked')?.())
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
+        c.get('checkSessionEnd')?.();
+        const schema = z.union([
+          retainedAggregateRemovalReplySchema,
+          retainedAggregateRemovalRequestSchema,
+          retainedAggregateCheckRequestSchema,
+        ]);
+        const body = await c.req.json().catch(() => undefined);
+        if (executionReplySchema.safeParse(body).success && !schema.safeParse(body).success)
+          return next();
+        const parsed = schema.safeParse(body);
+        if (c.get('logoutBlocked')?.())
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
+        c.get('checkSessionEnd')?.();
+        if (!parsed.success) return c.json({ error: '入力内容を確認してください。' }, 422);
+        const project = c.req.param('id');
+        const run = c.req.param('executionId');
+        const client = c.get('runtimeClient');
+        const state =
+          principal.role === 'runtime'
+            ? await runtimePresentation.replyWorkspace(principal, project, client, run, parsed.data)
+            : await store.replyWorkspaceAggregate(project, run, parsed.data, client);
+        return c.json(state, state.checkpointConflict ? 409 : 200);
+      },
       retainedJsonBody(executionReplySchema),
       async (c, next) => {
         const principal = c.get('principal');
@@ -1244,6 +1497,26 @@ export function createApp(
                 c.get('runtimeClient'),
               ),
         );
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/runs/:executionId/checkpoint/retry',
+      async (c, next) =>
+        store.sessionWorkspaceRootsEnabled
+          ? next()
+          : c.json({ error: 'APIが見つかりません。' }, 404),
+      retainedJsonBody(z.object({ checkpointId: z.uuid(), retryId: z.uuid() }).strict()),
+      async (c) => {
+        const principal = c.get('principal');
+        const project = c.req.param('id');
+        const run = c.req.param('executionId');
+        const client = c.get('runtimeClient');
+        const input = c.req.valid('json');
+        const state =
+          principal.role === 'runtime'
+            ? await runtimePresentation.retryCheckpoint(principal, project, client, run, input)
+            : await store.retryExecutionCheckpoint(project, run, input, client);
+        return c.json(state, state.checkpointConflict ? 409 : 200);
       },
     )
     .post(
@@ -1330,10 +1603,27 @@ export function createApp(
     .post(
       '/api/projects/:id/execute/runs/:executionId/query',
       retainedJsonBody(executionQuerySchema),
-      (c, next) => {
+      async (c, next) => {
         const principal = c.get('principal');
         if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
         const { stepId, query } = c.req.valid('json');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const project = c.req.param('id');
+          const client = c.get('runtimeClient');
+          const run = c.req.param('executionId');
+          const page =
+            principal.role === 'runtime'
+              ? await runtimePresentation.workspaceQuery(
+                  principal,
+                  project,
+                  client,
+                  run,
+                  stepId,
+                  query,
+                )
+              : await store.workspaceExecutionQuery(project, run, stepId, client).page(query);
+          return c.json(page, 'kind' in page && page.kind === 'checkpoint-conflict' ? 409 : 200);
+        }
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.query(
@@ -1356,10 +1646,22 @@ export function createApp(
     )
     .delete(
       '/api/projects/:id/execute/runs/:executionId',
-      retainedJsonBody(z.object({}).strict()),
+      retainedJsonBody(
+        z.object({}).strict(),
+        (method, path) =>
+          store.sessionWorkspaceRootsEnabled &&
+          method === 'DELETE' &&
+          path.endsWith('/execute/runs/records'),
+      ),
       async (c, next) => {
         const principal = c.get('principal');
-        if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
+        if (
+          isRuntimeDirectRoute(principal, c.req.method, c.req.url) ||
+          (store.sessionWorkspaceRootsEnabled && c.req.param('executionId') === 'records')
+        )
+          return next();
+        if (c.get('logoutBlocked')?.() && c.get('logoutCancel') !== c.req.param('executionId'))
+          throw new StorageError('ログアウトのため実行を停止しました。', 409);
         return c.json(
           principal.role === 'runtime'
             ? await runtimePresentation.cancel(
@@ -1376,11 +1678,30 @@ export function createApp(
         );
       },
     )
-    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), (c) => {
-      store.endApplicationSession(c.req.param('id'), c.get('runtimeClient'));
-      return c.json({ ended: true as const });
+    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), async (c) => {
+      return c.json(await store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
     })
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
+      if (store.sessionWorkspaceRootsEnabled) {
+        const { project, client, fn, authorize } = workspaceAggregate(c);
+        const registered = store.openWorkspaceAggregate(
+          project,
+          client,
+          fn,
+          c.req.valid('json'),
+          authorize,
+        );
+        return c.json({
+          ...runtimeAggregatePresentation(
+            registered.owner.offer(c.req.valid('json')),
+            registered.document,
+            registered.fn,
+            definitionSecrets(registered.document),
+          ),
+          frameId: registered.frameId,
+          directWrite: true as const,
+        });
+      }
       const registered = directAggregate(c);
       if (registered) {
         const offer = registered.owner.offer(c.req.valid('json'));
@@ -1432,8 +1753,23 @@ export function createApp(
           .strict(),
       ),
       (c) => {
-        guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const { project, client, fn, entry } = workspaceAggregateOwner(c);
+          const preview = () => entry.preview(c.req.valid('json'));
+          return c.json(
+            principal.role === 'runtime'
+              ? runtimePresentation.workspaceAggregatePreview(
+                  principal,
+                  project,
+                  client,
+                  fn,
+                  preview,
+                )
+              : preview(),
+          );
+        }
+        guardUnportedAggregateOperation(c);
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.aggregatePreview(
@@ -1456,8 +1792,19 @@ export function createApp(
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
       async (c) => {
-        guardUnportedAggregateOperation(c);
+        const workspace = store.sessionWorkspaceRootsEnabled
+          ? workspaceAggregateOwner(c)
+          : undefined;
+        if (!workspace) guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
+        const input = c.req.valid('json');
+        const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
+        if (
+          workspace &&
+          (!attempt.success ||
+            (input.action === 'prompt' && input.frameId !== workspace.entry.frameId))
+        )
+          throw new StorageError('行追加の操作IDまたは画面を確認してください。', 422);
         let claimed: DetachedRecoveryIntent | undefined;
         if (principal.role === 'runtime') {
           const record = runtimeSessions.detachedRecoveryRecord(principal);
@@ -1476,8 +1823,17 @@ export function createApp(
             claimed = record.intent;
           }
         }
-        const result =
-          principal.role === 'runtime'
+        const result = workspace
+          ? principal.role === 'runtime'
+            ? await runtimePresentation.workspaceAddition(
+                principal,
+                workspace.project,
+                workspace.client,
+                workspace.fn,
+                () => workspace.entry.add(input, attempt.data!),
+              )
+            : await workspace.entry.add(input, attempt.data!)
+          : principal.role === 'runtime'
             ? await runtimePresentation.aggregateAddition(
                 principal,
                 c.req.param('id'),
@@ -1503,7 +1859,7 @@ export function createApp(
           )
         )
           throw new StorageError('子処理の起動状況を確認できません。', 503);
-        return c.json(result);
+        return c.json(result, workspace && result.child?.checkpointConflict ? 409 : 200);
       },
     )
     .post(
@@ -1592,10 +1948,39 @@ export function createApp(
         const client = c.get('runtimeClient');
         const functionId = c.req.param('functionId');
         const lease =
-          c.req.method === 'GET' && principal.role === 'owner' && query.refresh
+          (c.req.method === 'GET' ||
+            (store.sessionWorkspaceRootsEnabled && c.req.method === 'HEAD')) &&
+          principal.role === 'owner' &&
+          query.refresh
             ? options.directListBypass?.(project, client, functionId, query.refresh)
             : undefined;
         const operation = c.req.header('x-xtea-list-operation');
+        // Owner HEAD has the same admitted read turn as GET; Hono suppresses
+        // only the body. Runtime HEAD is denied upstream by the route policy.
+        if (store.sessionWorkspaceRootsEnabled) {
+          const retryId = c.req.header('x-xtea-list-retry');
+          const checkpointId = c.req.header('x-xtea-list-checkpoint');
+          if (
+            (retryId !== undefined || checkpointId !== undefined) &&
+            (!retryId || !checkpointId || !operation)
+          )
+            throw new StorageError('一覧の操作IDを確認してください。', 422);
+          const retry = retryId && checkpointId ? { id: retryId, checkpointId } : undefined;
+          const result = await runtimePresentation.workspaceList(
+            principal,
+            project,
+            client,
+            functionId,
+            query,
+            operation ?? randomUUID(),
+            retry,
+            () => {
+              if (principal.role !== 'owner' || !ownerSessions.isCurrent(principal))
+                throw new StorageError('認証セッションが終了しました。', 401);
+            },
+          );
+          if (result) return 'kind' in result ? c.json(result, 409) : c.json(result);
+        }
         if (lease) {
           if (lease.functionId !== functionId)
             throw new StorageError('一覧の機能が一致しません。', 409);
@@ -1672,25 +2057,102 @@ export function createApp(
         );
       },
     )
-    .post('/api/projects/:id/execute/:functionId/record', jsonBody(recordValuesSchema), (c) => {
-      const principal = c.get('principal');
-      return c.json(
-        principal.role === 'runtime'
-          ? runtimePresentation.record(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
+    .post(
+      '/api/projects/:id/execute/:functionId/record',
+      jsonBody(recordValuesSchema),
+      async (c) => {
+        const principal = c.get('principal');
+        if (store.sessionWorkspaceRootsEnabled) {
+          const project = c.req.param('id');
+          const functionId = c.req.param('functionId');
+          const client = c.get('runtimeClient');
+          const applied = store.authorizationDefinition(project);
+          if (
+            applied.document.functions.some(
+              (fn) => fn.id === functionId && ['XF200', 'XF300', 'XF310'].includes(fn.type),
             )
-          : store.applicationRecord(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            ),
-      );
-    })
+          ) {
+            const authorize = () => {
+              if (
+                c.get('logoutBlocked')?.() ||
+                !functions.authorize(principal, project, functionId, client)
+              )
+                throw new StorageError('この機能の実行は許可されていません。', 401);
+            };
+            const attempt = z
+              .uuid()
+              .safeParse(c.req.header('x-xtea-record-attempt') ?? randomUUID());
+            const retry = c.req.header('x-xtea-record-retry');
+            const checkpoint = c.req.header('x-xtea-record-checkpoint');
+            const request = z
+              .object({ retryId: z.uuid(), checkpointId: z.uuid() })
+              .safeParse({ retryId: retry, checkpointId: checkpoint });
+            if (
+              !attempt.success ||
+              ((retry !== undefined || checkpoint !== undefined) &&
+                (!request.success || !c.req.header('x-xtea-record-attempt')))
+            )
+              throw new StorageError('単票の操作IDを確認してください。', 422);
+            const run = () =>
+              store
+                .openWorkspaceDirectRecord(
+                  project,
+                  client,
+                  functionId,
+                  authorize,
+                  applied.revision,
+                  request.success,
+                  attempt.data,
+                )!
+                .read(attempt.data, c.req.valid('json'), request.data);
+            const result =
+              principal.role === 'runtime'
+                ? await runtimePresentation.workspaceRecord(
+                    principal,
+                    project,
+                    client,
+                    functionId,
+                    run,
+                  )
+                : await run();
+            if (result.kind === 'checkpoint-conflict')
+              return c.json(
+                {
+                  kind: result.kind,
+                  checkpointId: result.conflict.checkpoint.checkpointId,
+                  error: '確定できませんでした。未確定の変更は保持されています。',
+                },
+                409,
+              );
+            if (result.kind === 'closed')
+              return c.json(
+                {
+                  kind: result.kind,
+                  ...(result.returnMap.RETURN_CODE === '99' && { returnCode: '99' }),
+                },
+                409,
+              );
+            return c.json(result.record);
+          }
+        }
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.record(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+              )
+            : store.applicationRecord(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
+    )
     .post(
       '/api/projects/:id/execute/:functionId/details/:detailId',
       jsonBody(detailQuerySchema),

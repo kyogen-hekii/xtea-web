@@ -10,9 +10,191 @@ import { executionFixture } from '../fixtures/execution';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
 import { readRecords } from './support/read-records';
-import { ownerStatePath } from './support/owner-auth';
+import { loginOwner, ownerStatePath } from './support/owner-auth';
+import { test as workspaceTest } from '@playwright/test';
+import { timerOwner, timerServer } from './support/timer-server';
+import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+
+workspaceTest(
+  'W5 browser explicitly ends only its workspace and stays authenticated',
+  async ({ page }) => {
+    const server = await timerServer({ workspaceRoots: true });
+    try {
+      const owner = timerOwner(server.origin)!;
+      await page.context().clearCookies();
+      await page.context().setExtraHTTPHeaders({ Origin: server.origin });
+      await loginOwner(page.request, server.origin, owner.id, owner.password);
+      await page.goto(server.origin + '/api/health');
+      const f = workspaceSessionEndFixture();
+      const table = f.table.id;
+      const list = f.document.functions.find((fn) => fn.type === 'XF100')!;
+      list.attributes.InitialReadCount = '0';
+      f.root.scripts[0]!.text = `
+        const id=Number(instance.parmMap.get('ID') || 1);
+        if(instance.parmMap.get('SEED')) {
+          const w=instance.createTableOperator('Insert','${table}');
+          w.setValueOf('COUNT',1); w.setValueOf('NOTE','cache seed');
+          for(let id=101;id<=155;id++) { w.setValueOf('ID',id); if(w.execute()!==1) throw Error('seed'); }
+          instance.commit();
+        } else if(instance.parmMap.get('READ')) {
+          const r=instance.createTableOperator('Select','${table}'); r.addKeyValue('ID',id);
+          if(r.next()) instance.returnMap.put('SEEN',r.getValueOf('NOTE'));
+        } else {
+          const w=instance.createTableOperator('Insert','${table}');
+          w.setValueOf('ID',id);w.setValueOf('COUNT',1);w.setValueOf('NOTE',instance.parmMap.get('NOTE') || 'A');
+          if(w.execute()!==1) throw Error('pending row missing');
+        }
+      `;
+      const result = await page.evaluate(
+        async ({ definition, documentId, runId, editId, one, two }) => {
+          const request = async (
+            path: string,
+            method = 'GET',
+            body?: unknown,
+            tab: string = one,
+          ) => {
+            const response = await fetch(path, {
+              method,
+              headers: { 'content-type': 'application/json', 'x-xtea-tab': tab },
+              body: body === undefined ? undefined : JSON.stringify(body),
+            });
+            if (!response.ok)
+              throw Error(path + ': ' + response.status + ' ' + (await response.text()));
+            return response.json();
+          };
+          const create = async (name: string) => {
+            const { project } = await request('/api/projects', 'POST', { name });
+            const projectPath = '/api/projects/' + project.id;
+            await request(projectPath + '/application', 'PUT', { revision: 0, definition });
+            await request(projectPath + '/application/apply', 'POST', { revision: 1, documentId });
+            return projectPath + '/execute';
+          };
+          const base = await create('W5 selected project'),
+            other = await create('W5 other project');
+          const start = (target: string, tab: string, parameters = {}) =>
+            request(
+              target + '/' + runId + '/start',
+              'POST',
+              {
+                requestId: crypto.randomUUID(),
+                definitionRevision: 1,
+                parameters,
+              },
+              tab,
+            );
+          const seed = await start(base, crypto.randomUUID(), { SEED: 'yes' });
+          const active = await request(base),
+            peer = await request(base, 'GET', undefined, two),
+            otherBefore = await request(other);
+          const listing = base + '/' + editId + '/records?refresh=' + crypto.randomUUID();
+          const opened = await request(listing);
+          const started = await start(base, one);
+          const peerPending = await start(base, two, { ID: '2', NOTE: 'peer pending' });
+          const projectPending = await start(other, one, {
+            ID: '3',
+            NOTE: 'other project pending',
+          });
+          const ended = await request(base + '/session', 'DELETE', {});
+          const duplicate = await request(base + '/session', 'DELETE', {});
+          const auth = await request('/api/auth/session');
+          const expired = await fetch(listing + '&more=true&offset=50', {
+            headers: { 'x-xtea-tab': one },
+          });
+          const peerRead = await start(base, two, { ID: '2', READ: 'yes' });
+          const projectRead = await start(other, one, { ID: '3', READ: 'yes' });
+          const peerAfter = await request(base, 'GET', undefined, two),
+            otherAfter = await request(other);
+          return {
+            active,
+            started,
+            ended,
+            duplicate,
+            auth,
+            expired: expired.status,
+            base,
+            otherBase: other,
+            peerPending,
+            projectPending,
+            peerRead,
+            projectRead,
+            opened,
+            seed,
+            peer: peer.session.id,
+            peerAfter: peerAfter.session.id,
+            other: otherBefore.session.id,
+            otherAfter: otherAfter.session.id,
+          };
+        },
+        {
+          definition: f.definition,
+          documentId: f.document.id,
+          runId: f.root.id,
+          editId: f.document.functions.find((fn) => fn.type === 'XF100')!.id,
+          one: randomUUID(),
+          two: randomUUID(),
+        },
+      );
+      expect(result.active.session.attributes).toMatchObject({ startup: 'ACT' });
+      expect(result.started).toMatchObject({ status: 'completed', commits: 0 });
+      expect(result.ended).toEqual({ ended: true });
+      expect(result.duplicate).toEqual({ ended: true });
+      expect(result.auth.authenticated).toBe(true);
+      expect(result.peerAfter).toBe(result.peer);
+      expect(result.otherAfter).toBe(result.other);
+      expect(result.seed).toMatchObject({ status: 'completed', commits: 1 });
+      expect(result.opened.hasMore).toBe(true);
+      expect(result.expired).toBe(409);
+      for (const pending of [result.peerPending, result.projectPending])
+        expect(pending).toMatchObject({ status: 'completed', commits: 0 });
+      expect(result.peerRead.result.SEEN).toBe('peer pending');
+      expect(result.projectRead.result.SEEN).toBe('other project pending');
+      const durable = (base: string) => {
+        using db = new DatabaseSync(join(server.root, base.split('/')[3]!, 'data.sqlite3'));
+        return {
+          rows: db
+            .prepare(
+              'SELECT ID,NOTE FROM ' +
+                quoteIdentifier(physicalTable(db, f.document.id, table)) +
+                ' WHERE ID<=100 ORDER BY ID',
+            )
+            .all(),
+          receipts: db
+            .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+            .all()
+            .map(({ body }) => JSON.parse(String(body))),
+        };
+      };
+      expect(durable(result.otherBase)).toEqual({ rows: [], receipts: [] });
+      expect(durable(result.base)).toEqual({
+        rows: [
+          { ID: 1, NOTE: 'A' },
+          { ID: 100, NOTE: `END:A:${result.active.session.id}` },
+        ],
+        receipts: [
+          expect.objectContaining({ reason: 'explicit', changedRows: 55 }),
+          expect.objectContaining({
+            reason: 'explicit-end',
+            session: expect.objectContaining({ sessionId: result.active.session.id }),
+            changedRows: 1,
+          }),
+          expect.objectContaining({
+            statementId: expect.any(String),
+            session: expect.objectContaining({ sessionId: result.active.session.id }),
+            changedRows: 1,
+          }),
+        ],
+      });
+    } finally {
+      await page.context().close();
+      await server.close();
+    }
+  },
+);
 
 type Previous = {
   base: string;

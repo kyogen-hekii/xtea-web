@@ -52,6 +52,10 @@ import { runtimeApplication, runtimeSession, sessionApi } from './application-se
 import { authorizeConnection } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
+import {
+  installIndependentOperators,
+  type IndependentOperators,
+} from './application-independent-operators';
 import type { WorkspaceCommitReceipt, WorkspaceMergeConflict } from './application-workspace-port';
 import { formatStatementDiagnostic } from './application-statement-diagnostics';
 import { wire } from './application-record-values';
@@ -141,6 +145,7 @@ export class RuleVMError extends Error {
 }
 
 export type RuleControl = (input: { action: string; args: unknown[] }) => Promise<unknown>;
+export type LoginScriptStatus = 'ACT' | 'END' | 'ERR';
 
 const quickJS = await getQuickJS();
 /** Shared by initial close preparation and callback-free terminal finalization.
@@ -192,7 +197,12 @@ type BorrowedRuleBinding = Readonly<{
   ) => TableOperatorConstruction;
 }>;
 export type BorrowedInvocationBinding = BorrowedRuleBinding &
-  Readonly<{ takeDispatchError: () => Error | undefined; sublist?: true }>;
+  Readonly<{
+    takeDispatchError: () => Error | undefined;
+    sublist?: true;
+    independent?: ReturnType<IndependentOperators>;
+    execute?: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
+  }>;
 type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
@@ -782,7 +792,7 @@ export class RuleExecution {
         borrowedList ||
         syncRead ||
         !registeredProjection ||
-        !['XF200', 'XF290', 'XF300', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
+        !['XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(ownerClose?.main?.kind ?? ''))
     )
       throw terminalHostError(new Error('Invalid fixed-view borrowed form binding.'));
     if (syncRead && (!db || borrowedList || !registeredProjection || !ownerClose?.main))
@@ -815,11 +825,34 @@ export class RuleExecution {
   }
 
   #ownerlessLogin = false;
+  #loginStatus?: () => LoginScriptStatus;
+
+  #independent?: {
+    admission: ReturnType<IndependentOperators>;
+    notice?: (text: string) => void;
+    admittedTurn?: () => boolean;
+  };
+
+  bindIndependentOperators(
+    admission: ReturnType<IndependentOperators>,
+    notice?: (text: string) => void,
+    admittedTurn?: () => boolean,
+  ) {
+    if (this.vm || this.closed || this.#independent)
+      throw new Error('Invalid independent operator binding.');
+    this.#independent = { admission, notice, admittedTurn };
+    return this;
+  }
 
   /** Startup LoginScript has a Session, not a function owner or owner Map. */
-  static forOwnerlessLogin(db: DatabaseSync, document: ModelDocument) {
+  static forOwnerlessLogin(
+    db: DatabaseSync,
+    document: ModelDocument,
+    loginStatus?: () => LoginScriptStatus,
+  ) {
     const rules = new RuleExecution(db, document);
     rules.#ownerlessLogin = true;
+    rules.#loginStatus = loginStatus;
     return rules;
   }
 
@@ -904,6 +937,7 @@ export class RuleExecution {
       if (!isOfferProjection(db)) TableEvaluators.noteWrite(db, () => this.onWrite?.());
     };
     const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
+    if (methods && this.#loginStatus) methods.getStatus = this.#loginStatus;
     const sessionMethods = this.syncRead ? syncReadSessionMethods : listSessionMethods;
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
@@ -1192,6 +1226,53 @@ export class RuleExecution {
         this.deadline += Date.now() - began;
       return result;
     });
+    const independentAdmission =
+      this.#independent?.admission ??
+      this.borrowedList?.independent ??
+      this.borrowedHeader?.independent;
+    const independent =
+      independentAdmission &&
+      installIndependentOperators(
+        vm,
+        independentAdmission,
+        this.functionId,
+        (run) => {
+          try {
+            if (this.terminalHostFailure) throw this.terminalHostFailure;
+            if (
+              !this.ruleBodyTurns ||
+              this.serializationTurns ||
+              this.pendingHostControls ||
+              this.registeredProjection?.serializing ||
+              this.#independent?.admittedTurn?.() === false
+            )
+              throw new Error('Independent Session operator outside its rule turn.');
+            this.countApi();
+            if (borrowed) borrowed.withView(authorizeConnection);
+            else {
+              this.registeredProjection?.authorize();
+              authorizeConnection(db);
+            }
+          } catch (error) {
+            const failure = terminalHostError(error);
+            this.rememberHostFailure(failure);
+            throw failure;
+          }
+          try {
+            return run();
+          } catch (error) {
+            this.rememberHostFailure(error);
+            throw error;
+          }
+        },
+        (message) =>
+          (
+            this.#independent?.notice ??
+            this.offerLog ??
+            this.onGeneratedReadFailure ??
+            this.statementTurn?.notice
+          )?.(message),
+      );
     if (!borrowed)
       installSqlReplay(
         vm,
@@ -1211,6 +1292,8 @@ export class RuleExecution {
           }
         },
         this.statementTurn,
+        undefined,
+        independent,
       );
     if (this.#ownerlessLogin)
       bridge(
@@ -1252,17 +1335,19 @@ export class RuleExecution {
       const execute = (input: OperatorRequest) =>
         this.syncRead
           ? this.syncRead.execute(input)
-          : borrowed.withView((view) => {
-              try {
-                return executeTableOperator(view, this.document, input, this.functionId, {
-                  throwWriteFailure: true,
-                });
-              } catch (error) {
-                // The separate statement-outcome harness isn't bound to this list
-                // graph. An unclassified SQL/metadata failure must poison commit.
-                throw terminalHostError(error);
-              }
-            });
+          : borrowedList?.execute
+            ? borrowedList.execute(input)
+            : borrowed.withView((view) => {
+                try {
+                  return executeTableOperator(view, this.document, input, this.functionId, {
+                    throwWriteFailure: true,
+                  });
+                } catch (error) {
+                  // The separate statement-outcome harness isn't bound to this list
+                  // graph. An unclassified SQL/metadata failure must poison commit.
+                  throw terminalHostError(error);
+                }
+              });
       bridge(
         '__borrowedXf000',
         (
@@ -1548,7 +1633,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
@@ -3524,6 +3609,7 @@ export class RuleExecution {
   }
 
   run(scripts: ModelScript[], label: string) {
+    if (this.#ownerlessLogin) this.operations = 0;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.context();
     for (const source of this.sources(scripts, label)) {
@@ -3661,6 +3747,14 @@ export type SyncReadOwner = Readonly<{
   parent?: TransactionOwner;
   authorize: (functionId: string) => void;
   authorizeApproval?: (functionId: string) => void;
+  /** Real workspace registration: bind the admitted facade, never open a legacy transaction. */
+  workspace?: Readonly<{
+    bind: (view: DatabaseSync) => void;
+    onReceipt: (receipt: WorkspaceCommitReceipt) => void;
+    assertOffer: (rows: readonly { table: string; key: RecordValues }[]) => void;
+    independent?: IndependentOperators;
+    onNativeClose?: (returnCode: string) => void;
+  }>;
 }>;
 export type SyncReadClosed = {
   kind: 'closed';
@@ -3690,6 +3784,7 @@ export type SyncOwnedActionResult<T> =
     };
 export type SyncOwnedLease = Readonly<{
   authorize: () => void;
+  ended: () => boolean;
   act: <Input, T>(
     prepare: () => Input,
     run: (input: Input) => {
@@ -3699,7 +3794,13 @@ export type SyncOwnedLease = Readonly<{
       step?: import('./application-workspace-port').WorkspaceStep;
     },
     approval?: import('./application-workspace-port').WorkspaceStep,
+    lane?: 'preview',
   ) => SyncOwnedActionResult<T>;
+  addition: <T>(
+    prepare: () => void,
+    run: (owner: TransactionOwner) => Promise<T>,
+    exits: (value: T) => boolean,
+  ) => Promise<T>;
   dispose: () => void;
 }>;
 export type SyncReadEnding = Readonly<{
@@ -3711,7 +3812,8 @@ export type SyncReadEnding = Readonly<{
 type SyncActionEnding = SyncReadEnding &
   Readonly<{
     rewind: () => void;
-    close: () => void;
+    close: (origin?: 'statement-rollback') => void;
+    holdAfterDeleteVeto: () => boolean;
     log: (message: string) => void;
     hold: () => SyncOwnedLease;
   }>;
@@ -3772,6 +3874,7 @@ export function withOwnedReadRules<T, Prepared>(
   let closed = false;
   let closing = false;
   let commitMissing = false;
+  let previewTurn = false;
   let admissionRefusal = false;
   let inputRefusal = false;
   let sublistReply: 'ERROR' | 'EXIT' | undefined;
@@ -3792,7 +3895,7 @@ export function withOwnedReadRules<T, Prepared>(
         live.document !== session.definitionId ||
         live.revision !== session.definitionRevision ||
         TableEvaluators.inOperation(db) ||
-        isTransactionCheckpointProhibited(db) ||
+        (!previewTurn && isTransactionCheckpointProhibited(db)) ||
         isOfferProjection(db) ||
         operatorStatementTurn(db)
       )
@@ -3853,6 +3956,7 @@ export function withOwnedReadRules<T, Prepared>(
       admissionRefusal = true;
       throw error;
     }
+    if (ownership.workspace) coordinator.manual(owner, ownership.workspace.bind);
     const { db, document, fn, prepared, input } = inspect((db) => {
       try {
         const { document } = runtimeApplication(db);
@@ -3892,6 +3996,8 @@ export function withOwnedReadRules<T, Prepared>(
       if (signal.origin === 'operator-constructor') log(signal.diagnostic);
       if (signal.origin === 'native-catch') log(signal.error.message);
     };
+    let realWriteTurn = false;
+    let statementRollbackClose = false;
     const main = new OwnerClose(
       fn.type,
       (signal) => {
@@ -3901,6 +4007,7 @@ export function withOwnedReadRules<T, Prepared>(
         if (fn.type === 'XF300') rewind();
         closing = closing || fn.type === 'XF200' || fn.type === 'XF310';
         closed = true;
+        if (fn.type === 'XF310') ownership.workspace?.onNativeClose?.('99');
       },
       binding,
     );
@@ -3979,11 +4086,23 @@ export function withOwnedReadRules<T, Prepared>(
         },
       },
     );
+    const independent = retainXf310 && ownership.workspace?.independent;
+    if (independent)
+      rules.bindIndependentOperators(
+        independent(
+          () => owner,
+          () => authorize(functionId),
+        ),
+        log,
+        () => realWriteTurn,
+      );
     rules.onGeneratedReadFailure = log;
     if (sublist) rules.setBatchEditing(true);
     const closedValue = (): SyncReadClosed => {
       const maps = rules!.snapshotMaps(true);
       validateReturnMap(maps.returnMap, functionId);
+      if (statementRollbackClose && maps.returnMap.RETURN_CODE === '99')
+        ownership.workspace?.onNativeClose?.('99');
       return {
         kind: 'closed',
         ...maps,
@@ -4000,7 +4119,8 @@ export function withOwnedReadRules<T, Prepared>(
     };
     const lease: SyncOwnedLease = Object.freeze<SyncOwnedLease>({
       authorize: () => authorize(functionId),
-      act: (prepare, run, approval) => {
+      ended: () => ended,
+      act: (prepare, run, approval, lane) => {
         authorize(functionId);
         if (
           !wait ||
@@ -4030,7 +4150,16 @@ export function withOwnedReadRules<T, Prepared>(
           throw error;
         }
         try {
-          const decision = run(input);
+          const decision = (() => {
+            previewTurn = lane === 'preview';
+            realWriteTurn = !previewTurn;
+            try {
+              return run(input);
+            } finally {
+              previewTurn = false;
+              realWriteTurn = false;
+            }
+          })();
           withView(() => {});
           const result =
             closed && !decision.step
@@ -4064,6 +4193,8 @@ export function withOwnedReadRules<T, Prepared>(
                   );
                 },
               };
+            if (outcome.kind === 'terminal' && outcome.receipt)
+              ownership.workspace?.onReceipt(outcome.receipt);
             if (outcome.kind !== 'committed') {
               if (outcome.kind === 'refused')
                 throw new StorageError('一括編集の確定を再開できません。', 409);
@@ -4073,6 +4204,7 @@ export function withOwnedReadRules<T, Prepared>(
               return failAction(error);
             }
             try {
+              ownership.workspace?.onReceipt(outcome.receipt);
               withView(() => {});
               finish();
             } catch (error) {
@@ -4093,14 +4225,60 @@ export function withOwnedReadRules<T, Prepared>(
           return failAction(error);
         }
       },
+      addition: async (prepare, run, exits) => {
+        authorize(functionId);
+        if (!wait || wait.approvalId || ended || !ownership.workspace)
+          throw new StorageError('一括編集の操作は既に終了しています。', 409);
+        const waiting = wait;
+        const resumed = coordinator.resume(owner, waiting);
+        if (resumed.kind === 'refused')
+          throw new StorageError('一括編集の操作を再開できません。', 409);
+        wait = undefined;
+        if (resumed.kind !== 'resumed') return failAction(failure('resume', resumed));
+        try {
+          withView(() => prepare());
+          previewTurn = true;
+          const value = await run(owner);
+          previewTurn = false;
+          withView(() => {});
+          if (closed) {
+            rewind();
+            retire();
+            throw new StorageError('一括編集の処理を終了しました。', 409);
+          }
+          if (exits(value)) retire();
+          else park();
+          return value;
+        } catch (error) {
+          previewTurn = false;
+          if (ended) throw error;
+          // Retiring a parked child can release the whole physical stack.
+          if (!coordinator.activeEpoch(owner)) {
+            ended = true;
+            dispose();
+            throw error;
+          }
+          if (error instanceof StorageError && !isTerminalHostError(error)) {
+            park();
+            throw error;
+          }
+          return failAction(error);
+        }
+      },
       dispose: () => {
         if (!ended) retire();
       },
     });
     const ending: SyncActionEnding = {
       rewind,
-      close: () => {
+      close: (origin) => {
         closed = true;
+        statementRollbackClose = origin === 'statement-rollback';
+      },
+      holdAfterDeleteVeto: () => {
+        const closeOnly = closing;
+        closed = false;
+        return closeOnly;
       },
       log,
       hold: () => {

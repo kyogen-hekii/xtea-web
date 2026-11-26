@@ -32,11 +32,18 @@ type OwnerPrincipal = {
 };
 export type AuthPrincipal = OwnerPrincipal | RuntimePrincipal;
 export type AuthEnvironment = {
-  Variables: { principal: AuthPrincipal; admissionComplete: boolean };
+  Variables: {
+    principal: AuthPrincipal;
+    admissionComplete: boolean;
+    logoutBlocked?: () => boolean;
+  };
 };
 
 class AuthLimitError extends Error {}
 const digest = (token: string) => createHash('sha256').update(token, 'ascii').digest('hex');
+// Non-credential label; never expose the server's ownership key to the browser.
+const ownerLogoutLifetime = (principal: OwnerPrincipal) =>
+  digest('owner-logout:' + principal.sessionKey);
 
 /** Accept one canonical opaque token only; duplicate auth cookies are ambiguous. */
 export function authCookie(header: string | undefined): string | undefined {
@@ -55,7 +62,7 @@ export class OwnerSessions {
   private readonly sessions = new Map<string, Session>();
   private attempts: number[] = [];
   private active = 0;
-  private readonly revocations = new Set<Promise<void>>();
+  private readonly revocations = new Map<string, Promise<void>>();
   private revocationFailed = false;
   private readonly identity: OwnerIdentityCache;
   private readonly devOwner?: OwnerPrincipal;
@@ -69,6 +76,7 @@ export class OwnerSessions {
       onRevoke?: (sessionKey: string) => void | Promise<void>;
       identityCache?: OwnerIdentityCache;
       devSkipLogin?: boolean;
+      isolateRevocationDrains?: boolean;
     } = {},
   ) {
     if (options.identityCache && options.identityCache.root !== root)
@@ -98,18 +106,24 @@ export class OwnerSessions {
       this.revocationFailed = true;
       return;
     }
-    this.revocations.add(work);
+    this.revocations.set(key, work);
     void work.then(
-      () => this.revocations.delete(work),
+      () => this.revocations.delete(key),
       () => {
-        this.revocations.delete(work);
+        this.revocations.delete(key);
         this.revocationFailed = true;
       },
     );
   }
-  /** Do not issue or admit work until earlier owner revocations have drained. */
+  /** New logins wait for the sweep; existing workspace requests only wait for their own cleanup. */
   async waitForRevocations() {
-    while (this.revocations.size) await Promise.allSettled(this.revocations);
+    while (this.revocations.size) await Promise.allSettled(this.revocations.values());
+    if (this.revocationFailed) throw Error('Owner session cleanup failed.');
+  }
+  async waitForRequestRevocations(key?: string) {
+    if (!this.options.isolateRevocationDrains) return this.waitForRevocations();
+    const work = key && this.revocations.get(key);
+    if (work) await Promise.allSettled([work]);
     if (this.revocationFailed) throw Error('Owner session cleanup failed.');
   }
   private expired(session: Session, now: number) {
@@ -261,6 +275,8 @@ export const unauthenticatedStatus = (path: string) => (runPath.test(path) ? 404
 export function requireCurrentOwner(c: Context<AuthEnvironment>, sessions: OwnerSessions) {
   const principal = c.get('principal');
   if (!sessions.isCurrent(principal)) throw new HTTPException(401);
+  if (c.get('logoutBlocked')?.())
+    throw new HTTPException(409, { message: 'ログアウトのため実行を停止しました。' });
   return principal.sessionKey;
 }
 
@@ -271,14 +287,14 @@ export async function currentPrincipalAfterBody(
   runtime: RuntimeSessions | undefined,
   principal: AuthPrincipal,
 ) {
-  await sessions.waitForRevocations();
+  await sessions.waitForRequestRevocations(principal.sessionKey);
   if (principal.role === 'owner') {
     if (sessions.isCurrent(principal)) return true;
-    await sessions.waitForRevocations();
+    await sessions.waitForRequestRevocations(principal.sessionKey);
     return false;
   }
   if (!runtime) return false;
-  await runtime.waitForRevocations();
+  await runtime.waitForRequestRevocations(principal.sessionKey);
   const current = runtime.authorizationBySessionKey(principal.sessionKey)?.principal;
   if (
     current?.sessionKey === principal.sessionKey &&
@@ -287,7 +303,7 @@ export async function currentPrincipalAfterBody(
     current.revision === principal.revision
   )
     return true;
-  await runtime.waitForRevocations();
+  await runtime.waitForRequestRevocations(principal.sessionKey);
   return false;
 }
 
@@ -297,6 +313,7 @@ export function admission(
   origins: string[],
   runtime?: RuntimeSessions,
   privateRecordPatch = false,
+  privateCheckpointRetry = false,
 ): MiddlewareHandler<AuthEnvironment> {
   return async (c, next) => {
     const path = c.req.path,
@@ -314,13 +331,14 @@ export function admission(
     try {
       // Drain earlier revocations before resolving; do not admit a principal
       // resolved before an asynchronous cleanup or recovery completed.
-      await sessions.waitForRevocations();
+      const key = token && digest(token);
+      await sessions.waitForRequestRevocations(key);
       // A login issues its own token and does not need the previous cookie.
       let principal =
         publicLogin && !sessions.devSkipLogin
           ? undefined
           : (sessions.resolve(token, originAllowed) ?? runtime?.resolve(token, originAllowed));
-      if (!principal && !publicLogin) await sessions.waitForRevocations();
+      if (!principal && !publicLogin) await sessions.waitForRequestRevocations(key);
       // A failed runtime cleanup must never admit another runtime user, but it
       // must not lock the owner out of recovery or unrelated owner operations.
       if (
@@ -328,7 +346,8 @@ export function admission(
         (!principal && !!token && !publicLogin) ||
         (method === 'POST' && path === '/api/auth/runtime/login')
       ) {
-        await runtime?.waitForRevocations();
+        if (key && !publicLogin) await runtime?.waitForRequestRevocations(key);
+        else await runtime?.waitForRevocations();
         if (principal?.role === 'runtime') {
           const current = runtime?.authorizationBySessionKey(principal.sessionKey)?.principal;
           if (
@@ -338,8 +357,8 @@ export function admission(
             current.revision !== principal.revision ||
             current.sessionKey !== principal.sessionKey
           ) {
+            await runtime?.waitForRequestRevocations(principal.sessionKey);
             principal = undefined;
-            await runtime?.waitForRevocations();
           }
         }
       }
@@ -360,6 +379,7 @@ export function admission(
             new URL(c.req.url).pathname,
             principal.project,
             privateRecordPatch,
+            privateCheckpointRetry,
           )
         )
       )
@@ -381,6 +401,10 @@ export function ownerAuthRoutes(
   sessions: OwnerSessions,
   origins: string[],
   runtime?: RuntimeSessions,
+  workspace?: Pick<
+    import('@xtea/storage').ProjectStore,
+    'settleAuthenticatedLogout' | 'workspaceLogoutStatus' | 'releaseAuthenticatedLogout'
+  >,
 ) {
   const routes = new Hono<AuthEnvironment>();
   const developmentStatus = () => ({
@@ -442,6 +466,12 @@ export function ownerAuthRoutes(
           authenticated: true as const,
           user: { id: principal.id, role: principal.role },
           protection: 'enforced' as const,
+          ...(workspace && principal.role === 'owner'
+            ? {
+                workspaceLogout: true as const,
+                ownerLogoutLifetime: ownerLogoutLifetime(principal),
+              }
+            : {}),
         });
       } catch (error) {
         return c.json(
@@ -483,6 +513,7 @@ export function ownerAuthRoutes(
         user: { id: principal.id, role: principal.role, project: principal.project },
         runtimeLifetime: lifetime,
         protection: 'enforced' as const,
+        ...(workspace ? { workspaceLogout: true as const } : {}),
       });
     })
     .get('/api/auth/session', async (c) => {
@@ -498,6 +529,7 @@ export function ownerAuthRoutes(
         }
       }
       if (principal && sessions.devSkipLogin) return c.json(developmentStatus());
+      const logout = principal && workspace?.workspaceLogoutStatus(principal.sessionKey);
       if (principal?.role === 'runtime') {
         const lifetime = runtime?.sessionLifetime(principal);
         if (!lifetime)
@@ -507,6 +539,8 @@ export function ownerAuthRoutes(
           user: { id: principal.id, role: principal.role, project: principal.project },
           runtimeLifetime: lifetime,
           protection: 'enforced' as const,
+          ...(workspace ? { workspaceLogout: true as const } : {}),
+          ...(logout ? { logout } : {}),
         });
       }
       return c.json(
@@ -515,6 +549,13 @@ export function ownerAuthRoutes(
               authenticated: true as const,
               user: { id: principal.id, role: principal.role },
               protection: 'enforced' as const,
+              ...(workspace && principal.role === 'owner'
+                ? {
+                    workspaceLogout: true as const,
+                    ownerLogoutLifetime: ownerLogoutLifetime(principal),
+                  }
+                : {}),
+              ...(logout ? { logout } : {}),
             }
           : { authenticated: false as const, protection: 'enforced' as const },
       );
@@ -535,6 +576,10 @@ export function ownerAuthRoutes(
         authCookie(c.req.header('cookie')),
         input.data.currentPassword,
         input.data.password,
+        () => {
+          if (c.get('logoutBlocked')?.())
+            throw new HTTPException(409, { message: 'ログアウトのため実行を停止しました。' });
+        },
       );
       if (!changed) return c.json({ error: message }, 422);
       setCookie(c, AUTH_COOKIE, '', {
@@ -550,6 +595,57 @@ export function ownerAuthRoutes(
       if (sessions.devSkipLogin) return c.json(developmentStatus());
       const token = authCookie(c.req.header('cookie'));
       const principal = c.get('principal');
+      let settlement;
+      if (workspace) {
+        const input = z
+          .union([
+            z.object({ retryId: z.uuid().optional() }).strict(),
+            z.object({ releaseBusy: z.literal(true) }).strict(),
+          ])
+          .safeParse(await c.req.json().catch(() => null));
+        if (!input.success) return c.json({ error: 'ログアウト要求が不正です。' }, 400);
+        if (!principal || !(await currentPrincipalAfterBody(sessions, runtime, principal)))
+          return c.json({ error: '認証が必要です。' }, 401);
+        const project = principal.role === 'runtime' ? principal.project : undefined;
+        if (
+          principal.role === 'runtime' &&
+          (!runtime?.sessionLifetime(principal) ||
+            c.req.header('x-xtea-runtime-lifetime') !== runtime.sessionLifetime(principal))
+        )
+          return c.json({ error: '認証セッションが変更されました。' }, 401);
+        if (
+          principal.role === 'owner' &&
+          c.req.header('x-xtea-owner-logout-lifetime') !== ownerLogoutLifetime(principal)
+        )
+          return c.json({ error: '認証セッションが変更されました。' }, 401);
+        if ('releaseBusy' in input.data) {
+          const logout = workspace.workspaceLogoutStatus(principal.sessionKey);
+          if (!logout || !logout.sessions.some(({ status }) => status === 'busy'))
+            return c.json({ error: '解除できる実行がありません。' }, 409);
+          const released = await workspace.releaseAuthenticatedLogout(
+            principal.sessionKey,
+            project,
+          );
+          return c.json({ authenticated: true as const, logout, released }, 409);
+        }
+        if (input.data.retryId && !workspace.workspaceLogoutStatus(principal.sessionKey))
+          return c.json({ error: 'ログアウトを開始してください。' }, 409);
+        settlement = await workspace.settleAuthenticatedLogout(
+          principal.sessionKey,
+          project,
+          input.data.retryId,
+        );
+        // A forced revocation can win while a timer drain or a trusted retry
+        // decision is in flight. Do not deliver a live settlement to that login.
+        try {
+          if (!(await currentPrincipalAfterBody(sessions, runtime, principal)))
+            return c.json({ error: '認証が必要です。' }, 401);
+        } catch {
+          return c.json({ error: '認証セッションを終了できません。' }, 503);
+        }
+        if (!settlement.complete)
+          return c.json({ authenticated: true as const, logout: settlement }, 409);
+      }
       let clearRecord: ReturnType<RuntimeSessions['detachedRecoveryRecord']>;
       let registryReadable = true;
       try {
@@ -572,8 +668,9 @@ export function ownerAuthRoutes(
         maxAge: 0,
       });
       try {
-        await sessions.waitForRevocations();
-        if (c.get('principal')?.role === 'runtime') await runtime?.waitForRevocations();
+        await sessions.waitForRequestRevocations(principal?.sessionKey);
+        if (principal?.role === 'runtime')
+          await runtime?.waitForRequestRevocations(principal.sessionKey);
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }
@@ -588,6 +685,10 @@ export function ownerAuthRoutes(
       } catch {
         return c.json({ error: '認証セッションを終了できません。' }, 503);
       }
-      return c.json({ authenticated: false as const, protection: 'enforced' as const });
+      return c.json({
+        authenticated: false as const,
+        protection: 'enforced' as const,
+        ...(settlement ? { logout: settlement } : {}),
+      });
     });
 }

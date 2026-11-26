@@ -647,6 +647,23 @@ function runtimeProjection(
             .parse(raw);
           break;
         }
+        case 'unloaded-after-catch': {
+          if (fn?.type !== 'XF300') throw fail();
+          projected = z
+            .object({
+              kind: z.literal('unloaded-after-catch'),
+              functionId: str,
+              ...common,
+              headerValues: values(table),
+              diagnostic: text,
+              tabs: z.array(z.object({ id: str, name: text, enabled: bool })),
+              tab: str,
+              query: query(table),
+              buttons: z.array(button),
+            })
+            .parse(raw);
+          break;
+        }
         case 'header': {
           const rowTable = fn?.details.find((item) => item.id === raw.tab)?.table ?? detail;
           projected = z
@@ -848,6 +865,7 @@ function runtimeProjection(
           .optional(),
         suspendedTimers: z.array(z.object({ title: text, generation: num })).optional(),
         error: text.optional(),
+        checkpointConflict: z.object({ checkpointId: z.uuid(), message: text }).optional(),
         result: parameters
           .transform((result) => {
             // RETURN_MESSAGE is reserved display text, even if a parent authors

@@ -27,6 +27,160 @@ import { reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 import { businessSnapshot, committedRows } from './support/business-snapshot';
 import { exhaustQuickJSHeap } from '../fixtures/quickjs-exhaustion';
+import { test as workspaceTest } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { executionFixture } from '../fixtures/execution';
+import { timerOwner, timerServer } from './support/timer-server';
+import { loginOwner } from './support/owner-auth';
+import { loginWorkspaceRuntime } from './support/workspace-record';
+
+for (const mode of [
+  'owner-conflict',
+  'runtime-conflict',
+  'runtime-one',
+  'runtime-closed',
+  'runtime-multi',
+] as const)
+  workspaceTest(
+    `W1h HTTP query ${mode}: checkpoint, page and retained selection agree`,
+    async ({ page }) => {
+      const server = await timerServer({ workspaceRoots: true, authorizeRetry: () => true });
+      try {
+        const owner = timerOwner(server.origin)!;
+        await page.context().clearCookies();
+        await loginOwner(page.request, server.origin, owner.id, owner.password);
+        let headers: Record<string, string> = { Origin: server.origin, 'x-xtea-tab': randomUUID() };
+        const { document, definition, table, root } = executionFixture('W1DQUERY');
+        const list = document.functions.find((fn) => fn.type === 'XF100')!;
+        const record = document.functions.find((fn) => fn.type === 'XF200')!;
+        list.filters = [
+          { source: table.id + '.NOTE', caption: 'Note', visible: true, options: 'SCAN' },
+        ];
+        list.attributes.InitialListing = 'F';
+        list.attributes.ProcessRowIfOnlyOne = 'T';
+        list.scripts = [
+          {
+            ...root.scripts[0]!,
+            event: 'BR',
+            phase: '',
+            text: `
+      if(instance.parmMap.get('CONTROL')==='close'){ instance.setErrorAndCloseFunction(); }
+      else {
+      const w=instance.createTableOperator('Update','${table.id}');
+      w.addKeyValue('ID',2); w.setValueOf('NOTE','pending');
+      if(w.execute()!==1) throw Error('missing update');
+      instance.commit(); }`,
+          },
+        ];
+        const created = await page.request.post(server.origin + '/api/projects', {
+          headers,
+          data: { name: 'Read checkpoint' },
+        });
+        expect(created.ok(), await created.text()).toBe(true);
+        const project = (await created.json()).project.id as string;
+        const base = server.origin + '/api/projects/' + project;
+        const saved = await page.request.put(base + '/application', {
+          headers,
+          data: { revision: 0, definition },
+        });
+        expect(saved.ok(), await saved.text()).toBe(true);
+        const applied = await page.request.post(base + '/application/apply', {
+          headers,
+          data: { revision: 1, documentId: document.id },
+        });
+        expect(applied.ok(), await applied.text()).toBe(true);
+        for (const [ID, NOTE] of [
+          ['1', 'select me'],
+          ['2', 'seed'],
+        ]) {
+          const res = await page.request.post(base + '/execute/' + record.id + '/records', {
+            headers: { ...headers, 'x-xtea-record-attempt': randomUUID() },
+            data: { definitionRevision: 1, values: { ID, COUNT: '1', NOTE } },
+          });
+          expect(res.status(), await res.text()).toBe(201);
+        }
+        if (mode.startsWith('runtime'))
+          headers = await loginWorkspaceRuntime(page, server.origin, project);
+        const start = await page.request.post(base + '/execute/' + list.id + '/start', {
+          headers,
+          data: {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: mode === 'runtime-closed' ? { CONTROL: 'close' } : {},
+          },
+        });
+        expect(start.ok(), await start.text()).toBe(true);
+        const state: ExecutionState = await start.json();
+        const run = base + '/execute/runs/' + state.id;
+        const data = {
+          stepId: state.pending!.stepId,
+          query: mode === 'runtime-multi' ? {} : { filters: JSON.stringify({ 0: 'select me' }) },
+        };
+        using db = new DatabaseSync(join(server.root, project, 'data.sqlite3'));
+        const physical = quote(physicalTable(db, document.id, table.id));
+        const change = db.prepare(`UPDATE ${physical} SET NOTE=? WHERE ID=2`);
+        const receipts = () =>
+          db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+        const before = receipts();
+        if (!mode.endsWith('conflict')) {
+          const response = await page.request.post(run + '/query', { headers, data });
+          expect(response.status(), await response.text()).toBe(200);
+          const result = await response.json();
+          const live = await (await page.request.get(run, { headers })).json();
+          if (mode === 'runtime-closed') {
+            expect(result).toEqual({ kind: 'closed' });
+            expect(live.status).toBe('completed');
+            expect(receipts()).toEqual(before);
+          } else {
+            const multi = mode === 'runtime-multi';
+            expect(result.records).toHaveLength(multi ? 2 : 1);
+            expect(live.status).toBe(multi ? 'waiting' : 'completed');
+            expect(receipts().length).toBeGreaterThan(before.length);
+            const after = receipts();
+            expect(
+              await (await page.request.post(run + '/query', { headers, data })).json(),
+            ).toEqual(result);
+            expect(receipts()).toEqual(after);
+          }
+          return;
+        }
+        change.run('peer');
+        const res = await page.request.post(run + '/query', { headers, data });
+        expect(res.status(), await res.text()).toBe(409);
+        const conflict = await res.json();
+        expect(conflict).toEqual({
+          kind: 'checkpoint-conflict',
+          checkpointId: expect.any(String),
+          message: expect.any(String),
+        });
+        expect(await (await page.request.post(run + '/query', { headers, data })).json()).toEqual(
+          conflict,
+        );
+        expect(receipts()).toEqual(before);
+        change.run('seed');
+        const retry = { checkpointId: conflict.checkpointId, retryId: randomUUID() };
+        const resumed = await page.request.post(run + '/checkpoint/retry', {
+          headers,
+          data: retry,
+        });
+        expect(resumed.ok(), await resumed.text()).toBe(true);
+        const done = await resumed.json();
+        expect(done).toMatchObject({ status: 'completed', result: { RETURN_CODE: '00' } });
+        const after = receipts();
+        expect(after.length).toBeGreaterThan(before.length);
+        expect(
+          await (
+            await page.request.post(run + '/checkpoint/retry', { headers, data: retry })
+          ).json(),
+        ).toEqual(done);
+        expect(receipts()).toEqual(after);
+        expect(db.prepare(`SELECT NOTE FROM ${physical} WHERE ID=2`).get()?.NOTE).toBe('pending');
+      } finally {
+        await page.context().close();
+        await server.close();
+      }
+    },
+  );
 
 for (const kind of transactionReportKinds) {
   for (const placement of kind === 'XF290' ? ['header'] : ['header', 'detail'])

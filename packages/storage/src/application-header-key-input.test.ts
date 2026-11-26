@@ -16,6 +16,7 @@ import {
   headerExecutionFixture,
   headerRule,
 } from '../../../tests/fixtures/header-execution';
+import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
 import { headerReadCountNativeXml } from '../../../tests/fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { ProjectStore } from './index';
@@ -39,6 +40,265 @@ import {
   suppliedHeaderKeys,
   validateHeaderKeyDialogValue,
 } from './application-header-key-input';
+
+test.each([
+  [false, 'commit'],
+  [true, 'commit'],
+  [false, 'rewind'],
+  [true, 'rewind'],
+] as const)('W1a direct U2 handoff, imported=%s / %s', async (imported, mode) => {
+  const f = workspaceRootFixture(imported);
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-real-header-'));
+  const store = new ProjectStore(dir);
+  store.enableSessionWorkspaceRoots();
+  const id = store.create({ name: 'Real U2' }).id;
+  try {
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.edit, 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'seed' },
+    });
+    const start = (functionId: string, parameters: ScriptParameters = {}, client = 'first') =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters },
+        client,
+      );
+    expect(await start(f.writer)).toMatchObject({ status: 'completed', commits: 0 });
+    expect((await start(f.read)).result?.TITLE).toBe('A');
+    using observer = new DatabaseSync(join(dir, id, 'data.sqlite3'), { readOnly: true });
+    const table = quote(physicalTable(observer, f.document.id, f.header.table));
+    const image = (db: DatabaseSync) => ({
+      row: db.prepare(`SELECT TITLE FROM ${table}`).get(),
+      audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+      versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+    });
+    const seed = image(observer);
+    const sessionId = store.activeApplication(id, 'first').session.id;
+    const registration = store.sessionWorkspaces.lookup(sessionId)!;
+    const wait = registration.port.wait.bind(registration.port);
+    const images: ReturnType<typeof image>[] = [];
+    vi.spyOn(registration.port, 'wait').mockImplementation((use, step) => {
+      images.push(image(registration.view));
+      return wait(use, step);
+    });
+    const waiting = await start(f.header.id, { TENANT: null, CODE: 'A' });
+    expect(waiting).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'unloaded-after-catch' } },
+    });
+    const [b] = images;
+    expect(b?.row).toEqual({ TITLE: 'B' });
+    expect(b?.audit).toHaveLength(seed.audit.length + 1);
+    expect(b?.audit.at(-1)?.before_json).toContain('seed');
+    expect(b?.audit.at(-1)?.after_json).toContain('B');
+    expect(b?.versions).not.toEqual(seed.versions);
+    expect(image(observer)).toEqual(seed);
+    expect(() => start(f.read)).toThrow('入力待ち');
+    expect(await start(f.read, {}, 'second')).toMatchObject({
+      status: 'completed',
+      result: { TITLE: 'seed' },
+    });
+    const pending = waiting.pending!;
+    expect(() =>
+      store.replyExecution(
+        id,
+        waiting.id,
+        { stepId: pending.stepId, cancel: true, values: {} },
+        'second',
+      ),
+    ).toThrow();
+    expect(() =>
+      store.replyExecution(
+        id,
+        waiting.id,
+        { stepId: randomUUID(), cancel: true, values: {} },
+        'first',
+      ),
+    ).toThrow();
+    expect(() => store.applyApplication(id, 1, f.document.id)).toThrow('入力待ち');
+    const dialog = pending.dialog;
+    if (dialog.kind !== 'unloaded-after-catch') throw new Error('Missing U2 dialog');
+    expect(dialog).not.toHaveProperty('header');
+    expect(dialog).not.toHaveProperty('page');
+    const source = dialog.buttons.find(({ action }) => action === 'EXIT')!.id;
+    const reply: ExecutionReply = {
+      stepId: pending.stepId,
+      action: 'headerButton',
+      source,
+      cancel: false,
+      values: {},
+    };
+    const done = await store.replyExecution(id, waiting.id, reply, 'first');
+    expect(done).toMatchObject({
+      status: 'completed',
+      commits: 0,
+      result: { RETURN_CODE: '99', REWIND_SEEN: true },
+    });
+    const inspect = () => {
+      const loan = registration.coordinator.borrow('test observation');
+      if (loan.kind !== 'owned') throw new Error('Expected idle workspace');
+      try {
+        return registration.coordinator.manual(loan.owner, image);
+      } finally {
+        registration.coordinator.retire(loan.owner);
+      }
+    };
+    expect(inspect()).toEqual(b);
+    expect(await store.replyExecution(id, waiting.id, reply, 'first')).toEqual(done);
+    expect(inspect()).toEqual(b);
+    expect(image(observer)).toEqual(seed);
+    expect((await start(f.read)).result?.TITLE).toBe('B');
+    expect(
+      store.applicationRecord(id, f.edit, f.key, 'second').values[f.header.table + '.TITLE'],
+    ).toBe('seed');
+    expect(await start(f.read, { MODE: mode })).toMatchObject({
+      status: 'completed',
+      commits: mode === 'rewind' ? 0 : 1,
+      result: { TITLE: mode === 'rewind' ? 'seed' : 'B' },
+    });
+    expect(image(observer)).toEqual(mode === 'rewind' ? seed : b);
+    expect(
+      store.applicationRecord(id, f.edit, f.key, 'second').values[f.header.table + '.TITLE'],
+    ).toBe(mode === 'rewind' ? 'seed' : 'B');
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('W1a invalid key, search and read-more replies leave the same offered step and epoch intact', async () => {
+  const f = workspaceRootFixture(false, ({ header }) => {
+    const detail = header.details[0]!;
+    detail.attributes.InitialReadCount = '1';
+    detail.attributes.InitialListing = 'T';
+    detail.filters = [
+      { source: detail.table + '.SEQ', caption: 'Sequence', options: 'EQ', visible: true },
+    ];
+  });
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-header-admit-'));
+  const store = new ProjectStore(dir);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const id = store.create({ name: 'Header admission' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.edit, 'create', {
+      definitionRevision: 1,
+      values: { ...f.key, TITLE: 'seed' },
+    });
+    store.writeApplicationRecord(id, 'WorkspaceRoot_TASK_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail' },
+    });
+    const start = (functionId: string, parameters: ScriptParameters = {}) =>
+      store.startExecution(
+        id,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters },
+        'first',
+      );
+    expect(await start(f.writer)).toMatchObject({ status: 'completed' });
+    const registration = store.sessionWorkspaces.lookup(
+      store.activeApplication(id, 'first').session.id,
+    )!;
+    const resume = vi.spyOn(registration.port, 'resume');
+    const rewind = vi.spyOn(registration.port, 'rewind');
+    const physical = (() => {
+      using db = new DatabaseSync(join(dir, id, 'data.sqlite3'), { readOnly: true });
+      return quote(physicalTable(db, f.document.id, f.header.table));
+    })();
+    const inspect = () => {
+      const admitted = registration.port.borrow({
+        ownerId: 'test-only observation',
+        session: registration.coordinator.session,
+      });
+      if (admitted.kind !== 'borrowed') throw new Error('Missing observer use-right');
+      try {
+        const db = admitted.borrow.view;
+        return [
+          db.prepare(`SELECT * FROM ${physical}`).all(),
+          db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+        ];
+      } finally {
+        registration.port.returnBorrow(admitted.borrow);
+      }
+    };
+    const pending = await start(f.header.id, { CODE: 'A' });
+    expect(pending).toMatchObject({ status: 'waiting', pending: { dialog: { kind: 'input' } } });
+    const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+      store.replyExecution(
+        id,
+        state.id,
+        { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+        'first',
+      );
+    const keyImage = inspect();
+    expect(() => reply(pending, { values: { TENANT: 'NaN', CODE: 'A' } })).toThrow();
+    expect(inspect()).toEqual(keyImage);
+    expect(await store.awaitExecutionState(id, pending.id, 'first')).toEqual(pending);
+    expect(resume).not.toHaveBeenCalled();
+    const read = await reply(pending, { values: { TENANT: '2026', CODE: 'A' } });
+    const dialog = read.pending?.dialog;
+    if (dialog?.kind !== 'headerRead') throw new Error(read.error ?? 'Expected continuation offer');
+    const readImage = inspect();
+    expect(() => reply(read, { choice: 0, values: { nextRow: dialog.nextRow + 1 } })).toThrow(
+      '位置',
+    );
+    expect(inspect()).toEqual(readImage);
+    expect(await store.awaitExecutionState(id, pending.id, 'first')).toEqual(read);
+    expect(resume).toHaveBeenCalledTimes(1);
+    const header = await reply(read, { choice: 2 });
+    expect(header.pending?.dialog.kind).toBe('header');
+    const headerImage = inspect();
+    expect(() =>
+      reply(header, {
+        action: 'headerQuery',
+        query: { filters: '{invalid', search: '', offset: 0, direction: 'asc' },
+      }),
+    ).toThrow('検索条件');
+    expect(() =>
+      reply(header, {
+        action: 'headerQuery',
+        query: { filters: '{"0":"invalid number"}', search: '', offset: 0, direction: 'asc' },
+      }),
+    ).toThrow();
+    expect(inspect()).toEqual(headerImage);
+    expect(await store.awaitExecutionState(id, pending.id, 'first')).toEqual(header);
+    expect(resume).toHaveBeenCalledTimes(2);
+    // A valid query can resume this same step. Cancelling the additional-read
+    // step and retiring the run leaves the pre-existing manual epoch intact.
+    const queried = await reply(header, {
+      action: 'headerQuery',
+      query: { filters: '{}', refresh: randomUUID(), search: '', offset: 0, direction: 'asc' },
+    });
+    expect(queried.status).toBe('waiting');
+    expect(await store.cancelExecution(id, pending.id, 'first')).toMatchObject({
+      status: 'cancelled',
+    });
+    expect(rewind).not.toHaveBeenCalled();
+    expect((await start(f.read)).result?.TITLE).toBe('B');
+    const stale = await start(f.header.id, { CODE: 'A' });
+    const intervening = registration.port.borrow({
+      ownerId: 'test epoch advance',
+      session: registration.coordinator.session,
+    });
+    if (intervening.kind !== 'borrowed') throw new Error('Expected a use-right for epoch test');
+    const advanced = registration.port.rewind(intervening.borrow);
+    if (advanced.kind !== 'borrowed') throw new Error('Expected a new epoch');
+    registration.port.returnBorrow(advanced.borrow);
+    const newImage = inspect();
+    expect(() => reply(stale, { values: { TENANT: '2026', CODE: 'A' } })).toThrow('終了');
+    expect(inspect()).toEqual(newImage);
+    expect(await store.awaitExecutionState(id, stale.id, 'first')).toEqual(stale);
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // XFUtility:360–372,843–888; XF300:1269–1280. No coercive isNull/string-zero test.
 const numericTypes = [

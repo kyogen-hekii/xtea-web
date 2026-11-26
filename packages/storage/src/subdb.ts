@@ -302,6 +302,12 @@ export function unbindSubDb(
 
 type Attached = { document: string; id: string; sha256: string; size: number };
 const attached = new WeakMap<DatabaseSync, Map<string, Attached>>();
+// Private in-memory Session images resolve immutable attachments through the same
+// verified project directory as their source. Their main database has no filename.
+const imageDirectories = new WeakMap<DatabaseSync, string>();
+export function bindSubDbImageDirectory(db: DatabaseSync, directory: string) {
+  imageDirectories.set(db, directory);
+}
 
 /** A stable, non-user-controlled schema name. Callers quote schema and table separately. */
 export function subDbSchema(document: string, id: string) {
@@ -355,6 +361,7 @@ function resolveSubDbTableRaw(
     )
   )
     return fail(id + ' / ' + table.id + ': PhysicalIDの変換は未対応です。');
+  directory ??= imageDirectories.get(db);
   const main = db.location();
   if (!main && !directory) return fail(id + ': プロジェクトの接続先がありません。');
   const target = ensureSubDb(db, directory ?? dirname(main!), document.id, id);

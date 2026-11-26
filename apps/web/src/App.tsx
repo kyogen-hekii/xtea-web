@@ -27,6 +27,25 @@ function useRoute() {
     section: (match?.[2] ?? 'modeler') as ProjectSection,
   };
 }
+type LogoutProgress = {
+  complete: boolean;
+  sessions: {
+    project: string;
+    name: string;
+    status: string;
+    closingScriptFailed?: boolean;
+    closingScript?: 'ran' | 'failed' | 'not-run';
+    cleanupFailed?: boolean;
+  }[];
+};
+const logoutLabels: Record<string, string> = {
+  ended: '確定・終了済み',
+  'committed-with-issues': '確定済み・終了処理に問題があります',
+  conflict: '競合：変更は未確定のまま保持されています',
+  busy: '実行中：変更は未確定です',
+  failed: '終了できませんでした',
+  pending: '未確定',
+};
 type AuthState =
   | { kind: 'loading' }
   | { kind: 'signed-out' }
@@ -40,6 +59,11 @@ export function App() {
   const [retry, setRetry] = useState(0);
   const [loginMode, setLoginMode] = useState<'owner' | 'runtime'>('owner');
   const [loggingOut, setLoggingOut] = useState(false);
+  const [workspaceLogout, setWorkspaceLogout] = useState(false);
+  const [ownerLogoutLifetime, setOwnerLogoutLifetime] = useState<string>();
+  const [logoutProgress, setLogoutProgress] = useState<LogoutProgress>();
+  const [logoutRequestFailed, setLogoutRequestFailed] = useState(false);
+  const unconfirmedLogoutAttempt = useRef<string | undefined>(undefined);
   useEffect(() => {
     let active = true;
     setRuntimeLifetime(undefined);
@@ -48,6 +72,11 @@ export function App() {
       .then(async (response) => {
         if (!response.ok) throw Error('認証状態を確認できません。');
         const data = await response.json();
+        if (active) {
+          setLogoutProgress(data.logout);
+          setWorkspaceLogout(data.workspaceLogout === true);
+          setOwnerLogoutLifetime(data.ownerLogoutLifetime);
+        }
         if (data.authenticated === false) return { kind: 'signed-out' } as const;
         if (
           data.authenticated === true &&
@@ -61,6 +90,7 @@ export function App() {
             id: data.user.id,
             project: data.user.project,
             lifetime: data.runtimeLifetime,
+            logoutPending: !!data.logout,
           } as const;
         if (
           data.authenticated === true &&
@@ -77,7 +107,8 @@ export function App() {
       .then((state) => {
         if (active) {
           if (state.kind === 'runtime') {
-            setRuntimeLifetime(state.lifetime, { id: state.id, project: state.project });
+            if (!state.logoutPending)
+              setRuntimeLifetime(state.lifetime, { id: state.id, project: state.project });
             setLoginMode('runtime');
           }
           setAuth(state);
@@ -98,12 +129,16 @@ export function App() {
     const expired = () => {
       setRuntimeLifetime(undefined);
       authenticationChanged();
+      setLogoutProgress(undefined);
       setAuth({ kind: 'signed-out' });
     };
     window.addEventListener('xtea-auth-required', expired);
     return () => window.removeEventListener('xtea-auth-required', expired);
   }, []);
-  async function logout() {
+  async function logout(retryId?: string, releaseBusy = false) {
+    if (loggingOut) return;
+    unconfirmedLogoutAttempt.current = retryId;
+    setLogoutRequestFailed(false);
     const runtime = auth.kind === 'runtime' ? auth : undefined;
     // Stop old runtime work before waiting for logout or a shared-cookie change.
     setRuntimeLifetime(undefined);
@@ -115,9 +150,24 @@ export function App() {
         headers: {
           'Content-Type': 'application/json',
           ...(runtime ? { 'X-Xtea-Runtime-Lifetime': runtime.lifetime } : {}),
+          ...(!runtime && ownerLogoutLifetime
+            ? { 'X-Xtea-Owner-Logout-Lifetime': ownerLogoutLifetime }
+            : {}),
         },
-        body: '{}',
+        body: JSON.stringify(releaseBusy ? { releaseBusy: true } : retryId ? { retryId } : {}),
       });
+      const payload =
+        response.status === 409 || response.ok
+          ? await response
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      if (response.status === 409 && payload?.logout) {
+        unconfirmedLogoutAttempt.current = undefined;
+        setLogoutProgress(payload.logout);
+        return;
+      }
       if (!response.ok && response.status !== 401) {
         recoveryUnavailable = !!runtime && response.status === 503;
         throw Error('ログアウトを完了できません。');
@@ -137,8 +187,20 @@ export function App() {
         }
       }
       authenticationChanged();
+      setLogoutProgress(
+        payload?.logout?.sessions?.some(
+          (item: LogoutProgress['sessions'][number]) =>
+            item.closingScriptFailed || item.cleanupFailed,
+        )
+          ? payload.logout
+          : undefined,
+      );
       setAuth({ kind: 'signed-out' });
     } catch {
+      if (workspaceLogout || (logoutProgress && !logoutProgress.complete)) {
+        setLogoutRequestFailed(true);
+        return;
+      }
       setAuth({
         kind: 'error',
         message: recoveryUnavailable
@@ -166,19 +228,75 @@ export function App() {
         </section>
       </main>
     );
+  if (logoutProgress || (workspaceLogout && (loggingOut || logoutRequestFailed)))
+    return (
+      <main className="auth-layout">
+        <section className="auth-panel" aria-label="ログアウトの確定状況">
+          <h1>{logoutProgress?.complete ? 'ログアウトしました' : 'ログアウトの確定状況'}</h1>
+          {!logoutProgress?.complete && <p>通常の操作を停止しています。</p>}
+          <ul>
+            {logoutProgress?.sessions.map((entry, index) => (
+              <li key={`${entry.project}:${index}`}>
+                {entry.name}：{logoutLabels[entry.status]}
+                {entry.closingScriptFailed &&
+                  '（終了スクリプト失敗。確定済みの変更は保持されています）'}
+                {entry.closingScript === 'not-run' && '（終了スクリプト未実行）'}
+                {entry.closingScript === 'ran' && '（終了スクリプト実行済み）'}
+                {entry.cleanupFailed && '（後処理に失敗しました）'}
+              </li>
+            ))}
+          </ul>
+          {logoutProgress?.sessions.some((entry) => entry.status === 'busy') && (
+            <button
+              className="button secondary"
+              disabled={loggingOut}
+              onClick={() => void logout(undefined, true)}
+            >
+              入力待ちの処理を中止
+            </button>
+          )}
+          {logoutRequestFailed && <Notice>ログアウトの応答を確認できませんでした。</Notice>}
+          {logoutProgress?.complete ? (
+            <button className="button" onClick={() => setLogoutProgress(undefined)}>
+              ログイン画面へ
+            </button>
+          ) : (
+            (logoutProgress || logoutRequestFailed) && (
+              <button
+                className="button"
+                disabled={loggingOut}
+                onClick={() =>
+                  void logout(
+                    logoutRequestFailed ? unconfirmedLogoutAttempt.current : crypto.randomUUID(),
+                  )
+                }
+              >
+                確定を再試行
+              </button>
+            )
+          )}
+        </section>
+      </main>
+    );
   if (auth.kind === 'signed-out')
     return loginMode === 'runtime' ? (
       <RuntimeLogin
         project={route.id}
         onBack={() => setLoginMode('owner')}
-        onLogin={({ id, project, lifetime }) => {
+        onLogin={({ id, project, lifetime, workspaceLogout }) => {
+          setWorkspaceLogout(workspaceLogout === true);
+          setOwnerLogoutLifetime(undefined);
           setRuntimeLifetime(lifetime, { id, project });
           setAuth({ kind: 'runtime', id, project, lifetime });
         }}
       />
     ) : (
       <OwnerLogin
-        onLogin={(id, devSkipLogin) => setAuth({ kind: 'ready', id, devSkipLogin })}
+        onLogin={(id, devSkipLogin, workspaceLogout, lifetime) => {
+          setWorkspaceLogout(workspaceLogout);
+          setOwnerLogoutLifetime(lifetime);
+          setAuth({ kind: 'ready', id, devSkipLogin });
+        }}
         onRuntime={() => setLoginMode('runtime')}
       />
     );
@@ -387,7 +505,7 @@ function OwnerLogin({
   onLogin,
   onRuntime,
 }: {
-  onLogin: (id: string, devSkipLogin: boolean) => void;
+  onLogin: (id: string, devSkipLogin: boolean, workspaceLogout: boolean, lifetime?: string) => void;
   onRuntime: () => void;
 }) {
   const [id, setId] = useState('');
@@ -414,7 +532,12 @@ function OwnerLogin({
         throw Error(data.error ?? 'ログインできません。');
       setPassword('');
       authenticationChanged();
-      onLogin(data.user.id, data.devSkipLogin === true);
+      onLogin(
+        data.user.id,
+        data.devSkipLogin === true,
+        data.workspaceLogout === true,
+        data.ownerLogoutLifetime,
+      );
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'ログインできません。');
     } finally {

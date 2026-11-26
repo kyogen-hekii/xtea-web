@@ -114,12 +114,13 @@ export function xf000Environment(
   privateOwnerClose = false,
   borrowedXf000 = false,
   ownerEvaluator = false,
+  independentSessionOperators = false,
 ) {
   return `
     (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator, false, false, independentSessionOperators)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -263,6 +264,7 @@ export function scriptHostEnvironment(
   ownerEvaluator = false,
   strictSessionApi = false,
   ownerlessLogin = false,
+  independentSessionOperators = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -271,6 +273,12 @@ export function scriptHostEnvironment(
     // private map can replay its host plan. Coercion, copying or edits lose trust.
     const __sqlReplay=(()=>{
       const evaluator=globalThis.__mintEvaluatorSql, named=globalThis.__mintNamedSql;
+      ${
+        independentSessionOperators
+          ? `const independent=globalThis.__mintIndependentOperator;
+      delete globalThis.__mintIndependentOperator;`
+          : ''
+      }
       delete globalThis.__mintEvaluatorSql; delete globalThis.__mintNamedSql;
       const plans=new WeakMap(), get=plans.get.bind(plans), set=plans.set.bind(plans);
       const Box=String, freeze=Object.freeze, parse=JSON.parse, stringify=JSON.stringify, keys=Object.keys;
@@ -289,12 +297,13 @@ export function scriptHostEnvironment(
         transfer:value=>get(value)?unbox(value):value,
         operation:value=>get(value)?.[1],
         table:value=>get(value)?.[2],
-        execute:op=>{
+        ${independentSessionOperators ? "independent:request=>wrap(independent(__hostWireJSON(request),''))," : ''}
+        execute:(op,independent=false,binding=op)=>{
           const info=get(op.sqlText);
           if(!info) throw Error('TableOperator SQL: 診断SQLがありません。');
-          return parse(info[3](Box(op.operation),Box(op.table),op.sqlConstructor?1:0,
+          return parse(info[3](Box(binding.operation),Box(binding.table),binding.sqlConstructor?1:0,
             typeof op.additionalWhere==='string'?op.additionalWhere.length:0,
-            typeof op.order==='string'?op.order.length:0,op.keys.length,keys(op.values).length));
+            typeof op.order==='string'?op.order.length:0,op.keys.length,keys(op.values).length,independent?1:0));
         },
       });
     })();
@@ -349,8 +358,56 @@ export function scriptHostEnvironment(
     }));
     ${borrowedXf000 ? borrowedOperatorBinding : ''}
     ${ownerlessLogin ? 'const __loginOperatorToken={};' : ''}
+    ${
+      independentSessionOperators
+        ? `
+    const __sessionOperators=(()=>{
+      const token={}, bindings=new WeakMap();
+      const [guard,construct,execute]=['__guardIndependentOperator','__constructIndependentOperator','__executeIndependentOperator'].map(name=>{
+        const bridge=globalThis[name]; delete globalThis[name]; return bridge;
+      });
+      const bindingOf=op=>__weakMapGet(bindings,op);
+      const payload=(op,binding)=>{
+        const {keys,order,fields,distinct,additionalWhere,values,sqlText}=__operatorPayload(op);
+        return {...binding,keys,order,fields,distinct,additionalWhere,values,sqlText};
+      };
+      return Object.freeze({
+        make(operation,table) {
+          guard();
+          const sqlConstructor=table===undefined;
+          if(sqlConstructor && __sqlReplay.has(operation))
+            return new TableOperator(token,{operation:__sqlReplay.operation(operation),table:__sqlReplay.table(operation),sqlConstructor,sqlText:operation});
+          const form=sqlConstructor ? {kind:'sql',text:__wireString(operation)} : {kind:'named',operation:__wireString(operation),tableId:__wireString(table)};
+          const binding=__adapterBridge(construct,()=>__hostWireJSON(form),__nativeParse);
+          return binding===null ? null : new TableOperator(token,{operation:binding.operation,table:binding.tableId,sqlConstructor,sqlText:sqlConstructor?form.text:''});
+        },
+        has:op=>!!bindingOf(op),
+        init(op,key,value) {
+          if(key!==token) return false;
+          const {sqlText,...binding}=value;
+          __weakMapSet(bindings,op,binding);
+          op.operation=binding.operation; op.table=binding.table;
+          op.sqlConstructor=binding.sqlConstructor; op.sqlText=sqlText;
+          return true;
+        },
+        execute(op) {
+          guard(); const binding=bindingOf(op);
+          if(!binding) __transportRefusal('Unregistered Session TableOperator');
+          return __sqlReplay.has(op.sqlText) ? __sqlReplay.execute(op,true,binding) :
+            __adapterBridge(execute,()=>__hostWireJSON(payload(op,binding)),__nativeParse);
+        },
+        mint(op) {
+          guard(); const binding=bindingOf(op);
+          if(!binding) __transportRefusal('Unregistered Session TableOperator');
+          return __sqlReplay.independent(__adapterWire(()=>payload(op,binding)));
+        },
+      });
+    })();`
+        : ''
+    }
     class TableOperator {
       constructor(operation, table) {
+        ${independentSessionOperators ? 'if(!__sessionOperators.init(this,operation,table)) {' : ''}
         ${
           borrowedXf000
             ? `if(operation!==__operatorToken) __transportRefusal('Use the registered TableOperator factory');
@@ -363,6 +420,7 @@ export function scriptHostEnvironment(
         this.sqlConstructor=table.form.kind==='sql'; this.sqlText=this.sqlConstructor?table.form.text:'';`
               : `this.sqlConstructor=table===undefined; this.sqlText=''; if (table === undefined) { this.sqlText=__sqlReplay.has(operation)?operation:String(operation); if(__sqlReplay.has(operation)){this.operation=__sqlReplay.operation(operation);this.table=__sqlReplay.table(operation);}else{ const kind=/^\\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\\b/i.exec(this.sqlText)?.[1]?.toLowerCase(); if (!kind) throw new Error('TableOperator SQL: 操作種別が不正です。'); const parsed=/\\b(?:FROM|INTO|UPDATE)\\s+([\\w]+)/i.exec(this.sqlText); this.operation=kind==='select' && /^\\s*SELECT COUNT\\(\\*\\)/i.test(this.sqlText)?'Count':kind==='with'?'Select':kind; this.table=['insert','update','delete'].includes(kind) ? JSON.parse(__table(JSON.stringify({operation:kind,table:'',keys:[],order:'',fields:'',distinct:false,sqlText:this.sqlText,sqlConstructor:true,resolveTable:true}))) : parsed?.[1] ?? ''; }} else { this.operation=operation; this.table=table; }`
         }
+        ${independentSessionOperators ? '}' : ''}
         this.keys=[]; this.additionalWhere=''; this.values=Object.create(null); this.order=''; this.fields=''; this.distinct=false; this.rows=null; this.index=-1; this.found=false;
       }
       addKeyValue(...args) {
@@ -377,9 +435,10 @@ export function scriptHostEnvironment(
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
-      setSqlText(value) { ${borrowedXf000 ? "__transportRefusal('Unported borrowed TableOperator SQL replacement');" : 'this.sqlText=__sqlReplay.has(value)?value:String(value);'} }
+      setSqlText(value) { ${borrowedXf000 ? `${independentSessionOperators ? 'if(!__sessionOperators.has(this)) ' : ''}__transportRefusal('Unported borrowed TableOperator SQL replacement');` : ''} this.sqlText=__sqlReplay.has(value)?value:String(value); }
       getSqlText() {
         if (this.sqlText) return this.sqlText;
+        ${independentSessionOperators ? 'if(__sessionOperators.has(this)) return __sessionOperators.mint(this);' : ''}
         ${borrowedXf000 ? "__transportRefusal('Unported borrowed TableOperator SQL replay');" : ''}
         if (__arrayIncludes(['insert','update','delete'],String(this.operation).toLowerCase()))
           return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),'');
@@ -396,7 +455,7 @@ export function scriptHostEnvironment(
         const display='select '+column+' from '+this.table+(keys||this.additionalWhere?' where '+[keys,this.additionalWhere].filter(Boolean).join(' AND '):'')+(this.order?' order by '+this.order:'');
         return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),display);
       }
-      execute() { const result=${borrowedXf000 ? '__executeBorrowedOperator(this)' : '__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse)'}; if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
+      execute() { const result=${independentSessionOperators ? '__sessionOperators.has(this)?__sessionOperators.execute(this):' : ''}${borrowedXf000 ? '__executeBorrowedOperator(this)' : '__sqlReplay.has(this.sqlText)?__sqlReplay.execute(this):__adapterBridge(__table,()=>__hostWireJSON(__operatorPayload(this)),__nativeParse)'}; if (Array.isArray(result)) { this.rows=__adapterWire(()=>__operatorRows(result)); this.index=-1; return result.length; } return result; }
       next() { if (String(this.operation).toLowerCase() !== 'select') return false; if (!this.rows || !this.found) this.execute(); if (!this.rows) return false; this.index=Math.min(this.index+1,this.rows.length); if (this.index<this.rows.length) this.found=true; return this.index < this.rows.length; }
       previous() { if (!this.rows) return false; this.index=Math.max(-1,this.index-1); return this.index >= 0 && this.index < this.rows.length; }
       resetCursor() { this.index=-1; }
@@ -884,8 +943,10 @@ export function scriptHostEnvironment(
     }
     ${strictSessionApi ? 'const __sessionOwn=Object.hasOwn;' : ''}
     const session = new Proxy({ createTableOperator: ${
-      ownerlessLogin
-        ? `(operation,table)=>{
+      independentSessionOperators
+        ? '__sessionOperators.make'
+        : ownerlessLogin
+          ? `(operation,table)=>{
           // Only a value in this VM's replay WeakMap can retain a plan. Keep
           // the carrier itself so execute() uses the existing host replay.
           if(table===undefined && __sqlReplay.has(operation))
@@ -896,11 +957,11 @@ export function scriptHostEnvironment(
           const binding=__adapterBridge(__constructLoginOperator,()=>__hostWireJSON(form),__nativeParse);
           return binding===null ? null : new TableOperator(__loginOperatorToken,{...binding,form});
         }`
-        : borrowedXf000
-          ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
-          : privateOwnerClose
-            ? '() => __refuseSessionTableOperator()'
-            : 'instance.createTableOperator'
+          : borrowedXf000
+            ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
+            : privateOwnerClose
+              ? '() => __refuseSessionTableOperator()'
+              : 'instance.createTableOperator'
     } }, {
       get(target, name) {
         if (!${strictSessionApi ? '__sessionOwn' : 'Object.hasOwn'}(target, name)) {

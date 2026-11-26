@@ -138,6 +138,22 @@ export function setNextNumber(
     };
   });
 }
+function* automaticNumberFields(table: ModelTable) {
+  for (const field of table.fields) {
+    const id = !field.virtual && autoNumberId(field);
+    if (id) yield { field: field.id, id };
+  }
+}
+
+/** Resolve all control rows using the reservation's own physical/key rules. */
+export function automaticNumberTargets(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+) {
+  return Array.from(automaticNumberFields(table), ({ id }) => target(db, document, id));
+}
+
 export function automaticNumbers(
   db: DatabaseSync,
   document: ModelDocument,
@@ -145,9 +161,7 @@ export function automaticNumbers(
 ): RecordValues {
   assertMainWrite(db, document.id, table, 'AUTO_NUMBER');
   const values: RecordValues = Object.create(null);
-  for (const field of table.fields.filter((field) => !field.virtual)) {
-    const number = autoNumberId(field);
-    if (number) values[field.id] = getNextNumber(db, document, number);
-  }
+  for (const { field, id } of automaticNumberFields(table))
+    values[field] = getNextNumber(db, document, id);
   return values;
 }

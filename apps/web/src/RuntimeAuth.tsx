@@ -10,7 +10,7 @@ export function RuntimeLogin({
   onBack,
 }: {
   project?: string;
-  onLogin: (identity: RuntimeIdentity) => void;
+  onLogin: (identity: RuntimeIdentity & { workspaceLogout?: boolean }) => void;
   onBack: () => void;
 }) {
   const [projectId, setProjectId] = useState(project ?? '');
@@ -39,7 +39,12 @@ export function RuntimeLogin({
       )
         throw Error(data.error ?? 'ログインできません。');
       authenticationChanged();
-      onLogin({ id: data.user.id, project: data.user.project, lifetime: data.runtimeLifetime });
+      onLogin({
+        id: data.user.id,
+        project: data.user.project,
+        lifetime: data.runtimeLifetime,
+        workspaceLogout: data.workspaceLogout === true,
+      });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'ログインできません。');
     } finally {

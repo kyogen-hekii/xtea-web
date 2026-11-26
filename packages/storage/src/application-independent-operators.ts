@@ -1,0 +1,227 @@
+import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
+import type { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
+import type {
+  ApplicationTransactionCoordinator,
+  TransactionOwner,
+} from './application-transaction-coordinator';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
+import { terminalHostError } from './errors';
+import {
+  bindRuntimeOperatorStatements,
+  classifyTableOperatorConstruction,
+  executeTableOperator,
+  operatorStatementTurn,
+  type OperatorReplay,
+  type OperatorRequest,
+  type TableOperatorConstructionRequest,
+} from './application-table-operator';
+import { primitiveGuestString } from './application-offer-projection';
+import type { ModelDocument } from '@xtea/model';
+import type { DatabaseSync } from 'node:sqlite';
+
+type Coordinator = Pick<
+  ApplicationTransactionCoordinator<unknown, WorkspaceOperator, WorkspaceOperatorResult>,
+  'session' | 'independent' | 'independentTurn'
+>;
+type Form = Extract<TableOperatorConstructionRequest['form'], { kind: 'named' | 'sql' }>;
+export type IndependentOperators = ReturnType<typeof createIndependentOperators>;
+
+export class IndependentReceiptDeliveryError extends Error {
+  constructor(
+    readonly receipt: WorkspaceIndependentReceipt,
+    cause: unknown,
+  ) {
+    super('Independent Session statement committed; receipt delivery failed.', { cause });
+  }
+}
+
+// Shared by every admission facade over the same project port. Claim before
+// invoking the sink: it may re-enter or throw after applying invalidation.
+const publications = new WeakMap<SqliteSessionWorkspacePort, Set<string>>();
+
+/** Inject the already registered port and coordinator; no Session registry or guest switch. */
+export function createIndependentOperators(
+  port: SqliteSessionWorkspacePort,
+  coordinator: Coordinator,
+  publish: (receipt: WorkspaceIndependentReceipt) => void,
+) {
+  const published = publications.get(port) ?? new Set<string>();
+  publications.set(port, published);
+  return (
+    owner: () => TransactionOwner | 'startup',
+    authorize: () => void,
+    authorizePersistence = authorize,
+  ) => {
+    const inspect = <T>(run: (db: DatabaseSync, document: ModelDocument) => T) => {
+      authorize();
+      const result = coordinator.independentTurn(owner(), (origin) =>
+        port.inspectIndependent(coordinator.session, origin, authorize, run),
+      );
+      if (result.kind === 'inspected') return result.value;
+      throw terminalHostError(
+        new Error('Independent Session operator inspection refused.', { cause: result }),
+      );
+    };
+    return {
+      issue: () => {
+        try {
+          return port.issueIndependentStatement(coordinator.session);
+        } catch (error) {
+          throw terminalHostError(error);
+        }
+      },
+      construct: (form: Form) =>
+        inspect((db, document) => {
+          const construction = classifyTableOperatorConstruction(db, document, {
+            receiver: 'session',
+            form,
+          });
+          if (construction.outcome === 'refusal') throw terminalHostError(construction.error);
+          return construction.outcome === 'constructed' ? construction : null;
+        }),
+      mint: (input: OperatorRequest, functionId: string, display: string) =>
+        inspect((db, document) => {
+          let plan: OperatorReplay | undefined;
+          const release = bindRuntimeOperatorStatements(db, () => {});
+          try {
+            const text = executeTableOperator(
+              db,
+              document,
+              { ...input, sqlText: undefined, renderSql: true },
+              functionId,
+              {
+                statementPolicy: operatorStatementTurn(db)!.policy,
+                capture: (compiled) => {
+                  plan = compiled;
+                },
+              },
+            );
+            if (!plan) throw new Error('TableOperator SQL: 診断SQLを生成できません。');
+            return { text: typeof text === 'string' ? text : display, plan };
+          } finally {
+            release();
+          }
+        }),
+      execute: (
+        statementId: string,
+        command: WorkspaceOperator,
+        notice: (message: string) => void,
+      ) => {
+        authorize();
+        const messages: string[] = [];
+        const result = coordinator.independent(owner(), statementId, {
+          ...command,
+          authorize,
+          authorizePersistence,
+          statement: { ...command.statement, notice: (message) => messages.push(message) },
+        });
+        if (result.kind === 'native-exception') throw result.error;
+        if (result.kind !== 'executed')
+          throw terminalHostError(
+            new Error('Independent Session operator execution refused.', {
+              cause:
+                result.kind === 'terminal' && 'cause' in result.fault ? result.fault.cause : result,
+            }),
+          );
+        const { receipt } = result;
+        if (receipt && !published.has(receipt.id)) {
+          // Never repeat an effect after an ambiguous sink failure. The sink
+          // owns any partial completion; delivery can still recover the receipt.
+          published.add(receipt.id);
+          try {
+            publish(receipt);
+          } catch (error) {
+            throw terminalHostError(new IndependentReceiptDeliveryError(receipt, error));
+          }
+        }
+        for (const message of messages) notice(message);
+        return result.result;
+      },
+    };
+  };
+}
+
+type Admission = ReturnType<IndependentOperators>;
+type VmTurn = (run: () => QuickJSHandle) => QuickJSHandle;
+
+/** Installed before bootstrap, which captures and removes the host capabilities. */
+export function installIndependentOperators(
+  vm: QuickJSContext,
+  live: Admission,
+  functionId: string,
+  turn: VmTurn,
+  notice: (message: string) => void,
+) {
+  const wire = (value: unknown) => vm.newString(JSON.stringify(value ?? null));
+  const parse = <T>(value: QuickJSHandle) => JSON.parse(primitiveGuestString(vm, value)) as T;
+  const install = (name: string, run: (...args: QuickJSHandle[]) => QuickJSHandle) => {
+    using handle = vm.newFunction(name, (...args) => turn(() => run(...args)));
+    vm.setProp(vm.global, name, handle);
+  };
+  const execute = (
+    input: OperatorRequest,
+    replay?: OperatorReplay,
+    replayInputs?: NonNullable<WorkspaceOperator['statement']>['replayInputs'],
+  ) =>
+    wire(
+      live.execute(
+        live.issue(),
+        { input, functionId, retainResult: false, statement: { replay, replayInputs, notice } },
+        notice,
+      ),
+    );
+  install('__guardIndependentOperator', () => vm.undefined);
+  install('__constructIndependentOperator', (value) => wire(live.construct(parse<Form>(value))));
+  install('__executeIndependentOperator', (value) => execute(parse<OperatorRequest>(value)));
+  install('__mintIndependentOperator', (value, display) => {
+    const { plan, text } = live.mint(
+      parse<OperatorRequest>(value),
+      functionId,
+      primitiveGuestString(vm, display),
+    );
+    const carrier = vm.newArray();
+    try {
+      for (const [index, item] of [text, plan.operation, plan.table].entries()) {
+        using handle = vm.newString(item);
+        vm.setProp(carrier, index, handle);
+      }
+      using replay = vm.newFunction(
+        'replayIndependentSql',
+        (operation, table, constructor, where, order, keys, values, independent) =>
+          turn(() => {
+            if (vm.getNumber(independent) !== 1)
+              throw terminalHostError(new Error('Expected the Session TableOperator factory.'));
+            return execute(
+              {
+                operation: primitiveGuestString(vm, operation),
+                table: primitiveGuestString(vm, table),
+                sqlConstructor: vm.getNumber(constructor) === 1,
+                keys: [],
+                order: '',
+                fields: '',
+                distinct: false,
+              },
+              plan,
+              {
+                addWhere: vm.getNumber(where),
+                order: vm.getNumber(order),
+                keys: vm.getNumber(keys),
+                values: vm.getNumber(values),
+              },
+            );
+          }),
+      );
+      vm.setProp(carrier, 3, replay);
+      return carrier;
+    } catch (error) {
+      carrier.dispose();
+      throw error;
+    }
+  });
+  return (
+    input: OperatorRequest,
+    replay: OperatorReplay,
+    sizes: NonNullable<WorkspaceOperator['statement']>['replayInputs'],
+  ) => execute(input, replay, sizes);
+}

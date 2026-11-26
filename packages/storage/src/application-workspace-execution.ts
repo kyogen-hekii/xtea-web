@@ -1,0 +1,882 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  batchButtons,
+  type AppPage,
+  type ExecutionReply,
+  type ExecutionState,
+  type ScriptParameters,
+} from '@xtea/model';
+import {
+  BorrowedXf000Execution,
+  retireBorrowedWait,
+  type RetainedAggregateAction,
+  type BorrowedConsoleOffer,
+  type BorrowedXf000Options,
+  type BorrowedXf000Outcome,
+  type ExecutionFrame,
+  type ExecutionFrameObserver,
+} from './application-execution';
+import { isTerminalHostError, StorageError, terminalHostError } from './errors';
+import type { WorkspaceCommitReceipt } from './application-workspace-port';
+import type { WorkspaceMergeConflict } from './application-workspace-port';
+
+const unavailable = (..._args: unknown[]): never => {
+  throw new StorageError('このワークスペース実行では使用できない操作です。', 422);
+};
+function response<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+type Pending = NonNullable<ExecutionState['pending']>;
+export type WorkspaceReply =
+  | ExecutionReply
+  | import('@xtea/model').RetainedAggregateRemovalReply
+  | import('@xtea/model').RetainedAggregateRemovalRequest
+  | import('@xtea/model').RetainedAggregateCheckRequest;
+type QueryPageInput = NonNullable<ExecutionReply['query']>;
+export type WorkspaceQueryResult =
+  | AppPage
+  | { kind: 'closed' }
+  | ({ kind: 'checkpoint-conflict' } & NonNullable<ExecutionState['checkpointConflict']>);
+
+function headerPresentation(
+  dialog: NonNullable<Parameters<NonNullable<BorrowedXf000Options['header']>>[0]['dialog']>,
+): Pending['dialog'] {
+  if (dialog.kind !== 'unloaded-after-catch') return dialog;
+  const { parameters: _privateMap, ...display } = dialog;
+  return { ...display, buttons: display.buttons.filter(({ action }) => action === 'EXIT') };
+}
+
+/** Host-only transport from retained HTTP steps to the borrowed owner graph. */
+export class WorkspaceExecution {
+  state: ExecutionState;
+  readonly runtimeIdleAggregate = false;
+  #deliveryFailure?: Error;
+  get disposalFailure() {
+    return this.#deliveryFailure ?? this.#run.disposalFailure;
+  }
+  readonly outputExcel = unavailable;
+  output(id: string) {
+    if (
+      this.#historyExpired ||
+      this.state.status !== 'completed' ||
+      !this.state.outputs?.some((item) => item.id === id)
+    )
+      throw new StorageError('出力ファイルが見つかりません。', 404);
+    const output = this.#run.reportOutput(id);
+    if (!output) throw new StorageError('出力ファイルが見つかりません。', 404);
+    return output;
+  }
+  readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
+  readonly hostChooserField = unavailable;
+  readonly rememberHostChoice = unavailable;
+  #console?: BorrowedConsoleOffer;
+  #wake?: ReturnType<typeof setTimeout>;
+  #timerWork?: Promise<unknown>;
+  #releaseTimer?: () => void;
+  #modalResult?: ExecutionState;
+  #retiringTimers = false;
+  #timerRetirement?: Promise<void>;
+  #historyExpired = false;
+
+  get hasDetachedTimer() {
+    return (
+      this.#wake !== undefined ||
+      this.#releaseTimer !== undefined ||
+      (this.#modalResult !== undefined && this.#timerRetirement !== undefined)
+    );
+  }
+
+  expireReplayHistory() {
+    if (this.#historyExpired) return;
+    this.#historyExpired = true;
+    this.#replies.clear();
+    this.#retryAttempts.clear();
+    this.#queries.clear();
+    this.#originalConflict = undefined;
+    this.#run.expireConsoleReplay();
+  }
+  readonly hostActor = '';
+  observer?: ExecutionFrameObserver;
+  readonly #frames: ExecutionFrame[] = [];
+  readonly #run: BorrowedXf000Execution;
+  readonly #authorize: BorrowedXf000Options['authorize'];
+  #next = response<ExecutionState>();
+  #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
+  readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
+  #queryDispatch = false;
+  #queries = new Map<
+    string,
+    { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
+  >();
+  #autoSelection?: { stepId: string; result: Promise<ExecutionState> };
+  #conflict?: WorkspaceMergeConflict;
+  #originalConflict?: ExecutionState;
+  readonly #retryAttempts = new Map<
+    string,
+    { checkpointId: string; result: Promise<ExecutionState> }
+  >();
+  #cancelled?: string;
+  readonly #clock: BorrowedXf000Options['consoleClock'];
+
+  constructor(
+    options: Pick<
+      BorrowedXf000Options,
+      | 'document'
+      | 'coordinator'
+      | 'bindRoot'
+      | 'classifyOperator'
+      | 'authorize'
+      | 'consoleClock'
+      | 'bindDetachedTimer'
+      | 'parent'
+      | 'reports'
+      | 'assertAggregateOffer'
+      | 'reports'
+    >,
+
+    functionId: string,
+    input: ScriptParameters,
+    private readonly finished: (state: ExecutionState) => void,
+    receiptAccepted: (receipt: WorkspaceCommitReceipt) => void,
+    private readonly claimTimer?: () => (() => void) | undefined,
+    private readonly timerFinished?: (acknowledgeDisposal?: boolean) => void,
+  ) {
+    this.#clock = options.consoleClock;
+    this.#authorize = options.authorize;
+    this.state = {
+      id: randomUUID(),
+      functionId,
+      status: 'running',
+      commits: 0,
+      logs: [],
+      sequence: 0,
+    };
+    this.#run = new BorrowedXf000Execution(
+      {
+        ...options,
+        receiptAccepted: (receipt) => {
+          this.#set({ commits: this.state.commits + 1 }, false);
+          try {
+            receiptAccepted(receipt);
+          } catch (error) {
+            throw (this.#deliveryFailure = terminalHostError(error));
+          }
+        },
+        frameObserver: {
+          enter: (frame) => {
+            this.#frames.push(frame);
+            try {
+              this.observer?.enter(frame);
+            } catch (error) {
+              this.#frames.pop();
+              throw error;
+            }
+          },
+          leave: (frame) => {
+            this.#frames.pop();
+            this.observer?.leave(frame);
+          },
+        },
+        aggregate: ({ stepId, dialog }) =>
+          this.#present<RetainedAggregateAction>(
+            stepId,
+            dialog,
+            (reply) => {
+              if ('approve' in reply) return unavailable();
+              if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
+                return {
+                  kind: 'remove',
+                  source: reply.source,
+                  input: () => ({ aggregate: reply.aggregate, rowIndex: reply.rowIndex }),
+                };
+              if (reply.action === 'check' && reply.aggregate)
+                return {
+                  kind: 'check',
+                  input: () => ({
+                    aggregate: reply.aggregate!,
+                    removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
+                  }),
+                };
+              if ('cancel' in reply && reply.cancel) return { kind: 'exit' };
+              if (reply.action === 'save' && reply.aggregate)
+                return { kind: 'save', input: () => reply.aggregate! };
+              return unavailable();
+            },
+            true,
+          ),
+        record: ({ stepId, dialog }) =>
+          this.#present(stepId, dialog, (reply) => {
+            if (
+              !reply.cancel &&
+              !(
+                dialog.kind === 'record' &&
+                dialog.mode === 'EDIT' &&
+                (reply.action ?? 'save') === 'save' &&
+                dialog.actions.includes('save')
+              )
+            )
+              unavailable();
+            return reply;
+          }),
+        header: ({ stepId, dialog, admit }) =>
+          this.#present(stepId, headerPresentation(dialog), (reply) => {
+            if (
+              reply.cancel ||
+              ((dialog.kind === 'input' || dialog.kind === 'headerRead') && !reply.action)
+            )
+              return admit(reply);
+            if (dialog.kind === 'header' || dialog.kind === 'unloaded-after-catch') {
+              if (
+                reply.action === 'headerTab' &&
+                dialog.kind === 'header' &&
+                dialog.tabs.some((tab) => tab.id === reply.source && tab.enabled)
+              )
+                return admit(reply);
+              if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
+                return admit(reply);
+              if (
+                reply.action === 'headerButton' &&
+                dialog.buttons.some(
+                  (button) =>
+                    button.id === reply.source && button.enabled && button.action === 'EXIT',
+                )
+              )
+                return admit(reply);
+            }
+            return unavailable(); // Unloaded supports only EXIT or cancel.
+          }),
+        batch: {
+          supports: (fn) =>
+            batchButtons(options.document, fn, 'main').some(
+              ({ action, enabled }) => action === 'NEXT' && enabled,
+            ),
+          present: ({ stepId, dialog }) =>
+            this.#present(stepId, dialog, (reply) => {
+              const button =
+                reply.action === 'batchButton' &&
+                dialog.buttons.find(({ id, enabled }) => id === reply.source && enabled);
+              if (
+                !reply.cancel &&
+                reply.action !== 'batchCheck' &&
+                (!button || !['UPDATE', 'EXIT'].includes(button.action))
+              )
+                return unavailable();
+              return {
+                ...reply,
+                cancel: reply.cancel || (!!button && button.action === 'EXIT'),
+                operationId: stepId,
+              };
+            }),
+        },
+        selection: ({
+          stepId,
+          functionId: id,
+          metadata,
+          page,
+          diagnostic,
+          message,
+          selectable,
+          autoSelection,
+        }) => {
+          const fn = options.document.functions.find((fn) => fn.id === id)!;
+          const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
+          const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
+          const waiting = this.#present(
+            stepId,
+            {
+              kind: 'selection',
+              functionId: id,
+              title: fn.name,
+              message: diagnostic ?? message ?? '',
+              metadata,
+              page,
+              fields: [],
+              options: [],
+              parameters: {},
+            },
+            (reply) => {
+              const button =
+                batch &&
+                reply.action === 'batchButton' &&
+                buttons.find(({ id, enabled }) => id === reply.source && enabled);
+              if (reply.cancel || (button && button.action === 'EXIT'))
+                return { action: 'close' } as const;
+              if (button && button.action === 'NEXT' && reply.selections?.length) {
+                if (
+                  reply.selections.length > 200 ||
+                  !reply.selections.every((selection) =>
+                    selectable.some((row) => isDeepStrictEqual(row, selection)),
+                  )
+                )
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                return { action: 'batch', rows: reply.selections } as const;
+              }
+              if (
+                (reply.action === 'selectionQuery' || (batch && reply.action === 'batchQuery')) &&
+                reply.query
+              )
+                return {
+                  action: 'search',
+                  operationId: stepId,
+                  query: reply.query,
+                  deferAuto: this.#queryDispatch,
+                } as const;
+              if (
+                reply.selection &&
+                selectable.some((row) => isDeepStrictEqual(row, reply.selection))
+              )
+                return { action: 'select', ...reply.selection } as const;
+              return unavailable();
+            },
+          );
+          if (autoSelection) {
+            const result = Promise.resolve().then(() =>
+              this.reply({ stepId, selection: autoSelection, cancel: false, values: {} }),
+            );
+            // Cancellation or revoked authorization can race delivery. The HTTP
+            // waiter observes the failure, but must not leave an unhandled job.
+            void result.catch(() => {});
+            this.#autoSelection = { stepId, result };
+          }
+          return waiting;
+        },
+      },
+      functionId,
+      input,
+    );
+  }
+
+  completion() {
+    return this.#run.whenFinished();
+  }
+
+  start() {
+    const initial = this.#next.promise;
+    void this.#run.start().then(
+      (outcome) => {
+        this.#settle(outcome);
+        if (outcome.kind === 'merge-conflict' && !this.#replies.size)
+          this.#originalConflict = this.snapshot();
+      },
+      (error: unknown) => this.#fail(error),
+    );
+    return initial;
+  }
+
+  #set(state: Partial<ExecutionState>, notify = true) {
+    this.state = { ...this.state, ...state, sequence: this.state.sequence! + 1 };
+    if (notify) this.#next.resolve(this.snapshot());
+  }
+
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: ExecutionReply) => T,
+  ): Promise<T>;
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: WorkspaceReply) => T,
+    aggregate: true,
+  ): Promise<T>;
+  #present<T>(
+    stepId: string,
+    dialog: Pending['dialog'],
+    validate: (reply: never) => T,
+    aggregate = false,
+  ) {
+    const pending = response<T>();
+    this.#reply = {
+      reject: pending.reject,
+      send: (input) => {
+        try {
+          if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
+          pending.resolve(validate(input as never));
+        } catch (error) {
+          if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
+          if (!isTerminalHostError(error))
+            throw new StorageError(
+              error instanceof Error ? error.message : '入力を確認してください。',
+              422,
+            );
+          pending.reject(error);
+        }
+      },
+    };
+    this.#set({ status: 'waiting', pending: { stepId, dialog } });
+    return pending.promise;
+  }
+
+  #settle(outcome: BorrowedXf000Outcome) {
+    const metadata = {
+      commits: outcome.receipts.length,
+      logs: [...outcome.logs],
+      errorDiagnostics: [...outcome.diagnostics],
+    };
+    if (outcome.kind === 'removal-approval' && !this.#cancelled) {
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        pending: outcome.pending,
+        error: undefined,
+        checkpointConflict: undefined,
+      });
+      return;
+    }
+    if (outcome.kind === 'merge-conflict' && !this.#cancelled) {
+      this.#conflict = outcome.conflict;
+      // Do not serialize the port's internal dependency reason, identity or epoch.
+      const message = 'Not committed; pending work retained.';
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        pending: undefined,
+        error: message,
+        checkpointConflict: { checkpointId: outcome.conflict.checkpoint.checkpointId, message },
+      });
+      return;
+    }
+    if (outcome.kind === 'console' && outcome.console.visible) {
+      const offer = (this.#console = outcome.console);
+      this.#set({
+        ...metadata,
+        status: 'waiting',
+        error: undefined,
+        console: {
+          title: offer.title,
+          mode: offer.mode,
+          executed: offer.executed,
+          timeZone: this.#clock!.timeZone,
+          schedule: offer.schedule,
+          lines: [...offer.lines],
+          omitted: 0,
+        },
+        pending: {
+          stepId: offer.stepId,
+          dialog: {
+            kind: 'timerConsole',
+            title: offer.title,
+            executed: offer.executed,
+            message: '',
+            options: [],
+            fields: [],
+          },
+        },
+      });
+      return;
+    }
+    if (outcome.kind === 'returned') {
+      const outputs = this.#run.reportOutputMetadata();
+      this.#terminal({
+        ...metadata,
+        status: 'completed',
+        result: outcome.result.returnMap,
+        ...(outputs.length ? { outputs } : {}),
+      });
+      this.#modalResult = this.snapshot();
+      this.#scheduleHidden();
+    } else
+      this.#fail(
+        outcome.kind === 'failed' ? outcome.error : new Error('Unsupported workspace outcome.'),
+        metadata,
+      );
+  }
+
+  #clearWake() {
+    clearTimeout(this.#wake);
+    this.#wake = undefined;
+  }
+
+  #scheduleHidden() {
+    this.#clearWake();
+    const clock = this.#clock;
+    if (
+      !clock ||
+      !this.claimTimer ||
+      this.#retiringTimers ||
+      this.#releaseTimer ||
+      !this.#modalResult
+    )
+      return;
+    let offer: BorrowedConsoleOffer | undefined;
+    try {
+      offer = this.#run
+        .consoleOffers()
+        .filter(
+          ({ visible, schedule }) => !visible && schedule?.armed && schedule.target !== undefined,
+        )
+        .sort((left, right) => left.schedule!.target! - right.schedule!.target!)[0];
+    } catch (error) {
+      this.#failTimer(error);
+      return;
+    }
+    if (!offer) {
+      this.timerFinished?.();
+      return;
+    }
+    const { generation, target } = offer.schedule!;
+    // Poll the host clock with an unref'ed wake, not a browser lease. A busy
+    // Session does not consume the offer or create a second workspace.
+    this.#wake = setTimeout(
+      () => {
+        this.#wake = undefined;
+        if (this.#retiringTimers) return;
+        try {
+          if (clock.now() < target!) {
+            this.#scheduleHidden();
+            return;
+          }
+          this.#authorize('timer', offer.functionId);
+          const release = this.claimTimer?.();
+          if (!release) {
+            this.#scheduleHidden();
+            return;
+          }
+          this.#releaseTimer = release;
+          let delivery;
+          try {
+            delivery = this.#run.replyConsole(offer, { kind: 'due', generation, target: target! });
+          } catch (error) {
+            this.#finishTimerTurn();
+            if (error instanceof StorageError && error.status === 409) {
+              this.#scheduleHidden();
+              return;
+            }
+            throw error;
+          }
+          this.#timerWork = delivery.then(
+            (result) => this.#settleHidden(result),
+            (error: unknown) => this.#failTimer(error),
+          );
+        } catch (error) {
+          this.#failTimer(error);
+        }
+      },
+      Math.max(100, Math.min(target! - clock.now(), 1000)),
+    ).unref();
+  }
+
+  #finishTimerTurn() {
+    this.#releaseTimer?.();
+    this.#releaseTimer = undefined;
+  }
+
+  #failTimer(error: unknown) {
+    this.#conflict = undefined;
+    this.#set({
+      status: this.#modalResult!.status,
+      checkpointConflict: undefined,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    // Do not await retirement from its own delivery callback. Keep the turn
+    // until the VM has been reclaimed, including on the failed tick path.
+    void this.retireTimers().catch((cause: unknown) => {
+      this.#deliveryFailure ??= terminalHostError(cause);
+    });
+  }
+
+  #settleHidden(outcome: BorrowedXf000Outcome) {
+    if (outcome.kind === 'merge-conflict' && !this.#retiringTimers) {
+      this.#settle(outcome);
+      return;
+    }
+    const root = this.#modalResult!;
+    this.#conflict = undefined;
+    if (!this.#retiringTimers) this.#finishTimerTurn();
+    this.#set(
+      {
+        status: root.status,
+        result: root.result,
+        pending: undefined,
+        checkpointConflict: undefined,
+        commits: outcome.receipts.length,
+        logs: [...outcome.logs],
+        errorDiagnostics: [...outcome.diagnostics],
+        error: outcome.kind === 'failed' ? outcome.error.message : root.error,
+      },
+      false,
+    );
+    this.#next.resolve(this.snapshot());
+    if (!this.#retiringTimers && outcome.kind !== 'failed') this.#scheduleHidden();
+    else if (!this.#retiringTimers) this.timerFinished?.();
+  }
+
+  #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
+    this.#terminal({
+      ...metadata,
+      status: this.#cancelled ? 'cancelled' : 'failed',
+      error: this.#cancelled ?? (error instanceof Error ? error.message : String(error)),
+    });
+  }
+
+  #terminal(state: Partial<ExecutionState>) {
+    this.#reply = undefined;
+    this.#console = undefined;
+    this.#set(
+      { ...state, console: undefined, pending: undefined, checkpointConflict: undefined },
+      false,
+    );
+    try {
+      this.finished(this.state);
+    } catch (error) {
+      this.#deliveryFailure ??= terminalHostError(error);
+      this.#set(
+        {
+          status: 'failed',
+          result: undefined,
+          outputs: undefined,
+          error: this.#deliveryFailure.message,
+        },
+        false,
+      );
+    } finally {
+      this.#next.resolve(this.snapshot());
+    }
+  }
+
+  reply(input: WorkspaceReply) {
+    this.assertPresentation();
+    const replay = this.#replies.get(input.stepId);
+    if (replay) {
+      if (!isDeepStrictEqual(replay.input, input))
+        throw new StorageError('同じ入力IDで異なる内容は送信できません。', 409);
+      return replay.result;
+    }
+    if ('approve' in input) {
+      if (
+        this.state.pending?.stepId !== input.stepId ||
+        this.state.pending.dialog.kind !== 'aggregateRemovalApproval'
+      )
+        throw new StorageError('明細削除の確認は終了しています。', 409);
+      if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+      const delivery = this.#run.replyRemovalApproval(input);
+      const next = (this.#next = response<ExecutionState>());
+      this.#set({ status: 'running', pending: undefined }, false);
+      this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
+      void delivery.then(
+        (outcome) => this.#settle(outcome),
+        (error: unknown) => this.#fail(error),
+      );
+      return next.promise;
+    }
+    if ('cancel' in input && this.#console?.stepId === input.stepId) {
+      if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+      const { values, choice } = input;
+      const { time, repeat, runNow, runOnOffDays } = values as {
+        time?: string;
+        repeat?: boolean;
+        runNow?: boolean;
+        runOnOffDays?: boolean;
+      };
+      const action = input.cancel
+        ? ({ kind: 'window' } as const)
+        : choice === 0
+          ? ({ kind: 'start', time, repeat, runNow, runOnOffDays } as const)
+          : choice === 1
+            ? ({ kind: 'exit' } as const)
+            : choice === 2 &&
+                typeof values.target === 'number' &&
+                typeof values.generation === 'number'
+              ? ({ kind: 'due', generation: values.generation, target: values.target } as const)
+              : choice === 3
+                ? ({ kind: 'stop' } as const)
+                : choice === 4
+                  ? ({ kind: 'menu' } as const)
+                  : unavailable();
+      return this.#consoleReply(this.#console, action, input);
+    }
+    if (!this.#reply || this.state.pending?.stepId !== input.stepId)
+      throw new StorageError('この入力要求は終了しています。', 409);
+    if (this.#replies.size >= 10_000) throw new StorageError('入力回数が上限を超えました。', 422);
+    this.#reply.send(input); // Throws before any reply is consumed if the operation isn't admitted.
+    this.#reply = undefined;
+    this.#next = response<ExecutionState>();
+    this.#set({ status: 'running', pending: undefined }, false);
+    this.#replies.set(input.stepId, { input: structuredClone(input), result: this.#next.promise });
+    return this.#next.promise;
+  }
+
+  queryFunction(stepId: string) {
+    this.assertPresentation();
+    const prior = this.#queries.get(stepId);
+    const pending = this.state.pending;
+    if (prior) return prior.functionId;
+    if (pending?.stepId === stepId && pending.dialog.kind === 'selection')
+      return pending.dialog.functionId;
+    throw new StorageError('この検索要求は終了しています。', 409);
+  }
+
+  queryPage(stepId: string, query: QueryPageInput) {
+    const functionId = this.queryFunction(stepId);
+    this.#authorize('replay', functionId);
+    const prior = this.#queries.get(stepId);
+    if (prior) {
+      if (!isDeepStrictEqual(prior.query, query))
+        throw new StorageError('同じ入力IDで異なる検索条件は送信できません。', 409);
+      return prior.result;
+    }
+    if (this.#queries.size >= 128) throw new StorageError('検索回数が上限を超えました。', 422);
+    let delivery;
+    this.#queryDispatch = true;
+    try {
+      delivery = this.reply({ stepId, action: 'selectionQuery', query, cancel: false, values: {} });
+    } finally {
+      this.#queryDispatch = false;
+    }
+    const result = delivery.then(async (state): Promise<WorkspaceQueryResult> => {
+      const page = state.pending?.dialog.kind === 'selection' && state.pending.dialog.page;
+      const current = await this.#afterAutoSelection(state);
+      this.#authorize('replay', functionId);
+      if (current.checkpointConflict)
+        return { kind: 'checkpoint-conflict', ...current.checkpointConflict };
+      if (current.status === 'failed' || (!page && current.pending?.dialog.kind === 'selection'))
+        throw new StorageError('一覧を読み取れませんでした。', 422);
+      return page || { kind: 'closed' };
+    });
+    this.#queries.set(stepId, { functionId, query: structuredClone(query), result });
+    return result;
+  }
+
+  #afterAutoSelection(state: ExecutionState) {
+    const auto = this.#autoSelection;
+    return auto && auto.stepId === state.pending?.stepId ? auto.result : state;
+  }
+
+  #consoleReply(
+    offer: BorrowedConsoleOffer,
+    action: Parameters<BorrowedXf000Execution['replyConsole']>[1],
+    input?: ExecutionReply,
+  ) {
+    const delivery = this.#run.replyConsole(offer, action);
+    this.#console = undefined;
+    const next = (this.#next = response<ExecutionState>());
+    this.#set({ status: 'running', pending: undefined }, false);
+    if (input)
+      this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
+    void delivery.then(
+      (result) => this.#settle(result),
+      (error: unknown) => this.#fail(error),
+    );
+    return next.promise;
+  }
+
+  renewTimer(generation: number) {
+    this.assertPresentation();
+    if (!this.#console?.schedule?.armed || generation !== this.#console.schedule.generation)
+      throw new StorageError('タイマーの世代または待機状態が変更されています。', 409);
+    return this.snapshot();
+  }
+
+  stopTimer(generation: number) {
+    this.renewTimer(generation);
+    return this.#consoleReply(this.#console!, { kind: 'stop' });
+  }
+
+  retryCheckpoint(checkpointId: string, retryId: string) {
+    this.assertPresentation();
+    const prior = this.#retryAttempts.get(retryId);
+    if (prior) {
+      if (prior.checkpointId !== checkpointId)
+        throw new StorageError('同じ再試行IDは使用できません。', 409);
+      return prior.result;
+    }
+    const conflict = this.#conflict;
+    if (
+      !conflict ||
+      conflict.checkpoint.checkpointId !== checkpointId ||
+      this.#retryAttempts.size >= 128
+    )
+      throw new StorageError('この確定要求は終了しています。', 409);
+    // Admission/authorization may refuse synchronously. Do not consume any local
+    // state or record a retry until the graph actually accepts it.
+    const delivery = this.#run.retryCheckpoint(retryId, conflict);
+    this.#conflict = undefined;
+    const next = (this.#next = response<ExecutionState>());
+    this.#set({ status: 'running', error: undefined, checkpointConflict: undefined }, false);
+    const result = next.promise.then((state) => this.#afterAutoSelection(state));
+    this.#retryAttempts.set(retryId, { checkpointId, result });
+    const hidden = this.#releaseTimer !== undefined;
+    const work = delivery.then(
+      (outcome) => (hidden ? this.#settleHidden(outcome) : this.#settle(outcome)),
+      (error: unknown) => (hidden ? this.#failTimer(error) : this.#fail(error)),
+    );
+    if (hidden) this.#timerWork = work;
+    return result;
+  }
+
+  replayStart() {
+    this.assertPresentation();
+    if (this.#historyExpired) throw new StorageError('処理の有効時間が終了しました。', 404);
+    return this.#originalConflict
+      ? Promise.resolve(structuredClone(this.#originalConflict))
+      : this.nextState();
+  }
+
+  async cancel(message = '処理を中止しました。') {
+    while (this.state.status === 'running') await this.nextState();
+    if (this.#modalResult) {
+      await this.retireTimers(true);
+      return this.snapshot();
+    }
+    if (this.state.status !== 'waiting') return this.snapshot();
+    this.#cancelled = message;
+    const conflict = this.#conflict;
+    const approval = this.state.pending?.dialog.kind === 'aggregateRemovalApproval';
+    this.#conflict = undefined;
+    this.#next = response<ExecutionState>();
+    this.#set({ status: 'running', pending: undefined }, false);
+    if (conflict || this.#console) {
+      // The old graph delivery has resolved. Retire under the host's owner
+      // token and await the final outcome, not a guest close or another reply.
+      void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
+      await this.retireTimers();
+    } else if (approval) {
+      void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
+      this.#run.retireRemovalApproval();
+    } else this.#reply?.reject(retireBorrowedWait);
+    return this.#next.promise;
+  }
+
+  retireTimers(acknowledgeDisposal = false) {
+    if (this.#timerRetirement) return this.#timerRetirement;
+    this.#retiringTimers = true;
+    const retiring = (async () => {
+      try {
+        await this.#run.retireConsoles();
+        await this.#timerWork;
+      } finally {
+        this.#finishTimerTurn();
+        this.#timerRetirement = undefined;
+      }
+      this.#conflict = undefined;
+      if (this.#modalResult && this.state.checkpointConflict)
+        this.#set({ ...this.#modalResult, commits: this.state.commits }, false);
+      this.timerFinished?.(acknowledgeDisposal);
+    })();
+    this.#timerRetirement = retiring;
+    this.#clearWake();
+    return retiring;
+  }
+
+  assertPresentation() {
+    this.#authorize('replay', this.#frames.at(-1)?.functionId ?? this.state.functionId);
+  }
+
+  nextState() {
+    return this.state.status === 'running' ? this.#next.promise : Promise.resolve(this.snapshot());
+  }
+  snapshot() {
+    return structuredClone(this.state);
+  }
+  authorizationFrames() {
+    return [...this.#frames];
+  }
+}

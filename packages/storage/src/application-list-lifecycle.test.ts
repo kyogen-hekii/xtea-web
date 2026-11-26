@@ -11,9 +11,22 @@ import {
   type ExecutionState,
 } from '@xtea/model';
 import { capacityDefinition } from '../../../tools/capacity-workload';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
+import { OwnerClose } from './application-owner-close';
+import { classifyTableOperatorConstruction } from './application-table-operator';
 import { ProjectStore } from './index';
-import { ListInvocation } from './application-list-invocation';
-import { ScriptExecution } from './application-execution';
+import { ListInvocation, OwnedListInvocation } from './application-list-invocation';
+import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
+import { createIndependentOperators } from './application-independent-operators';
+import { bindSession, bindWorkspaceSession, newRuntimeSession } from './application-session';
+import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
+import type { WorkspaceOperator, WorkspaceOperatorResult } from './sqlite-workspace-image';
+import type { WorkspaceIndependentReceipt } from './application-workspace-port';
+import { BorrowedXf000Execution, ScriptExecution } from './application-execution';
 import { RuleExecution } from './application-rule-execution';
 import { listSnapshotRetention } from './application-list-read-snapshot';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -52,9 +65,31 @@ afterEach(async () => {
 function setup(
   rows = 123,
   configure?: (definition: ReturnType<typeof capacityDefinition>) => void,
+  imported = false,
 ) {
-  const definition = capacityDefinition(true, 'scripted');
-  configure?.(definition);
+  const authored = capacityDefinition(true, 'scripted');
+  authored.documents[0]!.functions.find((fn) => fn.type === 'XF100')!.attributes.InitialListing =
+    'T';
+  configure?.(authored);
+  const definition = imported
+    ? (() => {
+        const { bundle, sources } = importLegacyFiles({
+          name: 'W4',
+          files: [
+            {
+              name: 'workspace.xeaf',
+              base64: Buffer.from(exportRuntimeFunctionsXml(authored.documents[0]!)).toString(
+                'base64',
+              ),
+            },
+          ],
+        });
+        return applicationFromLegacy(
+          bundle,
+          Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+        );
+      })()
+    : authored;
   const doc = definition.documents[0]!,
     table = doc.tables[0]!;
   const fn = doc.functions.find((f) => f.type === 'XF100')!;
@@ -315,6 +350,247 @@ function assertOtherOwnerContinues(
     SEEN: Array.from({ length: 100 }, (_, i) => String(i + 1)).join(',') + ',',
   });
 }
+test('W4 borrowed list publishes independent S before a native rewind and delivers the retained reply once', async () => {
+  const f = setup(3, (definition) => {
+    const fn = definition.documents[0]!.functions.find(({ type }) => type === 'XF100')!;
+    fn.attributes.InitialReadCount = '0';
+    fn.scripts = [
+      {
+        id: 'BR',
+        name: 'BR',
+        phase: '',
+        event: 'BR',
+        attributes: {},
+        text: `
+      if(session.getAttribute('w4')!=='yes') {
+        session.setAttribute('w4','yes');
+        const pending=instance.createTableOperator('Update','ITEMS');
+        pending.addKeyValue('ID',1); pending.setValueOf('TITLE','private');
+        if(pending.execute()!==1) throw Error('manual write');
+        if(session.createTableOperator("UPDATE ITEMS SET TITLE='independent' WHERE ID=2").execute()!==1)
+          throw Error('independent write');
+        instance.returnMap.put('W4','delivered');
+        instance.setErrorAndCloseFunction();
+      }
+    `,
+      },
+    ];
+  });
+  const path = join(f.store.root, f.id, 'data.sqlite3');
+  const db = openDatabase(path);
+  const port = new SqliteSessionWorkspacePort(path, f.id);
+  const state = newRuntimeSession(db, f.doc, 1);
+  bindSession(db, state, f.doc);
+  const identity = {
+    projectId: f.id,
+    sessionId: state.id,
+    definitionId: f.doc.id,
+    definitionRevision: 1,
+  };
+  port.register(identity, false, (view) => bindWorkspaceSession(view, state, f.doc));
+  const coordinator = new ApplicationTransactionCoordinator<
+    DatabaseSync,
+    WorkspaceOperator,
+    WorkspaceOperatorResult
+  >(port, identity);
+  const observe = (id: number) =>
+    db
+      .prepare(
+        'SELECT TITLE FROM ' +
+          quoteIdentifier(physicalTable(db, f.doc.id, f.fn.table)) +
+          ' WHERE ID=?',
+      )
+      .get(id)?.TITLE;
+  const notifications: WorkspaceIndependentReceipt[] = [];
+  const operators = createIndependentOperators(port, coordinator, (receipt) => {
+    expect(observe(1)).toBe('row 1');
+    expect(observe(2)).toBe('independent');
+    notifications.push(receipt);
+  });
+  const list = new OwnedListInvocation(coordinator, f.fn.id, {}, undefined, operators);
+  try {
+    const binding = { coordinator, authorize: () => {}, currentView: () => db };
+    const first = await list.query({}, 'w4-window', binding);
+    expect(first).toMatchObject({
+      kind: 'closed',
+      returnMap: { W4: 'delivered', RETURN_CODE: '99' },
+    });
+    expect(await list.query({}, 'w4-window', binding)).toEqual(first);
+    expect(notifications).toEqual([expect.objectContaining({ changedRows: 1, auditRows: 1 })]);
+    expect(observe(1)).toBe('row 1');
+    expect(observe(2)).toBe('independent');
+  } finally {
+    list.close();
+    port.close();
+    db.close();
+  }
+});
+
+test.each([false, true])(
+  'W4 real retained record, header, main list, report and registered CHECK (XML=%s)',
+  async (imported) => {
+    const f = setup(
+      3,
+      (definition) => {
+        const doc = definition.documents[0]!;
+        const header = doc.tables[0]!;
+        const key = 'ID';
+        const run = (label: string) => ({
+          id: label,
+          name: label,
+          event: 'BR',
+          phase: '',
+          attributes: {},
+          text: `
+      if(${label === 'AGGREGATE' ? 'true' : `session.getAttribute('${label}')!=='yes'`}) {
+        const read=session.createTableOperator('Count','ITEMS'); read.addKeyValue('ID',1);
+        if(session.createTableOperator(read.getSqlText()).execute()!==1) throw Error('committed count');
+        const write=session.createTableOperator("UPDATE ITEMS SET TITLE='${label}' WHERE ID=2");
+        if(write.execute()!==1) throw Error('independent write');
+        ${label === 'AGGREGATE' ? '' : `session.setAttribute('${label}','yes'); instance.rollback();`}
+      }
+    `,
+        });
+        for (const id of ['EDIT', 'INQUIRY', 'LIST', 'AGGREGATE'])
+          doc.functions.find((fn) => fn.id === id)!.scripts = [run(id)];
+        const report = newFunction('REPORT', header, 'XF290');
+        report.headerKeys = [key];
+        report.attributes.PageSize = 'A5';
+        doc.editorSystem!.printFonts = [
+          {
+            id: 'BODY',
+            attributes: { ID: 'BODY', PDFFontName: 'Helvetica', PDFEncoding: 'Cp1252' },
+          },
+        ];
+        report.phrases = [
+          {
+            id: 'text',
+            attributes: {
+              Block: 'PARAGRAPH',
+              FontID: 'BODY',
+              FontSize: '10',
+              Value: '&Text(Report)',
+            },
+          },
+        ];
+        report.scripts = [run('REPORT')];
+        const root = newFunction('CHECKROOT', header, 'XF000');
+        root.table = '';
+        root.scripts = [
+          { ...run('CHECKROOT'), event: 'execute', text: "instance.callFunction('AGGREGATE');" },
+        ];
+        doc.functions.push(report, root);
+      },
+      imported,
+    );
+    const path = join(f.store.root, f.id, 'data.sqlite3');
+    using db = openDatabase(path);
+    const state = newRuntimeSession(db, f.doc, 1);
+    const identity = {
+      projectId: f.id,
+      sessionId: state.id,
+      definitionId: f.doc.id,
+      definitionRevision: 1,
+    };
+    const receipts: WorkspaceIndependentReceipt[] = [];
+    const { coordinator, independent: independentOperators } = f.store.sessionWorkspaces.register(
+      path,
+      identity,
+      false,
+      (receipt) => receipts.push(receipt),
+    );
+    try {
+      for (const id of ['EDIT', 'INQUIRY', 'LIST', 'REPORT', 'CHECKROOT']) {
+        const receiptCount = receipts.length;
+        const execution = new BorrowedXf000Execution(
+          {
+            document: f.doc,
+            coordinator,
+            independentOperators,
+            classifyOperator: classifyTableOperatorConstruction,
+            authorize: () => {},
+            bindRoot: (view) => bindSession(view, state, f.doc),
+            reports: true,
+            header: async ({ stepId }) => ({ stepId, cancel: true, values: {} }),
+            record: async ({ stepId }) => ({ stepId, cancel: true, values: {} }),
+            selection: async () => ({ action: 'close' }),
+            childAdapters: {
+              XF310: async (fn, { owner }, _parameters, _transfer, register) => {
+                const { rules, run } = register(
+                  new OwnerClose('XF310', () => {}, { coordinator, owner }),
+                );
+                const checked = await run({
+                  isClosing: () => false,
+                  validate: async ({ rewind }) => {
+                    rules.run(fn.scripts, 'W4 CHECK');
+                    rewind();
+                  },
+                  offer: () => rules.snapshotMaps(true),
+                });
+                expect(checked.kind).toBe('checked');
+                return { ...rules.snapshotMaps(true), normalErrorReturn: false };
+              },
+            },
+          },
+          id,
+          { ID: '1' },
+        );
+        const outcome = await execution.start();
+        expect(
+          outcome.kind,
+          `${id}: ${outcome.kind === 'failed' ? outcome.error.stack : JSON.stringify(outcome)}`,
+        ).toBe('returned');
+        const label = id === 'CHECKROOT' ? 'AGGREGATE' : id;
+        if (id !== 'CHECKROOT') expect(state.attributes[label], id).toBe('yes');
+        expect(receipts.slice(receiptCount), id).toEqual([
+          expect.objectContaining({ changedRows: 1, auditRows: 1 }),
+        ]);
+      }
+    } finally {
+      f.store.sessionWorkspaces.discard(state.id);
+    }
+  },
+  30000,
+);
+
+test('W4 registered Session invalidates an existing peer list before teardown', async () => {
+  const f = setup(123, (definition) => {
+    const doc = definition.documents[0]!;
+    const root = newFunction('PUBLICATION', doc.tables[0]!, 'XF000');
+    root.table = '';
+    root.scripts = [
+      {
+        id: 's',
+        name: 's',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      if(session.createTableOperator("UPDATE ITEMS SET TITLE='independent' WHERE ID=1").execute()!==1) throw Error('write');
+      instance.rollback();
+    `,
+      },
+    ];
+    doc.functions.push(root);
+  });
+  f.store.enableSessionWorkspaceRoots();
+  f.store.applicationList(f.id, f.fn.id, { refresh: 'peer' }, 'peer');
+  const peer = readers.at(-1)!;
+  expect(peer.db.isOpen).toBe(true);
+  const state = await f.store.startExecution(
+    f.id,
+    'PUBLICATION',
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+  expect(state.status, state.error).toBe('completed');
+  expect(state.commits).toBe(0);
+  expect(peer.db.isOpen).toBe(false);
+  expect(() =>
+    f.store.applicationList(f.id, f.fn.id, { refresh: 'peer', more: true, offset: 50 }, 'peer'),
+  ).toThrow('保持期間');
+});
+
 for (const outcome of ['revoke', 'cancel', 'close', 'rollback-write', 'commit'] as const)
   test(`mixed HTTP/native root ${outcome} respects other-authentication read ownership and commit invalidation`, async () => {
     const f = setup(123, (definition) => {

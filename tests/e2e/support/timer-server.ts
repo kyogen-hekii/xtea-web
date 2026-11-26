@@ -13,7 +13,12 @@ const owners = new Map<string, { id: string; password: string }>();
 export const timerOwner = (origin: string) => owners.get(origin);
 
 /** Isolated production HTTP/UI with an injectable server clock; port 0 avoids gate/server collisions. */
-export async function timerServer() {
+export async function timerServer(
+  options: {
+    workspaceRoots?: boolean;
+    authorizeRetry?: Parameters<ProjectStore['enableSessionWorkspaceRoots']>[0];
+  } = {},
+) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 'xtea-e2e-timer-'));
   const owner = { id: 'timer-owner', password: randomBytes(32).toString('base64url') };
@@ -22,6 +27,7 @@ export async function timerServer() {
   process.env.TZ = 'UTC';
   let now = Date.parse('2028-07-15T12:00:10.010Z');
   const store = new ProjectStore(root, undefined, {}, () => now);
+  if (options.workspaceRoots) store.enableSessionWorkspaceRoots(options.authorizeRetry);
   const runtimeSessions = new RuntimeSessions(store);
   let app!: ReturnType<typeof createApp>;
   const server = serve({ fetch: (request) => app.fetch(request), hostname: '127.0.0.1', port: 0 });
@@ -40,6 +46,7 @@ export async function timerServer() {
   app.get('/favicon.svg', serveStatic({ path: join(web, 'favicon.svg') }));
   app.get('/', serveStatic({ path: join(web, 'index.html') }));
   return {
+    root,
     origin,
     setNow: (value: number) => {
       now = value;

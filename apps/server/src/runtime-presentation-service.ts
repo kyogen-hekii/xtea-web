@@ -35,6 +35,7 @@ import {
   runtimeAggregatePreviewPresentation,
   runtimeExecutionPagePresentation,
   runtimeExecutionPresentation,
+  borrowedRemovalPresentation,
   runtimeFieldOptionsPresentation,
 } from './runtime-execution-presentation';
 
@@ -292,6 +293,52 @@ export class RuntimePresentationService {
     ).records[0]!;
   }
 
+  async workspaceList(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    query: Parameters<ProjectStore['applicationList']>[2],
+    operation: string,
+    retry: { id: string; checkpointId: string } | undefined,
+    authorizeOwner: () => void,
+  ) {
+    const before =
+      principal.role === 'runtime'
+        ? this.directScope(principal, project, client, functionId)
+        : undefined;
+    const authorize = () => {
+      if (!before) authorizeOwner();
+      else if (!this.sameDirect(before, this.directScope(principal, project, client, functionId)))
+        throw missing();
+    };
+    const result = await this.store.applicationWorkspaceList(
+      project,
+      client,
+      functionId,
+      query,
+      operation,
+      retry,
+      authorize,
+    );
+    if (!result) return;
+    if (result.kind === 'checkpoint-conflict')
+      return {
+        ...result,
+        error: '確定できませんでした。未確定の変更は保持されています。',
+      };
+    if (result.kind === 'closed')
+      return { kind: 'closed' as const, error: '一覧の読取が終了しました。再検索してください。' };
+    return before
+      ? runtimeExecutionPagePresentation(
+          result.page,
+          before.document,
+          before.fn.table,
+          definitionSecrets(before.document),
+        )
+      : result.page;
+  }
+
   list(
     principal: AuthPrincipal,
     project: string,
@@ -339,6 +386,29 @@ export class RuntimePresentationService {
       this.store.applicationRecord(project, functionId, key, client),
     );
     return this.directRecord(result, before, before.fn.table);
+  }
+
+  async workspaceRecord(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: () => ReturnType<
+      NonNullable<ReturnType<ProjectStore['openWorkspaceDirectRecord']>>['read']
+    >,
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      (scope) => {
+        if (!['XF200', 'XF300', 'XF310'].includes(scope.fn.type)) throw missing();
+        return action();
+      },
+    );
+    if (result.kind !== 'read') return result;
+    return { ...result, record: this.directRecord(result.record, before, before.fn.table) };
   }
 
   fieldOptions(
@@ -476,6 +546,28 @@ export class RuntimePresentationService {
     return projected;
   }
 
+  workspaceAggregatePreview(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    preview: () => ReturnType<ProjectStore['previewAggregateRow']>,
+  ) {
+    const { before, result } = this.directOperation(
+      principal,
+      project,
+      client,
+      functionId,
+      preview,
+    );
+    return runtimeAggregatePreviewPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+  }
+
   aggregatePreview(
     principal: AuthPrincipal,
     project: string,
@@ -492,6 +584,31 @@ export class RuntimePresentationService {
       before.fn,
       definitionSecrets(before.document),
     );
+  }
+
+  async workspaceAddition(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    action: () => ReturnType<ProjectStore['aggregateAddition']>,
+  ) {
+    const { result, before } = await this.directOperationAsync(
+      principal,
+      project,
+      client,
+      functionId,
+      action,
+    );
+    const projected = runtimeAggregateAdditionPresentation(
+      result,
+      before.document,
+      before.fn,
+      definitionSecrets(before.document),
+    );
+    if (result.child)
+      projected.child = this.aggregateChild(principal, project, client, functionId, result.child);
+    return projected;
   }
 
   async aggregateAddition(
@@ -726,6 +843,8 @@ export class RuntimePresentationService {
     runId: string,
     state: ExecutionState,
     before: ReturnType<RuntimePresentationService['retainedScope']>,
+    allowConflictReplay = false,
+    checkpointRetry = false,
   ) {
     const after = this.retainedScope(principal, project, client, runId);
     if (
@@ -738,18 +857,46 @@ export class RuntimePresentationService {
       // A replayed reply can be a legitimate cached result for a prior step,
       // but it is not authority to present a screen after the run has advanced.
       // Compare with the owning server run after the awaited operation.
-      if (
+      const historicalConflict =
+        allowConflictReplay &&
+        state.checkpointConflict &&
+        state.status === 'waiting' &&
+        !state.pending &&
+        !state.result &&
+        !state.outputs;
+      const advanced =
         state.sequence !== after.run.sequence ||
         state.status !== after.run.status ||
-        state.pending?.stepId !== after.run.pendingStep
-      )
-        throw missing();
+        state.pending?.stepId !== after.run.pendingStep;
+      if (advanced && !historicalConflict) {
+        if (
+          !checkpointRetry ||
+          state.commits < 1 ||
+          state.sequence === undefined ||
+          after.run.sequence === undefined ||
+          state.sequence >= after.run.sequence
+        )
+          throw missing();
+        // The exact retry still acknowledges the accepted checkpoint. Its old
+        // screen, Maps and frame-scoped capabilities are not transferable.
+        state = {
+          id: state.id,
+          functionId: state.functionId,
+          status: state.status,
+          sequence: state.sequence,
+          commits: state.commits,
+          logs: [],
+        };
+      }
       if (state.pending?.dialog && 'functionId' in state.pending.dialog) {
         const frames = this.authority.presentationFrames(principal, project, client, runId);
         if (frames?.at(-1) !== state.pending.dialog.functionId) throw missing();
       }
     }
-    return runtimeExecutionPresentation(state, before.document, definitionSecrets(before.document));
+    const present = this.store.sessionWorkspaceRootsEnabled
+      ? borrowedRemovalPresentation
+      : runtimeExecutionPresentation;
+    return present(state, before.document, definitionSecrets(before.document));
   }
 
   /** Own live/replayed reply and output IDs, separately from the owner raw run
@@ -792,7 +939,7 @@ export class RuntimePresentationService {
       before.grant !== scope.menuGrant
     )
       throw missing();
-    return this.projectRetained(principal, project, client, state.id, state, before);
+    return this.projectRetained(principal, project, client, state.id, state, before, true);
   }
 
   chooseHost(
@@ -819,7 +966,31 @@ export class RuntimePresentationService {
   ) {
     const before = this.retainedScope(principal, project, client, runId);
     const state = await this.store.replyExecution(project, runId, input, client);
-    return this.projectRetained(principal, project, client, runId, state, before);
+    return this.projectRetained(principal, project, client, runId, state, before, true);
+  }
+
+  async replyWorkspace(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['replyWorkspaceAggregate']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.replyWorkspaceAggregate(project, runId, input, client);
+    return this.projectRetained(principal, project, client, runId, state, before, true);
+  }
+
+  async retryCheckpoint(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    runId: string,
+    input: Parameters<ProjectStore['retryExecutionCheckpoint']>[2],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const state = await this.store.retryExecutionCheckpoint(project, runId, input, client);
+    return this.projectRetained(principal, project, client, runId, state, before, true, true);
   }
 
   async cancel(principal: AuthPrincipal, project: string, client: string, runId: string) {
@@ -937,6 +1108,37 @@ export class RuntimePresentationService {
       secrets,
     );
     return { table, reference, records: page.records, total: page.total, offset: page.offset };
+  }
+
+  async workspaceQuery(
+    principal: Extract<AuthPrincipal, { role: 'runtime' }>,
+    project: string,
+    client: string,
+    runId: string,
+    stepId: string,
+    query: Parameters<ReturnType<ProjectStore['workspaceExecutionQuery']>['page']>[0],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    const turn = this.store.workspaceExecutionQuery(project, runId, stepId, client);
+    const functions = before.document.functions.filter((fn) => fn.id === turn.functionId);
+    if (functions.length !== 1 || !['XF100', 'XF110'].includes(functions[0]!.type)) throw missing();
+    if (
+      before.run.pendingStep === stepId &&
+      this.authority.presentationFrames(principal, project, client, runId)?.at(-1) !==
+        turn.functionId
+    )
+      throw missing();
+    const result = await turn.page(query);
+    if (!this.sameRetained(before, this.retainedScope(principal, project, client, runId)))
+      throw missing();
+    if ('kind' in result) return result;
+    return runtimeExecutionPagePresentation(
+      result,
+      before.document,
+      functions[0]!.table,
+      definitionSecrets(before.document),
+      true,
+    );
   }
 
   /** Selection queries can execute read rules. Recheck the actual current frame

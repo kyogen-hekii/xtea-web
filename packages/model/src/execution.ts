@@ -224,6 +224,14 @@ export type HeaderDialog = ExecutionMessagePresentation & {
     reason?: string;
   }[];
 };
+export type UnloadedHeaderDialog = Omit<
+  HeaderDialog,
+  'kind' | 'header' | 'rowMode' | 'page' | 'checkedKeys'
+> & {
+  kind: 'unloaded-after-catch';
+  headerValues: RecordValues;
+  diagnostic: string;
+};
 export type BatchDialog = ExecutionMessagePresentation & {
   kind: 'batch';
   functionId: string;
@@ -367,6 +375,7 @@ export type ScriptDialog = ExecutionMessagePresentation &
     | CheckListDialog
     | RecordDialog
     | HeaderDialog
+    | UnloadedHeaderDialog
     | HeaderReadDialog
     | (Omit<z.infer<typeof scriptDialogSchema>, 'fields'> & { fields: ScriptDialogField[] })
     | {
@@ -593,6 +602,8 @@ export type ExecutionState = {
   /** Armed ancestor reservations can be stopped without dismissing the active child. */
   suspendedTimers?: { title: string; generation: number }[];
   error?: string;
+  /** A parked host checkpoint, not a native close or a successful result Map. */
+  checkpointConflict?: { checkpointId: string; message: string };
   result?: ScriptParameters;
   /** Additive [own result key, Number token] pairs for scalars not preserved by JSON. */
   resultNumbers?: ExecutionResultNumbers;
