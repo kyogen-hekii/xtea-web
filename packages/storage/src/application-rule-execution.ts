@@ -3479,7 +3479,15 @@ export class RuleExecution {
    * OUTPUT_ID is its Web-only portable handle; both retain shared Map roots. */
   finalizeBorrowedReportReturn(output?: { name: string; id: string }) {
     if (!this.borrowedHeader) throw terminalHostError(new Error('Unregistered report Map.'));
-    if (output) this.mergeReturnMap({ OUTPUT_ID: output.id });
+    if (output) {
+      this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+      this.serialize(`{
+        const slot=__wireDescriptor(instance,'returnMap');
+        if(!slot || !__wireHasOwn(slot,'value') || !__isScriptMap(slot.value))
+          __transportRefusal('returnMap must be a Map in an owned data slot');
+        __putHostMapKey(slot.value,'OUTPUT_ID',${JSON.stringify(output.id)});
+      }`).dispose();
+    }
     return this.snapshotMaps(true);
   }
 
