@@ -574,13 +574,16 @@ function authorizeOperatorConstruction(
   authorizeFields(!!statement?.installed);
 }
 
+export class PublicOperatorConstructionError extends Error {}
+
 /** Resource admission and scoped authorization before the native decision.
  * Only a constructor success feeds the already-parsed tree to public typing. */
 export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
   db: DatabaseSync,
   document: ModelDocument,
   text: string,
-  construct: () => T,
+  construct: (withSource?: { table: string }) => T,
+  publicRaw = false,
 ): T {
   // SQL whitespace, not the Java constructor's exact space-delimited prefix.
   const write = /^\s*(INSERT|UPDATE|DELETE)\b/i.exec(text)?.[1]?.toLowerCase();
@@ -593,6 +596,11 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
       { kind: write ? 'write' : 'read', text },
       (tokens) => {
         if (write) return { ast: parseOperatorWrite(text, write, rejectOperatorSyntax), tokens };
+        const verb = word(tokens[0]?.text);
+        if (publicRaw && !['SELECT', 'WITH'].includes(verb))
+          throw new PublicOperatorConstructionError(
+            'TableOperator SQL: SELECT読取のみ対応します。',
+          );
         validateOperatorRead(text, rejectOperatorSyntax);
         const parsed = parseTypedOperatorTree(
           text,
@@ -616,8 +624,9 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
         );
       },
       ({ ast, parsed, tokens }) => {
-        const native = construct();
-        if (native.outcome !== 'constructed') return native;
+        const withRead = publicRaw && parsed && word(tokens[0]?.text) === 'WITH';
+        const native = withRead ? undefined : construct();
+        if (native && native.outcome !== 'constructed') return native;
         constructed = native;
         if (parsed) {
           // Use the public alias binding, then supply metadata only. The
@@ -631,8 +640,9 @@ export function inspectGuestOperatorConstruction<T extends { outcome: string }>(
               ? registeredFunctions()
               : new Set(),
           });
+          if (withRead) return construct({ table: '' });
         } else compileDefinitionOperatorWrite(document, text, write!, ast, tokens);
-        return native;
+        return native!;
       },
     );
   } catch (error) {

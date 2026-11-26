@@ -745,6 +745,28 @@ test.each(['resume child', 'retire parked stack'] as const)(
   },
 );
 
+test('S12d cancel aborts an exact parked savepoint but preserves the prior pending epoch', () => {
+  const { port, tx, identity } = fixture();
+  const root = seed(tx);
+  tx.manual(root, (view) => view.run(put('A')));
+  const trace: string[] = [];
+  const { owner: child } = kind(tx.borrow('child', root), 'owned');
+  kind(tx.openScope(child, bindings('child', trace)), 'opened');
+  tx.manual(child, (view) => view.run(put('P', 'abandoned')));
+  const wait = { stepId: 'dialog' };
+  const { retained } = kind(tx.wait(child, wait), 'waiting');
+  kind(tx.retire(child, 'abandon-scopes'), 'returned');
+  expect(trace).toContain('abort child');
+  expect(port.pending(identity)).toEqual(pa);
+  expect(port.committed()).toEqual(p);
+  expect(port.receipts).toHaveLength(1);
+  expect(tx.resume(child, { ...wait, epoch: retained.epoch })).toEqual({
+    kind: 'refused',
+    reason: 'stale',
+  });
+  expect(manual(tx, kind(tx.borrow('successor'), 'owned').owner)).toEqual(pa);
+});
+
 test('independent operators read committed data, return one DML receipt and participate in write-target conflict checks', () => {
   const { tx, port, identity } = fixture();
   const owner = seed(tx);

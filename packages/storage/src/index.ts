@@ -2476,6 +2476,7 @@ export class ProjectStore {
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
+          publicRaw: true,
           consoleClock: {
             now: this.timerClock,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -2490,6 +2491,7 @@ export class ProjectStore {
             classifyTableOperatorConstruction(view, document, request, {
               logicalReadIds: true,
               logicalWriteIds: true,
+              publicRaw: true,
             }),
           authorize: (phase, functionId, conflict) => {
             if (phase === 'timer') authorizeTimer();

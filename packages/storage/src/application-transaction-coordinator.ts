@@ -240,12 +240,20 @@ export class ApplicationTransactionCoordinator<
     return { kind: 'resumed', epoch: result.borrow.epoch } as const;
   }
 
-  /** Retire the active leaf (or a whole off-turn stack) without settling pending work. */
-  retire(owner: TransactionOwner) {
+  /** Retire the active leaf (or a whole off-turn stack) without settling pending work.
+   * Explicit cancellation discards only the scopes of that abandoned stack. */
+  retire(owner: TransactionOwner, mode: 'return' | 'abandon-scopes' = 'return') {
     if (this.#fenced) return refuse('stale');
     const current = this.#current(owner);
     const turn = current?.turn ?? this.#parked.get(owner);
     if (!turn || turn.ending) return refuse('stale');
+    const finish = (view: View) => {
+      const scope = turn.scopes.pop()!;
+      if (mode === 'abandon-scopes') {
+        scope.binding.abort(view);
+        this.#discardEffects(scope.effects);
+      } else scope.binding.finish(view);
+    };
     return this.#run(turn, () => {
       if (!current && turn.scopes.length) {
         // Dispose physical handles under the current right, never under the one
@@ -257,7 +265,7 @@ export class ApplicationTransactionCoordinator<
           // An invalidated epoch has no usable physical handles to dispose.
         } else {
           this.#quiesce(turn);
-          while (turn.scopes.length) turn.scopes.pop()!.binding.finish(turn.use!.view);
+          while (turn.scopes.length) finish(turn.use!.view);
           // Unwind abandoned borrowers without executing their continuations.
           while (turn.frames.length > 1) {
             const returned = this.port.returnBorrow(turn.use!);
@@ -268,8 +276,7 @@ export class ApplicationTransactionCoordinator<
         }
       } else if (current) {
         this.#quiesce(turn);
-        while (turn.scopes.at(-1)?.owner === owner)
-          turn.scopes.pop()!.binding.finish(current.use.view);
+        while (turn.scopes.at(-1)?.owner === owner) finish(current.use.view);
       }
       const result = this.port.returnBorrow(turn.use ?? turn.retained!);
       if (!turn.use && result.kind === 'ownership-lost') {

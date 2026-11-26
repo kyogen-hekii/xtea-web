@@ -69,13 +69,20 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   ).json();
   await page.getByLabel('プロジェクト名', { exact: true }).fill('競合しても残る見出し');
   await added.getByLabel('作業名', { exact: true }).fill('競合しても残る明細');
-  const first = aggregate.rows[0];
+  const peerHeaders = { 'x-xtea-tab': crypto.randomUUID() };
+  const peerRead = await page.request.post(base + '/execute/WORK_TASK_EDIT/record', {
+    headers: peerHeaders,
+    data: aggregate.rows[0].key,
+  });
+  expect(peerRead.ok(), await peerRead.text()).toBe(true);
+  const peerRecord = await peerRead.json();
+  expect(peerRecord.key).toEqual(aggregate.rows[0].key);
   const concurrent = await page.request.put(base + '/execute/WORK_TASK_EDIT/records', {
-    headers: recordSeedHeaders(),
+    headers: { ...recordSeedHeaders(), ...peerHeaders },
     data: {
       definitionRevision: 1,
-      key: first.key,
-      revision: first.revision,
+      key: peerRecord.key,
+      revision: peerRecord.revision,
       values: { LABEL: '他画面の変更' },
     },
   });

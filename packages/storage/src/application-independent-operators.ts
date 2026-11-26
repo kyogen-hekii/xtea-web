@@ -7,6 +7,7 @@ import type {
 } from './application-transaction-coordinator';
 import type { WorkspaceIndependentReceipt } from './application-workspace-port';
 import { StorageError, terminalHostError } from './errors';
+import { PublicOperatorConstructionError } from './application-operator-sql';
 import {
   bindRuntimeOperatorStatements,
   classifyTableOperatorConstruction,
@@ -50,6 +51,7 @@ export function createIndependentOperators(
   port: SqliteSessionWorkspacePort,
   coordinator: Coordinator,
   publish: (receipt: WorkspaceIndependentReceipt) => void,
+  runtimeConstruction?: { logicalReadIds: true; logicalWriteIds: true; publicRaw: true },
 ) {
   const published = publications.get(port) ?? new Set<string>();
   publications.set(port, published);
@@ -83,16 +85,25 @@ export function createIndependentOperators(
       construct: (form: Form) => {
         const origin = owner();
         // A classifier refusal is an inspected outcome, not a failed port.
-        const construction = inspect(
-          (db, document) =>
-            classifyTableOperatorConstruction(
+        const construction = inspect((db, document) => {
+          try {
+            return classifyTableOperatorConstruction(
               db,
               document,
               { receiver: 'session', form },
-              origin === 'startup' ? startupReadIds : { logicalReadIds: true },
-            ),
-          origin,
-        );
+              origin === 'startup'
+                ? startupReadIds
+                : (runtimeConstruction ?? { logicalReadIds: true }),
+            );
+          } catch (error) {
+            if (error instanceof PublicOperatorConstructionError) return error;
+            throw error;
+          }
+        }, origin);
+        if (construction instanceof PublicOperatorConstructionError) {
+          nativeExceptions.add(construction);
+          throw construction;
+        }
         if (construction.outcome === 'refusal') {
           if (origin === 'startup') {
             const error = new StorageError(construction.error.message, 422);

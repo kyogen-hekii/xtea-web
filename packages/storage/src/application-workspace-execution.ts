@@ -155,6 +155,7 @@ export class WorkspaceExecution {
       | 'coordinator'
       | 'bindRoot'
       | 'classifyOperator'
+      | 'publicRaw'
       | 'authorize'
       | 'consoleClock'
       | 'bindDetachedTimer'

@@ -1705,15 +1705,34 @@ export function classifyTableOperatorConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   request: TableOperatorConstructionRequest,
-  options?: { logicalReadIds: true; logicalWriteIds?: true },
+  options?: { logicalReadIds: true; logicalWriteIds?: true; publicRaw?: true },
 ): TableOperatorConstruction {
   const { receiver, form } = request;
-  const construct = () => classifyNativeConstruction(document, receiver, form, options);
+  const construct = (withSource?: { table: string }): TableOperatorConstruction => {
+    if (!withSource) return classifyNativeConstruction(document, receiver, form, options);
+    const table = resolveConstructionTable(document, withSource.table);
+    return table
+      ? finishConstruction(receiver, 'SELECT', table, document)
+      : {
+          outcome: 'constructed',
+          receiver,
+          operation: 'SELECT',
+          tableId: '',
+          moduleId: '',
+          database: { kind: 'local' },
+        };
+  };
   try {
     if (request.orderByLength !== undefined)
       operatorInputLimit('setOrderBy', request.orderByLength);
     if (form.kind === 'sql')
-      return inspectGuestOperatorConstruction(db, document, form.text, construct);
+      return inspectGuestOperatorConstruction(
+        db,
+        document,
+        form.text,
+        construct,
+        options?.publicRaw,
+      );
     if (form.kind === 'named')
       assertOperatorDefinitionRoot(
         form.tableId,
