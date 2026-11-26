@@ -876,3 +876,31 @@ effects stay out of it. No oracle or existing assertion changed.
   `vp check --fix` formatted only those changed files. The post-format check
   reported `Found 0 errors and 19 warnings in 1566 files (304ms, 8 threads)`,
   exit 0. The remaining lint warnings are recorded in the command output.
+
+### Finding 3 — retained XF100 mapped filter-prompt invalidation
+
+After a successful retained XF100 filter prompt maps at least one editable
+filter value, the list now matches the legacy exchange behavior: update the
+filters, reset offset/more state, refresh the query identity, and invalidate the
+page, offers, cursor, and checked rows. The exchange does not issue a search;
+the next search remains explicit. No-exchange, prompt-failure, and other
+non-selection-prompt behavior is unchanged. The legacy comparison is the
+existing `application-execution.ts:12339–12369` implementation; no oracle was
+changed and no original Driver source was needed for this parity fix.
+
+| Change | Consumer | Test |
+| --- | --- | --- |
+| Successful mapped XF100 filter prompt invalidates retained selection state | `WorkspaceExecution` selection presentation and `FunctionPrompt` page/selection restoration | `application-filter-prompt.test.ts` retained regression and containing suite; direct prompt consumers below |
+
+- The focused forced-roots regression passed **1/1** (8 skipped); the containing
+  `application-filter-prompt.test.ts` passed **9/9**. Its existing default-root
+  tests remain OFF and the new regression explicitly enables roots.
+- Direct prompt consumers without host override passed OFF: `application-prompt.test.ts`
+  **11/11**, `application-prompt-review.test.ts` **45/45**,
+  `application-prompt-exchange.test.ts` **7/7**,
+  `application-retained-prompt.test.ts` **22/22**, and
+  `application-report-prompt.test.ts` **119/119**.
+- No assigned row is attributed to this fix or newly closed; the ledger remains
+  **74 closed / 88 open**. No browser guard recorder was used for these storage
+  unit tests, so guard hits were not measured. No browser or visual check was
+  required for this storage-only change.

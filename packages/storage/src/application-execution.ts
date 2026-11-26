@@ -5288,15 +5288,30 @@ export class BorrowedXf000Execution {
             rules.routeReturnTo(child.returnMap.RETURN_TO);
             if (routed.close) return await close();
             const mapped = promptResult(call, child.returnMap, document, target, 'non99');
+            let exchanged = false;
             for (const [index, filter] of fn.filters.entries())
               if (
                 Object.hasOwn(mapped, filter.source) &&
                 !optionTokens(filter.options).some((token) =>
                   ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
                 )
-              )
+              ) {
                 filters[String(index)] = String(mapped[filter.source] ?? '');
-            lastQuery = { ...lastQuery, filters: JSON.stringify(filters) };
+                exchanged = true;
+              }
+            if (exchanged && reply.action === 'selectionPrompt') {
+              selected = [];
+              clearOffers();
+              page = undefined;
+              nextOffset = 0;
+              lastQuery = {
+                ...lastQuery,
+                filters: JSON.stringify(filters),
+                offset: 0,
+                more: undefined,
+                refresh: randomUUID(),
+              };
+            } else lastQuery = { ...lastQuery, filters: JSON.stringify(filters) };
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
           } catch (error) {
             if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
