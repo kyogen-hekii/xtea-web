@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vite-plus/test';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
-import { loginServerOwner, testHttpClient } from '../../../tests/fixtures/owner-auth';
+import { loginServerOwner, testHttpClient, testLogout } from '../../../tests/fixtures/owner-auth';
 import { createStrongCredential, setupOwner } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { startServer } from './start';
@@ -196,15 +196,7 @@ test('an unwritable runtime host path still starts the owner HTTP server', async
       });
       expect(runtime.status).toBe(503);
       expect((await runtime.json()).error).toBe(unwritableMessage);
-      expect(
-        (
-          await client.request(origin + '/api/auth/logout', {
-            method: 'POST',
-            headers: ownerPost,
-            body: '{}',
-          })
-        ).status,
-      ).toBe(200);
+      expect((await testLogout(client.request, origin, cookie)).status).toBe(200);
     } finally {
       client.close();
       try {

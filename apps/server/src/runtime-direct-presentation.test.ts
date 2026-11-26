@@ -44,6 +44,7 @@ import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
 import { RuntimePresentationService } from './runtime-presentation-service';
 import { createApp, runtimeErrorHandler, runtimeLifetimeGuard, runtimeResponseGuard } from './app';
+import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
 import { OwnerSessions, type AuthEnvironment, type AuthPrincipal } from './auth';
 
 const rmSync = runtimeRootRemover();
@@ -386,7 +387,7 @@ test('W1b bounded direct history refuses old attempts across eviction, Session e
     expect((await send(randomUUID(), 'new', 2)).status).toBe(201);
     expect((await send(randomUUID(), 'old', 1)).status).toBe(409);
     await setupOwner(root, 'owner', 'fixture secret password');
-    const off = createApp(new ProjectStore(root), [origin]);
+    const off = createLegacyApp(new ProjectStore(root), [origin]);
     const ownerLogin = await off.request(origin + '/api/auth/login', {
       method: 'POST',
       headers: { origin, 'content-type': 'application/json' },
@@ -1630,7 +1631,7 @@ for (const imported of [false, true]) {
     const f = syncRecordFixture(store, imported);
     f.close(); // Release the private test port; these are the unchanged public handlers.
     const origin = 'http://localhost';
-    const app = createApp(store, [origin], { devSkipLogin: true });
+    const app = createLegacyApp(store, [origin], { devSkipLogin: true });
     const path = `${origin}/api/projects/${f.project}/execute/${f.fn}/records`;
     const send = (method: string, input: RecordWrite) =>
       app.request(path, {
@@ -1730,7 +1731,7 @@ for (const imported of [false, true]) {
       const users = new ProjectUsers(root);
       let userRevision: number | undefined;
       let revoked = false;
-      const app = createApp(store, [origin], {
+      const app = createLegacyApp(store, [origin], {
         devSkipLogin: !runtime,
         directRecord: (project, current, fn, authorize) => {
           if (project === f.project && fn === f.fn && registered) return registered;
@@ -2300,7 +2301,7 @@ for (const imported of [false, true])
       const realOwner = logout || scenario === 'two-window';
       if (realOwner) await setupOwner(root, 'owner', 'fixture secret password');
       const sessions = new RuntimeSessions(store);
-      const app = createApp(store, [origin], {
+      const app = createLegacyApp(store, [origin], {
         devSkipLogin: !realOwner,
         runtimeSessions: sessions,
         directListBypass: (project, client, fn, search) =>

@@ -9,7 +9,8 @@ import { readXlsx } from '../../../tests/fixtures/read-xlsx';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
+import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
 import { createApp } from './app';
 import { OwnerSessions } from './auth';
 import { recoverOwner, setupOwner } from './owner-credentials';
@@ -103,9 +104,9 @@ test('every registered project, mounted and unknown API route denies anonymous f
 
 test('RV-S12-CP1C-01: cross-origin reads cannot initialize a runtime or reserve a LoginScript number', async () => {
   const directory = root();
+  const store = new ProjectStore(directory);
   try {
     await setupOwner(directory, 'owner', 'local password');
-    const store = new ProjectStore(directory);
     const f = numberingFixture('CsrfRead');
     f.document.scripts = [
       {
@@ -207,6 +208,7 @@ test('RV-S12-CP1C-01: cross-origin reads cannot initialize a runtime or reserve 
     expect(number()).toBe(10);
     expect(events()).toBe(before.events + 1);
   } finally {
+    await store.closeExecutions();
     rmSync(directory, { recursive: true, force: true });
   }
 });
@@ -217,7 +219,8 @@ for (const mode of ['logout', 'recovery'] as const)
     try {
       await setupOwner(directory, 'owner', 'old password');
       const store = new ProjectStore(directory);
-      const app = createApp(store, [origin]);
+      // The legacy logout oracle rolls back waiting work rather than offering settlement.
+      const app = createLegacyApp(store, [origin]);
       const first = await loginOwner(app, 'owner', 'old password');
       const other = await loginOwner(app, 'owner', 'old password');
       const tab = randomUUID();
@@ -415,7 +418,7 @@ test('portable transfers and backup previews belong to their auth session and ar
     expect((await call('/api/restores/uploads/' + pending.id, other.cookie, 'DELETE')).status).toBe(
       404,
     );
-    expect((await call('/api/auth/logout', first.cookie, 'POST')).status).toBe(200);
+    expect((await testLogout(app.request.bind(app), origin, first.cookie)).status).toBe(200);
     expect(readdirSync(join(directory, '.asset-imports'))).toEqual([]);
     expect(readdirSync(join(directory, '.backup-uploads'))).toEqual([]);
     expect(readdirSync(join(directory, '.project-restores'))).toEqual([]);
@@ -450,7 +453,7 @@ test('owner can export real retained XLSX while another auth session with the co
     store.applyApplication(project, 1, f.document.id);
     for (const values of f.headers)
       store.writeApplicationRecord(project, f.form.id, 'create', { definitionRevision: 1, values });
-    const app = createApp(store, [origin]);
+    const app = createLegacyApp(store, [origin]);
     const first = await loginOwner(app, 'owner', 'secret password');
     const other = await loginOwner(app, 'owner', 'secret password');
     const base = `/api/projects/${project}/execute`;
@@ -510,9 +513,9 @@ for (const mode of ['runtime', 'project'] as const)
   for (const end of ['logout', 'recovery'] as const)
     test(`a ${mode} mutation admitted before ${end} cannot execute after its delayed body is released`, async () => {
       const directory = root();
+      const store = new ProjectStore(directory);
       try {
         await setupOwner(directory, 'owner', 'secret password');
-        const store = new ProjectStore(directory);
         const f = executionFixture('LateStart');
         const project = store.create({ name: 'Delayed start' }).id;
         store.saveApplication(project, 0, f.definition);
@@ -566,9 +569,7 @@ for (const mode of ['runtime', 'project'] as const)
           const pending = app.request(request);
           await bodyRead;
           if (end === 'logout')
-            expect(
-              (await app.request(origin + '/api/auth/logout', json('POST', cookie))).status,
-            ).toBe(200);
+            expect((await testLogout(app.request.bind(app), origin, cookie)).status).toBe(200);
           else await recoverOwner(directory, 'replacement password');
           release();
           expect((await pending).status).toBe(401);
@@ -591,6 +592,7 @@ for (const mode of ['runtime', 'project'] as const)
           observer.mockRestore();
         }
       } finally {
+        await store.closeExecutions();
         rmSync(directory, { recursive: true, force: true });
       }
     });

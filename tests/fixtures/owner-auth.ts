@@ -3,6 +3,7 @@ import { Agent, request as httpRequest } from 'node:http';
 import type { ProjectStore } from '@xtea/storage';
 import { createApp, type AppType } from '../../apps/server/src/app';
 import { ownerIdentity, setupOwner } from '../../apps/server/src/owner-credentials';
+import { createLegacyApp } from './legacy-host';
 
 async function login(
   request: (url: string, init: RequestInit) => Promise<Response>,
@@ -20,6 +21,36 @@ async function login(
   if (!cookie?.startsWith('xtea-auth='))
     throw new Error('Test owner login did not issue a cookie.');
   return { cookie, headers: { cookie, origin } };
+}
+
+/** Obtain the selectors from this exact authenticated login; OFF has no owner label. */
+export function logoutLifetimeHeaders(status: {
+  ownerLogoutLifetime?: string;
+  runtimeLifetime?: string;
+}): Record<string, string> {
+  if (status.ownerLogoutLifetime)
+    return { 'x-xtea-owner-logout-lifetime': status.ownerLogoutLifetime };
+  if (status.runtimeLifetime) return { 'x-xtea-runtime-lifetime': status.runtimeLifetime };
+  return {};
+}
+
+export async function testLogout(
+  request: (url: string, init: RequestInit) => Response | Promise<Response>,
+  origin: string,
+  cookie: string,
+) {
+  const headers = { origin, cookie };
+  const status = await request(origin + '/api/auth/session', { headers });
+  if (!status.ok) throw Error('Could not read the test login lifetime: ' + status.status);
+  return request(origin + '/api/auth/logout', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      ...logoutLifetimeHeaders(await status.json()),
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
 }
 
 /** Unit-side helper: obtains a real cookie through the public login route. */
@@ -104,8 +135,8 @@ export async function loginServerOwner(
 
 /** A real locally provisioned/login owner, with explicit anonymous/raw requests still possible.
  * This is test-only; it never alters the server or fabricates a principal. */
-export function ownerApp(store: ProjectStore, origins = ['http://localhost']) {
-  const app = createApp(store, origins);
+export function ownerApp(store: ProjectStore, origins = ['http://localhost'], mode?: 'legacy') {
+  const app = (mode === 'legacy' ? createLegacyApp : createApp)(store, origins);
   const origin = origins[0]!;
   const request = app.request.bind(app);
   let cookie: Promise<string> | undefined;

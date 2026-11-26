@@ -35,7 +35,7 @@ for (const prefix of ['HttpVirtual', 'OtherVirtual'])
       definitionRevision: 1,
       values: { ID: 'A', CALC: 'before' },
     });
-    const app = createApp(store, ['http://localhost']);
+    const app = createApp(store, ['http://localhost'], 'legacy');
     const base = '/api/projects/' + id + '/execute';
     const cookie = (await app.request(base)).headers.get('set-cookie')!.split(';')[0]!;
     const post = async (path: string, data: unknown) => {

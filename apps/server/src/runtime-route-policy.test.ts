@@ -8,6 +8,7 @@ import { newFunction } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { createApp } from './app';
+import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
 import type { AuthEnvironment } from './auth';
 import { createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
@@ -22,8 +23,9 @@ const project = randomUUID(),
   output = randomUUID();
 const base = `/api/projects/${project}/execute`;
 
-function paths() {
+function paths(switched = false) {
   return [
+    ...(switched ? [['POST', `${base}/runs/${run}/checkpoint/retry`]] : []),
     ['GET', `${base}/host-feedback`],
     ['GET', `${base}/host-feedback/${output}/download`],
     ['POST', `${base}/host-feedback/${output}/ack`],
@@ -86,7 +88,9 @@ test('classifies every actual direct function method, and every proposed safe/re
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-route-policy-'));
   try {
-    const app = createApp(new ProjectStore(root), ['http://localhost']);
+    const store = new ProjectStore(root);
+    const app = createApp(store, ['http://localhost']);
+    const switched = store.sessionWorkspaceRootsEnabled;
     const routes = [
       ...new Map(
         app.routes
@@ -95,7 +99,7 @@ test('classifies every actual direct function method, and every proposed safe/re
       ).values(),
     ];
     const direct = routes.filter((route) => route.path.includes('/:functionId/'));
-    expect(direct).toHaveLength(15);
+    expect(direct).toHaveLength(switched ? 18 : 15);
     for (const route of direct) {
       const concrete = route.path
         .replace(':id', project)
@@ -103,7 +107,7 @@ test('classifies every actual direct function method, and every proposed safe/re
         .replace(':detailId', 'detail')
         .replace(':referenceId', 'reference');
       expect(
-        classifyRuntimeProjectRoute(route.method, concrete, project),
+        classifyRuntimeProjectRoute(route.method, concrete, project, false, switched),
         `${route.method} ${concrete}`,
       ).toMatchObject({ kind: 'function', functionId: 'actual function' });
       expect(classifyRuntimeProjectRoute(route.method, concrete, other)).toBeUndefined();
@@ -118,9 +122,12 @@ test('classifies every actual direct function method, and every proposed safe/re
             .replace(':token', output)}`,
       ),
     );
-    for (const [method, path] of paths()) {
+    for (const [method, path] of paths(switched)) {
       expect(actual.has(`${method} ${path}`), `${method} ${path}`).toBe(true);
-      expect(classifyRuntimeProjectRoute(method, path, project), `${method} ${path}`).toBeDefined();
+      expect(
+        classifyRuntimeProjectRoute(method, path, project, false, switched),
+        `${method} ${path}`,
+      ).toBeDefined();
       expect(classifyRuntimeProjectRoute(method, path, other)).toBeUndefined();
     }
   } finally {
@@ -132,7 +139,9 @@ test('the policy denies every other registered API method and every method confu
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-route-matrix-'));
   try {
-    const app = createApp(new ProjectStore(root), ['http://localhost']);
+    const store = new ProjectStore(root);
+    const app = createApp(store, ['http://localhost']);
+    const switched = store.sessionWorkspaceRootsEnabled;
     const routes = app.routes.filter(
       (route) => route.method !== 'ALL' && route.path.startsWith('/api/'),
     );
@@ -145,15 +154,16 @@ test('the policy denies every other registered API method and every method confu
     };
     const concrete = (path: string) =>
       path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) => values[key] ?? 'selector');
-    const expected = new Set(paths().map(([method, path]) => `${method} ${path}`));
+    const expected = new Set(paths(switched).map(([method, path]) => `${method} ${path}`));
     for (const route of routes)
       if (route.path.includes('/:functionId/'))
         expected.add(`${route.method} ${concrete(route.path)}`);
     for (const path of new Set(routes.map((route) => concrete(route.path))))
       for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
-        expect(!!classifyRuntimeProjectRoute(method, path, project), `${method} ${path}`).toBe(
-          expected.has(`${method} ${path}`),
-        );
+        expect(
+          !!classifyRuntimeProjectRoute(method, path, project, false, switched),
+          `${method} ${path}`,
+        ).toBe(expected.has(`${method} ${path}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -363,7 +373,7 @@ test('real runtime route handlers distinguish a direct function named runs from 
       },
       await createStrongCredential('test password'),
     );
-    const production = createApp(store, ['http://localhost']);
+    const production = createLegacyApp(store, ['http://localhost']);
     const login = await production.request('http://localhost/api/auth/runtime/login', {
       method: 'POST',
       headers: { origin: 'http://localhost', 'content-type': 'application/json' },

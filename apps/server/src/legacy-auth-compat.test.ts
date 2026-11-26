@@ -126,10 +126,24 @@ async function fixture(
     'x-xtea-tab': randomUUID(),
     'content-type': 'application/json',
   };
-  const request = async (path: string, method = 'GET', body?: unknown) => {
+  const aggregateHeaders = (snapshot: { frameId?: string }) => {
+    if (!store.sessionWorkspaceRootsEnabled) return headers;
+    expect(snapshot.frameId).toEqual(expect.any(String));
+    return {
+      ...headers,
+      'x-xtea-aggregate-owner': snapshot.frameId!,
+      'x-xtea-aggregate-attempt': randomUUID(),
+    };
+  };
+  const request = async (
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    selectors?: { frameId?: string },
+  ) => {
     const response = await app.request(origin + `/api/projects/${id}/execute` + path, {
       method,
-      headers,
+      headers: selectors ? aggregateHeaders(selectors) : headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const runtimeCookie = response.headers.get('set-cookie')?.split(';')[0];
@@ -148,6 +162,39 @@ async function fixture(
     request,
     unregisterLogin,
     receipts,
+    editWork: async (
+      snapshot: { frameId?: string; offerRevision?: string },
+      payload: { key: object; rows: { key: object }[] },
+    ) => {
+      const path = '/EditWork/aggregate';
+      const draft = { ...payload, offerRevision: snapshot.offerRevision };
+      const checked = await request(path + '/check', 'POST', draft, snapshot);
+      expect(checked.status, await checked.clone().text()).toBe(200);
+      let saved: Response;
+      if (store.sessionWorkspaceRootsEnabled) {
+        expect(await checked.json()).toEqual({ kind: 'checked' });
+        const reopened = await request(path, 'POST', payload.key);
+        expect(reopened.status, await reopened.clone().text()).toBe(200);
+        const offer = await reopened.json();
+        expect(offer.rows.map(({ key }: { key: object }) => key)).toEqual(
+          payload.rows.map(({ key }) => key),
+        );
+        saved = await request(
+          path,
+          'PUT',
+          {
+            ...draft,
+            revision: offer.revision,
+            offerRevision: offer.offerRevision,
+            rows: payload.rows.map((row, i) => ({ ...row, revision: offer.rows[i].revision })),
+          },
+          offer,
+        );
+      } else {
+        saved = await request(path, 'PUT', draft);
+      }
+      expect(saved.status, await saved.clone().text()).toBe(200);
+    },
     closing: () => store.sessionWorkspaces.lookup(receipts[0]!.session.sessionId)!,
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
@@ -436,10 +483,7 @@ test.each([false, true])(
           values: { NOTE: 'saved safely' },
         })),
       };
-      const checked = await h.request('/EditWork/aggregate/check', 'POST', payload);
-      expect(checked.status, await checked.clone().text()).toBe(200);
-      const saved = await h.request('/EditWork/aggregate', 'PUT', payload);
-      expect(saved.status, await saved.clone().text()).toBe(200);
+      await h.editWork(snapshot, payload);
       const reloaded = await h.request('/EditWork/aggregate', 'POST', { ID: '1' });
       expect(reloaded.status, await reloaded.clone().text()).toBe(200);
       expect((await reloaded.json()).rows[0].values).toMatchObject({
@@ -591,10 +635,7 @@ test.each([false, true])(
           values: { NOTE: 'saved safely' },
         })),
       };
-      const checked = await h.request('/EditWork/aggregate/check', 'POST', payload);
-      expect(checked.status, await checked.clone().text()).toBe(200);
-      const saved = await h.request('/EditWork/aggregate', 'PUT', payload);
-      expect(saved.status, await saved.clone().text()).toBe(200);
+      await h.editWork(snapshot, payload);
       const reloaded = await h.request('/EditWork/aggregate', 'POST', { ID: '1' });
       expect(reloaded.status, await reloaded.clone().text()).toBe(200);
       expect((await reloaded.json()).rows[0].values).toMatchObject({

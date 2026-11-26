@@ -9,8 +9,8 @@ import { runtimePreloadFixture } from '../../../tests/fixtures/runtime-preload';
 
 test('C7–C12 HTTP menu preparation reports diagnostics without executing; ordinary caller and skipped preload remain compatible', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-preload-api-'));
+  const store = new ProjectStore(directory);
   try {
-    const store = new ProjectStore(directory);
     const app = createApp(store, ['http://localhost']);
     const id = store.create({ name: 'Preload HTTP' }).id;
     const f = runtimePreloadFixture();
@@ -63,6 +63,7 @@ test('C7–C12 HTTP menu preparation reports diagnostics without executing; ordi
       'skipped',
     ]);
   } finally {
+    await store.closeExecutions();
     rmSync(directory, { recursive: true, force: true });
   }
 });
