@@ -2352,9 +2352,14 @@ test.each([false, true])(
           values: { SEQ, LABEL },
         });
       const failed = await h.start('FORM', { SEQ: '1' });
-      expect(failed.status).toBe('failed');
+      expect(failed.status).toBe('completed');
       expect(failed.pending).toBeUndefined();
-      expect(failed.error).toContain('MSEQ component selection index is out of range.');
+      expect(
+        failed.logs?.some((message) =>
+          message.includes('MSEQ component selection index is out of range.'),
+        ),
+      ).toBe(true);
+      expect(failed.result).toMatchObject({ SEQ: '1', RETURN_CODE: '99' });
       expect(h.rows('T')).toHaveLength(2);
     } finally {
       await h.close();
@@ -2388,6 +2393,45 @@ test.each([false, true])(
       expect(keyComboDialog(waiting)).toMatchObject({
         mode: 'DISPLAY',
         values: { 'T.SEQ': '0', 'T.LABEL': 'selected by BR basic conversion' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: caught MSEQ range errors allow a later valid selection (imported=%s; XF200.java:4076–4123; XFUtility.java:6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqCaughtSetter' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      table.scripts = [
+        script(
+          'br',
+          'BR',
+          `var caught=false;try{T_SEQ.setValue('42');}catch(error){caught=true;if(!String(error).includes('MSEQ component selection index is out of range.'))throw error;}if(!caught)throw Error('MSEQ out-of-range setter did not throw');T_SEQ.setValue('2');`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'wrong'],
+        ['2', 'selected after caught range error'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '1' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected after caught range error' },
       });
     } finally {
       await h.close();

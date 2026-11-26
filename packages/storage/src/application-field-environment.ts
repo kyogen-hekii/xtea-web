@@ -304,7 +304,7 @@ export const fieldEnvironment = `
       const digits=__javaDigits(input), number=/^[-+]?\\d+$/.test(digits) ? Number(digits) : 0;
       const index=number>=-2147483648 && number<=2147483647 ? number : 0;
       if(index<0 || index>=combo.items.length) {
-        if(fromSetter) __mseqSetterFailure(JSON.stringify({source:cell.alias+'.'+cell.definition.id,message:'MSEQ component selection index is out of range.'}));
+        if(fromSetter) throw Error('MSEQ component selection index is out of range.');
         item=undefined;
       } else item=combo.items[index];
     } else {
