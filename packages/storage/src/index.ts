@@ -2460,6 +2460,8 @@ export class ProjectStore {
           },
           document: active.document,
           coordinator,
+          reserveBatchNumbers: (functionId) =>
+            registration.reserveBatchNumbers(functionId, authorizeWorkspace),
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           consoleClock: {

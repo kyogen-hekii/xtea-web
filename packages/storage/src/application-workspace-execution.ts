@@ -159,7 +159,7 @@ export class WorkspaceExecution {
       | 'parent'
       | 'reports'
       | 'assertAggregateOffer'
-      | 'reports'
+      | 'reserveBatchNumbers'
     > & { hostActor?: string },
 
     functionId: string,
@@ -183,6 +183,7 @@ export class WorkspaceExecution {
     this.#run = new BorrowedXf000Execution(
       {
         ...options,
+        stageAggregateGridRemoval: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -214,7 +215,25 @@ export class WorkspaceExecution {
               if ('approve' in reply) return unavailable();
               if ('cancel' in reply && reply.cancel)
                 return { kind: reply.source === 'MENU' ? 'menu' : 'exit' };
-              if (dialog.closingAfterDeleteVeto) return unavailable();
+              if (dialog.closingAfterDeleteVeto) {
+                const operations = new Map([
+                  ['delete', 'DELETE'],
+                  ['aggregateRemove', 'REMOVE_ROW'],
+                  ['check', 'CHECK'],
+                  ['save', 'UPDATE'],
+                  ['aggregateReload', 'RELOAD'],
+                  ['aggregateOutput', 'OUTPUT'],
+                  ['aggregateAddition', 'ADD_ROW'],
+                ]);
+                const operation = operations.get(reply.action ?? '');
+                return operation ? { kind: 'after-veto', operation } : unavailable();
+              }
+              if (
+                'aggregate' in reply &&
+                reply.aggregate?.rows.some((row) => row.operation === 'delete') &&
+                !dialog.operations?.remove
+              )
+                return unavailable();
               if (reply.action === 'aggregateReload') return { kind: 'reload' };
               if (reply.action === 'delete' && reply.aggregate) {
                 if (
@@ -319,18 +338,11 @@ export class WorkspaceExecution {
                 };
               }
               if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
-                return {
-                  kind: 'remove',
-                  source: reply.source,
-                  input: () => ({ aggregate: reply.aggregate, rowIndex: reply.rowIndex }),
-                };
+                return unavailable(); // This presenter stages removals via the draft instead.
               if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
                 return {
                   kind: 'check',
-                  input: () => ({
-                    aggregate: reply.aggregate!,
-                    removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
-                  }),
+                  input: () => ({ aggregate: reply.aggregate! }),
                 };
               if (reply.action === 'save' && reply.aggregate && dialog.operations?.save)
                 return { kind: 'save', input: () => reply.aggregate! };

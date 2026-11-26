@@ -10,7 +10,7 @@ import {
 } from './numbering-journal';
 import { registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
-import type { ModelDocument } from '@xtea/model';
+import { batchConfiguration, type ModelDocument } from '@xtea/model';
 import {
   WorkspaceImage,
   DependencyConflict,
@@ -300,8 +300,21 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     );
   }
 
-  /** Direct XF200's existing independent numbering boundary. Never expose the main handle. */
+  /** Use the same independent numbering boundary for XF200 and the defined XF110 group target. */
   reserveRecordNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
+    return this.#reserveNumbers(use, functionId, authorize, 'XF200');
+  }
+
+  reserveBatchNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
+    return this.#reserveNumbers(use, functionId, authorize, 'XF110');
+  }
+
+  #reserveNumbers(
+    use: WorkspaceUse,
+    functionId: string,
+    authorize: () => void,
+    type: 'XF200' | 'XF110',
+  ) {
     const state = this.#owned(use);
     if (!state) throw new Error('Numbering requires a current workspace use-right.');
     const image = state.image!;
@@ -312,15 +325,17 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       recoverNumbering(db);
       const document = applicationFor(db, state.identity);
       bindCredentialSqlPolicy(db, document, state.runtime);
-      const fn = document.functions.find((item) => item.id === functionId && item.type === 'XF200');
-      const table = document.tables.find((item) => fn?.table === item.id);
+      const fn = document.functions.find((item) => item.id === functionId && item.type === type);
+      const table =
+        fn &&
+        (type === 'XF110'
+          ? batchConfiguration(document, fn)?.table
+          : document.tables.find((item) => fn.table === item.id));
       if (!table) throw new Error('Invalid workspace numbering owner.');
+      const targets = automaticNumberTargets(db, document, table);
+      if (type === 'XF110' && !targets.length) return {};
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
-      const before = preflightWorkspaceReservation(
-        db,
-        [image.base, image.local],
-        automaticNumberTargets(db, document, table),
-      );
+      const before = preflightWorkspaceReservation(db, [image.base, image.local], targets);
       const values = automaticNumbers(db, document, table);
       image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
       return values;
