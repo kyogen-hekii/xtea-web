@@ -185,16 +185,37 @@ test('RV-I05-1102A-04: another project can authenticate, read, run and log out a
     expect(first.status, first.error).toBe('waiting');
     const entries = Reflect.get(h.store, 'executions') as Map<
       string,
-      { client: string; execution: object }
+      {
+        client: string;
+        execution: { disposalFailure?: Error };
+        active: { session: { id: string } };
+      }
     >;
     const broken = entries.get(first.id)!;
-    Reflect.set(broken.execution, 'selectionRules', {
-      close: () => {
-        throw Error('injected owner disposal failure');
-      },
-    });
+    const injected = new Error('injected owner disposal failure');
+    const workspace = h.store.sessionWorkspaces.lookup(broken.active.session.id);
+    if (h.store.sessionWorkspaceRootsEnabled) {
+      expect(workspace).toBeDefined();
+      const port = workspace!.port;
+      const release = port.returnBorrow.bind(port);
+      vi.spyOn(port, 'returnBorrow').mockImplementationOnce((use) => {
+        expect(release(use).kind).toBe('returned');
+        return { kind: 'failed', cause: injected };
+      });
+    } else {
+      Reflect.set(broken.execution, 'selectionRules', {
+        close: () => {
+          throw injected;
+        },
+      });
+    }
     const cancelled = await h.store.cancelExecution(h.project, first.id, broken.client);
-    expect(cancelled.error).toContain('injected owner disposal failure');
+    if (workspace) {
+      expect(cancelled.status).toBe('cancelled');
+      const failure = broken.execution.disposalFailure;
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).errors).toContain(injected);
+    } else expect(cancelled.error).toContain(injected.message);
 
     // Real password/DB login controls, including another principal in A's project.
     expect(await h.login('bob')).toBeTruthy();
@@ -210,12 +231,22 @@ test('RV-I05-1102A-04: another project can authenticate, read, run and log out a
     expect(second.status, second.error).toBe('waiting');
     const secondEntry = entries.get(second.id)!;
     const db = Reflect.get(secondEntry.execution, 'db') as DatabaseSync;
-    const logout = await h.app.request(
-      origin + '/api/auth/logout',
-      post({}, other.cookie, other.lifetime),
-    );
-    expect(logout.status).toBe(200);
-    expect(db.isOpen).toBe(false);
+    const logout = (input: object) =>
+      h.app.request(origin + '/api/auth/logout', post(input, other.cookie, other.lifetime));
+    if (workspace) {
+      const busy = await logout({});
+      expect(busy.status).toBe(409);
+      expect(await busy.json()).toMatchObject({
+        logout: { sessions: [expect.objectContaining({ status: 'busy' })] },
+      });
+      const release = await logout({ releaseBusy: true });
+      expect(release.status).toBe(409);
+      expect(await release.json()).toMatchObject({ released: 1 });
+    }
+    expect((await logout(workspace ? { retryId: randomUUID() } : {})).status).toBe(200);
+    if (workspace)
+      expect(h.store.sessionWorkspaces.lookup(secondEntry.active.session.id)).toBeUndefined();
+    else expect(db.isOpen).toBe(false);
     expect(entries.has(second.id)).toBe(false);
     await expect(h.store.closeExecutions()).rejects.toThrow('disposal failed');
   } finally {

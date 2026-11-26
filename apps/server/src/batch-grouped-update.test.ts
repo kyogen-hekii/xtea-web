@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
-import { newField } from '@xtea/model';
+import { batchButtons, newField } from '@xtea/model';
 import {
   batchGroupingFixture,
   withSimultaneousBatchBindings,
@@ -72,9 +72,10 @@ for (const prefix of ['HttpGrouped', 'OtherGrouped'])
       await reply({ action: 'batchQuery', query: { offset: 0, refresh: randomUUID() } });
       await reply({
         action: 'batchButton',
-        source: state.pending.dialog.buttons.find(
-          (button: { action: string }) => button.action === 'NEXT',
-        ).id,
+        source: (state.pending.dialog.kind === 'selection'
+          ? batchButtons(f.document, f.batch, 'main')
+          : state.pending.dialog.buttons
+        ).find((button: { action: string }) => button.action === 'NEXT').id,
         selections: state.pending.dialog.page.records.map(
           ({ key, revision }: { key: object; revision: string }) => ({ key, revision }),
         ),

@@ -15,6 +15,8 @@ import {
 } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import {
+  batchButtons,
+  type BatchDialog,
   type ExecuteQuery,
   type ExecutionReply,
   type ExecutionState,
@@ -317,15 +319,52 @@ test('RV-03 legacy reload and real record save from page 2 start a fresh first w
   expect(f.pages.every((p) => p.status === 200)).toBe(true);
 });
 
+/** Project the switched main selection onto the batch test view. No rows,
+ * selected keys, replies or database effects are manufactured. */
+function batchTestDialog(
+  s: ExecutionState,
+  document: ModelDocument,
+  query?: ExecuteQuery,
+): BatchDialog {
+  const dialog = s.pending?.dialog;
+  if (dialog?.kind === 'batch') return dialog;
+  if (dialog?.kind !== 'selection') throw Error('No retained batch selection');
+  const fn = document.functions.find((fn) => fn.id === dialog.functionId);
+  if (fn?.type !== 'XF110') throw Error('No retained XF110 selection');
+  return {
+    ...dialog,
+    kind: 'batch',
+    stage: 'main',
+    parameters: {},
+    filters: {},
+    query,
+    rows: [],
+    selected: [],
+    editOffset: 0,
+    editable: [],
+    lists: [],
+    choices: {},
+    metadata: dialog.metadata ?? { filterDefaults: {}, filterPromptLists: {}, fieldChoices: {} },
+    buttons: batchButtons(document, fn, 'main'),
+    dependencies: [],
+  };
+}
+
 test('RV-03 real batch search after read-all clears readAll and source/display offsets', async () => {
-  const f = main(),
-    initial = await f.start(f.batch.id);
+  const f = main();
+  let initial = await f.start(f.batch.id);
+  let latestQuery: ExecuteQuery | undefined;
+  if (initial.pending?.dialog.kind === 'selection') {
+    // The switched initial page is automatic. Establish an explicit query
+    // tuple before issuing a continuation with the HTTP schema's defaults.
+    latestQuery = { search: '', direction: 'asc', offset: 0 };
+    initial = await f.reply(initial, { action: 'batchQuery', query: latestQuery });
+  }
   let latest = initial;
   function Harness() {
     const [s, set] = useState(initial),
       [busy, setBusy] = useState(false);
-    const d = s.pending!.dialog;
-    if (d.kind !== 'batch') throw Error(JSON.stringify(s));
+    const d = batchTestDialog(s, f.doc, latestQuery);
     return (
       <ExecutionBatch
         key={s.pending!.stepId}
@@ -340,6 +379,7 @@ test('RV-03 real batch search after read-all clears readAll and source/display o
             .reply(s, input)
             .then((n) => {
               latest = n;
+              latestQuery = input.query;
               set(n);
             })
             .finally(() => setBusy(false));
@@ -354,8 +394,7 @@ test('RV-03 real batch search after read-all clears readAll and source/display o
   expectNonLiveReadState(view.container);
   fireEvent.click(view.getByRole('button', { name: '検索' }));
   await waitFor(() => expect(view.getByText(/読込済み 50件/)).toBeDefined());
-  const d = latest.pending!.dialog;
-  if (d.kind !== 'batch') throw Error('No batch');
+  const d = batchTestDialog(latest, f.doc, latestQuery);
   expect(d.page).toMatchObject({ loadedCount: 50, readCount: 50, offset: 0 });
   expect(d.query?.readAll).toBeUndefined();
   expect(d.query?.more).toBeUndefined();
@@ -500,8 +539,7 @@ for (const modify of [false, true])
     function Harness() {
       const [s, set] = useState(initial),
         [busy, setBusy] = useState(false);
-      const d = s.pending!.dialog;
-      if (d.kind !== 'batch') throw Error(JSON.stringify(s));
+      const d = batchTestDialog(s, f.doc);
       return (
         <ExecutionBatch
           key={s.pending!.stepId}
