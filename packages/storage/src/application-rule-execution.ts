@@ -13,16 +13,19 @@ import {
 } from 'quickjs-emscripten';
 import { matchesRuleEvent } from './application-rule-events';
 import { runtimeTableFields, runtimeDeniedFieldBindings } from './application-reference-table';
+import { recordListCandidates } from './application-record-controls';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import {
   sourceField,
   driverPromptTrim,
   nativeBinaryType,
+  nativeXf200FieldSources,
   batchColumnEditable,
   batchFields,
   batchFieldEditable,
   primaryKey,
+  functionKeyFields,
   autoNumberId,
   type ModelDocument,
   type ModelFunction,
@@ -33,6 +36,7 @@ import {
   type AppRecord,
   type AppFieldState,
   type ModelField,
+  type RecordDialog,
 } from '@xtea/model';
 import {
   FieldValidationError,
@@ -176,6 +180,9 @@ type FieldState = {
   visible?: boolean;
   color: string;
   valueList: string[] | null;
+  valueListBackingText: string | null;
+  recordListCandidates?: { label: string; key: RecordValues }[] | null;
+  promptCode?: string | null;
 };
 
 export type InsertKeySelector = {
@@ -404,12 +411,26 @@ export class RuleExecution {
     return this.syncRead !== undefined;
   }
   private listRefers = new Map<string, ListReferEntry>();
+  private scriptedReferenceListControls: RecordDialog['controls'] = {};
+  private scriptedReferenceListStaticEditable: Record<string, boolean> = {};
+  private scriptedReferenceListVisible = false;
+  private activeScriptScope?: RecordValues;
   private nextListReferSlot = 0;
   private listReferHasNull = false;
   private listReferBytes = 0;
 
   get borrowedMainList() {
     return this.borrowedList !== undefined;
+  }
+
+  setScriptedReferenceListContext(
+    controls: RecordDialog['controls'],
+    visible: boolean,
+    staticEditable: Record<string, boolean> = {},
+  ) {
+    this.scriptedReferenceListControls = controls;
+    this.scriptedReferenceListStaticEditable = staticEditable;
+    this.scriptedReferenceListVisible = visible;
   }
 
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
@@ -1127,6 +1148,82 @@ export class RuleExecution {
       });
       bridgeHandles.set(name, handle);
     };
+    bridge('__successorSetterFailure', (input: { source: string; message: string }) => {
+      const failure = terminalHostError(
+        new StorageError(
+          `XF200 FunctionAfterInsert: ${input.source}: ${input.message} (D16(a))`,
+          422,
+          input.source,
+        ),
+      );
+      this.rememberHostFailure(failure);
+      throw failure;
+    });
+    bridge(
+      '__scriptedReferenceListAssignment',
+      (input: {
+        source: string;
+        value: string;
+        previous: string | null;
+        scope: RecordValues;
+        controls: Record<string, { editable: boolean; enabled: boolean; visible: boolean }>;
+        editable: boolean;
+      }) => {
+        const fn = this.document.functions.find((item) => item.id === this.functionId);
+        const table = fn && this.document.tables.find((item) => item.id === fn.table);
+        if (!this.db || !fn || fn.type !== 'XF200' || !table) return null;
+        const controls = Object.fromEntries(
+          Object.entries(this.scriptedReferenceListControls).map(([source, control]) => {
+            const live = input.controls[source];
+            return [
+              source,
+              {
+                ...control,
+                editable:
+                  (this.scriptedReferenceListStaticEditable[source] ?? control.editable) &&
+                  control.enabled &&
+                  (live?.editable ?? true) &&
+                  (live?.enabled ?? true),
+                enabled: control.enabled && (live?.enabled ?? true),
+                visible: control.visible && (live?.visible ?? true),
+              },
+            ];
+          }),
+        ) as RecordDialog['controls'];
+        const candidates = recordListCandidates(
+          this.db,
+          this.document,
+          table,
+          fn,
+          input.source,
+          input.scope,
+          controls,
+        );
+        const requested = driverPromptTrim(input.value);
+        const previous = input.previous === null ? '' : driverPromptTrim(input.previous);
+        const selected =
+          candidates.find((candidate) => candidate.label === requested) ??
+          candidates.find((candidate) => candidate.label === previous) ??
+          candidates[0];
+        const sourceControl = controls[input.source];
+        const linkedValues =
+          this.scriptedReferenceListVisible &&
+          input.editable &&
+          sourceControl?.editable !== false &&
+          sourceControl?.enabled !== false
+            ? (selected?.key ?? null)
+            : null;
+        if (this.activeScriptScope && selected) {
+          this.activeScriptScope[input.source] = selected.label;
+          if (linkedValues) Object.assign(this.activeScriptScope, linkedValues);
+        }
+        return {
+          candidates: candidates.map(({ label, key }) => ({ label, key })),
+          selectedLabel: selected?.label ?? '',
+          linkedValues,
+        };
+      },
+    );
     const adapterRefusal = vm.newFunction('__adapterRefusal', (error) => {
       // Read only a plain string message through the VM, without guest coercion.
       this.rememberHostFailure(terminalHostError(adapterTransferError(vm, error)));
@@ -1771,6 +1868,10 @@ export class RuleExecution {
           cell.binaryVisible=!!spec.binaryVisible;
           cell.blobComponent=!!spec.blobComponent;
           cell.implicitTextComponent=!!spec.implicitTextComponent;
+          cell.promptCode=!!spec.promptCode;
+          cell.successorKey=!!spec.successorKey;
+          cell.recordList=!!spec.recordList;
+          cell.scopeId=id;
           // A detail row sees the same header object as the parent, including unsaved changes.
           if (initializeAggregateDetail && spec.kind==='detail310') {
             // XF310:1504–1514,7767–7774: reset current value/controls in place;
@@ -2345,6 +2446,7 @@ export class RuleExecution {
                   enabled: true,
                   color: 'black',
                   valueList: [],
+                  valueListBackingText: null,
                 },
               ]),
             ),
@@ -2412,6 +2514,7 @@ export class RuleExecution {
     previous?: RecordValues,
     fromRead?: boolean,
   ) {
+    this.activeScriptScope = scope;
     this.retainReadScope(table, values, scope);
     const retired = this.retiredListReads.get(scope);
     if (retired) retired.snapshot = undefined;
@@ -2563,6 +2666,21 @@ export class RuleExecution {
                 owner?.type === 'XF200' && owner.fields.some((field) => field.source === source),
               implicitTextComponent:
                 owner?.type === 'XF200' && !owner.fields.some((field) => field.source === source),
+              promptCode:
+                owner?.type === 'XF200' &&
+                owner.fields.some(
+                  (field) => field.source === source && field.options.includes('PROMPT_CALL('),
+                ),
+              successorKey:
+                owner?.type === 'XF200' &&
+                !!owner.attributes.FunctionAfterInsert &&
+                functionKeyFields(owner, scopeTable).includes(fieldId),
+              recordList:
+                owner?.type === 'XF200' &&
+                !!resolved?.reference &&
+                owner.fields.some(
+                  (field) => field.source === source && field.options.includes('PROMPT_LIST'),
+                ),
               binaryVisible: (() => {
                 if (!owner) return false;
                 if (['XF290', 'XF390'].includes(owner.type) && isHeader) return true;
@@ -2816,7 +2934,11 @@ export class RuleExecution {
           continue;
         }
         if(origin==='default')__resetInsertKeyCombo(cell,combo);
-        else if(origin==='selection')__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+        else if(origin==='selection') {
+          if(entry[3]>=0)__selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+          else if(combo.kind==='choice')__assignInsertKeyCombo(cell,combo,entry[2]);
+          else __selectInsertKeyCombo(cell,combo,entry[2],entry[3]);
+        }
         else {
           const value=origin==='internal' ? combo.selected?.code ?? ''
             : origin==='argument' && entry[2]===null ? cell.getNullValue() : entry[2];
@@ -2911,15 +3033,29 @@ export class RuleExecution {
   setupByteaTypes(scope: RecordValues) {
     if (!this.vm) return;
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    const owner = this.document.functions.find((fn) => fn.id === this.functionId)?.type ?? '';
+    const ownerFunction = this.document.functions.find((fn) => fn.id === this.functionId);
+    const owner = ownerFunction?.type ?? '';
+    const ownerTable =
+      ownerFunction && this.document.tables.find((table) => table.id === ownerFunction.table);
+    const fieldSources =
+      owner === 'XF200' && ownerFunction && ownerTable
+        ? nativeXf200FieldSources(this.document, ownerFunction, ownerTable)
+        : [];
     const text = this.stringResult(
       () => this.trustedExpression`__hostWireJSON((()=>{
-      const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={};
+      const cells=__scopes[${this.id(scope)}] ?? {}, fields=Object.values(cells), changed={}, fieldSources=${fieldSources};
       for(let i=0;i<fields.length;i++) {
         const field=fields[i];
         if(field.definition.type!=='BYTEA' || !field.definition.attributes?.ByteaTypeField) continue;
         if(!field.binaryVisible && field.kind!=='detail110' && !field.report) continue;
-        const type=fields.find(item=>item.definition.id===field.definition.attributes.ByteaTypeField);
+        let typeSource;
+        for(let j=0;j<fieldSources.length;j++) {
+          const source=fieldSources[j];
+          if(source.slice(source.lastIndexOf('.')+1)===field.definition.attributes.ByteaTypeField) { typeSource=source; break; }
+        }
+        let type;
+        if(${owner === 'XF200'}) type=typeSource ? cells[typeSource.replace('.','_')] : undefined;
+        else for(let j=0;j<fields.length;j++) if(fields[j].definition.id===field.definition.attributes.ByteaTypeField) { type=fields[j]; break; }
         if(!type) continue;
         const value=type.getValue();
         if(value==null) throw Error('BYTEA型項目がNULLです。');
@@ -2962,6 +3098,37 @@ export class RuleExecution {
   }
   nativeColumnObjects(scope: RecordValues) {
     return this.nativeColumnSnapshots.get(scope) ?? {};
+  }
+
+  insertKeyComponentReturnValues(scope: RecordValues, sources: string[]) {
+    if (!this.vm || !sources.length) return { values: {}, roots: {} };
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    const text = this.stringResult(
+      () =>
+        this.trustedExpression`__hostWireJSON(Object.fromEntries(${sources}.map(source=>{
+          const cell=__scopes[${this.id(scope)}]?.[source.replace('.','_')];
+          if(!cell)return [source,{value:null,root:null}];
+          const value=cell.getValue();
+          if(cell.isBytea()) {
+            if(value==null)return [source,{value:null,root:null}];
+            if(__isNativeByteArray(value))return [source,{value:{$xteaBytes:__bytesToWire(value)},root:__reference(value,true)}];
+            if(typeof value==='string')return [source,{value,root:null}];
+            return [source,{value:{},root:__reference(value,true)}];
+          }
+          if(value!=null && typeof value!=='string')throw Error('BINARY項目のBlobを文字列に変換できません。');
+          return [source,{value:value==null?null:value,root:null}];
+        })))`,
+    );
+    const captured = JSON.parse(text) as Record<string, { value: unknown; root: unknown }>;
+    const values: ScriptParameters = Object.create(null);
+    const roots: MapTransferRoots = Object.create(null);
+    for (const source of sources) {
+      const entry = captured[source];
+      if (!entry) continue;
+      values[source] = entry.value;
+      if (entry.root != null) roots[source] = entry.root;
+    }
+    return { values, roots };
   }
 
   /** Read-only BYTEA components expose their type label, never transport Base64.

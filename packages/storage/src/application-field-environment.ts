@@ -250,7 +250,7 @@ export const fieldEnvironment = `
   const __activeRecordKeyText=cell=>__weakSetHas(__recordKeyTextInUse,cell);
   const __setInsertKeyItem=(cell,combo,item)=> {
     combo.selected=item;
-    if(item)cell.raw=item.value;
+    if(item) { cell.raw=item.value; if(combo.kind==='mseq')combo.mseqDeselected=false; }
   };
   const __resetInsertKeyCombo=(cell,combo)=>__setInsertKeyItem(cell,combo,combo.items[0]);
   const __initInsertKeyCombo=(cell,spec)=> {
@@ -263,7 +263,7 @@ export const fieldEnvironment = `
       if(prior===undefined) __mapSet(byValue,item.value,item);
       else if(prior && prior.code!==item.code) __mapSet(byValue,item.value,null);
     }
-    const combo={__proto__:null,kind,items,byValue,selected:undefined};
+    const combo={__proto__:null,kind,items,byValue,selected:undefined,mseqDeselected:false};
     __weakMapSet(__insertKeyCombos,cell,combo);
     __resetInsertKeyCombo(cell,combo);
   };
@@ -289,7 +289,7 @@ export const fieldEnvironment = `
   };
   const __comboCode= (value)=>({__proto__:null,value,code:value});
   const __validYearMonth=text=>/^\\d{4}(?:0[1-9]|1[0-2])$/.test(text);
-  const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
+  const __assignInsertKeyCombo=(cell,combo,value,resultSet=false,fromSetter=false)=> {
     // XF200:2868–2912 passes primary row text to the component, not through
     // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
     const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
@@ -303,7 +303,16 @@ export const fieldEnvironment = `
       // Integer.parseInt (no trim of its own) selects month index or 0 on a parse error.
       const digits=__javaDigits(input), number=/^[-+]?\\d+$/.test(digits) ? Number(digits) : 0;
       const index=number>=-2147483648 && number<=2147483647 ? number : 0;
-      item=combo.items[index];
+      if(index===-1 && fromSetter) {
+        combo.selected=undefined;
+        combo.mseqDeselected=true;
+        cell.raw=null;
+        throw Error('MSEQ component selection index is out of range.');
+      }
+      if(index<0 || index>=combo.items.length) {
+        if(fromSetter) throw Error('MSEQ component selection index is out of range.');
+        item=undefined;
+      } else item=combo.items[index];
     } else {
       const text=cell.detailTrim(input);
       if(combo.kind==='fyear')
@@ -320,9 +329,12 @@ export const fieldEnvironment = `
   const __selectInsertKeyCombo=(cell,combo,value,index)=> {
     const item=index>=0 ? combo.items[index+__recordChoiceOffset(combo)]
       : combo.kind==='mseq' && value===null ? combo.items[0]
-      : combo.kind==='ymonth' && typeof value==='string' && __validYearMonth(value)
-        ? __comboCode(value) : __mapGet(combo.byValue,value);
+      : combo.kind==='ymonth'
+        ? typeof value==='string' && __validYearMonth(value) ? __comboCode(value) : combo.items[0]
+        : combo.kind==='fyear' ? __mapGet(combo.byValue,value) ?? combo.items[0]
+        : __mapGet(combo.byValue,value);
     combo.selected=item ?? undefined;
+    if(combo.kind==='mseq' && item) combo.mseqDeselected=false;
     cell.raw=item ? item.value : value;
   };
   const __insertKeyPublicValue=(cell,text)=> {
@@ -340,8 +352,8 @@ export const fieldEnvironment = `
     static branded(value) { return !!value && typeof value==='object' && #brand in value; }
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
-      this.raw=null; this.previous=null; this.message=''; this.invalid=false; this.warning='';
-      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null;
+      this.raw=null; this.previous=null; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
+      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null; this.valueListBackingText=null;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
       this.binaryValue=null; this.binaryPrevious=null; this.binaryTypeField=null; this.binaryType='null'; this.binaryVisible=false;
@@ -385,9 +397,14 @@ export const fieldEnvironment = `
       }
     }
     get value() {
-      const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
+      const combo=__weakMapGet(__insertKeyCombos,this);
+      if(combo?.kind==='mseq' && combo.mseqDeselected) throw Error('MSEQ component has no selected item.');
+      const selected=combo?.selected;
       if(selected)return __insertKeyPublicValue(this,selected.code);
-      if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
+      if(this.valueListBackingText!==null)return this.scriptValue(this.valueListBackingText,false);
+      if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();
+      if(this.kind==='screen' && this.raw===null && this.getBasicType()==='STRING') return '';
+      return this.isBytea() ? this.binaryValue : this.isBlobType() ? this.blobValue() : this.kind==='column' ? this.columnValue() : this.isDetail() ? this.detailValue(this.raw) : this.kind==='evaluator' ? (this.floatRead ? this.floatValue : this.raw === null ? this.getNullValue() : this.raw) : this.scriptValue(this.raw, false);
     }
     // A source numeric NULL setter exposes "", but keep raw NULL for nullable DB
     // persistence rather than accidentally rejecting it as a submitted empty number.
@@ -424,12 +441,57 @@ export const fieldEnvironment = `
         }
         this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true; return;
       }
+      const priorRaw=this.raw;
+      if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
+        this.promptCodeValue=value===null ? '' : String(value);
+      }
       const combo=__weakMapGet(__insertKeyCombos,this);
-      if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
-        this.raw=__activeRecordKeyText(this) ? this.detailTrim(value ?? '')
+      if(!(combo && __assignInsertKeyCombo(this,combo,value,false,true))) {
+        this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }
+      if(this.kind==='screen' && this.recordList && !this.suppressRecordList && value!=null) {
+        const source=this.alias+'.'+this.definition.id;
+        const cells=Object.values(__scopes[this.scopeId]??{}), scope=Object.create(null), controls=Object.create(null);
+        for(let i=0;i<cells.length;i++) {
+          const cell=cells[i], name=cell.alias+'.'+cell.definition.id;
+          scope[name]=cell.raw;
+          controls[name]={editable:cell.isEditable(),enabled:cell.isEnabled(),visible:cell.isVisible()};
+        }
+        scope[source]=this.raw;
+        const refreshed=JSON.parse(__scriptedReferenceListAssignment(JSON.stringify({
+          source,value:String(value),previous:priorRaw==null?null:String(priorRaw),scope,controls,editable:this.isEditable()
+        })));
+        if(refreshed) {
+          this.recordListCandidates=refreshed.candidates;
+          this.raw=refreshed.selectedLabel;
+          if(refreshed.linkedValues) for(const [name,linkedValue] of Object.entries(refreshed.linkedValues)) {
+            const cell=__scopes[this.scopeId]?.[name.replace('.','_')];
+            if(cell) {
+              cell.suppressRecordList=true;
+              try { cell.value=linkedValue; } finally { cell.suppressRecordList=false; }
+            }
+          }
+        }
+      }
+      this.refreshValueListBackingText();
       this.floatRead=false; this.columnOrigin='set'; this.ruleAssigned=true;
+    }
+    refreshValueListBackingText() {
+      const scale=this.definition.scale ?? 0;
+      if(this.kind!=='screen' || this.valueList===null || this.getBasicType()!=='FLOAT' || this.raw==null || this.raw==='') {
+        this.valueListBackingText=null;
+      } else if(scale<0 || scale>9) this.valueListBackingText='';
+      else {
+        let input;
+        try { input=__javaNumeric.parseDouble(String(this.raw)); }
+        catch(error) { if(!(error instanceof SyntaxError)) throw error;input=0; }
+        if(!Number.isFinite(input)) this.valueListBackingText=null;
+        else {
+          const text=__reportNumericText(input,scale,true);
+          this.valueListBackingText=this.getTypeOptionList().includes('ZIPNO') ? __javaNumeric.textFieldNumber(text,true) : text;
+        }
+      }
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
     // throw on invalid components rather than XF200's catch-and-zero. The
@@ -457,7 +519,23 @@ export const fieldEnvironment = `
     }
     // XFUtility.setValueToEditableField shares numeric conversion with detail columns,
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
-    editableAssignment(value) { return value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) ? value : this.detailAssignment(value); }
+    editableAssignment(value) {
+      if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
+      const assigned=this.detailAssignment(value);
+      const options=this.getTypeOptionList();
+      const integerMask=options.includes('NO_EDIT') ? 'NO_EDIT'
+        : options.includes('ZERO_SUPPRESS') ? 'ZERO_SUPPRESS'
+          : options.includes('HH_MM') ? 'HH_MM' : '';
+      if(this.kind==='screen' && !__weakMapGet(__insertKeyCombos,this) && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) && __arrayIncludes(['NO_EDIT','HH_MM'],integerMask)) {
+        const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
+        if(digits && BigInt(digits)>2147483647n) {
+          const message='XFTextField integer mask exceeds Java int range';
+          if(this.successorKey) __successorSetterFailure(JSON.stringify({source:this.alias+'.'+this.definition.id,message}));
+          throw Error(message);
+        }
+      }
+      return assigned;
+    }
     // XFUtility.getValueAccordingToBasicType trims literal fields with Java String.trim
     // (ASCII/control <= 32), except BYTEA. A setter's NULL is not a DB read's NULL.
     detailTrim(value) {
@@ -731,7 +809,7 @@ export const fieldEnvironment = `
     getNullValue() {
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(combo?.kind==='checkbox')return combo.items[1].code;
-      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
+      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','BOOLEAN','DATE','TIME','TIMESTAMP'],this.definition.type)) return '';
       return __arrayIncludes(['INTEGER','SMALLINT','BIGINT','DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],this.definition.type) ? 0 : null;
     }
     isNull() {
@@ -755,11 +833,12 @@ export const fieldEnvironment = `
     getBasicType() {
       const type=this.definition.type;
       if (__arrayIncludes(['SMALLINT','BIGINT'],type)) return 'INTEGER';
-      if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
+      if (__arrayIncludes(['DECIMAL','NUMERIC','REAL','FLOAT','DOUBLE','DOUBLE PRECISION'],type)) return 'FLOAT';
       if (type==='TIMESTAMP') return 'DATETIME';
-      if (__arrayIncludes(['VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT'],type)) return 'STRING';
+      if (type==='TIME') return 'TIME';
+      if (__arrayIncludes(['CHAR','VARCHAR','LONGVARCHAR','LONG VARCHAR','TEXT','BOOLEAN'],type)) return 'STRING';
       if (__arrayIncludes(['BINARY','VARBINARY','BLOB'],type)) return 'BINARY';
-      return type==='CHAR'?'STRING':type;
+      return __arrayIncludes(['INTEGER','DATE','DATETIME','TIME','CLOB','BYTEA'],type)?type:'STRING';
     }
     getTypeOptionList() {
       const options=this.definition.attributes?.TypeOptions || ''; const result=[];
@@ -838,7 +917,7 @@ export const fieldEnvironment = `
       const nativeKeyText=__weakSetHas(__recordKeyText,this);
       if (value===null) {
         if(replacement && !nativeKeyText) { const error=new Error('候補のNULL指定はできません。');error.name='NullPointerException';throw error; }
-        this.valueList=null; return;
+        this.valueList=null; this.valueListBackingText=null; return;
       }
       // Native XF110 keeps the passed String[] (SubList:6627–6632). The
       // Web transfer limit is not a business exception the batch can recover.
@@ -863,6 +942,7 @@ export const fieldEnvironment = `
           if(this.raw==null || this.raw==='')this.raw=this.valueList[0];
         }
       } else if(replacement) { this.previous=null;this.previousOrigin='initialize';this.candidateReplacement=true; }
+      this.refreshValueListBackingText();
     }
     initializeCurrent() {
       this.load(this.getNullValue(),false);
@@ -877,6 +957,7 @@ export const fieldEnvironment = `
       // for this same component. That is not a native setter: keep the item
       // and its draft, even when the incoming string is different.
       if(__weakMapGet(__insertKeyCombos,this) || __activeRecordKeyText(this)) return;
+      if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN') && value!=null) this.promptCodeValue=String(value);
       // XF290:1174–1216 / XF390:1870–1908 have no CLOB/BINARY read
       // branch. These text components stay empty; their setters are no-ops too.
       if(this.report && __arrayIncludes(['CLOB','BINARY','VARBINARY','BLOB'],this.definition.type)) return;
@@ -950,6 +1031,7 @@ export const fieldEnvironment = `
         }
       }
       this.raw=value===undefined ? null : value;
+      this.refreshValueListBackingText();
     }
     toJSON() {
       if(this.isClob() && (this.ruleAssigned || this.kind==='evaluator')) this.raw=this.evaluatorTransfer();
@@ -969,7 +1051,9 @@ export const fieldEnvironment = `
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
         warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
-        valueList:this.candidateReplacement?this.valueList:this.getValueList()};
+        valueList:this.candidateReplacement?this.valueList:this.getValueList(),valueListBackingText:this.valueListBackingText,
+        ...(this.recordListCandidates!==null?{recordListCandidates:this.recordListCandidates}:{}),
+        ...(this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
     }
   }
 `;
