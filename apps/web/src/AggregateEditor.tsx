@@ -874,8 +874,8 @@ export function AggregateEditor({
       retained.removeAfterVeto();
       return;
     }
-    if (retained?.remove && row.operation !== 'create') {
-      if (row.operation !== 'delete') retained.remove(input(), index);
+    if (retained?.remove && row.operation !== 'create' && row.operation !== 'delete') {
+      retained.remove(input(), index);
       return;
     }
     previewGeneration.current++;

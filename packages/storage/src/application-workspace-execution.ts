@@ -723,6 +723,7 @@ export class WorkspaceExecution {
                   action: 'button',
                   source: reply.source,
                   ...(reply.selections && { selections: reply.selections }),
+                  values: reply.values,
                 } as const;
               }
               if (!batch && reply.action === 'selectionLink' && reply.source && reply.selection) {
@@ -752,6 +753,7 @@ export class WorkspaceExecution {
                   source: reply.source,
                   selection: reply.selection,
                   ...(reply.selections !== undefined && { selections: reply.selections }),
+                  values: reply.values,
                 } as const;
               }
               if (

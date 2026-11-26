@@ -949,6 +949,46 @@ test('retained CALL rejects duplicate, stale and foreign checked rows without co
   await f.button(state, '0');
 });
 
+test.each(['button', 'link'] as const)(
+  'retained selection %s keeps an unsent filter draft after its child returns',
+  async (kind) => {
+    const f = setup(
+      (doc) => {
+        const list = doc.functions[0]!;
+        list.filters = [
+          { source: doc.tables[0]!.id + '.TAG', caption: 'Tag filter', options: '', visible: true },
+        ];
+        doc.functions[1]!.scripts = script(
+          "if(instance.parmMap.get('0')!=null)throw Error('filter draft leaked');",
+        );
+        if (kind === 'link') list.columns[2]!.options = `LINKED_CALL(${doc.functions[1]!.id})`;
+      },
+      'DraftFilters',
+      true,
+    );
+    const first = await f.start();
+    if (first.pending?.dialog.kind !== 'selection' || !first.pending.dialog.page)
+      throw Error(first.error);
+    const page = first.pending.dialog.page;
+    const selected = page.records[0]!;
+    const state = await f.reply(
+      first,
+      kind === 'button'
+        ? { action: 'selectionButton', source: '2', values: { '0': 'B' } }
+        : {
+            action: 'selectionLink',
+            source: f.list.columns[2]!.source,
+            selection: { key: selected.key, revision: selected.revision },
+            values: { '0': 'B' },
+          },
+    );
+    if (state.pending?.dialog.kind !== 'selection') throw Error(state.error);
+    expect(state.pending.dialog.message).not.toContain('filter draft leaked');
+    expect(state.pending.dialog.lastQuery).toMatchObject({ filters: '{"0":"B"}', offset: 0 });
+    await f.button(state, '0');
+  },
+);
+
 test('retained OUTPUT uses the active selection offer and leaves its wait pending', async () => {
   const f = setup(
     (doc) => {

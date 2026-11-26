@@ -730,8 +730,14 @@ type BorrowedSelectionReply =
       source: string;
       selection: NonNullable<ExecutionReply['selection']>;
       selections?: NonNullable<ExecutionReply['selections']>;
+      values: ScriptParameters;
     }
-  | { action: 'button'; source: string; selections?: NonNullable<ExecutionReply['selections']> }
+  | {
+      action: 'button';
+      source: string;
+      selections?: NonNullable<ExecutionReply['selections']>;
+      values: ScriptParameters;
+    }
   | { action: 'close'; menu?: boolean };
 
 type BorrowedBatchRegistration = Readonly<{
@@ -5111,6 +5117,23 @@ export class BorrowedXf000Execution {
         if (initialReadFault || reply.action === 'close') {
           if (reply.action === 'close' && reply.menu) rules.routeReturnTo('MENU');
           return await close();
+        }
+        if (
+          (reply.action === 'button' || reply.action === 'link') &&
+          fn.filters.some((_, index) => Object.hasOwn(reply.values, String(index)))
+        ) {
+          const filters = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+          } as Record<string, string>;
+          for (const index of fn.filters.keys())
+            if (Object.hasOwn(reply.values, String(index)))
+              filters[String(index)] = String(reply.values[String(index)] ?? '');
+          lastQuery = {
+            ...lastQuery,
+            offset: lastQuery?.offset ?? 0,
+            filters: JSON.stringify(filters),
+          };
         }
         if (reply.action === 'rows' || reply.action === 'null') {
           const table = document.tables.find((table) => table.id === fn.table)!;
