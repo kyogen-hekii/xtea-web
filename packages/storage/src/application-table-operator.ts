@@ -34,6 +34,7 @@ import {
   type ModelTable,
 } from '@xtea/model';
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
+import { workspaceAccounting, withWorkspaceHistoryAppend } from './sqlite-workspace-view';
 import {
   runtimeReadProjection,
   runtimeTableFields,
@@ -287,8 +288,6 @@ export type OperatorStatementResult =
   | { kind: 'success'; value: OperatorValue; effect?: OperatorStatementEffect }
   | { kind: 'rejected'; diagnostic: StatementDiagnostic }
   | { kind: 'native-exception' | 'failure'; error: Error };
-
-import { workspaceAccounting } from './sqlite-workspace-view';
 
 type StatementAttempt = { publicRuntime: boolean; effect?: OperatorStatementEffect };
 class NativeReadOnlyOperatorWrite extends Error {}
@@ -1317,14 +1316,18 @@ export function executeTableOperator(
         ).run(document.id, table.id, key, randomUUID());
       }
       if (rows.length)
-        db.prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-          randomUUID(),
-          document.id,
-          functionId,
-          'operator-' + operation,
-          new Date().toISOString(),
-          JSON.stringify({ table: table.id, rows: auditBefore }),
-          JSON.stringify({ table: table.id, rows: after }),
+        withWorkspaceHistoryAppend(db, () =>
+          db
+            .prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(
+              randomUUID(),
+              document.id,
+              functionId,
+              'operator-' + operation,
+              new Date().toISOString(),
+              JSON.stringify({ table: table.id, rows: auditBefore }),
+              JSON.stringify({ table: table.id, rows: after }),
+            ),
         );
       checkDeadline();
       db.exec('RELEASE ' + savepoint);

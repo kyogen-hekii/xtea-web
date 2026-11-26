@@ -24,6 +24,7 @@ import {
   type SqliteWorkspaceView,
   type WorkspaceOperator,
 } from './sqlite-workspace-image';
+import { withWorkspaceHistoryAppend } from './sqlite-workspace-view';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -1592,8 +1593,12 @@ test('trigger-bearing audit append can run locally but cannot publish an unsuppo
   db.exec(`CREATE TRIGGER unchecked_audit BEFORE INSERT ON xtea_app_history
     BEGIN SELECT 1; END`);
   const x = borrow();
-  const append = x.view.prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)');
-  expect(append.run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}').changes).toBe(1);
+  const append = withWorkspaceHistoryAppend(x.view, () =>
+    x.view
+      .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
+      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}'),
+  );
+  expect(append.changes).toBe(1);
   expect(() => x.view.exec("UPDATE xtea_app_history SET operation='delete'")).toThrow(
     /not authorized/i,
   );
@@ -1615,11 +1620,12 @@ test('trigger writes remain denied when a top-level history insert is admitted',
     BEGIN INSERT INTO xtea_app_versions VALUES ('audit', 'ENTRY', '["1"]', 'token'); END`);
   const x = borrow();
 
-  expect(() =>
+  const insert = () =>
     x.view
       .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
-      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}'),
-  ).toThrow(/not authorized/i);
+      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}');
+  expect(insert).toThrow(/not authorized/i);
+  expect(() => withWorkspaceHistoryAppend(x.view, insert)).toThrow(/not authorized/i);
   expect(count('xtea_app_history')).toBe(0);
   expect(count('xtea_app_versions')).toBe(0);
   expect(receipts()).toBe(0);

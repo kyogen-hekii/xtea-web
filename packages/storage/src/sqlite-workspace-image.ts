@@ -27,7 +27,9 @@ import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy'
 import type { WorkspaceSession } from './application-workspace-port';
 import {
   bindWorkspaceAccounting,
+  bindWorkspaceHistoryAppend,
   borrowedDatabase,
+  workspaceHistoryAppend,
   workspaceReadDependency,
 } from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
@@ -308,6 +310,7 @@ export class WorkspaceImage {
   #fullTables = new Set<string>();
   #versionReads = new Map<string, WorkspaceVersionDependency>();
   #trackedReadDepth = 0;
+  #workspaceHistoryAppendDepth = 0;
   #checked = new Set<string>();
   #restrictedForeignTargets = new Set<string>();
   #triggers = new Set<string>();
@@ -324,6 +327,9 @@ export class WorkspaceImage {
     // sqlite3_serialize on a deserialized pager can return the unmodified backing buffer.
     const name = 'xtea-workspace-' + randomUUID();
     this.local = new DatabaseSync(sqliteMemoryUri(name));
+    bindWorkspaceHistoryAppend(this.local, (operation) =>
+      this.#withWorkspaceHistoryAppend(operation),
+    );
     try {
       this.document = applicationFor(this.base, identity);
       this.base.exec("VACUUM INTO '" + sqliteMemoryUri(name) + "'");
@@ -438,23 +444,34 @@ export class WorkspaceImage {
     )
       return constants.SQLITE_OK;
     if (
-      code === constants.SQLITE_INSERT &&
-      !source &&
-      schema === 'main' &&
-      table === 'xtea_app_history'
-    )
-      return constants.SQLITE_OK;
-    if (
       (table === 'xtea_app_history' && code !== constants.SQLITE_INSERT) ||
       (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
     )
       return constants.SQLITE_DENY;
+    if (
+      this.#workspaceHistoryAppendDepth > 0 &&
+      code === constants.SQLITE_INSERT &&
+      table === 'xtea_app_history' &&
+      schema === 'main' &&
+      source === null
+    )
+      return constants.SQLITE_OK;
     return !source &&
       schema === 'main' &&
       table &&
       (this.#checked.has(table) || (table === target && this.#restrictedForeignTargets.has(table)))
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
+  }
+
+  #withWorkspaceHistoryAppend<T>(operation: () => T) {
+    this.#assertTransaction();
+    this.#workspaceHistoryAppendDepth++;
+    try {
+      return operation();
+    } finally {
+      this.#workspaceHistoryAppendDepth--;
+    }
   }
 
   view(assertActive: () => void): SqliteWorkspaceView {
@@ -563,6 +580,10 @@ export class WorkspaceImage {
           } finally {
             target = undefined;
           }
+        },
+        [workspaceHistoryAppend]: <T>(operation: () => T) => {
+          check();
+          return this.#withWorkspaceHistoryAppend(operation);
         },
         [workspaceReadDependency]: <T>(
           table: ModelTable,

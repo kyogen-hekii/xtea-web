@@ -20,6 +20,7 @@ export type NativeAccess = <T>(
 ) => T;
 
 export const workspaceReadDependency = Symbol('workspace read dependency');
+export const workspaceHistoryAppend = Symbol('workspace host history append');
 type WorkspaceRead = <T>(
   table: ModelTable,
   where: string,
@@ -38,6 +39,21 @@ export function withWorkspaceReadDependency<T>(
     workspaceReadDependency
   ];
   return track ? track(table, where, params, operation) : operation();
+}
+
+type WorkspaceHistoryAppend = <T>(operation: () => T) => T;
+const workspaceHistoryAppends = new WeakMap<DatabaseSync, WorkspaceHistoryAppend>();
+export function bindWorkspaceHistoryAppend(db: DatabaseSync, append: WorkspaceHistoryAppend) {
+  workspaceHistoryAppends.set(db, append);
+}
+
+export function withWorkspaceHistoryAppend<T>(db: DatabaseSync, operation: () => T) {
+  const append =
+    workspaceHistoryAppends.get(db) ??
+    (db as DatabaseSync & { [workspaceHistoryAppend]?: WorkspaceHistoryAppend })[
+      workspaceHistoryAppend
+    ];
+  return append ? append(operation) : operation();
 }
 
 // Exact host writes only. Version rows are validated per key; history is append-only.

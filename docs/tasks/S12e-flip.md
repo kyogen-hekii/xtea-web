@@ -4,7 +4,7 @@ Base: `b35ea779dc2aa3fdd29a459c11efab215a6addba` (`origin/task/s12b-compose`). B
 
 ## Inventory reconciliation
 
-**CSV ownership audit:** The accessible inventory contains 44 unique physical IDs with `Owner=Flip`. Current dispositions are 22 closed, 8 reassigned to B, 14 to A, and 0 C-open; rows 752–756 passed merged-tip ON/OFF containing-file checks. U2 row 760 is outside this inventory and is now closed after the focused ON rerun and containing-file ON/OFF checks passed. T1's aggregate says “46 unobserved Flip,” but its raw run artifacts are unavailable. U2 rows 759/761 may explain the arithmetic difference of two; that is inference, not verified membership. The exact historical membership of the aggregate 46 remains unresolved.
+**CSV ownership audit:** The accessible inventory contains 44 unique physical IDs with `Owner=Flip`. Current dispositions are 22 closed, 8 reassigned to B, 14 to A, and 0 C-open; rows 752–756 passed merged-tip ON/OFF containing-file checks. U2 row 760 is outside this inventory and is now closed after focused ON/OFF reruns and containing-file ON/OFF checks. T1's aggregate says “46 unobserved Flip,” but its raw run artifacts are unavailable. U2 rows 759/761 may explain the arithmetic difference of two; that is inference, not verified membership. The exact historical membership of the aggregate 46 remains unresolved.
 
 The S12c CSV has 766 data rows, including 517 `Flip`, 10 `U2`, and one `W7` row (528 target rows). S12d T1 reports **173 closed / 67 remaining or unverified / 288 deferred**, with an aggregate of **46 unobserved cases**. Rejoining the accessible row lists and prior targeted dispositions to physical CSV IDs yields **173 closed / 280 explicitly deferred / 75 residual candidates**: 31 rows have prior observed/open evidence and 44 are not named in the accessible observed-row tables. The only available classification CSV is the S12c inventory, not S12d's run `verdict.csv`; `.orchestration/s12d-t1-flip/` and its chunk/result artifacts are absent. The 46-versus-44 discrepancy remains unresolved; its missing membership cannot be reconstructed without those artifacts.
 
@@ -51,16 +51,18 @@ The pre-reservation-fix O01 run was 5/17 ON and 17/17 OFF; the fresh scoped O01 
 | 720 | Applied snapshot outcome; ON rerun passed. |
 | 721 | Read-only history outcome; ON rerun passed. |
 | 759 | Public construction exception; the selected raw/generated TableOperator browser case passed ON. |
-| 760 | Current-tip baseline reproduced `not authorized` instead of `audit unavailable` at `table-operator-reads.spec.ts:522`. After the narrow history-write policy fix, focused ON passed 1/1 and the containing file passed 4/4 ON and OFF; `sqlite-session-workspace.test.ts` passed 48/48 OFF. Session SQL's separate auto-commit decision remains source-backed (`Session.java:695–704, 3759–3772`; `XFTableOperator.java:669–696`). |
+| 760 | Closed: source confirms Session SQL uses a separate auto-commit connection (`Session.java:695–704, 3759–3772`; `XFTableOperator.java:669–696`). The pre-fix current-tip baseline returned `not authorized`; after the capability-scoped fix the unchanged audit-fault assertion reaches `audit unavailable`. Focused ON/OFF and containing-file ON/OFF cases passed. |
 | 761 | Browser retest; ON rerun passed. |
 
 ### Current per-row disposition
 
 | Disposition | Rows | Count |
 | --- | --- | ---: |
-| Closed in this handoff | U2 449, 716, 719, 720, 721, 759, 760, 761; Flip 6, 152, 219, 238, 282, 283, 374, 405–408, 414, 553, 562, 668–671, 677, 680, 683, 685, 687, 689, 697, 702, 709, 710, 711, 715, 752–756 | 43 |
+| Closed in this handoff | U2 449, 716, 719, 720, 721, 759–761; Flip 6, 152, 219, 238, 282, 283, 374, 405–408, 414, 553, 562, 668–671, 677, 680, 683, 685, 687, 689, 697, 702, 709, 710, 711, 715, 752–756 | 43 |
+| Still failing / unverified in the Area C inventory | None | 0 |
 | Reassigned to Area B: concrete retained-screen boundaries | Flip 151 (copied tab did not show the live-execution message at `concurrency-recovery.spec.ts:87`), 155 (loaded-membership summary absent at `d13-review.spec.ts:19`), 218 (second tab remains in `ApplicationRunner`'s active-version checking alert rather than showing the busy/retained-screen message at `filter-history.spec.ts:65`), 232 (concurrent child edit: expected `別の画面`, received `Not committed; pending work retained` at `header-detail.spec.ts:92`), 409/415 (retained XF110 selected-set status absent), 410/416 (whole XF310 test fails at the retained merge-conflict assertion), 411/417 (UI backup reads `Initial journey` instead of `Journey saved header`), 412–413/418–419 (restore artifact is absent after the backup test fails), 554/555 (retained XF100 dialog/options absent), 676, 679, 682 (retained child form absent at `report-transactions.spec.ts:170`), 693–695 and 698–699 (retained XF310 rule/status outcomes absent) | 24 |
 | Reassigned to Area A: reports and report outcomes | Flip 367–373 (malformed-report diagnostics absent at `malformed-report.spec.ts:94,110`), 675 (report start says displayed batch editor not found at `report-pdf.spec.ts:143`), 678, 681, 684 (handled-99 checkpoint table mismatch at `report-transactions.spec.ts:221`), 686, 688, 690 (ordinary report output list not empty at `report-transactions.spec.ts:410`) | 14 |
+| Pending current verification (subset of C-open) | None | 0 |
 | Outside Area C (W7-owned) | 12 (not part of this area's 81-row set) | 0 |
 
 ### Historical initial 55-row discovery run — switch ON, workers=1
@@ -759,28 +761,45 @@ For reviews 4712409400 and 4712409525, the post-rejection helper no longer recon
 | Containing browser file, forced ON and switch OFF | `tests/e2e/table-evaluator.spec.ts` | ON: 10 passed, 1 failed at I04 line 216 (missing `Remote evaluator wait` dialog). The mapped Evaluator INSERT (row 753) and generated unique/FK/varchar rejection cases (rows 754–756) passed. OFF: 11/11 passed. |
 | Builds before Playwright | Server build with the temporary local `createApp` force hook, then clean source after hook removal | ON build: `✔ Build complete in 1942ms`, extraction verified, 302 files. Clean build: `✔ Build complete in 1953ms`, extraction verified, 302 files. The hook is absent from the worktree and commit. |
 
-The current 81-row ledger is **43 closed, 24 reassigned to B, 14 to A, and 0 C-open**. The I04 setup fix isolates the seed Session from the later tested Session; the bridge fix preserves the read-only denial but makes it catchable as authored by the guest. U2 row 760 is now closed by the narrow history-trigger policy fix below.
+The current 81-row ledger is **43 closed, 24 reassigned to B, 14 to A, and 0 C-open**; the 55-row discovery subset is **28 closed, 20 B, 7 A, and 0 C-open**. The I04 setup fix isolates the seed Session from the later tested Session; the bridge fix preserves the read-only denial but makes it catchable as authored by the guest. U2 row 760 is closed by the narrow host-history capability below.
+
+### U2 row 760: SQL-authorizer root cause and policy boundary
+
+The pre-fix focused ON diagnostic used source base `427f2aee` plus a temporary authorizer tracer. The preload sentinel recorded `force=1`, `trace=1`, and the owner-close recorder. The denied event was `SQLITE_DENY` (`code=18`, `SQLITE_INSERT`) on `main.xtea_app_history`, `source=null`, at authorizer policy scope 0. The stack was `traceAuthorizerDenial → install → borrowedDatabase/db.prepare → executeTableOperator → execute → executeOperatorStatement → runOperator`; the raw trace is `.orchestration/s12e-row760-authorizer.log`. The SQL is the fixed host history append in `application-table-operator.ts`.
+
+`checkMergeTable()` rejects tables with triggers; `#installCounters()` catches that and leaves history out of `#checked`. The host append was then denied by `#writePolicy()` before SQLite dispatched `broken_audit`, so `RAISE(ABORT, 'audit unavailable')` was never reached. This is the verified root cause of the original `not authorized` result.
+
+| Change | Consumer / authorization invariant | Focused acceptance and affected consumers |
+| --- | --- | --- |
+| Route only the host-owned history append through `withWorkspaceHistoryAppend`; bind the capability to both the local native connection and the borrowed view. Permit `SQLITE_INSERT` to `main.xtea_app_history` only while that capability is active and `source === null`. | `executeTableOperator()` is the only host append caller; generic guest/TableOperator SQL remains under the existing mergeability and authorizer checks. Trigger-origin writes and history UPDATE/DELETE stay denied. | Row 760 focused ON/OFF; containing case ON/OFF; trigger-policy workspace regressions OFF; build and final `npm run check`. |
+
+The local WIP `4bf82eda` had an unconditional top-level history-INSERT allowance plus a `prepareMerge()` guard. Merge `c9366c1e` adopted the remote scope-aware policy/rollback code and dropped both WIP hunks; later `bf758b16` (bound INSERT values) and `549b0c97` (numbering version dependencies) did not edit `#writePolicy()` or `prepareMerge()`. The remote `b17d6abb` adds the narrower host capability. The merge retains the WIP's refusal when `auditRows > 0` and history is not in `#checked`, so a successful append to an unsupported trigger-bearing schema still publishes neither data nor a receipt.
 
 ### Latest merged-source verification: I04 / row 760
 
 | Check | Result |
 | --- | --- |
-| Build with local force hook for ON browser after the row760 fix | `✔ Build complete in 1735ms`; `extractionVerified: true`. |
-| Clean build after removing the temporary hook | `✔ Build complete in 1807ms`; `extractionVerified: true`. |
+| Pre-capability row760 ON build | `✔ Build complete in 1735ms`; `extractionVerified: true`. |
+| Pre-capability clean build after removing the temporary hook | `✔ Build complete in 1807ms`; `extractionVerified: true`. |
+| Fetched `b17d6abb` build (before this merge) | `✔ Build complete in 1746ms`; `extractionVerified: true`. |
 | `table-evaluator.spec.ts`, ON/OFF, workers=1 | 11/11 passed in each mode. ON recorder preload and `force:"1"` confirmed; OFF server had no force variable; both guard logs had 0 events. |
 | I04 response | `status:"waiting"`, `commits:0`, pending `Remote evaluator wait`; denial/read/wait/cancel assertions passed. |
 | Direct consumers OFF | `application-execution.test.ts`: 14/14; focused `application-subdb-evaluator.test.ts`: 1 passed / 104 skipped. |
-| Row 760 baseline reproduction and post-fix | Baseline ON failed 0/1 with `not authorized` instead of `audit unavailable`; after the fix, focused ON passed 1/1. Containing `table-operator-reads.spec.ts`: 4/4 ON and 4/4 OFF. All guard logs had 0 events. |
-| Direct workspace tests OFF | `sqlite-session-workspace.test.ts`: 48/48; the two new trigger-policy regressions passed (46 skipped in the focused selection). |
-| Row760 group final `npm run check` | After the final code and ledger edits: `Found 0 errors and 17 warnings in 1566 files`; `CHECK_EXIT=0`. |
+| Row 760 pre-capability reproduction | ON failed with `not authorized` instead of `audit unavailable`; after the first narrow policy change, focused ON passed 1/1 and containing file passed 4/4 ON/OFF. |
+| Direct workspace tests OFF before capability merge | `sqlite-session-workspace.test.ts`: 48/48; both new trigger-policy regressions passed. |
+| Fetched `b17d6abb` report before merge | Focused row760 ON/OFF 1/1 each, containing file ON/OFF 4/4, and direct storage consumers 80/80 OFF. |
+| Merged-source build with temporary ON hook | `✔ Build complete in 2080ms`; `extractionVerified: true`. |
+| Merged-source row760 focused E2E, ON/OFF, workers=1 | 1/1 passed in each mode. Both guard logs were touched empty first and remained at 0 lines. The ON server environment confirmed `XTEA_S12_FORCE_HOST=1` and the recorder preload; OFF confirmed the recorder preload and no force variable. |
+| Merged-source `table-operator-reads.spec.ts`, ON/OFF, workers=1 | 4/4 passed in each mode. Both guard logs were touched empty first and remained at 0 lines. The ON server confirmed `XTEA_S12_FORCE_HOST=1` with recorder preload; OFF confirmed recorder preload and no force variable. |
+| Merged-source direct consumers/workspace tests OFF | `application-table-operator.test.ts` and `sqlite-session-workspace.test.ts`: 82/82 passed, including both trigger-policy regressions. |
+| Clean build after removing temporary hook | `✔ Build complete in 2195ms`; `extractionVerified: true`. |
+| Pre-merge `npm run check` | `Found 0 errors and 17 warnings in 1566 files`; `CHECK_EXIT=0`. |
 
-**Policy history and safety:** local WIP `4bf82eda` contained the source-null `main` history-INSERT allowance and `prepareMerge` refusal for audit rows when history was not checked. Merge `c9366c1e` adopted the remote scope-aware policy/rollback code and dropped both WIP hunks; later remote commits `bf758b16` (bound INSERT values) and `549b0c97` (numbering version dependencies) do not modify `#writePolicy` or `prepareMerge`. The intentional rule that trigger-bearing schemas remain unmergeable is preserved: `checkMergeTable` excludes them, and `prepareMerge` now rejects appended audit rows when history was not checked. Only top-level history INSERT is admitted; trigger writes and history UPDATE/DELETE remain denied.
+The preceding seven-file routing selection had 273 passed and the same four `application-sync-read-owner.test.ts` failures as baseline `37028727d02d46aaa7a4d5f19e40734d30c553b6` (62 passed / 4 failed); that test file is unchanged. The broad selection was not repeated after these WorkspaceImage changes; no full suite or `npm run gate` was run.
 
-The preceding seven-file routing selection had 273 passed and the same four `application-sync-read-owner.test.ts` failures as baseline `37028727d02d46aaa7a4d5f19e40734d30c553b6` (62 passed / 4 failed); that test file is unchanged. The broad selection was not repeated after the latest remote WorkspaceImage changes. Row 760 is closed; no full suite or `npm run gate` was run.
+For the earlier I04 and row-760 runs, the guard logs were pre-created; the ON server environments confirmed the recorder preload and force=1, while OFF had no force variable. All those logs had 0 events. No assertion was changed or weakened.
 
-For the current I04 and row760 runs, the guard logs were touched empty before execution. The ON server environments confirmed the recorder preload and `XTEA_S12_FORCE_HOST=1`; the OFF server environment confirmed the recorder preload with no force variable. All current guard logs had 0 events. No assertion was changed or weakened. No `npm run gate`, whole unit suite, or whole E2E suite was run.
-
-Remaining separate items: the CONTROL-read-before-number-reservation self-conflict and numbering-browser setup were not rerun in this checkpoint. Inherited forced-ON and switch-OFF attempts of `numbering.spec.ts` failed before their assertions with a React `useState` null error in `@xyflow/react`; numbering was not rerun here. The root and `apps/web` resolve React/ReactDOM from different physical paths despite reporting the same version; duplicate module identity is a hypothesis, not a proven cause. The 46-versus-44 discovery discrepancy remains unresolved because `.orchestration/s12d-t1-flip/` verdict/chunk artifacts are absent; no IDs are guessed. Review findings 4712146819 and 4712146709 remain resolved by the already-pushed 2399f8f0 / 2ef043e0 changes integrated in 063b9046; this checkpoint fixes 4712409400 and 4712409525.
+Remaining separate items: the CONTROL-read-before-number-reservation self-conflict and numbering-browser setup were not rerun in this checkpoint. The inherited `numbering.spec.ts` attempts failed before assertions with a React `useState` null error in `@xyflow/react`; the differing physical React/ReactDOM paths are a hypothesis, not a proven cause. The 46-versus-44 discovery discrepancy remains unresolved because `.orchestration/s12d-t1-flip/` artifacts are absent. Review findings 4712146819 and 4712146709 remain resolved by previously pushed changes.
 
 ### CONTROL-read → owned Evaluator reservation milestone
 
@@ -790,4 +809,4 @@ Remaining separate items: the CONTROL-read-before-number-reservation self-confli
 | Preserve conflict detection after an independent Session mutates the same NumberingTable row | External Session `getNextNumber()` after the owner reservation | The regression verifies the external reservation advances the token and the original owner still receives `merge-conflict`. |
 | Focused storage tests | `packages/storage/src/sqlite-session-workspace.test.ts` | On the merged tip, selection `direct XF200 CONTROL read|F10|rejected .*insert`: `Tests 14 passed | 32 skipped (46)`; `Test Files 1 passed`. |
 
-This unit reproduction invokes the real `currentApplicationRevision()` and workspace `reserveEvaluatorNumbers()` methods, but does not run the complete guest-script `TableEvaluator.insert()` route. It reproduces the owner-read/reservation conflict at the storage dependency boundary. No rows were allocated twice: the owner reservation remains committed through savepoint rollback, and the independent reservation remains a conflict. Row 752 was pending when this storage milestone was recorded; the subsequent merged-tip setup and guest-error bridge fix close it as documented in the current row 752 ledger entry (focused ON 1/1, containing file ON/OFF 11/11, direct consumers OFF passed, 0 guard events). U2 row 760 is closed in the latest audit-trigger policy checkpoint; numbering-browser setup remains pending and the discovery artifact discrepancy remains unresolved as documented above.
+This unit reproduction invokes the real `currentApplicationRevision()` and workspace `reserveEvaluatorNumbers()` methods, but does not run the complete guest-script `TableEvaluator.insert()` route. It reproduces the owner-read/reservation conflict at the storage dependency boundary. No rows were allocated twice: the owner reservation remains committed through savepoint rollback, and the independent reservation remains a conflict. Rows 752 and 760 are closed; the CONTROL-read-before-reservation case, numbering-browser setup and discovery artifact discrepancy remain pending for separate verification.
