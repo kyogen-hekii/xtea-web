@@ -1,4 +1,4 @@
-import { recordSeedHeaders } from './support/record-seed';
+import { recordAttemptHeaders, recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -170,7 +170,7 @@ for (const imported of [false, true]) {
     expect(
       (
         await page.request.put(base + '/execute/' + formId + '/records', {
-          headers: { 'X-Xtea-Record-Attempt': randomUUID() },
+          headers: recordAttemptHeaders(),
           data: {
             definitionRevision: saved.revision,
             key: original.key,
@@ -485,17 +485,17 @@ for (const imported of [false, true]) {
       await expect(page.getByRole('alert')).toContainText('まだ保存していません');
       await settled(page);
       expect(snapshot()).toEqual(aggregateBaseline);
-      const concurrentHeaders = { 'X-Xtea-Tab': randomUUID() };
+      const concurrentTab = randomUUID();
       const task = await (
         await page.request.post(base + '/execute/' + f.prefix + '_TASK_EDIT/record', {
-          headers: concurrentHeaders,
+          headers: { 'X-Xtea-Tab': concurrentTab },
           data: { YEAR: '2026', OWNER: 'P9', SEQ: '1' },
         })
       ).json();
       const concurrent = await page.request.put(
         base + '/execute/' + f.prefix + '_TASK_EDIT/records',
         {
-          headers: recordSeedHeaders(concurrentHeaders),
+          headers: recordAttemptHeaders({ 'X-Xtea-Tab': concurrentTab }),
           data: {
             definitionRevision: active.activeRevision,
             key: task.key,
