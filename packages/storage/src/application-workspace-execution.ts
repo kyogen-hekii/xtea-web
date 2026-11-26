@@ -593,7 +593,7 @@ export class WorkspaceExecution {
                 !reply.selectionDelta &&
                 reply.selections
               ) {
-                if (reply.selections.length > 200 || !reply.selections.every(offered))
+                if (!reply.selections.every(offered))
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
                 return { action: 'batchSelection', rows: reply.selections } as const;
               }
@@ -610,7 +610,6 @@ export class WorkspaceExecution {
               const selected = reply.selections ?? batchMain?.selected;
               if (button && button.action === 'NEXT' && selected?.length) {
                 if (
-                  selected.length > 200 ||
                   !selected.every((selection) =>
                     [...selectable, ...(batchMain?.selected ?? [])].some((row) =>
                       isDeepStrictEqual(row, selection),

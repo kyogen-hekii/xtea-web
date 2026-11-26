@@ -5015,10 +5015,7 @@ export class BorrowedXf000Execution {
             );
             if (reply.delta.select)
               next.push(...changed.map((row) => offers.get(rowKey(row.key))!));
-            if (
-              next.length <= 200 &&
-              new Set(next.map((row) => rowKey(row.key))).size === next.length
-            )
+            if (new Set(next.map((row) => rowKey(row.key))).size === next.length)
               selected = next;
           }
         } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
@@ -5028,7 +5025,7 @@ export class BorrowedXf000Execution {
             )
           )
             throw unportedBorrow('disabled XF110 NEXT');
-          if (!reply.rows.length || reply.rows.length > 200) {
+          if (!reply.rows.length) {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
           }
@@ -5162,6 +5159,7 @@ export class BorrowedXf000Execution {
     const table = document.tables.find(({ id }) => id === fn.table)!;
     const used = new Set<string>();
     let message = '';
+    let messageSeverity: 'error' | undefined;
     rules.setBatchEditing(true);
     try {
       withView((view) => assertMainWrite(view, document.id, table, 'XF110'));
@@ -5189,6 +5187,7 @@ export class BorrowedXf000Execution {
           stage: 'edit',
           title: fn.name,
           message,
+          ...(messageSeverity ? { messageSeverity } : {}),
           options: [],
           fields: [],
           parameters: {},
@@ -5232,6 +5231,7 @@ export class BorrowedXf000Execution {
           used.has(reply.operationId)
         ) {
           message = '一括編集の操作は既に終了しています。';
+          messageSeverity = 'error';
           continue;
         }
         const checking = reply.action === 'batchCheck';
@@ -5275,6 +5275,7 @@ export class BorrowedXf000Execution {
         } catch (cause) {
           if (isTerminalHostError(cause) || !(cause instanceof StorageError)) throw cause;
           message = cause.message;
+          messageSeverity = 'error';
           continue;
         }
         if (used.size >= 10_000) throw webLimitRefusal('一括編集の操作数が上限を超えました。');
@@ -5296,6 +5297,7 @@ export class BorrowedXf000Execution {
         }
         if (!checking && !updating) {
           message = '';
+          messageSeverity = undefined;
           try {
             const source = reply.source ?? '';
             if (reply.action === 'batchFieldList') {
@@ -5341,12 +5343,14 @@ export class BorrowedXf000Execution {
                 source,
                 ...Object.keys(candidate.key),
               ]);
-            }
+            } else if (reply.action === 'batchEdit')
+              message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
           } catch (cause) {
             if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
             if (!(cause instanceof StorageError) && !(cause instanceof NativeFunctionDispatchError))
               throw cause;
             message = cause.message;
+            messageSeverity = 'error';
           }
           continue;
         }
@@ -5383,6 +5387,7 @@ export class BorrowedXf000Execution {
           message =
             validation.errors.join('\n') ||
             '全行の更新検査が完了しました。業務データは未保存です。';
+          messageSeverity = undefined;
           continue;
         }
         const inserted = await applicationUpdateBorrowedBatch(
