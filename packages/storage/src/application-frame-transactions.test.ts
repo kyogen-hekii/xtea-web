@@ -1858,34 +1858,43 @@ test('XF310 explicit rollback discards shared parent/rule work but not an earlie
   expect(f.session().pending).toBe('rule');
 });
 
-test('XF310 CHECK cannot commit or rollback through a nested child; corrected save checkpoints the same shared connection', async () => {
+test('XF310 CHECK child commit and rollback affect the shared Session; later save checkpoints normally', async () => {
   for (const operation of ['commit', 'rollback']) {
     const prefix = operation === 'commit' ? 'CheckCommit' : 'CheckRollback';
-    const f = aggregateSetup(prefix, (definition) => {
-      const document = definition.documents[0]!;
-      const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
-      child.table = '';
-      child.scripts = [
-        script(`${note(prefix, 2)} session.setAttribute('child','saved');instance.${operation}();`),
-      ];
-      document.functions.push(child);
-      document.functions
-        .find((fn) => fn.type === 'XF310')!
-        .scripts.push(
+    const f = aggregateSetup(
+      prefix,
+      (definition) => {
+        const document = definition.documents[0]!;
+        const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
+        child.table = '';
+        child.scripts = [
           script(
-            `if(${prefix}_PROJECT_TITLE.value==='child') instance.callFunction('${child.id}');`,
-            'BU',
-            'AR()',
+            `${note(prefix, 2)} session.setAttribute('child','saved');instance.${operation}();`,
           ),
-        );
-    });
-    const before = f.raw();
+        ];
+        document.functions.push(child);
+        document.functions
+          .find((fn) => fn.type === 'XF310')!
+          .scripts.push(
+            script(
+              `if(${prefix}_PROJECT_TITLE.value==='child') instance.callFunction('${child.id}');`,
+              'BU',
+              'AR()',
+            ),
+          );
+      },
+      '',
+      true,
+    );
     const state = await f.start();
-    const checked = await f.reply(state, { action: 'check', aggregate: f.input(state, 'child') });
-    expect(f.dialog(checked).message).toContain('入力確認中');
-    expect(f.raw()).toEqual(before);
-    expect(f.session().child).toBeUndefined();
-    const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked, 'child') });
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
+    expect(f.dialog(checked).message).toBe('入力内容を確認しました。まだ保存していません。');
+    expect(checked.commits).toBe(operation === 'commit' ? 2 : 1);
+    expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
+    expect(f.session().child).toBe('saved');
+    const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked) });
     expect(saved.status, saved.error).toBe('completed');
     expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
     expect(f.session().child).toBe('saved');
@@ -1893,7 +1902,7 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
 });
 
 test.each([false, true])(
-  'retained XF310 CHECK preserves normal child writes and isolates owner preview writes (child rollback=%s)',
+  'retained XF310 CHECK keeps real owner writes across readback and child rollback (child rollback=%s)',
   async (childRollback) => {
     const prefix = 'CheckPreviewChild' + (childRollback ? 'Rollback' : 'Normal');
     const rollbackId = prefix + '_Rollback';
@@ -1920,11 +1929,15 @@ test.each([false, true])(
               `if (${prefix}_PROJECT_TITLE.value==='child') {
                 ${childRollback ? `${note(prefix, 1)} session.executeFunction('${rollbackId}',instance.getParmMap());` : ''}
                 ${note(prefix, 3)}
+                var ownerRead=instance.createTableOperator("SELECT TEXT FROM ${prefix}_NOTE WHERE DAY='2026-10-03' AND REF='A'");
+                if(!ownerRead.next() || ownerRead.getValueOf('TEXT')!=='note 3') throw Error('owner insert not visible');
                 var ev=instance.createTableEvaluator('${prefix}_NOTE');
                 ev.setValueOf('${prefix}_NOTE_DAY','2026-10-04');
                 ev.setValueOf('${prefix}_NOTE_REF','A');
-                ev.setValueOf('${prefix}_NOTE_TEXT','preview evaluator');
-                ev.insert();
+                ev.setValueOf('${prefix}_NOTE_TEXT','evaluator write');
+                if(ev.insert()!==1) throw Error('evaluator insert failed');
+                var evaluatorRead=instance.createTableOperator("SELECT TEXT FROM ${prefix}_NOTE WHERE DAY='2026-10-04' AND REF='A'");
+                if(!evaluatorRead.next() || evaluatorRead.getValueOf('TEXT')!=='evaluator write') throw Error('evaluator write not visible');
                 session.executeFunction('${writer.id}',instance.getParmMap());
               }`,
               'BU',
@@ -1936,12 +1949,25 @@ test.each([false, true])(
       true,
     );
     try {
+      const before = f.raw();
       const state = await f.start();
       const aggregate = f.input(state, 'child');
       aggregate.offerRevision = f.dialog(state).snapshot.offerRevision;
       const checked = await f.reply(state, { action: 'check', aggregate });
       expect(f.dialog(checked).message).toBe('入力内容を確認しました。まだ保存していません。');
-      expect(f.raw().tables[2]).toEqual([expect.objectContaining({ TEXT: 'note 2' })]);
+      expect(checked.commits).toBe(1);
+      const after = f.raw();
+      expect(after.tables[0]).toEqual(before.tables[0]);
+      expect(after.tables[1]).toEqual(before.tables[1]);
+      expect(after.tables[2]).toHaveLength(3);
+      expect(after.tables[2]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ TEXT: 'note 2' }),
+          expect.objectContaining({ TEXT: 'note 3' }),
+          expect.objectContaining({ TEXT: 'evaluator write' }),
+        ]),
+      );
+      expect(after.tables[2]).not.toContainEqual(expect.objectContaining({ TEXT: 'note 1' }));
       expect(f.session().child).toBe('saved');
     } finally {
       await f.store.closeExecutions();

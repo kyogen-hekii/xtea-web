@@ -14,14 +14,16 @@ I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
 
-Rows 280–281 are closed on their unchanged assertions. On the merged tree,
-focused ON passes 2/2; the containing spec passes 4/5 ON (only the separate
-52-row all-reads case fails at line 249: expected one retained query, received
-zero) and 5/5 OFF. Nine affected storage consumer suites pass 610/610 without
-the host override; roots-enabled cases are explicitly enabled by their tests.
-The merged storage run covers the added deleted-row guard, CHECK preview
-isolation, BYTEA companion admission, and mapped filter-prompt invalidation.
-Logs:
+Rows 280–281 were validated on the tree ending at `22b3df0b`: focused ON
+passed 2/2; the containing spec passed 4/5 ON (the separate 52-row all-reads
+case failed at line 249: expected one retained query, received zero) and 5/5
+OFF. Nine storage suites passed 610/610 without the host override; roots-enabled
+cases were explicitly enabled by their tests. That run covered the then-current
+CHECK preview implementation, BYTEA companion admission, and mapped
+filter-prompt invalidation. These results predate merge of source correction
+`5943a226`, which changes retained CHECK execution. Revalidation of the
+continuation cases and affected consumers on the new merge is pending.
+Prior-checkpoint logs:
 `.orchestration/s12e-retained/continuation-merged-focused-on.log`,
 `continuation-merged-containing-on.log`,
 `continuation-merged-containing-off.log`, and
@@ -41,16 +43,18 @@ changed queries still search normally. After a route-less post-write child, the
 page is cleared and the new refresh token permits one relist while preventing
 the same child from recurring. The trace predates the additional single-mode
 liveness guard; both target fixtures set `DetailFunction`, so they do not
-enter that guarded branch. It also predates merging the remote CHECK/BYTEA/
-filter-prompt follow-ups; those changes do not modify the traced selection/
-relist dispatch. Focused ON reran after both changes and passed. Temporary
-trace instrumentation and the ON override were removed before final build/check.
-Log:
+enter that guarded branch. It also predates the source-backed CHECK correction
+`5943a226`; the correction changes CHECK write handling, while the merged
+continuation selection/relist symbols remain present. Focused ON reran after
+the earlier guard and remote follow-ups passed. No focused continuation run has
+yet been recorded after `5943a226`. Temporary trace instrumentation and the
+ON override were removed before the earlier checkpoint's build/check. Log:
 `.orchestration/s12e-retained/continuation-trace-on.log`.
 
-Override-free merged-tree build: `✔ Build complete in 1949ms`, 302 files,
-`extractionVerified: true`. Final `npm run check`: `Found 0 errors and 19
-warnings in 1566 files (293ms, 8 threads)`, exit 0. Logs:
+At the same pre-`5943a226` checkpoint, the override-free build completed in
+1949ms (302 files, `extractionVerified: true`) and `npm run check` reported
+`Found 0 errors and 19 warnings in 1566 files (293ms, 8 threads)`, exit 0.
+Current-tip build/check remain pending. Prior logs:
 `.orchestration/s12e-retained/continuation-merged-final-build-override-free.log`
 and `.orchestration/s12e-retained/continuation-merged-final-check.log`.
 
@@ -964,3 +968,70 @@ changed and no original Driver source was needed for this parity fix.
   recorder was used for these storage unit tests, so guard hits were not
   measured. No browser or visual check was required for this storage-only
   change.
+
+### CHECK trial DML versus real script writes
+
+The previous retained CHECK preview suppression was incorrect. The pinned
+XeadDriver source is at commit
+`6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; fetched `XF310.java`,
+`Session.java`, `XFTableEvaluator.java`, and `XF000.java` match the SHA-256
+hashes and byte sizes in `docs/inventory/sources.json`.
+
+`XF310.java:1646` runs the header BU script before its CHECK branch;
+`1662–1668` suppress only the native generated header update for CHECK.
+The normal tail at `1764–1769` rolls back when the parent is closing, otherwise
+commits. The child call at `1109–1117` adopts its return map without setting
+the parent closing flag. `XF000.java:538–544` calls Session commit/rollback,
+and `Session.java:3289–3308` routes those calls to the shared JDBC transaction.
+Thus CHECK script TableOperator writes and default TableEvaluator writes are
+real Session writes, not trial DML. The default evaluator `insert()` uses
+`insert(false)` (`XFTableEvaluator.java:507–509`); generated insert/update DML
+is gated by `!isCheckOnly` (`547–567`, `576–580`, `620–627`). Session
+attributes are stored in the shared attribute map (`Session.java:4289–4298`)
+and are not rewound with SQL.
+
+This matches `FIX-1124b-owner-close-design.md:120–125`: only generated
+check-only DML is trial; guest/child writes are not dispatched into that lane,
+and real and trial writes must not be mixed in a savepoint and filtered later.
+Accordingly, retained CHECK no longer opens an owner-write discard scope or
+marks evaluator writes preview-only. Generated check-only DML gating remains
+unchanged. After a child rollback, earlier epoch writes disappear, while later
+owner and child writes reach the non-closing parent's automatic checkpoint.
+
+| Change | Consumer | Regression |
+| --- | --- | --- |
+| Remove per-write rollback and preview-only evaluator markers | Retained XF310 owner TableOperator and TableEvaluator | `application-frame-transactions.test.ts`: owner insert/readback and evaluator write/readback |
+| Remove outer preview-scope plumbing | Retained XF310 CHECK through `AggregateFrame.validateRetainedCheck` and aggregate write preparation | Same test: normal child persistence and child rollback followed by owner writes |
+| Restore direct Java checkpoint semantics in the roots-enabled test | Nested XF000 commit/rollback, Session attributes, automatic CHECK tail | Same test asserts exact commit counts and committed rows; generated header/detail rows remain unchanged |
+| Count real script/child writes after CHECK's non-closing automatic checkpoint | Option-dialog resumed XF310 ordinary and atomic child flows | `tests/e2e/option-dialog.spec.ts`: roots ON CHECK preserves 1 ordinary / 2 atomic side rows; switch-OFF keeps its zero-row expectation |
+
+The earlier section “Review finding 2 and CHECK preview-write follow-up” records
+the superseded implementation and is not the current behavior.
+
+- Before the fix, roots-enabled focused cases failed: the owner TableOperator
+  write was not visible to the immediate read, and nested child checkpoint
+  expectations were suppressed. After the fix, the focused CHECK pattern passed
+  **31 tests** (141 skipped) in `application-frame-transactions.test.ts`.
+- Containing and directly affected default-root/OFF consumers passed:
+  `application-frame-transactions.test.ts`,
+  `application-table-evaluator.test.ts`,
+  `application-table-operator.test.ts`, and
+  `application-table-operator-write.test.ts` — **4 files, 401 tests passed**.
+- The first targeted browser run exposed the obsolete forced-ON expectation
+  that CHECK side rows must remain at zero (observed 1 ordinary / 2 atomic).
+  The pinned XF310 script/checkpoint lines above prove those BU script writes
+  are real. The option-dialog assertion now expects them only when
+  `XTEA_S12_FORCE_HOST=1`; switch-OFF retains the zero-row expectation. Final
+  `option-dialog.spec.ts` selected CHECK cases with `--workers=1`: roots ON
+  **2/2 passed**, roots OFF **2/2 passed**.
+- Final override-free build: `✔ Build complete in 1814ms`,
+  `"extractionVerified": true`, exit 0. Final `npm run check`, exit 0:
+  `Found 0 errors and 19 warnings in 1566 files (329ms, 8 threads)`. The
+  initial check reported formatting issues in the changed transaction test and
+  TableEvaluator file; targeted `vp fmt` corrected those two files before the
+  final check. `git diff --check` is clean.
+- The temporary `XTEA_S12_FORCE_HOST` line was removed from `apps/server/src/app.ts`
+  before final build/check and is absent from the commit. At the remote
+  CHECK-script-semantics checkpoint (historical), no assigned row was closed
+  and that checkpoint ledger was 74 closed / 88 open. The current ledger is in
+  the authoritative summary above.

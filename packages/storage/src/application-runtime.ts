@@ -9022,7 +9022,6 @@ export class AggregateFrame {
     input: AggregateWrite,
     deferRecovery: (recover: () => void) => void,
     removal?: RetainedRemovalCheck,
-    beginPreviewScope?: () => () => void,
   ) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
     if (!removal && input.rows.some((row) => row.operation === 'delete'))
@@ -9044,7 +9043,6 @@ export class AggregateFrame {
         undefined,
         undefined,
         removal,
-        beginPreviewScope,
       ),
     );
   }
@@ -10389,7 +10387,6 @@ function* aggregateWriteSteps(
   turn?: RemovalTurn,
   nativeWrite?: RetainedAggregateWriteTurn,
   retainedRemoval?: RetainedRemovalCheck,
-  beginPreviewScope?: () => () => void,
 ): ReturnType<typeof aggregateWritePass> {
   function* ordinaryPass() {
     let numbering = checkOnly ? aggregateCheckNumbering(db) : undefined;
@@ -10413,7 +10410,6 @@ function* aggregateWriteSteps(
         rollbackConstraint,
         nativeWrite,
         retainedRemoval,
-        beginPreviewScope,
       );
     } catch (error) {
       throw numbering?.preferRestoreFailure(error) ?? error;
@@ -10489,7 +10485,6 @@ function* aggregateWriteSteps(
         rollbackConstraint,
         undefined,
         undefined,
-        beginPreviewScope,
       );
     } catch (error) {
       if (!isTerminalHostError(error)) {
@@ -10567,7 +10562,6 @@ function* aggregateWritePass(
   rollbackConstraint?: (error: Error) => void,
   nativeWrite?: RetainedAggregateWriteTurn,
   retainedRemoval?: RetainedRemovalCheck,
-  beginPreviewScope?: () => () => void,
 ): RuleSteps<AggregateWriteResult> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
@@ -10664,39 +10658,34 @@ function* aggregateWritePass(
   function* prepareHeader(): RuleSteps<void> {
     if (headerPrepared) return;
     headerPrepared = true;
-    const closePreviewScope = checkOnly ? beginPreviewScope?.() : undefined;
-    try {
-      header = yield* prepareWriteSteps(
-        db,
-        rules,
-        { ...ctx, table: headerTable },
-        'update',
-        {
-          definitionRevision: revision,
-          values: headerInput,
-          key: current.header.key,
-          revision: current.header.revision,
-        },
-        header.scope,
-        {},
-        true,
-        true,
-        true,
-        undefined,
-        checkOnly
-          ? onCheckHeaderFault &&
-              ((error) => {
-                onCheckHeaderFault(error);
-                checkHeaderFailed = true;
-              })
-          : onBeforeUpdateFault,
-        verifiedHeader,
-        onWriteReferenceFault,
-        !!retainedRemoval,
-      );
-    } finally {
-      closePreviewScope?.();
-    }
+    header = yield* prepareWriteSteps(
+      db,
+      rules,
+      { ...ctx, table: headerTable },
+      'update',
+      {
+        definitionRevision: revision,
+        values: headerInput,
+        key: current.header.key,
+        revision: current.header.revision,
+      },
+      header.scope,
+      {},
+      true,
+      true,
+      true,
+      undefined,
+      checkOnly
+        ? onCheckHeaderFault &&
+            ((error) => {
+              onCheckHeaderFault(error);
+              checkHeaderFailed = true;
+            })
+        : onBeforeUpdateFault,
+      verifiedHeader,
+      onWriteReferenceFault,
+      !!retainedRemoval,
+    );
     for (const [source, refusal] of removalRefusals)
       rules.setFieldError(refusal.scope, source, refusal.message);
     validateEntry(header);
