@@ -294,7 +294,6 @@ The borrowed XF000 list guest rule `session.getNextNumber('PLAIN'); session.setN
 | O01 Playwright, `--workers=1` | ON 7/17 passed; OFF 17/17 passed. Rows 406/407 and 408/414 pass ON; remaining ON failures are rows 409–413 and 415–419 at the first failures above. |
 | Prompt Playwright, `--workers=1` | ON 3/4 passed; OFF 4/4 passed. Row 562 passes in both modes; supplemental `prompt.spec.ts:175` fails only ON at the protected-key alert assertion `:337`. |
 | Guard recorder for these full-file runs | Not enabled for the current ON/OFF Playwright commands; this run adds no guard-hit count. |
-
 ### Latest bounded audit: physical rows 218/219 and U2 760
 
 This section supersedes earlier row-218 logout mappings and the `7da5e319`/`2d795548` ledger counts. Physical CSV rows were re-read from `.orchestration/s12c/browser-classification.csv` before updating ownership.
@@ -332,5 +331,35 @@ The force-host switch was implemented only as a temporary local test hook in `ap
 | `filter-history.spec.ts` containing file | ON 2/3 (physical row 218 fails at line 65; rows 219 and the third test pass); OFF 3/3. The second tab's actual alert was `有効版を確認しています。有効版を再確認編集へ戻る`, not the expected busy-screen message. |
 | U2 row 760, focused test | ON fails at the unchanged audit assertion (`not authorized` instead of `audit unavailable`); OFF 1/1 passed. |
 | Clean-source `npm run build` after removing the force-host hook | `✓ built in 3.67s`; `✔ Build complete in 1793ms`; exit 0. Raw log: `.scratch/s12e-row218-760-clean-build.log`. |
-| Final `npm run check` after this record/test update | `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. |
-| `git diff --check` | Exit 0; no output. |
+| Pre-merge `npm run check` (before the three later remote prompt commits) | `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. |
+| Pre-merge `git diff --check` | Exit 0; no output. |
+
+### Prompt conversion boundary and recorder follow-up
+
+At matching baseline `7da5e319`, the workspace prompt conversion catch logged the nonscalar `CODE` error and continued the list without unwinding child SQL. The boundary reproduction had the prompt child call a nested XF000 writer that inserted `CHILD`, then return `CODE: { candidate: 'invalid' }`. After conversion rejection, a fresh parent-list query for `CHILD` returned one row (`expected ... length 0 but got 1`), showing that successful child return left SQL pending in the parent owner's transaction. The successful borrow return goes through `#returnBorrow`/`coordinator.retire`, which returns the borrow without settling that transaction; the normal XF100 selection close calls `#commit` for a non-99 return code.
+
+The fix scopes the existing borrowed prompt invocation with the coordinator SAVEPOINT boundary. Conversion rejection aborts that scope and retains the submitted unsent filters as `filterDraft`; successful conversion and routed close finish the scope. Boundary tests cover a pending child write removed by rejection, a pending parent `PARENT` write still visible afterward, and a child `instance.commit()` receipt (`commits > 0`) with `CHILD` still visible after conversion rejection. The operation still uses one borrow; the catch does not synthesize a dispatch, receipt, or parent map.
+
+The switch-OFF counterpart in `ScriptExecution` saves `selectionFilterDraft`, opens `boundary()` before the prompt invocation, and calls `endBoundary(attempt, true)` on conversion failure. The existing `application-prompt.test.ts` mapping-error case verifies the retained draft, offered page, and parent VM; that focused OFF case passed. The pinned Java Driver source was not present in this checkout, so no direct upstream Java citation is claimed; the OFF implementation and its regression are the checked compatibility baseline.
+
+Fresh ON validation used the matching build (`✔ Build complete in 2022ms`) and the owner-close recorder preload for the O01/prompt files with `--workers=1`: **21 cases, 10 passed, 11 failed, 0 guard events**. The recorder subscribed and the Playwright web-server inherited the exported variables; no event file was created. O01 was 7/17 ON and prompt was 3/4 ON. The failures remain the previously recorded retained XF110/XF310/backup/restore assertions and the separate protected-key prompt assertion; no assertion was weakened. OFF 21/21 and the prior 245 storage-test evidence remain valid and were not repeated. The focused storage boundary file passed 11 tests; `application-filter-prompt.test.ts` passed 17 tests and the OFF mapping-error case passed 1 test.
+
+This prompt-conversion note was recorded against the `2d795548` checkpoint and inherited its then-current **38 closed, 24 B, 14 A, 5 C** ledger. Its row-218/logout attribution is superseded by the physical CSV audit above. The current 81-row ledger is **38 closed, 25 B, 14 A, 4 C**; rows 754–756 still have the direct-record Evaluator / WorkspaceImage policy dependency documented earlier, and U2 row 760 still has the trigger-policy dependency above.
+
+Follow-up review found that a successful new list search updated `lastQuery` but left the rejected prompt's `filterDraft` in place. A pre-fix regression searched for valid row `A` (one result and the new `lastQuery` were present) but still observed the old unsent draft. The search now clears `filterDraft` only after a successful non-continuation read; failed searches and pagination do not clear it. The expanded boundary test verifies the new query values become authoritative and the stale draft is absent.
+
+### Later remote prompt-exchange commits
+
+While this bounded audit was in progress, `origin/devin/s12e-flip` advanced from `2d795548c15476b7588ee66550e0d8b4d8fbb849` to `c840f864e0d503d082ca6be2085f61ea685bed25`. These commits were all authored and committed by Devin AI `<158243242+devin-ai-integration[bot]@users.noreply.github.com>`:
+
+| Full hash | Subject | Changed inputs and scoped evidence |
+| --- | --- | --- |
+| `bf1de1419ad623019e2f3e963e7b56d31f69a4c3` | `fix(storage): roll back rejected borrowed prompts` | `application-execution.ts`, `application-workspace-execution.ts`, and `application-prompt-exchange.test.ts`; adds a nested prompt cancellation boundary and rollback/receipt cases. Fresh post-merge focused run includes these cases. |
+| `376c3e145ebd1c17d1212f810b7ea7f37f158e03` | `docs: record prompt rollback and guard evidence` | Documentation only. |
+| `c840f864e0d503d082ca6be2085f61ea685bed25` | `fix(storage): reset borrowed prompt draft after search` | Adds `filterDraft` reset after a successful non-continuation search and a regression in `application-prompt-exchange.test.ts`. The fresh post-merge focused run verifies this behavior. |
+
+These three commits add no new CSV row closure; row 562 was already closed at the local `2d795548` base. The merge reported one content conflict in `docs/tasks/S12e-flip.md`; the three product/test files merged without conflict, and the conflict resolution retained both the physical-row audit here and the prompt-conversion evidence above while correcting stale row-218 ledger text. No product-code conflict was silently resolved.
+
+Fresh validation of the merged prompt inputs: `application-prompt-exchange.test.ts`, `application-filter-prompt.test.ts`, and `application-prompt.test.ts` passed **3 files / 30 tests** (`.scratch/s12e-merged-prompt-tests.log`); the merged-source build passed (`✓ built in 4.05s`, `✔ Build complete in 1968ms`, `.scratch/s12e-merged-prompt-build.log`). The remote record's prior ON/OFF browser evidence remains inherited: prompt file 3/4 ON and 4/4 OFF (with row 562 passing); it was not rerun after the later search-draft reset. No new E2E failure is inferred from that inherited run. The current 81-row ledger remains 38 closed, 25 B, 14 A, and 4 C.
+
+Final merged-tree `npm run check` after this record's conflict resolution: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. `git diff --cached --check` also exited 0.

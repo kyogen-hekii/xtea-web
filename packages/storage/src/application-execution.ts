@@ -744,6 +744,7 @@ type BorrowedSelectionTurn = Readonly<{
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
   query?: SelectionQuery;
+  filterDraft?: RecordValues;
   selected?: NonNullable<ExecutionReply['selections']>;
   batchMain?: { query?: SelectionQuery; selected: NonNullable<ExecutionReply['selections']> };
   message?: string;
@@ -4541,6 +4542,7 @@ export class BorrowedXf000Execution {
     type Page = ReturnType<typeof applicationList>;
     let page: Page | undefined;
     let lastQuery: SelectionQuery | undefined;
+    let filterDraft: RecordValues | undefined;
     const searchOperations = new Set<string>();
     let nextOffset = 0;
     let diagnostic: string | undefined;
@@ -4803,6 +4805,7 @@ export class BorrowedXf000Execution {
               : {}),
           };
           lastQuery = requested;
+          if (requested.more === undefined) filterDraft = undefined;
         } catch (error) {
           if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;
@@ -4906,6 +4909,7 @@ export class BorrowedXf000Execution {
                 },
               }),
               query: lastQuery,
+              filterDraft,
               selected: selected.map(({ key, revision }) => ({ key, revision })),
               message,
               diagnostic,
@@ -4942,6 +4946,7 @@ export class BorrowedXf000Execution {
             ...JSON.parse(lastQuery?.filters ?? '{}'),
             ...(reply.values as RecordValues),
           };
+          filterDraft = current;
           const sent = {
             ...promptParameters(call, (source) => {
               const index = fn.filters.findIndex((filter) => filter.source === source);
@@ -4949,44 +4954,63 @@ export class BorrowedXf000Execution {
             }),
             RETURN_TO: fn.id,
           };
-          const child = await this.#invoke(target.id, () => sent, frame);
-          this.#authorize('dispatch', fn.id);
-          message = String(child.returnMap.RETURN_MESSAGE ?? '');
-          const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
-          rules.routeReturnTo(child.returnMap.RETURN_TO);
-          if (routed.close) return await close();
-          let mapped: RecordValues;
+          const settleExchange = this.#openCancellationScope(frame, 'selection_prompt');
+          let exchangeSettled = false;
+          const finishExchange = (discard: boolean) => {
+            if (exchangeSettled) return;
+            exchangeSettled = true;
+            settleExchange(discard);
+          };
           try {
-            mapped = promptResult(call, child.returnMap, document, target, 'non99');
-          } catch (error) {
-            message =
-              '候補の呼出を終了しました: ' +
-              (error instanceof Error ? error.message : String(error));
-            append(this.#logs, message);
-            continue;
-          }
-          const exchangedFilters = { ...current };
-          let exchanged = false;
-          for (const [index, filter] of fn.filters.entries())
-            if (
-              Object.hasOwn(mapped, filter.source) &&
-              !optionTokens(filter.options).some((option) =>
-                ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
-              )
-            ) {
-              exchangedFilters[String(index)] = mapped[filter.source]!;
-              exchanged = true;
+            const child = await this.#invoke(target.id, () => sent, frame);
+            this.#authorize('dispatch', fn.id);
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+            const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
+            rules.routeReturnTo(child.returnMap.RETURN_TO);
+            if (routed.close) {
+              finishExchange(false);
+              return await close();
             }
-          if (exchanged) {
-            selected = [];
-            await search({
-              ...(lastQuery ?? { offset: 0 }),
-              filters: JSON.stringify(exchangedFilters),
-              offset: 0,
-              more: undefined,
-              readAll: undefined,
-              refresh: randomUUID(),
-            });
+            let mapped: RecordValues;
+            try {
+              mapped = promptResult(call, child.returnMap, document, target, 'non99');
+            } catch (error) {
+              finishExchange(true);
+              filterDraft = current;
+              message =
+                '候補の呼出を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              append(this.#logs, message);
+              continue;
+            }
+            finishExchange(false);
+            filterDraft = undefined;
+            const exchangedFilters = { ...current };
+            let exchanged = false;
+            for (const [index, filter] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, filter.source) &&
+                !optionTokens(filter.options).some((option) =>
+                  ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+                )
+              ) {
+                exchangedFilters[String(index)] = mapped[filter.source]!;
+                exchanged = true;
+              }
+            if (exchanged) {
+              selected = [];
+              await search({
+                ...(lastQuery ?? { offset: 0 }),
+                filters: JSON.stringify(exchangedFilters),
+                offset: 0,
+                more: undefined,
+                readAll: undefined,
+                refresh: randomUUID(),
+              });
+            }
+          } catch (error) {
+            finishExchange(true);
+            throw error;
           }
           continue;
         }

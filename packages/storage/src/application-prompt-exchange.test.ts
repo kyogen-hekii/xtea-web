@@ -8,6 +8,73 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { promptFixture } from '../../../tests/fixtures/prompt';
 import { ProjectStore } from './index';
 
+function invalidCandidateSetup(prefix: string, childWrites = false, childCommits = false) {
+  const definition = promptFixture(prefix),
+    doc = definition.documents[0]!,
+    list = doc.functions[0]!,
+    filter = list.filters[1]!;
+  if (childWrites) delete list.attributes.DetailFunction;
+  if (childWrites)
+    list.scripts.push({
+      id: 'pending-parent-write',
+      name: 'pending parent write',
+      event: 'AR',
+      phase: 'AR()',
+      attributes: {},
+      text: `if(!instance.getVariant('parentWrite')){var op=instance.createTableOperator('Insert','${doc.tables[0]!.id}');op.addValue('TENANT','2026');op.addValue('CODE','PARENT');op.addValue('TITLE','parent write');op.execute();instance.setVariant('parentWrite',true);}`,
+    });
+  const target = newFunction(prefix + '_SCRIPT', doc.tables[0]!, 'XF000');
+  target.table = '';
+  const writer = newFunction(prefix + '_WRITE', doc.tables[0]!, 'XF000');
+  writer.table = '';
+  writer.scripts = [
+    {
+      id: 'write',
+      name: 'write',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var op=instance.createTableOperator('Insert','${doc.tables[0]!.id}');op.addValue('TENANT','2026');op.addValue('CODE','CHILD');op.addValue('TITLE','child write');op.execute();${childCommits ? 'instance.commit();' : ''}instance.returnMap.put('WRITE_RAN',true);instance.returnMap.put('RETURN_CODE','00');`,
+    },
+  ];
+  target.scripts = [
+    {
+      id: 'invalid-candidate',
+      name: 'invalid candidate',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `${childWrites ? `instance.callFunction('${writer.id}');if(instance.returnMap.get('WRITE_RAN')!==true)throw Error('child write did not run');` : ''}instance.returnMap.put('CODE',{candidate:'invalid'});`,
+    },
+  ];
+  doc.functions.push(target, writer);
+  filter.options = `PROMPT_CALL(${target.id}),PROMPT_CALL_TO_GET(CODE),PROMPT_CALL_TO_GET_TO(${filter.source})`;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bad-candidate-prompt-')));
+  const id = store.create({ name: prefix }).id;
+  store.enableSessionWorkspaceRoots();
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  store.writeApplicationRecord(id, prefix + '_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { TENANT: '2026', CODE: 'A', TITLE: 'A' },
+  });
+  const start = () =>
+    store.startExecution(
+      id,
+      list.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  return { doc, filter, id, list, reply, start, store };
+}
+
 // Caller filters no longer restrict PROMPT_CALL to XF100; all targets use invoke().
 test.each(['XF000', 'XF200', 'XF300'] as const)(
   'XF100 filter exchanges a retained %s child',
@@ -76,61 +143,171 @@ test.each(['XF000', 'XF200', 'XF300'] as const)(
 );
 
 test('workspace XF100 filter prompt keeps its pending list when child returns a nonscalar candidate', async () => {
-  const definition = promptFixture('BadCandidate'),
-    doc = definition.documents[0]!,
-    list = doc.functions[0]!;
-  const target = newFunction('BadCandidate_SCRIPT', doc.tables[0]!, 'XF000');
-  target.table = '';
-  target.scripts = [
-    {
-      id: 'invalid-candidate',
-      name: 'invalid candidate',
-      event: 'execute',
-      phase: '',
-      attributes: {},
-      text: "instance.returnMap.put('CODE',{candidate:'invalid'});",
-    },
-  ];
-  doc.functions.push(target);
-  const filter = list.filters[1]!;
-  filter.options = `PROMPT_CALL(${target.id}),PROMPT_CALL_TO_GET(CODE),PROMPT_CALL_TO_GET_TO(${filter.source})`;
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bad-candidate-prompt-')));
-  const id = store.create({ name: 'Invalid prompt result' }).id;
-  store.enableSessionWorkspaceRoots();
-  store.saveApplication(id, 0, definition);
-  store.applyApplication(id, 1, doc.id);
-  store.writeApplicationRecord(id, 'BadCandidate_PROJECT_EDIT', 'create', {
-    definitionRevision: 1,
-    values: { TENANT: '2026', CODE: 'A', TITLE: 'A' },
-  });
-  const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
-    store.replyExecution(
-      id,
-      state.id,
-      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
-      'owner',
-    );
+  const f = invalidCandidateSetup('BadCandidate');
   try {
-    let state = await store.startExecution(
-      id,
-      list.id,
-      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      'owner',
-    );
+    let state = await f.start();
     expect(state.pending?.dialog.kind, state.error).toBe('selection');
-    state = await reply(state, {
+    state = await f.reply(state, {
       action: 'selectionPrompt',
-      source: filter.source,
+      source: f.filter.source,
       values: { '0': '2026', '1': 'A' },
     });
     expect(state.status, state.error).toBe('waiting');
     expect(state.pending?.dialog.kind).toBe('selection');
     if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
-    expect(state.pending.dialog.functionId).toBe(list.id);
+    expect(state.pending.dialog.functionId).toBe(f.list.id);
     expect(state.pending.dialog.message).toContain('候補の呼出を終了しました');
-    await store.cancelExecution(id, state.id, 'owner');
+    await f.store.cancelExecution(f.id, state.id, 'owner');
   } finally {
-    await store.closeExecutions();
+    await f.store.closeExecutions();
+  }
+});
+
+test('workspace XF100 invalid prompt result preserves unsent filters across list remount', async () => {
+  const f = invalidCandidateSetup('BadCandidateDraft');
+  try {
+    let state = await f.start();
+    const filters = JSON.stringify({ '0': '2026', '1': 'searched' });
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc', filters },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(filters);
+    state = await f.reply(state, {
+      action: 'selectionPrompt',
+      source: f.filter.source,
+      values: { '0': '2026', '1': 'unsent draft' },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
+    expect(state.pending.dialog.lastQuery?.filters).toBe(filters);
+    const searchedFilters = JSON.stringify({ '0': '2026', '1': 'A' });
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc', filters: searchedFilters },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(1);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(searchedFilters);
+    expect(state.pending.dialog.filterDraft).toBeUndefined();
+    await f.reply(state, { cancel: true });
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test('workspace XF100 invalid prompt result rolls back child SQL before normal list close', async () => {
+  const f = invalidCandidateSetup('BadCandidateWrite', true);
+  try {
+    let state = await f.start();
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'A' }),
+      },
+    });
+    state = await f.reply(state, {
+      action: 'selectionPrompt',
+      source: f.filter.source,
+      values: { '0': '2026', '1': 'A' },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.message).toContain('候補の呼出を終了しました');
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'CHILD' }),
+      },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(0);
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'PARENT' }),
+      },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(1);
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'A' }),
+      },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    const offered = state.pending.dialog.page?.records[0];
+    if (!offered) throw new Error('The normal close requires an offered row.');
+    state = await f.reply(state, {
+      selection: { key: offered.key, revision: offered.revision },
+    });
+    expect(state.status, state.error).toBe('completed');
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
+test('workspace prompt rejection preserves data committed by its child before conversion', async () => {
+  const f = invalidCandidateSetup('BadCandidateCommittedWrite', true, true);
+  try {
+    let state = await f.start();
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'A' }),
+      },
+    });
+    state = await f.reply(state, {
+      action: 'selectionPrompt',
+      source: f.filter.source,
+      values: { '0': '2026', '1': 'A' },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.message).toContain('候補の呼出を終了しました');
+    expect(state.commits).toBeGreaterThan(0);
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'CHILD' }),
+      },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(1);
+    const offered = state.pending.dialog.page!.records[0]!;
+    state = await f.reply(state, {
+      selection: { key: offered.key, revision: offered.revision },
+    });
+    expect(state.status, state.error).toBe('completed');
+  } finally {
+    await f.store.closeExecutions();
   }
 });
 
