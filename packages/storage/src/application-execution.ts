@@ -4842,7 +4842,8 @@ export class BorrowedXf000Execution {
           for (const row of page?.records ?? [])
             if (liveOffer(row)) offers.set(rowKey(row.key), row);
           if (
-            mode === 'single' &&
+            mode !== 'multiple' &&
+            mode !== 'none' &&
             fn.attributes.ProcessRowIfOnlyOne === 'T' &&
             page?.records.length === 1 &&
             !page.hasMore
@@ -4850,10 +4851,10 @@ export class BorrowedXf000Execution {
             const readRow = page.records[0]!;
             // Native automatic selection consumes the row produced by this read
             // before accepting any browser input. AR may have updated its version.
-            if (!deferAuto && this.#options.retainInitialSelectionFault)
+            if (mode === 'single' && !deferAuto && this.#options.retainInitialSelectionFault)
               return await close(readRow);
             const row = offers.get(rowKey(readRow.key));
-            if (row && !deferAuto) return await close(row);
+            if (row && mode === 'single' && !deferAuto) return await close(row);
             if (row) autoSelection = { key: row.key, revision: row.revision };
           }
           if (!shown && !initialReadFault) {
