@@ -5,11 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectStore } from './index';
 import { callLifetimeFixture } from '../../../tests/fixtures/call-lifetime';
+import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { openDatabase } from './sqlite';
+import { physicalTable, quoteIdentifier } from './application-store';
 import type { ExecutionReply, ExecutionState, ScriptParameters } from '@xtea/model';
 
 function setup(
   prefix: string,
   configure?: (fixture: ReturnType<typeof callLifetimeFixture>) => void,
+  workspaceEnabled = false,
 ) {
   const f = callLifetimeFixture(prefix);
   configure?.(f);
@@ -17,6 +21,7 @@ function setup(
   const id = store.create({ name: prefix }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
+  if (workspaceEnabled) store.enableSessionWorkspaceRoots();
   store.writeApplicationRecord(
     id,
     f.form.id,
@@ -54,6 +59,100 @@ function setup(
       .sort();
   return { f, store, id, start, reply, rows };
 }
+
+function seedNumberControl(store: ProjectStore, id: string, documentId: string, tableId: string) {
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  try {
+    db.prepare(
+      `INSERT INTO ${quoteIdentifier(physicalTable(db, documentId, tableId))} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,9,8,'N','F')`,
+    ).run('PLAIN'.padEnd(16));
+  } finally {
+    db.close();
+  }
+}
+
+function currentNumber(store: ProjectStore, id: string, documentId: string, tableId: string) {
+  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+  try {
+    return db
+      .prepare(
+        `SELECT NRCURRENT FROM ${quoteIdentifier(physicalTable(db, documentId, tableId))} WHERE IDNUMBER=?`,
+      )
+      .get('PLAIN'.padEnd(16))?.NRCURRENT;
+  } finally {
+    db.close();
+  }
+}
+
+test('retained XF200 creates plain records without a NumberingTable', async () => {
+  for (const workspaceEnabled of [false, true]) {
+    const { f, store, id, start, reply } = setup(
+      'PlainRecord' + (workspaceEnabled ? 'On' : 'Off'),
+      undefined,
+      workspaceEnabled,
+    );
+    const state = await start(f.controller.id, {});
+    expect(state.pending?.dialog.kind).toBe('input');
+    const record = await reply(state, { values: { '0': 'plain form' } });
+    expect(record.pending?.dialog.kind).toBe('record');
+    const written = await reply(record, {
+      action: 'save',
+      values: { [f.log.id + '.ID']: 'B', [f.log.id + '.TEXT']: 'plain form' },
+    });
+    expect(written.status, written.error).toBe('completed');
+    if (written.status === 'failed') throw new Error(written.error);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    try {
+      expect(
+        db
+          .prepare(
+            `SELECT ID,TEXT FROM ${quoteIdentifier(physicalTable(db, f.document.id, f.log.id))} WHERE ID='B'`,
+          )
+          .get(),
+      ).toEqual({ ID: 'B', TEXT: 'plain form' });
+    } finally {
+      db.close();
+    }
+    await store.closeExecutions();
+  }
+});
+
+test('retained XF200 rules can reach Session numbering callbacks', async () => {
+  for (const workspaceEnabled of [false, true]) {
+    const prefix = 'BorrowedNumbers' + (workspaceEnabled ? 'On' : 'Off');
+    let controlId = '';
+    const { f, store, id, start, reply } = setup(
+      prefix,
+      (fixture) => {
+        const numbering = numberingFixture(prefix + '_Numbering');
+        controlId = numbering.numbers.id;
+        fixture.document.tables.push(numbering.numbers);
+        fixture.document.attributes.NumberingTable = controlId;
+        fixture.child.scripts.push(
+          fixture.script(
+            'BC',
+            '',
+            "session.setNextNumber('PLAIN',43); session.getNextNumber('PLAIN');",
+          ),
+        );
+      },
+      workspaceEnabled,
+    );
+    seedNumberControl(store, id, f.document.id, controlId);
+    let state = await start(f.controller.id, {});
+    expect(state.status, state.error).toBe('waiting');
+    state = await reply(state, { values: { '0': 'answer' } });
+    expect(state.pending?.dialog.kind).toBe('record');
+    state = await reply(state, {
+      action: 'save',
+      values: { [f.log.id + '.ID']: 'B', [f.log.id + '.TEXT']: 'numbered child' },
+    });
+    expect(Number(currentNumber(store, id, f.document.id, controlId))).toBe(44);
+    expect(state.status, state.error).toBe('completed');
+    if (state.status === 'failed') throw new Error(state.error);
+    await store.closeExecutions();
+  }
+});
 
 test('ordinary record CALL retains mode, draft, field, oldValue and variant through input, nested child and recovery', async () => {
   for (const prefix of ['AlphaLifetime', 'DifferentLifetime']) {

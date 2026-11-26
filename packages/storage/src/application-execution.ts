@@ -4509,6 +4509,7 @@ export class BorrowedXf000Execution {
         withView,
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
+        sessionNumbers: this.#options.sessionNumbers,
         independent: this.#independentFor(frame),
         takeDispatchError: () => {
           const error = dispatchError;

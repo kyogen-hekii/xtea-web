@@ -272,6 +272,8 @@ export const borrowedRuleSessionMethods = [
   'setAttribute',
   'getSessionID',
   'getFunctionName',
+  'getNextNumber',
+  'setNextNumber',
   ...regulatedSessionMethods,
   'getUserID',
   'getUserName',
