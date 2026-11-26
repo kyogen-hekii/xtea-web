@@ -306,7 +306,7 @@ This section supersedes earlier row-218 logout mappings and the `7da5e319`/`2d79
 
 For row 760, `WorkspaceImage` accepts only `(main, identity, runtime)` (`sqlite-workspace-image.ts:222–247`), and `SqliteSessionWorkspace` constructs it directly without a fault hook (`sqlite-session-workspace.ts:171, 272, 305`). `checkMergeTable` rejects any trigger on the target table (`sqlite-workspace-image.ts:185–209`, trigger check at 206); `#installCounters` catches that rejection and leaves `xtea_app_history` out of `#checked` (`:267–273`). The workspace write policy then denies the main-table insert because the table is not checked (`:320–338`), before SQLite can execute `broken_audit` at `table-operator-reads.spec.ts:516–517`. No supported seam can produce the same trigger error through the switched host without admitting the trigger-bearing table or bypassing this policy. The audit assertion and the source-proven visibility oracle remain unchanged. The exact remaining dependency is a policy-supported audit-failure injection owned by WorkspaceImage; no broad port is implemented.
 
-**Current 81-row ledger:** 38 closed, 25 reassigned to B, 14 to A, and 4 still C (`754–756, U2 760`). The B set is `151, 155, 218, 232, 409–413, 415–419, 554–555, 676, 679, 682, 693–695, 698–699, 752`; each is a concrete retained-screen/report boundary. The A set remains `367–373, 675, 678, 681, 684, 686, 688, 690`. The 55-row discovery subset is unchanged at 22 closed, 7 A, 23 B, and 3 C (`754–756`); row 218 is in the earlier 18-row subset, not the 55-row subset. No rows 754–756 were changed.
+**Current 81-row ledger:** 38 closed, 25 reassigned to B, 14 to A, and 4 still C (`754–756, U2 760`). The B set is `151, 155, 218, 232, 409–413, 415–419, 554–555, 676, 679, 682, 693–695, 698–699, 752`; each is a concrete retained-screen/report boundary. The A set remains `367–373, 675, 678, 681, 684, 686, 688, 690`. The 55-row discovery subset is unchanged at 22 closed, 7 A, 23 B, and 3 C (`754–756`); row 218 is in the earlier 18-row subset, not the 55-row subset. The four C-open rows remain workspace-port dependencies, not completions: 754–756 require a supported generated-write port for the direct XF200 owner/nested scope, while 760 requires a supported WorkspaceImage audit-fault seam. No rows 754–756 were changed.
 
 ### Incoming remote commit audit
 
@@ -366,4 +366,19 @@ These three commits add no new CSV row closure; row 562 was already closed at th
 
 Fresh validation of the merged prompt inputs: `application-prompt-exchange.test.ts`, `application-filter-prompt.test.ts`, and `application-prompt.test.ts` passed **3 files / 30 tests** (`.scratch/s12e-merged-prompt-tests.log`); the merged-source build passed (`✓ built in 4.05s`, `✔ Build complete in 1968ms`, `.scratch/s12e-merged-prompt-build.log`). The remote record's prior ON/OFF browser evidence remains inherited: prompt file 3/4 ON and 4/4 OFF (with row 562 passing); it was not rerun after the later search-draft reset. No new E2E failure is inferred from that inherited run. The current 81-row ledger remains 38 closed, 25 B, 14 A, and 4 C.
 
-Final merged-tree `npm run check` after this record's conflict resolution: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. `git diff --cached --check` also exited 0.
+Earlier merged-tree `npm run check` before this final prompt verification: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. `git diff --cached --check` also exited 0.
+
+### Final user-requested prompt.spec.ts verification
+
+For this local-only run, `apps/server/src/app.ts:createApp` temporarily used the exact force hook `if (process.env.XTEA_S12_FORCE_HOST === '1' && !store.sessionWorkspaceRootsEnabled) store.enableSessionWorkspaceRoots();`; `start.ts` was not changed. The hook was removed before the final check and push. After build, `prompt.spec.ts --workers=1` ran with the absolute `owner-close-guard-recorder.mjs` preload and separate ON/OFF `XTEA_S12_GUARD_LOG` files.
+
+| Run | Result |
+| --- | --- |
+| Prompt ON | 3/4 passed. Row-562/U4 case at line 365 passed. The known supplemental definition-driven case at line 175 still fails at line 338: expected `変更できないキー項目` alert was not found. |
+| Prompt OFF | 4/4 passed, including row 562. |
+| Owner-close guard recorder | 0 events ON; 0 events OFF. The recorder was loaded by absolute `NODE_OPTIONS=--import=file:///.../tests/fixtures/owner-close-guard-recorder.mjs`; each run used a separate log. |
+| Build before these runs | `✓ built in 3.64s`; `✔ Build complete in 1765ms`; exit 0. |
+
+The filter-history evidence remains ON 2/3 and OFF 3/3 (physical row 218 is the known B-screen failure; the physical row-219 logout test passes after its setup fix). U2 row 760 remains ON-failing at the unchanged audit assertion and OFF 1/1; that test was not rerun in this prompt-only verification. The prompt verification adds no guard events and does not change the four C-open workspace-port dependencies.
+
+Final `npm run check` after removing the temporary `createApp` override: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. The override, recorder preload, and any diagnostic trace are absent from the final product diff.
