@@ -4332,6 +4332,7 @@ export class BorrowedXf000Execution {
     let dispatchError: NativeFunctionDispatchError | undefined;
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
     let errorReader: QuickJSHandle | undefined;
+    let protectedRead: QuickJSHandle | undefined;
     const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
       if (checkpointRetired()) {
         (result.error ?? result.value).dispose();
@@ -4343,6 +4344,11 @@ export class BorrowedXf000Execution {
       }
       if (!result.error) return result.value;
       using error = result.error;
+      if (protectedRead) {
+        using match = vm.unwrapResult(vm.callFunction(protectedRead, vm.undefined, error));
+        if (vm.typeof(match) === 'string')
+          throw this.#terminal(new ProtectedFieldReadError(vm.getString(match)));
+      }
       const detail = errorReader && readGuestError(vm, errorReader, error);
       if (detail?.name === 'InternalError' || Date.now() > deadline)
         throw new RuleVMError(detail?.message ?? 'スクリプトエンジンを中断しました。');
@@ -4548,6 +4554,20 @@ export class BorrowedXf000Execution {
                   : undefined;
               try {
                 return wire(nativeEvaluator.request(input));
+              } catch (error) {
+                if (isTerminalHostError(error) || !(error instanceof ProtectedFieldReadError))
+                  throw error;
+                const exception = vm.newError(error.message);
+                try {
+                  using message = vm.newString(error.message);
+                  vm.unwrapResult(
+                    vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+                  ).dispose();
+                  return { error: exception };
+                } catch (registrationError) {
+                  exception.dispose();
+                  throw registrationError;
+                }
               } finally {
                 release?.();
               }
@@ -4824,6 +4844,7 @@ export class BorrowedXf000Execution {
         },
       );
       errorReader = command('errorReader');
+      protectedRead = command('protectedRead');
       if (console) {
         for (;;) {
           const releasing = !console.visible && !modalReturned;
@@ -4992,6 +5013,7 @@ export class BorrowedXf000Execution {
         evaluators?.close();
       } finally {
         errorReader?.dispose();
+        protectedRead?.dispose();
         boot?.close?.dispose();
         boot?.command.dispose();
         vm.dispose();
