@@ -71,6 +71,27 @@ temporary host override is absent from the correction commit and from
 `app.ts`/`start.ts` at this checkpoint; it will be re-added only for forced-ON
 BYTEA tracing and removed before that group's commit.
 
+Rows 381–382 remain unresolved. The original forced-ON chooser failure came
+from the fixture mutating the base `data.sqlite3` after the primary tab had
+already seeded records through `/records`. The runtime test fixture sends that
+same tab identity on `page.request` and browser requests; in ON mode the seed
+path opens a Session workspace before the test's direct SQL update. The
+sanitized trace shows the retained header SELECT returning null from its
+in-memory workspace view (`PRAGMA database_list` has an empty `main.file`),
+while switch-OFF reads the updated base file. The E2E setup now uses a fresh
+tab only under the local forced-ON environment, after the direct fixture
+update; switch-OFF setup and assertions are unchanged. With that setup, the
+ON header SELECT returns a non-null value and both cases progress past the
+chooser, but the current first failure is the unchanged rejected-save
+assertion at `native-binary-aggregate.spec.ts:202`: expected `commits: 0`,
+received `commits: 4` (the run returns code 99). Forced-ON result: 0/2 pass.
+Forced-OFF result with the conditional setup: 2/2 pass. Guard recorder count:
+0 events in each E2E run; the existing positive control recorded 6 events in
+`application-owner-close.test.ts` (24/24). No BYTEA product fix or assertion
+change has been made. Evidence logs: `bytea-focused-on-fresh-tab.log`,
+`bytea-header-on-fresh-tab-trace.jsonl`, and
+`bytea-final-off-conditional.log` under `.orchestration/s12e-retained/`.
+
 The first forced-ON option attempt happened before rebuilding the dist server
 after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
 That stale-bundle run observed 0 side rows and later 409 list-cap errors after
@@ -458,7 +479,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
+| 381–382 | Open — latest ON first failure is commit count | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases. The initial ON chooser failure was caused by the test's base-file BYTEA update occurring after the same tab opened a Session workspace; a fresh tab only in forced-ON setup makes the retained SELECT read the injected value. Both ON cases now reach the late rejected save and fail the unchanged `commits: 0` assertion with `commits: 4`; OFF is 2/2. Exact receipt/checkpoint provenance for those four commits is still under investigation. No assertion changed and no product fix is proven. |
 | 451–453 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including ordinary check/decline/failure. The 4c imported/native input-refusal, explicit-child, and recovery matrix passes 6/6 after epoch-aware scope settlement. |
 | 456–458 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including atomic/common-child check/decline/failure. The same 4c epoch matrix passes 6/6. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
