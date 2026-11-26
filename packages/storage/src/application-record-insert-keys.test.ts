@@ -2954,6 +2954,95 @@ else {if(T_FLOAT_NBSP.getValue()!==1.24)throw Error('Numeric NBSP FLOAT getter m
 );
 
 test.each([false, true])(
+  '4704381258: fixed numeric selector getters parse their codes like the INSERT Map (imported=%s; XF200.java:2896,3136–3153)',
+  async (imported) => {
+    const h = createHarness('U7FixedSelectorNumericCodes' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const infinity = virtual(
+        makeField('INF', 'Infinity', 'DOUBLE', 15, false, 2),
+        'BOOLEAN(Infinity;1)',
+      );
+      const exponent = virtual(
+        makeField('EXP', 'Exponent', 'DOUBLE', 15, false, 2),
+        'BOOLEAN(1e3;1)',
+      );
+      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), infinity, exponent];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'ac',
+          'AC',
+          `const inf=T_INF.getValue(),exp=T_EXP.getValue();if(inf!==Infinity||exp!==1000)throw Error('fixed numeric selector getter mismatch');instance.returnMap.put('AC_INF',inf);instance.returnMap.put('AC_EXP',exp);`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;INF;EXP';
+      addScreenField(form, table, 'INF');
+      addScreenField(form, table, 'EXP');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const initial = await h.start('FORM');
+      const choices = keyComboDialog(initial).choices;
+      const infinity = choices['T.INF']!.items[0]!.value;
+      const exponent = choices['T.EXP']!.items[0]!.value;
+      expect(infinity).toBe('Infinity');
+      expect(exponent).toBe('1e3');
+      const done = await h.reply(initial, {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.INF': infinity, 'T.EXP': exponent },
+        recordChoiceItems: { 'T.INF': 0, 'T.EXP': 0 },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result?.AC_INF).toBe(done.result?.INF);
+      expect(done.result?.EXP).toBe(1000);
+      expect(done.result?.AC_EXP).toBe(done.result?.EXP);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  '4704381375: EDIT-loaded DOUBLE keeps its numeric origin when BU adds a dynamic list (imported=%s; XFUtility.java:179–209,302–355,1056–1098)',
+  async (imported) => {
+    const h = createHarness('U7LoadedDoubleValueList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 7),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bu',
+          'BU',
+          `T_AMOUNT.setValueList(['1e-7','0']);instance.returnMap.put('BU_AMOUNT',T_AMOUNT.getValue());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'AMOUNT');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('T', { ID: '1', AMOUNT: '1e-7' });
+      const original = h.rows('T')[0]!.AMOUNT;
+      const edit = await h.start('FORM', { INSTANCE_MODE: 'EDIT', 'T.ID': '1' });
+      const saved = await h.reply(edit, { action: 'save', values: { 'T.ID': '1' } });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result?.BU_AMOUNT).toBe(1e-7);
+      expect(h.rows('T')[0]!.AMOUNT).toBe(original);
+      expect(Number(h.rows('T')[0]!.AMOUNT)).toBe(1e-7);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 8: an out-of-window FYEAR browser value uses the native blank-item setter (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
   async (imported) => {
     const h = createHarness('U7FYearHttp' + imported, imported, (doc) => {
