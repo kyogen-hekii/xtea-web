@@ -1,4 +1,5 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
+import type { ModelTable } from '@xtea/model';
 
 const accounting = new WeakMap<DatabaseSync, () => bigint>();
 export function bindWorkspaceAccounting(db: DatabaseSync, count: () => bigint) {
@@ -18,15 +19,43 @@ export type NativeAccess = <T>(
   untracked: boolean,
 ) => T;
 
-// Exact host probes only. These inspect connection-local state or the binding
-// catalog already checked at merge. Never infer metadata from a SQL prefix.
+export const workspaceReadDependency = Symbol('workspace read dependency');
+type WorkspaceRead = <T>(
+  table: ModelTable,
+  where: string,
+  params: SQLInputValue[],
+  operation: () => T,
+) => T;
+
+export function withWorkspaceReadDependency<T>(
+  db: DatabaseSync,
+  table: ModelTable,
+  where: string,
+  params: SQLInputValue[],
+  operation: () => T,
+) {
+  const track = (db as DatabaseSync & { [workspaceReadDependency]?: WorkspaceRead })[
+    workspaceReadDependency
+  ];
+  return track ? track(table, where, params, operation) : operation();
+}
+
+// Exact host writes only. Version rows are validated per key; history is append-only.
 const fixedMetadata = new Set([
   'PRAGMA database_list',
   'PRAGMA function_list',
   'PRAGMA data_version',
+  'PRAGMA page_count',
+  'PRAGMA page_size',
+  'SELECT total_changes() AS n',
   'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
   'SELECT physical,definition FROM xtea_table_bindings WHERE document = ? AND table_id = ?',
+  'SELECT definition FROM xtea_table_bindings WHERE document=? AND table_id=?',
+  "SELECT 1 FROM sqlite_schema WHERE name='xtea_sql_context_versions'",
+  "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?",
   "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+  'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+  'INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)',
 ]);
 
 /** Trusted host SQL only. Statements and lazy iterators carry the borrow too. No method
@@ -84,8 +113,10 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
         if (Object.hasOwn(extras, name)) return Reflect.get(extras, name);
         switch (name) {
           case 'prepare':
-            return (sql: string) =>
-              wrapStatement(run((db) => db.prepare(sql), !fixedMetadata.has(sql)));
+            return (sql: string) => {
+              const untracked = !fixedMetadata.has(sql);
+              return wrapStatement(run((db) => db.prepare(sql), untracked));
+            };
           case 'exec':
             return (sql: string) => run((db) => db.exec(sql), true);
           case 'isTransaction':

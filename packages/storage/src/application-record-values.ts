@@ -30,6 +30,7 @@ import {
   compileReferencePredicate,
   inspectReferencePredicate,
 } from './application-reference-predicate';
+import { withWorkspaceReadDependency } from './sqlite-workspace-view';
 
 /** Shared value and referential checks for screen writes and script evaluators. */
 export function fail(message: string, field?: string): never {
@@ -210,15 +211,14 @@ export function validateUniqueKeys(
           Object.fromEntries(primaryKey(table).map((id) => [id, before[id] ?? null])),
         )
       : null;
-    const duplicate = db
-      .prepare(
-        'SELECT 1 FROM ' +
-          from +
-          ' WHERE ' +
-          where +
-          (exclude ? ' AND NOT (' + exclude.sql + ')' : ''),
-      )
-      .get(...key.fields.map((id) => bind(table, id, values[id]!)), ...(exclude?.params ?? []));
+    const params = [
+      ...key.fields.map((id) => bind(table, id, values[id]!)),
+      ...(exclude?.params ?? []),
+    ];
+    const predicate = ' WHERE ' + where + (exclude ? ' AND NOT (' + exclude.sql + ')' : '');
+    const duplicate = withWorkspaceReadDependency(db, table, predicate, params, () =>
+      db.prepare('SELECT 1 FROM ' + from + predicate).get(...params),
+    );
     if (duplicate) throw new FieldValidationError('キーが重複しています。', key.fields[0]);
   }
 }
@@ -365,24 +365,29 @@ export function validateReferences(
       }
     }
     const predicate = compileReferencePredicate(db, target, reference, document);
-    if (
-      reference.attributes.Optional !== 'T' &&
-      !db
-        .prepare(
-          'SELECT 1 FROM ' +
-            referenceTable(db, document, target) +
-            ' AS ' +
-            quote(FIXED_WHERE_ALIAS) +
-            ' WHERE ' +
-            targetKeys.map((id) => quote(id) + ' = ?').join(' AND ') +
-            (predicate.sql ? ' AND ' + predicate.sql : ''),
-        )
-        .get(...params, ...predicate.params)
-    )
-      throw new FieldValidationError(
-        '参照先の' + target.name + 'が見つかりません。',
-        reference.fields[0],
-      );
+    if (reference.attributes.Optional !== 'T') {
+      const where = targetKeys.map((id) => quote(id) + ' = ?').join(' AND ');
+      const read = () =>
+        db
+          .prepare(
+            'SELECT 1 FROM ' +
+              referenceTable(db, document, target) +
+              ' AS ' +
+              quote(FIXED_WHERE_ALIAS) +
+              ' WHERE ' +
+              where +
+              (predicate.sql ? ' AND ' + predicate.sql : ''),
+          )
+          .get(...params, ...predicate.params);
+      const found = target.attributes.DB
+        ? read()
+        : withWorkspaceReadDependency(db, target, ' WHERE ' + where, params, read);
+      if (!found)
+        throw new FieldValidationError(
+          '参照先の' + target.name + 'が見つかりません。',
+          reference.fields[0],
+        );
+    }
   }
 }
 

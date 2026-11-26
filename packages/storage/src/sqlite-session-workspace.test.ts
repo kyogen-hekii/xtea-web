@@ -17,7 +17,11 @@ import {
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
-import { executeWorkspaceOperator, type WorkspaceOperator } from './sqlite-workspace-image';
+import {
+  executeWorkspaceOperator,
+  type SqliteWorkspaceView,
+  type WorkspaceOperator,
+} from './sqlite-workspace-image';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -764,7 +768,7 @@ test('F9 nested savepoint abort preserves an independent system-variant reservat
   expect(events()).toHaveLength(1);
 });
 
-test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
+test.each(['disjoint', 'same-key', 'phantom', 'untracked', 'scope-abort'] as const)(
   'F10 tracked manual facade: %s dependency',
   (scenario) => {
     const { a, db, path, data, physical, receipts } = setup();
@@ -804,6 +808,16 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
           VALUE: 'two',
         });
       });
+    if (scenario === 'scope-abort')
+      coordinator.manual(owner, (view) => {
+        const workspaceView = view as SqliteWorkspaceView;
+        workspaceView.scope('savepoint', 'dependency');
+        expect(executeWorkspaceOperator(view, op('select', 2))).toMatchObject([
+          { ID: '2', VALUE: 'two' },
+        ]);
+        workspaceView.scope('rollback-to', 'dependency');
+        workspaceView.scope('release', 'dependency');
+      });
     if (scenario === 'phantom') expect(manual(op('count', 7))).toBe(0);
     expect(manual(op('update', 1, 'manual'))).toBe(1);
     const peer =
@@ -812,7 +826,7 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
         : op('update', scenario === 'same-key' ? 1 : 2, 'independent');
     expect(runIndependent.execute(runIndependent.issue(), peer, () => {})).toBe(1);
     const outcome = coordinator.checkpoint(owner, 'save', explicit);
-    if (scenario === 'disjoint') {
+    if (scenario === 'disjoint' || scenario === 'scope-abort') {
       expect(kind(outcome, 'committed').receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
       expect(data()).toEqual([
         { ID: 1, VALUE: 'manual' },

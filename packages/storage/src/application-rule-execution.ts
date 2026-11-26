@@ -230,6 +230,7 @@ type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
     suspendRecordCommit?: true;
+    directRecordStatements?: OperatorStatementTurn;
     notice?: (text: string) => void;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
     reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
@@ -1010,10 +1011,13 @@ export class RuleExecution {
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
+    const directEvaluatorTurn =
+      ownerType === 'XF200' ? this.syncRead?.directRecordStatements : undefined;
     // A report has a registered, pinned owner view just like the SubList.
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
+        directEvaluatorTurn ||
         (ownerType === 'XF200' && this.syncRead?.suspendRecordCommit) ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
@@ -1039,8 +1043,9 @@ export class RuleExecution {
               !this.terminalHostFailure &&
               !this.vmFailure &&
               !!this.recoverBatchEvaluatorInsert?.(message),
-            this.statementTurn,
+            directEvaluatorTurn ?? this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
+            !!directEvaluatorTurn,
             this.syncRead?.notice,
             this.syncRead?.reserveEvaluatorNumbers,
           );
@@ -4044,6 +4049,7 @@ export function directRecordRules(
     undefined,
     {
       suspendRecordCommit: true,
+      directRecordStatements: turn,
       notice: log,
       withView,
       classify: (view, request) =>
@@ -4053,17 +4059,21 @@ export function directRecordRules(
         }),
       execute: (request) =>
         withView((view) => {
-          const release = bindOperatorStatementTurn(view, turn);
+          const release =
+            operatorStatementTurn(view) === turn
+              ? undefined
+              : bindOperatorStatementTurn(view, turn);
           try {
-            const workspaceResult = executeWorkspaceOperator(view, {
+            const tracked = executeWorkspaceOperator(view, {
               input: request,
               functionId,
               statement: { notice: log },
             });
-            if (workspaceResult !== undefined) return workspaceResult;
-            return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
+            return (
+              tracked ?? dispatchTableOperator(view, document, request, functionId, () => {}, turn)
+            );
           } finally {
-            release();
+            release?.();
           }
         }),
       control: () => {
