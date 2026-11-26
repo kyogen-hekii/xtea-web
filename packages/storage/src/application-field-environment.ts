@@ -289,11 +289,10 @@ export const fieldEnvironment = `
   };
   const __comboCode= (value)=>({__proto__:null,value,code:value});
   const __validYearMonth=text=>/^\\d{4}(?:0[1-9]|1[0-2])$/.test(text);
-  const __assignInsertKeyCombo=(cell,combo,value,resultSet=false)=> {
+  const __assignInsertKeyCombo=(cell,combo,value,resultSet=false,fromSetter=false)=> {
     // XF200:2868–2912 passes primary row text to the component, not through
     // XFUtility's numeric adapter; only literal (nonnumeric) DB text is trimmed.
     const input=resultSet ? cell.detailNumeric() ? String(value ?? '') : cell.detailTrim(value ?? '')
-      : combo.kind==='mseq' ? value==null ? '' : String(value)
       : __insertKeySetterText(cell,value);
     if(input===undefined) { combo.selected=undefined; return false; }
     let item;
@@ -304,7 +303,10 @@ export const fieldEnvironment = `
       // Integer.parseInt (no trim of its own) selects month index or 0 on a parse error.
       const digits=__javaDigits(input), number=/^[-+]?\\d+$/.test(digits) ? Number(digits) : 0;
       const index=number>=-2147483648 && number<=2147483647 ? number : 0;
-      item=combo.items[index];
+      if(index<0 || index>=combo.items.length) {
+        if(fromSetter) __mseqSetterFailure(JSON.stringify({source:cell.alias+'.'+cell.definition.id,message:'MSEQ component selection index is out of range.'}));
+        item=undefined;
+      } else item=combo.items[index];
     } else {
       const text=cell.detailTrim(input);
       if(combo.kind==='fyear')
@@ -435,7 +437,7 @@ export const fieldEnvironment = `
         else this.promptCodeValue=String(value);
       }
       const combo=__weakMapGet(__insertKeyCombos,this);
-      if(!(combo && __assignInsertKeyCombo(this,combo,value))) {
+      if(!(combo && __assignInsertKeyCombo(this,combo,value,false,true))) {
         this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }

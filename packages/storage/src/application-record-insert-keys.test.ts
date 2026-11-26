@@ -2231,7 +2231,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 5: SELECT parses Unicode MSEQ argument digits like Integer.parseInt (imported=%s; XF200.java:1185–1208; XFUtility.java:6254–6261)',
+  'U7 row 5: MSEQ arguments convert by basic type before component selection (imported=%s; XF200.java:1185–1208; XFUtility.java:179–209,6254–6261)',
   async (imported) => {
     const h = createHarness('U7MseqUnicodeArgument' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -2244,8 +2244,8 @@ test.each([false, true])(
     });
     try {
       for (const [SEQ, LABEL] of [
-        ['1', 'wrong'],
-        ['2', 'selected by Unicode argument'],
+        ['0', 'selected by INTEGER conversion'],
+        ['2', 'wrong'],
       ] as const)
         h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
           definitionRevision: 1,
@@ -2254,7 +2254,42 @@ test.each([false, true])(
       const waiting = await h.start('FORM', { SEQ: '٢' });
       expect(keyComboDialog(waiting)).toMatchObject({
         mode: 'DISPLAY',
-        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by Unicode argument' },
+        values: {
+          'T.SEQ': '0',
+          'T.LABEL': 'selected by INTEGER conversion',
+        },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: CHAR MSEQ arguments retain Java Unicode-digit parsing (imported=%s; XF200.java:1185–1208; XFUtility.java:179–209,6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqTextArgument' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'CHAR', 4, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['0', 'wrong'],
+        ['2', 'selected by CHAR conversion'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '٢' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by CHAR conversion' },
       });
     } finally {
       await h.close();
@@ -2303,7 +2338,7 @@ test.each([false, true])(
       seq.attributes.TypeOptions = 'MSEQ';
       table.fields = [seq, newField('LABEL', 'Label')];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
-      table.scripts = [script('br', 'BR', `T_SEQ.setValue('42');`)];
+      table.scripts = [script('br', 'BR', `T_SEQ.setValue('42');T_SEQ.setValue('2');`)];
       doc.tables.push(table);
       doc.functions.push(newFunction('FORM', table, 'XF200'));
     });
@@ -2319,6 +2354,7 @@ test.each([false, true])(
       const failed = await h.start('FORM', { SEQ: '1' });
       expect(failed.status).toBe('failed');
       expect(failed.pending).toBeUndefined();
+      expect(failed.error).toContain('MSEQ component selection index is out of range.');
       expect(h.rows('T')).toHaveLength(2);
     } finally {
       await h.close();
@@ -2327,7 +2363,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 5: SELECT reads Unicode MSEQ component state after the argument and BR setter (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:6234–6261)',
+  'U7 row 5: SELECT reads the INTEGER MSEQ value converted from Unicode by BR (imported=%s; XF200.java:1185–1212,4076–4123; XFUtility.java:179–209,6234–6261)',
   async (imported) => {
     const h = createHarness('U7MseqSelectBr' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -2341,8 +2377,8 @@ test.each([false, true])(
     });
     try {
       for (const [SEQ, LABEL] of [
-        ['1', 'first'],
-        ['2', 'selected by BR'],
+        ['0', 'selected by BR basic conversion'],
+        ['2', 'wrong'],
       ] as const)
         h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
           definitionRevision: 1,
@@ -2351,7 +2387,7 @@ test.each([false, true])(
       const waiting = await h.start('FORM', { SEQ: '1' });
       expect(keyComboDialog(waiting)).toMatchObject({
         mode: 'DISPLAY',
-        values: { 'T.SEQ': '2', 'T.LABEL': 'selected by BR' },
+        values: { 'T.SEQ': '0', 'T.LABEL': 'selected by BR basic conversion' },
       });
     } finally {
       await h.close();

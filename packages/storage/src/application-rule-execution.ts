@@ -1104,6 +1104,11 @@ export class RuleExecution {
       this.rememberHostFailure(failure);
       throw failure;
     });
+    bridge('__mseqSetterFailure', (input: { source: string; message: string }) => {
+      const failure = terminalHostError(new StorageError(input.message, 422, input.source));
+      this.rememberHostFailure(failure);
+      throw failure;
+    });
     bridge(
       '__scriptedReferenceListAssignment',
       (input: {
