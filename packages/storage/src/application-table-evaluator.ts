@@ -370,7 +370,9 @@ export class TableEvaluators {
           functionId: this.functionId,
           literalValues: true,
           rawRows: true,
-          ...(turn ? { statement: { notice: turn.notice ?? (() => {}) } } : {}),
+          ...(turn
+            ? { statement: { notice: turn.notice ?? this.statementNotice ?? (() => {}) } }
+            : {}),
         })
       : undefined;
     const rows =
@@ -1186,7 +1188,12 @@ export class TableEvaluators {
               offset: 0,
             })
           : -1;
-      const writeKey = keyCondition(table, values);
+      const writeKey = keyCondition(
+        table,
+        Object.fromEntries(
+          primaryKey(table).map((id) => [id, values[id] ?? null]),
+        ) as RecordValues,
+      );
       const recordRejection = () =>
         withWorkspaceReadDependency(this.db, table, ' WHERE ' + writeKey.sql, writeKey.params, () =>
           this.withGeneratedStatementTurn(reject),
@@ -1264,7 +1271,9 @@ export class TableEvaluators {
           input: request,
           functionId: this.functionId,
           statement: this.statementTurn
-            ? { notice: this.statementTurn.notice ?? (() => {}) }
+            ? {
+                notice: this.statementTurn.notice ?? this.statementNotice ?? (() => {}),
+              }
             : this.statementNotice
               ? { notice: this.statementNotice }
               : undefined,

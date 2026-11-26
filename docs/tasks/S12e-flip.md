@@ -651,3 +651,25 @@ The earlier correction attempt ran `sqlite-session-workspace.test.ts` (38/38), a
 | Focused rows 754–756, switch forced ON after build | `tests/e2e/table-evaluator.spec.ts:404–484` | 0/3 passed. Unique and foreign-key cases returned 409 `checkpoint-conflict` (expected 201); VARCHAR case returned 422 `レコードのキーを確認してください。` (expected 201). No containing-file ON/OFF rerun because the focused cases did not pass. |
 
 `npm run build` passed before the focused run (`✔ Build complete in 1790ms`; extraction verified). The temporary force-host hook was removed immediately afterward. The guard recorder file was not created, so this run provides no reliable guard-hit count. No code or unit-test change was made on the c89 tip; the separate 422 trigger remained untraced at that point.
+
+### Exact-key revision and safe Evaluator bridge continuation
+
+Fetched `origin/devin/s12e-flip` at `1d60a82a`, inspected its source/test diff, and normally merged it as `a8aaa29d`. The only merge conflict was this record; the prior row-754 SQL transition diagnosis and the incoming Evaluator AUTO_NUMBER reservation work were both retained. The incoming source added the owner-authorized `reserveEvaluatorNumbers` callback through `ProjectStore`, `ApplicationSessionWorkspaces`, and the shared `SqliteSessionWorkspacePort.#reserveNumbers` path, plus a direct XF200 rollback/no-key-reuse browser case. No source conflict remains.
+
+| Change | Consumer path | Required coverage |
+| --- | --- | --- |
+| Route `revision()` token reads through `readWorkspaceVersion()`, preserving the cached SQL fallback | Direct XF200 `/records` reads and the normal list cursor | Row 754 forced ON; same-key version conflict still rejected; direct consumers OFF. |
+| Preserve host notice fallback when a coordinated statement turn has no `notice`; pass only primary-key fields to the VARCHAR rejection dependency | Direct XF200 `TableEvaluator` generated rejection | Rows 754–756 forced ON; the existing generated-rejection unit selection. |
+| Keep generated DML and cancellation on the existing coordinator/WorkspaceImage scope | Direct Evaluator generated writes and rollback | Targeted scope-abort receipt survival and overlapping-version tests in `sqlite-session-workspace.test.ts`. |
+| Route direct Evaluator AUTO_NUMBER through the existing owner reservation journal | Direct XF200 `TableEvaluator.insert()` against a table with AUTO_NUMBER | The new direct-Evaluator rollback/no-key-reuse case in `table-evaluator.spec.ts`, ON and OFF. |
+
+The c89 focused browser evidence is historical: rows 754–755 returned 409 and row 756 returned 422 at the unchanged 201 assertion.
+
+| Post-merge focused stage | Result |
+| --- | --- |
+| Row 754, forced ON | 1/1 passed (6.1s), unchanged 201/feedback/data assertions. |
+| Rows 755–756 plus direct Evaluator AUTO_NUMBER rollback/no-reuse regression, forced ON | 3/3 passed (6.5s). |
+| Owner/scope/conflict regressions | `sqlite-session-workspace.test.ts` plus `application-transaction-coordinator.test.ts`: 2 files, 61/61 passed. This includes rejection of an overlapping version mutation and preservation of an unrelated independent receipt after owner-scope abort. |
+| Owner-close guard for focused browser cases | The server-side recorder subscriber was confirmed active (`ownerCloseRecorderLoaded: true`); both forced-ON runs produced no guard-log entries. |
+
+The first row-754 browser attempt did not reach the test: the custom server listened on 4391 while the imported base Playwright config still targeted 4318 (`ECONNREFUSED 127.0.0.1:4318`). Setting `XTEA_E2E_PORT=4391` aligned the test client, server health URL, and Origin; the unchanged row-754 case then passed. No product code or assertion was changed for this harness error. Rows remain open until the ordered containing-file ON/OFF, direct-consumer OFF, build/browser, and final-check stages finish.
