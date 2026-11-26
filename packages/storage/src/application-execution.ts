@@ -6022,8 +6022,10 @@ export class BorrowedXf000Execution {
               try {
                 return wire(nativeEvaluator.request(input));
               } catch (error) {
-                if (isTerminalHostError(error) || !(error instanceof ProtectedFieldReadError))
-                  throw error;
+                if (isTerminalHostError(error)) throw error;
+                if (error instanceof ReadOnlySubDbWrite)
+                  return { error: vm.newError(error.message) };
+                if (!(error instanceof ProtectedFieldReadError)) throw error;
                 const exception = vm.newError(error.message);
                 try {
                   using message = vm.newString(error.message);
