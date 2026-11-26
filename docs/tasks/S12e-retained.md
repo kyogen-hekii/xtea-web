@@ -712,6 +712,7 @@ separate RuleExecution adapter. No alternate matcher was tried.
 | Retained CHECK preview scope | BorrowedXf000Execution.#beginAggregateCheckPreview → AggregateFrame.validateRetainedCheck → prepareHeader / RuleExecution TableOperator and TableEvaluator dispatch | ordinary then atomic/common-child CHECK in option-dialog.spec.ts; existing 4c CHECK transaction tests in application-frame-transactions.test.ts |
 | OUTPUT warning state | Legacy ScriptExecution.outputExcel appends warnings through appendLog; workspace RuntimeExecution.outputExcel deduplicates with recordOutputWarnings then calls #set | application-list-actions.test.ts retained OUTPUT test retains stale-step/source/client assertions and checks the precise warning, sequence, pending, and commit delta |
 | Staged retained deletion undo | AggregateEditor.toggleRemoval stages the undo locally after an approved existing-row deletion; it does not re-dispatch the private removal presenter | AggregateEditor-race.test.tsx:176, visible “削除を取り消す” changes back to “行を削除” without another remove request |
+| Retained selection filter drafts through child replies | ScriptLauncher sends `values: filters`; WorkspaceExecution.#present carries them into BorrowedSelectionReply, and BorrowedXf000Execution.#selection merges only offered filter indices into `lastQuery` before dispatch. Child parameters remain definition-derived. | `application-list-actions.test.ts` roots-enabled button/link cases preserve `filters` after child return and make the child reject a leaked filter parameter |
 
 Pre-epoch scope validation: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). At `application-frame-transactions.test.ts:2527`, the broad savepoint discarded the later `NOTE` write B from the input-refusal child path. This run is superseded by the epoch-aware WIP below; rows 451–453 and 456–458 remain open.
 
@@ -741,3 +742,22 @@ force-push occurred.
 - Final merged-tree `npm run check`, override absent: `Found 0 errors and 18
   warnings in 1566 files`, exit 0. Log:
   `.orchestration/s12e-retained/current-merged-check-postmerge.log`.
+
+### Findings 4–5 focused follow-up
+
+- Finding 4 reproduced before the fix: clicking the visible undo for an
+  existing retained row staged as `delete` left it deleted. The fix keeps
+  retained approval for non-deleted rows and lets an existing staged delete
+  toggle locally back to `update`; its regression verifies no second removal
+  request. `AggregateEditor-race.test.tsx`: 10/10 passed.
+- Finding 5 reproduced before the fix: both roots-enabled button and link
+  returns yielded `lastQuery: { offset: 0 }` instead of the changed filter.
+  The fix carries the filter values through the workspace adapter and records
+  them in `lastQuery`; the child test also rejects receiving filter index `0`
+  as a parameter. Focused button/link cases: 2/2 passed; containing
+  `application-list-actions.test.ts`: 101/101 passed; legacy filter-preservation
+  case: 1/1 passed.
+- These focused fixes do not change the assigned-row ledger or claim additional
+  rows closed. No broad browser run or visual verification was performed.
+- Final `npm run check`, after formatting the changed storage source/test files:
+  `Found 0 errors and 18 warnings in 1566 files (301ms, 8 threads)`, exit 0.
