@@ -6,7 +6,7 @@ Base: `b35ea779dc2aa3fdd29a459c11efab215a6addba` (`origin/task/s12b-compose`). B
 
 **CSV ownership audit:** The accessible inventory contains 44 unique physical IDs with `Owner=Flip`. After the current ON rerun, their per-row dispositions are 17 closed, 9 reassigned to B, 14 to A, and 4 C-open; none is unmapped. T1's aggregate says “46 unobserved Flip,” but its raw run artifacts are unavailable. U2 rows 759 and 761 are separately listed as not rerun and may explain the arithmetic difference of two; that is an inference, not verified membership in T1's aggregate. Row 449 also appears in T1's not-rerun list but now has a fresh ON pass; U2 row 760 was separately rechecked and fails ON. The verified inventory count is 44 Flip IDs; exact historical membership of the aggregate 46 remains unresolved.
 
-The S12c CSV has 766 data rows, including 517 `Flip`, 10 `U2`, and one `W7` row (528 target rows). S12d T1 reports **173 closed / 67 remaining or unverified / 288 deferred**, with an aggregate of **46 unobserved cases**. Rejoining the accessible row lists and prior targeted dispositions to physical CSV IDs yields **173 closed / 280 explicitly deferred / 75 residual candidates**: 31 rows have prior observed/open evidence and 44 are not named in the accessible observed-row tables. The 44 Flip IDs are verified from the CSV; U2 759/761 provide a plausible arithmetic explanation for 46, not proof of the original aggregate's membership. The remaining eight-candidate difference in T1's aggregate counts cannot be reconstructed without the referenced raw `.orchestration/s12d-t1-flip/` artifacts.
+The S12c CSV has 766 data rows, including 517 `Flip`, 10 `U2`, and one `W7` row (528 target rows). S12d T1 reports **173 closed / 67 remaining or unverified / 288 deferred**, with an aggregate of **46 unobserved cases**. Rejoining the accessible row lists and prior targeted dispositions to physical CSV IDs yields **173 closed / 280 explicitly deferred / 75 residual candidates**: 31 rows have prior observed/open evidence and 44 are not named in the accessible observed-row tables. The only available classification CSV is the S12c inventory, not S12d's run `verdict.csv`; `.orchestration/s12d-t1-flip/` and its chunk/result artifacts are absent. U2 rows 759/761 may explain the arithmetic difference of two, but their membership in T1's aggregate cannot be proven; the remaining eight-candidate difference also cannot be reconstructed without the missing artifacts.
 
 ### Residual candidate ledger (physical CSV row IDs)
 
@@ -622,7 +622,7 @@ No assertion in the rejection cases was weakened, removed, or retargeted. The fo
 | Reconciliation browser cases | `prompt.spec.ts` U4 passed 1/1 ON and 1/1 OFF. `numbering.spec.ts` timed out in both modes before the numbering UI at line 51 while waiting for the `画面・ルールを設計` link; no numbering assertion was reached. Guard logs 0. |
 | Build | Build with the temporary force hook, before focused ON Playwright, completed successfully in 1827ms (`extractionVerified: true`, 302 files). Final build after hook removal and the optional reservation-type fix: `✔ Build complete in 1981ms`, `extractionVerified: true`, 302 files. |
 
-The raw `.orchestration/s12d-t1-flip/` artifacts are still absent from the accessible checkout/home search. The source record reports 46 unobserved Flip cases while the available row list identifies 44; without the original row IDs or raw CSV/JSON, the two missing IDs cannot be resolved without guessing. No other row disposition changed: the 81-row ledger remains 39 closed, 25 reassigned to B, 14 reassigned to A, and 3 C-open (754–756); row 232 remains with Area B. The 55-row discovery subset remains 22 closed, 23 B, 7 A, and 3 C-open.
+The raw `.orchestration/s12d-t1-flip/` artifacts are still absent from the accessible checkout/home search. The source record reports 46 unobserved Flip cases while the available row list identifies 44; without the original run `verdict.csv`, chunk results, or their row IDs, the two missing IDs cannot be resolved without guessing. The 81-row ledger is now 42 closed, 25 reassigned to B, 14 reassigned to A, and 0 C-open; row 232 remains with Area B. The 55-row discovery subset is 25 closed, 23 B, 7 A, and 0 C-open.
 
 ### Local pre-merge WIP checkpoint — rows 754–756 remain C-open
 
@@ -643,7 +643,7 @@ The local WIP also added a dedicated workspace table-info capability after an ea
 
 The prior key trace records the independent Session divergence at `RuleStatement_Rows/["3"]`; it was outside the workspace's tracked `RuleStatement_Rows` rows 1 and 4 and `EvaluatedRows/["7"]`. A fresh SQL diagnostic in `persistWriteSteps` captured the exact borrowed host writes to `xtea_app_versions` (per-key version upsert) and `xtea_app_history` (append-only receipt). The view now recognizes only these exact statements; per-key version validation and ordinary conflict checks remain, with no broad-validation clear. This alone did not resolve the row: after builds passed, the focused forced-ON case still returned HTTP 409 `checkpoint-conflict` rather than 201 on both post-change attempts. The latest failing output is `Expected: 201 / Received: 409`. A guard-recorder file was missing, so guard-hit count is unknown. The remaining untracked operation / source of broad validation is not yet identified; no evidence shows the row-3 metadata overlaps a tracked dependency.
 
-The correction attempt was followed by `sqlite-session-workspace.test.ts` (38/38 passed), a clean-source build (`✔ Build complete in 2216ms`, extraction verified), and `npm run check` (all 1632 files formatted; 0 errors, 17 warnings). These checks do not close row 754: the forced-ON browser case still returned 409. Rows 755–756 and the containing-file ON/OFF and direct-consumer OFF sets remain unrun. The fail-closed guard remains in `application-rule-execution.ts`; the temporary force-host hook and dependency diagnostics are absent. This unresolved WIP is checkpointed fail-closed; no switch bypass is included.
+The earlier correction attempt ran `sqlite-session-workspace.test.ts` (38/38), a clean-source build (`✔ Build complete in 2216ms`, extraction verified), and `npm run check` (0 errors, 17 warnings). It still returned 409 on row 754. A one-case trace then captured the broad-validation transition at `application-runtime.ts:409–412`: the untracked statement was `SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?`, called from `revision()` → `record()` → `persistWriteSteps` at line 6874. Tracked predicates were `EvaluatedRows/["7"]` and `RuleStatement_Rows/["4"]`; the tracked version read was `EvaluatedRows/["7"]`; local version writes were `RuleStatement_Rows/["1"]` and `["4"]`. `RuleStatement_Rows/["3"]` was absent. The trace therefore identified an unrelated row-3 change being surfaced by broad `xtea_app_versions` validation. The smallest proposed correction was to route `revision()` through `readWorkspaceVersion()`, retaining the non-workspace SQL fallback and exact key conflict checks. That correction had not yet been applied at this historical checkpoint.
 
 ### Bounded recheck on merged tip c89ef4db
 
@@ -654,7 +654,7 @@ The correction attempt was followed by `sqlite-session-workspace.test.ts` (38/38
 
 `npm run build` passed before the focused run (`✔ Build complete in 1790ms`; extraction verified). The temporary force-host hook was removed immediately afterward. The guard recorder file was not created, so this run provides no reliable guard-hit count. No code or unit-test change was made; the local WIP stash was not reapplied. The 409 dependency on the merged path and the separate 422 response remain untraced.
 
-### Bounded U2/startup and Flip discovery verification
+### Pre-merge bounded U2/startup and Flip discovery verification (46394b27)
 
 The seven containing files were rerun with workers=1, excluding rows 754–756. The CSV verifies 44 unique unobserved `Owner=Flip` physical IDs. Rows 752–753 were in this selection, 754–756 were intentionally excluded, and the other 39 (`367–374, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715`) were outside these files; their existing row-level or grouped evidence/owner entries above remain the evidence for them, not a fresh rerun (rows 367–373 are assigned to A; row 374 is closed by the earlier 18-row ON run). The verified 44-row disposition is 17 closed / 9 B / 14 A / 4 C (`753–756`). The 81-row assigned ledger is 37 closed / 25 B / 14 A / 5 C (`753–756`, U2 `760`); the 55-row discovery subset is 21 closed / 23 B / 7 A / 4 C (`753–756`).
 
@@ -679,3 +679,59 @@ The CSV audit verifies 44 Flip IDs; U2 759/761 may explain the two-row arithmeti
 | --- | --- |
 | `npm run check` | Failed with `error: Formatting issues found`; `packages/storage/src/sqlite-workspace-image.ts (1ms)`; `Found formatting issues in 1 file (619ms, 8 threads)`. This file is unchanged by this step. Exit 1; `node tools/check-e2e-sync.mjs` was not reached. |
 | `git diff --check` | Exit 0. |
+
+### Remote a41ee9c2 record: Exact-key revision and safe Evaluator bridge continuation
+
+Fetched `origin/devin/s12e-flip` at `1d60a82a`, inspected its source/test diff, and normally merged it as `a8aaa29d`. The only merge conflict was this record; the prior row-754 SQL transition diagnosis and the incoming Evaluator AUTO_NUMBER reservation work were both retained. The incoming source added the owner-authorized `reserveEvaluatorNumbers` callback through `ProjectStore`, `ApplicationSessionWorkspaces`, and the shared `SqliteSessionWorkspacePort.#reserveNumbers` path, plus a direct XF200 rollback/no-key-reuse browser case. No source conflict remains.
+
+| Change | Consumer path | Required coverage |
+| --- | --- | --- |
+| Route `revision()` token reads through `readWorkspaceVersion()`, preserving the cached SQL fallback | Direct XF200 `/records` reads and the normal list cursor | Row 754 forced ON; same-key version conflict still rejected; direct consumers OFF. |
+| Preserve host notice fallback when a coordinated statement turn has no `notice`; pass only primary-key fields to the VARCHAR rejection dependency | Direct XF200 `TableEvaluator` generated rejection | Rows 754–756 forced ON; the existing generated-rejection unit selection. |
+| Keep generated DML and cancellation on the existing coordinator/WorkspaceImage scope | Direct Evaluator generated writes and rollback | Targeted scope-abort receipt survival and overlapping-version tests in `sqlite-session-workspace.test.ts`. |
+| Route direct Evaluator AUTO_NUMBER through the existing owner reservation journal | Direct XF200 `TableEvaluator.insert()` against a table with AUTO_NUMBER | The new direct-Evaluator rollback/no-key-reuse case in `table-evaluator.spec.ts`, ON and OFF. |
+
+The c89 focused browser evidence is historical: rows 754–755 returned 409 and row 756 returned 422 at the unchanged 201 assertion.
+
+| Post-merge focused stage | Result |
+| --- | --- |
+| Row 754, forced ON | 1/1 passed (6.1s), unchanged 201/feedback/data assertions. |
+| Rows 755–756 plus direct Evaluator AUTO_NUMBER rollback/no-reuse regression, forced ON | 3/3 passed (6.5s). |
+| Owner/scope/conflict regressions | `sqlite-session-workspace.test.ts` plus `application-transaction-coordinator.test.ts`: 2 files, 61/61 passed. This includes rejection of an overlapping version mutation and preservation of an unrelated independent receipt after owner-scope abort. |
+| Owner-close guard for focused browser cases | The server-side recorder subscriber was confirmed active (`ownerCloseRecorderLoaded: true`); both forced-ON runs produced no guard-log entries. |
+
+
+The first row-754 browser attempt did not reach the test: the custom server listened on 4391 while the imported base Playwright config still targeted 4318 (`ECONNREFUSED 127.0.0.1:4318`). Setting `XTEA_E2E_PORT=4391` aligned the test client, server health URL, and Origin; the unchanged row-754 case then passed. No product code or assertion was changed for this harness error.
+
+### Fresh Evaluator rejection verification
+
+| Change | Consumer | Test / disposition |
+| --- | --- | --- |
+| Read post-save versions through `readWorkspaceVersion()` while retaining the prepared token statement; use the statement-notice fallback and primary-key-only rejection key | `revision()` and `TableEvaluators` for direct-record XF200 operations | Unchanged rows 754–756 passed 3/3 forced ON; mapped Evaluator INSERT passed 1/1. The statement notice reached the expected `-1`/wait behavior, and the reply committed the separate Session row and receipt. |
+| Pass the existing `appendLog` notice into the coordinated XF000 `TableEvaluators` instance | `BorrowedXf000Execution` and mapped Evaluator INSERT | Unchanged mapped case passed after the fix; this closes the prior SQL-constraint notice failure. |
+| Narrow a rejected INSERT to verified plain-BINARY unique-index predicates only when a matching conflicting row is observed; otherwise retain full-table validation | `WorkspaceImage.execute()` and direct XF000 writes | The mapped case passed with independent row 3, while the existing matching unique row remains the predicate dependency. No dependency is dropped for unsupported index shapes or other rejection classes. |
+| Focused forced-ON acceptance cases | `tests/e2e/table-evaluator.spec.ts` | Build before Playwright passed (`✔ Build complete in 2578ms`, extraction verified, 302 files); mapped INSERT plus rows 754–756 passed 4/4, guard log 0 lines. |
+| Containing browser file, ON/OFF | `tests/e2e/table-evaluator.spec.ts` | ON: 10/11 passed; sole failure is the existing I04 `Remote evaluator wait` dialog locator at line 94. OFF: 11/11 passed. Guard logs: 0 lines in both modes. |
+| Direct consumers, OFF | `application-execution.test.ts`, `application-runtime-integration.test.ts`, `application-table-evaluator.test.ts`, `application-rule-execution.test.ts`, `sqlite-session-workspace.test.ts` | After merging `2ef043e`, 5/5 files and 157/157 tests passed, including the new same-key version-conflict and independent-receipt scope tests. |
+| Build before merged containing-file Playwright | Server build with the local force-host hook | `✔ Build complete in 1996ms`; extraction verified; 302 files. |
+| Clean-source build after local force-host removal | Server build | `✔ Build complete in 1788ms`; extraction verified; 302 files. The force-host override and trace instrumentation are absent from the worktree. |
+| Final repository check | `npm run check` and `git diff --check` | `Found 0 errors and 17 warnings in 1566 files (274ms, 8 threads)`; diff check passed with no output. |
+
+Rows 754–756 are closed; no assertions changed. Latest area ledger is 42 closed, 25 reassigned to B, 14 to A, 0 C-open. Guard hits for the focused rejection cases and containing-file runs were zero. The original direct AUTO_NUMBER regression still passes in the containing file, but the separate CONTROL-read → reservation self-conflict finding has not been reproduced by a case that reads CONTROL first. The 46/44 discovery count remains unresolved for the specific missing-artifact reason above. `numbering.spec.ts` still has its historical pre-assertion timeout waiting for the design link; setup diagnosis is pending. Row 232 remains B-owned. No whole suite or `npm run gate` was run.
+
+### Independent recheck on 063b9046
+
+The remote advancement from 2ef043e0 was inspected and fast-forward merged. Its source change preserves precise conflict checks for matching plain-BINARY unique-index predicates on rejected inserts, keeps full-table validation for unsupported index shapes, and passes the borrowed XF000 Evaluator's existing log callback. The mapped Evaluator unique-insert failure now passes without changing its assertion.
+
+| Step | Current result |
+| --- | --- |
+| Focused forced-ON Evaluator cases | `table-evaluator.spec.ts`: 5/5 passed (mapped insert, rows 754–756, and AUTO_NUMBER rollback/no-reuse). |
+| Owner/scope/conflict unit tests | `sqlite-session-workspace.test.ts` and `application-transaction-coordinator.test.ts`: 2 files / 61 tests passed, including overlapping-version rejection and unrelated receipt survival on scope abort. |
+| Containing Evaluator file | ON: 10/11 passed; sole failure is I04's missing `Remote evaluator wait` dialog at line 216. OFF: 11/11 passed. The test's earlier focused response capture reported `サブDB: READ: SQLiteファイルが割り当てられていません。`; the latest full run did not recapture the response. This is a server-side SubDB binding/owner-path failure, not a B UI failure. No SubDB or UI behavior was changed. |
+| SubDB explicit rows 719–721 | `subdb-apply.spec.ts`: 2/2 passed ON and 2/2 passed OFF. |
+| U2 716 | The `S12b U2 retains ACT and replays authorized owner and Session SQL through HTTP` case passed in the containing file ON and OFF runs. |
+| Explicit row 232 | Focused header/detail case: ON fails at the unchanged `header-detail.spec.ts:92` assertion (`別の画面` expected, `Not committed; pending work retained` received); OFF passes 1/1. It remains assigned to Area B; no B UI code changed. |
+| Direct consumers OFF | Five affected files passed 157/157. Including `application-sync-read-owner.test.ts`, the six-file selection was 219/223: the same four pre-existing terminal unported-numbering/file expectation failures (62/66 in that file) recorded against baseline `37028727d02d46aaa7a4d5f19e40734d30c553b6`. |
+| Build | With the temporary force-host hook enabled for the built E2E server: `✔ Build complete in 1815ms`, `extractionVerified: true`. The hook was removed afterward. |
+
+The standard built-server Playwright runs did not create a guard log file, so this recheck alone cannot verify recorder activation. Earlier focused runs using the diagnostic source-server confirmed the recorder subscriber active and no guard events for rows 754–756; no guard bypass was added. Row 760 was not rerun in this group; its prior source-backed ON/OFF evidence remains the current disposition.

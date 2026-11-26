@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
-import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
+import {
+  DatabaseSync,
+  constants,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync,
+} from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
@@ -198,11 +204,12 @@ export function readWorkspaceVersion(
   document: string,
   tableId: string,
   recordKey: string,
+  tokenStatement?: StatementSync,
 ) {
   const read = (db as Partial<SqliteWorkspaceView>)[versionRead];
   return read
     ? read(document, tableId, recordKey)
-    : db.prepare(versionSql).get(document, tableId, recordKey)?.token;
+    : (tokenStatement ?? db.prepare(versionSql)).get(document, tableId, recordKey)?.token;
 }
 
 export function workspaceColumnExists(db: DatabaseSync, physical: string, column: string) {
@@ -532,18 +539,18 @@ export class WorkspaceImage {
       },
       {
         execute,
-         [trackedOperator]: execute,
-         [generatedWrite]: <T>(physical: string, run: () => T) => {
-           check();
-            if (target || !this.#scopes.length)
-              throw new Error('Workspace generated write requires an active scope.');
-            target = physical;
-           try {
-              return run();
-            } finally {
-              target = undefined;
-           }
-         },
+        [trackedOperator]: execute,
+        [generatedWrite]: <T>(physical: string, run: () => T) => {
+          check();
+          if (target || !this.#scopes.length)
+            throw new Error('Workspace generated write requires an active scope.');
+          target = physical;
+          try {
+            return run();
+          } finally {
+            target = undefined;
+          }
+        },
         [workspaceReadDependency]: <T>(
           table: ModelTable,
           where: string,
@@ -603,6 +610,44 @@ export class WorkspaceImage {
       throw new Error('SQLite rolled back the private workspace transaction.');
   }
 
+  #uniqueInsertDependencies(
+    table: ModelTable,
+    values: OperatorRequest['values'],
+  ): Predicate[] | undefined {
+    if (!values) return;
+    const physical = physicalTable(this.local, this.identity.definitionId, table.id);
+    const dependencies: Predicate[] = [];
+    for (const index of rows(this.local, 'PRAGMA index_list(' + q(physical) + ')')) {
+      if (Number(index.unique) !== 1) continue;
+      if (Number(index.partial) !== 0 || typeof index.name !== 'string') return;
+      const columns = rows(this.local, 'PRAGMA index_xinfo(' + q(index.name) + ')')
+        .filter(({ key }) => Number(key) === 1)
+        .sort((left, right) => Number(left.seqno) - Number(right.seqno));
+      if (
+        !columns.length ||
+        columns.some(({ name, coll }) => typeof name !== 'string' || coll !== 'BINARY')
+      )
+        return;
+      const fields = columns.map(({ name }) => table.fields.find((field) => field.id === name));
+      if (fields.some((field) => !field || field.virtual || !Object.hasOwn(values, field.id)))
+        return;
+      const indexValues = fields.map((field) => values[field!.id]);
+      if (indexValues.some((value) => value !== null && typeof value !== 'string')) return;
+      const params = fields.map((field, index) =>
+        boundValue(table, field!.id, indexValues[index] as string | null),
+      );
+      if (params.some((value) => value === null)) continue;
+      const where = columns.map(({ name }) => q(String(name)) + ' = ?').join(' AND ');
+      if (
+        this.local
+          .prepare('SELECT 1 FROM ' + q(physical) + ' WHERE ' + where + ' LIMIT 1')
+          .get(...params)
+      )
+        dependencies.push({ table, where: ' WHERE ' + where, params });
+    }
+    return dependencies.length ? dependencies : undefined;
+  }
+
   execute(command: WorkspaceOperator, generatedTarget?: string) {
     let observed = false;
     const observedTables = new Set<string>();
@@ -626,9 +671,18 @@ export class WorkspaceImage {
             execute,
           )
         : execute();
-      // A rejection can depend on a row outside the authored predicate (e.g.
-      // a uniqueness collision). Do not claim single-table predicate evidence.
-      if (result === -1) for (const table of observedTables) this.#fullTables.add(table);
+      if (result === -1)
+        for (const id of observedTables) {
+          const table = this.document.tables.find(({ id: tableId }) => tableId === id);
+          const dependencies =
+            id === command.input.table &&
+            command.input.operation.toLowerCase() === 'insert' &&
+            table
+              ? this.#uniqueInsertDependencies(table, command.input.values)
+              : undefined;
+          if (dependencies) this.#predicates.push(...dependencies);
+          else this.#fullTables.add(id);
+        }
       return result;
     } catch (error) {
       this.#full = true;

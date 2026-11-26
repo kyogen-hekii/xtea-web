@@ -370,7 +370,9 @@ export class TableEvaluators {
           functionId: this.functionId,
           literalValues: true,
           rawRows: true,
-          ...(turn ? { statement: { notice: turn.notice ?? (() => {}) } } : {}),
+          ...(turn
+            ? { statement: { notice: turn.notice ?? this.statementNotice ?? (() => {}) } }
+            : {}),
         })
       : undefined;
     const rows =
@@ -1263,10 +1265,9 @@ export class TableEvaluators {
         const tracked = executeWorkspaceOperator(this.db, {
           input: request,
           functionId: this.functionId,
-          statement: this.statementTurn
-            ? { notice: this.statementTurn.notice ?? (() => {}) }
-            : this.statementNotice
-              ? { notice: this.statementNotice }
+          statement:
+            this.statementTurn || this.statementNotice
+              ? { notice: this.statementTurn?.notice ?? this.statementNotice ?? (() => {}) }
               : undefined,
           literalValues: true,
           rawRows: true,

@@ -19,6 +19,7 @@ import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
 import {
   executeWorkspaceOperator,
+  readWorkspaceVersion,
   type SqliteWorkspaceView,
   type WorkspaceOperator,
 } from './sqlite-workspace-image';
@@ -766,6 +767,102 @@ test('F9 nested savepoint abort preserves an independent system-variant reservat
   expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
   expect(baseline(db)).toEqual(reserved);
   expect(events()).toHaveLength(1);
+});
+
+test('F10 an overlapping workspace version read still rejects an independent mutation', () => {
+  const f = setup();
+  const registry = new ApplicationSessionWorkspaces();
+  cleanup.push(() => registry.close());
+  const { coordinator, independent } = registry.register(f.path, f.a, true);
+  const { owner } = kind(coordinator.borrow('root'), 'owned');
+  const recordKey = JSON.stringify(['1']);
+  expect(
+    coordinator.manual(owner, (view) =>
+      readWorkspaceVersion(view, f.a.definitionId, 'ENTRY', recordKey),
+    ),
+  ).toBeUndefined();
+
+  const runIndependent = independent(
+    () => owner,
+    () => {},
+  );
+  expect(
+    runIndependent.execute(runIndependent.issue(), op('update', 1, 'overlapping'), () => {}),
+  ).toBe(1);
+  expect(
+    f.db
+      .prepare(
+        'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+      )
+      .get(f.a.definitionId, 'ENTRY', recordKey),
+  ).toMatchObject({ token: expect.any(String) });
+
+  const conflict = kind(
+    coordinator.checkpoint(owner, 'overlapping-version', explicit),
+    'merge-conflict',
+  );
+  expect(conflict.reason).toBe('Workspace version dependency changed.');
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'overlapping' },
+    { ID: 2, VALUE: 'two' },
+  ]);
+  expect(f.receipts()).toBe(1);
+});
+
+test('F10 aborting an owner scope preserves an unrelated independent receipt', () => {
+  const f = setup();
+  const registry = new ApplicationSessionWorkspaces();
+  cleanup.push(() => registry.close());
+  const { coordinator, independent } = registry.register(f.path, f.a, true);
+  const { owner } = kind(coordinator.borrow('root'), 'owned');
+  const { scope } = kind(
+    coordinator.openScope(owner, (view) => {
+      const workspaceView = view as SqliteWorkspaceView;
+      return {
+        activate: () => workspaceView.scope('savepoint', 'evaluator'),
+        finish: () => workspaceView.scope('release', 'evaluator'),
+        abort: () => {
+          workspaceView.scope('rollback-to', 'evaluator');
+          workspaceView.scope('release', 'evaluator');
+        },
+      };
+    }),
+    'opened',
+  );
+  coordinator.manual(owner, (view) => {
+    expect(executeWorkspaceOperator(view, op('update', 1, 'discarded'))).toBe(1);
+  });
+
+  const runIndependent = independent(
+    () => owner,
+    () => {},
+  );
+  expect(
+    runIndependent.execute(runIndependent.issue(), op('update', 2, 'independent'), () => {}),
+  ).toBe(1);
+  const receiptIds = () =>
+    f.db
+      .prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid')
+      .all()
+      .map((row) => row.id);
+  const independentReceiptId = receiptIds().at(-1);
+  expect(independentReceiptId).toBeDefined();
+  expect(f.receipts()).toBe(1);
+
+  kind(coordinator.abortScope(owner, scope), 'closed');
+  expect(receiptIds()).toContain(independentReceiptId);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'one' },
+    { ID: 2, VALUE: 'independent' },
+  ]);
+  const committed = kind(coordinator.checkpoint(owner, 'after-scope-abort', explicit), 'committed');
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(receiptIds()).toContain(independentReceiptId);
+  expect(f.receipts()).toBe(2);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'one' },
+    { ID: 2, VALUE: 'independent' },
+  ]);
 });
 
 test.each(['disjoint', 'same-key', 'phantom', 'untracked', 'scope-abort'] as const)(
