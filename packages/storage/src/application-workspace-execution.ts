@@ -449,6 +449,13 @@ export class WorkspaceExecution {
                 )
               )
                 return admit(reply);
+              if (
+                dialog.kind === 'header' &&
+                ((reply.action === 'headerRow' && reply.selection) ||
+                  (reply.action === 'headerLink' && reply.source && reply.selection) ||
+                  (reply.action === 'headerPrompt' && reply.source !== undefined))
+              )
+                return admit(reply);
             }
             return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
