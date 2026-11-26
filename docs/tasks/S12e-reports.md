@@ -105,7 +105,7 @@ The child-number preview group remains green: retained-CHECK preview 1/1, roots-
 
 ## Timer bookkeeping and retained CHECK — current group checkpoint
 
-The browser run used a worktree based on `7f809855e1f6bbb5e78bab04965133eeb330a76b` plus the current production/test diff. `XTEA_S12_FORCE_HOST=1` and the local `createApp` override were present but are excluded from the eventual commit. The focused output therefore has no clean commit SHA; final-revision browser evidence remains pending.
+Timer-group commit `f916a73c6cb1f65d616f26cee2128991b18f0dfa` is pushed to `origin/devin/s12e-reports`. The browser run exercised that commit's production/test diff plus the local-only `createApp` force override (`XTEA_S12_FORCE_HOST=1`); `apps/server/src/app.ts` is absent from the commit, and the override was removed before committing. Thus the exact code changes under test are at `f916a73c`, with the required local switch enablement layered on only for the ON run. Final staged consumer/browser evidence remains pending.
 
 | Finding | Disposition and evidence |
 | --- | --- |
