@@ -764,7 +764,7 @@ test('F9 nested savepoint abort preserves an independent system-variant reservat
   expect(events()).toHaveLength(1);
 });
 
-test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
+test.each(['disjoint', 'same-key', 'phantom', 'untracked', 'scope-abort'] as const)(
   'F10 tracked manual facade: %s dependency',
   (scenario) => {
     const { a, db, path, data, physical, receipts } = setup();
@@ -804,6 +804,15 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
           VALUE: 'two',
         });
       });
+    if (scenario === 'scope-abort')
+      coordinator.manual(owner, (view) => {
+        view.scope('savepoint', 'dependency');
+        expect(executeWorkspaceOperator(view, op('select', 2))).toMatchObject([
+          { ID: '2', VALUE: 'two' },
+        ]);
+        view.scope('rollback-to', 'dependency');
+        view.scope('release', 'dependency');
+      });
     if (scenario === 'phantom') expect(manual(op('count', 7))).toBe(0);
     expect(manual(op('update', 1, 'manual'))).toBe(1);
     const peer =
@@ -812,7 +821,7 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
         : op('update', scenario === 'same-key' ? 1 : 2, 'independent');
     expect(runIndependent.execute(runIndependent.issue(), peer, () => {})).toBe(1);
     const outcome = coordinator.checkpoint(owner, 'save', explicit);
-    if (scenario === 'disjoint') {
+    if (scenario === 'disjoint' || scenario === 'scope-abort') {
       expect(kind(outcome, 'committed').receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
       expect(data()).toEqual([
         { ID: 1, VALUE: 'manual' },

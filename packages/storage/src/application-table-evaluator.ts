@@ -15,7 +15,7 @@ import {
   type ModelField,
   type RecordValues,
 } from '@xtea/model';
-import { assertMainWrite, quoteIdentifier as quote } from './application-store';
+import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   referenceTable,
   runtimeReadProjection,
@@ -27,6 +27,8 @@ import {
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
 import {
   consumeOperatorStatement,
+  bindOperatorStatementTurn,
+  operatorStatementTurn,
   executeOperatorStatement,
   executeTableOperator,
   rejectGeneratedOperatorWrite,
@@ -62,6 +64,14 @@ import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where'
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
+import {
+  executeWorkspaceOperator,
+  readWorkspaceVersion,
+  withWorkspaceGeneratedWrite,
+  workspaceColumnExists,
+  type SqliteWorkspaceView,
+} from './sqlite-workspace-image';
+import { withWorkspaceReadDependency } from './sqlite-workspace-view';
 
 // XFTableEvaluator.java:1616–1625 checks CHAR length only. VARCHAR length
 // belongs to the SQL operation (-1), not a field error (0), even in CHECK.
@@ -217,6 +227,7 @@ export class TableEvaluators {
     private onInsertScriptError?: (message: string) => boolean,
     private statementTurn?: OperatorStatementTurn,
     private discardCheckOnlyScope = false,
+    private bindStatementTurn = false,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -262,9 +273,17 @@ export class TableEvaluators {
           throw terminalHostError(error);
         }
         this.#view = db;
+        const activeTurn = operatorStatementTurn(db);
+        if (this.bindStatementTurn && activeTurn && activeTurn !== this.statementTurn)
+          throw terminalHostError(new Error('TableEvaluator: owner statement policy changed.'));
+        const unbind =
+          this.bindStatementTurn && !activeTurn
+            ? bindOperatorStatementTurn(db, this.statementTurn!)
+            : undefined;
         try {
           return run();
         } finally {
+          unbind?.();
           this.#view = undefined;
         }
       });
@@ -331,7 +350,18 @@ export class TableEvaluators {
     };
     const options = { literalValues: true, rawRows: true };
     const turn = this.selectedReadTurn;
-    const rows = turn
+    const tracked = this.#transaction
+      ? executeWorkspaceOperator(this.db, {
+          input: request,
+          functionId: this.functionId,
+          literalValues: true,
+          rawRows: true,
+          ...(turn ? { statement: { notice: turn.notice ?? (() => {}) } } : {}),
+        })
+      : undefined;
+    const rows = tracked !== undefined
+      ? tracked
+      : turn
       ? consumeOperatorStatement(
           executeOperatorStatement(this.db, this.document, request, this.functionId, turn, options),
           turn,
@@ -359,19 +389,21 @@ export class TableEvaluators {
   }
   private row(table: ModelTable, key: RecordValues) {
     const where = keyCondition(table, key);
-    const statement = this.db.prepare(
-      'SELECT ' +
-        runtimeReadProjection(this.db, this.document, table) +
-        ' FROM ' +
-        this.from(table) +
-        ' WHERE ' +
-        where.sql,
-    );
-    statement.setReadBigInts(true);
-    const row = statement.get(...where.params);
-    return row
-      ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key, wire(value)]))
-      : null;
+    return withWorkspaceReadDependency(this.db, table, ' WHERE ' + where.sql, where.params, () => {
+      const statement = this.db.prepare(
+        'SELECT ' +
+          runtimeReadProjection(this.db, this.document, table) +
+          ' FROM ' +
+          this.from(table) +
+          ' WHERE ' +
+          where.sql,
+      );
+      statement.setReadBigInts(true);
+      const row = statement.get(...where.params);
+      return row
+        ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key, wire(value)]))
+        : null;
+    });
   }
   private key(table: ModelTable, values: RecordValues) {
     return Object.fromEntries(primaryKey(table).map((id) => [id, values[id] ?? null]));
@@ -386,13 +418,7 @@ export class TableEvaluators {
           : (values[id] ?? null),
       ),
     );
-    return String(
-      this.db
-        .prepare(
-          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
-        )
-        .get(this.document.id, table.id, key)?.token ?? '',
-    );
+    return String(readWorkspaceVersion(this.db, this.document.id, table.id, key) ?? '');
   }
   private finish(op: Operation, abort: boolean) {
     if (op.mode === 'coordinated') return this.#settleScope(op, abort);
@@ -438,9 +464,15 @@ export class TableEvaluators {
     const token = randomUUID();
     const opened = coordinator.openScope(owner, () => {
       const savepoint = 'evaluator_' + randomUUID().replaceAll('-', '');
-      const execute = (db: DatabaseSync, sql: string) => {
+      const execute = (
+        db: DatabaseSync,
+        operation: 'savepoint' | 'release' | 'rollback-to',
+        sql: string,
+      ) => {
         try {
-          db.exec(sql);
+          const scope = (db as Partial<SqliteWorkspaceView>).scope;
+          if (scope) scope(operation, savepoint);
+          else db.exec(sql);
         } catch (cause) {
           // Rebase failures also reach the checkpoint caller, not just the
           // Evaluator bridge. Preserve the handle only in the host-side cause.
@@ -452,14 +484,15 @@ export class TableEvaluators {
           authorizeConnection(db);
           if (!db.isTransaction)
             throw new Error('TableEvaluator: workspace transaction is missing.');
-          execute(db, 'SAVEPOINT ' + savepoint);
+          execute(db, 'savepoint', 'SAVEPOINT ' + savepoint);
         },
         finish(db) {
           authorizeConnection(db);
-          execute(db, 'RELEASE ' + savepoint);
+          execute(db, 'release', 'RELEASE ' + savepoint);
         },
         abort(db) {
-          execute(db, 'ROLLBACK TO ' + savepoint + '; RELEASE ' + savepoint);
+          execute(db, 'rollback-to', 'ROLLBACK TO ' + savepoint);
+          execute(db, 'release', 'RELEASE ' + savepoint);
         },
         abortOnRetire: true,
       };
@@ -1135,10 +1168,11 @@ export class TableEvaluators {
       const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
       const hasCounter =
         counter.toUpperCase() !== '*NONE' &&
-        this.db
-          .prepare('PRAGMA table_info(' + this.from(table) + ')')
-          .all()
-          .some((field) => field.name === counter);
+        workspaceColumnExists(
+          this.db,
+          physicalTable(this.db, this.document.id, table.id),
+          counter,
+        );
       Object.assign(
         fields,
         Object.fromEntries(
@@ -1184,23 +1218,37 @@ export class TableEvaluators {
       distinct: false,
     };
     const options = { literalValues: true, throwWriteFailure: true };
-    const count = this.statementTurn
-      ? consumeOperatorStatement(
-          executeOperatorStatement(
-            this.db,
-            this.document,
-            request,
-            this.functionId,
+    const execute = () => {
+      if (operation.mode === 'coordinated') {
+        const tracked = executeWorkspaceOperator(this.db, {
+          input: request,
+          functionId: this.functionId,
+          statement: this.statementTurn ? { notice: this.statementTurn.notice ?? (() => {}) } : undefined,
+          literalValues: true,
+          rawRows: true,
+        });
+        if (tracked !== undefined) return tracked;
+      }
+      return this.statementTurn
+        ? consumeOperatorStatement(
+            executeOperatorStatement(
+              this.db,
+              this.document,
+              request,
+              this.functionId,
+              this.statementTurn,
+              options,
+            ),
             this.statementTurn,
-            options,
-          ),
-          this.statementTurn,
-          () => {
-            // Coordinated writes are already tracked by the workspace epoch.
-            if (operation.mode === 'legacy') operation.changed = true;
-          },
-        )
-      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+            () => {
+              if (operation.mode === 'legacy') operation.changed = true;
+            },
+          )
+        : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    };
+    const count = operation.mode === 'coordinated'
+      ? withWorkspaceGeneratedWrite(this.db, physicalTable(this.db, this.document.id, table.id), execute)
+      : execute();
     if (operation.mode === 'legacy') {
       if (!this.statementTurn) operation.changed = true;
       operation.inserted = kind === 'insert' && count === 1;

@@ -1,4 +1,5 @@
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
+import type { ModelTable } from '@xtea/model';
 
 const accounting = new WeakMap<DatabaseSync, () => bigint>();
 export function bindWorkspaceAccounting(db: DatabaseSync, count: () => bigint) {
@@ -18,14 +19,41 @@ export type NativeAccess = <T>(
   untracked: boolean,
 ) => T;
 
+export const workspaceReadDependency = Symbol('workspace read dependency');
+type WorkspaceRead = <T>(
+  table: ModelTable,
+  where: string,
+  params: SQLInputValue[],
+  operation: () => T,
+) => T;
+
+export function withWorkspaceReadDependency<T>(
+  db: DatabaseSync,
+  table: ModelTable,
+  where: string,
+  params: SQLInputValue[],
+  operation: () => T,
+) {
+  const track = (db as DatabaseSync & { [workspaceReadDependency]?: WorkspaceRead })[
+    workspaceReadDependency
+  ];
+  return track ? track(table, where, params, operation) : operation();
+}
+
 // Exact host probes only. These inspect connection-local state or the binding
 // catalog already checked at merge. Never infer metadata from a SQL prefix.
 const fixedMetadata = new Set([
   'PRAGMA database_list',
   'PRAGMA function_list',
   'PRAGMA data_version',
+  'PRAGMA page_count',
+  'PRAGMA page_size',
+  'SELECT total_changes() AS n',
   'SELECT table_id, physical FROM xtea_table_bindings WHERE document = ?',
   'SELECT physical,definition FROM xtea_table_bindings WHERE document = ? AND table_id = ?',
+  'SELECT definition FROM xtea_table_bindings WHERE document=? AND table_id=?',
+  "SELECT 1 FROM sqlite_schema WHERE name='xtea_sql_context_versions'",
+  "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?",
   "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
 ]);
 
@@ -84,8 +112,10 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
         if (Object.hasOwn(extras, name)) return Reflect.get(extras, name);
         switch (name) {
           case 'prepare':
-            return (sql: string) =>
-              wrapStatement(run((db) => db.prepare(sql), !fixedMetadata.has(sql)));
+            return (sql: string) => {
+              const untracked = !fixedMetadata.has(sql);
+              return wrapStatement(run((db) => db.prepare(sql), untracked));
+            };
           case 'exec':
             return (sql: string) => run((db) => db.exec(sql), true);
           case 'isTransaction':
