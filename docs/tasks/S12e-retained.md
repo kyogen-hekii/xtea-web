@@ -256,3 +256,46 @@ above but does not validate this combined local checkpoint; the required final
 check remains pending until the remaining fixes and staged tests are complete.
 The earlier broad browser baseline covered 153 row IDs; that execution sample is
 distinct from the full ledger.
+
+## Retained CHECK child guard isolation and fix
+
+The earlier 26-execution containing ON run recorded four `retained CHECK child`
+events. Individual forced-ON reproductions isolated one event in each of these
+`R14 XF390` cases (classification CSV lines 624–627): modern Web prompt child,
+modern Web caller and child, legacy imported prompt child, and legacy imported
+caller and child. The prompt-child stacks pass through `RuleExecution.control`;
+the caller-and-child stacks pass through the report-owner call frame. All four
+originate at `BorrowedXf000Execution.#invoke`'s retained-CHECK guard, not the
+separate `#retainedCheck.callXf000` type check. Each definition's `nested`
+outcome calls its `XF200` child (`tests/fixtures/r14-record-report.ts`), and
+each test reaches that outcome (`tests/e2e/r14-record-controls.spec.ts:92–111`).
+
+The guard previously rejected every child except `XF000` and registered
+reports before considering the registered retained owner handlers. It now
+permits a function type only when its `selection`, `header`, `record`, or
+`aggregate` owner is registered (or it is an admitted report). `#invoke` then
+borrows under the same transaction owner and carries the parent's `checkView`
+into the typed owner. The retained `callXf000` guard remains unchanged, as does
+the unregistered-child guard; no assertions, reply admission, or switch-OFF
+behavior changed.
+
+After rebuilding the server, the four focused ON cases passed **4/4** with
+**0 guard hits**. The containing `r14-record-controls.spec.ts` run passed
+**15/18 ON** with three independent failures (the retained XF110 prompt's
+missing expected dialog, RV-07 selecting `helper` rather than `controls`, and
+RV-08/09's closed-page click); it recorded **0 guard hits**. The OFF containing
+run passed **18/18**, **0 guard hits**. Direct OFF consumers passed **501/501
+tests across 8 files** (`application-execution`, `application-frame-transactions`,
+`application-record-execution`, `application-record-controls`,
+`application-header-execution`, `application-aggregate-execution`,
+`application-list-lifecycle`, and `application-report-error-return`).
+`npm run build` passed and verified 302 distribution files. Exact logs are in
+`.orchestration/s12e-retained/guard-fixed-*`, `guard-containing-r14-*`, and
+`guard-direct-consumers-off.log`.
+
+The Area B row ledger remains **162 assigned IDs: 52 closed, 110 open**; this
+guard fix has not been used to close or reassign rows whose S12d ownership was
+not directly mapped to these four containment cases. The older group-F broad-run
+failure list above is historical; its four guard hits are eliminated by this
+fix. `npm run check` remains pending until the remaining Area B work and staged
+validation are complete.
