@@ -298,8 +298,8 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
-| 451–453 | Open; focused ON assertions pass, broader validation incomplete | CSV rows 451–453 are `resumed XF310 ordinary options: check / decline / failure` in `option-dialog.spec.ts`. Current focused ON run passes all three; direct-consumer evidence shows the current aggregate-check scope is too broad, recorded below. Assertions remain unchanged. |
-| 456–458 | Open; focused ON assertions pass, broader validation incomplete | CSV rows 456–458 are `resumed XF310 atomic/common child options: check / decline / failure` in `option-dialog.spec.ts`. Current focused ON run passes all three; the explicit native-catch receiver path now logs its child error, while direct-consumer evidence still requires narrowing the aggregate-check scope. Assertions remain unchanged. |
+| 451–453 | Open; current focused ON fails CHECK; containing validation pending | CSV rows 451–453 are `resumed XF310 ordinary options: check / decline / failure` in `option-dialog.spec.ts`. The unchanged decline/failure cases pass focused ON; CHECK fails at line 412 with expected side-row count 0 and received 1. No assertion changed. |
+| 456–458 | Open; current focused ON fails CHECK; containing validation pending | CSV rows 456–458 are `resumed XF310 atomic/common child options: check / decline / failure` in `option-dialog.spec.ts`. The unchanged decline/failure cases pass focused ON; CHECK fails at line 412 with expected side-row count 0 and received 2. No assertion changed. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
 | 616 | In progress; OFF containment pending | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The current forced-ON target passes 1/1 after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; it also passes in the current ON containing run. The current OFF containing run has not yet been run. |
@@ -332,8 +332,8 @@ OFF-control fixture and remains OFF.
 | Row 561 observer-tab case | ON, `--workers=1` | 1/1 passed (13.9s), no guard events. Log: `.orchestration/s12e-retained/row561-observer-on.log`. |
 | Row-190 post-merge child-error case | ON, `--workers=1` | 1/1 passed (8.8s), no guard events; explicit `caughtScriptError` behavior retained. Log: `.orchestration/s12e-retained/row190-post-merge-on.log`. |
 | Retained prompt error-path unit coverage | ON | `application-aggregate-prompt-integration.test.ts`: 3/3 passed with roots enabled, including injected `TypeError` propagation. `application-prompt.test.ts` and `input-prompt.test.ts` passed in the focused multi-file run; an earlier combined run had 41 passed / 1 regression-test setup failure before the regression enabled roots. |
-| Final build without local force override | OFF | `npm run build`: passed in 3027ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/runtime-restored-build-off-final.log`. |
-| Final `npm run check` on current tree | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/current-final-check.log`. |
+| Historical build before the retained-prompt merge | OFF | `npm run build`: passed in 3027ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/runtime-restored-build-off-final.log`. |
+| Historical `npm run check` before the retained-prompt merge | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/current-final-check.log`. |
 | Retained prompt focused acceptance, pre-merge local WIP | ON, `--workers=1` | Latest unchanged row-561 test reached its existing alert/draft assertions, then failed 0/1 at `prompt.spec.ts:358` because the records GET returned HTTP 409 while the same tab's retained owner was parked at a wait. Temporary close-before-read candidate passed 1/1 (12.3s) but was reverted because it changed OFF behavior. No guard file was written. Logs: `.orchestration/s12e-retained/row561-field-error-on.log` and `row561-field-error-after-close-on.log`; not current merged-tree evidence. |
 | Focused Vitest baseline | ON | 10 passed, 2 failed, 40 skipped; see environment baseline above. |
 | Containing/direct storage test files | ON | Latest run after source edits: `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 3 files, 77 tests passed. Log: `.orchestration/s12e-retained/group-b3-unit-on.log`. |
@@ -490,7 +490,9 @@ rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
 retested in this turn. Row 616's forced-ON target passes, while its OFF
 containing validation remains pending. The eight requested setup tests were
 reproduced ON after the seed-header correction; all eight still fail at the
-downstream product behavior in the row ledger above.
+downstream product behavior in the row ledger above. These counts and results
+belong to the prior checkpoint; the current option-dialog and OUTPUT evidence
+below supersedes the corresponding earlier claims.
 
 - Retained graph reconciliation, focused R08 ON: `5 passed (21.0s)` after the
   UI-child calls began transferring and applying the active RuleExecution
@@ -531,67 +533,65 @@ loop. Their generic fixture path is `tests/fixtures/option-owners.ts:30-42,
 mode inserts through TableEvaluator and its BC/AC scripts. No sample-specific
 behavior or option-dialog assertion change is present.
 
-- Forced-ON focused cases: **6 passed (29.1s)** after logging native-catch
-  errors at the retained XF310 OwnerClose transition. The atomic child
-  TableEvaluator AC failure explicitly signals `native-catch`; the previous
-  transition only closed the receiver and did not add the error to
-  `done.logs`. The direct retained owner test passed **24/24**. Logs:
-  `.orchestration/s12e-retained/options-native-catch-focused.log` and
-  `options-owner-unit.log`.
-- Required containing OFF: **83 passed (7.0m)**. Containing ON completed:
-  **61 passed / 22 failed (15.9m)**. Twenty native DELETE option cases at
-  `option-dialog.spec.ts:454` failed after 30s with
-  `locator.click: Target page, context or browser has been closed`; the
-  other failures are the line-162 general option case and line-220 XF110
-  ordinary cancel. The six target XF310 option cases pass in the focused ON
-  run; the containing failures remain unclassified beyond the observed closed
-  page/context symptom.
-- Direct consumers OFF: **8 files, 551 passed / 11 failed**. Ten
-  `application-frame-transactions.test.ts` failures show the new
-  `aggregate_check` savepoint around the entire
-  `AggregateFrame.validateRetainedCheck` rolls back a valid detail-phase
-  `CheckTail_NOTE` write and removes expected automatic commit receipts
-  (first state mismatch at line 2392). This scope is too broad and is not the
-  final fix. The remaining failure is
-  `application-list-actions.test.ts:975`: the retained OUTPUT warning path
-  appends the legacy 15-digit precision warning and increments the state
-  sequence, while that assertion expects the entire state to remain
-  unchanged. Its pending wait and commit count remain unchanged; reconcile
-  this state check with required warning parity without weakening the wait
-  invariant.
-- The earlier build with the temporary ON host enabled completed in 1874ms;
-  no build has been run after the current CHECK preview-scope edits.
-  `npm run check` on the current source passes: 0 errors, 18 warnings in
-  1566 files. Generated Playwright artifacts were removed from the check's
-  input; the resolver formatting was corrected.
-- Workspace OUTPUT now resolves images from a committed project-asset snapshot
-  in `ProjectStore.outputExecutionExcel`, while legacy
-  `ScriptExecution.outputExcel` remains unchanged. This required the
-  `index.ts` and `runtime-output-assets.ts` changes beyond the retained owner
-  module; warning logging is performed by `WorkspaceExecution.outputExcel`.
-  The merged reference-selection behavior is preserved. The temporary
-  `XTEA_S12_FORCE_HOST` override is absent from source.
+- Historical pre-scope focused ON cases: **6 passed (29.1s)** after logging
+  native-catch errors at the retained XF310 OwnerClose transition. This result
+  predates the preview-scope implementation and is not evidence for the current
+  CHECK behavior. Log:
+  `.orchestration/s12e-retained/options-native-catch-focused.log`.
+- Current exact forced-ON target run with the temporary trusted-host override:
+  **4 passed / 2 failed (26.7s)**. The unchanged ordinary and atomic CHECK
+  cases fail at `option-dialog.spec.ts:412`: expected 0 side-effect rows,
+  received 1 and 2 respectively. Both decline and failure outcomes pass in
+  this focused run. Log: `.orchestration/s12e-retained/options-focused-on-current.log`.
+- Two uncommitted predicate experiments (stable frame ID, then active local
+  preview context) produced the same first failures: **4 passed / 2 failed**.
+  They were reverted; logs are
+  `.orchestration/s12e-retained/options-focused-on-frame-id.log` and
+  `.orchestration/s12e-retained/options-focused-on-stack.log`. The exact
+  retained-owner matching cause is still unverified.
+- Direct storage consumers, run without the temporary host override: **4 files,
+  405 passed / 1 failed**. The failure is
+  `application-list-actions.test.ts:975`: the expected and received state
+  differ only by the 15-digit precision warning in `logs` and sequence 1→2;
+  pending dialog/step and commits remain unchanged. The three other files
+  (`application-frame-transactions`, `application-table-evaluator`, and
+  `application-excel-output`) passed. Log:
+  `.orchestration/s12e-retained/current-direct-consumers-off.log`.
+- Override-free merged-tree build: `✔ Build complete in 2762ms`; 302 files,
+  extraction verified, exit 0. Log:
+  `.orchestration/s12e-retained/current-build-off-final.log`.
+- Current merged-tree `npm run check` with the override absent, run after this
+  record update: `Found 0 errors and 18 warnings in 1566 files`, exit 0.
+  Log: `.orchestration/s12e-retained/current-merged-check-final.log`.
+- This group has not passed containing ON/OFF, and no focused test was added
+  that commits a prefix, checks receipt/live-draft preservation through CHECK,
+  then retries. The preview implementation remains unvalidated; no assertion
+  changed. The earlier 257/257 direct transaction and TableEvaluator result
+  predates the merge and is historical only.
+- OUTPUT source comparison: legacy `ScriptExecution.outputExcel` validates the
+  active waiting step, calls the shared `applicationExcelOutput` with the
+  SQL-backed `resolveOutputAsset`, and appends successful-output warnings via
+  `appendLog` (which increments the state sequence). The workspace path uses
+  the committed project-asset snapshot via `resolveOutputAssetFromAssets`,
+  validates the same waiting step and function authorization, calls the same
+  output builder, then records warnings through `recordOutputWarnings` and
+  `#set` (also incrementing the sequence). Both paths preserve the pending
+  wait and record warnings; both asset resolvers use the same model asset
+  resolution and 10,000-item / 8MiB limits, with different storage backends.
+  The current run confirms the exact-state equality at
+  `application-list-actions.test.ts:975` fails only because logs gain the
+  precision warning and sequence changes 1→2; pending wait and commits remain
+  unchanged. It is a list-actions consumer assertion, not an image-resolver
+  gap. I did not modify it, per the instruction to retain the fixture
+  assertions; a follow-up should assert pending step/commit invariants while
+  allowing the warning log.
+- The trusted host override used for the exact ON run was temporary and has
+  been removed. No switch-OFF behavior or option-dialog assertion changed.
 
-The six-row group is **not closed**. The broad savepoint around
-`validateRetainedCheck` was replaced with a preview context around header
-preparation. Retained-owner TableOperator DML uses its own aborting scope;
-TableEvaluator operations are marked preview-only and abort their own
-operation scope while retaining their success result. Direct transaction and
-TableEvaluator suites passed 257/257 before formatting-only edits. Exact
-focused ON, containing ON/OFF, affected consumers OFF, and a post-change
-build/browser run remain pending; the six assertions remain unchanged.
-
-### Push blocker
-
-WIP commit `5b0b8941` is local only; push was rejected after origin advanced
-from `f3642f50` to `15224285`. `git merge-tree` reports content conflicts
-in `apps/server/src/runtime-presentation-service.ts` and
-`packages/storage/src/application-workspace-execution.ts`. No merge or
-force-push was attempted. The local RuntimePresentationService change guards
-the selection union's `functionId` and validates a string `referenceId`,
-while origin destructures `referenceId` after the selection check. The local
-WorkspaceExecution change adds the asset resolver and warning-log state
-updates; origin requires non-optional dispatch authorization and changes
-selection-button type narrowing. These edits need to be combined while
-preserving origin's stricter authorization and local OUTPUT behavior. Branch
-state is ahead 1 / behind 2; the conflict is code-level, not record-only.
+The six-row group is **not closed**. The preview context currently wraps
+retained CHECK header preparation; the owner TableOperator and TableEvaluator
+write scopes still fail the focused ON CHECK side-row assertions. The cause
+has not been confirmed, and no external ownership dependency or owner has been
+demonstrated. The remote merge remains on the authorized branch; the duplicate
+`AppPage` type import found by the first post-merge build was removed as a
+mechanical build fix.
