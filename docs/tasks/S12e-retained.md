@@ -30,6 +30,30 @@ assertions remain unchanged and pass. This was a measurement correction, not a
 product-code change or assigned-row closure. The E2E harness emitted no guard
 event count for these runs, so no zero-hit claim is made.
 
+Separately, the d16 focused row 280–281 logs passed 2/2 forced ON and 2/2 OFF
+with one worker. Their recorder files contain eight ready records and zero
+guard-event records: `/home/ubuntu/.orchestration/s12e-retained/d16-auto-pre-on-guards.jsonl`
+and `d16-auto-off-guards.jsonl`; traces are under
+`/home/ubuntu/.devin-files/d16-auto-pre-on/` and `/home/ubuntu/.devin-files/d16-auto-off/`.
+
+The separate stale-page revision defect reproduced through the valid row-280
+browser flow before the fix. After the AR read rule ran (`ReadRuleUpdated=yes`)
+and the automatic child returned (`ChildCalls=1`) without a relist, manually
+selecting the displayed row returned HTTP 422 (`このワークスペース実行では使用できない操作です。`)
+and child 2 did not run. Evidence: `/home/ubuntu/.orchestration/s12e-retained/stale-before-fix-on-2.log`.
+The page held the read's old revision while the Workspace offer used
+`currentApplicationRevision`; its manual selection adapter requires an exact
+`{ key, revision }` match. The fix updates only that same displayed page row's
+revision when the Workspace auto-selection fallback creates the fresh offer.
+It does not change the `liveOffer` current-revision check or the adapter's
+offered-row equality checks, so subsequent stale client replies remain rejected.
+The new row-280-derived regression then selects the same visible row, receives
+HTTP 200, runs child 2, and keeps the query count at one. The built containing
+browser file passes 6/6 ON and 6/6 OFF; ON/OFF builds report
+`extractionVerified: true`. The directly affected OFF storage consumers pass
+26/26. Final `npm run check` reports 0 errors and 19 warnings; `git diff --check`
+is clean. These are not additional assigned-row closures.
+
 The filtered resumed-XF310 option-dialog cases pass 10/10 forced ON and 10/10
 OFF. Ten direct storage consumer suites pass 581/581 with no host override;
 roots-enabled unit fixtures opt in explicitly, including the roots-OFF CHECK
@@ -258,6 +282,7 @@ unchanged.
 | Remove the accidental 200-row total cap from the switched XF110 server-owned selection set and NEXT dispatch; preserve the separate 200-row contract for non-batch RETURN_ROWS. | `application-workspace-execution.ts` validates batch replies; `BorrowedXf000Execution.#selection` accumulates page deltas and starts `#subList`; `ExecutionBatch.tsx` selects each visible page. | `tests/e2e/batch-list.spec.ts` has the 251-target cross-page test. `packages/model/src/execution.ts` documents that XF110 has a server-owned target set with no business cardinality cap, unlike other frames. |
 | Apply the repository's required formatting to the retained `#selection` uniqueness guard (no semantic change). | The guard accepts a de-duplicated row selection before `#subList` consumes the retained XF110 reply. | `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 77 tests pass with the switch ON and OFF; `npm run check` passes. |
 | Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close. | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. The initial query handoff keeps the HTTP owner pending until the child result; the post-write route-less relist suppresses recursion. | Rows 280–281 pass their unchanged ON assertions 2/2 focused and within the 5/5 containing ON/OFF runs. Row 280 observes `child 1` and one retained query; row 281 observes `row1 updated` and two queries after relisting. The separate all-reads test now counts its start-embedded initial page as one logical read; its other count and read-effect assertions pass unchanged. Logs are in the authoritative status above. |
+| Keep the displayed one-row page revision aligned with the retained offer only when that same Workspace read advanced the row revision. | `BorrowedXf000Execution.#selection` refreshes the read row revision; `WorkspaceExecution.#present` validates the manual row payload against selectable offers; `ScriptLauncher.select` sends the displayed key/revision. | New row-280-derived case in `tests/e2e/initial-continuation-review.spec.ts` asserts read-rule update, automatic child return without relist, and manual reselection; the containing file passes 6/6 ON and 6/6 OFF after builds. `application-execution.test.ts` and `application-list-continuation.test.ts` pass 26/26 with the switch OFF and retain stale-revision rejection. |
 | Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Reject changed values for disabled retained record controls and batch-edit controls in `WorkspaceExecution.#present` before resolving the parked wait. | `apps/server/src/app.ts` routes switched runtime replies to the workspace owner; `WorkspaceExecution.reply()` calls the active `#present.send`, while `BorrowedXf000Execution.#subList` previously caught `nav.validate()` failures after the wait resumed and returned a re-offered state (HTTP 200). The validation is now a pure admission check against the offered `RecordDialog.controls` / `BatchDialog.editable` state, so rejected edits do not consume the step or mutate the draft. | Existing refusal assertions in `tests/e2e/field-state.spec.ts` (batch and record replies) and `tests/e2e/r14-record-controls.spec.ts` (protected record replies) remain unchanged. The earlier focused refusal run passed 9/9; the containing 26-execution ON result (15 pass/11 fail, 4 CHECK guard hits) was historical and predates the guard-path fix below. Current combined containing ON/OFF results are recorded in the guard-fix row. |
 | Give forced-ON `detail-row-add.spec.ts` record-count probes a stable observer `X-Xtea-Tab`, while leaving switch-OFF requests unchanged. The probe reads committed rows in a separate Session instead of attempting another borrow from the active aggregate Session. | `apps/server/src/app.ts` derives `runtimeClient` from `X-Xtea-Tab`; the switched `/records` route delegates to the workspace list owner. This is test setup only; application storage admission and record-count assertions are unchanged. | Initial same-tab forced-ON candidate polls returned 409 with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`. Focused candidate cases pass 2/2 ON and 2/2 OFF; the full `detail-row-add.spec.ts` now passes 21/21 ON and 21/21 OFF after the row-190 fix, 0 retries and 0 guard hits. |

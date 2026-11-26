@@ -5074,7 +5074,16 @@ export class BorrowedXf000Execution {
             let row = offers.get(rowKey(readRow.key));
             if (!row && this.#options.workspace) {
               const revision = withView((db) => currentApplicationRevision(db, fn.id, readRow.key));
-              if (revision !== undefined) row = { ...readRow, revision };
+              if (revision !== undefined) {
+                row = { ...readRow, revision };
+                if (revision !== readRow.revision && page)
+                  page = {
+                    ...page,
+                    records: page.records.map((record) =>
+                      rowKey(record.key) === rowKey(readRow.key) ? { ...record, revision } : record,
+                    ),
+                  };
+              }
             }
             if (row && mode === 'single' && !deferAuto) return await close(row);
             if (row && !deferAuto) {
