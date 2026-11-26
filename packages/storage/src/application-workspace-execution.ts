@@ -210,12 +210,94 @@ export class WorkspaceExecution {
                 const { snapshot } = dialog;
                 if (
                   reply.aggregate.revision !== snapshot.revision ||
-                  reply.aggregate.offerRevision !== snapshot.offerRevision ||
+                  (reply.aggregate.offerRevision !== undefined &&
+                    reply.aggregate.offerRevision !== snapshot.offerRevision) ||
                   reply.aggregate.definitionRevision !== snapshot.definitionRevision ||
                   !isDeepStrictEqual(reply.aggregate.key, snapshot.header.key)
                 )
                   throw new StorageError('一括編集の版が変更されています。', 409);
                 return { kind: 'delete', input: () => reply.aggregate! };
+              }
+              if (
+                'values' in reply &&
+                reply.action === 'aggregateAddition' &&
+                reply.aggregateAddition
+              ) {
+                const input = reply.aggregateAddition;
+                if (
+                  input.revision !== dialog.snapshot.revision ||
+                  !isDeepStrictEqual(input.key, dialog.snapshot.header.key)
+                )
+                  throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+                if (input.action === 'finish') return unavailable();
+                if (
+                  input.action === 'call' &&
+                  !dialog.buttons?.some(
+                    ({ id, action, enabled }) =>
+                      id === String(input.button) && enabled && action.startsWith('CALL_TO_ADD'),
+                  )
+                )
+                  return unavailable();
+                if (
+                  input.action === 'list' &&
+                  !dialog.snapshot.rowAddition?.offerId &&
+                  (input.button !== undefined ||
+                    dialog.buttons?.some(({ action }) => action === 'ADD_SELECTED')) &&
+                  !dialog.buttons?.some(
+                    ({ id, action, enabled }) =>
+                      enabled &&
+                      action === 'ADD_SELECTED' &&
+                      (input.button === undefined || id === String(input.button)),
+                  )
+                )
+                  return unavailable();
+                return { kind: 'addition', input };
+              }
+              if (
+                'row' in reply &&
+                reply.row &&
+                reply.aggregate &&
+                (reply.action === 'aggregateRow' ||
+                  reply.action === 'aggregateRowPrepare' ||
+                  reply.action === 'aggregateRowDiscard')
+              ) {
+                if (
+                  reply.aggregate.revision !== dialog.snapshot.revision ||
+                  !isDeepStrictEqual(reply.aggregate.key, dialog.snapshot.header.key) ||
+                  reply.aggregate.definitionRevision !== dialog.snapshot.definitionRevision
+                )
+                  throw new StorageError('一括編集の版が変更されています。', 409);
+                if (!dialog.operations?.add && !Object.hasOwn(dialog.previews, reply.row.rowId))
+                  return unavailable();
+                return {
+                  kind: 'preview',
+                  action: reply.action,
+                  row: reply.row,
+                  draft: reply.aggregate,
+                };
+              }
+              if (
+                'values' in reply &&
+                reply.action === 'prompt' &&
+                reply.aggregate &&
+                reply.source
+              ) {
+                if (
+                  reply.aggregate.revision !== dialog.snapshot.revision ||
+                  !isDeepStrictEqual(reply.aggregate.key, dialog.snapshot.header.key)
+                )
+                  throw new StorageError('一括編集の版が変更されています。', 409);
+                return {
+                  kind: 'addition',
+                  input: {
+                    action: 'prompt',
+                    source: reply.source,
+                    row: reply.aggregatePromptRow,
+                    key: reply.aggregate.key,
+                    revision: reply.aggregate.revision,
+                    draft: { header: reply.aggregate.header, rows: reply.aggregate.rows },
+                  },
+                };
               }
               if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
                 return {
@@ -223,7 +305,7 @@ export class WorkspaceExecution {
                   source: reply.source,
                   input: () => ({ aggregate: reply.aggregate, rowIndex: reply.rowIndex }),
                 };
-              if (reply.action === 'check' && reply.aggregate)
+              if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
                 return {
                   kind: 'check',
                   input: () => ({
@@ -231,7 +313,7 @@ export class WorkspaceExecution {
                     removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
                   }),
                 };
-              if (reply.action === 'save' && reply.aggregate)
+              if (reply.action === 'save' && reply.aggregate && dialog.operations?.save)
                 return { kind: 'save', input: () => reply.aggregate! };
               return unavailable();
             },
@@ -240,16 +322,23 @@ export class WorkspaceExecution {
         dialog: ({ stepId, dialog, admit }) => this.#present(stepId, dialog, admit),
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
+            if (reply.cancel) return { ...reply, menu: reply.source === 'MENU' };
             if (
-              !reply.cancel &&
-              !(
-                dialog.kind === 'record' &&
-                dialog.mode === 'EDIT' &&
-                (reply.action ?? 'save') === 'save' &&
-                dialog.actions.includes('save')
-              )
+              dialog.kind === 'option' &&
+              !reply.action &&
+              typeof reply.choice === 'number' &&
+              reply.choice >= 0 &&
+              reply.choice < dialog.options.length &&
+              !Object.keys(reply.values).length
             )
-              unavailable();
+              return reply;
+            if (dialog.kind !== 'record') return unavailable();
+            const action = reply.action ?? 'save';
+            if (
+              !['recordTab', 'recordList', 'prompt', 'call', 'recordButton'].includes(action) &&
+              !dialog.actions.some((offered) => offered === action)
+            )
+              return unavailable();
             return reply;
           }),
         header: ({ stepId, dialog, admit }) =>
@@ -280,6 +369,7 @@ export class WorkspaceExecution {
             return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
         batch: {
+          presentMain: true,
           supports: (fn) =>
             batchButtons(options.document, fn, 'main').some(
               ({ action, enabled }) => action === 'NEXT' && enabled,
@@ -309,6 +399,7 @@ export class WorkspaceExecution {
           functionId: id,
           metadata,
           page,
+          batchMain,
           diagnostic,
           message,
           selectable,
@@ -320,17 +411,43 @@ export class WorkspaceExecution {
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
           const waiting = this.#present(
             stepId,
-            {
-              kind: 'selection',
-              functionId: id,
-              title: fn.name,
-              message: diagnostic ?? message ?? '',
-              metadata,
-              page,
-              fields: [],
-              options: [],
-              parameters: {},
-            },
+            batch && batchMain
+              ? {
+                  kind: 'batch',
+                  stage: 'main',
+                  functionId: id,
+                  title: fn.name,
+                  message: diagnostic ?? message ?? '',
+                  metadata,
+                  page,
+                  fields: [],
+                  options: [],
+                  parameters: {},
+                  filters: {
+                    ...metadata.filterDefaults,
+                    ...JSON.parse(batchMain.query?.filters ?? '{}'),
+                  },
+                  query: batchMain.query,
+                  selected: batchMain.selected,
+                  rows: [],
+                  editOffset: 0,
+                  editable: [],
+                  lists: [],
+                  choices: page?.fieldChoices ?? metadata.fieldChoices ?? {},
+                  buttons,
+                  dependencies: [],
+                }
+              : {
+                  kind: 'selection',
+                  functionId: id,
+                  title: fn.name,
+                  message: diagnostic ?? message ?? '',
+                  metadata,
+                  page,
+                  fields: [],
+                  options: [],
+                  parameters: {},
+                },
             (reply) => {
               const button =
                 batch &&
@@ -338,15 +455,28 @@ export class WorkspaceExecution {
                 buttons.find(({ id, enabled }) => id === reply.source && enabled);
               if (reply.cancel || (button && button.action === 'EXIT'))
                 return { action: 'close' } as const;
-              if (button && button.action === 'NEXT' && reply.selections?.length) {
+              if (batch && reply.action === 'batchSelect' && reply.selectionDelta) {
                 if (
-                  reply.selections.length > 200 ||
-                  !reply.selections.every((selection) =>
-                    selectable.some((row) => isDeepStrictEqual(row, selection)),
+                  !reply.selectionDelta.rows.length ||
+                  !reply.selectionDelta.rows.every((item) =>
+                    selectable.some((row) => isDeepStrictEqual(row, item)),
+                  )
+                )
+                  return unavailable();
+                return { action: 'batchSelect', delta: reply.selectionDelta } as const;
+              }
+              const selected = reply.selections ?? batchMain?.selected;
+              if (button && button.action === 'NEXT' && selected?.length) {
+                if (
+                  selected.length > 200 ||
+                  !selected.every((selection) =>
+                    [...selectable, ...(batchMain?.selected ?? [])].some((row) =>
+                      isDeepStrictEqual(row, selection),
+                    ),
                   )
                 )
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
-                return { action: 'batch', rows: reply.selections } as const;
+                return { action: 'batch', rows: selected } as const;
               }
               if (
                 (reply.action === 'selectionQuery' || (batch && reply.action === 'batchQuery')) &&
@@ -359,6 +489,7 @@ export class WorkspaceExecution {
                   deferAuto: this.#queryDispatch,
                 } as const;
               if (
+                !batch &&
                 reply.selection &&
                 selectable.some((row) => isDeepStrictEqual(row, reply.selection))
               )

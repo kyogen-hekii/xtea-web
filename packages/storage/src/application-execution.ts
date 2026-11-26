@@ -51,6 +51,7 @@ import {
   type BatchDialog,
   type AppAggregate,
   type AggregateWrite,
+  type AggregateAdditionInput,
   type AggregateDialog,
   type AggregateRemovalApprovalDialog,
   type RetainedAggregateRemovalReply,
@@ -582,7 +583,16 @@ type RetainedCheckResult<T> =
   | { kind: 'checked'; offer: T }
   | { kind: 'closed'; result: BorrowedReturn }
   | { kind: 'refused'; error: StorageError };
+type RetainedAggregateEdit =
+  | { kind: 'addition'; input: AggregateAdditionInput }
+  | {
+      kind: 'preview';
+      action: 'aggregateRow' | 'aggregateRowPrepare' | 'aggregateRowDiscard';
+      row: NonNullable<ExecutionReply['row']>;
+      draft: AggregateWrite;
+    };
 export type RetainedAggregateAction =
+  | RetainedAggregateEdit
   | { kind: 'save'; input: () => AggregateWrite }
   | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
   | { kind: 'delete'; input: () => AggregateWrite; confirm?: () => Promise<boolean> }
@@ -618,7 +628,9 @@ type RegisterRetainedCheck = (
     frame: AggregateFrame,
     isClosing: () => boolean,
     reload?: (frame: AggregateFrame) => Promise<AggregateFrame | BorrowedReturn>,
-  ) => (action: RetainedAggregateAction) => Promise<RetainedAggregateActionResult>;
+  ) => (
+    action: Exclude<RetainedAggregateAction, RetainedAggregateEdit>,
+  ) => Promise<RetainedAggregateActionResult>;
   close: () => void;
 }>;
 type BorrowedConsoleMode = 'console' | 'now' | 'schedule';
@@ -685,10 +697,12 @@ type SelectionQuery = Omit<
 type BorrowedSelectionReply =
   | { action: 'search'; operationId: string; query: SelectionQuery; deferAuto?: boolean }
   | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'batchSelect'; delta: NonNullable<ExecutionReply['selectionDelta']> }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
   | { action: 'close' };
 
 type BorrowedBatchRegistration = Readonly<{
+  presentMain?: boolean;
   supports?: (fn: ModelFunction) => boolean;
   present: (offer: {
     stepId: string;
@@ -704,6 +718,7 @@ type BorrowedSelectionTurn = Readonly<{
   phase: 'initial-read-more' | 'main' | 'read-failure';
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
+  batchMain?: { query?: SelectionQuery; selected: NonNullable<ExecutionReply['selections']> };
   message?: string;
   diagnostic?: string;
   selectable: readonly Pick<AppRecord, 'key' | 'revision'>[];
@@ -1749,6 +1764,12 @@ export class BorrowedXf000Execution {
             case 'rollback':
               this.#rewind(frame);
               return null;
+            case 'dialog':
+              return await this.#scriptDialog(frame, args[0]);
+            case 'cancel':
+              closing = true;
+              if (args[0]) this.#logs.push(boundedConsoleText(String(args[0])).text);
+              return null;
             case 'log':
             case 'status':
               this.#logs.push(boundedConsoleText(String(args[0] ?? '')).text);
@@ -1762,6 +1783,9 @@ export class BorrowedXf000Execution {
           closing = true;
         },
       );
+      // XF310 initializes its own return Map to 21 before entering the key/read loop.
+      // Explicit rule edits, a missing key and native closing still override it.
+      rules.mergeReturnMap({ RETURN_CODE: '21' });
       const load = (prior?: RecordValues) =>
         loadBorrowedAggregateAsync(
           db,
@@ -1772,6 +1796,7 @@ export class BorrowedXf000Execution {
             isClosing: () => closing,
             onFault: (error) => {
               this.#rewind(frame);
+              this.#diagnostics.push(boundedConsoleText(error.message).text);
               rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
             },
           },
@@ -1884,7 +1909,7 @@ export class BorrowedXf000Execution {
       if (loaded.kind === 'not-found' && !closing) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (loaded.kind !== 'loaded' || closing) return readResult();
       const { snapshot } = loaded;
-      const aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
+      let aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot });
       const act = retained.retainAggregate(
         aggregate,
         () => closing,
@@ -1898,7 +1923,10 @@ export class BorrowedXf000Execution {
             if (loaded.kind === 'not-found' && !closing)
               rules.mergeReturnMap({ RETURN_CODE: '01' });
             if (loaded.kind !== 'loaded' || closing) return readResult();
-            return new AggregateFrame(db, fn.id, key, { rules, snapshot: loaded.snapshot });
+            return (aggregate = new AggregateFrame(db, fn.id, key, {
+              rules,
+              snapshot: loaded.snapshot,
+            }));
           } finally {
             release();
           }
@@ -1909,6 +1937,11 @@ export class BorrowedXf000Execution {
         closeOnly = false;
       let offer: AppAggregate = aggregate.restore();
       for (;;) {
+        const addition = aggregateRowAddition(aggregate);
+        const rowAddition = this.#manual(frame, () => addition.state());
+        const choices = closeOnly
+          ? { header: {}, details: {} }
+          : this.#manual(frame, (view) => applicationFieldOptions(view, fn.id));
         const stepId = randomUUID();
         const wait = coordinator.wait(frame.owner, { stepId });
         if (wait.kind !== 'waiting') throw this.#outcomeError('aggregate wait', wait);
@@ -1919,11 +1952,12 @@ export class BorrowedXf000Execution {
             functionId: fn.id,
             title: fn.name,
             message,
-            snapshot: offer,
+            snapshot: { ...offer, rowAddition },
             options: [],
             fields: [],
-            previews: {},
-            choices: { header: {}, details: {} },
+            previews: offer.previews ?? {},
+            previewIntent: aggregate.rowPreviewIntent,
+            choices,
             operations: closeOnly
               ? { save: false, check: false, add: false, remove: false, delete: false }
               : aggregateOperations(document, fn, input),
@@ -1936,6 +1970,92 @@ export class BorrowedXf000Execution {
         this.#authorize('dispatch', fn.id);
         const resumed = coordinator.resume(frame.owner, { stepId, epoch: wait.retained.epoch });
         if (resumed.kind !== 'resumed') throw this.#outcomeError('aggregate resume', resumed);
+        if (action.kind === 'addition' || action.kind === 'preview') {
+          const refresh = () => this.#manual(frame, () => aggregate.restore());
+          const makeDraft = (values: { header: RecordValues; rows: AggregateWrite['rows'] }) => ({
+            ...values,
+            key,
+            revision: offer.revision,
+            definitionRevision: offer.definitionRevision,
+            offerRevision: offer.offerRevision,
+          });
+          try {
+            if (action.kind === 'preview') {
+              const row = action.row;
+              const staged = {
+                ...row,
+                header: row.header ?? action.draft.header,
+                offerRevision: row.offerRevision ?? action.draft.offerRevision,
+              };
+              if (action.action === 'aggregateRowPrepare') aggregate.prepareRowPreview(staged);
+              else if (action.action === 'aggregateRowDiscard')
+                aggregate.discardRowPreview(row.rowId, row.version);
+              else {
+                const revision = aggregate.acceptRowPreview(staged);
+                const preview = await aggregate.previewRowAsync(
+                  row.rowId,
+                  row.version,
+                  row.values,
+                  staged.header,
+                  revision,
+                  action.draft.rows,
+                );
+                addition.observePreview(row.rowId, preview);
+              }
+              offer = refresh();
+              draft = makeDraft(action.draft);
+            } else {
+              const operation = action.input;
+              aggregate.finishRowPreview();
+              const state = await (async () => {
+                switch (operation.action) {
+                  case 'list':
+                    return addition.list(operation);
+                  case 'select':
+                    return addition.select(operation);
+                  case 'cancel':
+                    return addition.cancel(operation.offerId);
+                  case 'prompt': {
+                    const call = await addition.preparePrompt(operation);
+                    const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    return addition.completePrompt(child.returnMap);
+                  }
+                  case 'call': {
+                    const call = addition.prepareCall(operation.button, operation.draft);
+                    const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    const route = child.returnMap.RETURN_TO;
+                    if (typeof route === 'string' && route && route !== fn.id) {
+                      rules.routeReturnTo(route);
+                      return { returnTo: route };
+                    }
+                    return addition.complete(call.action, { ...child.returnMap, RETURN_TO: fn.id });
+                  }
+                  case 'finish':
+                    throw new StorageError('共通行追加では返信の二重受取はできません。', 422);
+                }
+              })();
+              if (state.returnTo) {
+                rules.routeReturnTo(state.returnTo);
+                return readResult();
+              }
+              offer = refresh();
+              if (state.draft) draft = makeDraft(state.draft);
+            }
+            if (closing) return readResult();
+            message = '';
+          } catch (error) {
+            if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+            if (
+              !(error instanceof NativeFunctionDispatchError) &&
+              (!(error instanceof StorageError) || ![409, 422].includes(error.status))
+            )
+              throw error;
+            offer = refresh();
+            message = error.message;
+          }
+          continue;
+        }
+        aggregate.finishRowPreview();
         let result: RetainedAggregateActionResult;
         if (action.kind === 'delete' && !action.confirm) {
           const confirm = {
@@ -1967,6 +2087,8 @@ export class BorrowedXf000Execution {
         if (result.kind === 'removal') {
           offer = result.offer;
           draft = result.input;
+          if (action.kind === 'check' && !result.error)
+            message = '入力内容を確認しました。まだ保存していません。';
         }
         if (result.kind === 'vetoed') {
           offer = result.offer;
@@ -2198,7 +2320,10 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Exclude<RetainedAggregateAction, { kind: 'remove' | 'check' | 'reload' }>,
+    action: Exclude<
+      RetainedAggregateAction,
+      RetainedAggregateEdit | { kind: 'remove' | 'check' | 'reload' }
+    >,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -3130,6 +3255,8 @@ export class BorrowedXf000Execution {
           case 'rollback':
             rewind();
             return null;
+          case 'dialog':
+            return await this.#scriptDialog(bound, args[0]);
           case 'cancel':
             invocation.requestClose();
             if (args[0]) append(this.#logs, String(args[0]));
@@ -3924,6 +4051,7 @@ export class BorrowedXf000Execution {
       { coordinator, owner: frame.owner },
     );
     let sublistError = false;
+    let sublistCancelled = false;
     const sublist =
       batch &&
       new OwnerClose(
@@ -4049,10 +4177,17 @@ export class BorrowedXf000Execution {
             withView(assertTransactionCheckpointAllowed);
             this.#rewind(frame);
             return null;
+          case 'dialog':
+            return await this.#scriptDialog(frame, args[0]);
           case 'cancel':
-            if (rules.inBatchEditing) throw unportedBorrow('SubList cancel dialog');
-            if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
-            if (args[0]) diagnose(String(args[0]));
+            if (rules.inBatchEditing) {
+              if (!batch?.presentMain) throw unportedBorrow('SubList cancel dialog');
+              sublistCancelled = true; // Not SubList ERROR; preserve the live main Map.
+            } else if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
+            if (args[0]) {
+              if (batch?.presentMain) append(this.#logs, String(args[0]));
+              else diagnose(String(args[0]));
+            }
             return null;
           case 'status':
           case 'log':
@@ -4099,8 +4234,10 @@ export class BorrowedXf000Execution {
         offset: _offset,
         more: _more,
         readAll: _readAll,
+        search = '',
+        direction = 'asc',
         ...query
-      }: SelectionQuery) => query;
+      }: SelectionQuery) => ({ ...query, search, direction });
       const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
       const search = async (query: SelectionQuery) => {
@@ -4214,13 +4351,22 @@ export class BorrowedXf000Execution {
       const initialListing =
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
+      const retainedBatchMain = batch?.presentMain === true;
       let deferAuto = false;
+      let selected: AppRecord[] = [];
+      let displayOffset = 0;
       for (;;) {
+        if (batch) selected = selected.filter(liveOffer);
         let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
         // XF110:1098–1118 waits for the next block within selectRowsAndList,
         // even with Map99. Only the completed read reaches the first-show guard.
         // An already-shown list never regains first admission after being hidden.
-        const firstReadMore = !shown && !isClosing && initialListing && !!page?.hasMore;
+        const firstReadMore =
+          !shown &&
+          !isClosing &&
+          initialListing &&
+          !!page?.hasMore &&
+          (!retainedBatchMain || hidden || snapshot().returnMap.RETURN_CODE === '99');
         offers.clear();
         if (!firstReadMore) {
           const maps = snapshot();
@@ -4258,7 +4404,20 @@ export class BorrowedXf000Execution {
                   ? 'initial-read-more'
                   : 'main',
               metadata,
-              page,
+              page:
+                retainedBatchMain && page?.pagedRead
+                  ? {
+                      ...page,
+                      offset: displayOffset,
+                      records: page.records.slice(displayOffset, displayOffset + page.limit),
+                    }
+                  : page,
+              ...(retainedBatchMain && {
+                batchMain: {
+                  query: lastQuery,
+                  selected: selected.map(({ key, revision }) => ({ key, revision })),
+                },
+              }),
               message,
               diagnostic,
               autoSelection,
@@ -4291,7 +4450,51 @@ export class BorrowedXf000Execution {
           searchOperations.add(operationId);
           diagnostic = undefined;
           deferAuto = reply.deferAuto === true;
-          await search(reply.query);
+          const offset = reply.query.offset ?? 0;
+          if (
+            batch &&
+            !reply.query.more &&
+            !offset &&
+            !isDeepStrictEqual(queryKey(reply.query), lastQuery && queryKey(lastQuery))
+          )
+            selected = [];
+          if (
+            retainedBatchMain &&
+            page?.pagedRead &&
+            !reply.query.more &&
+            lastQuery &&
+            isDeepStrictEqual(queryKey(reply.query), queryKey(lastQuery)) &&
+            offset >= 0 &&
+            offset < page.records.length
+          ) {
+            displayOffset = offset;
+          } else {
+            const previous = page;
+            await search(reply.query);
+            if (retainedBatchMain && page !== previous)
+              displayOffset =
+                reply.query.more && !reply.query.readAll && page
+                  ? Math.min(offset, Math.max(0, page.records.length - 1))
+                  : 0;
+          }
+        } else if (reply.action === 'batchSelect' && retainedBatchMain && !firstReadMore) {
+          const changed = reply.delta.rows;
+          if (
+            changed.every(
+              (item) => offers.get(rowKey(item.key))?.revision === item.revision && liveOffer(item),
+            )
+          ) {
+            const next = selected.filter(
+              (item) => !changed.some((row) => rowKey(item.key) === rowKey(row.key)),
+            );
+            if (reply.delta.select)
+              next.push(...changed.map((row) => offers.get(rowKey(row.key))!));
+            if (
+              next.length <= 200 &&
+              new Set(next.map((row) => rowKey(row.key))).size === next.length
+            )
+              selected = next;
+          }
         } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
           if (
             !batchButtons(document, fn, 'main').some(
@@ -4304,7 +4507,8 @@ export class BorrowedXf000Execution {
             continue;
           }
           const picked = reply.rows.map(({ key, revision }) => {
-            const item = offers.get(rowKey(key));
+            const item =
+              offers.get(rowKey(key)) ?? selected.find((row) => rowKey(row.key) === rowKey(key));
             return item && item.revision === revision && liveOffer(item) ? item : undefined;
           });
           if (picked.some((item) => !item) || new Set(picked).size !== picked.length) {
@@ -4318,12 +4522,13 @@ export class BorrowedXf000Execution {
             rules,
             receiver,
             sublist,
-            [...offers.values()].filter((item) => picked.includes(item)),
+            [...new Set([...offers.values(), ...selected])].filter((item) => picked.includes(item)),
             metadata,
             batch,
             snapshot,
             withView,
             () => sublistError,
+            () => sublistCancelled,
             () => isClosing || batch.mainIsClosing?.() === true,
           );
         } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
@@ -4355,6 +4560,7 @@ export class BorrowedXf000Execution {
     snapshot: () => BorrowedReturn,
     withView: <T>(read: (db: DatabaseSync) => T) => T,
     sublistError: () => boolean,
+    sublistCancelled: () => boolean,
     mainClosing: () => boolean,
   ): Promise<BorrowedReturn> {
     const { coordinator, document } = this.#options;
@@ -4396,12 +4602,13 @@ export class BorrowedXf000Execution {
           onFault: error,
           missing: (text) =>
             rules.signalOwnerClose(receiver, { origin: 'native-catch', error: new Error(text) }),
-          isClosed: () => false,
-          isClosing: () => false,
+          isClosed: sublistCancelled,
+          isClosing: sublistCancelled,
         }),
       );
+      if (sublistCancelled()) return finish();
       await grouping.initialize(nav.rows, rules);
-      if (sublistError()) return finish(); // readiness, not an UPDATE already in flight
+      if (sublistCancelled() || sublistError()) return finish(); // readiness, not an UPDATE already in flight
       for (;;) {
         const stepId = randomUUID();
         const dialog: BatchDialog = {
@@ -4496,12 +4703,14 @@ export class BorrowedXf000Execution {
           grouping.configuration?.links.map(({ source }) => source),
           error,
         );
+        if (sublistCancelled()) return finish();
         try {
           await grouping.check(rules, nav.rows);
         } catch (cause) {
           if (isTerminalHostError(cause) || !(cause instanceof FieldValidationError)) throw cause;
           validation.errors.push(cause.message);
         }
+        if (sublistCancelled()) return finish();
         if (checking || validation.errors.length) {
           snapshot(); // Preflight the live Maps before a continuing CHECK checkpoint.
           await checkpoint();
