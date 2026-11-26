@@ -7,9 +7,9 @@ The host switch remains publicly OFF. The temporary local `XTEA_S12_FORCE_HOST`
 override in `apps/server/src/app.ts` is used only for forced-ON reproductions and
 is excluded from every commit.
 
-## Authoritative current status — continuation, BYTEA, and row 249
+## Authoritative current status — continuation, BYTEA, R08, and row 249
 
-The current unique assigned-row ledger is **162 IDs: 79 closed, 83 open**.
+The current unique assigned-row ledger is **162 IDs: 82 closed, 80 open**.
 I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
@@ -88,19 +88,19 @@ build passed (`✔ Build complete in 1918ms`, 302 files,
 `.orchestration/s12e-retained/row249-merged-override-free-build.log`, and
 `.orchestration/s12e-retained/row249-merged-check.log`.
 
-The row-249 oracle correction changes no product code and unblocks no other
-assigned group. A candidate combined recheck is R08 rows 615 and 618–621 in
-`tests/e2e/r08-list-actions.spec.ts`: one containing run covers both the
-retained XF100 list/new-detail path and the shared row-return/filter-prompt
-path. Rows 618–621 directly exercise the `FunctionPrompt` refresh path touched
-by the mapped XF100 filter-prompt fix in `application-execution.ts`; row 615 is
-an adjacent new-detail child consumer, not a proven target of that fix. Their
-recorded first failures remain the missing `年度` field at line 137 (row 615)
-and missing `共有値の再読取` dialog after reload at line 573 (rows 618–621).
-Rerun the containing file plus direct list/filter-prompt consumers together
-when taking that group. This is a recheck candidate, not a closure. O01 rows
-420–435 remain separate: their interaction failures and restore-asset `ENOENT`
-failures require independent triage.
+R08 rows 615 and 618–621 are closed on current-tip unchanged assertions. The
+focused forced-ON selection passed 5/5; containing `r08-list-actions.spec.ts`
+passed 9/9 ON and 9/9 OFF; direct list/filter-prompt/header consumers passed
+160/160 OFF. All four guard logs recorded 0 events. The old first failures
+(missing `年度` at line 137 and missing `共有値の再読取` after reload at line
+573) were not reproduced on the merged tip. No product code or test assertions
+were changed for R08, so this is a recheck closure, not a new fix attribution.
+Logs: `.orchestration/s12e-retained/row08-focused-on.log`,
+`row08-containing-on.log`, `row08-containing-off.log`, and
+`row08-direct-consumers-off.log`.
+
+O01 rows 420–435 remain separate: their interaction failures and restore-asset
+`ENOENT` failures require independent triage.
 
 The guard recorder was preloaded by absolute file URL with a separate
 `XTEA_S12_GUARD_LOG` per run. The corrected-oracle containing ON and OFF runs
@@ -180,18 +180,24 @@ Imported run `fbca413e-c0ac-45e7-ae12-e4f01b1cf5cc` pairs:
 `40ab7f7f-29ed-4222-992c-1e85257ea2e7` / `573dcb15-7956-4ac6-9c54-81966f9a32a9`,
 and `b6f699e1-bee2-4024-9111-475d0e0bea44` / `113d08b6-3e51-4431-aea0-ce3d6dee031f`.
 
-Accordingly, only the forced-ON rejected-save oracle now compares its commit
-count to the exact pre-save `action: 'check'` reply; OFF still requires
-`commits: 0`. Both paths assert that rejection publishes no saved aggregate
-and leaves the header title, detail label and BYTEA values unchanged. Focused
-forced ON passes 1/1; containing `native-binary-aggregate.spec.ts` passes 2/2
-ON and 2/2 OFF; direct storage consumers pass 45/45 without a host override.
-The override-free build passes (`✔ Build complete in 1750ms`, 302 files,
-`extractionVerified: true`); the final override-free OFF browser pass is 2/2
-(13.4s); `npm run check` reports `Found 0 errors and 19 warnings in 1566 files
-(288ms, 8 threads)`, exit 0; `git diff --check` is clean. The recorder logged
-0 guard events for each BYTEA E2E run; its positive control remains 6 events
-from `application-owner-close.test.ts` (24/24). Logs are under
+The forced-ON rejected-save oracle now requires exactly four pre-save CHECK
+commits and equality with the rejected-save count; OFF still requires
+`commits: 0`. Both paths retain the no-saved-aggregate and unchanged-data
+assertions. In the new targeted ON run, both cases reached and passed the exact
+four-checkpoint and rejected-save assertions; Web passed, while imported later
+failed at the pre-existing success-notice assertion (`native-binary-aggregate.spec.ts:259`).
+Its captured reply for the subsequent accepted save was `completed`,
+`RETURN_CODE=20`, with `aggregateSaved`; persistence assertions after the notice
+were not reached. Targeted OFF passed 2/2. Thus BYTEA rows 381–382 are reopened
+pending diagnosis of this imported success-notice failure; no assertion was
+weakened. The ON and OFF runs recorded 0 guard events. Logs:
+`.orchestration/s12e-retained/row08-bytea-focused-on.log` and
+`row08-bytea-focused-off.log`; the source-backed receipt trace remains at
+`.orchestration/s12e-retained/bytea-receipt-trace-on.jsonl`.
+
+The previously completed BYTEA direct-consumer, build and check results remain
+historical, not validation of this current tree. The recorder positive control
+remains 6 events from `application-owner-close.test.ts` (24/24). Logs are under
 `.orchestration/s12e-retained/`, including
 `bytea-receipt-trace-on.jsonl`, `bytea-focused-on-post-oracle.log`,
 `bytea-containing-on-post-oracle.log`, `bytea-containing-off-post-oracle.log`,
@@ -566,7 +572,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 249 | Closed; source-backed error-modal oracle | Pinned `XF300.java` confirms explicit null reaches the error-message/rollback/close path (RETURN_CODE 99), while key-input cancellation closes with 01; the Web trace confirms the exact cancel-then-null order. The forced-ON assertion now distinguishes the no-tab error modal from a loaded header; OFF's zero-dialog assertion is unchanged. Focused ON 1/1, containing ON 25/25 and OFF 26/26, direct consumers OFF 378 passed with 4 expected failures. |
 | 209, 629, 633–636, 638–639 | Closed | Retained disabled-control refusal probes in `field-state.spec.ts` and `r14-record-controls.spec.ts` pass forced ON after rebuilt server output; all 9 selected cases (including T4 row 203), 0 retries, 0 guard hits. Exact run: `.orchestration/s12e-retained/group-f-refusal-on-built.log`. |
 | 63, 261, 390–391, 399–400, 632, 644 | Still failing | These rows retain their recorded first failures; row 521 is tracked separately below after its focused ON pass. |
-| 618–621 | Still failing | Current forced-ON containing run fails all four `RV-R08-05: shared row-return values survive refresh/reload before routing` variants (MENU/self routing × nested false/true). The first assertion is `expect(refresh).toBeVisible()` at `r08-list-actions.spec.ts:573`; after `reloadSettled(page)`, the `共有値の再読取` dialog is absent. Log: `.orchestration/s12e-retained/r08-containing-on.log`. |
+| 618–621 | Closed | Current-tip unchanged `RV-R08-05` variants (MENU/self × nested false/true) pass in containing R08 ON and OFF (9/9 each); the former missing-dialog failure is not reproduced. |
 | 521 | Closed | CSV row 521 is the retained filter-prompt variant generated at `prompt-exchange.spec.ts:500`; its unchanged assertion passes in the current containing ON/OFF runs. |
 | 522–523, 528 | Closed | Rows 522–523 are the retained header/detail prompt variants (`prompt-exchange.spec.ts:521`, generated at line 500); row 528 is the record-to-InputDialog prompt (`prompt-exchange.spec.ts:836`, declaration at line 812). Their unchanged assertions pass in the current containing ON/OFF runs. |
 | 105 | Still failing | First assertion is `expect(locator).toBeChecked()`; exact locator/source assertion is CSV row 105 and the broad-run log. |
@@ -584,12 +590,12 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 237 | Closed | CSV row 237 is `detail rows call their function and checked rows return to the caller` (`header-execution.spec.ts:217`; declaration line 176). When retained `rowsReturn()` does not route away, the owner now sets `選択行を返信しました。`; focused ON and OFF cases pass with the unchanged status assertion and seeded records. |
 | 262 | Still failing | First assertion expected locator count 2 and received 0; exact selector/source assertion is CSV row 262 and the broad-run log. |
 | 294, 344, 643, 658 | Still failing | First assertion is `expect(locator).toHaveValue(expected)`; exact value/source assertion is keyed by each row in CSV and the broad-run log. |
-| 615 | Still failing | CSV row 615 is `configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout` (`r08-list-actions.spec.ts:11`). In the current forced-ON containing run its first failure is the unchanged `toHaveValue('')` assertion for the `年度` label at line 137; the locator is absent. Log: `.orchestration/s12e-retained/r08-containing-on.log`. |
+| 615 | Closed | `configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout` passes unchanged in containing R08 ON and OFF (9/9 each); the former missing-`年度` failure is not reproduced. |
 | 346, 358, 360–362 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382 | Closed | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases. The forced-ON-only fresh tab fixes the proven stale Session snapshot. Pinned `XeadDriver/src/xeadDriver/XF310.java` at commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` (manifest SHA256 `1528a00…cbb4`, fetched hash verified) commits each non-closing CHECK at lines 1764–1769; the exact receipt trace shows four pre-save `native-automatic` checkpoints per case and none during the rejected save. ON asserts the rejected save's cumulative count equals the last `action: 'check'` reply, while OFF retains `commits: 0`; both assert no saved aggregate and unchanged header/detail data. Focused ON 1/1, containing ON/OFF 2/2 each, direct storage OFF 45/45, final override-free OFF browser 2/2, build, and `npm run check` pass. Each BYTEA E2E run had 0 guard events. |
+| 381–382 | Open (recheck) | The ON rejected-save oracle now asserts exactly four pre-save CHECK commits (pinned XF310.java:1764–1769; receipts at sequences 2, 5, 8, 11), equality after rejection, and unchanged/no-save effects; OFF retains `commits: 0`. Both cases reach those assertions in the current forced-ON run, but imported later fails at the existing success-notice assertion after a completed code-20 accepted-save reply. OFF passes 2/2. No assertion was weakened; investigate the imported notice/persistence path before reclosing. |
 | 451–453 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including ordinary check/decline/failure. The 4c imported/native input-refusal, explicit-child, and recovery matrix passes 6/6 after epoch-aware scope settlement. |
 | 456–458 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including atomic/common-child check/decline/failure. The same 4c epoch matrix passes 6/6. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |

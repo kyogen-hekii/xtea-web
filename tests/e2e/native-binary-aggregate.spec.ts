@@ -219,7 +219,7 @@ for (const imported of [false, true])
       ...(process.env.XTEA_S12_FORCE_HOST === '1' ? {} : { commits: 0 }),
     });
     if (process.env.XTEA_S12_FORCE_HOST === '1') {
-      expect(beforeRejectedSave?.commits).toEqual(expect.any(Number));
+      expect(beforeRejectedSave?.commits).toBe(4);
       expect(rejected.commits).toBe(beforeRejectedSave?.commits);
     }
     expect(rejected.errorDiagnostics.join('\n')).toContain('late binary rollback');
