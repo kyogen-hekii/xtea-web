@@ -250,7 +250,7 @@ export const fieldEnvironment = `
   const __activeRecordKeyText=cell=>__weakSetHas(__recordKeyTextInUse,cell);
   const __setInsertKeyItem=(cell,combo,item)=> {
     combo.selected=item;
-    if(item)cell.raw=item.value;
+    if(item) { cell.raw=item.value; if(combo.kind==='mseq')combo.mseqDeselected=false; }
   };
   const __resetInsertKeyCombo=(cell,combo)=>__setInsertKeyItem(cell,combo,combo.items[0]);
   const __initInsertKeyCombo=(cell,spec)=> {
@@ -263,7 +263,7 @@ export const fieldEnvironment = `
       if(prior===undefined) __mapSet(byValue,item.value,item);
       else if(prior && prior.code!==item.code) __mapSet(byValue,item.value,null);
     }
-    const combo={__proto__:null,kind,items,byValue,selected:undefined};
+    const combo={__proto__:null,kind,items,byValue,selected:undefined,mseqDeselected:false};
     __weakMapSet(__insertKeyCombos,cell,combo);
     __resetInsertKeyCombo(cell,combo);
   };
@@ -303,6 +303,12 @@ export const fieldEnvironment = `
       // Integer.parseInt (no trim of its own) selects month index or 0 on a parse error.
       const digits=__javaDigits(input), number=/^[-+]?\\d+$/.test(digits) ? Number(digits) : 0;
       const index=number>=-2147483648 && number<=2147483647 ? number : 0;
+      if(index===-1 && fromSetter) {
+        combo.selected=undefined;
+        combo.mseqDeselected=true;
+        cell.raw=null;
+        throw Error('MSEQ component selection index is out of range.');
+      }
       if(index<0 || index>=combo.items.length) {
         if(fromSetter) throw Error('MSEQ component selection index is out of range.');
         item=undefined;
@@ -328,6 +334,7 @@ export const fieldEnvironment = `
         : combo.kind==='fyear' ? __mapGet(combo.byValue,value) ?? combo.items[0]
         : __mapGet(combo.byValue,value);
     combo.selected=item ?? undefined;
+    if(combo.kind==='mseq' && item) combo.mseqDeselected=false;
     cell.raw=item ? item.value : value;
   };
   const __insertKeyPublicValue=(cell,text)=> {
@@ -390,7 +397,9 @@ export const fieldEnvironment = `
       }
     }
     get value() {
-      const selected=__weakMapGet(__insertKeyCombos,this)?.selected;
+      const combo=__weakMapGet(__insertKeyCombos,this);
+      if(combo?.kind==='mseq' && combo.mseqDeselected) throw Error('MSEQ component has no selected item.');
+      const selected=combo?.selected;
       if(selected)return __insertKeyPublicValue(this,selected.code);
       if(this.byteaTextComponent())return this.byteaTextCurrent ?? '';if(this.binaryTextComponent())return '';if(this.isClob())return __arrayIncludes(['screen','batch','static-header'],this.kind)?'':this.clobCurrent;if(this.isBytea())this.materializeBinary();
       if(this.kind==='screen' && this.raw===null && this.getBasicType()==='STRING') return '';

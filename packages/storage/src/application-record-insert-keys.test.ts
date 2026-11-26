@@ -2413,7 +2413,12 @@ test.each([false, true])(
         script(
           'br',
           'BR',
-          `var caught=false;try{T_SEQ.setValue('42');}catch(error){caught=true;if(!String(error).includes('MSEQ component selection index is out of range.'))throw error;}if(!caught)throw Error('MSEQ out-of-range setter did not throw');T_SEQ.setValue('2');`,
+          `var previous=T_SEQ.getValue();
+var caught=false;
+try{T_SEQ.setValue('42');}catch(error){caught=true;if(!String(error).includes('MSEQ component selection index is out of range.'))throw error;}
+if(!caught)throw Error('MSEQ out-of-range setter did not throw');
+if(T_SEQ.getValue()!==previous)throw Error('Positive MSEQ range error deselected the existing item.');
+T_SEQ.setValue('2');`,
         ),
       ];
       doc.tables.push(table);
@@ -2432,6 +2437,98 @@ test.each([false, true])(
       expect(keyComboDialog(waiting)).toMatchObject({
         mode: 'DISPLAY',
         values: { 'T.SEQ': '2', 'T.LABEL': 'selected after caught range error' },
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: catching MSEQ -1 without reset does not reuse the prior key (imported=%s; XFUtility.java:6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqNegativeNoReset' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      table.scripts = [
+        script(
+          'br',
+          'BR',
+          `instance.returnMap.put('MSEQ_BR_RAN','Y');
+var caught=false;
+try{T_SEQ.setValue('-1');}catch(error){caught=true;if(!String(error).includes('MSEQ component selection index is out of range.'))throw error;}
+if(!caught)throw Error('MSEQ -1 setter did not throw');
+var getterCaught=false;
+try{T_SEQ.getValue();}catch(error){getterCaught=true;if(!String(error).includes('MSEQ component has no selected item.'))throw error;}
+if(!getterCaught)throw Error('MSEQ -1 getter reused the prior key');`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'prior record'],
+        ['2', 'other record'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const state = await h.start('FORM', { SEQ: '1' });
+      expect(state.status).toBe('completed');
+      expect(state.pending).toBeUndefined();
+      expect(state.result).toMatchObject({
+        MSEQ_BR_RAN: 'Y',
+        RETURN_CODE: '01',
+        RETURN_MESSAGE: 'レコードが見つかりません。',
+      });
+      expect(state.result).not.toHaveProperty('LABEL');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 5: a valid MSEQ setter resets a caught -1 deselection (imported=%s; XF200.java:4076–4123; XFUtility.java:6254–6261)',
+  async (imported) => {
+    const h = createHarness('U7MseqNegativeReset' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const seq = makeField('SEQ', 'Sequence', 'INTEGER', 9, false);
+      seq.attributes.TypeOptions = 'MSEQ';
+      table.fields = [seq, newField('LABEL', 'Label')];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['SEQ'] }];
+      table.scripts = [
+        script(
+          'br',
+          'BR',
+          `var caught=false;
+try{T_SEQ.setValue('-1');}catch(error){caught=true;if(!String(error).includes('MSEQ component selection index is out of range.'))throw error;}
+if(!caught)throw Error('MSEQ -1 setter did not throw');
+T_SEQ.setValue('2');
+if(T_SEQ.getValue()!==2)throw Error('MSEQ valid reset did not restore the selected item.');`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(newFunction('FORM', table, 'XF200'));
+    });
+    try {
+      for (const [SEQ, LABEL] of [
+        ['1', 'prior record'],
+        ['2', 'selected after negative reset'],
+      ] as const)
+        h.store.writeApplicationRecord(h.projectId, 'FORM', 'create', {
+          definitionRevision: 1,
+          values: { SEQ, LABEL },
+        });
+      const waiting = await h.start('FORM', { SEQ: '1' });
+      expect(keyComboDialog(waiting)).toMatchObject({
+        mode: 'DISPLAY',
+        values: { 'T.SEQ': '2', 'T.LABEL': 'selected after negative reset' },
       });
     } finally {
       await h.close();
