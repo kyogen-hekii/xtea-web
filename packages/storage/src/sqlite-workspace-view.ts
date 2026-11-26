@@ -40,8 +40,7 @@ export function withWorkspaceReadDependency<T>(
   return track ? track(table, where, params, operation) : operation();
 }
 
-// Exact host probes only. These inspect connection-local state or the binding
-// catalog already checked at merge. Never infer metadata from a SQL prefix.
+// Exact host writes only. Version rows are validated per key; history is append-only.
 const fixedMetadata = new Set([
   'PRAGMA database_list',
   'PRAGMA function_list',
@@ -55,6 +54,8 @@ const fixedMetadata = new Set([
   "SELECT 1 FROM sqlite_schema WHERE name='xtea_sql_context_versions'",
   "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?",
   "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
+  'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+  'INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)',
 ]);
 
 /** Trusted host SQL only. Statements and lazy iterators carry the borrow too. No method

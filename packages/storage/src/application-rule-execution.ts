@@ -1010,12 +1010,14 @@ export class RuleExecution {
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
-    const directEvaluatorTurn = ownerType === 'XF200' ? this.syncRead?.directRecordStatements : undefined;
+    const directEvaluatorTurn =
+      ownerType === 'XF200' ? this.syncRead?.directRecordStatements : undefined;
     // A report has a registered, pinned owner view just like the SubList.
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
         directEvaluatorTurn ||
+        (ownerType === 'XF200' && this.syncRead?.suspendRecordCommit) ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
@@ -1043,6 +1045,7 @@ export class RuleExecution {
             directEvaluatorTurn ?? this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
             !!directEvaluatorTurn,
+            this.syncRead?.notice,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -4044,6 +4047,7 @@ export function directRecordRules(
     {
       suspendRecordCommit: true,
       directRecordStatements: turn,
+      notice: log,
       withView,
       classify: (view, request) =>
         classifyTableOperatorConstruction(view, document, request, {
@@ -4062,7 +4066,9 @@ export function directRecordRules(
               functionId,
               statement: { notice: log },
             });
-            return tracked ?? dispatchTableOperator(view, document, request, functionId, () => {}, turn);
+            return (
+              tracked ?? dispatchTableOperator(view, document, request, functionId, () => {}, turn)
+            );
           } finally {
             release?.();
           }

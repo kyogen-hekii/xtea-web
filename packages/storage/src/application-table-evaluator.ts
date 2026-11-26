@@ -26,6 +26,7 @@ import {
 } from './application-reference-table';
 import { comparableSqlValue, nativeFieldWriteValue } from './application-physical-values';
 import {
+  bindRuntimeOperatorStatements,
   consumeOperatorStatement,
   bindOperatorStatementTurn,
   operatorStatementTurn,
@@ -228,6 +229,7 @@ export class TableEvaluators {
     private statementTurn?: OperatorStatementTurn,
     private discardCheckOnlyScope = false,
     private bindStatementTurn = false,
+    private statementNotice?: (message: string) => void,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -241,6 +243,17 @@ export class TableEvaluators {
     const db = this.#view ?? this.#legacyDb;
     if (!db) throw terminalHostError(new Error('TableEvaluator: no active workspace view.'));
     return db;
+  }
+
+  private withGeneratedStatementTurn<T>(run: (turn: OperatorStatementTurn | undefined) => T) {
+    const current = operatorStatementTurn(this.db) ?? this.statementTurn;
+    if (current || !this.statementNotice) return run(current);
+    const release = bindRuntimeOperatorStatements(this.db, this.statementNotice);
+    try {
+      return run(operatorStatementTurn(this.db));
+    } finally {
+      release();
+    }
   }
 
   #fault(outcome: TransactionFault | { kind: 'refused'; reason: string }): never {
@@ -359,15 +372,23 @@ export class TableEvaluators {
           ...(turn ? { statement: { notice: turn.notice ?? (() => {}) } } : {}),
         })
       : undefined;
-    const rows = tracked !== undefined
-      ? tracked
-      : turn
-      ? consumeOperatorStatement(
-          executeOperatorStatement(this.db, this.document, request, this.functionId, turn, options),
-          turn,
-          () => {},
-        )
-      : executeTableOperator(this.db, this.document, request, this.functionId, options);
+    const rows =
+      tracked !== undefined
+        ? tracked
+        : turn
+          ? consumeOperatorStatement(
+              executeOperatorStatement(
+                this.db,
+                this.document,
+                request,
+                this.functionId,
+                turn,
+                options,
+              ),
+              turn,
+              () => {},
+            )
+          : executeTableOperator(this.db, this.document, request, this.functionId, options);
     if (turn && rows === -1) return -1;
     if (
       !Array.isArray(rows) ||
@@ -1146,21 +1167,37 @@ export class TableEvaluators {
           values[field.id] !== null &&
           (values[field.id]?.length ?? 0) > field.size,
       )
-    )
+    ) {
       // SQLite has no VARCHAR bound: the existing Derby rejection is already
       // proved here, after validation/numbering and before stepping any DML.
-      return {
-        count: this.statementTurn
-          ? rejectGeneratedOperatorWrite(this.db, this.statementTurn, {
+      const reject = (turn: OperatorStatementTurn | undefined) =>
+        turn
+          ? rejectGeneratedOperatorWrite(this.db, turn, {
               kind: 'business-constraint',
               reason: 'varchar-length',
               source: 'generated-sql',
               offset: 0,
             })
-          : -1,
+          : -1;
+      const writeKey = keyCondition(table, values);
+      const recordRejection = () =>
+        withWorkspaceReadDependency(this.db, table, ' WHERE ' + writeKey.sql, writeKey.params, () =>
+          this.withGeneratedStatementTurn(reject),
+        );
+      const count =
+        operation.mode === 'coordinated'
+          ? withWorkspaceGeneratedWrite(
+              this.db,
+              physicalTable(this.db, this.document.id, table.id),
+              recordRejection,
+            )
+          : recordRejection();
+      return {
+        count,
         values,
         generated,
       };
+    }
     const fields: RecordValues = {};
     // DELETE consumes only its guarded PK/current-row snapshot, not an
     // INSERT/UPDATE payload or next counter. Never validate unused native values.
@@ -1168,11 +1205,7 @@ export class TableEvaluators {
       const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
       const hasCounter =
         counter.toUpperCase() !== '*NONE' &&
-        workspaceColumnExists(
-          this.db,
-          physicalTable(this.db, this.document.id, table.id),
-          counter,
-        );
+        workspaceColumnExists(this.db, physicalTable(this.db, this.document.id, table.id), counter);
       Object.assign(
         fields,
         Object.fromEntries(
@@ -1223,7 +1256,11 @@ export class TableEvaluators {
         const tracked = executeWorkspaceOperator(this.db, {
           input: request,
           functionId: this.functionId,
-          statement: this.statementTurn ? { notice: this.statementTurn.notice ?? (() => {}) } : undefined,
+          statement: this.statementTurn
+            ? { notice: this.statementTurn.notice ?? (() => {}) }
+            : this.statementNotice
+              ? { notice: this.statementNotice }
+              : undefined,
           literalValues: true,
           rawRows: true,
         });
@@ -1246,9 +1283,14 @@ export class TableEvaluators {
           )
         : executeTableOperator(this.db, this.document, request, this.functionId, options);
     };
-    const count = operation.mode === 'coordinated'
-      ? withWorkspaceGeneratedWrite(this.db, physicalTable(this.db, this.document.id, table.id), execute)
-      : execute();
+    const count =
+      operation.mode === 'coordinated'
+        ? withWorkspaceGeneratedWrite(
+            this.db,
+            physicalTable(this.db, this.document.id, table.id),
+            execute,
+          )
+        : execute();
     if (operation.mode === 'legacy') {
       if (!this.statementTurn) operation.changed = true;
       operation.inserted = kind === 'insert' && count === 1;

@@ -17,7 +17,11 @@ import {
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
-import { executeWorkspaceOperator, type WorkspaceOperator } from './sqlite-workspace-image';
+import {
+  executeWorkspaceOperator,
+  type SqliteWorkspaceView,
+  type WorkspaceOperator,
+} from './sqlite-workspace-image';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -806,12 +810,13 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked', 'scope-abort'] as con
       });
     if (scenario === 'scope-abort')
       coordinator.manual(owner, (view) => {
-        view.scope('savepoint', 'dependency');
+        const workspaceView = view as SqliteWorkspaceView;
+        workspaceView.scope('savepoint', 'dependency');
         expect(executeWorkspaceOperator(view, op('select', 2))).toMatchObject([
           { ID: '2', VALUE: 'two' },
         ]);
-        view.scope('rollback-to', 'dependency');
-        view.scope('release', 'dependency');
+        workspaceView.scope('rollback-to', 'dependency');
+        workspaceView.scope('release', 'dependency');
       });
     if (scenario === 'phantom') expect(manual(op('count', 7))).toBe(0);
     expect(manual(op('update', 1, 'manual'))).toBe(1);

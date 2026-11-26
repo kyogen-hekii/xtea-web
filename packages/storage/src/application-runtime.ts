@@ -6823,14 +6823,7 @@ function* persistWriteSteps(
       ' WHERE ' + writeDependency.sql,
       writeDependency.params,
       () =>
-        dispatchGeneratedWrite(
-          db,
-          document,
-          { table, operation, before },
-          values,
-          fields,
-          target,
-        ),
+        dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target),
     );
   } catch (error) {
     // Match SQLite's constraint result class, not guest/trigger message text.

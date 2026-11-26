@@ -516,3 +516,78 @@ Numbering/reservation mode coverage is now exactly **689 ON / 689 OFF across the
 | `npm run build` | `✔ Build complete in 1883ms`; `extractionVerified: true`; exit 0. |
 | `npm run check` | `pass: All 1632 files are correctly formatted`; `Found 0 errors and 17 warnings in 1566 files`; exit 0. |
 | `git diff --check` | Passed; no whitespace errors. |
+
+### Review b047: hidden child timer marker and retained CHECK numbering
+
+The reviewed code at 1e1ad8a596ac44f5926d50496caffea1153c25fe was fast-forwarded after ancestry verification. The later ccbf4dfe and 2fa106f14558f5729cc046b756bfd5b6b47131a8 updates were reviewed before integration; the latter changed only docs/tasks/S12e-flip.md and docs/tasks/S12e-reports.md, with no product-code effect on these findings. Preserve its updated ledger: 39 closed, 25 B, 14 A, 3 C (754–756); the 55-row subset is 22 closed, 23 B, 7 A, 3 C.
+
+| Change | Reachable consumer and invariant | Focused regression/control |
+| --- | --- | --- |
+| Keep a scheduled nested timer's write marker live through its background task. | BorrowedXf000Execution.#invoke/#openConsole, the hidden offer in #frame, and ApplicationWorkspaceExecution.#scheduleHidden; a committed hidden tick must clear its own marker. | application-timer-lifetime.test.ts: hidden repeating child with committed writes; containing file run 42/42. |
+| Route setNextNumber to the retained CHECK preview when hasNumberingPreview(view) is true. | Borrowed Session API during a retained aggregate CHECK; outside that preview the existing independent Session workspace reservation remains in force. | application-aggregate-numbering-delete.test.ts: reset-in-preview plus the existing preview/save test; application-numbering.test.ts and sqlite-session-workspace.test.ts exercise independent reservation controls. |
+| Verify the legacy/OFF path remains unchanged. | ProjectStore uses the existing ScriptExecution route when the workspace switch is off; the changes are in the borrowed workspace bridge. | application-execution.test.ts, 14/14 with the public switch unset. |
+
+#### _0001 — hidden child timer marker
+
+Confirmed by regression. The parent XF000 calls a repeating-timer child. On its first firing the child writes and commits, then a RETURN_TO route closes the child console without disarming the repeat. The timer remains a hidden offer; the next firing is dispatched by #scheduleHidden. Before the fix, the child's #invoke finally removed its marker when the modal returned. #clearTimerWrites only clears markers still in the shared set, so the later committed write left the detached marker dirty and the hidden tick reported an uncommitted-write cancellation even though the row had committed.
+
+The pre-fix regression failed with:
+
+    AssertionError: expected [ Array(1) ] to deeply equal []
+    + ["未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。"]
+
+The timer invocation now leaves marker ownership with the console task; the task's finally removes it only after the repeating timer actually finishes. The same hidden-tick regression passes and verifies both committed rows and no false diagnostic. The pinned Driver's XF000.TimerTaskScript.run() likewise rearms after runScript() when repeat is selected; this is not a user Exit, which fences the schedule.
+
+#### _0002 — retained CHECK reset of a previewed counter
+
+Confirmed by regression. The same retained child executes getNextNumber('PLAIN') (preview N001), setNextNumber('PLAIN',42), then getNextNumber('PLAIN') (expected preview N042). Before the fix the call failed with:
+
+    独立確定: 採番制御行の変更を先に確定してください。
+    Expected: "waiting"
+    Received: "failed"
+
+In the pinned Driver, Session.java implements both numbering methods with XFTableOperator(..., true); XFTableEvaluator.insert(true) runs the BC rule at line 519 before the !isCheckOnly persistence guard at line 547. The original Session API is therefore independently committing and callable from a CHECK rule, but the reference explicitly says the original check-only explicit API calls were not compared. The established Web contract is different and decides this case: driver-db-reference.md records that Web checkOnly previews explicit number APIs without changing DB, numbering journal, or audit; the existing retained-CHECK test verifies a local getNextNumber preview. Accordingly, only while a preview is active, setNextNumber now uses the same local numbering preview instead of starting an independent workspace reservation. Outside CHECK it still uses SessionWorkspaceNumbers.
+
+The regression verifies N001 → set 42 → N042 in one child and no journal event after CHECK. The pre-existing retained-CHECK preview/save test still verifies that the actual save consumes its number once.
+
+#### Scoped validation
+
+| Check | Result |
+| --- | --- |
+| application-timer-lifetime.test.ts | 42/42 passed. |
+| Focused retained-CHECK regressions | 2/2 passed. |
+| Independent application-numbering.test.ts control | 1/1 passed. |
+| Independent sqlite-session-workspace.test.ts control | 1/1 passed. |
+| Switch-OFF application-execution.test.ts | 14/14 passed. |
+| application-o09-timer-outcomes.test.ts | Two W3 hidden-commit-after-disposal cases failed (imported false/true); 69 passed and 2 expected failures. The incoming S12e-reports.md records the same two cases failing at baseline b35ea779. These are root-timer cases (no nested child marker removed by #invoke) and fail on the separate expected Session RECEIPT; they do not reproduce _0001. They remain outside this fix and were not altered. |
+
+No full unit/E2E suite, npm run gate, browser run, or force-host override was used for this round. The current Area C ledger remains 754–756: direct-record generated writes still require the supported WorkspaceImage owner/nested-scope port; Area C is not complete.
+### Coordinator reconciliation and resumed-branch verification
+
+Fetched and merged `origin/devin/s12e-reports` (`4fb72016`) into Area C. Git reported no conflicts; the merge commit `30aecb83` adds the updated Area A record. The resulting numbering route remains one shared `SqliteSessionWorkspacePort.#sessionNumber` journal/mirroring path used by `getNextNumber` and `setNextNumber`, reached through `ApplicationSessionWorkspaces` and the `ProjectStore.bindSession` adapters. Area C's `setNextNumber`, `reserveRecordNumbers`, and read-only `VariantsTable` authorization changes remain additive to that mechanism; no alternate numbering path was introduced. The six user-listed source/test paths were inspected; `application-numbering.ts` is identical to the Area A tip, while the remaining differences are the existing Area C extensions.
+
+The fetched flip tip `8b166350` was a separate concurrent documentation commit, not this session's push. It records U2 760 closed after the source-backed ON/OFF browser case passed 1/1 each with zero guard events. Merged and pushed both remote updates; `2fa106f1` is the current branch and remote tip. Relative to fetched PR head `8b166350`, this push only adds the 26-line Area A record update. No code file or force-host override was changed in this reconciliation.
+
+| Change | Consumer | Test / disposition |
+| --- | --- | --- |
+| Reconcile Session numbering/reservation implementations | `SqliteSessionWorkspacePort.#sessionNumber`, `ApplicationSessionWorkspaces`, and `ProjectStore` Session bindings | Focused ON Vitest selection below did not start; preserve the merged implementation, with tests pending environment repair. |
+| Preserve the latest row 760 source decision and browser result | `tests/e2e/table-operator-reads.spec.ts`; Session SQL is on an independent auto-commit connection per `Session.java:695–704, 3759–3772` and `XFTableOperator.java:669–696` | Fetched commit records 1/1 ON and 1/1 OFF, unchanged audit oracle, and zero recorder events. This is the remote worker's evidence, not a rerun in this continuation. |
+
+| User test step | Result in this continuation |
+| --- | --- |
+| 1 — focused numbering/reservation cases, ON | 0 cases executed. Vitest startup stopped at `Stale installed package hash: node_modules/d3-color`; the same startup failure remained after the single `npm install --no-save --package-lock=false`. |
+| 2 — containing files, ON and OFF | Not run; blocked by dependency integrity. |
+| 3 — direct consumers, OFF | Not run; blocked by dependency integrity. |
+| 4 — build and Playwright cases | Not run; blocked before Vitest and no clean build was attempted. No temporary host override was added. |
+| Guard recorder for this attempt | No tests started and no recorder events; this is not zero-ordinary-path evidence. Existing row 754–756 evidence remains three ordinary-path hits. |
+| `npm run check` | `Found 0 errors and 17 warnings in 1566 files (299ms, 8 threads)`; exit 0. |
+| `git diff --check` | Exit 0; no output. |
+| PR #4 CI status | `git_pr_checks` returned `0 passed, 0 failed, 0 pending, 0 skipped`; no check status was reported. |
+
+Environment diagnosis: the lock pins `d3-color@3.1.0`, but the installed tree was `3.1.1`. I restored only that exact lockfile tarball after verifying its SHA-512 and reviewed tree hash; a subsequent inventory check found 11 mismatched installed package hashes among the 45 reviewed installed packages (`d3-dispatch`, `d3-drag`, `d3-ease`, `d3-interpolate`, `d3-selection`, `d3-timer`, `d3-transition`, `d3-zoom`, `react`, `react-dom`, and `semver`). The one dependency install allowed for this work has already been used; I stopped rather than run another full install or bypass the distribution integrity guard. The focused/containing/consumer/browser verification remains pending a safe environment repair. The 81-row ledger remains 39 closed, 25 reassigned to B, 14 reassigned to A, and 3 C-open (`754–756`); the historical 46-versus-44 unobserved-Flip-row discrepancy remains unresolved.
+
+### Row 754 exact-dependency investigation (still open)
+
+The prior key trace records the independent Session divergence at `RuleStatement_Rows/["3"]`; it was outside the workspace's tracked `RuleStatement_Rows` rows 1 and 4 and `EvaluatedRows/["7"]`. A fresh SQL diagnostic in `persistWriteSteps` captured the exact borrowed host writes to `xtea_app_versions` (per-key version upsert) and `xtea_app_history` (append-only receipt). The view now recognizes only these exact statements; per-key version validation and ordinary conflict checks remain, with no broad-validation clear. This alone did not resolve the row: after builds passed, the focused forced-ON case still returned HTTP 409 `checkpoint-conflict` rather than 201 on both post-change attempts. The latest failing output is `Expected: 201 / Received: 409`. A guard-recorder file was missing, so guard-hit count is unknown. The remaining untracked operation / source of broad validation is not yet identified; no evidence shows the row-3 metadata overlaps a tracked dependency.
+
+The correction attempt was followed by `sqlite-session-workspace.test.ts` (38/38 passed), a clean-source build (`✔ Build complete in 2216ms`, extraction verified), and `npm run check` (all 1632 files formatted; 0 errors, 17 warnings). These checks do not close row 754: the forced-ON browser case still returned 409. Rows 755–756 and the containing-file ON/OFF and direct-consumer OFF sets remain unrun. The fail-closed guard remains in `application-rule-execution.ts`; the temporary force-host hook and dependency diagnostics are absent. This unresolved WIP is checkpointed fail-closed; no switch bypass is included.

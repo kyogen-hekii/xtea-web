@@ -81,7 +81,11 @@ export type SqliteWorkspaceView = DatabaseSync &
       params: SQLInputValue[],
       operation: () => T,
     ) => T;
-    [versionRead]: (document: string, tableId: string, recordKey: string) => SQLOutputValue | undefined;
+    [versionRead]: (
+      document: string,
+      tableId: string,
+      recordKey: string,
+    ) => SQLOutputValue | undefined;
     [columnExists]: (physical: string, column: string) => boolean;
     withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
@@ -149,7 +153,9 @@ export function runOperator(
   let result;
   if (command.statement) {
     const { replay, replayInputs, notice } = command.statement;
-    const release = operatorStatementTurn(db) ? undefined : bindRuntimeOperatorStatements(db, notice);
+    const release = operatorStatementTurn(db)
+      ? undefined
+      : bindRuntimeOperatorStatements(db, notice);
     try {
       const turn = operatorStatementTurn(db)!;
       const outcome = executeOperatorStatement(
@@ -203,7 +209,10 @@ export function workspaceColumnExists(db: DatabaseSync, physical: string, column
   const exists = (db as Partial<SqliteWorkspaceView>)[columnExists];
   return exists
     ? exists(physical, column)
-    : db.prepare('PRAGMA table_info(' + q(physical) + ')').all().some((field) => field.name === column);
+    : db
+        .prepare('PRAGMA table_info(' + q(physical) + ')')
+        .all()
+        .some((field) => field.name === column);
 }
 
 function selection(db: DatabaseSync, document: string, { table, where, params }: Predicate) {
@@ -334,7 +343,11 @@ export class WorkspaceImage {
       for (const fk of rows(this.base, 'PRAGMA foreign_key_list(' + q(table) + ')')) {
         foreignTables.add(table.toLowerCase());
         foreignTables.add(String(fk.table).toLowerCase());
-        if ([fk.on_update, fk.on_delete].some((action) => action !== 'NO ACTION' && action !== 'RESTRICT'))
+        if (
+          [fk.on_update, fk.on_delete].some(
+            (action) => action !== 'NO ACTION' && action !== 'RESTRICT',
+          )
+        )
           actionTargets.add(String(fk.table).toLowerCase());
       }
     }
@@ -353,7 +366,8 @@ export class WorkspaceImage {
           .get(name)!.table_id;
         const model = this.document.tables.find((table) => table.id === logical);
         if (!model || model.attributes.DB || !isDeepStrictEqual(primaryKey(model), keys)) continue;
-        const keyFunction = 'xtea_workspace_key_' + (this.#checked.size + this.#restrictedForeignTargets.size);
+        const keyFunction =
+          'xtea_workspace_key_' + (this.#checked.size + this.#restrictedForeignTargets.size);
         const char = keys.map(
           (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
         );
@@ -393,7 +407,13 @@ export class WorkspaceImage {
     }
   }
 
-  #writePolicy(code: number, table: string | null, schema: string | null, source: string | null, target?: string) {
+  #writePolicy(
+    code: number,
+    table: string | null,
+    schema: string | null,
+    source: string | null,
+    target?: string,
+  ) {
     if (![constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE].includes(code))
       return constants.SQLITE_OK;
     if (
@@ -409,7 +429,9 @@ export class WorkspaceImage {
       (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
     )
       return constants.SQLITE_DENY;
-    return !source && schema === 'main' && table &&
+    return !source &&
+      schema === 'main' &&
+      table &&
       (this.#checked.has(table) || (table === target && this.#restrictedForeignTargets.has(table)))
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
@@ -447,7 +469,7 @@ export class WorkspaceImage {
         return withSqlPolicy(
           this.local,
           (code, a, b, schema, source) => {
-        const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
+            const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
             if (code === constants.SQLITE_PRAGMA) {
               if (
                 ![
@@ -606,8 +628,7 @@ export class WorkspaceImage {
         : execute();
       // A rejection can depend on a row outside the authored predicate (e.g.
       // a uniqueness collision). Do not claim single-table predicate evidence.
-      if (result === -1)
-        for (const table of observedTables) this.#fullTables.add(table);
+      if (result === -1) for (const table of observedTables) this.#fullTables.add(table);
       return result;
     } catch (error) {
       this.#full = true;
