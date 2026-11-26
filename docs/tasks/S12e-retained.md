@@ -34,9 +34,8 @@ is excluded from every commit.
 - The owner-close guard recorder created no log for the focused Vitest or browser
   runs: 0 recorded guard hits. The recorder writes only on an unported-guard
   event.
-- `npm run check` has not been run. The latest scoped browser run closes the
-  retained batch-reply cases for T4 rows 29–30 and the grouped UPDATE/return
-  cases for rows 33–34; the 251-target row remains open at edit-page entry.
+- `npm run check` has not been run. The latest uninstrumented scoped browser run
+  closes T4 rows 29–31 and 33–34; remaining assigned rows are still open.
 
 ## Change → consumer → test impact
 
@@ -58,12 +57,12 @@ presentation.
 Row numbers are the physical source rows (including the header) from the assigned
 S12d files. Untested rows are explicitly left open until reproduced or covered.
 
-### Open T4 rows
+### Assigned T4 rows
 
 | T4 rows | Status | First failure / evidence |
 | --- | --- | --- |
 | 29, 30 | Closed | Baseline first failed at `batch-list.spec.ts` line 64 because retained `messageSeverity` was absent. The severity fix plus the matching draft-only success status now pass both `BatchBrowser` and `OtherBatchBrowser` cases; switch-OFF consumer tests also pass. |
-| 31 | Still failing | First forced-ON failure was `batch-list.spec.ts` line 193: selected count stopped at 200. Removing the retained XF110 total cap (the model comment specifies no business cardinality cap) makes the page-crossing assertion reach 251. The latest run now fails at line 200: after clicking NEXT, the `/reply` request remains pending through the 5s assertion; the error context still shows the main dialog busy. The `BorrowedXf000Execution.#selection` path awaits `applicationBatchRows` and grouped initialization before it can present the edit page; the exact source of the delay has not yet been isolated. |
+| 31 | Closed | First forced-ON failure was `batch-list.spec.ts` line 193: the retained XF110 selection set stopped at 200. Removing the total cap (the model comment specifies no XF110 business cardinality cap) makes all 251 targets survive selection, NEXT, sparse edits, PREV, and browser restore. One intermediate uninstrumented run timed out at line 200 with `/reply` pending; temporary stage tracing then showed all 251 row reads and grouping initialization complete, and the final uninstrumented 5-case build+Playwright run passed the full test. |
 | 33, 34 | Closed | The selected `BatchUpdateBrowser` and `DifferentUpdateBrowser` cases exercise CHECK/retry/restore, UPDATE, close, and the exact return path. Latest forced-ON run passes both; the duplicate-alert regression from the first severity patch was removed by leaving CHECK field-state summaries at status severity. Switch-OFF consumer tests also pass. |
 | 146–147, 156–162, 203, 280–281, 292–293, 303–307, 343, 347, 383–384, 392–393, 397, 420–435, 437, 441, 447–448, 646–648, 696, 700–701 | Open; not yet reproduced | No focused case run for these rows yet. |
 
@@ -85,7 +84,9 @@ OFF-control fixture and remains OFF.
 | Containing/direct storage test files | OFF | Same 3 files: 3 files, 77 tests passed. Log: `.orchestration/s12e-retained/group-b3-unit-off.log`. |
 | Direct consumer files | OFF | `application-batch-grouping`, `application-execution`, `batch-grouped-update`: 3 files, 74 tests passed. Log: `.orchestration/s12e-retained/group-b3-consumers-off.log`. |
 | Scoped Playwright baseline (post Chromium install) | ON, `--workers=1` | 5 tests: 2 passed, 3 failed; 0 recorded guard hits. |
-| Build then scoped Playwright | ON, `--workers=1` | `npm run build` passed and verified 302 files. 5 selected browser cases: 4 passed, 1 failed at 251-target edit-page entry; 0 recorded guard hits. Logs: `.orchestration/s12e-retained/group-b3-build.log`, `.orchestration/s12e-retained/group-b3-browser-on.log`. |
+| Build then scoped Playwright, first post-fix | ON, `--workers=1` | Build passed and verified 302 files; 5 selected cases: 4 passed, 1 failed at 251-target edit-page entry. Log: `.orchestration/s12e-retained/group-b3-browser-on.log`. |
+| 251-target diagnostic | ON, `--workers=1` | Temporary stage tracing; 1 selected case passed. It reported all 251 detail rereads, navigation entry, grouping initialization and edit-page offers. Debug instrumentation was removed before final verification. Log: `.orchestration/s12e-retained/group-b4-debug-browser-on.log`. |
+| Build then scoped Playwright, final | ON, `--workers=1` | `npm run build` passed and verified 302 files; all 5 selected cases passed, including the full 251-target navigation/edit/reload case (40.2s). 0 recorded guard hits. Logs: `.orchestration/s12e-retained/group-b5-build.log`, `.orchestration/s12e-retained/group-b5-browser-on.log`. |
 | `npm run check` | OFF/default | Pending. |
 
 Checkpoint commit and push status are reported in the handoff. The temporary
