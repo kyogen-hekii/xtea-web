@@ -369,14 +369,9 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         },
         () => {
           if (restored) return;
-          if (through === undefined) throw new Error('System-variant reservation was not mirrored.');
-          mirrorWorkspaceReservation(
-            this.#main,
-            [image.local],
-            before,
-            'system-variant',
-            through,
-          );
+          if (through === undefined)
+            throw new Error('System-variant reservation was not mirrored.');
+          mirrorWorkspaceReservation(this.#main, [image.local], before, 'system-variant', through);
           restored = true;
         },
       );

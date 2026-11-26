@@ -1894,9 +1894,11 @@ export class BorrowedXf000Execution {
     const opened = coordinator.openScope(frame.owner, (view) => {
       const name = purpose + '_' + randomUUID().replaceAll('-', '');
       const workspaceScope = (view: DatabaseSync) =>
-        (view as DatabaseSync & {
-          scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
-        }).scope;
+        (
+          view as DatabaseSync & {
+            scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+          }
+        ).scope;
       return {
         activate: (view) => {
           const scope = workspaceScope(view as DatabaseSync);
