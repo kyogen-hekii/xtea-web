@@ -225,6 +225,7 @@ function aggregateSetup(
   prefix: string,
   configure: (f: ReturnType<typeof headerDetailFixture>) => void,
   rootText = '',
+  workspaceRoots = false,
 ) {
   const definition = headerDetailFixture(prefix);
   const document = definition.documents[0]!;
@@ -235,6 +236,7 @@ function aggregateSetup(
   document.functions.push(root);
   configure(definition);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-frame-tx-')));
+  if (workspaceRoots) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: prefix }).id;
   store.saveApplication(id, 0, definition);
   store.applyApplication(id, 1, document.id);
@@ -1889,6 +1891,64 @@ test('XF310 CHECK cannot commit or rollback through a nested child; corrected sa
     expect(f.session().child).toBe('saved');
   }
 });
+
+test.each([false, true])(
+  'retained XF310 CHECK preserves normal child writes and isolates owner preview writes (child rollback=%s)',
+  async (childRollback) => {
+    const prefix = 'CheckPreviewChild' + (childRollback ? 'Rollback' : 'Normal');
+    const rollbackId = prefix + '_Rollback';
+    const f = aggregateSetup(
+      prefix,
+      (definition) => {
+        const document = definition.documents[0]!;
+        if (childRollback) {
+          const rollback = newFunction(rollbackId, document.tables[0]!, 'XF000');
+          rollback.table = '';
+          rollback.scripts = [
+            script("session.rollback(); instance.getReturnMap().put('RETURN_CODE','99');"),
+          ];
+          document.functions.push(rollback);
+        }
+        const writer = newFunction(prefix + '_Writer', document.tables[0]!, 'XF000');
+        writer.table = '';
+        writer.scripts = [script(`${note(prefix, 2)}session.setAttribute('child','saved');`)];
+        document.functions.push(writer);
+        document.functions
+          .find((fn) => fn.type === 'XF310')!
+          .scripts.push(
+            script(
+              `if (${prefix}_PROJECT_TITLE.value==='child') {
+                ${childRollback ? `${note(prefix, 1)} session.executeFunction('${rollbackId}',instance.getParmMap());` : ''}
+                ${note(prefix, 3)}
+                var ev=instance.createTableEvaluator('${prefix}_NOTE');
+                ev.setValueOf('${prefix}_NOTE_DAY','2026-10-04');
+                ev.setValueOf('${prefix}_NOTE_REF','A');
+                ev.setValueOf('${prefix}_NOTE_TEXT','preview evaluator');
+                ev.insert();
+                session.executeFunction('${writer.id}',instance.getParmMap());
+              }`,
+              'BU',
+              'AR()',
+            ),
+          );
+      },
+      '',
+      true,
+    );
+    try {
+      const state = await f.start();
+      const aggregate = f.input(state, 'child');
+      aggregate.offerRevision = f.dialog(state).snapshot.offerRevision;
+      const checked = await f.reply(state, { action: 'check', aggregate });
+      expect(f.dialog(checked).message).toBe('入力内容を確認しました。まだ保存していません。');
+      expect(f.raw().tables[2]).toEqual([expect.objectContaining({ TEXT: 'note 2' })]);
+      expect(f.session().child).toBe('saved');
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.each([
   [false, 'syntax'],
