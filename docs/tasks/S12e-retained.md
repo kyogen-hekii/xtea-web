@@ -201,15 +201,18 @@ Retained batch presentation changes are limited to `BorrowedXf000Execution.#subL
 
 | Change | Consumer / invariant | Evidence |
 | --- | --- | --- |
-| Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | `application-frame-transactions.test.ts -t 'reply action and candidate admission precede draft adoption'`: 2 passed, 168 skipped, forced-on env; `.orchestration/s12e-retained/ref-reference-diagnostic-final.log` |
-| Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. Containing ON/OFF suites and browser rows 700–701 remain pending. |
+| Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | Focused forced-on case: 2 passed, 168 skipped. Containing files: ON 184/184, OFF 184/184. Direct consumers OFF: 15/15. Logs: `.orchestration/s12e-retained/ref-reference-focused-final.log`, `on-containing.log`, `off-containing.log`, `off-consumers.log`. |
+| Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. |
 | Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Not yet directly tested; pending runtime consumer suite/browser rows. |
 
 This group remains open: its first forced-ON browser failure was CSV rows 700–701,
 `POST /api/projects/<id>/execute/runs/<id>/reply -> 422 このワークスペース実行では使用できない操作です。`
-The focused unit cases pass after the same-step query suspension fix, but the
-unchanged browser journeys have not yet been rerun. No oracle was changed. The
-temporary local host override was removed before this checkpoint.
+The forced-ON browser rerun now reaches the conflict-protection probe, where both
+viewports fail at `runtime.spec.ts:84` (expected 409, received 422). Build passed;
+`npm run check` currently fails with TypeScript errors recorded in
+`.orchestration/s12e-retained/ref-final-check.log`. The guard recorder did not
+create its log file. No oracle was changed. The temporary local host override
+was removed before the commit and re-added locally for the browser run.
 
 ## Assigned row ledger
 
