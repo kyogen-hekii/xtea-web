@@ -75,6 +75,65 @@ test.each(['XF000', 'XF200', 'XF300'] as const)(
   },
 );
 
+test('workspace XF100 filter prompt keeps its pending list when child returns a nonscalar candidate', async () => {
+  const definition = promptFixture('BadCandidate'),
+    doc = definition.documents[0]!,
+    list = doc.functions[0]!;
+  const target = newFunction('BadCandidate_SCRIPT', doc.tables[0]!, 'XF000');
+  target.table = '';
+  target.scripts = [
+    {
+      id: 'invalid-candidate',
+      name: 'invalid candidate',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: "instance.returnMap.put('CODE',{candidate:'invalid'});",
+    },
+  ];
+  doc.functions.push(target);
+  const filter = list.filters[1]!;
+  filter.options = `PROMPT_CALL(${target.id}),PROMPT_CALL_TO_GET(CODE),PROMPT_CALL_TO_GET_TO(${filter.source})`;
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bad-candidate-prompt-')));
+  const id = store.create({ name: 'Invalid prompt result' }).id;
+  store.enableSessionWorkspaceRoots();
+  store.saveApplication(id, 0, definition);
+  store.applyApplication(id, 1, doc.id);
+  store.writeApplicationRecord(id, 'BadCandidate_PROJECT_EDIT', 'create', {
+    definitionRevision: 1,
+    values: { TENANT: '2026', CODE: 'A', TITLE: 'A' },
+  });
+  const reply = (state: ExecutionState, input: Partial<ExecutionReply>) =>
+    store.replyExecution(
+      id,
+      state.id,
+      { stepId: state.pending!.stepId, cancel: false, values: {}, ...input },
+      'owner',
+    );
+  try {
+    let state = await store.startExecution(
+      id,
+      list.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    expect(state.pending?.dialog.kind, state.error).toBe('selection');
+    state = await reply(state, {
+      action: 'selectionPrompt',
+      source: filter.source,
+      values: { '0': '2026', '1': 'A' },
+    });
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.functionId).toBe(list.id);
+    expect(state.pending.dialog.message).toContain('候補の呼出を終了しました');
+    await store.cancelExecution(id, state.id, 'owner');
+  } finally {
+    await store.closeExecutions();
+  }
+});
+
 test.each(['XF000', 'XF200', 'XF300'] as const)(
   'XF300 filter exchanges a retained %s child without changing tabs or relisting',
   async (type) => {
