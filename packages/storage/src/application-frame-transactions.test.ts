@@ -475,7 +475,7 @@ for (const definition of borrowedXf000Routes) {
           if (dialog.kind === 'selection') {
             if (!reference) throw Error('Reference selection was not admitted');
             const candidate = reference
-              .page({ search: '', offset: 0 })
+              .page({ search: '', offset: 0, direction: 'asc' })
               .records.find(({ values }) => values.NOTE === 'seed 2');
             if (!candidate) throw Error('Reference candidate was not offered');
             return {

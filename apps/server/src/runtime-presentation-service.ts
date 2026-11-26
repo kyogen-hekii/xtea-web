@@ -1132,11 +1132,12 @@ export class RuntimePresentationService {
     )
       throw missing();
     let tableId = functions[0]!.table;
-    if (pending.dialog.referenceId) {
+    const { referenceId } = pending.dialog;
+    if (referenceId) {
       const source = before.document.tables.filter((table) => table.id === tableId);
       const references =
         source.length === 1
-          ? source[0]!.references.filter((reference) => reference.id === pending.dialog.referenceId)
+          ? source[0]!.references.filter((reference) => reference.id === referenceId)
           : [];
       const target =
         references.length === 1
@@ -1160,7 +1161,7 @@ export class RuntimePresentationService {
       before.document,
       tableId,
       definitionSecrets(before.document),
-      !pending.dialog.referenceId,
+      !referenceId,
     );
   }
 

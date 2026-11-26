@@ -105,7 +105,9 @@ export class WorkspaceExecution {
       pending.stepId !== input.stepId
     )
       throw new StorageError('この出力要求は終了しています。', 409);
-    this.#authorize?.('dispatch', pending.dialog.functionId);
+    if (!('functionId' in pending.dialog))
+      throw new StorageError('この画面ではExcel出力を利用できません。', 422);
+    this.#authorize('dispatch', pending.dialog.functionId);
     return applicationExcelOutput(
       this.#document,
       pending.dialog,
@@ -654,8 +656,9 @@ export class WorkspaceExecution {
                 reply.action === 'batchButton' &&
                 buttons.find(({ id, enabled }) => id === reply.source && enabled);
               const listButton =
-                reply.action === 'selectionButton' &&
-                list.find(({ id, enabled }) => id === reply.source && enabled);
+                reply.action === 'selectionButton'
+                  ? list.find(({ id, enabled }) => id === reply.source && enabled)
+                  : undefined;
               if (
                 reply.cancel ||
                 (button && button.action === 'EXIT') ||
