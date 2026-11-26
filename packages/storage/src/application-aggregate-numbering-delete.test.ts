@@ -1451,7 +1451,14 @@ test('retained CHECK child XF000 previews numbering locally; the actual save con
   f.document.functions.push(newFunction('ChildPreviewControl', numbers, 'XF200'));
   const child = newFunction('ChildPreviewNumber', f.header, 'XF000');
   child.table = '';
-  child.scripts = [script('number', 'execute', '', "session.getNextNumber('PLAIN');")];
+  child.scripts = [
+    script(
+      'number',
+      'execute',
+      '',
+      "var next=session.getNextNumber('PLAIN');if(next!=='N001')throw Error('number preview mismatch: '+next);",
+    ),
+  ];
   f.document.functions.push(child);
   f.header.scripts.push(
     script(

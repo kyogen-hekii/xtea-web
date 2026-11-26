@@ -5805,7 +5805,7 @@ export class BorrowedXf000Execution {
             return wire(
               this.#manual(frame, (view) => {
                 authorizeConnection(view);
-                return frame.checkView || hasNumberingPreview(view)
+                return hasNumberingPreview(view)
                   ? sessionApi(view, document).getNextNumber!(args[0])
                   : this.#options.getNextNumber!(args[0]);
               }),

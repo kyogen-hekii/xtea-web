@@ -59,6 +59,7 @@ export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
+    withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
@@ -228,6 +229,7 @@ export class WorkspaceImage {
   #full = false;
   #checked = new Set<string>();
   #triggers = new Set<string>();
+  #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
 
   constructor(
@@ -297,6 +299,7 @@ export class WorkspaceImage {
         for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
           const trigger = keyFunction + '_' + op;
           this.#triggers.add(trigger);
+          this.#counterTriggers.set(trigger, { table: name, keys, keyFunction });
           const log = (source: string, count: number) =>
             'INSERT INTO workspace_counts VALUES (' +
             "'" +
@@ -358,6 +361,17 @@ export class WorkspaceImage {
       check();
       return this.execute(command);
     };
+    const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
+      check();
+      const mark = this.local
+        .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+        .get()!.n!;
+      try {
+        return operation();
+      } finally {
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      }
+    };
     const view = borrowedDatabase(
       (policy, operation, untracked) => {
         if (initialized) {
@@ -410,14 +424,17 @@ export class WorkspaceImage {
             )
               return deny;
             if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
-            // The port already verified this exact internal counter trigger.
-            // It is not a business-side trigger write subject to guest SQL policy.
+            const counter = source ? this.#counterTriggers.get(source) : undefined;
             if (
-              code === constants.SQLITE_INSERT &&
-              schema === 'temp' &&
-              a === 'workspace_counts' &&
-              source &&
-              this.#triggers.has(source)
+              counter &&
+              ((code === constants.SQLITE_INSERT &&
+                schema === 'temp' &&
+                a === 'workspace_counts') ||
+                (code === constants.SQLITE_FUNCTION && b === counter.keyFunction) ||
+                (code === constants.SQLITE_READ &&
+                  schema === 'main' &&
+                  a === counter.table &&
+                  counter.keys.includes(b ?? '')))
             )
               return ok;
             return policy?.(code, a, b, schema, source) ?? ok;
@@ -428,6 +445,7 @@ export class WorkspaceImage {
       {
         execute,
         [trackedOperator]: execute,
+        withUncountedWorkspaceAccounting,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
           check();
           this.scope(op, name);

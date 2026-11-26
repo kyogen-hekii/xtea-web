@@ -973,6 +973,11 @@ const previews = new WeakMap<DatabaseSync, Preview[]>();
 // A trigger or cascading write cannot be compensated by restoring two columns.
 function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
   try {
+    const withUncountedWorkspaceAccounting = (
+      db as DatabaseSync & {
+        withUncountedWorkspaceAccounting?: <T>(operation: () => T) => T;
+      }
+    ).withUncountedWorkspaceAccounting;
     withSqlPolicy(
       db,
       (code, table, column, schema, trigger) => {
@@ -990,7 +995,10 @@ function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberS
           return constants.SQLITE_DENY;
         return constants.SQLITE_OK;
       },
-      () => trackNumberingChanges(db, () => mirror(db, target, state)),
+      () => {
+        const apply = () => trackNumberingChanges(db, () => mirror(db, target, state));
+        return withUncountedWorkspaceAccounting ? withUncountedWorkspaceAccounting(apply) : apply();
+      },
     );
   } catch (error) {
     throw terminalHostError(new Error('確認用の仮採番を安全に反映できません。', { cause: error }));
