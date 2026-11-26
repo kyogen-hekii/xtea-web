@@ -43,6 +43,33 @@ export type WorkspaceReply =
   | import('@xtea/model').RetainedAggregateRemovalReply
   | import('@xtea/model').RetainedAggregateRemovalRequest
   | import('@xtea/model').RetainedAggregateCheckRequest;
+
+function validateWorkspaceControlEdits(dialog: Pending['dialog'], input: WorkspaceReply) {
+  if (!('cancel' in input) || input.cancel || !('values' in input)) return;
+  if (dialog.kind === 'record') {
+    for (const [source, value] of Object.entries(input.values)) {
+      const control = dialog.controls[source];
+      if (
+        control &&
+        (!control.enabled || !control.editable) &&
+        !isDeepStrictEqual(dialog.values[source], value)
+      )
+        throw new StorageError('この入力項目は変更できません。', 422, source);
+    }
+  } else if (dialog.kind === 'batch' && dialog.stage === 'edit' && 'edits' in input) {
+    for (const edit of input.edits ?? []) {
+      const index = dialog.rows.findIndex((row) => isDeepStrictEqual(row.key, edit.key));
+      if (index < 0) continue;
+      for (const [source, value] of Object.entries(edit.values))
+        if (
+          dialog.editable[index]?.[source] === false &&
+          !isDeepStrictEqual(dialog.rows[index]?.values[source], value)
+        )
+          throw new StorageError('この入力項目は変更できません。', 422, source);
+    }
+  }
+}
+
 type QueryPageInput = NonNullable<ExecutionReply['query']>;
 export type WorkspaceQueryResult =
   | AppPage
@@ -706,6 +733,7 @@ export class WorkspaceExecution {
       send: (input) => {
         try {
           if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
+          validateWorkspaceControlEdits(dialog, input);
           pending.resolve(validate(input as never));
         } catch (error) {
           if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
