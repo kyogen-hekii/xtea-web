@@ -652,16 +652,41 @@ The earlier correction attempt ran `sqlite-session-workspace.test.ts` (38/38), a
 
 `npm run build` passed before the focused run (`✔ Build complete in 1790ms`; extraction verified). The temporary force-host hook was removed immediately afterward. The guard recorder file was not created, so this run provides no reliable guard-hit count. No code or unit-test change was made on the c89 tip; the separate 422 trigger remained untraced at that point.
 
+### Exact-key revision and safe Evaluator bridge continuation
+
+Fetched `origin/devin/s12e-flip` at `1d60a82a`, inspected its source/test diff, and normally merged it as `a8aaa29d`. The only merge conflict was this record; the prior row-754 SQL transition diagnosis and the incoming Evaluator AUTO_NUMBER reservation work were both retained. The incoming source added the owner-authorized `reserveEvaluatorNumbers` callback through `ProjectStore`, `ApplicationSessionWorkspaces`, and the shared `SqliteSessionWorkspacePort.#reserveNumbers` path, plus a direct XF200 rollback/no-key-reuse browser case. No source conflict remains.
+
+| Change | Consumer path | Required coverage |
+| --- | --- | --- |
+| Route `revision()` token reads through `readWorkspaceVersion()`, preserving the cached SQL fallback | Direct XF200 `/records` reads and the normal list cursor | Row 754 forced ON; same-key version conflict still rejected; direct consumers OFF. |
+| Preserve host notice fallback when a coordinated statement turn has no `notice`; pass only primary-key fields to the VARCHAR rejection dependency | Direct XF200 `TableEvaluator` generated rejection | Rows 754–756 forced ON; the existing generated-rejection unit selection. |
+| Keep generated DML and cancellation on the existing coordinator/WorkspaceImage scope | Direct Evaluator generated writes and rollback | Targeted scope-abort receipt survival and overlapping-version tests in `sqlite-session-workspace.test.ts`. |
+| Route direct Evaluator AUTO_NUMBER through the existing owner reservation journal | Direct XF200 `TableEvaluator.insert()` against a table with AUTO_NUMBER | The new direct-Evaluator rollback/no-key-reuse case in `table-evaluator.spec.ts`, ON and OFF. |
+
+The c89 focused browser evidence is historical: rows 754–755 returned 409 and row 756 returned 422 at the unchanged 201 assertion.
+
+| Post-merge focused stage | Result |
+| --- | --- |
+| Row 754, forced ON | 1/1 passed (6.1s), unchanged 201/feedback/data assertions. |
+| Rows 755–756 plus direct Evaluator AUTO_NUMBER rollback/no-reuse regression, forced ON | 3/3 passed (6.5s). |
+| Owner/scope/conflict regressions | `sqlite-session-workspace.test.ts` plus `application-transaction-coordinator.test.ts`: 2 files, 61/61 passed. This includes rejection of an overlapping version mutation and preservation of an unrelated independent receipt after owner-scope abort. |
+| Owner-close guard for focused browser cases | The server-side recorder subscriber was confirmed active (`ownerCloseRecorderLoaded: true`); both forced-ON runs produced no guard-log entries. |
+
+
+The first row-754 browser attempt did not reach the test: the custom server listened on 4391 while the imported base Playwright config still targeted 4318 (`ECONNREFUSED 127.0.0.1:4318`). Setting `XTEA_E2E_PORT=4391` aligned the test client, server health URL, and Origin; the unchanged row-754 case then passed. No product code or assertion was changed for this harness error.
+
 ### Fresh Evaluator rejection verification
 
 | Change | Consumer | Test / disposition |
 | --- | --- | --- |
-| Read post-save versions through `readWorkspaceVersion()`; use the statement-notice fallback and primary-key-only rejection key | `revision()` and `TableEvaluators` for direct-record XF200 operations | Unchanged rows 754–756 passed 3/3 forced ON; mapped Evaluator INSERT passed 1/1. The statement notice reached the expected `-1`/wait behavior, and the reply committed the separate Session row and receipt. |
+| Read post-save versions through `readWorkspaceVersion()` while retaining the prepared token statement; use the statement-notice fallback and primary-key-only rejection key | `revision()` and `TableEvaluators` for direct-record XF200 operations | Unchanged rows 754–756 passed 3/3 forced ON; mapped Evaluator INSERT passed 1/1. The statement notice reached the expected `-1`/wait behavior, and the reply committed the separate Session row and receipt. |
 | Pass the existing `appendLog` notice into the coordinated XF000 `TableEvaluators` instance | `BorrowedXf000Execution` and mapped Evaluator INSERT | Unchanged mapped case passed after the fix; this closes the prior SQL-constraint notice failure. |
 | Narrow a rejected INSERT to verified plain-BINARY unique-index predicates only when a matching conflicting row is observed; otherwise retain full-table validation | `WorkspaceImage.execute()` and direct XF000 writes | The mapped case passed with independent row 3, while the existing matching unique row remains the predicate dependency. No dependency is dropped for unsupported index shapes or other rejection classes. |
 | Focused forced-ON acceptance cases | `tests/e2e/table-evaluator.spec.ts` | Build before Playwright passed (`✔ Build complete in 2578ms`, extraction verified, 302 files); mapped INSERT plus rows 754–756 passed 4/4, guard log 0 lines. |
 | Containing browser file, ON/OFF | `tests/e2e/table-evaluator.spec.ts` | ON: 10/11 passed; sole failure is the existing I04 `Remote evaluator wait` dialog locator at line 94. OFF: 11/11 passed. Guard logs: 0 lines in both modes. |
-| Direct consumers, OFF | `application-execution.test.ts`, `application-runtime-integration.test.ts`, `application-table-evaluator.test.ts`, `application-rule-execution.test.ts`, `sqlite-session-workspace.test.ts` | 5/5 files, 155/155 tests passed. |
-| Clean-source build after removing local force hook and trace instrumentation | Server build | `✔ Build complete in 2367ms`; extraction verified; 302 files. The force-host override and trace code are not in the worktree. |
+| Direct consumers, OFF | `application-execution.test.ts`, `application-runtime-integration.test.ts`, `application-table-evaluator.test.ts`, `application-rule-execution.test.ts`, `sqlite-session-workspace.test.ts` | After merging `2ef043e`, 5/5 files and 157/157 tests passed, including the new same-key version-conflict and independent-receipt scope tests. |
+| Build before merged containing-file Playwright | Server build with the local force-host hook | `✔ Build complete in 1996ms`; extraction verified; 302 files. |
+| Clean-source build after local force-host removal | Server build | `✔ Build complete in 1788ms`; extraction verified; 302 files. The force-host override and trace instrumentation are absent from the worktree. |
+| Final repository check | `npm run check` and `git diff --check` | `Found 0 errors and 17 warnings in 1566 files (274ms, 8 threads)`; diff check passed with no output. |
 
 Rows 754–756 are closed; no assertions changed. Latest area ledger is 42 closed, 25 reassigned to B, 14 to A, 0 C-open. Guard hits for the focused rejection cases and containing-file runs were zero. The original direct AUTO_NUMBER regression still passes in the containing file, but the separate CONTROL-read → reservation self-conflict finding has not been reproduced by a case that reads CONTROL first. The 46/44 discovery count remains unresolved for the specific missing-artifact reason above. `numbering.spec.ts` still has its historical pre-assertion timeout waiting for the design link; setup diagnosis is pending. Row 232 remains B-owned. No whole suite or `npm run gate` was run.

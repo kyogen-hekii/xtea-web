@@ -403,10 +403,7 @@ function revision(
   );
   // A list cursor prepares this once, but reads each token live. Never memoize
   // values: preceding row rules may write records/revisions during the read.
-  const token =
-    (tokenStatement
-      ? tokenStatement.get(document.id, table.id, key)?.token
-      : readWorkspaceVersion(db, document.id, table.id, key)) ?? '';
+  const token = readWorkspaceVersion(db, document.id, table.id, key, tokenStatement) ?? '';
   return createHash('sha256')
     .update(JSON.stringify([Object.entries(row).map(([key, value]) => [key, wire(value)]), token]))
     .digest('hex');

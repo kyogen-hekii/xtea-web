@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
-import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
+import {
+  DatabaseSync,
+  constants,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync,
+} from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
@@ -198,11 +204,12 @@ export function readWorkspaceVersion(
   document: string,
   tableId: string,
   recordKey: string,
+  tokenStatement?: StatementSync,
 ) {
   const read = (db as Partial<SqliteWorkspaceView>)[versionRead];
   return read
     ? read(document, tableId, recordKey)
-    : db.prepare(versionSql).get(document, tableId, recordKey)?.token;
+    : (tokenStatement ?? db.prepare(versionSql)).get(document, tableId, recordKey)?.token;
 }
 
 export function workspaceColumnExists(db: DatabaseSync, physical: string, column: string) {

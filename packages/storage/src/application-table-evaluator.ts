@@ -370,7 +370,9 @@ export class TableEvaluators {
           functionId: this.functionId,
           literalValues: true,
           rawRows: true,
-          ...(turn ? { statement: { notice: turn.notice ?? (() => {}) } } : {}),
+          ...(turn
+            ? { statement: { notice: turn.notice ?? this.statementNotice ?? (() => {}) } }
+            : {}),
         })
       : undefined;
     const rows =
