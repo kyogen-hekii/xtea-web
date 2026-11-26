@@ -26,7 +26,7 @@ The added targeted regression initially failed on HEAD `02e063e5` at the later s
 
 Focused checks for this group passed: `application-frame-transactions.test.ts -t 'root cancellation discards a mirrored business delta'` (1 passed); `sqlite-session-workspace.test.ts -t 'rewind, trial, savepoint rollback'` (1 passed); and `sqlite-session-workspace.test.ts -t 'F9 two-target numbering preflight'` (4 passed). These are targeted regression selections only, not the required containing-file ON/OFF step.
 
-Next, before another long browser batch: (1) run the same five affected containing unit files ON and OFF (`application-frame-transactions`, `workspace-dialog`, `application-execution`, `application-report-error-return`, `application-evaluator-report`); (2) fetch the pinned XeadDriver 1.3.34 source at commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` from the URLs in `docs/inventory/sources.json`, verify the manifest hashes, and cite XF290/XF390 semantics; (3) reproduce the backup-numbering and dirty-tick T2 failures individually with the host proof enabled, trace their reachable scope/cancel paths, and only reassign a verified unrelated cause to an actual S12e area; (4) investigate the separate timer-resume/stale-root-scope-marker hypothesis with a concrete case. Do not start a long validation batch until these pending investigations and the staged ON/OFF selection are recorded.
+Next, before another long browser batch: (1) run the same five affected containing unit files ON and OFF (`application-frame-transactions`, `workspace-dialog`, `application-execution`, `application-report-error-return`, `application-evaluator-report`); (2) diagnose the backup-numbering and dirty-tick T2 failures individually with the host proof enabled, trace reachable scope/cancel paths, and only reassign a verified unrelated cause to an actual S12e area; (3) find a concrete timer-resume scenario that actually reborrows after retiring the root cancellation scope, then resolve Finding 0003. The source download/hash/citation task is complete. Do not start a long validation batch until these remaining investigations and the staged ON/OFF selection are recorded.
 
 ## Assigned U3 rows and current disposition
 
@@ -36,19 +36,29 @@ The exact 40 CSV physical lines are 104; 106–127; 722; 730–731; 734–736; 7
 | --- | --- | --- |
 | 104; 106–127 | Closed | Final post-fix one-worker ON browser run passed these cases; no ordinary guard events. |
 | 722 | Closed | First post-scope ON run failed at “Settings saved” because the new scope raised `activeScopeDepth`; the page showed “この処理の途中ではシステム変数を独立確定できません。” The root-scope marker now permits exactly the registered serializer scope plus the root cancellation scope. Final ON run and the OFF direct-consumer run passed. |
-| 730–731; 734–736; 739–741; 744–746; 749–751; 757–758 | Closed | Final one-worker ON browser run passed these cases; no oracle changes were made. The original Java sources for XF290/XF390 were unavailable, so source-specific behavior remains unverified (see boundary below). |
+| 730–731; 734–736; 739–741; 744–746; 749–751; 757–758 | Closed | Final one-worker ON browser run passed these cases; no oracle changes were made. Pinned XF290/XF390 source semantics are now verified below. |
 
 ## T2 rows
 
 | Row | Disposition | First failure / evidence |
 | --- | --- | --- |
 | Root cancel retains provisional write | Closed | Pre-edit forced-ON `option-dialog.spec.ts`: expected 0 rows after DELETE, received 1. The final forced-ON browser run passed the root-cancel case; switch-OFF option-dialog file passed 83/83. |
-| Backup wait blocked by numbering | Reassigned to U2; no backup-path fix in Area A | Pre-edit forced-ON `project-backup.spec.ts`: expected `waiting`, received `completed` before reaching the backup wait; the script's unsupported numbering prerequisite is the blocker. |
-| Dirty immediate ticks lack rollback | Reassigned to W3; no timer/tick fix in Area A | Pre-edit forced-ON `r02-console.spec.ts`: expected an alert/log containing `未確定`, but none appeared. |
+| Backup wait blocked by numbering | Still open in Area A | Pre-edit forced-ON `project-backup.spec.ts`: expected `waiting`, received `completed` before reaching the backup wait. The numbering prerequisite and its cancellation/scope path have not been diagnosed; no S12e owner-area reassignment is verified. |
+| Dirty immediate ticks lack rollback | Still open in Area A | Pre-edit forced-ON `r02-console.spec.ts`: expected an alert/log containing `未確定`, but none appeared. The tick rollback/scope path has not been diagnosed; no S12e owner-area reassignment is verified. |
 
-## Report-source boundary
+## Pinned report-source semantics
 
-No `XF290.java` or `XF390.java` source file was present under `/home/ubuntu` when searched. `S12d-t3.md` records prior XF390 source-line citations (`493–525`, `1158–1186`, `179–186`, `592–599`, with `addTablesToDocument` at `745–749` and the local table catch at `1051–1056`), but those Java lines could not be independently inspected in this work. No report oracle or test assertion was changed. XF290/XF390 source behavior remains unverified here.
+The source-audit manifest pins XeadDriver 1.3.34 at commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` (`docs/inventory/sources.json:1047–1054` for XF290 and `1077–1084` for XF390). The upstream raw files returned HTTP 200; byte counts and SHA-256 hashes matched the manifest exactly: XF290, 64,448 bytes, `6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60`; XF390, 125,412 bytes, `05caa90a7ada374aa9978464318e9df1c9d07de0c83cf7d0f0fff4f7645c38f7`. The original sources were read remotely and not edited.
+
+- XF290 initializes `returnMap` from parameters with `RETURN_CODE=00`, fetches the primary record, and browses the generated PDF when not closing (`XF290.java:104–146`); exceptions set the error path, then execution closes and returns the map (`XF290.java:148–161`). `setErrorAndCloseFunction` sets `99` and rolls back; `closeFunction` commits only when the code is not `99` (`XF290.java:315–330`). `cancelWithMessage` instead sets `01` and `isClosing`, so the later close commits (`XF290.java:333–339, 321–324`).
+- XF390 has the corresponding header/detail path: `RETURN_CODE=00`, fetch header, browse generated PDF when not closing, then close and return (`XF390.java:127–186`, `:188–201`). Error close sets `99` and rolls back; ordinary close commits unless code `99` (`:493–509`). `cancelWithMessage` sets `01`/`isClosing`, and therefore follows the commit path (`:511–517`, `:499–502`).
+- These citations settle the return-code/commit distinction; no report oracle or test assertion was changed.
+
+## PR #3 Finding 0003 — not reproduced
+
+The focused investigation used `application-timer-subdb.test.ts` with workspace roots enabled and a DB-tagged VariantsTable to make the timer-console `session.setSystemVariant` host path reachable. The direct two-tick root-timer case produced the expected `サブDB CONTROLS / TimerRemote_settings の実行は未対応です。` refusal, not the root-scope-depth error. A coordinator `borrow` spy observed zero additional borrows between the two ticks; the diagnostic state had `schedule.armed=false`, `commits=1`, and unchanged data. A child return-route attempt also did not produce a new borrow. Those exploratory tests were removed and are not committed.
+
+Code inspection confirms the hypothesized marker is set for the root invocation (`application-execution.ts:1629`), the independent-write guard expects depth 2 when it is present (`application-execution.ts:5760–5763`), and detached `admit` spreads the prior frame when a new borrow is actually made (`application-execution.ts:5680–5700`). The test did not reach that new-owner path, so it does **not** disprove the specific background-resume hypothesis. No fix or regression test is claimed for Finding 0003; it remains unresolved pending a scenario that demonstrably reborrows a root timer after the original cancellation scope retires.
 
 ## Verification log
 
