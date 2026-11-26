@@ -5,6 +5,7 @@ import { committedRows } from './support/business-snapshot';
 import { reloadSettled, settled } from './support/settle';
 import { historyServer } from './support/history-server';
 import { loginOwner } from './support/owner-auth';
+import { recordSeedHeaders } from './support/record-seed';
 
 for (const imported of [false, true]) {
   test(`C6 restored aggregate and search-condition prompts use scoped frames (${imported ? 'imported' : 'Web-created'})`, async ({
@@ -50,6 +51,7 @@ for (const imported of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/' + fn + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values },
           })
         ).status(),
@@ -346,6 +348,7 @@ for (const imported of [false, true]) {
         expect(
           (
             await owner.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).status(),

@@ -35,6 +35,8 @@ import { headerDetailFixture } from '../fixtures/header-detail';
 import { timerOwner, timerServer } from './support/timer-server';
 import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
+import { recordSeedHeaders } from './support/record-seed';
+import { browserJson } from './support/browser-json';
 
 for (const transport of ['direct', 'retained'] as const)
   test(`W1h granted runtime ${transport} CHECK approves one real removal without replay`, async ({
@@ -130,8 +132,15 @@ for (const transport of ['direct', 'retained'] as const)
         ],
       };
       const reply = 'runs/' + state.id + '/reply';
+      if (transport === 'direct') await page.goto(server.origin + '/api/health');
       const checked = await (transport === 'direct'
-        ? send(endpoint + '/check', draft, owned)
+        ? browserJson(
+            page,
+            base + '/execute/' + endpoint + '/check',
+            'POST',
+            { ...headers, ...owned },
+            draft,
+          )
         : send(reply, {
             action: 'check',
             stepId: state.pending.stepId,
@@ -139,6 +148,14 @@ for (const transport of ['direct', 'retained'] as const)
             aggregate: draft,
           }));
       expect(checked.ok(), await checked.text()).toBe(true);
+      if ('request' in checked) {
+        const wire = await checked.request().allHeaders();
+        expect(offer.frameId).toMatch(/^[\da-f-]{36}$/i);
+        expect(wire['x-xtea-aggregate-owner']).toBe(offer.frameId);
+        expect(wire['x-xtea-aggregate-attempt']).toBe(owned['x-xtea-aggregate-attempt']);
+        expect(wire['x-xtea-aggregate-attempt']).toMatch(/^[\da-f-]{36}$/i);
+        expect(wire['x-xtea-aggregate-retry']).toBeUndefined();
+      }
       const pending = await checked.json();
       if (transport === 'direct')
         expect(pending).toMatchObject({ kind: 'removal-approval', rowNumber: 1 });
@@ -339,6 +356,7 @@ for (const alternate of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/' + table + '_CRUD/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -912,6 +930,7 @@ test('RV-03 DELETE veto visibly refuses DELETE retry before confirmation', async
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -1106,6 +1125,7 @@ for (const imported of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/HeaderEdit/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: revision, values: { ...key, TITLE: 'original' } },
           })
         ).ok(),
@@ -1113,6 +1133,7 @@ for (const imported of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/LineEdit/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: revision,
               values: { ...f.rowLinks(key), TEXT: 'original line' },

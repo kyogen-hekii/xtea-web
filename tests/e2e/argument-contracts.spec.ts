@@ -33,6 +33,7 @@ import { executionFixture } from '../fixtures/execution';
 import { timerOwner, timerServer } from './support/timer-server';
 import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
+import { recordSeedHeaders } from './support/record-seed';
 
 for (const mode of [
   'owner-conflict',
@@ -231,6 +232,7 @@ for (const kind of transactionReportKinds) {
           expect(
             (
               await page.request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+                headers: recordSeedHeaders(),
                 data: {
                   definitionRevision: 1,
                   values: { TENANT: '2026', KEY: 'one', TITLE: 'Map report bytes' },
@@ -242,6 +244,7 @@ for (const kind of transactionReportKinds) {
             expect(
               (
                 await page.request.post(base + '/execute/' + f.prefix + '_OutputEdit/records', {
+                  headers: recordSeedHeaders(),
                   data: {
                     definitionRevision: 1,
                     values: { ORG: '2026', OWNER: 'one', SEQ: '1', TEXT: 'Map detail bytes' },
@@ -452,6 +455,7 @@ for (const kind of transactionReportKinds) {
       expect(
         (
           await page.request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { TENANT: '2026', KEY: 'one', TITLE: 'Continued report bytes' },
@@ -549,6 +553,7 @@ async function installRecoveredReportCall(
   expect(
     (
       await request.post(base + '/execute/' + f.prefix + '_Edit/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { TENANT: '2026', KEY: 'one', TITLE: 'RV01 report bytes' },
@@ -808,6 +813,7 @@ async function installDelete(
     expect(
       (
         await request.post(base + '/execute/HeaderEdit/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ...key, TITLE: 'parent', FLOAT_CODE: '99' } },
         })
       ).ok(),
@@ -989,6 +995,7 @@ for (const invocation of ['instance', 'session'] as const)
       expect(
         (
           await page.request.post(base + '/execute/' + f.headerEdit.id + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
           })
         ).ok(),
@@ -1132,6 +1139,7 @@ async function installRetained(
   expect(
     (
       await request.post(base + '/execute/' + m.headerEdit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
       })
     ).ok(),
@@ -1165,6 +1173,7 @@ async function install(
   expect(
     (
       await request.post(base + '/execute/' + m.edit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
       })
     ).ok(),
