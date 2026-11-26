@@ -50,12 +50,12 @@ import {
   reportDefinition,
   type BatchDialog,
   type AppAggregate,
+  type AppPage,
   type AggregateWrite,
   type AggregateAdditionInput,
   type AggregateDialog,
   type AggregateRemovalApprovalDialog,
   type RetainedAggregateRemovalReply,
-  type AppPage,
   type AppRecord,
   type ExecutionState,
   type TimerConsoleState,
@@ -1143,6 +1143,17 @@ export class BorrowedXf000Execution {
   #archivedConsoleLines: string[] = [];
   #archivedConsoleOmitted = 0;
 
+  recordOutputWarnings(warnings: readonly string[]) {
+    let changed = false;
+    for (const warning of warnings) {
+      if (this.#logs.includes(warning)) continue;
+      this.#logs.push(warning);
+      if (this.#logs.length > 200) this.#logs.shift();
+      changed = true;
+    }
+    return changed;
+  }
+
   processLogs(includeConsole = false) {
     const process = this.#logs;
     const console = includeConsole ? this.#archivedConsoleLines : [];
@@ -1770,6 +1781,7 @@ export class BorrowedXf000Execution {
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
+  #aggregateCheckPreview: { owner: BorrowedFrame['owner']; functionId: string }[] = [];
 
   async #auxiliaryDialog(
     frame: BorrowedFrame,
@@ -1936,6 +1948,40 @@ export class BorrowedXf000Execution {
     };
   }
 
+  #beginAggregateCheckPreview(frame: BorrowedFrame, functionId: string) {
+    const context = { owner: frame.owner, functionId };
+    this.#aggregateCheckPreview.push(context);
+    return () => {
+      const index = this.#aggregateCheckPreview.indexOf(context);
+      if (index >= 0) this.#aggregateCheckPreview.splice(index, 1);
+    };
+  }
+
+  #isAggregateCheckPreview(frame: BorrowedFrame, functionId: string) {
+    return this.#aggregateCheckPreview.some(
+      (context) => context.owner === frame.owner && context.functionId === functionId,
+    );
+  }
+
+  #discardAggregateCheckPreviewWrite<T>(
+    frame: BorrowedFrame,
+    functionId: string,
+    operation: string,
+    work: () => T,
+  ): T {
+    if (
+      !this.#isAggregateCheckPreview(frame, functionId) ||
+      !['insert', 'update', 'delete'].includes(operation.toLowerCase())
+    )
+      return work();
+    const settle = this.#openCancellationScope(frame, 'aggregate_check_write');
+    try {
+      return work();
+    } finally {
+      settle(true);
+    }
+  }
+
   #returnBorrow(frame: BorrowedFrame, abandoned = false) {
     const returned = this.#options.coordinator.retire(frame.owner, abandoned);
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
@@ -2029,9 +2075,16 @@ export class BorrowedXf000Execution {
     let closing = false;
     const receiver = new OwnerClose(
       'XF310',
-      () => {
+      (signal) => {
         closing = true;
         this.#observeNativeClose(fn.id, '99');
+        if (signal.origin === 'native-catch') {
+          const message = boundedConsoleText(signal.error.message).text;
+          if (message && !this.#logs.includes(message)) {
+            this.#logs.push(message);
+            if (this.#logs.length > 200) this.#logs.shift();
+          }
+        }
       },
       { coordinator, owner: frame.owner },
     );
@@ -2707,7 +2760,8 @@ export class BorrowedXf000Execution {
     const onFault = (error: Error) => {
       rewind();
       rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
-      this.#diagnostics.push(boundedConsoleText(error.message).text);
+      const message = boundedConsoleText(error.message).text;
+      this.#diagnostics.push(message);
     };
     const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
       const maps = projectRetainedCheck(db, projection, () => {
@@ -3191,6 +3245,7 @@ export class BorrowedXf000Execution {
             recoverAggregate = recover;
           },
           removal,
+          () => this.#beginAggregateCheckPreview(bound, functionId),
         );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
@@ -3263,7 +3318,8 @@ export class BorrowedXf000Execution {
         this.#rewind(bound);
         authorize();
         rules.signalOwnerClose(receiver, { origin: 'native-catch', error: bodyFault });
-        this.#diagnostics.push(boundedConsoleText(bodyFault.message).text);
+        const message = boundedConsoleText(bodyFault.message).text;
+        this.#diagnostics.push(message);
         return closed();
       }
       if (!refusal && isClosing()) {
@@ -6044,6 +6100,7 @@ export class BorrowedXf000Execution {
           undefined,
           statementTurn,
           this.#options.dialog !== undefined,
+          () => this.#isAggregateCheckPreview(frame, fn.id),
         );
     const nativeEvaluator =
       evaluators &&
@@ -6207,41 +6264,43 @@ export class BorrowedXf000Execution {
               if (input.receiver !== 'owner')
                 throw unportedBorrow('independent Session TableOperator');
               return wire(
-                this.#manual(frame, (view) => {
-                  const { request } = input;
-                  if (!request.renderSql && !request.resolveTable) {
-                    const result = executeWorkspaceOperator(view, {
-                      input: request,
-                      functionId: fn.id,
-                      statement: { notice: appendLog },
-                    });
-                    if (result !== undefined) return result;
-                  }
-                  const turn = frame.statements?.turn;
-                  if (!turn)
-                    return executeTableOperator(view, document, input.request, fn.id, {
-                      throwWriteFailure: true,
-                    });
-                  // Bind diagnostics only during this lexical statement, not
-                  // across a wait or when the connection is lent to a child.
-                  const release = bindOperatorStatementLog(turn, (entry) =>
-                    appendLog(formatStatementDiagnostic(entry)),
-                  );
-                  try {
-                    // The workspace owns row/audit/version effects; the shared
-                    // bridge still reports the actual statement effect to turn.
-                    return dispatchTableOperator(
-                      view,
-                      document,
-                      input.request,
-                      fn.id,
-                      () => {},
-                      turn,
+                this.#discardAggregateCheckPreviewWrite(frame, fn.id, input.request.operation, () =>
+                  this.#manual(frame, (view) => {
+                    const { request } = input;
+                    if (!request.renderSql && !request.resolveTable) {
+                      const result = executeWorkspaceOperator(view, {
+                        input: request,
+                        functionId: fn.id,
+                        statement: { notice: appendLog },
+                      });
+                      if (result !== undefined) return result;
+                    }
+                    const turn = frame.statements?.turn;
+                    if (!turn)
+                      return executeTableOperator(view, document, input.request, fn.id, {
+                        throwWriteFailure: true,
+                      });
+                    // Bind diagnostics only during this lexical statement, not
+                    // across a wait or when the connection is lent to a child.
+                    const release = bindOperatorStatementLog(turn, (entry) =>
+                      appendLog(formatStatementDiagnostic(entry)),
                     );
-                  } finally {
-                    release();
-                  }
-                }),
+                    try {
+                      // The workspace owns row/audit/version effects; the shared
+                      // bridge still reports the actual statement effect to turn.
+                      return dispatchTableOperator(
+                        view,
+                        document,
+                        input.request,
+                        fn.id,
+                        () => {},
+                        turn,
+                      );
+                    } finally {
+                      release();
+                    }
+                  }),
+                ),
               );
             case 'routeClose':
               nativeClose(snapshot());

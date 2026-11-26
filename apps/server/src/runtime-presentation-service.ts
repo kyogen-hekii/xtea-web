@@ -1128,11 +1128,15 @@ export class RuntimePresentationService {
       !pending ||
       pending.stepId !== stepId ||
       pending.dialog.kind !== 'selection' ||
+      !('functionId' in pending.dialog) ||
       pending.dialog.functionId !== turn.functionId
     )
       throw missing();
+    const referenceId =
+      'referenceId' in pending.dialog && typeof pending.dialog.referenceId === 'string'
+        ? pending.dialog.referenceId
+        : undefined;
     let tableId = functions[0]!.table;
-    const { referenceId } = pending.dialog;
     if (referenceId) {
       const source = before.document.tables.filter((table) => table.id === tableId);
       const references =
