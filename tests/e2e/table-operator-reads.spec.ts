@@ -328,11 +328,6 @@ test('public TableOperator continues after raw and replay rejections across star
   other.fields = structuredClone(f.table.fields);
   other.keys = structuredClone(f.table.keys);
   f.document.tables.push(other);
-  const sessionWrite = `session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute();`;
-  const sessionWriteOrder =
-    process.env.XTEA_S12_FORCE_HOST === '1'
-      ? `instance.commit();\n    ${sessionWrite}`
-      : `${sessionWrite}\n    instance.commit();`;
   f.root.scripts[0]!.text = `
     const t='${f.table.id}';
     const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
@@ -351,7 +346,7 @@ test('public TableOperator continues after raw and replay rejections across star
     replacement.addKeyValue('MISSING',99);
     replacement.setSqlText('DELETE FROM '+t+' WHERE ID=9');
     instance.returnMap.put('DELETED',replacement.execute());
-    ${sessionWriteOrder}
+    instance.commit();
   `;
   f.table.scripts.push({
     id: 'statementNotice',
@@ -390,6 +385,26 @@ test('public TableOperator continues after raw and replay rejections across star
     },
   ];
   f.document.functions.push(seed);
+  const sessionWriter = newFunction('StatementReply_SessionWrite', f.table, 'XF000');
+  sessionWriter.name = 'Independent Session write';
+  sessionWriter.table = '';
+  sessionWriter.fields = [];
+  sessionWriter.columns = [];
+  sessionWriter.filters = [];
+  sessionWriter.scripts = [
+    {
+      id: 'session-write',
+      name: 'session-write',
+      phase: '',
+      event: 'execute',
+      attributes: {},
+      text: `
+        const result=session.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT") VALUES (3,30)').execute();
+        instance.returnMap.put('SESSION_RESULT',result);
+      `,
+    },
+  ];
+  f.document.functions.push(sessionWriter);
   const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
   expect(created.ok()).toBe(true);
   const { project } = await created.json();
@@ -456,6 +471,37 @@ test('public TableOperator continues after raw and replay rejections across star
   });
   expect(new Set(done.logs).size).toBe(3);
   expect(await reply()).toEqual(done);
+  let receiptsBeforeSessionWrite: number | undefined;
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      receiptsBeforeSessionWrite = Number(
+        receiptsDb.prepare('SELECT COUNT(*) AS n FROM xtea_workspace_receipts').get()!.n,
+      );
+    } finally {
+      receiptsDb.close();
+    }
+  }
+  const sessionWriteDone = await start(sessionWriter.id);
+  expect(sessionWriteDone).toMatchObject({
+    status: 'completed',
+    result: { SESSION_RESULT: 1 },
+  });
+  if (receiptsBeforeSessionWrite !== undefined) {
+    const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const receipts = receiptsDb
+        .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+        .all();
+      expect(receipts).toHaveLength(receiptsBeforeSessionWrite + 1);
+      expect(JSON.parse(String(receipts.at(-1)!.body))).toMatchObject({
+        changedRows: 1,
+        auditRows: 1,
+      });
+    } finally {
+      receiptsDb.close();
+    }
+  }
   const d16 = await start(f.child.id, { D16: true });
   expect(d16).toMatchObject({
     status: 'failed',
