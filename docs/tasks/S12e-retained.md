@@ -636,6 +636,51 @@ has not been confirmed, and no external ownership dependency or owner has been
 demonstrated. The prefix/receipt/retry invariant is not directly covered by a
 new focused preview test, and the six option-dialog assertions are unchanged.
 
+### Latest ordinary CHECK trace and impact map
+
+One forced-ON ordinary CHECK was run with temporary tracing:
+
+```text
+Running 1 test using 1 worker
+Expected: 0
+Received: 1
+at tests/e2e/option-dialog.spec.ts:412
+```
+
+The captured preview.begin event was in BorrowedXf000Execution instance 2,
+owner 1, frame 085fdb85-fe95-47f9-958e-31599be7fb11,
+RetainedXF310_BATCH, depth 0. Its active preview had the same owner and
+function ID. The stack continued through prepareHeader, aggregateWritePass,
+ordinaryPass, and aggregateWriteSteps. preview.end reported the same owner/frame
+and an empty preview list. The temporary trace did not emit a TableOperator or
+TableEvaluator dispatch event, even though the side-row assertion observed one
+inserted row; its saved output is
+.orchestration/s12e-retained/ordinary-check-owner-trace.log.
+
+Source tracing identifies the dispatch gap: AggregateFrame.validateRetainedCheck
+passes beginPreviewScope to aggregateWriteSteps; prepareHeader invokes
+prepareWriteSteps(db, rules, ...), whose rule body dispatch is the captured
+RuleExecution. Its TableOperator __table bridge uses the workspace
+workspaceReplay/executeWorkspaceOperator path in
+application-rule-execution.ts, not the BorrowedXf000Execution bridge where
+the owner/function matcher was installed. Thus the matcher was not consulted;
+the evidence does not indicate an owner-ID or function-ID mismatch. The trace
+captured the preview owner/frame, but not the actual INSERT stack from the
+separate RuleExecution adapter. No alternate matcher was tried.
+
+| Change | Direct consumer and affected path | Focused coverage |
+| --- | --- | --- |
+| Retained CHECK preview scope | BorrowedXf000Execution.#beginAggregateCheckPreview → AggregateFrame.validateRetainedCheck → prepareHeader / RuleExecution TableOperator and TableEvaluator dispatch | ordinary then atomic/common-child CHECK in option-dialog.spec.ts; existing 4c CHECK transaction tests in application-frame-transactions.test.ts |
+| OUTPUT warning state | Legacy ScriptExecution.outputExcel appends warnings through appendLog; workspace RuntimeExecution.outputExcel deduplicates with recordOutputWarnings then calls #set | application-list-actions.test.ts retained OUTPUT test retains stale-step/source/client assertions and checks the precise warning, sequence, pending, and commit delta |
+
+Validation after the scope change: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). The first failure is at `application-frame-transactions.test.ts:2527`: the scope aborts the later `NOTE` write B from the input-refusal child path, so the database contains no B where the existing oracle requires it. This demonstrates the preview savepoint is too broad; rows 451–453 and 456–458 remain open.
+
+The unpushed local WIP uses a cancellation savepoint around retained CHECK
+header preparation. Earlier commits are outside that nested scope, but the
+input-refusal regression above shows it also discards a later child-path write
+within the scope. The scope has not yet been narrowed to the actual preview
+DML; the six rows remain open.
+
 ### Branch integration note
 
 Local checkpoint `b0a5e615` was merged with remote tip `a2149d2d`. The

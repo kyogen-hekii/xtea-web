@@ -972,7 +972,18 @@ test('retained OUTPUT uses the active selection offer and leaves its wait pendin
   expect(() => output({ stepId: randomUUID() })).toThrow('終了');
   expect(() => output({ source: '1' })).toThrow('OUTPUT');
   expect(() => output({}, 'foreign')).toThrow('見つかりません');
-  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+  const after = f.store.executionState(f.id, state.id, 'owner');
+  const warning =
+    'Excelの15桁精度（double）への変換で数値を丸めました。元の正確な値は変更していません。';
+  expect(before.sequence).toBeDefined();
+  expect(before.logs).not.toContain(warning);
+  expect(after).toEqual({
+    ...before,
+    sequence: before.sequence! + 1,
+    logs: [...before.logs, warning],
+  });
+  expect(after.pending).toEqual(before.pending);
+  expect(after.commits).toBe(before.commits);
   await f.button(state, '0');
 });
 
