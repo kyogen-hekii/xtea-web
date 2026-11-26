@@ -63,20 +63,30 @@ OFF retains its zero-dialog assertion and root alert. The first interim OFF run
 exposed an unconditional ON expectation (`Expected: 1 / Received: 0`); the
 mode-specific assertion preserves the original OFF behavior.
 
-Final row-249 validation used the exact local `createApp` override for ON and
-removed it before the override-free build/commit: focused ON 1/1, containing ON
+Row-249 browser and direct-storage validation used the exact local `createApp`
+override for ON, then removed it before commit: focused ON 1/1, containing ON
 25/25 (excluding the `switch=false` control), containing OFF 26/26, and direct
 storage consumers OFF 378 passed with 4 expected failures across 2 files. The
-guard recorder counted 0 events in all four final runs; its existing positive
-control passed `application-owner-close.test.ts` 24/24 with 6 real events, and
-the standalone probe recorded 1. Logs are under
-`.orchestration/s12e-retained/row249-final-*`.
-The override-free build passed (`✔ Build complete in 2201ms`, 302 files,
+guard recorder counted 0 events in all four runs; its positive control passed
+`application-owner-close.test.ts` 24/24 with 6 real events, and the standalone
+probe recorded 1. Logs are under `.orchestration/s12e-retained/row249-final-*`.
+These browser/direct results predate merged remote commit `234ea737` (merge
+`e7e28d04`), whose only runtime changes are in retained XF310 `AggregateFrame`
+CHECK state/revision handling; that code is not reached by row 249's
+`HeaderInvocation.read`/unloaded-error path, so its browser and direct checks
+remain applicable without a rerun.
+
+Post-merge, `application-frame-transactions.test.ts` passed 175/175. Its guard
+recorder reported 4 events from the existing intentional refusal tests: 2
+`Session TableOperator factory` and 2 unported retained CHECK-child dispatches;
+the corresponding tests assert terminal refusal. The merged-tree override-free
+build passed (`✔ Build complete in 1918ms`, 302 files,
 `extractionVerified: true`), and `npm run check` passed with
-`Found 0 errors and 19 warnings in 1566 files (464ms, 8 threads)`;
-`git diff --check` was clean. Logs:
-`.orchestration/s12e-retained/row249-final-override-free-build.log` and
-`.orchestration/s12e-retained/row249-final-check.log`.
+`Found 0 errors and 19 warnings in 1566 files (321ms, 8 threads)`. Logs:
+`.orchestration/s12e-retained/row249-merged-frame-transactions.log`,
+`.orchestration/s12e-retained/row249-merged-frame-transactions.guard.jsonl`,
+`.orchestration/s12e-retained/row249-merged-override-free-build.log`, and
+`.orchestration/s12e-retained/row249-merged-check.log`.
 
 The row-249 oracle correction changes no product code and unblocks no other
 assigned group. A candidate combined recheck is R08 rows 615 and 618–621 in
