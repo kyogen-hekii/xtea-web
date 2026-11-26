@@ -969,10 +969,17 @@ test('retained OUTPUT uses the active selection offer and leaves its wait pendin
   expect(result.filename).toBe(f.list.name + '.xlsx');
   expect(sheet).toContain('read1');
   expect(sheet).toContain('read2');
+  expect(result.warnings.join(' ')).toContain('15桁');
   expect(() => output({ stepId: randomUUID() })).toThrow('終了');
   expect(() => output({ source: '1' })).toThrow('OUTPUT');
   expect(() => output({}, 'foreign')).toThrow('見つかりません');
-  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+  const outputWarnings = [...new Set([...before.logs, ...result.warnings])];
+  const after = f.store.executionState(f.id, state.id, 'owner');
+  expect(after).toEqual({
+    ...before,
+    logs: outputWarnings,
+    sequence: before.sequence! + (outputWarnings.length > before.logs.length ? 1 : 0),
+  });
   await f.button(state, '0');
 });
 

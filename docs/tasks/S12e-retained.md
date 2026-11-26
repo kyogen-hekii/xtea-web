@@ -623,9 +623,16 @@ behavior or option-dialog assertion change is present.
   `application-list-actions.test.ts:975` fails only because logs gain the
   precision warning and sequence changes 1→2; pending wait and commits remain
   unchanged. It is a list-actions consumer assertion, not an image-resolver
-  gap. I did not modify it, per the instruction to retain the fixture
-  assertions; a follow-up should assert pending step/commit invariants while
-  allowing the warning log.
+  gap. The test now deep-compares the full state while allowing only the
+  returned precision warning in logs and the corresponding sequence increment;
+  pending step and commit count remain exact. The native XF100 Double
+  conversion is sourced to XF100.java:1847–1848 and the captured native Excel
+  range XF100.java:1649–1908; docs/inventory/driver-outputs-1111a-reference.md
+  records the Web lossless-value warning. The original Java source is not in
+  this checkout; the inventory preserves the captured native source range and
+  result. This does not claim that the native Driver logs the Web warning.
+  Focused case: 1/1 passed; the full application-list-actions.test.ts file:
+  99/99 passed.
 - The trusted host override used for the exact ON run was temporary and has
   been removed. No switch-OFF behavior or option-dialog assertion changed.
 
@@ -641,14 +648,15 @@ and 10/10 OFF; recorder output is zero rows for both (recorder operation was
 previously verified by a synthetic event). Rows 451–453 and 456–458 are closed.
 
 The whole option-dialog.spec.ts containing ON/OFF runs have not been repeated
-after this correction; the pre-correction broad results above remain
-historical. Direct consumers OFF after the correction pass 355/356 across
+after the preview correction; the pre-correction broad results above remain
+historical. Direct consumers OFF now pass 356/356 across
 application-frame-transactions, application-table-evaluator, and
-application-list-actions; the sole failure remains the warning-only state
-delta at application-list-actions.test.ts:975 (precision warning added to
-logs, sequence 1→2; pending wait and commits unchanged). No assertion was
-edited. The entire Area B assignment remains in progress at 76 closed / 86
-open; full continuation and containing-file validation are pending.
+application-list-actions (the first two passed 257/257 before the focused
+expectation correction; the full list-actions file passes 99/99 after it).
+The warning-state mismatch at application-list-actions.test.ts:975 is
+corrected with an exact full-state expectation preserving the pending wait and
+commit count. The entire Area B assignment remains in progress at 76 closed /
+86 open; full continuation and containing-file validation are pending.
 
 ### Branch integration note
 
