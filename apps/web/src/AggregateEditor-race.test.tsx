@@ -21,6 +21,10 @@ vi.mock('./ScriptLauncher', () => ({
     </button>
   ),
 }));
+vi.mock('./runtime-fetch', async (original) => ({
+  ...(await original<typeof import('./runtime-fetch')>()),
+  runtimeFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+}));
 vi.mock('./ExecutionReturnContext', async (original) => ({
   ...(await original<typeof import('./ExecutionReturnContext')>()),
   useRuntimeDetachedAggregate: () => ({
@@ -34,7 +38,138 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+test('owner prompt without any row-add definition projects its child and applies the result', async () => {
+  const f = runtimeRestoredPromptFixture();
+  f.edit.addRowList = undefined;
+  f.edit.buttons = f.edit.buttons.filter(({ action }) => !action.startsWith('CALL_TO_ADD'));
+  const child: ExecutionState = {
+    id: 'child',
+    functionId: f.child.id,
+    status: 'waiting',
+    commits: 0,
+    logs: [],
+    aggregateOwner: { functionId: f.edit.id, key: f.key },
+  };
+  const snapshot: AppAggregate = {
+    header: { key: f.key, revision: 'header', values: { [f.header.id + '.TITLE']: 'before' } },
+    detailId: f.edit.details[0]!.id,
+    rows: [],
+    revision: 'a'.repeat(64),
+    definitionRevision: 1,
+    frameId: 'frame',
+    directWrite: true,
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/field-options'))
+        return Response.json({ revision: 1, header: {}, details: {} });
+      if (path.endsWith('/aggregate')) return Response.json(snapshot);
+      if (path.endsWith('/aggregate/add')) {
+        const { action } = JSON.parse(String(init?.body));
+        if (action === 'prompt') return Response.json({ child });
+        if (action === 'finish')
+          return Response.json({ draft: { header: { TITLE: 'returned by child' }, rows: [] } });
+      }
+      throw Error('unexpected request ' + path);
+    }),
+  );
+  const view = render(
+    <AggregateEditor id="project" document={f.document} fn={f.edit} headerKey={f.key} />,
+  );
+  const prompt = await view.findByRole('button', { name: '見出し名を検索して選択' });
+  await waitFor(() => expect(prompt.matches(':disabled')).toBe(false));
+  fireEvent.click(prompt);
+  fireEvent.click(await view.findByRole('button', { name: 'cancel child' }));
+  await waitFor(() =>
+    expect((view.getByLabelText('見出し名') as HTMLInputElement).value).toBe('returned by child'),
+  );
+});
+
+test('lost switched removal approval can only resend the same answer', async () => {
+  const prototype = HTMLDialogElement.prototype;
+  for (const [name, open] of [
+    ['showModal', true],
+    ['close', false],
+  ] as const)
+    if (!prototype[name])
+      Object.defineProperty(prototype, name, {
+        configurable: true,
+        value(this: HTMLDialogElement) {
+          this.open = open;
+        },
+      });
+  const f = runtimeRestoredPromptFixture();
+  const row = { key: { ...f.key, SKU: 'A', EDITION: '1' }, revision: 'row', values: {} };
+  const snapshot: AppAggregate = {
+    header: { key: f.key, revision: 'header', values: {} },
+    detailId: f.edit.details[0]!.id,
+    rows: [row],
+    revision: 'a'.repeat(64),
+    definitionRevision: 1,
+    frameId: 'frame',
+    directWrite: true,
+  };
+  f.edit.buttons.push(
+    { action: 'CHECK', caption: 'Check' },
+    { action: 'REMOVE_ROW', caption: 'Remove' },
+  );
+  const approval = {
+    kind: 'removal-approval',
+    stepId: crypto.randomUUID(),
+    approvalId: crypto.randomUUID(),
+    revision: 'b'.repeat(64),
+    rowNumber: 1,
+  };
+  const answers: unknown[] = [];
+  let checks = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/field-options'))
+        return Response.json({ revision: 1, header: {}, details: {} });
+      if (path.endsWith('/aggregate')) return Response.json(snapshot);
+      if (path.endsWith('/aggregate/check')) {
+        checks++;
+        return Response.json(approval);
+      }
+      if (path.endsWith('/aggregate/check/approval')) {
+        expect(new Headers(init?.headers).get('X-Xtea-Aggregate-Owner')).toBe('frame');
+        answers.push(JSON.parse(String(init?.body)));
+        if (answers.length === 1) throw Error('lost approval response');
+        return Response.json({ kind: 'closed', result: { RETURN_CODE: '21' }, diagnostics: [] });
+      }
+      throw Error('unexpected request ' + path);
+    }),
+  );
+  const view = render(
+    <AggregateEditor id="project" document={f.document} fn={f.edit} headerKey={f.key} />,
+  );
+  const check = await view.findByRole('button', { name: '入力を確認' });
+  await waitFor(() => expect(check.matches(':disabled')).toBe(false));
+  fireEvent.click(check);
+  const dialog = await view.findByRole('dialog', { name: '明細行削除の確認' });
+  fireEvent.click(view.getByRole('button', { name: /^行を削除する$/ }));
+  const retry = await view.findByRole('button', { name: '明細削除の回答を再送' });
+  expect(view.queryByRole('button', { name: /^削除しない$/ })).toBeNull();
+  expect(dialog.isConnected).toBe(true);
+  fireEvent.click(retry);
+  await view.findByText('一括編集を終了しました（21）。');
+  expect(checks).toBe(1);
+  expect(answers).toEqual(
+    Array(2).fill({
+      stepId: approval.stepId,
+      approvalId: approval.approvalId,
+      revision: approval.revision,
+      approve: true,
+    }),
+  );
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => (resolve = done));
@@ -47,12 +182,19 @@ test.each([
   'failed field-options',
   'switched finish',
   'switched restore',
+  'switched lost finish',
+  'switched lost offer refresh',
 ] as const)(
   'post-cancel %s holds every aggregate action until the draft is ready',
   async (held) => {
     const failure = held === 'failed field-options';
     const switched = held.startsWith('switched');
     const restored = held === 'switched restore';
+    const lostFinish = held === 'switched lost finish';
+    const lostOffer = held === 'switched lost offer refresh';
+    let offerReads = 0;
+    let finishCalls = 0;
+    let firstFinishBody: string | undefined;
     const attemptHeaders: string[] = [];
     const f = runtimeRestoredPromptFixture();
     const row = {
@@ -106,10 +248,12 @@ test.each([
         retrying = true;
         return retryChoices.promise;
       }
-      if (url.endsWith('/aggregate'))
+      if (url.endsWith('/aggregate')) {
+        if (finishing && ++offerReads === 1 && lostOffer) throw Error('lost offer refresh');
         return Response.json(
           restored && !finishing ? { ...snapshot, rowAddition: { child, draft } } : snapshot,
         );
+      }
       if (url.endsWith('/aggregate/add')) {
         const operation = JSON.parse(String(init?.body));
         if (switched) {
@@ -117,7 +261,9 @@ test.each([
           expect(headers.get('X-Xtea-Aggregate-Owner')).toBe(snapshot.frameId);
           const attempt = headers.get('X-Xtea-Aggregate-Attempt');
           expect(attempt).toMatch(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
-          expect(attemptHeaders).not.toContain(attempt);
+          if (operation.action === 'finish' && finishCalls && lostFinish)
+            expect(attempt).toBe(attemptHeaders.at(-1));
+          else expect(attemptHeaders).not.toContain(attempt);
           attemptHeaders.push(attempt!);
           if (operation.action === 'prompt') {
             expect(headers.get('X-Xtea-Detached-Request')).toBe('attempt');
@@ -130,7 +276,12 @@ test.each([
         }
         if (operation.action === 'finish') {
           finishing = true;
-          return Response.json(await finish.promise);
+          finishCalls++;
+          if (firstFinishBody === undefined) firstFinishBody = String(init?.body);
+          else expect(String(init?.body)).toBe(firstFinishBody);
+          const result = await finish.promise;
+          if (lostFinish && finishCalls === 1) throw Error('lost finish response');
+          return Response.json(result);
         }
       }
       if (url.endsWith('/aggregate/row')) {
@@ -188,6 +339,12 @@ test.each([
       expect(view.queryByRole('region', { name: '明細行 2' })).toBeNull();
     }
     await act(async () => finish.resolve({ draft }));
+    if (lostFinish || lostOffer) {
+      const retry = await view.findByRole('button', { name: '行追加の結果を再確認' });
+      expectBlocked();
+      fireEvent.click(retry);
+      await waitFor(() => expect(finishCalls).toBe(lostFinish ? 2 : 1));
+    }
     await waitFor(() => expect(refreshing).toBe(true));
     // This fails before the fix: out-of-fieldset candidate/external actions unlock
     // before choices arrive. The fieldset also has an enabled -> disabled pulse.
@@ -239,7 +396,7 @@ test.each([
     const added = await view.findByRole('region', { name: '明細行 2' });
     await waitFor(() => expect(add.matches(':disabled')).toBe(false));
     expect(added).toBeTruthy();
-    if (switched) expect(attemptHeaders).toHaveLength(restored ? 1 : 2);
+    if (switched) expect(attemptHeaders).toHaveLength(restored ? 1 : lostFinish ? 3 : 2);
     expect(
       (
         view

@@ -122,7 +122,13 @@ export function AggregateRowAdditions({
   const [error, setError] = useState('');
   const finishing = useRef(false);
   const requesting = useRef(false);
-  const pending = busy || !!state.child || !!state.offerId;
+  type Delivery = {
+    input: AggregateAdditionInput;
+    headers: Record<string, string>;
+    result?: AggregateAdditionState;
+  };
+  const [delivery, setDelivery] = useState<Delivery>();
+  const pending = busy || !!delivery || !!state.child || !!state.offerId;
   const launchDisabled = disabled || pending;
   const freshChild = useRef<string | undefined>(undefined);
   const opener = useRef<HTMLElement | undefined>(undefined);
@@ -191,8 +197,8 @@ export function AggregateRowAdditions({
       'key' | 'revision'
     >;
   }[AggregateAdditionInput['action']];
-  async function request(operation: Operation) {
-    if (!snapshot || requesting.current) return;
+  async function request(operation: Operation, retry?: Delivery) {
+    if (!snapshot || requesting.current || (delivery && retry !== delivery)) return;
     requesting.current = true;
     if (
       (['call', 'prompt'].includes(operation.action) ||
@@ -202,24 +208,30 @@ export function AggregateRowAdditions({
       opener.current = window.document.activeElement;
     setBusy(true);
     setError('');
+    let unresolved: Delivery | undefined;
     try {
-      const input = {
-        ...operation,
-        ...(operation.action === 'prompt' ? { frameId: snapshot.frameId } : {}),
-        key: headerKey,
-        revision: snapshot.revision,
-      } as AggregateAdditionInput;
+      const input =
+        retry?.input ??
+        structuredClone({
+          ...operation,
+          ...(operation.action === 'prompt' ? { frameId: snapshot.frameId } : {}),
+          key: headerKey,
+          revision: snapshot.revision,
+        } as AggregateAdditionInput);
       const guardedCall =
         renderScope.role === 'runtime' &&
         !retainedRequest &&
         ['call', 'prompt'].includes(operation.action);
       const frameId = snapshot.directWrite ? snapshot.frameId : undefined;
-      const headers = frameId
-        ? {
-            ...aggregateFrameHeaders(frameId),
-            ...workspaceAttemptHeaders('Aggregate', crypto.randomUUID()),
-          }
-        : {};
+      const headers =
+        retry?.headers ??
+        (frameId
+          ? {
+              ...aggregateFrameHeaders(frameId),
+              ...workspaceAttemptHeaders('Aggregate', crypto.randomUUID()),
+            }
+          : {});
+      if (frameId && !guardedCall && !retainedRequest) unresolved = retry ?? { input, headers };
       async function send(
         signal?: AbortSignal,
         detachedAttempt?: string,
@@ -250,13 +262,29 @@ export function AggregateRowAdditions({
           )
             return { child };
         }
-        return readResponse(response);
+        try {
+          return await readResponse(response);
+        } catch (error) {
+          if (
+            response.status >= 400 &&
+            response.status < 500 &&
+            error instanceof Error &&
+            error.name !== 'SyntaxError'
+          ) {
+            unresolved = undefined;
+            setDelivery(undefined);
+          }
+          throw error;
+        }
       }
-      const next = retainedRequest
-        ? await retainedRequest(input)
-        : guardedCall
-          ? await detached.start(send)
-          : await send();
+      const next =
+        retry?.result ??
+        (retainedRequest
+          ? await retainedRequest(input)
+          : guardedCall
+            ? await detached.start(send)
+            : await send());
+      if (next && unresolved) unresolved = { ...unresolved, result: next };
       if (!next || (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()))
         return;
       if (!next.child && !next.returnTo && ['finish', 'select'].includes(operation.action))
@@ -269,6 +297,7 @@ export function AggregateRowAdditions({
       }
       if (renderScope.role === 'runtime' && !retainedRequest) detached.observe(next.child);
       setState(next);
+      setDelivery(undefined);
       if (next.filterDraft) setFilters(next.filterDraft);
       if (
         next.added?.length ||
@@ -279,7 +308,8 @@ export function AggregateRowAdditions({
     } catch (cause) {
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) {
         setError(errorMessage(cause));
-        if (operation.action === 'cancel') setState({ draft: state.draft });
+        if (unresolved) setDelivery(unresolved);
+        else if (operation.action === 'cancel') setState({ draft: state.draft });
       }
     } finally {
       requesting.current = false;
@@ -292,15 +322,15 @@ export function AggregateRowAdditions({
       if (!launchDisabled) void send({ action: 'prompt', source, row, draft });
     },
   }));
-  async function finish(message?: string) {
+  async function finish(message?: string, retry?: Delivery) {
     if (!state.child || finishing.current) return;
     finishing.current = true;
-    const next = await send({ action: 'finish', executionId: state.child.id });
+    const next = await send({ action: 'finish', executionId: state.child.id }, retry);
     if (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()) {
       finishing.current = false;
       return;
     }
-    if (!next && renderScope.role === 'runtime') {
+    if (!next && (renderScope.role === 'runtime' || (snapshot?.directWrite && snapshot.frameId))) {
       setFinishRetry(true);
       setFinishVerified(false);
       finishing.current = false;
@@ -349,6 +379,11 @@ export function AggregateRowAdditions({
       if (renderScope.role !== 'runtime' || retainedRequest || detached.isMounted()) setBusy(false);
     }
   }
+  function retryDelivery(value: Delivery) {
+    if (value.input.action === 'finish')
+      void finish(state.child ? childOutcomeMessage(state.child) : undefined, value);
+    else void request(value.input, value);
+  }
   const list = fn.addRowList;
   const candidateControls = additionListControls(list?.buttons ?? []);
   const columns = list?.columns.filter(recordFieldVisible) ?? [];
@@ -374,7 +409,15 @@ export function AggregateRowAdditions({
       .filter(([, target]) => target === id)
       .map(([key]) => key)
       .join(' ') || undefined;
-  if (!list && !calls.length && renderScope.role !== 'runtime') return null;
+  if (
+    !list &&
+    !calls.length &&
+    !promptRef &&
+    !state.child &&
+    !delivery &&
+    renderScope.role !== 'runtime'
+  )
+    return null;
   return (
     <>
       <div className="definition-tools" aria-label="明細行の追加操作">
@@ -428,6 +471,15 @@ export function AggregateRowAdditions({
         ))}
       </div>
       {error && !state.offerId && <Notice>{error}</Notice>}
+      {delivery && !state.offerId && (
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() => retryDelivery(delivery)}
+        >
+          行追加の結果を再確認
+        </button>
+      )}
       {detached.uncertain && (
         <div role="alert">
           <p>
@@ -448,7 +500,7 @@ export function AggregateRowAdditions({
           </button>
         </div>
       )}
-      {finishRetry && state.child && (
+      {finishRetry && state.child && !delivery && (
         <span>
           <button className="button secondary" disabled={busy} onClick={() => void recoverChild()}>
             子処理の結果を再確認
@@ -471,11 +523,20 @@ export function AggregateRowAdditions({
           <div data-aggregate-row-add>
             <Modal
               title="行追加候補"
-              busy={busy}
+              busy={busy || !!delivery}
               buttonKeys={candidateControls.keys}
               onClose={() => void send({ action: 'cancel', offerId: state.offerId! })}
             >
               {error && <Notice>{error}</Notice>}
+              {delivery && (
+                <button
+                  className="button secondary"
+                  disabled={busy}
+                  onClick={() => retryDelivery(delivery)}
+                >
+                  行追加の結果を再確認
+                </button>
+              )}
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
