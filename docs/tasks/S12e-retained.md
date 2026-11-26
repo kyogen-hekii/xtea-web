@@ -9,7 +9,7 @@ is excluded from every commit.
 
 ## Authoritative current status — continuation, BYTEA, R08, and row 249
 
-The current unique assigned-row ledger is **162 IDs: 82 closed, 80 open**.
+The current unique assigned-row ledger is **162 IDs: 84 closed, 78 open**.
 I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
@@ -180,28 +180,21 @@ Imported run `fbca413e-c0ac-45e7-ae12-e4f01b1cf5cc` pairs:
 `40ab7f7f-29ed-4222-992c-1e85257ea2e7` / `573dcb15-7956-4ac6-9c54-81966f9a32a9`,
 and `b6f699e1-bee2-4024-9111-475d0e0bea44` / `113d08b6-3e51-4431-aea0-ce3d6dee031f`.
 
-The forced-ON rejected-save oracle now requires exactly four pre-save CHECK
-commits and equality with the rejected-save count; OFF still requires
-`commits: 0`. Both paths retain the no-saved-aggregate and unchanged-data
-assertions. In the new targeted ON run, both cases reached and passed the exact
-four-checkpoint and rejected-save assertions; Web passed, while imported later
-failed at the pre-existing success-notice assertion (`native-binary-aggregate.spec.ts:259`).
-Its captured reply for the subsequent accepted save was `completed`,
-`RETURN_CODE=20`, with `aggregateSaved`; persistence assertions after the notice
-were not reached. Targeted OFF passed 2/2. Thus BYTEA rows 381–382 are reopened
-pending diagnosis of this imported success-notice failure; no assertion was
-weakened. The ON and OFF runs recorded 0 guard events. Logs:
-`.orchestration/s12e-retained/row08-bytea-focused-on.log` and
-`row08-bytea-focused-off.log`; the source-backed receipt trace remains at
+The forced-ON rejected-save oracle requires exactly four pre-save CHECK commits
+and equality after rejection; OFF still requires `commits: 0`. Both paths retain
+the no-saved-aggregate and unchanged-data assertions. The earlier imported
+failure followed a completed code-20 reply with `aggregateSaved`; `ScriptLauncher`
+rendered terminal success via `listChildMessage`, which maps code 20 to a generic
+update message and ignored the aggregate-save flag. It now renders the existing
+aggregate-save success text when that flag is present. Targeted BYTEA passed
+2/2 ON and 2/2 OFF after this change; exact-four/rejected-save and persistence
+assertions passed. Logs: `.orchestration/s12e-retained/notice-fix-bytea-on.log`
+and `notice-fix-bytea-off.log`. The earlier receipt trace remains at
 `.orchestration/s12e-retained/bytea-receipt-trace-on.jsonl`.
 
-The previously completed BYTEA direct-consumer, build and check results remain
-historical, not validation of this current tree. The recorder positive control
-remains 6 events from `application-owner-close.test.ts` (24/24). Logs are under
-`.orchestration/s12e-retained/`, including
-`bytea-receipt-trace-on.jsonl`, `bytea-focused-on-post-oracle.log`,
-`bytea-containing-on-post-oracle.log`, `bytea-containing-off-post-oracle.log`,
-and `bytea-direct-storage-off.log`.
+The E2E run did not emit a guard-recorder count. The recorder's prior positive
+control remains 6 events from `application-owner-close.test.ts` (24/24); no
+zero-hit claim is made for these two E2E runs.
 
 The first forced-ON option attempt happened before rebuilding the dist server
 after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
@@ -596,7 +589,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382 | Open (recheck) | The ON rejected-save oracle now asserts exactly four pre-save CHECK commits (pinned XF310.java:1764–1769; receipts at sequences 2, 5, 8, 11), equality after rejection, and unchanged/no-save effects; OFF retains `commits: 0`. Both cases reach those assertions in the current forced-ON run, but imported later fails at the existing success-notice assertion after a completed code-20 accepted-save reply. OFF passes 2/2. No assertion was weakened; investigate the imported notice/persistence path before reclosing. |
+| 381–382 | Closed | Exact-four pre-save CHECK checkpoints, rejected-save equality/no-data effects, and existing accepted-save persistence/status assertions pass 2/2 ON and 2/2 OFF. The aggregate-specific terminal notice now uses the completed reply's `aggregateSaved` flag. |
 | 451–453 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including ordinary check/decline/failure. The 4c imported/native input-refusal, explicit-child, and recovery matrix passes 6/6 after epoch-aware scope settlement. |
 | 456–458 | Closed | The filtered XF310 option-dialog set passes 10/10 ON and 10/10 OFF, including atomic/common-child check/decline/failure. The same 4c epoch matrix passes 6/6. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
