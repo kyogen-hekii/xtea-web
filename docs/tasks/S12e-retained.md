@@ -276,17 +276,23 @@ retained path is `BorrowedXf000Execution.#frame` → `#invoke` → `#header` →
 `HeaderInvocation.read`: a bare `TENANT: null` throws `NullHeaderKey`, and the
 retained native catch signals owner-close and presents the unloaded-header
 modal. O09's initial-null cases reach the same `instance.callFunction` API and
-expect that modal. The available original-driver capture records
-`NullPointerException` at `XF300.fetchHeaderRecord(XF300.java:1278)` through
-`XF000.callFunction(XF000.java:481)` (see
-`docs/inventory/driver-header-key-endings-1118-reference.json:849`), but that
-probe covers only an initial null. The referenced `XF300.java` source was in a
-Windows temp path and is represented here only by a hash; a search of the
-checkout and `/home/ubuntu` found no original `XF300.java`, `Session.java`, or
-`XFUtility.java`. `tools/reference-probe/HeaderKeyEndingsProbe.java:12` also
-does not exercise cancel-then-null. No Driver source evidence distinguishes
-row 249's sequential call from O09's initial null, so both API-origin and
-cancel-history policies were removed; the row stays open and no oracle changed.
+expect that modal. The hash-verified capture
+`docs/inventory/driver-header-key-endings-1118-reference.json` contains
+separate original-source explicit-null and actual key-cancel cases for pinned
+1.3.34 and binary 1.3.36. Each case calls `instance.callFunction('KH_VIEW')`
+once and the caller continues afterwards: explicit null returns 99 and records
+an NPE at `XF300.fetchHeaderRecord` (pinned line 1276, binary line 1278), with
+one notification; key Cancel returns 01 with no exception or notification.
+No captured case calls again with null after Cancel. The record hashes
+`XF300.java` as
+`ebfc5c99ae4010940e8f7b59956cc00893871157695a1c5285d0d1e378f8448b` and
+`xteadrv.jar` as
+`3b4c39c49dc4aa1c816570e80fb27e4c50bf99652f51e20a7cdc06f398d83754`; it
+identifies the extracted source only as a Windows temp path. A targeted local
+scan found no `XF300.java`, `Session.java`, `XFUtility.java`, `xteadrv.jar`,
+or matching archive under `/home/ubuntu`. The separate endings are
+source-backed, but the sequential cancel-then-null rule remains unverified;
+the row stays open and no candidate policy or oracle changed.
 
 Retained batch presentation changes are limited to `BorrowedXf000Execution.#subList`; switch-OFF `ScriptExecution` is not edited. The 251-target case now passes its full NEXT/edit/PREV/restore journey. A separate retained XF100 detail auto-selection change is still incomplete: the post-write test displays the child-updated row, but its retained-query count is one instead of two, and the initial-list child message is not rendered. T4 rows 146–147 are now closed: retained XF310 aggregate reads previously reused one live detail scope across rows while storing copied row values, so CHECK rebound fresh CLOB fields and replaced the old-value carrier identity. The retained read now gives each row its own live scope and keeps that scope as the row values; the forced-ON Web/imported CHECK cases preserve the old CLOB identity. No test oracle changed.
 
@@ -372,7 +378,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 66, 266, 455, 459, 559 | Closed | Forced-ON baseline passed each selected case once. |
 | 91 | Closed | Forced-ON `XF300 header and detail checklist callers resume in the same browser frame` passes; the post-fix run has 0 guard hits. The same containing case also passes with switch OFF. |
 | 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
-| 249 | Still failing; source distinction unverified | Forced-ON first failure: `tests/e2e/header-key-input.spec.ts:330`, expected no `プロジェクトの詳細` dialog after cancellation but received 1 after the subsequent bare-null call. `HeaderInvocation.read`'s retained null catch is reachable; O09's initial-null cases use the same instance-call API. The captured `XF300.fetchHeaderRecord:1278` trace proves only the initial-null NPE; no original Driver source or cancel-then-null probe was available. No oracle change or owner reassignment; API-origin-only and shared-cancel-history candidates were removed as unsupported. |
+| 249 | Still failing; sequential source distinction unverified | Forced-ON first failure: `tests/e2e/header-key-input.spec.ts:330`, expected no `プロジェクトの詳細` dialog after cancellation but received 1 after the subsequent bare-null call. The W12 capture verifies separate explicit-null return 99/NPE and actual key-cancel return 01/no notification, but each is a single call and it does not test cancel-then-null. Source hashes and the unavailable local source archive are detailed above. No oracle change or owner reassignment; API-origin-only and shared-cancel-history candidates remain unsupported. |
 | 209, 629, 633–636, 638–639 | Closed | Retained disabled-control refusal probes in `field-state.spec.ts` and `r14-record-controls.spec.ts` pass forced ON after rebuilt server output; all 9 selected cases (including T4 row 203), 0 retries, 0 guard hits. Exact run: `.orchestration/s12e-retained/group-f-refusal-on-built.log`. |
 | 63, 261, 390–391, 399–400, 632, 644 | Still failing | These rows retain their recorded first failures; row 521 is tracked separately below after its focused ON pass. |
 | 618–621 | Still failing | Current forced-ON containing run fails all four `RV-R08-05: shared row-return values survive refresh/reload before routing` variants (MENU/self routing × nested false/true). The first assertion is `expect(refresh).toBeVisible()` at `r08-list-actions.spec.ts:573`; after `reloadSettled(page)`, the `共有値の再読取` dialog is absent. Log: `.orchestration/s12e-retained/r08-containing-on.log`. |
