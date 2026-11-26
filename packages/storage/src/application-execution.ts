@@ -551,6 +551,8 @@ type BorrowedReturn = {
   returnMap: ScriptParameters;
   graph: MapTransfer;
   normalErrorReturn: boolean;
+  aggregateSaved?: true;
+  aggregateKey?: RecordValues;
 };
 
 type BorrowedFrame = Readonly<{
@@ -1933,7 +1935,7 @@ export class BorrowedXf000Execution {
         },
       );
       let draft: AggregateWrite | undefined,
-        message = '',
+        message = rules.consumeInitialMessage() ?? '',
         closeOnly = false;
       let offer: AppAggregate = aggregate.restore();
       for (;;) {
@@ -2346,7 +2348,10 @@ export class BorrowedXf000Execution {
     };
     const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
       const maps = projectRetainedCheck(db, projection, () => {
-        const snapshot = rules.snapshotMaps(true, edits);
+        if (edits?.RETURN_CODE === '20')
+          return this.#prepareAggregateWriteReturn(rules, functionId, 'updated');
+        if (edits?.RETURN_TO === 'MENU') rules.routeReturnTo('MENU');
+        const snapshot = rules.snapshotMaps(true);
         validateReturnMap(snapshot.returnMap, functionId);
         return snapshot;
       });
@@ -2448,6 +2453,10 @@ export class BorrowedXf000Execution {
     await commit();
     // Never enter the retiring VM or re-encode its Maps after commit. Applying
     // the prepared graph in the caller is the first observable close-time edit.
+    if (ending === 'updated' && bound.depth === 0) {
+      result.aggregateSaved = true;
+      result.aggregateKey = frame.snapshot.header.key;
+    }
     return { kind: 'closed', result };
   }
 
@@ -2478,7 +2487,7 @@ export class BorrowedXf000Execution {
       const mapSlot = (key) => {
         const slot = __wireDescriptor(instance, key);
         if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))
-          __transportRefusal('Call wire: parameters and returnMap must be registered Maps');
+          __transportRefusal('Call wire: ' + key + ' must be a Map');
         return slot.value;
       };
       const maps = {__proto__:null, parmMap:mapSlot('parmMap'), returnMap:mapSlot('returnMap')};
@@ -4422,7 +4431,7 @@ export class BorrowedXf000Execution {
               diagnostic,
               autoSelection,
               selectable:
-                !firstReadMore && (mode === 'single' || batch)
+                !firstReadMore && (mode === 'single' || mode === 'detail' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
                   : [],
             }),
@@ -4531,11 +4540,37 @@ export class BorrowedXf000Execution {
             () => sublistCancelled,
             () => isClosing || batch.mainIsClosing?.() === true,
           );
-        } else if (reply.action === 'select' && !firstReadMore && mode === 'single') {
+        } else if (
+          reply.action === 'select' &&
+          !firstReadMore &&
+          (mode === 'single' || mode === 'detail')
+        ) {
           const chosen = offers.get(rowKey(reply.key));
-          if (chosen && chosen.revision === reply.revision && liveOffer(chosen))
-            return await close(chosen);
-          diagnostic = '対象レコードが変更されました。再検索してください。';
+          if (!chosen || chosen.revision !== reply.revision || !liveOffer(chosen)) {
+            diagnostic = '対象レコードが変更されました。再検索してください。';
+            continue;
+          }
+          if (mode === 'single') return await close(chosen);
+          const table = document.tables.find((table) => table.id === fn.table)!;
+          const target = fn.attributes.DetailFunction!;
+          const input = selectionDetailParameters(
+            fn,
+            table,
+            chosen,
+            snapshot().parameters,
+            document,
+          );
+          const child = await this.#invoke(target, () => input, frame);
+          this.#authorize('dispatch', fn.id);
+          message = listChildMessage(child.returnMap);
+          const route = child.returnMap.RETURN_TO;
+          if (route != null) {
+            rules.mergeReturnMap(child.returnMap, child.graph.returned);
+            rules.routeReturnTo(String(route));
+            if (route && route !== fn.id) return await close();
+          }
+          if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE)))
+            await search({ ...lastQuery, offset: 0, more: undefined, readAll: undefined });
         } else throw unportedBorrow('list action');
       }
     } finally {

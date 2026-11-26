@@ -11135,7 +11135,20 @@ function* aggregateDeleteSteps(
       throw error;
     }
   validateReferences(db, document, headerTable, { ...scope, ...values });
-  guardDelete(db, document, headerTable, values);
+  try {
+    guardDelete(db, document, headerTable, values);
+  } catch (error) {
+    // A reference refusal follows the confirmed DELETE's detail tail. The
+    // retained owner must rewind those changes and reoffer the same screen.
+    if (
+      nativeWrite &&
+      error instanceof StorageError &&
+      error.status === 409 &&
+      !isTerminalHostError(error)
+    )
+      throw new AggregateDeleteVeto(error);
+    throw error;
+  }
   const header: PreparedWrite = {
     table: headerTable,
     fn,

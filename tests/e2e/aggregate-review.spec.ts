@@ -14,6 +14,7 @@ import {
 import { borrowedRemovalPresentation } from '../../apps/server/src/runtime-execution-presentation';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { openDatabase } from '../../packages/storage/src/sqlite';
 import {
   physicalTable,
@@ -239,9 +240,13 @@ for (const child of [false, true]) {
             rows: { values: Record<string, unknown> }[];
           }
         | undefined;
+      // Observe the committed SAVE from a separate tab, not the editor's
+      // existing Session image. Keep the same projected field/row checks.
+      const observerTab = randomUUID();
       await expect
         .poll(async () => {
           const response = await page.request.post(base + '/execute/UX_BATCH/aggregate', {
+            headers: { 'X-Xtea-Tab': observerTab },
             data: { TENANT: '2026', CODE: 'A' },
           });
           saved = await response.json();
