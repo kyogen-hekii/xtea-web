@@ -2728,7 +2728,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 11: null KUBUN PROMPT_CALL setter retains its native code (imported=%s; XF200.java:3681,3873–3891,3909–3923)',
+  'U7 row 11: public null KUBUN PROMPT_CALL setter clears its native code (imported=%s; XF200.java:2919–2921,3873–3923; XFUtility.java:1088–1098)',
   async (imported) => {
     const h = createHarness('U7PromptKubunNull' + imported, imported, (doc) => {
       const variants = newTable('VARIANTS', 'Variants');
@@ -2746,7 +2746,7 @@ test.each([false, true])(
       table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
-        script('bc', 'BC', `T_CODE.setValue('A');T_CODE.setValue(null);`),
+        script('bc', 'BC', `T_CODE.setValue('A');T_CODE.setValue(null);if(T_CODE.getValue()!=='') throw Error('KUBUN null setter did not clear value');`),
         script('ac', 'AC', `instance.returnMap.put('AC_CODE',instance.returnMap.get('CODE'));`),
       ];
       const form = newFunction('FORM', table, 'XF200');
@@ -2766,7 +2766,7 @@ test.each([false, true])(
         values: { 'T.ID': '1' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ CODE: 'A', AC_CODE: 'A' });
+      expect(done.result).toMatchObject({ CODE: '', AC_CODE: '' });
     } finally {
       await h.close();
     }

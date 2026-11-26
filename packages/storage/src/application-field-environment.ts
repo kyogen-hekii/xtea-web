@@ -433,8 +433,7 @@ export const fieldEnvironment = `
       }
       const priorRaw=this.raw;
       if(this.kind==='screen' && this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')) {
-        if(value===null) this.promptCodeValue ??= this.raw ?? '';
-        else this.promptCodeValue=String(value);
+        this.promptCodeValue=value===null ? '' : String(value);
       }
       const combo=__weakMapGet(__insertKeyCombos,this);
       if(!(combo && __assignInsertKeyCombo(this,combo,value,false,true))) {
