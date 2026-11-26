@@ -177,7 +177,12 @@ test.each([false, true])(
     let document = scriptOnlyByteaDocument(false);
     const table = document.tables.find((item) => item.id === 'TASKS')!;
     const fn = document.functions.find((item) => item.id === 'EDIT')!;
-    fn.fields.unshift({ source: 'R.EXT', caption: 'Reference extension', options: '', visible: false });
+    fn.fields.unshift({
+      source: 'R.EXT',
+      caption: 'Reference extension',
+      options: '',
+      visible: false,
+    });
     fn.attributes.KeyFields = 'ID;EXT';
     table.keys.push({ type: 'SK', fields: ['EXT'] });
     if (imported) document = importDocument(document);
@@ -193,9 +198,21 @@ test.each([false, true])(
 );
 
 test.each([
-  ['put.from', false, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)'],
-  ['put.from', true, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)'],
-  ['get.to', false, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)'],
+  [
+    'put.from',
+    false,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)',
+  ],
+  [
+    'put.from',
+    true,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)',
+  ],
+  [
+    'get.to',
+    false,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)',
+  ],
   ['get.to', true, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)'],
 ] as const)(
   'hidden PROMPT_CALL %s source precedes script-only BYTEA companions (imported=%s)',
@@ -212,9 +229,7 @@ test.each([
     const sources = nativeXf200FieldSources(document, importedFn, table);
     expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
     expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
-    expect(nativeXf200ByteaCompanionSource(document, importedFn, table, 'EXT')).toBe(
-      'TASKS.EXT',
-    );
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, table, 'EXT')).toBe('TASKS.EXT');
   },
 );
 

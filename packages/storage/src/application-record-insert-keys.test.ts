@@ -3008,7 +3008,11 @@ test.each([false, true])(
       table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
-        script('bc', 'BC', `T_CODE.setValue('A');T_CODE.setValue(null);if(T_CODE.getValue()!=='') throw Error('KUBUN null setter did not clear value');`),
+        script(
+          'bc',
+          'BC',
+          `T_CODE.setValue('A');T_CODE.setValue(null);if(T_CODE.getValue()!=='') throw Error('KUBUN null setter did not clear value');`,
+        ),
         script('ac', 'AC', `instance.returnMap.put('AC_CODE',instance.returnMap.get('CODE'));`),
       ];
       const form = newFunction('FORM', table, 'XF200');
@@ -3421,11 +3425,7 @@ test.each([false, true])(
         },
       ];
       tasks.scripts = [
-        script(
-          'initial-owner',
-          'BC',
-          "TASKS_GROUP_ID.setValue('A');OWNER_NAME.setValue('Alpha');",
-        ),
+        script('initial-owner', 'BC', "TASKS_GROUP_ID.setValue('A');OWNER_NAME.setValue('Alpha');"),
       ];
       owners.fields = [
         makeField('GROUP_ID', 'Group ID', 'CHAR', 1, false),
@@ -4558,8 +4558,9 @@ test.each([false, true])(
     });
     try {
       expect(
-        h.document.tables.find(({ id }) => id === 'T')?.fields
-          .filter(({ id }) => id === 'OPAQUE' || id === 'EMPTY')
+        h.document.tables
+          .find(({ id }) => id === 'T')
+          ?.fields.filter(({ id }) => id === 'OPAQUE' || id === 'EMPTY')
           .map(({ id, type, virtual }) => ({ id, type, virtual })),
       ).toEqual([
         { id: 'OPAQUE', type: 'UNCLASSIFIED', virtual: true },

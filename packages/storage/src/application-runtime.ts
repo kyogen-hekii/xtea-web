@@ -2810,9 +2810,7 @@ export class RecordInvocation {
             this.lists[item.source] = [];
             const control = controls[item.source];
             if (control)
-              control.error = control.error
-                ? control.error + ' ' + error.message
-                : error.message;
+              control.error = control.error ? control.error + ' ' + error.message : error.message;
           }
         }
       }
@@ -3656,17 +3654,16 @@ export class RecordInvocation {
           if (!value) internal = '';
           else {
             const input = javaNumericInput.parseDouble(value);
-            internal =
-              !Number.isFinite(input)
-                ? undefined
-                : field.scale < 0 || field.scale > 9
-                  ? ''
-                  : nativeTextFieldInternalValue(input, {
-                      type: 'FLOAT',
-                      size: field.size,
-                      scale: field.scale,
-                      options,
-                    });
+            internal = !Number.isFinite(input)
+              ? undefined
+              : field.scale < 0 || field.scale > 9
+                ? ''
+                : nativeTextFieldInternalValue(input, {
+                    type: 'FLOAT',
+                    size: field.size,
+                    scale: field.scale,
+                    options,
+                  });
           }
         } else internal = String(state.value ?? '');
       } else if (kind === 'choice') {
