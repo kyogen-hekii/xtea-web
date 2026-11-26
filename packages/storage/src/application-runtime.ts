@@ -8292,6 +8292,7 @@ export class AggregateFrame {
   readonly offer: AppAggregate;
   readonly accepted: AppAggregate;
   membership: string | undefined;
+  private retainedCheckDetailKeysBefore?: RecordValues[];
   private pendingRowPreview?: {
     row: NonNullable<ExecutionReply['row']>;
     initial: boolean;
@@ -8436,7 +8437,8 @@ export class AggregateFrame {
     this.pendingRowPreview = undefined;
   }
   rebaseCheckOwnerState() {
-    if (this.membership === undefined) return false;
+    if (this.membership === undefined || this.retainedCheckDetailKeysBefore === undefined)
+      return false;
     const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
     let currentHeader: AppRecord;
     try {
@@ -8461,9 +8463,11 @@ export class AggregateFrame {
         primaryKey(table).map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))),
       );
     const currentByKey = new Map(currentRows.map((row) => [identity(row.key), row]));
+    const previousKeys = this.retainedCheckDetailKeysBefore.map(identity);
     const snapshotKeys = this.snapshot.rows.map((row) => identity(row.key));
     if (
-      currentByKey.size !== snapshotKeys.length ||
+      currentByKey.size !== previousKeys.length ||
+      previousKeys.some((key) => !currentByKey.has(key)) ||
       snapshotKeys.some((key) => !currentByKey.has(key))
     )
       return false;
@@ -8490,6 +8494,13 @@ export class AggregateFrame {
     }
     this.membership = aggregateMembership(this.db, this.functionId, this.snapshot.header.values);
     return true;
+  }
+  captureRetainedCheckDetailKeys() {
+    this.retainedCheckDetailKeysBefore = aggregateDetailRecords(
+      this.db,
+      this.functionId,
+      this.snapshot.header.values,
+    ).map((row) => row.key);
   }
   refreshOffer() {
     this.rules.projectOffer(() => this.refreshProjectedFields());
@@ -9091,25 +9102,29 @@ export class AggregateFrame {
     const accepted = removal?.accepted ?? structuredClone(this.accepted);
     const writesBefore = aggregateSqlChanges(this.db);
     deferRecovery(() => this.retainWriteOffer(accepted, true, false));
-    await runRuleStepsAsync(
-      this.rules,
-      aggregateWriteSteps(
-        this.db,
-        this.functionId,
-        input,
-        this,
-        accepted,
-        true,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        removal,
-        true,
-      ),
-    );
-    if (aggregateSqlChanges(this.db) !== writesBefore) this.rebaseCheckOwnerState();
+    try {
+      await runRuleStepsAsync(
+        this.rules,
+        aggregateWriteSteps(
+          this.db,
+          this.functionId,
+          input,
+          this,
+          accepted,
+          true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          removal,
+          true,
+        ),
+      );
+      if (aggregateSqlChanges(this.db) !== writesBefore) this.rebaseCheckOwnerState();
+    } finally {
+      this.retainedCheckDetailKeysBefore = undefined;
+    }
   }
 
   /** Admit the whole embedded intent before the first BD or checkpoint.
@@ -10687,6 +10702,7 @@ function* aggregateWritePass(
       frame,
       checkedRows && ((row) => checkedRows.set(keyText(row.key), row)),
     );
+  if (rebaseCheckWrites) frame.captureRetainedCheckDetailKeys();
   const verifiedHeader = retainedRemoval?.verified.header;
   rules.transferScope(frame.snapshot.header.values, current.header.values);
   for (let index = 0; index < current.rows.length; index++)
