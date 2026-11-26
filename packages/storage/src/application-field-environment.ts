@@ -495,7 +495,11 @@ export const fieldEnvironment = `
     editableAssignment(value) {
       if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
       const assigned=this.detailAssignment(value);
-      if(this.kind==='screen' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) && __arraySome(this.getTypeOptionList(),option=>__arrayIncludes(['NO_EDIT','HH_MM'],option))) {
+      const options=this.getTypeOptionList();
+      const integerMask=options.includes('NO_EDIT') ? 'NO_EDIT'
+        : options.includes('ZERO_SUPPRESS') ? 'ZERO_SUPPRESS'
+          : options.includes('HH_MM') ? 'HH_MM' : '';
+      if(this.kind==='screen' && !__weakMapGet(__insertKeyCombos,this) && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type) && __arrayIncludes(['NO_EDIT','HH_MM'],integerMask)) {
         const digits=__javaNumeric.getStringNumber(assigned).split('.')[0].replace(/[-%]/g,'');
         if(digits && BigInt(digits)>2147483647n) {
           const message='XFTextField integer mask exceeds Java int range';

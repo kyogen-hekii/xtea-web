@@ -2728,6 +2728,71 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'U7 row 12: ZERO_SUPPRESS takes priority over HH_MM for large integer setters (imported=%s; XFUtility.java:212–284)',
+  async (imported) => {
+    const h = createHarness('U7ZeroSuppressHHMM' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const count = makeField('COUNT', 'Count', 'BIGINT', 19, true);
+      count.attributes.TypeOptions = 'ZERO_SUPPRESS,HH_MM';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), count];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `T_COUNT.setValue('2147483648');if(T_COUNT.getValue()!==2147483648) throw Error('ZERO_SUPPRESS was not applied before HH_MM');`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_COUNT',T_COUNT.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'ID');
+      addScreenField(form, table, 'COUNT');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const saved = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result).toMatchObject({ RETURN_CODE: '10', AC_COUNT: 2147483648 });
+      expect(h.rows('T')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 12: a standalone HH_MM integer setter retains its Java int range failure (imported=%s; XFUtility.java:212–284)',
+  async (imported) => {
+    const h = createHarness('U7HHMMIntRange' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const count = makeField('COUNT', 'Count', 'BIGINT', 19, true);
+      count.attributes.TypeOptions = 'HH_MM';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), count];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('bc', 'BC', `T_COUNT.setValue('2147483648');`)];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;COUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const failed = await h.start('FORM');
+      expect(failed.status).toBe('completed');
+      expect(failed.result).toMatchObject({ RETURN_CODE: '99' });
+      expect(failed.commits).toBe(0);
+      expect(h.rows('T')).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 11: public null KUBUN PROMPT_CALL setter clears its native code (imported=%s; XF200.java:2919–2921,3873–3923; XFUtility.java:1088–1098)',
   async (imported) => {
     const h = createHarness('U7PromptKubunNull' + imported, imported, (doc) => {
