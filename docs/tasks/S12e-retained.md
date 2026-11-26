@@ -14,20 +14,42 @@ I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
 
-Rows 280–281 were validated on the tree ending at `22b3df0b`: focused ON
-passed 2/2; the containing spec passed 4/5 ON (the separate 52-row all-reads
-case failed at line 249: expected one retained query, received zero) and 5/5
-OFF. Nine storage suites passed 610/610 without the host override; roots-enabled
-cases were explicitly enabled by their tests. That run covered the then-current
-CHECK preview implementation, BYTEA companion admission, and mapped
-filter-prompt invalidation. These results predate merge of source correction
-`5943a226`, which changes retained CHECK execution. Revalidation of the
-continuation cases and affected consumers on the new merge is pending.
-Prior-checkpoint logs:
-`.orchestration/s12e-retained/continuation-merged-focused-on.log`,
-`continuation-merged-containing-on.log`,
-`continuation-merged-containing-off.log`, and
-`continuation-merged-storage.log`.
+Rows 280–281 are closed on their unchanged assertions at merged tip
+`d16e8346`. With the temporary `createApp` override compiled into the E2E
+server bundle, focused continuation ON passed 2/2. The containing spec ON
+passed 4/5: both target cases passed, while the separate all-reads case failed
+at line 249 (expected one retained query, received zero). The containing spec
+OFF passed 5/5. The same all-reads failure was recorded before the latest
+remote CHECK correction; it is not mapped to an assigned continuation row and
+remains open/unmapped.
+
+The filtered resumed-XF310 option-dialog cases pass 10/10 forced ON and 10/10
+OFF. Ten direct storage consumer suites pass 581/581 with no host override;
+roots-enabled unit fixtures opt in explicitly, including the roots-OFF CHECK
+compatibility regression. Override-free build: `✔ Build complete in 1827ms`,
+302 files, `extractionVerified: true`. Final `npm run check`: `Found 0 errors
+and 19 warnings in 1566 files (274ms, 8 threads)`, exit 0.
+`git diff --check` is clean. The temporary host override and trace
+instrumentation are absent from `app.ts`/`start.ts` and the rebuilt bundle.
+
+The first forced-ON option attempt happened before rebuilding the dist server
+after adding the local-only `createApp` hook; E2E starts `dist/server/index.mjs`.
+That stale-bundle run observed 0 side rows and later 409 list-cap errors after
+failed cases. It is superseded, not a product failure: after the hook was
+compiled, the forced-ON set passed 10/10. The hook was then removed and the
+override-free bundle rebuilt before OFF tests and the final check. No override
+was committed; `apps/server/src/start.ts` was not changed.
+
+Current-tip logs:
+`.orchestration/s12e-retained/final-latest-focused-on-built.log`,
+`final-latest-containing-on-built.log`,
+`final-latest-containing-off.log`,
+`final-latest-options-on-built.log`,
+`final-latest-options-off.log`,
+`final-latest-storage-off.log`,
+`final-latest-build-on.log`,
+`final-latest-build-override-free.log`, and
+`final-latest-check.log`.
 
 The scoped trace from the pre-merge source records row 280's one-row initial page,
 the retained query handoff, suppression of its duplicate read, auto-selection
@@ -45,16 +67,14 @@ the same child from recurring. The trace predates the additional single-mode
 liveness guard; both target fixtures set `DetailFunction`, so they do not
 enter that guarded branch. It also predates the source-backed CHECK correction
 `5943a226`; the correction changes CHECK write handling, while the merged
-continuation selection/relist symbols remain present. Focused ON reran after
-the earlier guard and remote follow-ups passed. No focused continuation run has
-yet been recorded after `5943a226`. Temporary trace instrumentation and the
-ON override were removed before the earlier checkpoint's build/check. Log:
+continuation selection/relist symbols remain present. The dynamic trace itself
+was not repeated, but the latest forced-ON focused browser run passed 2/2 on
+the current merge. Temporary trace instrumentation and the local override were
+removed before the override-free build/check. Log:
 `.orchestration/s12e-retained/continuation-trace-on.log`.
 
-At the same pre-`5943a226` checkpoint, the override-free build completed in
-1949ms (302 files, `extractionVerified: true`) and `npm run check` reported
-`Found 0 errors and 19 warnings in 1566 files (293ms, 8 threads)`, exit 0.
-Current-tip build/check remain pending. Prior logs:
+Build/check evidence from the earlier pre-`5943a226` checkpoint is historical;
+the current-tip results and logs are listed above. Prior logs:
 `.orchestration/s12e-retained/continuation-merged-final-build-override-free.log`
 and `.orchestration/s12e-retained/continuation-merged-final-check.log`.
 
@@ -971,6 +991,10 @@ changed and no original Driver source was needed for this parity fix.
 
 ### CHECK trial DML versus real script writes
 
+The source audit and behavior description below remain current. Its test,
+build, check, and ledger figures are historical remote-checkpoint evidence;
+latest merged-tree results are in the authoritative summary above.
+
 The previous retained CHECK preview suppression was incorrect. The pinned
 XeadDriver source is at commit
 `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; fetched `XF310.java`,
@@ -1027,11 +1051,12 @@ the superseded implementation and is not the current behavior.
   that CHECK side rows must remain at zero (observed 1 ordinary / 2 atomic).
   The pinned XF310 script/checkpoint lines above prove those BU script writes
   are real. The option-dialog assertion now expects them only when
-  `XTEA_S12_FORCE_HOST=1`; switch-OFF retains the zero-row expectation. Final
-  `option-dialog.spec.ts` selected CHECK cases with `--workers=1`: roots ON
+  `XTEA_S12_FORCE_HOST=1`; switch-OFF retains the zero-row expectation. The
+  remote checkpoint's selected `option-dialog.spec.ts` CHECK cases with
+  `--workers=1`: roots ON
   **2/2 passed**, roots OFF **2/2 passed**.
-- Final override-free build: `✔ Build complete in 1814ms`,
-  `"extractionVerified": true`, exit 0. Final `npm run check`, exit 0:
+- Remote-checkpoint override-free build: `✔ Build complete in 1814ms`,
+  `"extractionVerified": true`, exit 0. Remote-checkpoint `npm run check`, exit 0:
   `Found 0 errors and 19 warnings in 1566 files (329ms, 8 threads)`. The
   initial check reported formatting issues in the changed transaction test and
   TableEvaluator file; targeted `vp fmt` corrected those two files before the
