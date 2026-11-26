@@ -31,14 +31,20 @@ is excluded from every commit.
   app creation, so it does not exercise the local override. It is not among the
   assigned T4/T1 row IDs; ownership is not assigned by this handoff and remains
   for cross-area triage.
-- The owner-close guard recorder created no log for the focused Vitest or browser
-  runs: 0 recorded guard hits. The recorder writes only on an unported-guard
-  event.
-- `npm run check` reached `vp check` and stopped on formatting in
-  `packages/storage/src/application-execution.ts`; that file is unchanged in
-  Group E1 and differs from the requested base through earlier branch work. T4
-  rows 29–31, 33–34, and 146–147 are closed; rows 280–281 still fail and other
-  assigned rows remain open.
+- The initial remaining-row forced-ON browser baseline recorded 2 ordinary-path
+  guard events: `XF300 checklist` and `XF300 dialog`. The targeted retained XF300
+  checklist and header InputDialog callers now pass after generic dispatch was
+  added; those targeted runs recorded 0 post-fix guard hits. The retained XF310
+  CLOB cases also pass with 0 recorded guard hits. The recorder writes only on
+  an unported-guard event.
+- `npm run check` failed before and after the concurrent XF300 dispatch commit
+  was merged, both times at formatting in
+  `packages/storage/src/application-execution.ts`. The first failure preceded
+  the XF300 addition; the file already had earlier branch changes relative to
+  `origin/task/s12b-compose` and was not part of the XF310 Group E1 diff.
+  `tsc --noEmit` completed in both runs; `node tools/check-e2e-sync.mjs` was not
+  reached. T4 rows 29–31, 33–34, and 146–147 are closed; rows 280–281 still fail
+  and other assigned rows remain open.
 
 ## Change → consumer → test impact
 
@@ -48,7 +54,15 @@ is excluded from every commit.
 | Preserve retained edit validation alerts and the status after a valid draft-only `batchEdit`; do not classify CHECK's field-state summary as a second page alert. | The `BatchDialog` is consumed by `apps/web/src/ExecutionBatch.tsx` through `ExecutionMessage` and the `FieldStateMessages` controls. | `tests/e2e/batch-list.spec.ts` asserts both the invalid-input alert and the later unsaved-draft status; `tests/e2e/batch-update.spec.ts` guards against duplicate summary/field alerts. |
 | Remove the accidental 200-row total cap from the switched XF110 server-owned selection set and NEXT dispatch; preserve the separate 200-row contract for non-batch RETURN_ROWS. | `application-workspace-execution.ts` validates batch replies; `BorrowedXf000Execution.#selection` accumulates page deltas and starts `#subList`; `ExecutionBatch.tsx` selects each visible page. | `tests/e2e/batch-list.spec.ts` has the 251-target cross-page test. `packages/model/src/execution.ts` documents that XF110 has a server-owned target set with no business cardinality cap, unlike other frames. |
 | Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close (incomplete WIP). | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. | `tests/e2e/initial-continuation-review.spec.ts`: row 280 still fails at line 154 (`child 1` absent); row 281 shows `row1 updated` after this change but fails the query-count assertion (1 received, 2 expected). |
+| Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
+
+The `application-execution.ts` edit is needed because the retained `/reply`
+dispatcher only delivers an admitted reply to its parked wait; it does not own
+`RuleExecution.control` action dispatch. Before this change, the XF300 owner
+raised the unported-bridge guard for these two actions. Dispatching by the
+documented action kinds reuses the existing retained wait helpers without
+sample-specific behavior or changing switch-OFF execution.
 
 Retained batch presentation changes are limited to `BorrowedXf000Execution.#subList`; switch-OFF `ScriptExecution` is not edited. The 251-target case now passes its full NEXT/edit/PREV/restore journey. A separate retained XF100 detail auto-selection change is still incomplete: the post-write test displays the child-updated row, but its retained-query count is one instead of two, and the initial-list child message is not rendered. T4 rows 146–147 are now closed: retained XF310 aggregate reads previously reused one live detail scope across rows while storing copied row values, so CHECK rebound fresh CLOB fields and replaced the old-value carrier identity. The retained read now gives each row its own live scope and keeps that scope as the row values; the forced-ON Web/imported CHECK cases preserve the old CLOB identity. No test oracle changed.
 
@@ -66,13 +80,19 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 33, 34 | Closed | The selected `BatchUpdateBrowser` and `DifferentUpdateBrowser` cases exercise CHECK/retry/restore, UPDATE, close, and the exact return path. Latest forced-ON run passes both; the duplicate-alert regression from the first severity patch was removed by leaving CHECK field-state summaries at status severity. Switch-OFF consumer tests also pass. |
 | 146–147 | Closed | Baseline forced-ON Web and imported XF310 cases failed at `clob-detail-review.spec.ts` line 59: retained `action:'check'` closed `Launch` with `RETURN_CODE=99` and `old Clob advanced`. `listRecordSteps` reused one retained detail scope and copied values into the row snapshot; the later CHECK rebound fresh detail fields. It now allocates a separate scope for each retained aggregate row and retains the live scope as that row's values. The unchanged Web/imported XF310 assertions both pass with the switch ON; the full containing spec passes ON and OFF. 0 recorded guard hits. |
 | 280, 281 | Still failing | Forced-ON baseline failed at `initial-continuation-review.spec.ts` lines 154 (`child 1` absent) and 208 (`row1 updated` absent). Trace confirmed `DetailFunction` mode, one offered row, and no child message on the initial-list response. Widening the retained auto-selection mode and routing detail through `autoSelection` now exposes the child update, but the initial child-message assertion still fails at line 154 and the post-write case fails at line 209 (`queries` received 1, expected 2). A first direct-close experiment returned the root's generic `行を返信せずに戻りました。` result instead of running the child. Do not call this group closed. |
-| 156–162, 203, 292–293, 303–307, 343, 347, 383–384, 392–393, 397, 420–435, 437, 441, 447–448, 646–648, 696, 700–701 | Open; not yet reproduced | No focused case run for these rows yet. |
+| 157, 160, 303–304, 392–393, 397, 447–448, 696 | Closed | Forced-ON baseline passed each selected case once. These are 10 distinct assigned rows (not retry counts); the full baseline had 153 executions and no Playwright retries. |
+| 156, 158–159, 161–162, 203, 292–293, 305–307, 343, 347, 383–384, 437, 441, 646–648, 700–701 | Open; baseline failure classification pending | Selected in the forced-ON broad run; exact per-row first-failure mapping remains pending. Do not infer a single cause from the aggregated signatures. See `.orchestration/s12e-retained/step1-assigned-browser-on.log`. |
+| 420–435 | Still failing / dependent setup cases pending classification | The next forced-ON rerun included the complete O01 spec, including both G08.1 groups' prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 then failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 then failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases, so rows 420–426 and 429–433 are genuine first-failure candidates; keep their ownership in retained until traced. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”
 
 | T1 rows | Status | First failure / evidence |
 | --- | --- | --- |
-| 63, 66, 91, 105, 165–166, 168–172, 174–190, 193–201, 205–206, 209, 233–234, 236–237, 249, 261–262, 266, 294, 344, 346, 358–362, 376–377, 381–382, 385, 390–391, 399–400, 444, 451–453, 455–459, 521–523, 528, 559, 561, 615–623, 629, 632–640, 643–644, 657–658, 661, 663 | Open; not yet reproduced | No focused case run for these rows yet. |
+| 66, 266, 455, 459, 559 | Closed | Forced-ON baseline passed each selected case once. |
+| 91 | Closed | Forced-ON `XF300 header and detail checklist callers resume in the same browser frame` passes; the post-fix run has 0 guard hits. The same containing case also passes with switch OFF. |
+| 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
+| 249 | Still failing | Forced-ON `NULL remains an invocation error, while input cancellation returns normally to the caller` first fails at `tests/e2e/header-key-input.spec.ts:330`: the `プロジェクトの詳細` dialog count is expected 0 after cancel but is 1. The containing OFF run passes this test; leave the retained ON cancellation behavior open, not reassigned. |
+| 63, 105, 165–166, 168–172, 174–190, 193–201, 205–206, 209, 233–234, 237, 261–262, 294, 344, 346, 358–362, 376–377, 381–382, 385, 390–391, 399–400, 444, 451–453, 456–458, 521–523, 528, 561, 615–623, 629, 632–640, 643–644, 657–658, 661, 663 | Open; baseline failure classification pending | Selected in the broad forced-ON run; exact per-row first-failure mapping remains pending. See `.orchestration/s12e-retained/step1-assigned-browser-on.log`; no arbitrary owner reassignment. |
 
 Excluded T1 ownership rows: `65, 74, 84–87` belong to T2 cancellation; `238` is an
 OFF-control fixture and remains OFF.
@@ -94,17 +114,24 @@ OFF-control fixture and remains OFF.
 | Assigned T4 rows 280–281, baseline | ON, `--workers=1` | 2 failed: row 280 at line 154 (`child 1` missing); row 281 at line 208 (`row1 updated` missing). 0 guard hits. Log: `.orchestration/s12e-retained/group-c2-continuation-on.log`. |
 | Assigned T4 rows 280–281, direct-close experiment | ON, `--workers=1` | Build passed (302 files); 2 failed. The start returned a completed root with generic return text rather than the child continuation. Logs: `.orchestration/s12e-retained/group-c3-build.log`, `.orchestration/s12e-retained/group-c3-continuation-on.log`. |
 | Assigned T4 rows 280–281, retained auto-selection experiment | ON, `--workers=1` | Build passed (302 files); 2 failed. Row 280 still fails at line 154; row 281 now renders `row1 updated` but fails line 209 because `queries` is 1, expected 2. 0 guard hits. Logs: `.orchestration/s12e-retained/group-c4-build.log`, `.orchestration/s12e-retained/group-c4-continuation-on.log`. |
-| Group E1 focused failing cases and containing browser spec | ON, `--workers=1` | The two assigned XF310 cases pass; the full `clob-detail-review.spec.ts` contains 4 tests and all 4 pass (two XF110 controls and two XF310 cases). 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-browser-on.log`. |
-| Group E1 containing browser spec | OFF, `--workers=1` | All 4 tests pass. 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-browser-off.log`. |
-| Group E1 retained aggregate consumer files | ON | `application-aggregate-numbering-delete.test.ts` and `application-o09-mixed-write-endings.test.ts`: 2 files, 578 passed, 4 expected failures; 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-consumers-on.log`. |
-| Group E1 retained aggregate consumer files | OFF | Same 2 files: 578 passed, 4 expected failures. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-consumers-off.log`. |
-| Group E1 CLOB field-value consumer | OFF | `application-field-values-review-round2.test.ts`: 1 file, 12 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-clob-consumer-off.log`. |
-| Group E1 build | ON | `npm run build` passed; verified 302 files. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-build.log`. |
-| Remaining assigned T4/T1 browser baseline | ON, `--workers=1` | 153 tests selected across 37 specs; 80 outcomes currently emitted. Two guard events observed (`XF300 checklist`, `XF300 dialog`); the full test result and per-row classifications are pending. Log: `.orchestration/s12e-retained/step1-assigned-browser-on.log`; guard log: `.orchestration/s12e-retained/step1-assigned-browser-on-guards.jsonl`. |
-| `npm run check` | OFF/default | Failed at `vp check`: `packages/storage/src/application-execution.ts (43ms)`, `Found formatting issues in 1 file (682ms, 8 threads). Run vp check --fix to fix them.` `tsc --noEmit` completed; `node tools/check-e2e-sync.mjs` was not reached. The file is not part of the Group E1 diff and has earlier-branch changes relative to `origin/task/s12b-compose`; not changed here. |
+| Remaining assigned T4/T1 browser baseline | ON, `--workers=1` | 153 assigned row IDs produced 153 Playwright executions across 37 specs; 15 passed and 138 failed. The 153 assigned rows correspond to 151 unique `(spec,title)` labels because two O01 title pairs are duplicated across authored/native groups. Playwright retries are 0. Two guard events observed (`XF300 checklist`, `XF300 dialog`). The 16 O01 row outcomes from this grep-only run were invalid for product classification because prerequisites were omitted; see the full-spec rerun below. Logs: `.orchestration/s12e-retained/step1-assigned-browser-on.log`, `.orchestration/s12e-retained/step1-assigned-browser-on-guards.jsonl`. |
+| XF300 focused retained owner unit coverage | ON | `application-header-key-input.test.ts`: 1 file, 343 tests passed; no guard log. Log: `.orchestration/s12e-retained/group-e1-header-key-input-on.log`. |
+| Direct storage consumers | OFF | `application-execution`, `application-header-execution`, `application-check-list-retained`, `application-input-dialog-callers`: 4 files, 113 tests passed; 0 guards. Log: `.orchestration/s12e-retained/group-e1-consumers-off.log`. |
+| XF300 build and targeted dialog browser case | ON | `npm run build` passed; distribution extraction verified 302 files. The exact XF300 detail InputDialog case passed: 1 test, 0 retries, 0 guards. Logs: `.orchestration/s12e-retained/group-e1-build.log`, `.orchestration/s12e-retained/group-e1-xf300-dialog-on.log`. |
+| Containing browser files and O01 prerequisite-aware rerun | ON, `--workers=1` | `check-list.spec.ts`, `header-key-input.spec.ts`, and the full `o01-model-journeys.spec.ts`: 120 test executions, 91 passed, 29 failed, 0 retries, 0 guard hits (13.1m). The XF300 checklist case passed. Failures include 10 XF310 DELETE checklist cases and the XF310 common-owner checklist case (first failure: expected `Detail BD 1` checkbox but page showed `Header BD`); `header-key-input` row 238 is an OFF control and fails only because this run forces the host ON, while row 249 has the retained cancellation failure above. O01 prerequisites ran; the 16 assigned rows have the first failures recorded in the ledger, and restore-file ENOENTs are dependent fallout, not product failures. Log: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
+| Containing browser files | OFF/default | `check-list.spec.ts` and `header-key-input.spec.ts`: 84 test executions, 84 passed, 0 retries, 0 guard hits (8.7m), including the row 238 OFF control and row 249. Log: `.orchestration/s12e-retained/group-e1-browser-off.log`. |
+| Group E1 (XF310) focused failing cases and containing browser spec | ON, `--workers=1` | The two assigned XF310 cases pass; the full `clob-detail-review.spec.ts` contains 4 tests and all 4 pass (two XF110 controls and two XF310 cases). 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-browser-on.log`. |
+| Group E1 (XF310) containing browser spec | OFF, `--workers=1` | All 4 tests pass. 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-browser-off.log`. |
+| Group E1 (XF310) retained aggregate consumer files | ON | `application-aggregate-numbering-delete.test.ts` and `application-o09-mixed-write-endings.test.ts`: 2 files, 578 passed, 4 expected failures; 0 recorded guard hits. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-consumers-on.log`. |
+| Group E1 (XF310) retained aggregate consumer files | OFF | Same 2 files: 578 passed, 4 expected failures. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-consumers-off.log`. |
+| Group E1 (XF310) CLOB field-value consumer | OFF | `application-field-values-review-round2.test.ts`: 1 file, 12 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-clob-consumer-off.log`. |
+| Group E1 (XF310) build | ON | `npm run build` passed; verified 302 files. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-build.log`. |
+| `npm run check` | OFF/default | Two runs failed at `vp check` in the same file. Before merging XF300: `packages/storage/src/application-execution.ts (43ms)`; `Found formatting issues in 1 file (682ms, 8 threads). Run vp check --fix to fix them.` After merge: `packages/storage/src/application-execution.ts (32ms)`; `Found formatting issues in 1 file (593ms, 8 threads). Run vp check --fix to fix them.` `tsc --noEmit` completed; `node tools/check-e2e-sync.mjs` was not reached. The first failure preceded the XF300 addition and XF310 Group E1 did not edit this file. Latest log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-merged-check.log`. |
 
-Previous checkpoint `f6407a36` is pushed to `origin/devin/s12e-retained`. The
-Group E1 changes for T4 rows 146–147 are ready for the next push; the force
-override is removed from the worktree. T4 rows 29–31, 33–34, and 146–147 are
-closed; rows 280–281 still fail. Other assigned T4/T1 browser cases remain in
-the forced-ON baseline or are not yet reproduced.
+Concurrent XF300 dispatch checkpoint `7238d493` is on the remote branch, and
+XF310 CLOB checkpoint `319979e8` is committed locally. They are being integrated
+on `devin/s12e-retained`; the merge commit and push are pending. The force
+override is absent from `apps/server/src/app.ts`. T4 rows 29–31, 33–34,
+146–147, baseline-pass rows, and focused rows 91/236 are closed; rows 249 and
+280–281, O01 rows 420–435, and other unclassified baseline failures remain
+open. The Area B assignment is not complete.

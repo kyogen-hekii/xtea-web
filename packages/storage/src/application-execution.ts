@@ -4298,6 +4298,10 @@ export class BorrowedXf000Execution {
             case 'status':
               append(this.#logs, String(args[0] ?? ''));
               return null;
+            case 'dialog':
+              return await this.#scriptDialog(bound, args[0]);
+            case 'checklist':
+              return await this.#auxiliaryDialog(bound, action, args);
             default:
               throw unportedBorrow('XF300 ' + action);
           }
