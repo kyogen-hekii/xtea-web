@@ -573,6 +573,7 @@ type BorrowedFrame = Readonly<{
   checkView?: DatabaseSync;
   /** XF000 admission pins the view's statement policy, including its absence. */
   statements?: Readonly<{ turn?: OperatorStatementTurn }>;
+  rootCancellationScope?: true;
 }>;
 type RetainedCheckControls = Readonly<{
   validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
@@ -1623,6 +1624,10 @@ export class BorrowedXf000Execution {
         return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
       });
       if (fn.type === 'XF000') frame = Object.freeze({ ...frame, statements: { turn } });
+      if (!parent && !detachedParent) {
+        this.#openCancellationScope(frame, 'root_execution');
+        frame = Object.freeze({ ...frame, rootCancellationScope: true });
+      }
       const input = parameters();
       if (timer && timer.kind !== 'none')
         return await this.#openConsole(frame, fn, timer.kind, input, transfer);
@@ -5733,8 +5738,12 @@ export class BorrowedXf000Execution {
           };
           if (name === 'setSystemVariant' && this.#options.setSystemVariant) {
             this.#manual(frame, (view) => this.#assertCommitView(view));
-            // A regular XF000 carries only its registered serializer scope.
-            if (frame.depth !== 0 || coordinator.activeScopeDepth(frame.owner) !== 1)
+            // The registered serializer scope and root cancellation scope are the only allowed scopes.
+            const expectedScopeDepth = frame.rootCancellationScope ? 2 : 1;
+            if (
+              frame.depth !== 0 ||
+              coordinator.activeScopeDepth(frame.owner) !== expectedScopeDepth
+            )
               throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
             return wire(this.#options.setSystemVariant(args[0], args[1]));
           }
