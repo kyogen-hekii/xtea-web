@@ -49,7 +49,14 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0).reverse()) dispose();
 });
 
-function setup(remote = false) {
+function setup(
+  remote = false,
+  valueField = { ...newField('VALUE', 'Value'), size: 80 },
+  initialValues: readonly [number, string][] = [
+    [1, 'one'],
+    [2, 'two'],
+  ],
+) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-sqlite-workspace-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const store = new ProjectStore(root);
@@ -58,7 +65,7 @@ function setup(remote = false) {
   const table = newTable('ENTRY', 'Entry');
   table.fields = [
     { ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false },
-    { ...newField('VALUE', 'Value'), size: 80 },
+    valueField,
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
@@ -87,7 +94,8 @@ function setup(remote = false) {
   db.exec('PRAGMA journal_mode=WAL');
   const physical = q(physicalTable(db, document.id, table.id));
   db.exec('CREATE UNIQUE INDEX value_unique ON ' + physical + '(VALUE)');
-  db.exec('INSERT INTO ' + physical + " (ID,VALUE) VALUES (1,'one'),(2,'two')");
+  const insert = db.prepare('INSERT INTO ' + physical + ' (ID,VALUE) VALUES (?,?)');
+  for (const [id, value] of initialValues) insert.run(id, value);
   const port = new SqliteSessionWorkspacePort(path, projectId);
   cleanup.push(() => port.close());
   const a: WorkspaceSession = {
@@ -362,7 +370,7 @@ test('S12d XF110 cancel during Evaluator AC returns the parked graph and aborts 
   }
 });
 
-function op(operation: string, id?: number, value?: string): WorkspaceOperator {
+function op(operation: string, id?: number, value?: string | null): WorkspaceOperator {
   return {
     functionId: 'test',
     input: {
@@ -1033,6 +1041,97 @@ test('unique conflict retries only the checkpoint after resolution, and publicat
   expect(receipts()).toBe(3);
   expect(count('xtea_app_versions')).toBe(2);
   expect(data().at(-1)).toEqual({ ID: 3, VALUE: 'claimed' });
+});
+
+test('rejected insert depends on the value after quoted input is bound', () => {
+  const f = setup(false, undefined, [
+    [1, 'one'],
+    [2, 'two'],
+    [3, 'C'],
+    [4, "'C'"],
+  ]);
+  const owner = f.borrow();
+  expect(
+    owner.view.execute({
+      ...op('insert', 5, "'C'"),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
+  kind(
+    f.port.executeIndependent({
+      session: f.b,
+      origin: { kind: 'startup' },
+      statementId: 'delete-quoted-collision',
+      command: op('delete', 3),
+    }),
+    'executed',
+  );
+  expect(
+    kind(
+      f.port.commit({ ...checkpoint(f.a, 'root', 'quoted-collision'), use: owner }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+});
+
+test('rejected SQL-text insert does not use the replaced request values for dependencies', () => {
+  const f = setup(false, undefined, [
+    [1, 'one'],
+    [2, 'two'],
+    [3, 'C'],
+  ]);
+  const owner = f.borrow();
+  const command = op('insert', 5, 'one');
+  command.input.sqlText = "INSERT INTO ENTRY (ID,VALUE) VALUES (5,'C')";
+  command.input.sqlConstructor = true;
+  Object.assign(command, { statement: { notice: () => {} } });
+  expect(owner.view.execute(command)).toBe(-1);
+  kind(
+    f.port.executeIndependent({
+      session: f.b,
+      origin: { kind: 'startup' },
+      statementId: 'delete-replaced-collision',
+      command: op('delete', 3),
+    }),
+    'executed',
+  );
+  expect(
+    kind(
+      f.port.commit({ ...checkpoint(f.a, 'root', 'replaced-collision'), use: owner }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+});
+
+test('rejected decimal insert uses its already-bound value', () => {
+  const f = setup(
+    false,
+    { ...newField('VALUE', 'Value'), type: 'DECIMAL', size: 8, scale: 2, nullable: false },
+    [
+      [1, '1.00'],
+      [2, '2.00'],
+    ],
+  );
+  expect(
+    f.borrow().view.execute({
+      ...op('insert', 3, '1'),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: '1.00' },
+    { ID: 2, VALUE: '2.00' },
+  ]);
+});
+
+test('rejected insert with a null indexed value keeps its original result', () => {
+  const f = setup();
+  expect(
+    f.borrow().view.execute({
+      ...op('insert', 1, null),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
 });
 
 test('independent lease sees committed rows during think time and validates read dependencies including phantoms', () => {

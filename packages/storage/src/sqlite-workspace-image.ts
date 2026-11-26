@@ -145,6 +145,7 @@ export function runOperator(
   command: WorkspaceOperator,
   observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void,
   independentWrite?: (count: number) => void,
+  observeInsertValues?: (table: ModelTable, values: Record<string, SQLInputValue>) => void,
 ): WorkspaceOperatorResult {
   if (command.input.resolveTable || command.input.renderSql)
     throw new Error('Expected an executable workspace operator.');
@@ -153,6 +154,7 @@ export function runOperator(
     throwWriteFailure: true,
     observePredicate,
     independentWrite,
+    observeInsertValues,
     literalValues: command.literalValues,
     rawRows: command.rawRows,
   };
@@ -612,7 +614,7 @@ export class WorkspaceImage {
 
   #uniqueInsertDependencies(
     table: ModelTable,
-    values: OperatorRequest['values'],
+    values: Record<string, SQLInputValue> | undefined,
   ): Predicate[] | undefined {
     if (!values) return;
     const physical = physicalTable(this.local, this.identity.definitionId, table.id);
@@ -631,13 +633,11 @@ export class WorkspaceImage {
       const fields = columns.map(({ name }) => table.fields.find((field) => field.id === name));
       if (fields.some((field) => !field || field.virtual || !Object.hasOwn(values, field.id)))
         return;
-      const indexValues = fields.map((field) => values[field!.id]);
-      if (indexValues.some((value) => value !== null && typeof value !== 'string')) return;
-      const params = fields.map((field, index) =>
-        boundValue(table, field!.id, indexValues[index] as string | null),
-      );
+      const params = fields.map((field) => values[field!.id]!);
       if (params.some((value) => value === null)) continue;
-      const where = columns.map(({ name }) => q(String(name)) + ' = ?').join(' AND ');
+      const where = columns
+        .map(({ name }) => q(String(name)) + ' COLLATE BINARY = ?')
+        .join(' AND ');
       if (
         this.local
           .prepare('SELECT 1 FROM ' + q(physical) + ' WHERE ' + where + ' LIMIT 1')
@@ -651,16 +651,26 @@ export class WorkspaceImage {
   execute(command: WorkspaceOperator, generatedTarget?: string) {
     let observed = false;
     const observedTables = new Set<string>();
+    let insertValues: Record<string, SQLInputValue> | undefined;
     const write = isWorkspaceWrite(command);
     try {
       const execute = () =>
-        runOperator(this.local, this.document, command, (table, where, params) => {
-          observed = true;
-          observedTables.add(table.id);
-          // INSERT has no scan predicate. The version target and changeset still validate its key.
-          if (command.input.operation.toLowerCase() !== 'insert')
-            this.#predicates.push({ table, where, params: [...params] });
-        });
+        runOperator(
+          this.local,
+          this.document,
+          command,
+          (table, where, params) => {
+            observed = true;
+            observedTables.add(table.id);
+            // INSERT has no scan predicate. The version target and changeset still validate its key.
+            if (command.input.operation.toLowerCase() !== 'insert')
+              this.#predicates.push({ table, where, params: [...params] });
+          },
+          undefined,
+          (table, values) => {
+            if (table.id === command.input.table) insertValues = values;
+          },
+        );
       // Read compilers authorize their own sources, including managed, immutable
       // sub-DB attachments. A workspace write additionally needs a mergeable target.
       const result = write
@@ -678,7 +688,7 @@ export class WorkspaceImage {
             id === command.input.table &&
             command.input.operation.toLowerCase() === 'insert' &&
             table
-              ? this.#uniqueInsertDependencies(table, command.input.values)
+              ? this.#uniqueInsertDependencies(table, insertValues)
               : undefined;
           if (dependencies) this.#predicates.push(...dependencies);
           else this.#fullTables.add(id);
