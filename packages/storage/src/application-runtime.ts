@@ -1495,7 +1495,12 @@ export function applicationListAsync(
   return runRuleStepsAsync(rules, applicationListSteps(db, functionId, query, rules, fullList));
 }
 
-export type BorrowedListCursor = { image: ListReadSnapshot; fields?: string[] };
+export type BorrowedListCursor = {
+  image: ListReadSnapshot;
+  fields?: string[];
+  /** The HTTP D13 reader freezes key membership/order, not payload. */
+  liveKeys?: true;
+};
 
 function captureBorrowedListRows(
   image: ListReadSnapshot,
@@ -1699,7 +1704,7 @@ function* listRecordSteps(
       readRules && !table.attributes.DB ? physicalTable(db, document.id, table.id) : '',
       () => {
         if (snapshot && !query.more) {
-          if (cursor) {
+          if (cursor && !cursor.liveKeys) {
             // Native next() iterates a Relation, including values from the old epoch
             // when an in-flight BR/AR rewinds. Keep the bounded full image.
             cursor.fields = captureBorrowedListRows(snapshot, db, prepareBlock(db), [
@@ -1794,18 +1799,19 @@ function* listRecordSteps(
     if (!source) return;
     const scanStarted = listReadScanClock.now();
     // Public D13 reloads by key without reapplying mutable WHERE/order expressions.
-    const row =
-      !cursor && db
-        ? db.prepare(
-            'SELECT ' +
-              runtimeReadProjection(db, document, table) +
-              ' FROM ' +
-              physical +
-              ' WHERE ' +
-              keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
-          )
-        : undefined;
-    row?.setReadBigInts(true);
+    const prepareKey = (view: DatabaseSync) => {
+      const statement = view.prepare(
+        'SELECT ' +
+          runtimeReadProjection(view, document, table) +
+          ' FROM ' +
+          physical +
+          ' WHERE ' +
+          keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
+      );
+      statement.setReadBigInts(true);
+      return statement;
+    };
+    const row = !cursor && db ? prepareKey(db) : undefined;
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
     const readAll = query.readAll === true || query.readAll === 'true';
@@ -1819,7 +1825,11 @@ function* listRecordSteps(
             listReadScanClock.now() - scanStarted < LIST_READ_SCAN_BUDGET_MS)))
     ) {
       const tuple = source.keys[source.position++]!;
-      const found = row ? row.get(...tuple) : imageRow(cursor!.fields!, tuple);
+      const found = cursor?.liveKeys
+        ? view((admitted) => prepareKey(admitted).get(...tuple))
+        : row
+          ? row.get(...tuple)
+          : imageRow(cursor!.fields!, tuple);
       if (found) yield found;
       else source.missing++;
     }

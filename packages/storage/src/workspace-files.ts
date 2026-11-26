@@ -33,6 +33,14 @@ export function workspacePath(value: unknown, directory = false): string {
 export const workspaceURI = (path: string) => webProjectRoot + '/' + path;
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const memory = new WeakMap<DatabaseSync, DatabaseSync>();
+const sidecarPaths = new WeakMap<DatabaseSync, string>();
+/** Only the host workspace registration can identify the backing project. */
+export function bindWorkspaceSidecars(view: DatabaseSync, projectDatabase: string) {
+  sidecarPaths.set(view, projectDatabase);
+}
+export function workspaceSidecarPath(view: DatabaseSync) {
+  return sidecarPaths.get(view);
+}
 const workspaceSchemas = [
   'CREATE TABLE workspace_state (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, revision INTEGER NOT NULL) STRICT',
   'CREATE TABLE workspace_files (path TEXT PRIMARY KEY, identity TEXT NOT NULL UNIQUE, bytes BLOB NOT NULL) STRICT',
@@ -52,7 +60,9 @@ function validateWorkspaceSchema(db: DatabaseSync) {
  * Database location is trusted storage metadata, never a script-supplied path. */
 export function withWorkspace<T>(main: DatabaseSync | string, work: (db: DatabaseSync) => T): T {
   const location =
-    typeof main === 'string' ? main : String(main.prepare('PRAGMA database_list').get()!.file);
+    typeof main === 'string'
+      ? main
+      : (workspaceSidecarPath(main) ?? String(main.prepare('PRAGMA database_list').get()!.file));
   let db: DatabaseSync;
   const ephemeral = !location;
   if (ephemeral && typeof main !== 'string') {

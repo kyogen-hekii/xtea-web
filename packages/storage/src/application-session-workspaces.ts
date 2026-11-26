@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { bindWorkspaceSidecars } from './workspace-files';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import type {
@@ -94,6 +95,7 @@ export class ApplicationSessionWorkspaces {
         return typeof value === 'function' ? value.bind(current.view) : value;
       },
     });
+    bindWorkspaceSidecars(facade, path);
     bindWorkspaceAccounting(facade, () => (current ? workspaceAccounting(current.view) : 0n));
     const admitted = (
       result: Extract<WorkspaceAdmission<SqliteWorkspaceView>, { kind: 'borrowed' }>,

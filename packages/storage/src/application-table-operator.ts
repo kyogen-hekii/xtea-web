@@ -1757,9 +1757,9 @@ function classifyNativeConstruction(
       reason: 'unrecognized-statement',
       diagnostic: `'null' is invalid to get Table-Operator.`,
     };
-  // During an ordinary workspace run use the public raw-read compiler's
-  // folded logical lookup. No physical alias, named or replay grant, and no
-  // fallback for malformed extraction or ambiguous definition IDs.
+  // Use the public raw-read compiler's folded logical lookup when the host
+  // requests it. No physical alias, named or replay grant, and no fallback
+  // for malformed extraction or ambiguous definition IDs.
   const folded =
     options?.logicalReadIds &&
     form.kind === 'sql' &&

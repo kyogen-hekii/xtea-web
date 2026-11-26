@@ -183,6 +183,7 @@ import {
   RuleScriptError,
   RuleVMError,
   adapterTransferError,
+  borrowedRuleSessionMethods,
 } from './application-rule-execution';
 import {
   consumeInitialMessage,
@@ -207,7 +208,7 @@ import {
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
-import { guardHostAccess } from './host-access';
+import { guardHostAccess, regulatedSessionMethods } from './host-access';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import {
@@ -929,15 +930,7 @@ type ParkedXf000Checkpoint = {
 /** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
 export class NativeFunctionDispatchError extends Error {}
 
-const borrowedSessionMethods = [
-  'getAttribute',
-  'setAttribute',
-  'getSessionID',
-  'getFunctionName',
-  'isOffDate',
-  'getUserID',
-  'getUserName',
-];
+const borrowedSessionMethods = borrowedRuleSessionMethods;
 import { observeUnportedOwnerClose } from './errors';
 
 const unportedBorrow = (api: string) =>
@@ -4837,7 +4830,13 @@ export class BorrowedXf000Execution {
             args: unknown[];
           };
           if (!borrowedSessionMethods.includes(name)) throw unportedBorrow(name);
-          return wire(this.#manual(frame, (view) => sessionApi(view, document)[name]!(...args)));
+          const began = Date.now();
+          const result = this.#manual(frame, (view) => {
+            authorizeConnection(view);
+            return sessionApi(view, document)[name]!(...args);
+          });
+          if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
+          return wire(result);
         }),
       );
       using evaluator = nativeEvaluator
@@ -5156,7 +5155,7 @@ export class BorrowedXf000Execution {
         },
       );
       errorReader = command('errorReader');
-      protectedRead = command('protectedRead');
+      if (nativeEvaluator) protectedRead = command('protectedRead');
       if (console) {
         for (;;) {
           const releasing = !console.visible && !modalReturned;

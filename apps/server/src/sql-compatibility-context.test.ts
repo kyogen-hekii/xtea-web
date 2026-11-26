@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from './app';
 import { setupOwner } from './owner-credentials';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, testLogout } from '../../../tests/fixtures/owner-auth';
 const origin = 'http://localhost';
 const context = {
   version: 1 as const,
@@ -76,7 +76,7 @@ test('SQL context owner admission, confirmation, validation, revision conflict a
         )
       ).status,
     ).toBe(409);
-    await app.request(origin + '/api/auth/logout', request('POST', owner.cookie, {}));
+    expect((await testLogout(app.request.bind(app), origin, owner.cookie)).status).toBe(200);
     expect(
       (
         await app.request(

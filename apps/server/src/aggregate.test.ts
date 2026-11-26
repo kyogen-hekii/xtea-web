@@ -928,7 +928,8 @@ test('public LoginScript, cached list and retained direct XF310 preview deliver 
     const aggUrl = base + '/' + aggregate.id + '/aggregate';
     const loaded = await app.request(aggUrl, json(key, cookie));
     expect(loaded.status, await loaded.clone().text()).toBe(200);
-    const snapshot = (await loaded.json()) as AppAggregate;
+    const snapshot = (await loaded.json()) as AppAggregate & { frameId?: string };
+    if (store.sessionWorkspaceRootsEnabled) expect(snapshot.frameId).toEqual(expect.any(String));
     expect(await notices()).toEqual(listed);
     const input = {
       key,
@@ -938,13 +939,23 @@ test('public LoginScript, cached list and retained direct XF310 preview deliver 
       version: 1,
       values: { SEQ: '1', LABEL: 'draft' },
     };
-    const preview = await app.request(aggUrl + '/row', json(input, cookie));
+    const sendPreview = () => {
+      const request = json(input, cookie);
+      return app.request(aggUrl + '/row', {
+        ...request,
+        headers: {
+          ...request.headers,
+          ...(snapshot.frameId ? { 'x-xtea-aggregate-owner': snapshot.frameId } : {}),
+        },
+      });
+    };
+    const preview = await sendPreview();
     expect(preview.status, await preview.clone().text()).toBe(200);
     expect((await preview.json()).values[detail.id + '.LABEL']).toBe('continued');
     const previewed = await notices();
     expect(previewed).toEqual([...listed, entry('derby-window-form')]);
     expect(new Set(previewed.map(({ id }: { id: string }) => id)).size).toBe(3);
-    expect((await app.request(aggUrl + '/row', json(input, cookie))).status).toBe(200);
+    expect((await sendPreview()).status).toBe(200);
     expect(await notices()).toEqual(previewed);
   } finally {
     await store.closeExecutions();

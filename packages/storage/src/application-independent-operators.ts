@@ -57,6 +57,7 @@ export function createIndependentOperators(
     owner: () => TransactionOwner | 'startup',
     authorize: () => void,
     authorizePersistence = authorize,
+    startupReadIds?: { logicalReadIds: true },
   ) => {
     const inspect = <T>(
       run: (db: DatabaseSync, document: ModelDocument) => T,
@@ -88,7 +89,7 @@ export function createIndependentOperators(
               db,
               document,
               { receiver: 'session', form },
-              origin === 'startup' ? undefined : { logicalReadIds: true },
+              origin === 'startup' ? startupReadIds : { logicalReadIds: true },
             ),
           origin,
         );

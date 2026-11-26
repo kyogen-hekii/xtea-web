@@ -54,6 +54,8 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
     EmailAddress: 'wrong@example.test',
   }));
   const sessions = new RuntimeSessions(store);
+  let restarted: ProjectStore | undefined;
+  let restartedSessions: RuntimeSessions | undefined;
   try {
     await setupOwner(root, 'owner', 'owner password');
     const app = createApp(store, [origin], { runtimeSessions: sessions });
@@ -289,9 +291,11 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
     expect(remembered(a, again.client)).toBe('A');
     await store.closeExecutions();
     sessions.closeRecovery();
-    const restarted = new ProjectStore(root, () => ({ ID: 'forged' }));
-    const restartedApp = createApp(restarted, [origin]);
-    expect(() => restarted.activeApplication(a, again.client)).toThrow('認証セッション');
+    restarted = new ProjectStore(root, () => ({ ID: 'forged' }));
+    restartedSessions = new RuntimeSessions(restarted);
+    const restartedApp = createApp(restarted, [origin], { runtimeSessions: restartedSessions });
+    const reopened = restarted;
+    expect(() => reopened.activeApplication(a, again.client)).toThrow('認証セッション');
     const afterRestart = await login(restartedApp, a, 'alice');
     expect(restarted.activeApplication(a, afterRestart.client).session.attributes).toMatchObject({
       ...pairs('Login', ['alice', 'Alice revised', 'A-007', 'alice-a@example.test']),
@@ -309,6 +313,8 @@ test('HTTP-authenticated project identity feeds login, rules, nested scripts and
       ).status,
     ).toBe(403);
   } finally {
+    await restarted?.closeExecutions();
+    restartedSessions?.closeRecovery();
     await store.closeExecutions();
     sessions.closeRecovery();
     rmSync(root, { recursive: true, force: true });

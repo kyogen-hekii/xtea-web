@@ -18,6 +18,7 @@ import {
   type ExecutionFrameObserver,
 } from './application-execution';
 import { isTerminalHostError, StorageError, terminalHostError } from './errors';
+import { publicExecutionResult } from './application-map-transfer';
 import type { WorkspaceCommitReceipt } from './application-workspace-port';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 
@@ -506,8 +507,8 @@ export class WorkspaceExecution {
       this.#terminal({
         ...metadata,
         status: 'completed',
-        result: outcome.result.returnMap,
-        ...(outputs.length ? { outputs } : {}),
+        ...publicExecutionResult(outcome.result.returnMap),
+        outputs,
       });
       this.#modalResult = this.snapshot();
       this.#scheduleHidden();
