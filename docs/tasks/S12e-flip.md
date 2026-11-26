@@ -490,3 +490,27 @@ Numbering/reservation mode coverage is now exactly **689 ON / 689 OFF across the
 | `npm run build` | `✔ Build complete in 1883ms`; `extractionVerified: true`; exit 0. |
 | `npm run check` | `pass: All 1632 files are correctly formatted`; `Found 0 errors and 17 warnings in 1566 files`; exit 0. |
 | `git diff --check` | Passed; no whitespace errors. |
+
+### Coordinator reconciliation and resumed-branch verification
+
+Fetched and merged `origin/devin/s12e-reports` (`4fb72016`) into Area C. Git reported no conflicts; the merge commit `30aecb83` adds the updated Area A record. The resulting numbering route remains one shared `SqliteSessionWorkspacePort.#sessionNumber` journal/mirroring path used by `getNextNumber` and `setNextNumber`, reached through `ApplicationSessionWorkspaces` and the `ProjectStore.bindSession` adapters. Area C's `setNextNumber`, `reserveRecordNumbers`, and read-only `VariantsTable` authorization changes remain additive to that mechanism; no alternate numbering path was introduced. The six user-listed source/test paths were inspected; `application-numbering.ts` is identical to the Area A tip, while the remaining differences are the existing Area C extensions.
+
+The fetched flip tip `8b166350` was a separate concurrent documentation commit, not this session's push. It records U2 760 closed after the source-backed ON/OFF browser case passed 1/1 each with zero guard events. Merged and pushed both remote updates; `2fa106f1` is the current branch and remote tip. Relative to fetched PR head `8b166350`, this push only adds the 26-line Area A record update. No code file or force-host override was changed in this reconciliation.
+
+| Change | Consumer | Test / disposition |
+| --- | --- | --- |
+| Reconcile Session numbering/reservation implementations | `SqliteSessionWorkspacePort.#sessionNumber`, `ApplicationSessionWorkspaces`, and `ProjectStore` Session bindings | Focused ON Vitest selection below did not start; preserve the merged implementation, with tests pending environment repair. |
+| Preserve the latest row 760 source decision and browser result | `tests/e2e/table-operator-reads.spec.ts`; Session SQL is on an independent auto-commit connection per `Session.java:695–704, 3759–3772` and `XFTableOperator.java:669–696` | Fetched commit records 1/1 ON and 1/1 OFF, unchanged audit oracle, and zero recorder events. This is the remote worker's evidence, not a rerun in this continuation. |
+
+| User test step | Result in this continuation |
+| --- | --- |
+| 1 — focused numbering/reservation cases, ON | 0 cases executed. Vitest startup stopped at `Stale installed package hash: node_modules/d3-color`; the same startup failure remained after the single `npm install --no-save --package-lock=false`. |
+| 2 — containing files, ON and OFF | Not run; blocked by dependency integrity. |
+| 3 — direct consumers, OFF | Not run; blocked by dependency integrity. |
+| 4 — build and Playwright cases | Not run; blocked before Vitest and no clean build was attempted. No temporary host override was added. |
+| Guard recorder for this attempt | No tests started and no recorder events; this is not zero-ordinary-path evidence. Existing row 754–756 evidence remains three ordinary-path hits. |
+| `npm run check` | `Found 0 errors and 17 warnings in 1566 files (288ms, 8 threads)`; exit 0. |
+| `git diff --check` | Exit 0; no output. |
+| PR #4 CI status | `git_pr_checks` returned `0 passed, 0 failed, 0 pending, 0 skipped`; no check status was reported. |
+
+Environment diagnosis: the lock pins `d3-color@3.1.0`, but the installed tree was `3.1.1`. I restored only that exact lockfile tarball after verifying its SHA-512 and reviewed tree hash; a subsequent inventory check found 11 mismatched installed package hashes among the 45 reviewed installed packages (`d3-dispatch`, `d3-drag`, `d3-ease`, `d3-interpolate`, `d3-selection`, `d3-timer`, `d3-transition`, `d3-zoom`, `react`, `react-dom`, and `semver`). The one dependency install allowed for this work has already been used; I stopped rather than run another full install or bypass the distribution integrity guard. The focused/containing/consumer/browser verification remains pending a safe environment repair. The 81-row ledger remains 39 closed, 25 reassigned to B, 14 reassigned to A, and 3 C-open (`754–756`); the historical 46-versus-44 unobserved-Flip-row discrepancy remains unresolved.
