@@ -200,6 +200,80 @@ test('workspace XF100 invalid prompt result preserves unsent filters across list
   }
 });
 
+test('workspace XF100 record-save relist preserves rejected prompt filters until explicit search', async () => {
+  const f = invalidCandidateSetup('BadCandidateRecordRelist');
+  try {
+    let state = await f.start();
+    expect(state.pending?.dialog.kind, state.error).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: {
+        search: '',
+        offset: 0,
+        direction: 'asc',
+        filters: JSON.stringify({ '0': '2026', '1': 'A' }),
+      },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    const first = state.pending.dialog.page?.records[0];
+    if (!first) throw new Error('The record-save detail requires an offered row.');
+
+    state = await f.reply(state, {
+      action: 'selectionPrompt',
+      source: f.filter.source,
+      values: { '0': '2026', '1': 'unsent draft' },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
+
+    state = await f.reply(state, {
+      selection: { key: first.key, revision: first.revision },
+    });
+    expect(state.pending?.dialog.kind).toBe('header');
+    if (state.pending?.dialog.kind !== 'header') throw new Error(state.error);
+    const edit = state.pending.dialog.buttons.find((button) => button.action === 'HEADER');
+    if (!edit) throw new Error('The XF300 header edit button was not offered.');
+    state = await f.reply(state, { action: 'headerButton', source: edit.id });
+    expect(state.pending?.dialog.kind).toBe('record');
+    if (state.pending?.dialog.kind === 'record')
+      expect(state.pending.dialog.actions).toContain('edit');
+    state = await f.reply(state, { action: 'edit' });
+    expect(state.pending?.dialog.kind).toBe('record');
+    if (state.pending?.dialog.kind !== 'record') throw new Error(state.error);
+    expect(state.pending.dialog.actions).toContain('save');
+    const project = f.doc.tables[0]!;
+    state = await f.reply(state, {
+      action: 'save',
+      values: { [`${project.id}.TITLE`]: 'saved after prompt' },
+    });
+    expect(state.pending?.dialog.kind).toBe('header');
+    state = await f.reply(state, { cancel: true });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records[0]?.values[project.id + '.TITLE']).toBe(
+      'saved after prompt',
+    );
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
+
+    const submittedFilters = JSON.stringify({ '0': '2026', '1': 'A' });
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc', filters: submittedFilters },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(1);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(submittedFilters);
+    expect(state.pending.dialog.filterDraft).toBeUndefined();
+    await f.reply(state, { cancel: true });
+  } finally {
+    await f.store.closeExecutions();
+  }
+});
+
 test('workspace XF100 invalid prompt result rolls back child SQL before normal list close', async () => {
   const f = invalidCandidateSetup('BadCandidateWrite', true);
   try {

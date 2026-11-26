@@ -4695,7 +4695,7 @@ export class BorrowedXf000Execution {
       };
       const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
-      const search = async (query: SelectionQuery) => {
+      const search = async (query: SelectionQuery, replaceFilterDraft = false) => {
         const requested = query;
         const readAll = query.readAll === true || query.readAll === 'true';
         if (
@@ -4805,7 +4805,7 @@ export class BorrowedXf000Execution {
               : {}),
           };
           lastQuery = requested;
-          if (requested.more === undefined) filterDraft = undefined;
+          if (replaceFilterDraft && requested.more === undefined) filterDraft = undefined;
         } catch (error) {
           if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;
@@ -5081,7 +5081,7 @@ export class BorrowedXf000Execution {
             displayOffset = offset;
           } else {
             const previous = page;
-            await search(reply.query);
+            await search(reply.query, true);
             if (retainedBatchMain && page !== previous)
               displayOffset =
                 reply.query.more && !reply.query.readAll && page
