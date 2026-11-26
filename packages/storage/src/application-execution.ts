@@ -6324,7 +6324,12 @@ export class BorrowedXf000Execution {
             }
             if (source !== undefined) {
               tickResult = snapshot();
-              if (!latch && frame.timerWrites?.dirty && tickResult.returnMap.RETURN_CODE !== '99')
+              if (
+                (console?.mode !== 'schedule' || !console.visible) &&
+                !latch &&
+                frame.timerWrites?.dirty &&
+                tickResult.returnMap.RETURN_CODE !== '99'
+              )
                 throw new Error(
                   '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
                 );
