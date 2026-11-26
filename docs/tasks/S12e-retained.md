@@ -256,9 +256,9 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382 | Still failing after seed correction | CSV rows 381–382 are the native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`. Their seed writes now use `recordSeedHeaders()` and return 201. The first remaining failure is that the aggregate editor does not expose the expected `見出し添付を選択` input; the downstream native BYTEA retention checks cannot proceed. No assertion was changed. |
-| 451–453 | Still failing after seed correction | CSV rows 451–453 are `resumed XF310 ordinary options` check/decline/failure in `option-dialog.spec.ts`. Seeds proceed. CHECK first exposes one side-effect row where the unchanged oracle expects zero; decline/failure diagnostics are present in `done.errorDiagnostics` rather than `done.logs`, so the unchanged log assertion fails. |
-| 456–458 | Still failing after seed correction | CSV rows 456–458 are `resumed XF310 atomic/common child options` check/decline/failure. Seeds proceed. CHECK first exposes two side-effect rows where the unchanged oracle expects zero; decline/failure diagnostics are present in `done.errorDiagnostics` rather than `done.logs`, so the unchanged log assertion fails. |
+| 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
+| 451–453 | Still failing after seed correction | CSV rows 451–453 are `resumed XF310 ordinary options` check/decline/failure in `option-dialog.spec.ts`. ON run: CHECK fails at line 412 (`sideRows` expected 0, received 1); decline/failure reach the existing `errorDiagnostics` assertion, then fail at line 395 because `done.logs` is empty and does not contain the script diagnostic. No assertion was changed. |
+| 456–458 | Still failing after seed correction | CSV rows 456–458 are `resumed XF310 atomic/common child options` check/decline/failure. ON run: CHECK fails at line 412 (`sideRows` expected 0, received 2); decline/failure reach the existing `errorDiagnostics` assertion, then fail at line 395 because `done.logs` is empty and does not contain the script diagnostic. No assertion was changed. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
 | 616 | In progress; OFF containment pending | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The current forced-ON target passes 1/1 after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; it also passes in the current ON containing run. The current OFF containing run has not yet been run. |
@@ -444,32 +444,38 @@ is for the earlier merged checkpoint, not the current WIP.
 
 ## Seed/setup and retained list-action group (current WIP)
 
-The current ledger is **162 unique assigned IDs: 67 closed, 95 open**. This
-checkpoint closes row 237 and rows 617 / 622–623 based on focused ON/OFF
-evidence; row 616's forced-ON target passes, with its current OFF containing
-run still pending. The other eight requested setup rows now pass their fixture
-seed writes but remain open at the downstream failures listed in the row ledger.
+The ledger remains **162 unique assigned IDs: 67 closed, 95 open**. Row 237 and
+rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
+retested in this turn. Row 616's forced-ON target passes, while its OFF
+containing validation remains pending. The eight requested setup tests were
+reproduced ON after the seed-header correction; all eight still fail at the
+downstream product behavior in the row ledger above.
 
-- Build after the retained CALL/link changes: `✔ Build complete in 1813ms`, 302
-  files, `extractionVerified: true`, exit 0. Log:
-  `.orchestration/s12e-retained/seedrows-call-error-on-build.log`.
-- Direct storage consumers OFF: `Test Files  2 passed (2)`; `Tests 111 passed
-  (111)`. Log:
-  `.orchestration/s12e-retained/call-error-direct-consumers-off.log`.
-- Focused row 616 RV-01, forced ON: `1 passed (10.7s)`, 0 guard hits. Log:
-  `.orchestration/s12e-retained/r08-rv01-after-call-fix-on.log`.
-- R08 containing file, forced ON: `4 passed, 5 failed (49.4s)`, 0 guard hits.
-  The four assigned cases 616, 617, 622 and 623 pass. The five first failures
-  are row 615's missing `年度` input and rows 618–621's missing
-  `共有値の再読取` dialog after reload; details are in the ledger above. Log:
-  `.orchestration/s12e-retained/r08-containing-on.log`.
-- Current R08 containing OFF, native BYTEA ON/OFF, option-dialog ON/OFF, and
-  final `npm run check` are pending. No visual verification was performed.
-- Review follow-up before final validation: reject duplicate keys in retained
-  CALL selection arrays before consuming the wait, add malformed/stale/foreign
-  reply coverage, and verify Excel output's authorization/current-offer and
-  pending-frame constraints.
+- Retained graph reconciliation, focused R08 ON: `5 passed (21.0s)` after the
+  UI-child calls began transferring and applying the active RuleExecution
+  graph. Log: `.orchestration/s12e-retained/r08-focused-on-return-graph.log`.
+- Direct storage consumers after that edit: `Test Files 2 passed (2)`;
+  `Tests 113 passed (113)`. These cover ordinary and roots-enabled paths in
+  `application-list-actions.test.ts` and `application-workspace-execution`.
+- Build after the retained owner edit: `✔ Build complete in 1933ms`, 302 files,
+  `extractionVerified: true`, exit 0. Log:
+  `.orchestration/s12e-retained/return-graph-build.log`.
+- Requested seed/options targets ON, `--workers=1`: `8 failed`; rows 381–382
+  fail after the run completes with the missing retained BYTEA header binding;
+  rows 451–453 and 456–458 fail on CHECK side effects or absent diagnostics in
+  `done.logs`. Exact first failures are recorded per row above. The recorder
+  produced no guard-event file for this run. Log:
+  `.orchestration/s12e-retained/setup-seed-failures-on.log`.
+- The CALL selection dispatcher now rejects duplicate, stale, foreign and
+  over-limit selections before consuming its wait. New storage tests assert the
+  held state is unchanged. OUTPUT tests assert current selection source/page,
+  stale-step/source/client refusal and unchanged pending state. The direct
+  storage run above passed; explicit parity for the legacy image resolver and
+  output warnings remains under review.
+- Required full containing ON/OFF runs for native BYTEA and option-dialog,
+  direct-consumer OFF, R08 containing OFF, and final `npm run check` remain
+  pending. No visual verification was performed.
 
 The temporary host override was removed before this checkpoint and is absent
-from the working tree. The current WIP is not the final checkpoint; row 616's
-OFF containment and the review follow-up remain open.
+from the commit. This is a safe WIP checkpoint, not a claim that the 12-row
+setup group is closed.

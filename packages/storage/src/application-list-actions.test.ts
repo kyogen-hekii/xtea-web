@@ -22,7 +22,11 @@ import { openDatabase } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { readXlsx } from '../../../tests/fixtures/read-xlsx';
 
-function setup(configure: (doc: ModelDocument) => void = () => {}, prefix = 'Odd') {
+function setup(
+  configure: (doc: ModelDocument) => void = () => {},
+  prefix = 'Odd',
+  workspaceRoots = false,
+) {
   const doc = newDocument('runtime', prefix, 'List actions');
   const table = newTable(prefix + 'Rows', 'rows');
   table.fields = [
@@ -87,6 +91,7 @@ function setup(configure: (doc: ModelDocument) => void = () => {}, prefix = 'Odd
   doc.functions = [list, child, edit, wrapper];
   configure(doc);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-r08-')));
+  if (workspaceRoots) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: 'R08' }).id;
   store.saveApplication(id, 0, { formatVersion: 2, documents: [doc], mappings: [] });
   store.applyApplication(id, 1, doc.id);
@@ -915,6 +920,61 @@ test.each(['selectionButton', 'selectionLink'] as const)(
     await f.button(state, '0');
   },
 );
+
+test('retained CALL rejects duplicate, stale and foreign checked rows without consuming its wait', async () => {
+  const f = setup(
+    (doc) => {
+      doc.functions[0]!.attributes.DetailFunction = '';
+    },
+    'Odd',
+    true,
+  );
+  const state = await f.start();
+  const page = state.pending?.dialog.kind === 'selection' ? state.pending.dialog.page : undefined;
+  if (!page) throw Error(state.error);
+  const row = page.records[0]!;
+  const check = { key: row.key, revision: row.revision };
+  const before = f.store.executionState(f.id, state.id, 'owner');
+  const invalid = [
+    [check, check],
+    [{ ...check, revision: 'stale' }],
+    [{ ...check, key: { ...check.key, TAG: 'foreign' } }],
+  ];
+  for (const selections of invalid) {
+    expect(() =>
+      f.reply(state, { action: 'selectionButton', source: '2', selections }),
+    ).toThrow('候補を再検索');
+    expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+  }
+  await f.button(state, '0');
+});
+
+test('retained OUTPUT uses the active selection offer and leaves its wait pending', async () => {
+  const f = setup(
+    (doc) => {
+      doc.functions[0]!.attributes.DetailFunction = '';
+    },
+    'Odd',
+    true,
+  );
+  const state = await f.start({ KEEP: 'parent', RETURN_TO: 'original' });
+  if (state.pending?.dialog.kind !== 'selection' || !state.pending.dialog.page)
+    throw Error(state.error);
+  const before = f.store.executionState(f.id, state.id, 'owner');
+  const input = { stepId: state.pending!.stepId, source: '5', values: {} };
+  const output = (overrides = {}, client = 'owner') =>
+    f.store.outputExecutionExcel(f.id, state.id, { ...input, ...overrides }, client);
+  const result = output();
+  const sheet = readXlsx(result.bytes)['xl/worksheets/sheet1.xml']!;
+  expect(result.filename).toBe(f.list.name + '.xlsx');
+  expect(sheet).toContain('read1');
+  expect(sheet).toContain('read2');
+  expect(() => output({ stepId: randomUUID() })).toThrow('終了');
+  expect(() => output({ source: '1' })).toThrow('OUTPUT');
+  expect(() => output({}, 'foreign')).toThrow('見つかりません');
+  expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
+  await f.button(state, '0');
+});
 
 test('LINKED validates lengths, preserves read-null strings and omits explicit null, never shares parent parameters', () => {
   const f = setup();

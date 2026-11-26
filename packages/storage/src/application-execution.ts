@@ -4562,6 +4562,7 @@ export class BorrowedXf000Execution {
         },
       },
     );
+    const childTransfer = () => ({ ...rules.mapGraph(), parametersMapId: undefined });
     rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
     const snapshot = (closing = true): BorrowedReturn => {
       const maps = rules.snapshotMaps(true);
@@ -4877,6 +4878,24 @@ export class BorrowedXf000Execution {
       let selected: AppRecord[] = [];
       let navigation: BatchNavigation | undefined;
       let displayOffset = 0;
+      const relistAfterChild = async (child: BorrowedReturn, route: unknown) => {
+        if (!['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) return;
+        selected = [];
+        clearOffers();
+        page = undefined;
+        nextOffset = 0;
+        lastQuery = {
+          ...lastQuery,
+          offset: 0,
+          more: undefined,
+          readAll: undefined,
+          refresh: randomUUID(),
+        };
+        if (route != null) {
+          deferAuto = true;
+          await search(lastQuery);
+        }
+      };
       for (;;) {
         if (batch || mode === 'multiple') selected = selected.filter(liveOffer);
         let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
@@ -5083,7 +5102,8 @@ export class BorrowedXf000Execution {
               RETURN_TO: fn.id,
             };
             const diagnosticsBefore = this.#diagnostics.length;
-            const child = await this.#invoke(target.id, () => sent, frame);
+            const child = await this.#invoke(target.id, () => sent, frame, childTransfer());
+            rules.applyGraph(child.graph);
             if (child.caughtScriptError)
               throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
@@ -5155,8 +5175,9 @@ export class BorrowedXf000Execution {
           const diagnosticsBefore = this.#diagnostics.length;
           let child: BorrowedReturn;
           try {
-            child = await this.#invoke(link.functionId, () => target, frame);
+            child = await this.#invoke(link.functionId, () => target, frame, childTransfer());
             this.#authorize('dispatch', fn.id);
+            rules.applyGraph(child.graph);
             if (child.caughtScriptError)
               throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
@@ -5183,56 +5204,61 @@ export class BorrowedXf000Execution {
         } else if (reply.action === 'button' && xf100) {
           const button = listButtons(document, fn).find(
             ({ id, enabled, action }) =>
-              id === reply.source && enabled && action.startsWith('CALL('),
+              id === reply.source && enabled && (action === 'ADD' || action.startsWith('CALL(')),
           );
-          if (!button) throw unportedBorrow('disabled XF100 CALL button');
+          if (!button) throw unportedBorrow('disabled XF100 ADD/CALL button');
           if (mode === 'multiple' && reply.selections) {
+            const keys = new Set<string>();
             const checked = reply.selections.map((item) => {
-              const row = offers.get(rowKey(item.key));
-              return row && row.revision === item.revision && liveOffer(item) ? row : undefined;
+              const key = rowKey(item.key);
+              const row = offers.get(key);
+              if (
+                !row ||
+                row.revision !== item.revision ||
+                !liveOffer(item) ||
+                keys.has(key)
+              )
+                return undefined;
+              keys.add(key);
+              return row;
             });
-            if (checked.some((row) => !row)) {
+            if (reply.selections.length > 200 || checked.some((row) => !row)) {
               diagnostic = '候補を再検索して行を選び直してください。';
               continue;
             }
             selected = checked as AppRecord[];
           }
-          const target = listCallTarget(button.action);
+          const target =
+            button.action === 'ADD'
+              ? { functionId: fn.attributes.DetailFunction!, parameters: {} }
+              : listCallTarget(button.action);
           diagnostic = undefined;
           const diagnosticsBefore = this.#diagnostics.length;
           let child: BorrowedReturn;
           try {
-            child = await this.#invoke(target.functionId, () => target.parameters, frame);
+            child = await this.#invoke(
+              target.functionId,
+              () => target.parameters,
+              frame,
+              childTransfer(),
+            );
             this.#authorize('dispatch', fn.id);
+            rules.applyGraph(child.graph);
             if (child.caughtScriptError)
               throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
           } catch (cause) {
             if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
-            if (!(cause instanceof NativeFunctionDispatchError)) throw cause;
+            if (button.action === 'ADD' || !(cause instanceof NativeFunctionDispatchError))
+              throw cause;
             diagnostic = '子の処理を終了しました: ' + cause.message;
             if (!this.#logs.some((entry) => entry.includes(cause.message)))
               append(this.#logs, cause.message);
             continue;
           }
           const route = child.returnMap.RETURN_TO;
-          if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
-            selected = [];
-            clearOffers();
-            page = undefined;
-            nextOffset = 0;
-            lastQuery = {
-              ...lastQuery,
-              offset: 0,
-              more: undefined,
-              refresh: randomUUID(),
-            };
-            if (route != null) {
-              deferAuto = true;
-              await search(lastQuery);
-            }
-          }
+          await relistAfterChild(child, route);
           message = listChildMessage(child.returnMap);
           if (route != null) {
             rules.routeReturnTo(String(route));
@@ -5340,20 +5366,20 @@ export class BorrowedXf000Execution {
             fn,
             table,
             chosen,
-            snapshot().parameters,
+            parameters,
             document,
           );
-          const child = await this.#invoke(target, () => input, frame);
+          const child = await this.#invoke(target, () => input, frame, childTransfer());
           this.#authorize('dispatch', fn.id);
-          message = listChildMessage(child.returnMap);
+          rules.applyGraph(child.graph);
           const route = child.returnMap.RETURN_TO;
+          await relistAfterChild(child, route);
+          message = listChildMessage(child.returnMap);
           if (route != null) {
             rules.mergeReturnMap(child.returnMap, child.graph.returned);
             rules.routeReturnTo(String(route));
             if (route && route !== fn.id) return await close();
           }
-          if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE)))
-            await search({ ...lastQuery, offset: 0, more: undefined, readAll: undefined });
         } else throw unportedBorrow('list action');
       }
     } finally {

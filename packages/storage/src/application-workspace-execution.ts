@@ -649,13 +649,24 @@ export class WorkspaceExecution {
                 !batch &&
                 reply.action === 'selectionButton' &&
                 reply.source &&
-                listButton?.action.startsWith('CALL(')
+                (listButton?.action === 'ADD' || listButton?.action.startsWith('CALL('))
               ) {
-                if (
-                  reply.selections &&
-                  (reply.selections.length > 200 || !reply.selections.every(offered))
-                )
-                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                if (reply.selections !== undefined) {
+                  const keys = new Set<string>();
+                  if (
+                    reply.selections.length > 200 ||
+                    !reply.selections.every((selection) => {
+                      if (!offered(selection)) return false;
+                      const key = JSON.stringify(
+                        Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
+                      );
+                      if (keys.has(key)) return false;
+                      keys.add(key);
+                      return true;
+                    })
+                  )
+                    throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                }
                 return {
                   action: 'button',
                   source: reply.source,
