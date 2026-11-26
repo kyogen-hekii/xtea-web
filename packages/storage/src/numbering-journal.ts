@@ -1051,13 +1051,17 @@ export function mirrorWorkspaceReservation(
   main: DatabaseSync,
   copies: readonly DatabaseSync[],
   before: number,
+  kind: 'number' | 'system-variant' = 'number',
 ) {
   using log = journal(numberingJournalPath(main), true).log;
   const id = String(main.prepare('SELECT journal FROM ' + identityTable).get()!.journal);
   const events = pending(copies[0]!, log, id).filter(
     (event) => event.sequence <= checkpoint(main, id),
   );
-  if (events.some(isRecordEvent) || checkpoint(copies[0]!, id) !== before)
+  if (
+    events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')) ||
+    checkpoint(copies[0]!, id) !== before
+  )
     failure('採番の基準が変更されました。');
   for (const event of events) {
     const { document, table, recordKey } = event.target;
@@ -1104,6 +1108,32 @@ export function preflightWorkspaceReservation(
     if (copies.some((db) => !isDeepStrictEqual(row(db), value) || version(db) !== token))
       failure('採番制御行の変更を先に確定してください。');
   }
+  return before;
+}
+
+export function preflightWorkspaceSystemVariant(
+  main: DatabaseSync,
+  copies: readonly DatabaseSync[],
+  input: Pick<IndependentRecordTarget, 'kind' | 'document' | 'table' | 'physical' | 'key'>,
+) {
+  const before = preflightWorkspaceReservation(main, copies, []);
+  const target = { ...input, recordKey: '', valueEncoding: 'sqlite-v1' as const };
+  const row = readRecord(main, target);
+  const key = row && recordKey(main, target, row);
+  const version = (db: DatabaseSync) =>
+    key &&
+    db
+      .prepare(
+        'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+      )
+      .get(input.document, input.table, key)?.token;
+  const expectedVersion = version(main);
+  if (
+    copies.some(
+      (db) => !isDeepStrictEqual(readRecord(db, target), row) || version(db) !== expectedVersion,
+    )
+  )
+    failure('システム変数制御行の変更を先に確定してください。更新が競合しました。');
   return before;
 }
 

@@ -13,6 +13,7 @@ export function ownerEvaluatorBoundary(
   receiver: () => OwnerClose | undefined,
   close: (owner: OwnerClose, signal: OwnerCloseSignal) => void,
   beforeRewind: () => void,
+  atomicWriteFaults = false,
 ) {
   const owners = new Map<number, OwnerClose>();
   const ownerOf = (id?: number) => {
@@ -59,6 +60,10 @@ export function ownerEvaluatorBoundary(
       if (vmFault) throw terminalHostError(new Error('TableEvaluator VM: ' + message));
       registry.assertActive();
       beforeRewind();
+      if (atomicWriteFaults && token !== null) {
+        registry.request({ id: input.id, action: 'abort', args: [token] });
+        return true; // Rethrow the original guest exception (not a host error).
+      }
       // Release, not abort: the native helper rewinds the whole Session,
       // including the generated row and any real before-rule writes. A failed
       // release is terminal and must not become a successful method return.
@@ -428,7 +433,7 @@ export const evaluatorEnvironment = `
       const vmFault=__isEvaluatorError(error) && __evaluatorPrototype(error)===__evaluatorInternalErrorPrototype;
       const detail=__nativeParse(__readGuestError(error));
       const message=__evaluatorOwnDescriptor(detail,'message')?.value;
-      this.#request('nativeCatch',[token,vmFault,message ?? 'TableEvaluator: スクリプト例外']);
+      if(this.#request('nativeCatch',[token,vmFault,message ?? 'TableEvaluator: スクリプト例外'])===true) throw error;
     }
     select() { return this.#select(this.#request('readPhase',['select'])); }
     next() {
