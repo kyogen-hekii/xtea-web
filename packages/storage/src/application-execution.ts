@@ -3430,7 +3430,7 @@ export class BorrowedXf000Execution {
     transfer: MapTransfer | undefined,
     present: NonNullable<BorrowedXf000Options['record']>,
   ): Promise<BorrowedReturn> {
-    const { coordinator, document, classifyOperator } = this.#options;
+    const { coordinator, document, classifyOperator, reserveRecordNumbers } = this.#options;
     const db = this.#manual(frame, (view) => view);
     const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
     const withView = <T>(work: (view: DatabaseSync) => T) => {

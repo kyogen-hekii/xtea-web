@@ -3969,6 +3969,8 @@ export class ProjectStore {
             document,
             coordinator: registration.coordinator,
             parent,
+            reserveRecordNumbers: (functionId) =>
+              registration.reserveRecordNumbers(functionId, () => authorizeChild()),
             hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
             reports: true,
             consoleClock: {
