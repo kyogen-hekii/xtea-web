@@ -1186,7 +1186,7 @@ export class TableEvaluators {
               offset: 0,
             })
           : -1;
-      const writeKey = keyCondition(table, values);
+      const writeKey = keyCondition(table, this.key(table, values));
       const recordRejection = () =>
         withWorkspaceReadDependency(this.db, table, ' WHERE ' + writeKey.sql, writeKey.params, () =>
           this.withGeneratedStatementTurn(reject),
