@@ -104,6 +104,18 @@ for (const width of [1440, 390])
     const oldList = page.getByRole('dialog', { name: '部門一覧', exact: true });
     await expect(oldList.getByRole('heading', { name: '部門一覧', exact: true })).toBeVisible();
     await oldList.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+    if (process.env.XTEA_S12_FORCE_HOST === '1') {
+      const cancelled = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          new RegExp(`^/api/projects/${project.id}/execute/runs/[^/]+$`).test(
+            new URL(response.url()).pathname,
+          ),
+      );
+      await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+      const state = await cancelled.then((response) => response.json());
+      expect(state).toMatchObject({ status: 'cancelled' });
+    }
     await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
     await page.getByRole('button', { name: '実行に適用', exact: true }).click();
     await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();

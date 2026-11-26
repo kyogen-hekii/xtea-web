@@ -712,12 +712,7 @@ export class WorkspaceExecution {
                   ...(reply.selections && { selections: reply.selections }),
                 } as const;
               }
-              if (
-                !batch &&
-                reply.action === 'selectionLink' &&
-                reply.source &&
-                reply.selection
-              ) {
+              if (!batch && reply.action === 'selectionLink' && reply.source && reply.selection) {
                 const column = fn.columns.find(({ source }) => source === reply.source);
                 if (!column || !listLinkedCall(column.options))
                   throw new StorageError('この列ではリンクを利用できません。', 422);

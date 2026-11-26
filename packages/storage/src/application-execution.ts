@@ -3788,8 +3788,7 @@ export class BorrowedXf000Execution {
               }
               continue;
             }
-            if (!selected.selection)
-              throw new StorageError('参照候補を選択してください。', 422);
+            if (!selected.selection) throw new StorageError('参照候補を選択してください。', 422);
             const candidate = reference.admit(selected.selection);
             project(() => invocation.applySelection('reference', source, candidate.values));
             continue;
@@ -5226,8 +5225,7 @@ export class BorrowedXf000Execution {
         } else if (reply.action === 'link' && xf100) {
           const column = fn.columns.find(({ source }) => source === reply.source);
           const link = column && listLinkedCall(column.options);
-          if (!column || !link)
-            throw new StorageError('この列ではリンクを利用できません。', 422);
+          if (!column || !link) throw new StorageError('この列ではリンクを利用できません。', 422);
           const row = offers.get(rowKey(reply.selection.key));
           if (!row || row.revision !== reply.selection.revision || !liveOffer(reply.selection)) {
             diagnostic = '候補を再検索して行を選び直してください。';
@@ -5279,8 +5277,7 @@ export class BorrowedXf000Execution {
             )
               throw cause;
             const reason = cause instanceof Error ? cause.message : String(cause);
-            const failure =
-              '子の処理を終了しました: ' + reason;
+            const failure = '子の処理を終了しました: ' + reason;
             diagnostic = failure;
             if (!this.#logs.some((entry) => entry.includes(reason))) append(this.#logs, reason);
             continue;
@@ -5301,12 +5298,7 @@ export class BorrowedXf000Execution {
             const checked = reply.selections.map((item) => {
               const key = rowKey(item.key);
               const row = offers.get(key);
-              if (
-                !row ||
-                row.revision !== item.revision ||
-                !liveOffer(item) ||
-                keys.has(key)
-              )
+              if (!row || row.revision !== item.revision || !liveOffer(item) || keys.has(key))
                 return undefined;
               keys.add(key);
               return row;
@@ -5451,13 +5443,7 @@ export class BorrowedXf000Execution {
           if (mode === 'single') return await close(chosen);
           const table = document.tables.find((table) => table.id === fn.table)!;
           const target = fn.attributes.DetailFunction!;
-          const input = selectionDetailParameters(
-            fn,
-            table,
-            chosen,
-            parameters,
-            document,
-          );
+          const input = selectionDetailParameters(fn, table, chosen, parameters, document);
           const child = await this.#invoke(target, () => input, frame, childTransfer());
           this.#authorize('dispatch', fn.id);
           rules.applyGraph(child.graph);

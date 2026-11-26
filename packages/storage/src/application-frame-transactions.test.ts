@@ -3275,9 +3275,9 @@ for (const definition of borrowedXf000Routes) {
         );
         try {
           const run = f.run();
-      const outcome = await run.start();
-      if (outcome.kind === 'failed') console.error('BORROWED_OUTCOME', outcome.error);
-      expect(outcome).toMatchObject({
+          const outcome = await run.start();
+          if (outcome.kind === 'failed') console.error('BORROWED_OUTCOME', outcome.error);
+          expect(outcome).toMatchObject({
             kind: 'returned',
             diagnostics: [],
             result: {
