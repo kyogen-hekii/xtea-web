@@ -2738,17 +2738,20 @@ test.each([false, true])(
       const emptyDate = makeField('EMPTY_DATE', 'Empty date', 'DATE', 10, true);
       emptyDate.virtual = true;
       emptyDate.attributes.TypeOptions = 'VIRTUAL';
-      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), date, emptyDate];
+      const slashDate = makeField('SLASH_DATE', 'Slash date', 'DATE', 10, false);
+      slashDate.virtual = true;
+      slashDate.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), date, emptyDate, slashDate];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
         script(
           'ac',
           'AC',
-          `instance.returnMap.put('AC_DATE',instance.returnMap.get('DATE_KEY'));instance.returnMap.put('AC_EMPTY_DATE',instance.returnMap.get('EMPTY_DATE'));`,
+          `instance.returnMap.put('AC_DATE',instance.returnMap.get('DATE_KEY'));instance.returnMap.put('AC_EMPTY_DATE',instance.returnMap.get('EMPTY_DATE'));instance.returnMap.put('AC_SLASH_DATE',instance.returnMap.get('SLASH_DATE'));`,
         ),
       ];
       const form = newFunction('FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;DATE_KEY;EMPTY_DATE';
+      form.attributes.KeyFields = 'ID;DATE_KEY;EMPTY_DATE;SLASH_DATE';
       doc.tables.push(table);
       doc.functions.push(form);
     });
@@ -2759,6 +2762,7 @@ test.each([false, true])(
           'T.ID': '1',
           'T.DATE_KEY': '2026-02-30',
           'T.EMPTY_DATE': '',
+          'T.SLASH_DATE': '2026/03/00',
         },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
@@ -2767,6 +2771,8 @@ test.each([false, true])(
         EMPTY_DATE: '',
         AC_DATE: '2026-03-02',
         AC_EMPTY_DATE: '',
+        SLASH_DATE: '2026-02-28',
+        AC_SLASH_DATE: '2026-02-28',
       });
     } finally {
       await h.close();
@@ -2788,12 +2794,15 @@ test.each([false, true])(
       doc.functions.push(form);
     });
     try {
-      const done = await h.reply(await h.start('FORM'), {
-        action: 'save',
-        values: { 'T.ID': '1', 'T.DATE_KEY': '2026-02-30' },
-      });
-      expect(done.status).not.toBe('completed');
-      expect(done.commits).toBe(0);
+      let state = await h.start('FORM');
+      for (const date of ['2026-02-30', '2026/03/00']) {
+        state = await h.reply(state, {
+          action: 'save',
+          values: { 'T.ID': '1', 'T.DATE_KEY': date },
+        });
+        expect(state.status).not.toBe('completed');
+        expect(state.commits).toBe(0);
+      }
       expect(h.rows('T')).toEqual([]);
     } finally {
       await h.close();

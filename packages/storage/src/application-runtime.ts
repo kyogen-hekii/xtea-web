@@ -3560,11 +3560,12 @@ export class RecordInvocation {
     );
   }
 
-  private nativeDateComponentValue(text: string): string {
+  private nativeDateComponentValue(text: string, virtual = false): string {
     const integer = (part: string) => (/^[-+]?\d+$/.test(part) ? Number(part) : Number.NaN);
     let year = Number.NaN;
     let month = Number.NaN;
     let day = Number.NaN;
+    let slashDate = false;
     const hyphen = text.indexOf('-');
     if (hyphen > 0) {
       const second = text.indexOf('-', hyphen + 1);
@@ -3575,6 +3576,7 @@ export class RecordInvocation {
     } else {
       const slash = text.indexOf('/');
       if (slash > 0) {
+        slashDate = true;
         const second = text.indexOf('/', slash + 1);
         if (second < 0 || second + 1 >= text.length) return '';
         year = integer(text.slice(0, slash));
@@ -3586,7 +3588,12 @@ export class RecordInvocation {
         day = integer(text.slice(6, 8));
       }
     }
-    if (![year, month, day].every(Number.isSafeInteger) || year <= 0 || month < 0 || day <= 0)
+    if (
+      ![year, month, day].every(Number.isSafeInteger) ||
+      year <= 0 ||
+      month < 0 ||
+      (day <= 0 && !(virtual && slashDate))
+    )
       return '';
     const date = new Date(0);
     date.setUTCHours(0, 0, 0, 0);
@@ -3677,7 +3684,10 @@ export class RecordInvocation {
         }
       } else if (kind === 'date') {
         if (insert) {
-          internal = this.nativeDateComponentValue(state ? String(state.value ?? '') : text);
+          internal = this.nativeDateComponentValue(
+            state ? String(state.value ?? '') : text,
+            field.virtual,
+          );
         } else {
           const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
           internal = !text
