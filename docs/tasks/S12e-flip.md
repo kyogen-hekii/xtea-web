@@ -490,3 +490,49 @@ Numbering/reservation mode coverage is now exactly **689 ON / 689 OFF across the
 | `npm run build` | `✔ Build complete in 1883ms`; `extractionVerified: true`; exit 0. |
 | `npm run check` | `pass: All 1632 files are correctly formatted`; `Found 0 errors and 17 warnings in 1566 files`; exit 0. |
 | `git diff --check` | Passed; no whitespace errors. |
+
+### Review b047: hidden child timer marker and retained CHECK numbering
+
+The reviewed code at 1e1ad8a596ac44f5926d50496caffea1153c25fe was fast-forwarded after ancestry verification. The later ccbf4dfe and 2fa106f14558f5729cc046b756bfd5b6b47131a8 updates were reviewed before integration; the latter changed only docs/tasks/S12e-flip.md and docs/tasks/S12e-reports.md, with no product-code effect on these findings. Preserve its updated ledger: 39 closed, 25 B, 14 A, 3 C (754–756); the 55-row subset is 22 closed, 23 B, 7 A, 3 C.
+
+| Change | Reachable consumer and invariant | Focused regression/control |
+| --- | --- | --- |
+| Keep a scheduled nested timer's write marker live through its background task. | BorrowedXf000Execution.#invoke/#openConsole, the hidden offer in #frame, and ApplicationWorkspaceExecution.#scheduleHidden; a committed hidden tick must clear its own marker. | application-timer-lifetime.test.ts: hidden repeating child with committed writes; containing file run 42/42. |
+| Route setNextNumber to the retained CHECK preview when hasNumberingPreview(view) is true. | Borrowed Session API during a retained aggregate CHECK; outside that preview the existing independent Session workspace reservation remains in force. | application-aggregate-numbering-delete.test.ts: reset-in-preview plus the existing preview/save test; application-numbering.test.ts and sqlite-session-workspace.test.ts exercise independent reservation controls. |
+| Verify the legacy/OFF path remains unchanged. | ProjectStore uses the existing ScriptExecution route when the workspace switch is off; the changes are in the borrowed workspace bridge. | application-execution.test.ts, 14/14 with the public switch unset. |
+
+#### _0001 — hidden child timer marker
+
+Confirmed by regression. The parent XF000 calls a repeating-timer child. On its first firing the child writes and commits, then a RETURN_TO route closes the child console without disarming the repeat. The timer remains a hidden offer; the next firing is dispatched by #scheduleHidden. Before the fix, the child's #invoke finally removed its marker when the modal returned. #clearTimerWrites only clears markers still in the shared set, so the later committed write left the detached marker dirty and the hidden tick reported an uncommitted-write cancellation even though the row had committed.
+
+The pre-fix regression failed with:
+
+    AssertionError: expected [ Array(1) ] to deeply equal []
+    + ["未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。"]
+
+The timer invocation now leaves marker ownership with the console task; the task's finally removes it only after the repeating timer actually finishes. The same hidden-tick regression passes and verifies both committed rows and no false diagnostic. The pinned Driver's XF000.TimerTaskScript.run() likewise rearms after runScript() when repeat is selected; this is not a user Exit, which fences the schedule.
+
+#### _0002 — retained CHECK reset of a previewed counter
+
+Confirmed by regression. The same retained child executes getNextNumber('PLAIN') (preview N001), setNextNumber('PLAIN',42), then getNextNumber('PLAIN') (expected preview N042). Before the fix the call failed with:
+
+    独立確定: 採番制御行の変更を先に確定してください。
+    Expected: "waiting"
+    Received: "failed"
+
+In the pinned Driver, Session.java implements both numbering methods with XFTableOperator(..., true); XFTableEvaluator.insert(true) runs the BC rule at line 519 before the !isCheckOnly persistence guard at line 547. The original Session API is therefore independently committing and callable from a CHECK rule, but the reference explicitly says the original check-only explicit API calls were not compared. The established Web contract is different and decides this case: driver-db-reference.md records that Web checkOnly previews explicit number APIs without changing DB, numbering journal, or audit; the existing retained-CHECK test verifies a local getNextNumber preview. Accordingly, only while a preview is active, setNextNumber now uses the same local numbering preview instead of starting an independent workspace reservation. Outside CHECK it still uses SessionWorkspaceNumbers.
+
+The regression verifies N001 → set 42 → N042 in one child and no journal event after CHECK. The pre-existing retained-CHECK preview/save test remains unchanged and verifies that the actual save still consumes its number once.
+
+#### Scoped validation
+
+| Check | Result |
+| --- | --- |
+| application-timer-lifetime.test.ts | 42/42 passed. |
+| Focused retained-CHECK regressions | 2/2 passed. |
+| Independent application-numbering.test.ts control | 1/1 passed. |
+| Independent sqlite-session-workspace.test.ts control | 1/1 passed. |
+| Switch-OFF application-execution.test.ts | 14/14 passed. |
+| application-o09-timer-outcomes.test.ts | Two W3 hidden-commit-after-disposal cases failed (imported false/true); 69 passed and 2 expected failures. The incoming S12e-reports.md records the same two cases failing at baseline b35ea779. These are root-timer cases (no nested child marker removed by #invoke) and fail on the separate expected Session RECEIPT; they do not reproduce _0001. They remain outside this fix and were not altered. |
+
+No full unit/E2E suite, npm run gate, browser run, or force-host override was used for this round. The current Area C ledger remains 754–756: direct-record generated writes still require the supported WorkspaceImage owner/nested-scope port; Area C is not complete.

@@ -164,7 +164,7 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
-import { getNextNumber } from './application-numbering';
+import { getNextNumber, setNextNumber } from './application-numbering';
 import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
@@ -5989,7 +5989,9 @@ export class BorrowedXf000Execution {
               if (name === 'getNextNumber' && this.#options.sessionNumbers)
                 return this.#options.sessionNumbers.getNextNumber(args[0]);
               if (name === 'setNextNumber' && this.#options.sessionNumbers)
-                return this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
+                return hasNumberingPreview(view)
+                  ? setNextNumber(view, document, args[0], args[1])
+                  : this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
               return sessionApi(view, document)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
