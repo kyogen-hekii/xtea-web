@@ -191,6 +191,30 @@ export class WorkspaceExecution {
             dialog,
             (reply) => {
               if ('approve' in reply) return unavailable();
+              if ('cancel' in reply && reply.cancel)
+                return { kind: reply.source === 'MENU' ? 'menu' : 'exit' };
+              if (dialog.closingAfterDeleteVeto) return unavailable();
+              if (reply.action === 'aggregateReload') return { kind: 'reload' };
+              if (reply.action === 'delete' && reply.aggregate) {
+                if (
+                  !dialog.operations?.delete ||
+                  (reply.source !== undefined &&
+                    !dialog.buttons?.some(
+                      ({ id, action, enabled }) =>
+                        id === reply.source && action === 'DELETE' && enabled,
+                    ))
+                )
+                  return unavailable();
+                const { snapshot } = dialog;
+                if (
+                  reply.aggregate.revision !== snapshot.revision ||
+                  reply.aggregate.offerRevision !== snapshot.offerRevision ||
+                  reply.aggregate.definitionRevision !== snapshot.definitionRevision ||
+                  !isDeepStrictEqual(reply.aggregate.key, snapshot.header.key)
+                )
+                  throw new StorageError('一括編集の版が変更されています。', 409);
+                return { kind: 'delete', input: () => reply.aggregate! };
+              }
               if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
                 return {
                   kind: 'remove',
@@ -205,13 +229,13 @@ export class WorkspaceExecution {
                     removeNewRows: 'removeNewRows' in reply ? reply.removeNewRows : undefined,
                   }),
                 };
-              if ('cancel' in reply && reply.cancel) return { kind: 'exit' };
               if (reply.action === 'save' && reply.aggregate)
                 return { kind: 'save', input: () => reply.aggregate! };
               return unavailable();
             },
             true,
           ),
+        dialog: ({ stepId, dialog, admit }) => this.#present(stepId, dialog, admit),
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
             if (
