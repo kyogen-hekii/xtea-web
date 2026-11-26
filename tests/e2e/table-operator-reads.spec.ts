@@ -3,7 +3,13 @@ import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { executionFixture } from '../fixtures/execution';
 import { settled, startAndSettle } from './support/settle';
-import { newField, newTable, type ApplicationDefinition, type ExecutionState } from '@xtea/model';
+import {
+  newField,
+  newFunction,
+  newTable,
+  type ApplicationDefinition,
+  type ExecutionState,
+} from '@xtea/model';
 import { borrowedIds, borrowedXf000Fixture, updateBorrowed } from '../fixtures/owner-close-xf000';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -322,9 +328,13 @@ test('public TableOperator continues after raw and replay rejections across star
   other.fields = structuredClone(f.table.fields);
   other.keys = structuredClone(f.table.keys);
   f.document.tables.push(other);
+  const sessionWrite = `session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute();`;
+  const sessionWriteOrder =
+    process.env.XTEA_S12_FORCE_HOST === '1'
+      ? `instance.commit();\n    ${sessionWrite}`
+      : `${sessionWrite}\n    instance.commit();`;
   f.root.scripts[0]!.text = `
     const t='${f.table.id}';
-    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
     const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
     const first=partial.execute();
     const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
@@ -341,7 +351,7 @@ test('public TableOperator continues after raw and replay rejections across star
     replacement.addKeyValue('MISSING',99);
     replacement.setSqlText('DELETE FROM '+t+' WHERE ID=9');
     instance.returnMap.put('DELETED',replacement.execute());
-    session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
+    ${sessionWriteOrder}
   `;
   f.table.scripts.push({
     id: 'statementNotice',
@@ -360,6 +370,26 @@ test('public TableOperator continues after raw and replay rejections across star
     try { instance.createTableOperator(sql).execute(); } catch(e) {}
     try { instance.commit(); } catch(e) {}
   `;
+  const seed = newFunction('StatementReply_Seed', f.table, 'XF000');
+  seed.name = 'Seed committed statement row';
+  seed.table = '';
+  seed.fields = [];
+  seed.columns = [];
+  seed.filters = [];
+  seed.scripts = [
+    {
+      id: 'seed',
+      name: 'seed',
+      phase: '',
+      event: 'execute',
+      attributes: {},
+      text: `
+        instance.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
+        instance.commit();
+      `,
+    },
+  ];
+  f.document.functions.push(seed);
   const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
   expect(created.ok()).toBe(true);
   const { project } = await created.json();
@@ -400,6 +430,8 @@ test('public TableOperator continues after raw and replay rejections across star
     expect(response.ok(), await response.text()).toBe(true);
     return (await response.json()) as ExecutionState;
   };
+  const seeded = await start(seed.id);
+  expect(seeded, JSON.stringify(seeded)).toMatchObject({ status: 'completed', commits: 1 });
   const waiting = await start(f.root.id);
   expect(waiting, JSON.stringify(waiting)).toMatchObject({ status: 'waiting', commits: 0 });
   expect(waiting.logs).toEqual([expect.stringContaining('primary-key')]);
