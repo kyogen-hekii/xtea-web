@@ -788,6 +788,10 @@ test.each(
         "instance.returnMap.put('BUSINESS_MESSAGE','ordinary business');instance.returnMap.put('DATA',{RETURN_MESSAGE:'nested business',error:'ordinary data'});";
     });
     try {
+      // Register this tab before taking the byte-for-byte oracle: cold workspace
+      // registration itself provisions the durable receipt schema, not a read turn.
+      const ready = await h.request('/presentation');
+      expect(ready.status, await ready.clone().text()).toBe(200);
       const before = readFileSync(h.file);
       const started = await h.request('/' + root + '/start', 'POST', {
         requestId: randomUUID(),

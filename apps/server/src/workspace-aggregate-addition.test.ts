@@ -40,6 +40,8 @@ test.each([
   ['aggregate-key', 'runtime'],
   ['aggregate-key-cancel', 'owner'],
   ['aggregate-key-cancel', 'runtime'],
+  ['aggregate-delete', 'owner'],
+  ['aggregate-delete', 'runtime'],
   ['picker', 'owner'],
   ['picker', 'runtime'],
   ['XF110', 'owner'],
@@ -94,7 +96,10 @@ test.each([
       if (action === 'repeat') {
         f.child.attributes.TimerOption = 'REPEAT(00:00,23:59,2)';
       }
-      const keyInput = action === 'aggregate-key' || action === 'aggregate-key-cancel';
+      const keyInput =
+        action === 'aggregate-key' ||
+        action === 'aggregate-key-cancel' ||
+        action === 'aggregate-delete';
       if (action === 'sublist' || keyInput) {
         const fn = newFunction(
           'CHILD_FORM',
@@ -109,7 +114,10 @@ test.each([
           ];
         } else {
           fn.details = structuredClone(f.edit.details);
-          fn.buttons = [{ caption: 'Update', action: 'UPDATE' }];
+          fn.buttons = [
+            { caption: 'Update', action: 'UPDATE' },
+            { caption: 'Delete', action: 'DELETE' },
+          ];
         }
         f.document.functions.push(fn);
         f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id})`;
@@ -170,7 +178,7 @@ test.each([
           values,
         });
       seed(f.header.id, { ...f.key, TITLE: 'original' });
-      if (action === 'aggregate-key')
+      if (action === 'aggregate-key' || action === 'aggregate-delete')
         seed(f.header.id, { ...f.key, ACCOUNT: 'B', TITLE: 'second' });
       seed(lookup, { STATE: 'Y', DESCRIPTION: 'seed' });
       if (report) {
@@ -527,6 +535,43 @@ test.each([
             kind: 'aggregate',
             snapshot: { header: { key: second } },
           });
+          if (action === 'aggregate-delete') {
+            const staleStep = child.pending.stepId;
+            await reply({ action: 'aggregateReload' });
+            const snapshot = child.pending.dialog.snapshot;
+            expect(snapshot.header.key).toEqual(second);
+            expect(receipts()).toEqual(before);
+            const remove = {
+              action: 'delete',
+              source: '1',
+              aggregate: {
+                key: second,
+                definitionRevision: 1,
+                revision: snapshot.revision,
+                offerRevision: snapshot.offerRevision,
+                header: {},
+                rows: [],
+              },
+            };
+            expect((await rawReply(remove, staleStep)).status).toBe(409);
+            await reply(remove);
+            expect(child.pending.dialog.kind).toBe('option');
+            expect((await rawReply({ choice: 9 })).status).toBe(422);
+            await reply({ choice: 1 });
+            expect(child.pending.dialog.kind).toBe('aggregate');
+            expect(receipts()).toEqual(before);
+            await reply(remove);
+            const confirming = child.pending.stepId;
+            const deleted = await reply({ choice: 0 });
+            expect(deleted).toMatchObject({ status: 'completed', result: { RETURN_CODE: '30' } });
+            expect(await (await rawReply({ choice: 0 }, confirming)).json()).toEqual(deleted);
+            expect(receipts()).toHaveLength(before.length + 1);
+            expect(db.prepare(`SELECT TITLE FROM ${physical(f.header.id)}`).all()).toEqual([
+              { TITLE: 'original' },
+            ]);
+            expect((await finish()).status).toBe(200);
+            return;
+          }
           const snapshot = child.pending.dialog.snapshot;
           const save = {
             action: 'save',
