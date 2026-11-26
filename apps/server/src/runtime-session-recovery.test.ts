@@ -54,6 +54,7 @@ const post = (body: unknown, cookie = '', lifetime?: string) => ({
 async function fixture(
   workspace?: ReturnType<typeof workspaceDiscardFixture>,
   authorizeRetry?: Parameters<ProjectStore['enableSessionWorkspaceRoots']>[0],
+  addition?: ReturnType<typeof rowAdditionFixture>,
 ) {
   mkdirSync(resolve('.scratch'), { recursive: true });
   const root = mkdtempSync(join(resolve('.scratch'), 's12-session-recovery-'));
@@ -69,6 +70,11 @@ async function fixture(
     var tail=instance.createTableOperator('Insert','${f.table.id}');
     tail.setValueOf('ID',2);tail.setValueOf('COUNT',2);tail.execute();
   `;
+  if (addition) {
+    f.document.tables.push(...addition.document.tables);
+    f.document.functions.push(...addition.document.functions);
+    f.document.menus[0]!.functions.push(addition.edit.id);
+  }
   const project = store.create({ name: 'Recovery' }).id;
   const other = store.create({ name: 'Other project' }).id;
   for (const id of [project, other]) {
@@ -98,6 +104,11 @@ async function fixture(
   let clock = Date.now();
   const runtimeSessions = new RuntimeSessions(store, workspace ? () => clock : undefined);
   const app = createApp(store, [origin], { runtimeSessions });
+  if (addition)
+    store.writeApplicationRecord(project, addition.header.id + '_CRUD', 'create', {
+      definitionRevision: 1,
+      values: { ...addition.key, TITLE: 'Detached parent' },
+    });
   async function login(id: string, p = project, secret = password) {
     const response = await app.request(
       origin + '/api/auth/runtime/login',
@@ -552,44 +563,61 @@ test('failure between schema creation and publication leaves no partial registry
 }, 30000);
 
 test('a durable intent admits its exact detached dispatch once, even with all browser copies removed', async () => {
-  const h = await fixture();
+  const f = rowAdditionFixture('IntentParent');
+  const h = await fixture(undefined, undefined, f);
   try {
     const old = await h.login('alice');
-    const url = `${origin}/api/projects/${h.project}/execute/${h.f.root.id}/aggregate/add`;
+    const url = `${origin}/api/projects/${h.project}/execute/${f.edit.id}/aggregate`;
+    const opened = await h.app.request(url, post(f.key, old.cookie, old.lifetime));
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    const offer = await opened.json();
     const body = {
       action: 'call',
-      button: 0,
-      key: {},
-      revision: 'a'.repeat(64),
+      // A nonexistent button rejects the actual business operation after the durable claim.
+      button: 1,
+      key: f.key,
+      revision: offer.revision,
       draft: { header: {}, rows: [] },
     };
-    const noIntent = await h.app.request(url, post(body, old.cookie, old.lifetime));
-    expect(noIntent.status).toBe(409);
-    const created = await h.request(old, 'intent', { requestId: randomUUID() });
+    const cookie = [old.cookie, opened.headers.get('set-cookie')?.split(';')[0]]
+      .filter(Boolean)
+      .join('; ');
+    const attempt = randomUUID();
+    const call = (detached?: string) =>
+      h.app.request(url + '/add', {
+        ...post(body, cookie, old.lifetime),
+        headers: {
+          ...headers(cookie, old.lifetime),
+          ...(offer.directWrite && {
+            'x-xtea-aggregate-owner': offer.frameId,
+            'x-xtea-aggregate-attempt': attempt,
+          }),
+          ...(detached && { 'x-xtea-detached-request': detached }),
+        },
+      });
+    expect((await call()).status).toBe(409);
+    const created = await h.request({ ...old, cookie }, 'intent', {
+      requestId: randomUUID(),
+      functionId: f.edit.id,
+    });
+    expect(created.status).toBe(200);
     const intent = await created.json();
-    const missingHeader = await h.app.request(url, post(body, old.cookie, old.lifetime));
+    const missingHeader = await call();
     expect(missingHeader.status).toBe(409);
     expect(missingHeader.headers.get('set-cookie')).toBeNull();
-    const request = () => ({
-      ...post(body, old.cookie, old.lifetime),
-      headers: {
-        ...headers(old.cookie, old.lifetime),
-        'x-xtea-detached-request': intent.attemptId,
-      },
-    });
-    const first = await h.app.request(url, request());
-    // This fixture's root is not an aggregate. The business call can fail,
-    // but the admission claim must already be durable and cannot be replayed.
-    expect(first.status).toBeGreaterThanOrEqual(400);
+    const first = await call(intent.attemptId);
+    expect(first.status, await first.clone().text()).toBe(422);
     const db = new DatabaseSync(join(h.root, '.xtea-runtime-intents.sqlite3'), { readOnly: true });
     expect(db.prepare('SELECT state,child_id FROM detached_intents').get()).toMatchObject({
       state: 'claimed',
       child_id: null,
     });
     db.close();
-    const second = await h.app.request(url, request());
+    const second = await call(intent.attemptId);
     expect(second.status).toBe(409);
-    expect((await (await h.request(old, 'marker', {})).json()).marker).toEqual(intent);
+    expect((await (await h.request({ ...old, cookie }, 'marker', {})).json()).marker).toEqual(
+      intent,
+    );
   } finally {
     await close(h);
   }

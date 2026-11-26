@@ -350,6 +350,31 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
     })
   ).json();
   expect(run.status, run.error).toBe('cancelled');
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const url = previous.base + '/execute/runs/' + previous.run;
+    const original = headers(previous.owners[0]!);
+    expect(run).toEqual({
+      id: previous.run,
+      functionId: expect.any(String),
+      status: 'cancelled',
+      commits: 0,
+      logs: [],
+    });
+    expect(
+      (await request.get(url, { headers: { ...original, 'X-Xtea-Tab': randomUUID() } })).status(),
+    ).toBe(404);
+    expect(
+      (
+        await request.post(url + '/reply', {
+          headers: original,
+          data: { stepId: randomUUID(), values: {}, cancel: false },
+        })
+      ).status(),
+    ).toBe(404);
+    expect(
+      (await request.get(url + '/outputs/' + randomUUID(), { headers: original })).status(),
+    ).toBe(404);
+  }
   for (const owner of previous.owners) {
     const response = await request.get(previous.base + '/execute', { headers: headers(owner) });
     expect(response.ok()).toBe(true);

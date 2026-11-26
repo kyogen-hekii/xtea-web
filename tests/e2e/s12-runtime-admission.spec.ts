@@ -2651,8 +2651,28 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
         });
         expect(reset.status(), await reset.text()).toBe(200);
       } else {
-        const logout = await alice.context.request.post('/api/auth/logout', { data: {} });
-        expect(logout.status()).toBe(200);
+        const logout = (data: object) =>
+          alice.context.request.post('/api/auth/logout', {
+            headers: alice.headers,
+            data,
+          });
+        let response = await logout({});
+        if (process.env.XTEA_S12_FORCE_HOST === '1') {
+          expect(response.status()).toBe(409);
+          expect(await response.json()).toMatchObject({
+            logout: { sessions: [{ status: 'busy' }] },
+          });
+          const release = await logout({ releaseBusy: true });
+          expect(release.status()).toBe(409);
+          expect(await release.json()).toMatchObject({ released: 1 });
+          expect(rows().map((row) => Number(row.ID))).toEqual([1]);
+          response = await logout({ retryId: randomUUID() });
+          expect(await response.json()).toMatchObject({
+            authenticated: false,
+            logout: { sessions: [{ status: 'ended' }] },
+          });
+        }
+        expect(response.status()).toBe(200);
       }
       const denied = await alice.context.request.post(
         project.base + '/execute/runs/' + state.id + '/reply',
@@ -2675,7 +2695,11 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
         },
       );
       expect(deniedStart.status()).toBe(401);
-      expect(rows().map((row) => Number(row.ID))).toEqual([1]);
+      // Switched logout is explicit W6 settlement. Release does not resume the
+      // guest (row 3); End publishes the pre-wait Session image (row 2).
+      const expectedIds =
+        mode === 'logout' && process.env.XTEA_S12_FORCE_HOST === '1' ? [1, 2] : [1];
+      expect(rows().map((row) => Number(row.ID))).toEqual(expectedIds);
       const bobStatus = await bob.context.request.get('/api/auth/session');
       expect((await bobStatus.json()).authenticated).toBe(true);
       const bobView = await bob.context.request.get(project.base + '/execute/presentation', {
@@ -2729,7 +2753,7 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
             await regranted.context.close();
           }
         }
-        expect(rows().map((row) => Number(row.ID))).toEqual([1]);
+        expect(rows().map((row) => Number(row.ID))).toEqual(expectedIds);
       } finally {
         await fresh.context.close();
       }

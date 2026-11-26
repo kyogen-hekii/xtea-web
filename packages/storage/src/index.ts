@@ -498,6 +498,7 @@ export class ProjectStore {
     this.hostFeedbackJournal.acknowledge(project, client, token);
   }
   private readonly sessions = new Map<string, RuntimeSession>();
+  private readonly cancelledWorkspaceAcknowledgements = new WeakSet<WorkspaceExecution>();
   private readonly ownerlessLoginProjects = new Map<
     string,
     ObserveIndependentReceipt | undefined
@@ -1920,6 +1921,35 @@ export class ProjectStore {
     return drain ? drain.then(finish) : finish();
   }
 
+  /** Explicit host disposal, not W5 Session End: discard the private image
+   * without a checkpoint or a closing script. Only the exact idle client can use it. */
+  async discardApplicationSession(id: string, client: string) {
+    this.assertAcceptingWork();
+    this.assertRuntimeClient(client);
+    this.assertNotLoggingOut(client);
+    this.get(id);
+    const key = client + ':' + id;
+    const session = this.sessions.get(key);
+    const identity = this.authenticatedContext(id, client);
+    if (
+      !this.#workspaceEnabled ||
+      identity.principalRole !== 'owner' ||
+      (session && !isDeepStrictEqual(session.user, identity.user))
+    )
+      throw new StorageError('認証セッションが終了しました。', 401);
+    await this.stopIdleSessionTimers(id, client);
+    this.assertRuntimeClient(client);
+    this.assertNotLoggingOut(client);
+    if (
+      this.workspaceTurns.has(key) ||
+      this.runningProjects.has(id) ||
+      this.sessions.get(key) !== session
+    )
+      throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    this.retireApplicationSession(id, client);
+    return { ended: true as const };
+  }
+
   /** T2 owns the timer state machine. Here a finished replay is live only
    * while its exact Session still owns a wake or hidden tick. An active tick
    * keeps its turn; only an explicit busy release cancels that continuation. */
@@ -2279,6 +2309,16 @@ export class ProjectStore {
       this.hostFeedbackJournal.clearClient(id, client);
       this.checkLists.delete(key);
       if (failures.length) throw new AggregateError(failures, 'Session disposal failed.');
+      for (const entry of this.executions.values()) {
+        if (
+          entry.project === id &&
+          entry.client === client &&
+          entry.active.session.id === session!.id &&
+          entry.execution instanceof WorkspaceExecution &&
+          entry.execution.state.status === 'cancelled'
+        )
+          this.cancelledWorkspaceAcknowledgements.add(entry.execution);
+      }
     } else {
       this.invalidateListingCache(id, client);
       this.closeAggregateFrames(id, client);
@@ -2933,6 +2973,34 @@ export class ProjectStore {
   }
   awaitExecutionState(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).nextState();
+  }
+  /** Owner GET can acknowledge a clean cancellation after workspace disposal.
+   * Keep the regular execution selector Session-bound for every other consumer. */
+  async awaitOwnerExecutionState(
+    id: string,
+    executionId: string,
+    client: string,
+  ): Promise<ExecutionState> {
+    this.assertRuntimeClient(client);
+    this.get(id);
+    const entry = this.executions.get(executionId);
+    if (
+      entry?.project === id &&
+      entry.client === client &&
+      entry.execution instanceof WorkspaceExecution &&
+      entry.execution.state.status === 'cancelled' &&
+      !entry.execution.hasDetachedTimer &&
+      !entry.execution.disposalFailure &&
+      entry.finishedAt &&
+      Date.now() - entry.finishedAt <= 600000 &&
+      this.cancelledWorkspaceAcknowledgements.has(entry.execution) &&
+      this.authenticatedContext(id, client).principalRole === 'owner' &&
+      isDeepStrictEqual(entry.user, this.authenticatedUser(id, client))
+    ) {
+      const { functionId, commits } = entry.execution.state;
+      return { id: executionId, functionId, status: 'cancelled', commits, logs: [] };
+    }
+    return this.awaitExecutionState(id, executionId, client);
   }
   outputExecutionExcel(
     id: string,
