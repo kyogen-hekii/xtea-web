@@ -106,7 +106,7 @@ test('same-cookie tabs and real distinct principals cannot discover/reply/query/
     expect(state.status, state.error).toBe('waiting');
     expect(state.pending.dialog.title).toBe('Recovery wait: test-owner');
     const run = base + '/runs/' + state.id;
-    expect((await request(base, two)).status).toBe(409);
+    expect((await request(base, two)).status).toBe(store.sessionWorkspaceRootsEnabled ? 200 : 409);
     expect((await request(run, two)).status).toBe(404);
     expect((await request(run.replace(id, otherProject))).status).toBe(404);
     expect((await request(run, two, 'DELETE', {})).status).toBe(404);

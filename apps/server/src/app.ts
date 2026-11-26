@@ -687,7 +687,7 @@ export function createApp(
     ...(options.directAggregate || store.sessionWorkspaceRootsEnabled
       ? ['aggregate/check/approval']
       : []),
-    ...(store.sessionWorkspaceRootsEnabled ? ['aggregate/delete'] : []),
+    ...(store.sessionWorkspaceRootsEnabled ? ['aggregate/delete', 'aggregate/close'] : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -709,7 +709,14 @@ export function createApp(
         (principal.role === 'runtime' && c.req.header('x-xtea-delegation') !== undefined) ||
         !functions.authorize(principal, c.req.param('id'), c.req.param('functionId'), client)
       )
-        return c.json({ error: 'この機能の実行は許可されていません。' }, 403);
+        return suffix === 'aggregate/close'
+          ? c.json({ error: '一括編集の機能が見つかりません。' }, 404)
+          : c.json({ error: 'この機能の実行は許可されていません。' }, 403);
+      if (suffix === 'aggregate/close') {
+        const cookie = getCookie(c, 'xtea-runtime');
+        if (!cookie || !z.uuid().safeParse(cookie).success)
+          return c.json({ error: '表示された一括編集画面が見つかりません。' }, 404);
+      }
       if (principal.role === 'runtime' && c.req.method === 'POST') {
         const record = runtimeSessions.detachedRecoveryRecord(principal);
         if (record && suffix === 'start')

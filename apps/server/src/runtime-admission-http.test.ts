@@ -102,17 +102,20 @@ test('admitted single-record API discloses only the scoped SQLite resource refus
     expect(refused.status).toBe(422);
     const diagnostic = 'DISTINCT集約の件数上限を超えました。';
     expect(await refused.json()).toEqual({ error: diagnostic, fields: {} });
-    const fault = vi.spyOn(store, 'applicationRecord');
-    fault.mockImplementationOnce(() => {
-      throw new SqliteResourceRefusal(diagnostic + ' record-definition-secret');
-    });
+    const failNextRead = (error: Error) => {
+      const fail = () => {
+        throw error;
+      };
+      if (store.sessionWorkspaceRootsEnabled)
+        vi.spyOn(store, 'openWorkspaceDirectRecord').mockImplementationOnce(fail);
+      else vi.spyOn(store, 'applicationRecord').mockImplementationOnce(fail);
+    };
+    failNextRead(new SqliteResourceRefusal(diagnostic + ' record-definition-secret'));
     const redacted = await read();
     expect(redacted.status).toBe(422);
     expect(await redacted.json()).toEqual({ error: diagnostic + ' [redacted]', fields: {} });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    fault.mockImplementationOnce(() => {
-      throw new Error(diagnostic + ' record-definition-secret');
-    });
+    failNextRead(new Error(diagnostic + ' record-definition-secret'));
     const unexpected = await read();
     expect(unexpected.status).toBe(500);
     expect(await unexpected.json()).toEqual({ error: '実行を完了できません。' });

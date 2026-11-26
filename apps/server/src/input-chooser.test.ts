@@ -146,9 +146,20 @@ test.each([false, true])(
           ),
         );
         expect(selected.status).toBe(200);
-        expect(await selected.json()).toEqual({
-          selected: realpathSync.native(join(folder, 'a.txt')),
-        });
+        const chosen = realpathSync.native(join(folder, 'a.txt'));
+        expect(await selected.json()).toEqual({ selected: chosen });
+        const policy = store.hostAccess.read(id);
+        store.hostAccess.write(
+          id,
+          policy.revision,
+          { programs: [], destinations: [], folders: [] },
+          'owner',
+        );
+        const denied = await app.request(
+          `${base}/runs/${state.id}/reply`,
+          request('POST', client, { stepId: body.stepId, values: { '0': chosen } }, lifetime),
+        );
+        expect(denied.status).toBe(422); // Fresh reply rechecks the grant without consuming the step.
         const reply = { stepId: body.stepId, cancel: true, values: {} };
         const done = await app.request(
           `${base}/runs/${state.id}/reply`,
@@ -168,13 +179,6 @@ test.each([false, true])(
         expect(
           (await app.request(route, request('POST', client, body, lifetime))).status,
         ).toBeGreaterThanOrEqual(400);
-        const policy = store.hostAccess.read(id);
-        store.hostAccess.write(
-          id,
-          policy.revision,
-          { programs: [], destinations: [], folders: [] },
-          'owner',
-        );
       }
     } finally {
       await store.closeExecutions();

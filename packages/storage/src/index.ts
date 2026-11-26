@@ -2460,6 +2460,7 @@ export class ProjectStore {
           },
           document: active.document,
           coordinator,
+          hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           consoleClock: {
             now: this.timerClock,
@@ -3914,6 +3915,7 @@ export class ProjectStore {
             document,
             coordinator: registration.coordinator,
             parent,
+            hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
             reports: true,
             consoleClock: {
               now: this.timerClock,

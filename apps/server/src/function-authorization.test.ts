@@ -395,9 +395,6 @@ test('every registered direct function route reaches the one authorizer before p
         .map((route) => route.path),
     );
     expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 18 : 15);
-    // Close uses its registered handler rather than the generic direct suffix middleware.
-    if (store.sessionWorkspaceRootsEnabled)
-      guarded.add('/api/projects/:id/execute/:functionId/aggregate/close');
     expect(new Set(direct.map((route) => route.path))).toEqual(guarded);
     for (const route of direct) {
       const path = route.path

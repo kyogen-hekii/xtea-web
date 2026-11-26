@@ -114,6 +114,8 @@ import {
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {}
+/** Authored code can catch the denial, but cannot manufacture its host diagnostic. */
+export class RuleFieldReadRefusal extends RuleScriptError {}
 
 export function adapterTransferError(vm: QuickJSContext, error: QuickJSHandle) {
   // Do not inspect properties or stringify a guest value at a failed boundary.
@@ -632,6 +634,8 @@ export class RuleExecution {
   private dynamicTab: string | null = null;
   private ownerCommand?: QuickJSHandle;
   private trustedErrorReader?: QuickJSHandle;
+  private deniedFieldReader?: QuickJSHandle;
+  private scopedFieldDenials = new Set<string>();
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
   private listBindingMetadata = new Map<string, string>();
@@ -1832,6 +1836,7 @@ export class RuleExecution {
       for (const handle of bridgeHandles.values()) handle.dispose();
     }
     this.trustedErrorReader = this.serialize('__readGuestError');
+    if (borrowedList) this.deniedFieldReader = this.serialize('__deniedFieldMessage');
     if (this.ownerCloseBridge)
       this.ownerCloseBridge.bindMapWriter(this.serialize('__writeOwnerCloseCode'));
     return vm;
@@ -2066,12 +2071,22 @@ export class RuleExecution {
     const timerPreviewFailure = this.timerPreviewFailure;
     this.timerPreviewFailure = undefined;
     let message: string | undefined;
+    let deniedField: string | undefined;
     if (result.error) {
       const handle = result.error;
       // Formatting a guest-thrown object can itself invoke guest accessors.
       // No further guest reads are needed once a host refusal is latched.
       let error: { name?: string; message?: string } = {};
       try {
+        if (!this.terminalHostFailure && this.deniedFieldReader) {
+          const vm = this.vm!;
+          const marked = vm.callFunction(this.deniedFieldReader, vm.undefined, handle);
+          if (marked.error) marked.error.dispose();
+          else {
+            using value = marked.value;
+            if (vm.typeof(value) === 'string') deniedField = vm.getString(value);
+          }
+        }
         if (!this.terminalHostFailure && this.trustedErrorReader)
           error = this.serializeHost(() =>
             readGuestError(this.vm!, this.trustedErrorReader!, handle),
@@ -2109,6 +2124,8 @@ export class RuleExecution {
       if (this.vmFailure) throw new RuleVMError(this.vmFailure);
       if (timerPreviewFailure && message === timerPreviewFailure.message)
         throw new StorageError((label ? label + ': ' : '') + message, 422);
+      if (deniedField && this.scopedFieldDenials.has(deniedField))
+        throw new RuleFieldReadRefusal(deniedField, 422);
       throw new RuleScriptError(
         'ルールの実行を取り消しました: ' + (label ? label + ': ' : '') + message,
         422,
@@ -2444,6 +2461,7 @@ export class RuleExecution {
           runtimeTableFields(db, this.document, table),
         ] as const,
     );
+    if (this.borrowedList) this.scopedFieldDenials = new Set(Object.values(deniedFields));
     const entries = Object.fromEntries(
       Object.entries({
         ...scope,
@@ -3771,6 +3789,7 @@ export class RuleExecution {
       this.ownerCloseBridge?.dispose();
       this.ownerCommand?.dispose();
       this.ownerCommand = undefined;
+      this.deniedFieldReader?.dispose();
       this.trustedErrorReader?.dispose();
       this.trustedParser = undefined;
       this.trustedErrorReader = undefined;

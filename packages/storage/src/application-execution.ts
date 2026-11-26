@@ -182,6 +182,7 @@ import {
   ListReferReadError,
   RuleExecution,
   RuleScriptError,
+  RuleFieldReadRefusal,
   RuleVMError,
   adapterTransferError,
   borrowedRuleSessionMethods,
@@ -716,6 +717,7 @@ type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
   phase: 'initial-read-more' | 'main' | 'read-failure';
+  scopedReadRefusal?: string;
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
   batchMain?: { query?: SelectionQuery; selected: NonNullable<ExecutionReply['selections']> };
@@ -4111,6 +4113,7 @@ export class BorrowedXf000Execution {
     let diagnostic: string | undefined;
     let message: string | undefined;
     let initialReadFault = false;
+    let scopedReadRefusal: string | undefined;
     const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
     const mode = xf100 ? xf100SelectionMode(fn) : 'none';
     const clearOffers = () => {
@@ -4337,6 +4340,7 @@ export class BorrowedXf000Execution {
             rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
             if (xf100 && !shown && this.#options.retainInitialSelectionFault) {
               initialReadFault = true;
+              if (error instanceof RuleFieldReadRefusal) scopedReadRefusal = error.message;
               append(this.#logs, error.message);
             }
             clearOffers();
@@ -4420,6 +4424,7 @@ export class BorrowedXf000Execution {
               }),
               message,
               diagnostic,
+              scopedReadRefusal,
               autoSelection,
               selectable:
                 !firstReadMore && (mode === 'single' || batch)
