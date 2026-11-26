@@ -9,6 +9,7 @@ async function project(
   configured: boolean,
   script: string,
   message = '',
+  childScript?: string,
 ) {
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Immediate console' } })
@@ -17,7 +18,10 @@ async function project(
   const model = executionFixture(configured ? 'AutomaticConsole' : 'ManualConsole');
   model.root.attributes.TimerOption = mode;
   model.root.attributes.TimerMessage = message;
-  model.root.scripts[0]!.text = script.replaceAll('$TABLE', model.table.id);
+  model.root.scripts[0]!.text = script
+    .replaceAll('$TABLE', model.table.id)
+    .replaceAll('$CHILD', model.child.id);
+  if (childScript !== undefined) model.child.scripts[0]!.text = childScript;
   if (configured) model.document.attributes.WebStartFunction = model.root.id;
   expect(
     (
@@ -614,4 +618,63 @@ test('R02 C4.3/C5.3: an uncommitted tick is rolled back and its error stays visi
     { settle: true },
   );
   expect(rows.records).toEqual([]);
+});
+
+test('R02 C4.3: zero-row UPDATE and DELETE do not dirty an immediate tick', async ({ page }) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `
+    var update=instance.createTableOperator('Update','$TABLE');update.addKeyValue('ID',999);update.setValueOf('COUNT',2);update.execute();
+    var remove=instance.createTableOperator('Delete','$TABLE');remove.addKeyValue('ID',999);remove.execute();
+    instance.setStatusMessage('zero-row operations completed');
+  `,
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  await expect(f.console.getByRole('alert')).toBeHidden();
+  await expect(f.console.getByRole('log')).toContainText('zero-row operations completed');
+  await expect(
+    f.console.getByRole('button', { name: 'コンソール終了', exact: true }),
+  ).toBeEnabled();
+  const current = (await (await page.request.get(f.base + '/execute')).json()).execution;
+  expect(current.status).toBe('waiting');
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records).toEqual([]);
+});
+
+test('R02 C4.3: a child checkpoint clears its parent tick pending writes', async ({ page }) => {
+  const f = await project(
+    page,
+    'NOW',
+    true,
+    `
+    var insert=instance.createTableOperator('Insert','$TABLE');insert.setValueOf('ID',1);insert.setValueOf('COUNT',1);insert.execute();
+    instance.callFunction('$CHILD');
+    instance.setStatusMessage('child checkpoint completed');
+  `,
+    '',
+    'instance.commit();',
+  );
+  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+  await expect(f.console.getByRole('alert')).toBeHidden();
+  await expect(f.console.getByRole('log')).toContainText('child checkpoint completed');
+  await expect(
+    f.console.getByRole('button', { name: 'コンソール終了', exact: true }),
+  ).toBeEnabled();
+  const current = (await (await page.request.get(f.base + '/execute')).json()).execution;
+  expect(current.status).toBe('waiting');
+  expect(current.commits).toBe(1);
+  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+  const rows = await readRecords(
+    page,
+    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+    { settle: true },
+  );
+  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
 });

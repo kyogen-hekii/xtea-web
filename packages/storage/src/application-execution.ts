@@ -163,7 +163,7 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
-import { numberingChanges, recoverNumbering } from './numbering-journal';
+import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
   isTransactionCheckpointProhibited,
@@ -568,11 +568,16 @@ type BorrowedReturn = {
   aggregateKey?: RecordValues;
 };
 
+type BorrowedTimerWrites = {
+  dirty: boolean;
+  parent?: BorrowedTimerWrites;
+};
 type BorrowedFrame = Readonly<{
   id: string;
   owner: TransactionOwner;
   functionId: string;
   depth: number;
+  timerWrites?: BorrowedTimerWrites;
   /** A retained CHECK cannot rebind its live field VM to another SQLite connection yet. */
   checkView?: DatabaseSync;
   /** XF000 admission pins the view's statement policy, including its absence. */
@@ -1384,6 +1389,7 @@ export class BorrowedXf000Execution {
     else {
       this.#parked = undefined;
       try {
+        this.#clearTimerWrites(parked.frame);
         this.#committed(outcome);
         parked.continuation.resolve();
       } catch (error) {
@@ -1592,6 +1598,12 @@ export class BorrowedXf000Execution {
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
+    const timerWrites =
+      timer && timer.kind !== 'none'
+        ? { dirty: false }
+        : parent?.timerWrites
+          ? { dirty: false, parent: parent.timerWrites }
+          : undefined;
     // 4c owns the live CHECK lane; it does not admit another modal owner.
     if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
       throw unportedBorrow('XF000 console');
@@ -1614,6 +1626,7 @@ export class BorrowedXf000Execution {
         owner: admission.owner,
         functionId,
         depth,
+        timerWrites,
         checkView: parent?.checkView,
       });
       if (!parent && !detachedParent && this.#options.bindRoot)
@@ -1654,6 +1667,8 @@ export class BorrowedXf000Execution {
       if (fn.type !== 'XF110' && !record && !aggregate && typeof returnCode === 'string')
         this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
+      if (frame.timerWrites?.dirty && frame.timerWrites.parent)
+        frame.timerWrites.parent.dirty = true;
       return result;
     } catch (cause) {
       const error = this.#terminal(cause);
@@ -1959,7 +1974,12 @@ export class BorrowedXf000Execution {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+    if (frame.timerWrites) frame.timerWrites.dirty = false;
     if (frame.checkView) this.#manual(frame, authorizeConnection);
+  }
+
+  #clearTimerWrites(frame: BorrowedFrame) {
+    for (let current = frame.timerWrites; current; current = current.parent) current.dirty = false;
   }
 
   #assertCommitView(view: DatabaseSync) {
@@ -1975,6 +1995,7 @@ export class BorrowedXf000Execution {
     this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), authority);
     if (outcome.kind !== 'merge-conflict') {
+      if (outcome.kind === 'committed') this.#clearTimerWrites(frame);
       this.#committed(outcome);
       return;
     }
@@ -5521,7 +5542,10 @@ export class BorrowedXf000Execution {
       }
     };
     let latch = false;
-    let dirty = false;
+    const markDirty = (write: boolean, result: unknown) => {
+      if (write && typeof result === 'number' && result > 0 && frame.timerWrites)
+        frame.timerWrites.dirty = true;
+    };
     let cancelMessage = '';
     let modalReturned = false;
     let borrowedUnder: ConsoleWait | undefined;
@@ -5781,7 +5805,9 @@ export class BorrowedXf000Execution {
             return wire(
               this.#manual(frame, (view) => {
                 authorizeConnection(view);
-                return this.#options.getNextNumber!(args[0]);
+                return frame.checkView || hasNumberingPreview(view)
+                  ? sessionApi(view, document).getNextNumber!(args[0])
+                  : this.#options.getNextNumber!(args[0]);
               }),
             );
           }
@@ -5914,7 +5940,7 @@ export class BorrowedXf000Execution {
                       statement: { notice: appendLog },
                     });
                     if (result !== undefined) {
-                      if (write) dirty = true;
+                      markDirty(write, result);
                       return result;
                     }
                   }
@@ -5923,7 +5949,7 @@ export class BorrowedXf000Execution {
                     const result = executeTableOperator(view, document, input.request, fn.id, {
                       throwWriteFailure: true,
                     });
-                    if (write) dirty = true;
+                    markDirty(write, result);
                     return result;
                   }
                   // Bind diagnostics only during this lexical statement, not
@@ -5942,7 +5968,7 @@ export class BorrowedXf000Execution {
                       () => {},
                       turn,
                     );
-                    if (write) dirty = true;
+                    markDirty(write, result);
                     return result;
                   } finally {
                     release();
@@ -6025,11 +6051,9 @@ export class BorrowedXf000Execution {
                 break;
               case 'commit':
                 await this.#commit(frame);
-                dirty = false;
                 break;
               case 'rollback':
                 this.#rewind(frame);
-                dirty = false;
                 break;
               case 'cancel':
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)
@@ -6251,7 +6275,7 @@ export class BorrowedXf000Execution {
             }
             if (source !== undefined) {
               tickResult = snapshot();
-              if (!latch && dirty && tickResult.returnMap.RETURN_CODE !== '99')
+              if (!latch && frame.timerWrites?.dirty && tickResult.returnMap.RETURN_CODE !== '99')
                 throw new Error(
                   '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
                 );
@@ -6264,7 +6288,6 @@ export class BorrowedXf000Execution {
             // TimerTaskScript's exception helper rolls back and closes; it
             // does not get to the successful Stop/rearm branch (1166–1187).
             this.#rewind(frame);
-            dirty = false;
             const diagnostic = error instanceof Error ? error : new Error(String(error));
             consoleLine(diagnostic.message);
             if (frame.depth === 0 && fn.id === this.functionId)

@@ -1025,6 +1025,10 @@ export function beginNumberingPreview(db: DatabaseSync, mode: 'mirror' | 'revers
   };
 }
 
+export function hasNumberingPreview(db: DatabaseSync) {
+  return previews.has(db);
+}
+
 /** The coordinator's disposable image may see provisional counters, including
  * multiple allocations in statement order. Its entire image is thrown away;
  * no restoration, journal recovery or independent publication is permitted. */
