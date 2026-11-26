@@ -2844,7 +2844,11 @@ export class BorrowedXf000Execution {
     // within the VM's transfer budget before requesting the checkpoint.
     if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
       throw webLimitRefusal(`${screen}の戻り値が転送上限を超えました。`);
-    const result = JSON.parse(text) as BorrowedReturn;
+    const snapshot = JSON.parse(text) as BorrowedReturn;
+    const result = {
+      ...snapshot,
+      returnMap: hostReturnMap(snapshot.returnMap, snapshot.graph?.returned),
+    };
     validateReturnMap(result.returnMap, functionId);
     this.#preparedWriteReturns.set(result, text);
     return result;
@@ -3546,14 +3550,17 @@ export class BorrowedXf000Execution {
           closeWithFault(error);
         },
         project,
-        reserveNumbers: reserveRecordNumbers ? () => reserveRecordNumbers(fn.id) : undefined,
+        reserveNumbers: this.#options.reserveRecordNumbers
+          ? () => this.#options.reserveRecordNumbers!(fn.id)
+          : undefined,
       }));
       const { rules } = invocation;
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
       const maps = () => {
         const result = rules.snapshotMaps(true);
         validateReturnMap(result.returnMap, fn.id);
-        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+        const returnMap = hostReturnMap(result.returnMap, result.graph.returned);
+        return { ...result, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
       };
       const finish = (routed = false) =>
         project(() => {

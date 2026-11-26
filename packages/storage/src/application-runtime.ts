@@ -3425,6 +3425,7 @@ export class RecordInvocation {
         undefined,
         operation === 'create'
           ? {
+              reserveNumbers: this.retained?.reserveNumbers,
               assignGenerated: (generated) => {
                 const sources = this.choiceSources;
                 const choices = Object.entries(generated).filter(([id]) =>
@@ -3452,7 +3453,6 @@ export class RecordInvocation {
                 const published = this.functionKeys(values);
                 this.rules.mergeReturnMap(published.values, published.roots);
               },
-              reserveNumbers: this.retained?.reserveNumbers,
             }
           : undefined,
         this.retained?.onStatementRejected,

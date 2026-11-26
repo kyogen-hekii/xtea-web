@@ -62,6 +62,7 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
+  const workspaceHost = process.env.XTEA_S12_FORCE_HOST === '1';
   let sawStart!: () => void, releaseStart!: () => void;
   let sawQuery!: () => void, releaseQuery!: () => void;
   const startObserved = new Promise<void>((resolve) => (sawStart = resolve));
@@ -74,21 +75,26 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
       const response = await route.fetch();
       sawStart();
       await startHeld;
+      if (workspaceHost) {
+        sawQuery();
+        await queryHeld;
+      }
       await route.fulfill({ response });
     },
     { times: 1 },
   );
-  await page.route(
-    '**/execute/runs/*/reply',
-    async (route) => {
-      if (route.request().postDataJSON().action !== 'selectionQuery') return route.fallback();
-      const response = await route.fetch();
-      sawQuery();
-      await queryHeld;
-      await route.fulfill({ response });
-    },
-    { times: 1 },
-  );
+  if (!workspaceHost)
+    await page.route(
+      '**/execute/runs/*/reply',
+      async (route) => {
+        if (route.request().postDataJSON().action !== 'selectionQuery') return route.fallback();
+        const response = await route.fetch();
+        sawQuery();
+        await queryHeld;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
   let finished = false;
   const launched = startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   void launched.then(
