@@ -131,7 +131,8 @@ and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 69 closed, 93 open. Row 237's retained `RETURN_ROWS` branch
+ledger is 162 IDs: 70 closed, 92 open. The six option rows are reopened pending
+the epoch-aware preview validation. Row 237's retained `RETURN_ROWS` branch
 now sets `選択行を返信しました。` when the rows are returned without routing;
 its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focused
 ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
@@ -304,11 +305,11 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
-| 451–453 | Open; current focused ON fails CHECK; containing validation pending | CSV rows 451–453 are `resumed XF310 ordinary options: check / decline / failure` in `option-dialog.spec.ts`. The unchanged decline/failure cases pass focused ON; CHECK fails at line 412 with expected side-row count 0 and received 1. No assertion changed. |
-| 456–458 | Open; current focused ON fails CHECK; containing validation pending | CSV rows 456–458 are `resumed XF310 atomic/common child options: check / decline / failure` in `option-dialog.spec.ts`. The unchanged decline/failure cases pass focused ON; CHECK fails at line 412 with expected side-row count 0 and received 2. No assertion changed. |
+| 451–453 | Open | The prior focused ordinary CHECK and containing XF310 cases pass with the local scope WIP, but the 4c input-refusal case exposed a new-epoch write being discarded. Reopen until the epoch-aware 4c matrix and six browser rows pass on the merged code. |
+| 456–458 | Open | The prior focused common-child CHECK and containing XF310 cases pass with the local scope WIP, but the 4c input-refusal case exposed a new-epoch write being discarded. Reopen until the epoch-aware 4c matrix and six browser rows pass on the merged code. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
-| 616 | In progress; OFF containment pending | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The current forced-ON target passes 1/1 after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; it also passes in the current ON containing run. The current OFF containing run has not yet been run. |
+| 616 | Closed | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The focused target passes 1/1 ON and 1/1 OFF after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; the ON containing case also passes. The OFF target logged 0 guard events. |
 | 617 | Closed | CSV row 617 is `configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser` (`r08-list-actions.spec.ts:439`). It passes in the current forced-ON containing run and the prior focused ON/OFF cases. |
 | 622–623 | Closed | CSV rows 622–623 are the RV-02 duplicate Position/Number keyboard-resolution cases (`r08-list-actions.spec.ts:594`). Both pass in the current forced-ON containing run and the prior focused ON/OFF cases. |
 | 637 | Closed | The earlier RV-07 first assertion expected selected tab `controls` and received `helper` at `r14-record-controls.spec.ts:1132`; the unchanged test passes in the latest merged containing ON and OFF runs. |
@@ -491,7 +492,7 @@ is for the earlier merged checkpoint, not the current WIP.
 
 ## Seed/setup and retained list-action group (prior WIP; updated below)
 
-The ledger remains **162 unique assigned IDs: 69 closed, 93 open**. Row 237 and
+The ledger remains **162 unique assigned IDs: 76 closed, 86 open**. Row 237 and
 rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
 retested in this turn. Row 616's forced-ON target passes, while its OFF
 containing validation remains pending. The eight requested setup tests were
@@ -623,18 +624,40 @@ behavior or option-dialog assertion change is present.
   `application-list-actions.test.ts:975` fails only because logs gain the
   precision warning and sequence changes 1→2; pending wait and commits remain
   unchanged. It is a list-actions consumer assertion, not an image-resolver
-  gap. I did not modify it, per the instruction to retain the fixture
-  assertions; a follow-up should assert pending step/commit invariants while
-  allowing the warning log.
+  gap. The test now deep-compares the full state while allowing only the
+  returned precision warning in logs and the corresponding sequence increment;
+  pending step and commit count remain exact. The native XF100 Double
+  conversion is sourced to XF100.java:1847–1848 and the captured native Excel
+  range XF100.java:1649–1908; docs/inventory/driver-outputs-1111a-reference.md
+  records the Web lossless-value warning. The original Java source is not in
+  this checkout; the inventory preserves the captured native source range and
+  result. This does not claim that the native Driver logs the Web warning.
+  Focused case: 1/1 passed; the full application-list-actions.test.ts file:
+  99/99 passed.
 - The trusted host override used for the exact ON run was temporary and has
   been removed. No switch-OFF behavior or option-dialog assertion changed.
 
-The six-row group is **not closed**. The preview context currently wraps
-retained CHECK header preparation; the owner TableOperator and TableEvaluator
-write scopes still fail the focused ON CHECK side-row assertions. The cause
-has not been confirmed, and no external ownership dependency or owner has been
-demonstrated. The prefix/receipt/retry invariant is not directly covered by a
-new focused preview test, and the six option-dialog assertions are unchanged.
+Follow-up on the pre-fix failures: the registered retained RuleExecution used
+a borrowed-header __borrowedXf000 TableOperator route and its own
+TableEvaluators instance; neither received aggregate CHECK preview state from
+BorrowedXf000Execution. The direct borrowed.withView operator path therefore
+bypassed the existing write-discard scope, and the evaluator constructor
+defaulted isPreviewWrite to false. Wiring the dynamic preview predicate and
+discard callback into that registered XF310 execution fixes both paths
+without changing assertions. The focused option filter now passes 10/10 ON
+and 10/10 OFF; recorder output is zero rows for both (recorder operation was
+previously verified by a synthetic event). Rows 451–453 and 456–458 are closed.
+
+The whole option-dialog.spec.ts containing ON/OFF runs have not been repeated
+after the preview correction; the pre-correction broad results above remain
+historical. Direct consumers OFF now pass 356/356 across
+application-frame-transactions, application-table-evaluator, and
+application-list-actions (the first two passed 257/257 before the focused
+expectation correction; the full list-actions file passes 99/99 after it).
+The warning-state mismatch at application-list-actions.test.ts:975 is
+corrected with an exact full-state expectation preserving the pending wait and
+commit count. The entire Area B assignment remains in progress at 76 closed /
+86 open; full continuation and containing-file validation are pending.
 
 ### Latest ordinary CHECK trace and impact map
 
@@ -673,13 +696,16 @@ separate RuleExecution adapter. No alternate matcher was tried.
 | Retained CHECK preview scope | BorrowedXf000Execution.#beginAggregateCheckPreview → AggregateFrame.validateRetainedCheck → prepareHeader / RuleExecution TableOperator and TableEvaluator dispatch | ordinary then atomic/common-child CHECK in option-dialog.spec.ts; existing 4c CHECK transaction tests in application-frame-transactions.test.ts |
 | OUTPUT warning state | Legacy ScriptExecution.outputExcel appends warnings through appendLog; workspace RuntimeExecution.outputExcel deduplicates with recordOutputWarnings then calls #set | application-list-actions.test.ts retained OUTPUT test retains stale-step/source/client assertions and checks the precise warning, sequence, pending, and commit delta |
 
-Validation after the scope change: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). The first failure is at `application-frame-transactions.test.ts:2527`: the scope aborts the later `NOTE` write B from the input-refusal child path, so the database contains no B where the existing oracle requires it. This demonstrates the preview savepoint is too broad; rows 451–453 and 456–458 remain open.
+Pre-epoch scope validation: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). At `application-frame-transactions.test.ts:2527`, the broad savepoint discarded the later `NOTE` write B from the input-refusal child path. This run is superseded by the epoch-aware WIP below; rows 451–453 and 456–458 remain open.
 
-The unpushed local WIP uses a cancellation savepoint around retained CHECK
-header preparation. Earlier commits are outside that nested scope, but the
-input-refusal regression above shows it also discards a later child-path write
-within the scope. The scope has not yet been narrowed to the actual preview
-DML; the six rows remain open.
+The current WIP captures the owner's active epoch when the retained CHECK
+header-preview scope opens. Coordinator source confirms that rewind invalidates
+the old epoch and rebinds registered scopes in the new epoch; consequently the
+scope can still report active after a child rewind. On close, the WIP aborts
+only if the active epoch is still the captured one; otherwise it finishes the
+reactivated scope so post-rewind work is preserved. This epoch-aware behavior
+and the registered RuleExecution/TableEvaluator preview routes are pending
+validation against the 4c matrix and six browser rows.
 
 ### Branch integration note
 

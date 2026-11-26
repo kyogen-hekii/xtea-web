@@ -1779,6 +1779,7 @@ export class BorrowedXf000Execution {
   }
   #dialogAdmissions = 0;
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
+  #aggregateCheckPreview: { owner: BorrowedFrame['owner']; functionId: string }[] = [];
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
 
@@ -1947,9 +1948,42 @@ export class BorrowedXf000Execution {
     };
   }
 
-  #beginAggregateCheckPreview(frame: BorrowedFrame) {
+  #beginAggregateCheckPreview(frame: BorrowedFrame, functionId: string) {
+    const coordinator = this.#options.coordinator;
+    const epoch = coordinator.activeEpoch(frame.owner);
     const settle = this.#openCancellationScope(frame, 'aggregate_check_preview');
-    return () => settle(true);
+    const context = { owner: frame.owner, functionId };
+    this.#aggregateCheckPreview.push(context);
+    return () => {
+      const index = this.#aggregateCheckPreview.indexOf(context);
+      if (index >= 0) this.#aggregateCheckPreview.splice(index, 1);
+      settle(epoch !== undefined && coordinator.activeEpoch(frame.owner) === epoch);
+    };
+  }
+
+  #isAggregateCheckPreview(frame: BorrowedFrame, functionId: string) {
+    return this.#aggregateCheckPreview.some(
+      (context) => context.owner === frame.owner && context.functionId === functionId,
+    );
+  }
+
+  #discardAggregateCheckPreviewWrite<T>(
+    frame: BorrowedFrame,
+    functionId: string,
+    operation: string,
+    work: () => T,
+  ): T {
+    if (
+      !this.#isAggregateCheckPreview(frame, functionId) ||
+      !['insert', 'update', 'delete'].includes(operation.toLowerCase())
+    )
+      return work();
+    const settle = this.#openCancellationScope(frame, 'aggregate_check_write');
+    try {
+      return work();
+    } finally {
+      settle(true);
+    }
   }
 
   #returnBorrow(frame: BorrowedFrame, abandoned = false) {
@@ -2561,6 +2595,13 @@ export class BorrowedXf000Execution {
               }),
             classify: (view, request) => this.#options.classifyOperator(view, document, request),
             takeDispatchError: () => undefined,
+          }
+        : undefined,
+      this.#options.aggregate && fn.type === 'XF310'
+        ? {
+            isActive: () => this.#isAggregateCheckPreview(frame, fn.id),
+            discardWrite: <T>(operation: string, work: () => T) =>
+              this.#discardAggregateCheckPreviewWrite(frame, fn.id, operation, work),
           }
         : undefined,
     );
@@ -3215,7 +3256,7 @@ export class BorrowedXf000Execution {
             recoverAggregate = recover;
           },
           removal,
-          () => this.#beginAggregateCheckPreview(bound),
+          () => this.#beginAggregateCheckPreview(bound, functionId),
         );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
@@ -6070,6 +6111,7 @@ export class BorrowedXf000Execution {
           undefined,
           statementTurn,
           this.#options.dialog !== undefined,
+          () => this.#isAggregateCheckPreview(frame, fn.id),
         );
     const nativeEvaluator =
       evaluators &&
@@ -6233,7 +6275,8 @@ export class BorrowedXf000Execution {
               if (input.receiver !== 'owner')
                 throw unportedBorrow('independent Session TableOperator');
               return wire(
-                this.#manual(frame, (view) => {
+                this.#discardAggregateCheckPreviewWrite(frame, fn.id, input.request.operation, () =>
+                  this.#manual(frame, (view) => {
                   const { request } = input;
                   if (!request.renderSql && !request.resolveTable) {
                     const result = executeWorkspaceOperator(view, {
@@ -6267,7 +6310,8 @@ export class BorrowedXf000Execution {
                   } finally {
                     release();
                   }
-                }),
+                  }),
+                ),
               );
             case 'routeClose':
               nativeClose(snapshot());
