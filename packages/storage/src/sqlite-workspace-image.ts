@@ -23,6 +23,7 @@ import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-vi
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
+import { workspaceNumberingCheckpointTable } from './numbering-journal';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -180,7 +181,11 @@ function selection(db: DatabaseSync, document: string, { table, where, params }:
 }
 
 function schema(db: DatabaseSync) {
-  return rows(db, 'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
+  return rows(
+    db,
+    'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name<>? AND tbl_name<>? ORDER BY type,name',
+    [workspaceNumberingCheckpointTable, workspaceNumberingCheckpointTable],
+  );
 }
 
 function checkMergeTable(db: DatabaseSync, physical: string) {
@@ -562,7 +567,7 @@ export class WorkspaceImage {
     const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
     for (const { name } of metadata) {
       const table = String(name);
-      if (table === receiptsTable) continue;
+      if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
       if (
         !this.#full &&
         (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))

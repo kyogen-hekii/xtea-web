@@ -481,6 +481,126 @@ test.each(['value', 'version', 'position', 'none'] as const)(
   },
 );
 
+test.each(['unrelated', 'read-conflict'] as const)(
+  'F11 concurrent Session numbering preserves workspace dependencies: %s',
+  (scenario) => {
+    const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-concurrent-numbers-'));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const store = new ProjectStore(root);
+    const fixture = numberingFixture('ConcurrentWorkspaceNumbers');
+    delete fixture.rows.fields[0]!.attributes.TypeOptions;
+    const projectId = store.create({ name: 'Concurrent workspace numbering' }).id;
+    store.saveApplication(projectId, 0, fixture.definition);
+    store.applyApplication(projectId, 1, fixture.document.id);
+    const edit = fixture.document.functions.find(({ type }) => type === 'XF200')!;
+    store.writeApplicationRecord(projectId, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { ID: 'R1', LABEL: 'before' },
+    });
+    const path = join(root, projectId, 'data.sqlite3');
+    using db = openDatabase(path);
+    const numberPhysical = q(physicalTable(db, fixture.document.id, fixture.numbers.id));
+    for (const [id, prefix] of [
+      ['PLAIN', 'N'],
+      ['SECOND', 'S'],
+    ])
+      db.prepare(
+        `INSERT INTO ${numberPhysical} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,7,2,?,'F')`,
+      ).run(id.padEnd(16), prefix);
+    const port = new SqliteSessionWorkspacePort(path, projectId);
+    cleanup.push(() => port.close());
+    const a: WorkspaceSession = {
+      sessionId: 'concurrent-a',
+      projectId,
+      definitionId: fixture.document.id,
+      definitionRevision: 1,
+    };
+    const b = { ...a, sessionId: 'concurrent-b' };
+    port.register(a, false);
+    port.register(b, false);
+    const aUse = kind(port.borrow({ session: a, ownerId: 'a-root' }), 'borrowed').borrow;
+    const bUse = kind(port.borrow({ session: b, ownerId: 'b-root' }), 'borrowed').borrow;
+    const events = () => {
+      using journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+      return Number(journal.prepare('SELECT count(*) AS n FROM events').get()!.n);
+    };
+    const update: WorkspaceOperator = {
+      functionId: 'test',
+      input: {
+        operation: 'update',
+        table: fixture.rows.id,
+        distinct: false,
+        fields: '',
+        order: '',
+        keys: [{ field: 'ID', value: 'R1', prefix: '', postfix: '' }],
+        values: { LABEL: 'A local write' },
+      },
+    };
+    const readOtherNumber: WorkspaceOperator = {
+      functionId: 'test',
+      input: {
+        operation: 'select',
+        table: fixture.numbers.id,
+        distinct: false,
+        fields: 'NRCURRENT',
+        order: '',
+        keys: [{ field: 'IDNUMBER', value: 'SECOND', prefix: '', postfix: '' }],
+        values: {},
+      },
+    };
+    const readLocalWrite: WorkspaceOperator = {
+      functionId: 'test',
+      input: {
+        operation: 'select',
+        table: fixture.rows.id,
+        distinct: false,
+        fields: 'LABEL',
+        order: '',
+        keys: [{ field: 'ID', value: 'R1', prefix: '', postfix: '' }],
+        values: {},
+      },
+    };
+    if (scenario === 'unrelated')
+      expect(executeWorkspaceOperator(aUse.view, update)).toBe(1);
+    else expect(executeWorkspaceOperator(aUse.view, readOtherNumber)).toHaveLength(1);
+
+    expect(port.getNextNumber(bUse, 'SECOND', () => {})).toBe('S07');
+    expect(events()).toBe(1);
+    if (scenario === 'unrelated') {
+      expect(port.getNextNumber(aUse, 'PLAIN', () => {})).toBe('N07');
+      expect(events()).toBe(2);
+      expect(executeWorkspaceOperator(aUse.view, readLocalWrite)).toMatchObject([
+        { LABEL: 'A local write' },
+      ]);
+      const committed = kind(
+        port.commit({ ...checkpoint(a, 'a-root', 'unrelated-session-reservation'), use: aUse }),
+        'committed',
+      );
+      expect(committed.receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
+      expect(store.applicationRecord(projectId, edit.id, { ID: 'R1' }).values[
+        fixture.rows.id + '.LABEL'
+      ]).toBe('A local write');
+      expect(Number(db.prepare(`SELECT NRCURRENT FROM ${numberPhysical} WHERE IDNUMBER=?`).get(
+        'PLAIN'.padEnd(16),
+      )!.NRCURRENT)).toBe(8);
+      expect(Number(db.prepare(`SELECT NRCURRENT FROM ${numberPhysical} WHERE IDNUMBER=?`).get(
+        'SECOND'.padEnd(16),
+      )!.NRCURRENT)).toBe(8);
+      expect(events()).toBe(2);
+    } else {
+      expect(() => port.getNextNumber(aUse, 'PLAIN', () => {})).toThrow(
+        /独立確定: 採番の基準が変更されました/,
+      );
+      expect(events()).toBe(1);
+      expect(Number(aUse.view.prepare(
+        `SELECT NRCURRENT FROM ${numberPhysical} WHERE IDNUMBER=?`,
+      ).get('SECOND'.padEnd(16))!.NRCURRENT)).toBe(7);
+      kind(port.returnBorrow(aUse), 'returned');
+    }
+    kind(port.returnBorrow(bUse), 'returned');
+  },
+);
+
 test('F9 nested savepoint abort preserves an independent system-variant reservation', () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-variants-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));

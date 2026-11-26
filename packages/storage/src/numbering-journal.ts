@@ -26,7 +26,8 @@ export type { NumberState, NumberTarget } from './numbering-keys';
 const columns = ['NRCURRENT', 'NRNUMDIGIT', 'TXPREFIX', 'FGWITHCD', 'UPDCOUNTER'] as const;
 const keyMigrationTable = 'xtea_numbering_key_migrations';
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
-const checkpointTable = 'xtea_numbering_checkpoint';
+export const workspaceNumberingCheckpointTable = 'xtea_numbering_checkpoint';
+const checkpointTable = workspaceNumberingCheckpointTable;
 const identityTable = 'xtea_numbering_identity';
 const trialNumbering = new WeakSet<DatabaseSync>();
 function assertNumberingPublicationAllowed(db: DatabaseSync) {
@@ -137,6 +138,11 @@ function checkpoint(db: DatabaseSync, id: string) {
     db.prepare('SELECT sequence FROM ' + checkpointTable + ' WHERE journal=?').get(id)?.sequence ??
       0,
   );
+}
+export function workspaceReservationCheckpoint(db: DatabaseSync) {
+  const id = db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
+  if (typeof id !== 'string') return failure('採番の基準が変更されました。');
+  return checkpoint(db, id);
 }
 const recordTargetSchema = z
   .object({
@@ -1059,13 +1065,12 @@ export function withTrialNumbering(db: DatabaseSync, probe: () => void) {
 }
 
 /** Main DB's writer lock serializes callers; a separate FULL-synchronous DB commits the number. */
-// Import only this reservation into a private baseline and its manual image.
-// A gap is another writer's journal work; never bless it as our own dependency.
+// Import committed journal events into a private baseline and its manual image.
 export function mirrorWorkspaceReservation(
   main: DatabaseSync,
   copies: readonly DatabaseSync[],
   before: number,
-  kind: 'number' | 'system-variant' = 'number',
+  kind?: 'number' | 'system-variant',
   through?: number,
 ) {
   using log = journal(numberingJournalPath(main), true).log;
@@ -1074,9 +1079,12 @@ export function mirrorWorkspaceReservation(
   const events = pending(copies[0]!, log, id).filter(
     (event) => event.sequence > before && event.sequence <= latest,
   );
+  const identity = (db: DatabaseSync) =>
+    db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
   if (
-    events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')) ||
-    checkpoint(copies[0]!, id) !== before
+    copies.some((db) => identity(db) !== id || checkpoint(db, id) !== before) ||
+    (kind !== undefined &&
+      events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')))
   )
     failure('採番の基準が変更されました。');
   for (const event of events) {
@@ -1087,6 +1095,14 @@ export function mirrorWorkspaceReservation(
           'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
         )
         .get(document, table, recordKey)?.token;
+    if (
+      copies.some((db) =>
+        isRecordEvent(event)
+          ? !isDeepStrictEqual(readRecord(db, event.target), event.before)
+          : !same(read(db, event.target), event.before),
+      )
+    )
+      failure('未反映の採番・システム変数と制御行が一致しません。');
     if (copies.some((db) => version(db) !== version(copies[0]!)))
       failure('採番制御行の変更を先に確定してください。');
   }

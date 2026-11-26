@@ -3276,8 +3276,6 @@ export class BorrowedXf000Execution {
       let bodyFault: RuleScriptError | undefined;
       let diagnostic: StorageError | undefined;
       let refusal: StorageError | undefined;
-      const aggregateChangesBefore =
-        receiver.kind === 'XF310' ? aggregateSqlChanges(db) : undefined;
       try {
         await validate(controls);
       } catch (error) {
@@ -3336,15 +3334,9 @@ export class BorrowedXf000Execution {
       }
       authorize();
       if (!refusal && receiver.kind !== 'XF200') {
-        if (
-          receiver.kind !== 'XF310' ||
-          aggregateSqlChanges(db) !== aggregateChangesBefore
-        ) {
-          // XF310:1764–1769; XF110_SubList:1449–1452. Main's closing flag
-          // (not Map99 or SubList ERROR) decides the CHECK checkpoint; a
-          // numbering-only XF310 preview has no SQL merge to request.
-          await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
-        }
+        // XF310:1764–1769; XF110_SubList:1449–1452. Main's closing flag
+        // (not Map99 or SubList ERROR) decides the reached CHECK checkpoint.
+        await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
         authorize();
       }
       return result.kind === 'sublist-error' ? closed() : result;
