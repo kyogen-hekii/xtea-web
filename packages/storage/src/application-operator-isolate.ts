@@ -6,10 +6,6 @@ import { credentialSqlRules } from './connection-sql-policy';
 import { SqliteResourceRefusal, terminalHostError } from './errors';
 import type { PredicateCardinalityReason } from './application-derby-compare';
 import { markOperatorStatementRefusal, type StatementLocation } from './application-operator-input';
-import {
-  workspaceBoundedOperatorRead,
-  type WorkspaceBoundedOperatorRead,
-} from './sqlite-workspace-view';
 
 type ReadResult = {
   rows?: Record<string, string | null>[];
@@ -74,21 +70,6 @@ export function runBoundedOperatorRead(
   sql: string,
   params: SQLInputValue[] = [],
   schemas: readonly string[] = [],
-  location?: StatementLocation,
-): Record<string, string | null>[] {
-  const bounded = (db as Partial<{ [workspaceBoundedOperatorRead]: WorkspaceBoundedOperatorRead }>)[
-    workspaceBoundedOperatorRead
-  ];
-  return bounded
-    ? bounded(sql, () => runBoundedOperatorReadInner(db, sql, params, schemas, location))
-    : runBoundedOperatorReadInner(db, sql, params, schemas, location);
-}
-
-function runBoundedOperatorReadInner(
-  db: DatabaseSync,
-  sql: string,
-  params: SQLInputValue[],
-  schemas: readonly string[],
   location?: StatementLocation,
 ): Record<string, string | null>[] {
   const present = new Set(

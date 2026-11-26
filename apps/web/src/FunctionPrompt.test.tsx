@@ -151,6 +151,145 @@ test('a retained filter prompt cancels the draft debounce; successful GET still 
   expect(loadPage).toHaveBeenCalledOnce();
 });
 
+test.each([
+  {
+    button: '続きを読む',
+    readAll: undefined,
+    continuationUsesSubmittedFilters: true,
+    queryMode: 'last submitted',
+  },
+  {
+    button: '全件を読む',
+    readAll: true,
+    continuationUsesSubmittedFilters: true,
+    queryMode: 'last submitted',
+  },
+  {
+    button: '続きを読む',
+    readAll: undefined,
+    continuationUsesSubmittedFilters: false,
+    queryMode: 'visible draft',
+  },
+])(
+  '$button uses $queryMode filters while preserving the visible prompt draft',
+  async ({ button, readAll, continuationUsesSubmittedFilters }) => {
+    const f = retainedPromptFixture('ContinueDraft');
+    const fn = f.doc.functions[0]!;
+    const submittedFilters = JSON.stringify({ '0': '2026', '1': 'A' });
+    const draftFilters = JSON.stringify({ '0': '2026', '1': 'unsent draft' });
+    const page: AppPage = {
+      records: [],
+      total: 2,
+      offset: 0,
+      limit: 1,
+      hasMore: true,
+      pagedRead: true,
+      loadedCount: 1,
+      readCount: 1,
+    };
+    const loadPage = vi.fn<(query: ExecuteQuery) => Promise<AppPage>>().mockResolvedValue(page);
+    const view = render(
+      <FunctionPrompt
+        id="project"
+        document={f.doc}
+        fn={fn}
+        table={f.header}
+        parameters={{}}
+        loadPage={loadPage}
+        initialPage={page}
+        initialQuery={{ filters: submittedFilters, parameters: '{}' }}
+        continuationUsesSubmittedFilters={continuationUsesSubmittedFilters}
+        initialFilters={{ 0: '2026', 1: 'unsent draft' }}
+        onClose={() => {}}
+        onReturn={() => {}}
+      />,
+    );
+
+    const filterDraft = view.getByLabelText('検索条件 選択コード') as HTMLInputElement;
+    expect(filterDraft.value).toBe('unsent draft');
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: button }));
+    });
+
+    expect(loadPage).toHaveBeenCalledOnce();
+    expect(loadPage.mock.calls[0]![0].filters).toBe(
+      continuationUsesSubmittedFilters ? submittedFilters : draftFilters,
+    );
+    expect(loadPage.mock.calls[0]![0].more).toBe(true);
+    expect(loadPage.mock.calls[0]![0].readAll).toBe(readAll);
+    expect(filterDraft.value).toBe('unsent draft');
+  },
+);
+
+test.each([
+  { button: '続きを読む', readAll: undefined },
+  { button: '全件を読む', readAll: true },
+])(
+  '$button uses the latest submitted filters after a successful explicit search',
+  async ({ button, readAll }) => {
+    vi.useFakeTimers();
+    const f = retainedPromptFixture('LatestContinuation');
+    const fn = f.doc.functions[0]!;
+    const initialFilters = JSON.stringify({ '0': '2026', '1': 'A' });
+    const latestFilters = JSON.stringify({ '0': '2026', '1': 'B' });
+    const page: AppPage = {
+      records: [],
+      total: 2,
+      offset: 0,
+      limit: 1,
+      hasMore: true,
+      pagedRead: true,
+      loadedCount: 1,
+      readCount: 1,
+    };
+    const loadPage = vi.fn<(query: ExecuteQuery) => Promise<AppPage>>().mockResolvedValue(page);
+    const props = {
+      id: 'project',
+      document: f.doc,
+      fn,
+      table: f.header,
+      parameters: {},
+      loadPage,
+      continuationUsesSubmittedFilters: true,
+      onClose: () => {},
+      onReturn: () => {},
+    };
+    const view = render(
+      <FunctionPrompt
+        key="submitted-a"
+        {...props}
+        initialPage={page}
+        initialQuery={{ filters: initialFilters, parameters: '{}' }}
+        initialFilters={{ 0: '2026', 1: 'A' }}
+      />,
+    );
+
+    fireEvent.change(view.getByLabelText('検索条件 選択コード'), { target: { value: 'B' } });
+    fireEvent.click(view.getByRole('button', { name: '再検索' }));
+    await act(async () => vi.advanceTimersByTime(220));
+    expect(loadPage).toHaveBeenCalledOnce();
+    expect(loadPage.mock.calls[0]![0].filters).toBe(latestFilters);
+    expect(loadPage.mock.calls[0]![0].more).toBeUndefined();
+
+    view.rerender(
+      <FunctionPrompt
+        key="submitted-b"
+        {...props}
+        initialPage={page}
+        initialQuery={{ filters: latestFilters, parameters: '{}' }}
+      />,
+    );
+    expect((view.getByLabelText('検索条件 選択コード') as HTMLInputElement).value).toBe('B');
+    await act(async () => {
+      fireEvent.click(view.getByRole('button', { name: button }));
+    });
+    expect(loadPage).toHaveBeenCalledTimes(2);
+    expect(loadPage.mock.calls[1]![0].filters).toBe(latestFilters);
+    expect(loadPage.mock.calls[1]![0].more).toBe(true);
+    expect(loadPage.mock.calls[1]![0].readAll).toBe(readAll);
+  },
+);
+
 for (const value of ['', 'invented'])
   test(`empty required prompt metadata omits only its disabled blank, preserving ${value || 'other blanks'} for server validation`, async () => {
     vi.useFakeTimers();

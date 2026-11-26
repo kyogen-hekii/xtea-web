@@ -51,10 +51,7 @@ import { runtimeSession, restoreRuntimeSession, type RuntimeSession } from './ap
 import { StorageError, isTerminalHostError, terminalHostError, webLimitRefusal } from './errors';
 import { authorizeConnection } from './connection-authorization';
 import { operatorStatementRefusal } from './application-operator-input';
-import {
-  executeWorkspaceEvaluatorWrite,
-  withWorkspaceRecordVersionRead,
-} from './sqlite-workspace-image';
+import { executeWorkspaceEvaluatorWrite } from './sqlite-workspace-image';
 import type {
   ApplicationTransactionCoordinator,
   TransactionFault,
@@ -405,17 +402,11 @@ export class TableEvaluators {
       ),
     );
     return String(
-      withWorkspaceRecordVersionRead(
-        this.db,
-        table.id,
-        key,
-        () =>
-          this.db
-            .prepare(
-              'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
-            )
-            .get(this.document.id, table.id, key)?.token ?? '',
-      ),
+      this.db
+        .prepare(
+          'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+        )
+        .get(this.document.id, table.id, key)?.token ?? '',
     );
   }
   private finish(op: Operation, abort: boolean) {

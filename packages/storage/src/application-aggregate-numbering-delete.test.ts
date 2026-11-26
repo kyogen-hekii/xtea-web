@@ -54,10 +54,11 @@ const script = (id: string, event: string, phase: string, text: string): ModelSc
   text,
   attributes: {},
 });
-function setup(schedule = false, count = 2) {
+function setup(schedule = false, count = 2, sessionWorkspaceRoots = false) {
   const f = aggregateNumberingDeleteFixture(schedule);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'r22-')));
   const id = store.create({ name: f.document.id }).id;
+  if (sessionWorkspaceRoots) store.enableSessionWorkspaceRoots();
   const apply = () => {
     const revision = store.application(id).revision;
     store.saveApplication(id, revision, f.definition);
@@ -1440,6 +1441,57 @@ test('native numbers are visible before BC, parent/composite scoped, hidden, ret
     expect(dialog(checked).message).toContain('まだ保存');
     await f.reply(checked, { cancel: true });
   }
+});
+
+test('retained CHECK child XF000 previews numbering locally; the actual save consumes it once', async () => {
+  const f = setup(false, 2, true);
+  const numbers = numberingFixture('ChildPreview').numbers;
+  f.document.tables.push(numbers);
+  f.document.attributes.NumberingTable = numbers.id;
+  f.document.functions.push(newFunction('ChildPreviewControl', numbers, 'XF200'));
+  const child = newFunction('ChildPreviewNumber', f.header, 'XF000');
+  child.table = '';
+  child.scripts = [
+    script(
+      'number',
+      'execute',
+      '',
+      "var next=session.getNextNumber('PLAIN');if(next!=='N001')throw Error('number preview mismatch: '+next);",
+    ),
+  ];
+  f.document.functions.push(child);
+  f.header.scripts.push(
+    script(
+      'preview-number',
+      'BU',
+      'AS()',
+      `if (${f.header.id}_TITLE.value==='checked') instance.callFunction('${child.id}');`,
+    ),
+  );
+  const revision = f.apply();
+  f.store.writeApplicationRecord(f.id, 'ChildPreviewControl', 'create', {
+    definitionRevision: revision,
+    values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+  });
+  const journalPath = join(f.store.root, f.id, 'data.sqlite3.numbers');
+  const journalEvents = () => {
+    const journal = new DatabaseSync(journalPath, { readOnly: true });
+    try {
+      return Number(journal.prepare('SELECT count(*) AS n FROM events').get()!.n);
+    } finally {
+      journal.close();
+    }
+  };
+  const before = journalEvents();
+  let state = await f.start();
+  const request = input(state);
+  request.header = { TITLE: 'checked' };
+  state = await f.reply(state, { action: 'check', aggregate: request });
+  expect(dialog(state).message).toContain('まだ保存');
+  expect(journalEvents()).toBe(before);
+  state = await f.reply(state, { action: 'save', aggregate: request });
+  expect(state.status, state.error).toBe('completed');
+  expect(journalEvents()).toBe(before + 1);
 });
 
 test('native draft keys roll back while independent AUTO_NUMBER remains consumed after a late create failure', async () => {

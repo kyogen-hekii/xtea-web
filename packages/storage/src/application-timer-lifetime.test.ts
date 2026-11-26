@@ -299,6 +299,69 @@ test('R02 C5.5 safety: a timer child refuses a pending parent write instead of s
   expect(f.rows()).toEqual([{ ID: 1 }]);
 });
 
+test('R02 C5.5/Q4: a dirty scheduled child propagates to its NOW parent before marker cleanup', async () => {
+  let commitFunctionId = '';
+  const f = setup((m) => {
+    m.root.attributes.TimerOption = 'NOW';
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');instance.setStatusMessage('parent resumed');`;
+    m.child.scripts[0]!.text = `
+      var op=instance.createTableOperator('Insert','${m.table.id}');op.setValueOf('ID',2);op.setValueOf('COUNT',2);op.execute();
+    `;
+    const commit = {
+      ...newFunction('CommitPending', m.table, 'XF000'),
+      name: 'Commit pending child write',
+      table: '',
+      fields: [],
+      columns: [],
+      filters: [],
+      attributes: { TimerOption: '' },
+      scripts: [{ ...m.child.scripts[0]!, id: 'CommitPendingScript', text: 'instance.commit();' }],
+    };
+    commitFunctionId = commit.id;
+    m.document.functions.push(commit);
+  });
+  f.store.enableSessionWorkspaceRoots();
+
+  const parent = await f.start();
+  expect(parent.pending?.dialog.kind, parent.error).toBe('timerConsole');
+  const child = await f.reply(parent, 0);
+  expect(child.pending?.dialog.kind, child.error).toBe('timerConsole');
+  expect(child.console?.title).toBe(f.model.child.name);
+  expect(child.console).toMatchObject({ mode: 'schedule', executed: false });
+  const childTick = await f.tick(await f.arm(child));
+  expect(childTick.status, childTick.error).toBe('waiting');
+  expect(childTick.console?.title).toBe(f.model.child.name);
+  expect(childTick.console).toMatchObject({ mode: 'schedule', executed: true });
+  expect(childTick.commits).toBe(0);
+  expect(f.rows()).toEqual([]);
+
+  const stopped = await f.stop(childTick);
+  const returned = await f.reply(stopped, 1);
+  let parentEnd = returned;
+  if (returned.status === 'waiting') {
+    expect(returned.console?.title).toBe(f.model.root.name);
+    parentEnd = await f.reply(returned, 1);
+  }
+  const commit = await f.store.startExecution(
+    f.id,
+    commitFunctionId,
+    { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    'owner',
+  );
+
+  expect({
+    status: parentEnd.status,
+    error: parentEnd.error,
+    commitStatus: commit.status,
+    rows: f.rows(),
+  }).toEqual({
+    status: 'completed',
+    error: expect.stringContaining('未確定'),
+    commitStatus: 'completed',
+    rows: [],
+  });
+});
+
 test('R02 C5.5/C3.12 partial: a failed nested tick retains its child error record and committed prefix', async () => {
   const f = setup((m) => {
     m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');`;

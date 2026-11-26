@@ -598,6 +598,7 @@ function runtimeProjection(
               rowMode: z.enum(['none', 'single', 'multiple', 'detail']).optional(),
               multiple: bool.optional(),
               allowNull: bool.optional(),
+              continuationUsesSubmittedFilters: bool.optional(),
               buttons: z.array(button).optional(),
               actionError: text.optional(),
               selected: z.array(selected(table, !raw.referenceId)).optional(),

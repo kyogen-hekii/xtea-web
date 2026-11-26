@@ -25,6 +25,7 @@ function setupReport(
   change: (f: ReturnType<typeof reportTransactionFixture>) => void = () => {},
   imported = false,
   kind: TransactionReportKind = 'XF290',
+  sessionWorkspaceRoots = false,
 ) {
   const f = reportTransactionFixture(
     imported ? 'ImportedCheckpoint' : 'WebCheckpoint',
@@ -34,6 +35,7 @@ function setupReport(
   change(f);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-report-tx-')));
   const id = store.create({ name: f.prefix }).id;
+  if (sessionWorkspaceRoots) store.enableSessionWorkspaceRoots();
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
   for (const [fn, values] of [
@@ -802,6 +804,72 @@ for (const kind of transactionReportKinds) {
     expect(f.raw()).toEqual(after);
     expect(journal()).toEqual(reserved);
   });
+
+  if (kind === 'XF290')
+    test('report child XF000 numbering remains durable without an active numbering preview', async () => {
+      const numbers = numberingFixture('ReportChildNumbers').numbers;
+      const f = setupReport(
+        (f) => {
+          f.document.tables.push(numbers);
+          f.document.attributes.NumberingTable = numbers.id;
+          f.document.functions.push(newFunction('ReportChildControl', numbers, 'XF200'));
+          const child = newFunction('ReportChildNumber', f.table, 'XF000');
+          child.table = '';
+          child.scripts = [
+            reportRule(
+              'number',
+              'execute',
+              '',
+              "session.setAttribute('childNumber',session.getNextNumber('PLAIN'));",
+            ),
+          ];
+          f.document.functions.push(child);
+          f.table.scripts = [
+            reportRule(
+              'reserve',
+              'AR',
+              'AR()',
+              `instance.callFunction('${child.id}');${f.wait('After report child number')}`,
+            ),
+          ];
+        },
+        false,
+        kind,
+        true,
+      );
+      f.store.writeApplicationRecord(f.id, 'ReportChildControl', 'create', {
+        definitionRevision: 1,
+        values: {
+          IDNUMBER: 'PLAIN',
+          NRCURRENT: '8',
+          NRNUMDIGIT: '4',
+          TXPREFIX: 'P',
+          FGWITHCD: 'F',
+        },
+      });
+      const journal = () => {
+        const db = new DatabaseSync(join(f.store.root, f.id, 'data.sqlite3.numbers'), {
+          readOnly: true,
+        });
+        try {
+          return db.prepare('SELECT * FROM events ORDER BY sequence').all();
+        } finally {
+          db.close();
+        }
+      };
+      const beforeJournal = journal();
+      const waiting = await f.start();
+      expect(waiting.pending?.dialog.title, waiting.error).toBe('After report child number');
+      const reserved = journal();
+      expect(reserved.length).toBe(beforeJournal.length + 1);
+      const resumed = await f.reply(waiting, { choice: 0 });
+      expect(resumed.pending?.dialog.title, resumed.error).toBe('Parent after report');
+      const done = await f.reply(resumed, { choice: 0 });
+      expect(done.status, done.error).toBe('completed');
+      expect(journal()).toEqual(reserved);
+      expect(f.raw().tables.at(-1)![0]!.NRCURRENT).toBe(9);
+      expect(f.session().childNumber).toBe('P0008');
+    });
 
   if (kind === 'XF390-modern')
     for (const mode of ['close', '01', '99', 'error', 'output', 'rollback'] as const)

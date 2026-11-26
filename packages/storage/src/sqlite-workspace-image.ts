@@ -19,17 +19,11 @@ import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
-import {
-  bindWorkspaceAccounting,
-  borrowedDatabase,
-  workspaceBoundedOperatorRead,
-  workspaceRecordVersionRead,
-  type WorkspaceBoundedOperatorRead,
-  type WorkspaceRecordVersionRead,
-} from './sqlite-workspace-view';
+import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
+import { workspaceNumberingCheckpointTable } from './numbering-journal';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -56,7 +50,6 @@ export type WorkspaceOperatorResult = Exclude<
 >;
 const trackedOperator = Symbol('workspace tracked TableOperator');
 const generatedEvaluatorWrite = Symbol('workspace generated Evaluator write');
-type GeneratedEvaluatorWrite = <T>(tableId: string, run: () => T) => T;
 
 /** Host-only manual VM adapter. Undefined means no workspace capability; SQL
  * results (including native -1) and real faults must not fall back or rerun. */
@@ -73,23 +66,12 @@ export function executeWorkspaceEvaluatorWrite<T>(
   return execute ? { handled: true, value: execute(tableId, run) } : { handled: false };
 }
 
-export function withWorkspaceRecordVersionRead<T>(
-  db: DatabaseSync,
-  tableId: string,
-  key: string,
-  run: () => T,
-) {
-  const read = (db as Partial<SqliteWorkspaceView>)[workspaceRecordVersionRead];
-  return read ? read(tableId, key, run) : run();
-}
-
 export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
-    [generatedEvaluatorWrite]: GeneratedEvaluatorWrite;
-    [workspaceBoundedOperatorRead]: WorkspaceBoundedOperatorRead;
-    [workspaceRecordVersionRead]: WorkspaceRecordVersionRead;
+    [generatedEvaluatorWrite]: <T>(tableId: string, run: () => T) => T;
+    withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
@@ -186,11 +168,6 @@ function scan(db: DatabaseSync, table: string) {
 }
 const versionSql =
   'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
-function isValuesInsert(sql?: string) {
-  return (
-    !!sql && /^\s*INSERT\s+INTO\b/i.test(sql) && /\bVALUES\b/i.test(sql) && !/\bSELECT\b/i.test(sql)
-  );
-}
 
 function selection(db: DatabaseSync, document: string, { table, where, params }: Predicate) {
   const keys = primaryKey(table);
@@ -215,7 +192,11 @@ function selection(db: DatabaseSync, document: string, { table, where, params }:
 }
 
 function schema(db: DatabaseSync) {
-  return rows(db, 'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
+  return rows(
+    db,
+    'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name<>? AND tbl_name<>? ORDER BY type,name',
+    [workspaceNumberingCheckpointTable, workspaceNumberingCheckpointTable],
+  );
 }
 
 function checkMergeTable(db: DatabaseSync, physical: string) {
@@ -251,19 +232,22 @@ export class WorkspaceImage {
   readonly document: ModelDocument;
   #changes: ReturnType<DatabaseSync['createSession']>;
   readonly #segments: Uint8Array[] = [];
+  readonly #savepointScopes = new Map<
+    string,
+    { scope: { finish(): void; abort(): void }; aborting: boolean }
+  >();
+  readonly #scopes: {
+    segments: number;
+    changeset: Uint8Array;
+    restorers: (() => void)[];
+  }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
-  #trackingUntrackedSql = false;
-  #currentUntrackedSql?: string;
-  #trackingVersionRead = false;
-  #trackingBoundedRead = false;
-  #untrackedReadTables = new Set<string>();
-  #versionReads = new Map<string, { tableId: string; key: string }>();
   #checked = new Set<string>();
   #evaluatorChecked = new Set<string>();
-  #triggers = new Set<string>();
-  #counterTables = new Map<string, string>();
   #generatedEvaluatorTarget?: string;
+  #triggers = new Set<string>();
+  #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
 
   constructor(
@@ -309,8 +293,9 @@ export class WorkspaceImage {
         foreignTables.add(String(fk.table).toLowerCase());
       }
     }
-    let counterIndex = 0;
     for (const name of ['xtea_app_history', 'xtea_app_versions', ...this.#business]) {
+      const related = foreignTables.has(name.toLowerCase());
+      if (related && !this.#business.has(name)) continue;
       let keys: string[];
       try {
         keys = checkMergeTable(this.base, name);
@@ -323,10 +308,8 @@ export class WorkspaceImage {
           .get(name)!.table_id;
         const model = this.document.tables.find((table) => table.id === logical);
         if (!model || model.attributes.DB || !isDeepStrictEqual(primaryKey(model), keys)) continue;
+        const keyFunction = 'xtea_workspace_key_' + this.#evaluatorChecked.size;
         this.#evaluatorChecked.add(name);
-        const related = foreignTables.has(name.toLowerCase());
-        if (!related) this.#checked.add(name);
-        const keyFunction = 'xtea_workspace_key_' + counterIndex++;
         const char = keys.map(
           (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
         );
@@ -336,7 +319,7 @@ export class WorkspaceImage {
         for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
           const trigger = keyFunction + '_' + op;
           this.#triggers.add(trigger);
-          if (this.#business.has(name)) this.#counterTables.set(trigger, name);
+          this.#counterTriggers.set(trigger, { table: name, keys, keyFunction });
           const log = (source: string, count: number) =>
             'INSERT INTO workspace_counts VALUES (' +
             "'" +
@@ -361,9 +344,8 @@ export class WorkspaceImage {
               ' END',
           );
         }
-      } else if (!foreignTables.has(name.toLowerCase())) {
-        this.#checked.add(name);
       }
+      if (!related) this.#checked.add(name);
     }
   }
 
@@ -379,49 +361,16 @@ export class WorkspaceImage {
     )
       return constants.SQLITE_OK;
     if (
-      !source &&
-      schema === 'main' &&
-      table === this.#generatedEvaluatorTarget &&
-      table &&
-      this.#evaluatorChecked.has(table)
-    )
-      return constants.SQLITE_OK;
-    // The host's append must reach the audit trigger. The trigger itself
-    // does not inherit this write permission.
-    if (
-      code === constants.SQLITE_INSERT &&
-      schema === 'main' &&
-      table === 'xtea_app_history' &&
-      !source
-    )
-      return constants.SQLITE_OK;
-    if (
       (table === 'xtea_app_history' && code !== constants.SQLITE_INSERT) ||
       (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
     )
       return constants.SQLITE_DENY;
-    return !source && schema === 'main' && table && this.#checked.has(table)
+    return !source &&
+      schema === 'main' &&
+      table &&
+      (this.#checked.has(table) || table === this.#generatedEvaluatorTarget)
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
-  }
-
-  #runGeneratedEvaluatorWrite<T>(tableId: string, run: () => T): T {
-    this.#assertTransaction();
-    if (this.#generatedEvaluatorTarget)
-      throw new Error('Nested generated workspace Evaluator writes are not supported.');
-    const physical = physicalTable(this.local, this.identity.definitionId, tableId);
-    if (!this.#evaluatorChecked.has(physical))
-      throw new Error('Unsupported generated workspace Evaluator write for ' + physical);
-    const previousFull = this.#full;
-    this.#full = true;
-    this.#generatedEvaluatorTarget = physical;
-    try {
-      const result = run();
-      if (result === -1) this.#full = previousFull;
-      return result;
-    } finally {
-      this.#generatedEvaluatorTarget = undefined;
-    }
   }
 
   view(assertActive: () => void): SqliteWorkspaceView {
@@ -435,134 +384,106 @@ export class WorkspaceImage {
       check();
       return this.execute(command);
     };
-    let view!: SqliteWorkspaceView;
-    const boundedOperatorRead: WorkspaceBoundedOperatorRead = (sql, run) => {
+    const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
       check();
-      const previous = this.#trackingBoundedRead;
-      this.#trackingBoundedRead = true;
+      const mark = this.local
+        .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+        .get()!.n!;
       try {
-        view.prepare(sql);
-        return run();
+        return operation();
       } finally {
-        this.#trackingBoundedRead = previous;
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
       }
     };
-    const recordVersionRead: WorkspaceRecordVersionRead = (tableId, key, run) => {
-      check();
-      this.#versionReads.set(JSON.stringify([tableId, key]), { tableId, key });
-      const previous = this.#trackingVersionRead;
-      this.#trackingVersionRead = true;
-      try {
-        return run();
-      } finally {
-        this.#trackingVersionRead = previous;
-      }
-    };
-    view = borrowedDatabase(
-      (policy, operation, untracked, sql) => {
+    const view = borrowedDatabase(
+      (policy, operation, untracked) => {
         if (initialized) {
           check();
-          if (
-            untracked &&
-            (sql === undefined || /^\s*PRAGMA\s+(?:page_count|page_size)\b/i.test(sql)) &&
-            !this.#trackingBoundedRead
-          ) {
-            this.#full = true;
-          }
+          if (untracked) this.#full = true;
         }
-        const previousTracking = this.#trackingUntrackedSql;
-        const previousSql = this.#currentUntrackedSql;
-        this.#trackingUntrackedSql = initialized && untracked && sql !== undefined;
-        this.#currentUntrackedSql = sql;
-        try {
-          return withSqlPolicy(
-            this.local,
-            (code, a, b, schema, source) => {
-              const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
-              if (this.#trackingUntrackedSql && code === constants.SQLITE_READ) {
-                const counterRowRead = !!source && this.#counterTables.get(source) === a;
-                if (!(isValuesInsert(this.#currentUntrackedSql) && (!source || counterRowRead))) {
-                  if (a === 'xtea_app_versions') {
-                    if (!this.#trackingVersionRead) this.#full = true;
-                  } else if ((schema === 'main' || schema === null) && a)
-                    this.#untrackedReadTables.add(a);
-                  else if (schema !== 'temp') this.#full = true;
-                }
-              }
-              if (code === constants.SQLITE_PRAGMA) {
-                if (
-                  ![
-                    'table_info',
-                    'table_xinfo',
-                    'index_list',
-                    'index_info',
-                    'database_list',
-                    'function_list', // fixed TableOperator construction metadata probe
-                    'page_count',
-                    'page_size',
-                    'table_list',
-                    'data_version',
-                  ].includes(a ?? '')
-                )
-                  return deny;
-                if (
-                  b !== null &&
-                  [
-                    'page_count',
-                    'page_size',
-                    'database_list',
-                    'table_list',
-                    'data_version',
-                  ].includes(a!)
-                )
-                  return deny;
-              } else if (
+        return withSqlPolicy(
+          this.local,
+          (code, a, b, schema, source) => {
+            const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
+            if (code === constants.SQLITE_PRAGMA) {
+              if (
                 ![
-                  constants.SQLITE_SELECT,
-                  constants.SQLITE_READ,
-                  constants.SQLITE_FUNCTION,
-                  constants.SQLITE_SAVEPOINT,
-                  constants.SQLITE_INSERT,
-                  constants.SQLITE_UPDATE,
-                  constants.SQLITE_DELETE,
-                  constants.SQLITE_RECURSIVE,
-                ].includes(code)
+                  'table_info',
+                  'table_xinfo',
+                  'index_list',
+                  'index_info',
+                  'database_list',
+                  'function_list', // fixed TableOperator construction metadata probe
+                  'page_count',
+                  'page_size',
+                  'table_list',
+                  'data_version',
+                ].includes(a ?? '')
               )
                 return deny;
               if (
-                a === receiptsTable ||
-                (schema === 'temp' && (!source || !this.#triggers.has(source)))
+                b !== null &&
+                ['page_count', 'page_size', 'database_list', 'table_list', 'data_version'].includes(
+                  a!,
+                )
               )
                 return deny;
-              if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
-              // The port already verified this exact internal counter trigger.
-              // It is not a business-side trigger write subject to guest SQL policy.
-              if (
-                code === constants.SQLITE_INSERT &&
+            } else if (
+              ![
+                constants.SQLITE_SELECT,
+                constants.SQLITE_READ,
+                constants.SQLITE_FUNCTION,
+                constants.SQLITE_SAVEPOINT,
+                constants.SQLITE_INSERT,
+                constants.SQLITE_UPDATE,
+                constants.SQLITE_DELETE,
+                constants.SQLITE_RECURSIVE,
+              ].includes(code)
+            )
+              return deny;
+            if (
+              a === receiptsTable ||
+              (schema === 'temp' && (!source || !this.#triggers.has(source)))
+            )
+              return deny;
+            if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
+            const counter = source ? this.#counterTriggers.get(source) : undefined;
+            if (
+              counter &&
+              ((code === constants.SQLITE_INSERT &&
                 schema === 'temp' &&
-                a === 'workspace_counts' &&
-                source &&
-                this.#triggers.has(source)
-              )
-                return ok;
-              return policy?.(code, a, b, schema, source) ?? ok;
-            },
-            () => operation(this.local),
-          );
-        } finally {
-          this.#trackingUntrackedSql = previousTracking;
-          this.#currentUntrackedSql = previousSql;
-        }
+                a === 'workspace_counts') ||
+                (code === constants.SQLITE_FUNCTION && b === counter.keyFunction) ||
+                (code === constants.SQLITE_READ &&
+                  schema === 'main' &&
+                  a === counter.table &&
+                  counter.keys.includes(b ?? '')))
+            )
+              return ok;
+            return policy?.(code, a, b, schema, source) ?? ok;
+          },
+          () => operation(this.local),
+        );
       },
       {
         execute,
         [trackedOperator]: execute,
-        [generatedEvaluatorWrite]: <T>(tableId: string, run: () => T): T => {
+        [generatedEvaluatorWrite]: <T>(tableId: string, run: () => T) => {
           check();
-          return this.#runGeneratedEvaluatorWrite(tableId, run);
+          if (this.#generatedEvaluatorTarget)
+            throw new Error('Nested generated workspace Evaluator writes are not supported.');
+          const physical = physicalTable(this.local, this.identity.definitionId, tableId);
+          if (!this.#evaluatorChecked.has(physical))
+            throw new Error('Unsupported generated workspace Evaluator write for ' + physical);
+          this.#full = true;
+          this.#generatedEvaluatorTarget = physical;
+          try {
+            return run();
+          } finally {
+            this.#generatedEvaluatorTarget = undefined;
+          }
         },
-        [workspaceBoundedOperatorRead]: boundedOperatorRead,
-        [workspaceRecordVersionRead]: recordVersionRead,
+        withUncountedWorkspaceAccounting,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
           check();
           this.scope(op, name);
@@ -610,9 +531,7 @@ export class WorkspaceImage {
         : execute();
       // A rejection can depend on a row outside the authored predicate (e.g.
       // a uniqueness collision). Do not claim single-table predicate evidence.
-      if (result === -1) {
-        this.#full = true;
-      }
+      if (result === -1) this.#full = true;
       return result;
     } catch (error) {
       this.#full = true;
@@ -620,17 +539,36 @@ export class WorkspaceImage {
     } finally {
       // Raw SQL, subqueries and other multi-source operations may observe a missing row or
       // a predicate in another table, including through the bounded child reader.
-      if (!observed) {
-        this.#full = true;
-      }
+      if (!observed) this.#full = true;
     }
   }
 
   scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
-    const keyword = { savepoint: 'SAVEPOINT', release: 'RELEASE', 'rollback-to': 'ROLLBACK TO' }[
-      operation
-    ];
-    this.local.exec(keyword + ' ' + q('scope_' + name));
+    const key = 'scope_' + name;
+    if (operation === 'savepoint') {
+      const scope = this.openScope();
+      try {
+        this.local.exec('SAVEPOINT ' + q(key));
+        this.#savepointScopes.set(name, { scope, aborting: false });
+      } catch (error) {
+        scope.abort();
+        throw error;
+      }
+      return;
+    }
+    if (operation === 'rollback-to') {
+      this.local.exec('ROLLBACK TO ' + q(key));
+      const scope = this.#savepointScopes.get(name);
+      if (scope) scope.aborting = true;
+      return;
+    }
+    this.local.exec('RELEASE ' + q(key));
+    const scope = this.#savepointScopes.get(name);
+    if (scope) {
+      this.#savepointScopes.delete(name);
+      if (scope.aborting) scope.scope.abort();
+      else scope.scope.finish();
+    }
   }
 
   trial<T>(probe: (db: DatabaseSync) => T) {
@@ -662,7 +600,7 @@ export class WorkspaceImage {
     const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
     for (const { name } of metadata) {
       const table = String(name);
-      if (table === receiptsTable) continue;
+      if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
       if (
         !this.#full &&
         (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))
@@ -670,14 +608,6 @@ export class WorkspaceImage {
         continue;
       same(scan(this.base, table), scan(main, table), 'Workspace dependency changed in ' + table);
     }
-    if (!this.#full)
-      for (const table of this.#untrackedReadTables)
-        if (this.#business.has(table) || table === 'xtea_app_history')
-          same(
-            scan(this.base, table),
-            scan(main, table),
-            'Workspace dependency changed in ' + table,
-          );
     for (const predicate of this.#predicates) {
       same(
         selection(this.base, this.identity.definitionId, predicate),
@@ -696,12 +626,6 @@ export class WorkspaceImage {
       if (before !== row.token)
         same(before, liveVersion.get(...key)?.token, 'Workspace write target changed.');
     }
-    for (const { tableId, key } of this.#versionReads.values())
-      same(
-        baseVersion.get(this.identity.definitionId, tableId, key)?.token,
-        liveVersion.get(this.identity.definitionId, tableId, key)?.token,
-        'Workspace version dependency changed.',
-      );
   }
 
   currentOffer(main: DatabaseSync, tableId: string, key: RecordValues) {
@@ -732,74 +656,57 @@ export class WorkspaceImage {
       throw new Error('Unsupported workspace numbering schema for ' + physical);
   }
 
-  /** Keep committed autonomous effects out of the manual changeset and counts. */
-  mirrorCommittedChanges(replay: (copies: readonly DatabaseSync[]) => void) {
+  /** Keep autonomous journal effects out of the manual changeset and counts.
+   * The caller owns the main writer lease and supplies only its new events. */
+  openScope() {
+    const scope = {
+      segments: this.#segments.length,
+      changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      restorers: [] as (() => void)[],
+    };
+    this.#scopes.push(scope);
+    let settled = false;
+    const close = (abort: boolean) => {
+      if (settled) return;
+      if (this.#scopes.at(-1) !== scope) throw new Error('Workspace scopes closed out of order.');
+      this.#scopes.pop();
+      settled = true;
+      if (!abort || !scope.restorers.length) return;
+      this.#segments.length = scope.segments;
+      if (scope.changeset.length) this.#segments.push(scope.changeset);
+      for (const restore of scope.restorers) {
+        const mark = this.local
+          .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+          .get()!.n!;
+        restore();
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      }
+      this.#changes.close();
+      this.#changes = this.local.createSession();
+    };
+    return { finish: () => close(false), abort: () => close(true) };
+  }
+
+  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void, restore?: () => void) {
     this.#assertTransaction();
-    if (this.#full)
-      throw new DependencyConflict('Independent workspace write changed an untracked dependency.');
-    const readTables = [...this.#untrackedReadTables].map((table) => ({
-      table,
-      rows: scan(this.base, table),
-    }));
-    const predicates = this.#predicates.map((predicate) => ({
-      predicate,
-      rows: selection(this.base, this.identity.definitionId, predicate),
-    }));
-    const beforeVersion = this.base.prepare(versionSql);
-    const versions = [...this.#versionReads.values()].map(({ tableId, key }) => ({
-      tableId,
-      key,
-      token: beforeVersion.get(this.identity.definitionId, tableId, key)?.token,
-    }));
     const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
     if (delta.length) this.#segments.push(delta);
     const mark = this.local
       .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
       .get()!.n!;
-    const savepoint = 'workspace_mirror_' + randomUUID().replaceAll('-', '');
-    const copies = [this.base, this.local] as const;
-    const opened: DatabaseSync[] = [];
     try {
-      for (const copy of copies) {
-        copy.exec('SAVEPOINT ' + q(savepoint));
-        opened.push(copy);
-      }
-      replay(copies);
-      if (
-        readTables.some(
-          ({ table, rows: previous }) => !isDeepStrictEqual(previous, scan(this.base, table)),
-        )
-      )
-        throw new DependencyConflict('Independent workspace write changed a SQL dependency.');
-      if (
-        predicates.some(
-          ({ predicate, rows: previous }) =>
-            !isDeepStrictEqual(
-              previous,
-              selection(this.base, this.identity.definitionId, predicate),
-            ),
-        )
-      )
-        throw new DependencyConflict('Independent workspace write changed a predicate dependency.');
-      const afterVersion = this.base.prepare(versionSql);
-      if (
-        versions.some(
-          ({ tableId, key, token }) =>
-            token !== afterVersion.get(this.identity.definitionId, tableId, key)?.token,
-        )
-      )
-        throw new DependencyConflict('Independent workspace write changed a version dependency.');
-      for (const copy of copies) copy.exec('RELEASE ' + q(savepoint));
+      replay([this.base, this.local]);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
-    } catch (error) {
-      for (const copy of opened.reverse()) {
-        try {
-          copy.exec('ROLLBACK TO ' + q(savepoint) + '; RELEASE ' + q(savepoint));
-        } catch {}
-      }
-      if (!(error instanceof DependencyConflict)) this.#full = true;
-      throw error;
+      if (restore)
+        for (const scope of this.#scopes) {
+          let restored = false;
+          scope.restorers.push(() => {
+            if (restored) return;
+            restore();
+            restored = true;
+          });
+        }
     } finally {
       this.#changes = this.local.createSession();
     }
@@ -820,8 +727,6 @@ export class WorkspaceImage {
     const audits = (db: DatabaseSync) =>
       Number(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
     const auditRows = audits(this.local) - audits(this.base);
-    if (auditRows && !this.#checked.has('xtea_app_history'))
-      throw new Error('Unsupported workspace merge schema for xtea_app_history');
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
     return {
       deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],
