@@ -164,6 +164,7 @@ export class WorkspaceExecution {
       | 'assertAggregateOffer'
       | 'independentOperators'
       | 'reserveBatchNumbers'
+      | 'getNextNumber'
       | 'setSystemVariant'
     > & { hostActor?: string },
 

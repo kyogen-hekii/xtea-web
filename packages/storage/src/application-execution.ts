@@ -926,6 +926,7 @@ export type BorrowedXf000Options = Readonly<{
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
+  getNextNumber?: (numberId: unknown) => string;
   setSystemVariant?: (id: unknown, value: unknown) => null;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
@@ -5753,7 +5754,11 @@ export class BorrowedXf000Execution {
         )
         .map(([method]) => method),
     );
-    const sessionMethods = [...borrowedSessionMethods, ...remoteControls];
+    const sessionMethods = [
+      ...borrowedSessionMethods,
+      ...remoteControls,
+      ...(this.#options.getNextNumber ? ['getNextNumber'] : []),
+    ];
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
@@ -5771,6 +5776,14 @@ export class BorrowedXf000Execution {
             )
               throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
             return wire(this.#options.setSystemVariant(args[0], args[1]));
+          }
+          if (name === 'getNextNumber' && this.#options.getNextNumber) {
+            return wire(
+              this.#manual(frame, (view) => {
+                authorizeConnection(view);
+                return this.#options.getNextNumber!(args[0]);
+              }),
+            );
           }
           if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
-import { automaticNumbers, automaticNumberTargets } from './application-numbering';
+import {
+  automaticNumbers,
+  automaticNumberTargets,
+  getNextNumber as reserveNextNumber,
+  numberingTarget,
+} from './application-numbering';
 import { bindTransactionGuard } from './connection-authorization';
 import {
   mirrorWorkspaceReservation,
@@ -373,6 +378,38 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         },
       );
       return result;
+    });
+  }
+
+  getNextNumber(use: WorkspaceUse, numberId: unknown, authorize: () => void) {
+    const state = this.#owned(use);
+    if (!state) throw new Error('Numbering requires a current workspace use-right.');
+    const image = state.image!;
+    using db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
+    bindTransactionGuard(db, authorize);
+    return transaction(db, true, () => {
+      authorize();
+      recoverNumbering(db);
+      const document = applicationFor(db, state.identity);
+      bindCredentialSqlPolicy(db, document, state.runtime);
+      image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
+      const before = preflightWorkspaceReservation(
+        db,
+        [image.base, image.local],
+        [numberingTarget(db, document, numberId)],
+      );
+      const value = reserveNextNumber(db, document, numberId);
+      let through: number | undefined;
+      image.mirrorReservation(
+        (copies) => {
+          through = mirrorWorkspaceReservation(db, copies, before, 'number');
+        },
+        () => {
+          if (through === undefined) throw new Error('Numbering reservation was not mirrored.');
+          mirrorWorkspaceReservation(this.#main, [image.local], before, 'number', through);
+        },
+      );
+      return value;
     });
   }
 

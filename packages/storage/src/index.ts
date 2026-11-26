@@ -2475,6 +2475,7 @@ export class ProjectStore {
           coordinator,
           reserveBatchNumbers: (functionId) =>
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
+          getNextNumber: (numberId) => registration.getNextNumber(numberId, authorizeWorkspace),
           setSystemVariant: (id, value) =>
             registration.setSystemVariant(id, value, authorizeWorkspace),
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
@@ -3942,6 +3943,7 @@ export class ProjectStore {
             document,
             coordinator: registration.coordinator,
             parent,
+            getNextNumber: (numberId) => registration.getNextNumber(numberId, authorizeChild),
             hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
             reports: true,
             consoleClock: {

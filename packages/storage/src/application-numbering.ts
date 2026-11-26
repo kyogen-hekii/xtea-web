@@ -54,7 +54,7 @@ export function formatNextNumber(state: NumberState) {
   return driverPromptTrim(state.TXPREFIX) + text + check;
 }
 
-function target(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
+export function numberingTarget(db: DatabaseSync, document: ModelDocument, numberId: unknown) {
   const table = document.tables.find((table) => table.id === document.attributes.NumberingTable);
   if (!table) throw new StorageError('NumberingTableの定義を確認してください。', 422);
   assertMainWrite(db, document.id, table, 'NumberingTable');
@@ -96,7 +96,7 @@ export function getNextNumber(
   try {
     return reserveNumber(
       db,
-      target(db, document, numberId),
+      numberingTarget(db, document, numberId),
       (state) => {
         const result = formatNextNumber(state);
         const width = Number(state.NRNUMDIGIT);
@@ -126,7 +126,7 @@ export function setNextNumber(
 ): null {
   assertOfferAllowsIndependentWrite(db);
   const next = integer(value, '次の番号');
-  return reserveNumber(db, target(db, document, numberId), (state) => {
+  return reserveNumber(db, numberingTarget(db, document, numberId), (state) => {
     validState(state);
     return {
       state: {
@@ -151,7 +151,7 @@ export function automaticNumberTargets(
   document: ModelDocument,
   table: ModelTable,
 ) {
-  return Array.from(automaticNumberFields(table), ({ id }) => target(db, document, id));
+  return Array.from(automaticNumberFields(table), ({ id }) => numberingTarget(db, document, id));
 }
 
 export function automaticNumbers(
