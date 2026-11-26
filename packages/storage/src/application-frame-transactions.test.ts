@@ -1935,6 +1935,129 @@ test('XF310 CHECK roots-OFF retains the legacy child settlement behavior until s
   }
 });
 
+test('retained XF310 CHECK self-writes advance the save baseline but later external edits stay stale', async () => {
+  const prefix = 'CheckSelfWriteSave';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkSelfWrite')!=='done'){
+              session.setAttribute('checkSelfWrite','done');
+              var op=instance.createTableOperator('Update','${prefix}_PROJECT');
+              op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
+              op.setValueOf('TITLE','CHECK self-write');
+              if(op.execute()!==1) throw Error('CHECK header update failed');
+            }`,
+          'BU',
+          'AR()',
+        ),
+      );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const headerRevisionBeforeCheck = f.dialog(state).snapshot.header.revision;
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
+    expect(f.dialog(checked).message).toBe('入力内容を確認しました。まだ保存していません。');
+    const checkedHeader = f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
+      TENANT: '2026',
+      CODE: 'A',
+    });
+    expect(checkedHeader.values[prefix + '_PROJECT.TITLE']).toBe('CHECK self-write');
+    expect(checkedHeader.revision).not.toBe(headerRevisionBeforeCheck);
+    expect(f.dialog(checked).snapshot.header.revision).toBe(checkedHeader.revision);
+
+    const saved = await f.reply(checked, {
+      action: 'save',
+      aggregate: f.input(checked, 'saved after CHECK'),
+    });
+    expect(saved.status, saved.error).toBe('completed');
+    expect(
+      f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', checkedHeader.key).values[
+        prefix + '_PROJECT.TITLE'
+      ],
+    ).toBe('saved after CHECK');
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
+test('retained XF310 CHECK save still rejects a concurrent header update', async () => {
+  const prefix = 'CheckSelfWriteConcurrent';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkSelfWrite')!=='done'){
+              session.setAttribute('checkSelfWrite','done');
+              var op=instance.createTableOperator('Update','${prefix}_PROJECT');
+              op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
+              op.setValueOf('TITLE','CHECK self-write');
+              if(op.execute()!==1) throw Error('CHECK header update failed');
+            }`,
+          'BU',
+          'AR()',
+        ),
+      );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
+    expect(f.dialog(checked).message).toBe('入力内容を確認しました。まだ保存していません。');
+    const ownerWrite = f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
+      TENANT: '2026',
+      CODE: 'A',
+    });
+    expect(ownerWrite.values[prefix + '_PROJECT.TITLE']).toBe('CHECK self-write');
+    f.store.writeApplicationRecord(
+      f.id,
+      prefix + '_PROJECT_EDIT',
+      'update',
+      {
+        definitionRevision: 1,
+        key: ownerWrite.key,
+        revision: ownerWrite.revision,
+        values: { TITLE: 'concurrent edit' },
+      },
+      'concurrent-tab',
+    );
+    const concurrent = f.store.applicationRecord(
+      f.id,
+      prefix + '_PROJECT_EDIT',
+      ownerWrite.key,
+      'concurrent-tab',
+    );
+    expect(concurrent.values[prefix + '_PROJECT.TITLE']).toBe('concurrent edit');
+    expect(f.raw().tables[0]).toMatchObject([{ TITLE: 'concurrent edit' }]);
+    const rejected = await f.reply(checked, {
+      action: 'save',
+      aggregate: f.input(checked, 'save after concurrent edit'),
+    });
+    expect(rejected.status, rejected.error).toBe('waiting');
+    expect(rejected.checkpointConflict?.message).toContain('Not committed; pending work retained');
+    expect(f.raw().tables[0]).toMatchObject([{ TITLE: 'concurrent edit' }]);
+    expect(
+      f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', ownerWrite.key, 'concurrent-tab')
+        .revision,
+    ).toBe(concurrent.revision);
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
 test.each([false, true])(
   'retained XF310 CHECK keeps real owner writes across readback and child rollback (child rollback=%s)',
   async (childRollback) => {

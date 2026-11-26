@@ -8291,7 +8291,7 @@ export class AggregateFrame {
   /** Immutable DB snapshot, trusted user input and current guest values are separate. */
   readonly offer: AppAggregate;
   readonly accepted: AppAggregate;
-  readonly membership: string | undefined;
+  membership: string | undefined;
   private pendingRowPreview?: {
     row: NonNullable<ExecutionReply['row']>;
     initial: boolean;
@@ -8434,6 +8434,42 @@ export class AggregateFrame {
     // closure/lexical state) is still coherent with the unchanged calculations.
     if (pending.initial) this.rowPreviews.get(rowId)!.version = version;
     this.pendingRowPreview = undefined;
+  }
+  rebaseCheckOwnerState() {
+    const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
+    const headerRevision = record(
+      this.db,
+      document,
+      headerTable,
+      rawRecord(this.db, document, headerTable, this.snapshot.header.key, fn),
+    ).revision;
+    const rowRevisions = this.snapshot.rows.map(
+      (row) =>
+        record(
+          this.db,
+          document,
+          table,
+          rawRecord(this.db, document, table, row.key, detailFunction(fn, detail)),
+        ).revision,
+    );
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          this.snapshot.definitionRevision,
+          fn.id,
+          detail.id,
+          headerRevision,
+          this.snapshot.rows.map((row, index) => [row.key, rowRevisions[index]]),
+        ]),
+      )
+      .digest('hex');
+    for (const aggregate of [this.snapshot, this.offer, this.accepted]) {
+      aggregate.header.revision = headerRevision;
+      for (let index = 0; index < rowRevisions.length; index++)
+        aggregate.rows[index]!.revision = rowRevisions[index]!;
+      aggregate.revision = revision;
+    }
+    this.membership = aggregateMembership(this.db, this.functionId, this.snapshot.header.values);
   }
   refreshOffer() {
     this.rules.projectOffer(() => this.refreshProjectedFields());
@@ -9027,6 +9063,7 @@ export class AggregateFrame {
     if (!removal && input.rows.some((row) => row.operation === 'delete'))
       throw terminalHostError(new Error('Unported retained CHECK removal.'));
     const accepted = removal?.accepted ?? structuredClone(this.accepted);
+    const writesBefore = aggregateSqlChanges(this.db);
     deferRecovery(() => this.retainWriteOffer(accepted, true, false));
     await runRuleStepsAsync(
       this.rules,
@@ -9043,8 +9080,10 @@ export class AggregateFrame {
         undefined,
         undefined,
         removal,
+        true,
       ),
     );
+    if (aggregateSqlChanges(this.db) !== writesBefore) this.rebaseCheckOwnerState();
   }
 
   /** Admit the whole embedded intent before the first BD or checkpoint.
@@ -10387,6 +10426,7 @@ function* aggregateWriteSteps(
   turn?: RemovalTurn,
   nativeWrite?: RetainedAggregateWriteTurn,
   retainedRemoval?: RetainedRemovalCheck,
+  rebaseCheckWrites = false,
 ): ReturnType<typeof aggregateWritePass> {
   function* ordinaryPass() {
     let numbering = checkOnly ? aggregateCheckNumbering(db) : undefined;
@@ -10410,6 +10450,7 @@ function* aggregateWriteSteps(
         rollbackConstraint,
         nativeWrite,
         retainedRemoval,
+        rebaseCheckWrites,
       );
     } catch (error) {
       throw numbering?.preferRestoreFailure(error) ?? error;
@@ -10562,9 +10603,11 @@ function* aggregateWritePass(
   rollbackConstraint?: (error: Error) => void,
   nativeWrite?: RetainedAggregateWriteTurn,
   retainedRemoval?: RetainedRemovalCheck,
+  rebaseCheckWrites = false,
 ): RuleSteps<AggregateWriteResult> {
   const ctx = aggregateContext(db, functionId);
   const { document, revision, fn, table, headerTable, detail } = ctx;
+  const checkWritesBefore = rebaseCheckWrites ? aggregateSqlChanges(db) : undefined;
   assertMainWrite(db, document.id, headerTable, fn.type);
   if (input.rows.length) assertMainWrite(db, document.id, table, fn.type);
   if (!retainedRemoval && input.rows.some((row) => row.operation === 'delete'))
@@ -11141,7 +11184,11 @@ function* aggregateWritePass(
   // The fault's shared rollback may have rewound the offer. The closing
   // CHECK still validates keys, but will neither re-offer nor persist it.
   if (retainedRemoval) retainedRemoval.assertSameWriter();
-  else if (!checkHeaderFailed && !writeReferenceRewound) assertAggregateFresh(db, frame);
+  else if (!checkHeaderFailed && !writeReferenceRewound) {
+    if (checkWritesBefore !== undefined && aggregateSqlChanges(db) !== checkWritesBefore)
+      frame.rebaseCheckOwnerState();
+    assertAggregateFresh(db, frame);
+  }
   try {
     validateAggregateKeys(db, document, header, prepared, rules);
   } catch (error) {
