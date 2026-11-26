@@ -240,24 +240,40 @@ for (const child of [false, true]) {
             rows: { values: Record<string, unknown> }[];
           }
         | undefined;
-      // Observe the committed SAVE from a separate tab, not the editor's
-      // existing Session image. Keep the same projected field/row checks.
-      const observerTab = randomUUID();
-      await expect
-        .poll(async () => {
-          const response = await page.request.post(base + '/execute/UX_BATCH/aggregate', {
-            headers: { 'X-Xtea-Tab': observerTab },
-            data: { TENANT: '2026', CODE: 'A' },
-          });
-          saved = await response.json();
-          return response.status();
-        })
-        .toBe(200);
-      if (!saved) throw Error('Missing saved aggregate');
-      expect(saved.header.values['UX_PROJECT.TITLE']).toBe('computed header');
-      expect(
-        saved.rows.map((row: { values: Record<string, unknown> }) => row.values['UX_TASK.LABEL']),
-      ).toEqual(['computed row', 'continuously typed text']);
+      // Check the original Session first; a separate tab also observes the
+      // committed SAVE rather than only the editor's local draft.
+      const observe = async (tab?: string) => {
+        await expect
+          .poll(async () => {
+            const response = await page.request.post(base + '/execute/UX_BATCH/aggregate', {
+              ...(tab && { headers: { 'X-Xtea-Tab': tab } }),
+              data: { TENANT: '2026', CODE: 'A' },
+            });
+            saved = await response.json();
+            return response.status();
+          })
+          .toBe(200);
+        if (!saved) throw Error('Missing saved aggregate');
+        expect(saved.header.values['UX_PROJECT.TITLE']).toBe('computed header');
+        expect(
+          saved.rows.map((row: { values: Record<string, unknown> }) => row.values['UX_TASK.LABEL']),
+        ).toEqual(['computed row', 'continuously typed text']);
+      };
+      const editorTab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
+      expect(editorTab).toBeTruthy();
+      if (!child && process.env.XTEA_S12_FORCE_HOST === '1') {
+        // SAVE reopened a new retained editor; release its wait before asking
+        // the same Session to perform the independent read.
+        await expect(editor).toBeVisible();
+        const closed = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/reply') && response.request().postDataJSON().cancel === true,
+        );
+        await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+        expect((await (await closed).json()).status).toBe('completed');
+      }
+      await observe(editorTab!);
+      await observe(randomUUID());
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);

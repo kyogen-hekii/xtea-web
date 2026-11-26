@@ -699,11 +699,20 @@ type SelectionQuery = Omit<
   'readSnapshot' | 'initialFilters' | 'parameters' | 'pagedRead'
 >;
 type BorrowedSelectionReply =
-  | { action: 'search'; operationId: string; query: SelectionQuery; deferAuto?: boolean }
+  | {
+      action: 'search';
+      operationId: string;
+      query: SelectionQuery;
+      deferAuto?: boolean;
+      selections?: NonNullable<ExecutionReply['selections']>;
+    }
+  | { action: 'rows'; rows: NonNullable<ExecutionReply['selections']> }
+  | { action: 'null' }
   | { action: 'select'; key: RecordValues; revision: string }
   | { action: 'batchSelect'; delta: NonNullable<ExecutionReply['selectionDelta']> }
+  | { action: 'batchSelection'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
-  | { action: 'close' };
+  | { action: 'close'; menu?: boolean };
 
 type BorrowedBatchRegistration = Readonly<{
   presentMain?: boolean;
@@ -723,6 +732,8 @@ type BorrowedSelectionTurn = Readonly<{
   scopedReadRefusal?: string;
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
+  query?: SelectionQuery;
+  selected?: NonNullable<ExecutionReply['selections']>;
   batchMain?: { query?: SelectionQuery; selected: NonNullable<ExecutionReply['selections']> };
   message?: string;
   diagnostic?: string;
@@ -4296,13 +4307,22 @@ export class BorrowedXf000Execution {
         if (message !== undefined) rules.removeMapKeys('parmMap', ['INITIAL_MESSAGE']);
       }
       const queryKey = ({
-        offset: _offset,
-        more: _more,
-        readAll: _readAll,
         search = '',
+        sort = '',
         direction = 'asc',
-        ...query
-      }: SelectionQuery) => ({ ...query, search, direction });
+        filters: queryFilters,
+        reverseOrder = false,
+      }: SelectionQuery) => {
+        let normalizedFilters: unknown;
+        try {
+          normalizedFilters = { ...metadata.filterDefaults, ...JSON.parse(queryFilters || '{}') };
+        } catch {
+          // Let ordinary search admission diagnose malformed JSON; it cannot
+          // match the last valid continuation's normalized query.
+          normalizedFilters = queryFilters;
+        }
+        return { reverseOrder, search, sort, direction, filters: normalizedFilters };
+      };
       const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
       const search = async (query: SelectionQuery) => {
@@ -4322,6 +4342,7 @@ export class BorrowedXf000Execution {
             !page?.hasMore ||
             query.offset !== nextOffset ||
             !lastQuery ||
+            (lastQuery.refresh !== undefined && query.refresh !== lastQuery.refresh) ||
             !isDeepStrictEqual(queryKey(query), queryKey(lastQuery))
           ) {
             diagnostic = '続きの読取位置が変わりました。再検索してください。';
@@ -4420,9 +4441,10 @@ export class BorrowedXf000Execution {
       const retainedBatchMain = batch?.presentMain === true;
       let deferAuto = false;
       let selected: AppRecord[] = [];
+      let navigation: BatchNavigation | undefined;
       let displayOffset = 0;
       for (;;) {
-        if (batch) selected = selected.filter(liveOffer);
+        if (batch || mode === 'multiple') selected = selected.filter(liveOffer);
         let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
         // XF110:1098–1118 waits for the next block within selectRowsAndList,
         // even with Map99. Only the completed read reaches the first-show guard.
@@ -4434,6 +4456,9 @@ export class BorrowedXf000Execution {
           !!page?.hasMore &&
           (!retainedBatchMain || hidden || snapshot().returnMap.RETURN_CODE === '99');
         offers.clear();
+        if (firstReadMore && mode === 'multiple' && this.#options.retainInitialSelectionFault)
+          for (const row of page?.records ?? [])
+            if (liveOffer(row)) offers.set(rowKey(row.key), row);
         if (!firstReadMore) {
           const maps = snapshot(!xf100 || !this.#options.retainInitialSelectionFault);
           if (!initialReadFault && !canPresent(maps)) return maps;
@@ -4445,7 +4470,12 @@ export class BorrowedXf000Execution {
             page?.records.length === 1 &&
             !page.hasMore
           ) {
-            const row = offers.get(rowKey(page.records[0]!.key));
+            const readRow = page.records[0]!;
+            // Native automatic selection consumes the row produced by this read
+            // before accepting any browser input. AR may have updated its version.
+            if (!deferAuto && this.#options.retainInitialSelectionFault)
+              return await close(readRow);
+            const row = offers.get(rowKey(readRow.key));
             if (row && !deferAuto) return await close(row);
             if (row) autoSelection = { key: row.key, revision: row.revision };
           }
@@ -4484,12 +4514,14 @@ export class BorrowedXf000Execution {
                   selected: selected.map(({ key, revision }) => ({ key, revision })),
                 },
               }),
+              query: lastQuery,
+              selected: selected.map(({ key, revision }) => ({ key, revision })),
               message,
               diagnostic,
               scopedReadRefusal,
               autoSelection,
               selectable:
-                !firstReadMore && (mode === 'single' || mode === 'detail' || batch)
+                (!firstReadMore || mode === 'multiple') && (mode !== 'none' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
                   : [],
             }),
@@ -4506,7 +4538,37 @@ export class BorrowedXf000Execution {
         }
         const resumed = coordinator.resume(frame.owner, waiting);
         if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
-        if (initialReadFault || reply.action === 'close') return await close();
+        if (initialReadFault || reply.action === 'close') {
+          if (reply.action === 'close' && reply.menu) rules.routeReturnTo('MENU');
+          return await close();
+        }
+        if (reply.action === 'rows' || reply.action === 'null') {
+          const table = document.tables.find((table) => table.id === fn.table)!;
+          if (reply.action === 'null') {
+            rules.mergeReturnMap(nullSelectionReturn(document, fn, table));
+            return await close();
+          }
+          const picked = [...offers.values()].filter((row) =>
+            reply.rows.some(
+              (item) =>
+                row.revision === item.revision &&
+                rowKey(row.key) === rowKey(item.key) &&
+                liveOffer(item),
+            ),
+          );
+          if (!picked.length || picked.length !== reply.rows.length) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          rules.mergeReturnMap(multipleSelectionReturn(fn, table, picked, document));
+          selected = picked;
+          const value = snapshot();
+          const route = value.returnMap.RETURN_TO;
+          rules.routeReturnTo(route);
+          if (xf100ReturnTo(fn.id, value.returnMap, route).close) return await close();
+          message = '選択内容を確定しました。「閉じて戻る」で元の画面へ戻ります。';
+          continue;
+        }
         if (reply.action === 'search') {
           const { operationId } = reply;
           if (typeof operationId !== 'string' || !operationId || operationId.length > 256)
@@ -4518,6 +4580,14 @@ export class BorrowedXf000Execution {
           diagnostic = undefined;
           deferAuto = reply.deferAuto === true;
           const offset = reply.query.offset ?? 0;
+          if (mode === 'multiple' && reply.selections)
+            selected = [...offers.values()].filter(
+              (row) =>
+                liveOffer(row) &&
+                reply.selections!.some(
+                  (item) => row.revision === item.revision && rowKey(row.key) === rowKey(item.key),
+                ),
+            );
           if (
             batch &&
             !reply.query.more &&
@@ -4544,6 +4614,16 @@ export class BorrowedXf000Execution {
                   ? Math.min(offset, Math.max(0, page.records.length - 1))
                   : 0;
           }
+        } else if (reply.action === 'batchSelection' && retainedBatchMain && !firstReadMore) {
+          const rows = [...offers.values()].filter(
+            (row) =>
+              liveOffer(row) &&
+              reply.rows.some(
+                (item) => row.revision === item.revision && rowKey(row.key) === rowKey(item.key),
+              ),
+          );
+          if (rows.length === reply.rows.length) selected = rows;
+          else diagnostic = '候補を再検索して行を選び直してください。';
         } else if (reply.action === 'batchSelect' && retainedBatchMain && !firstReadMore) {
           const changed = reply.delta.rows;
           if (
@@ -4582,22 +4662,35 @@ export class BorrowedXf000Execution {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
           }
-          return await this.#subList(
+          const rows = [...new Set([...offers.values(), ...selected])].filter((item) =>
+            picked.includes(item),
+          );
+          selected = rows;
+          navigation ??= new BatchNavigation(
+            batchView!,
+            document,
+            fn,
+            () => offers,
+            (key) => withView((view) => currentApplicationRevision(view, fn.id, key)),
+          );
+          const outcome = await this.#subList(
             frame,
             fn,
             batchView!,
             rules,
             receiver,
             sublist,
-            [...new Set([...offers.values(), ...selected])].filter((item) => picked.includes(item)),
+            rows,
             metadata,
             batch,
+            navigation,
             snapshot,
             withView,
             () => sublistError,
             () => sublistCancelled,
             () => isClosing || batch.mainIsClosing?.() === true,
           );
+          if (outcome) return outcome;
         } else if (
           reply.action === 'select' &&
           !firstReadMore &&
@@ -4650,12 +4743,13 @@ export class BorrowedXf000Execution {
     selected: AppRecord[],
     metadata: ReturnType<typeof applicationFilterMetadata>,
     batch: BorrowedBatchRegistration,
+    nav: BatchNavigation,
     snapshot: () => BorrowedReturn,
     withView: <T>(read: (db: DatabaseSync) => T) => T,
     sublistError: () => boolean,
     sublistCancelled: () => boolean,
     mainClosing: () => boolean,
-  ): Promise<BorrowedReturn> {
+  ): Promise<BorrowedReturn | undefined> {
     const { coordinator, document } = this.#options;
     const error = (cause: Error) => {
       withView(assertTransactionCheckpointAllowed);
@@ -4673,13 +4767,6 @@ export class BorrowedXf000Execution {
       else await this.#commit(frame, { kind: 'native-automatic', decision: 'commit' });
       withView(() => {});
     };
-    const nav = new BatchNavigation(
-      db,
-      document,
-      fn,
-      () => new Map(),
-      (key) => withView((view) => currentApplicationRevision(view, fn.id, key)),
-    );
     const grouping = nav.grouping;
     const table = document.tables.find(({ id }) => id === fn.table)!;
     const used = new Set<string>();
@@ -4698,6 +4785,7 @@ export class BorrowedXf000Execution {
           isClosed: sublistCancelled,
           isClosing: sublistCancelled,
         }),
+        (row, sources) => rules.markDetailInputs(row.values, sources),
       );
       if (sublistCancelled()) return finish();
       await grouping.initialize(nav.rows, rules);
@@ -4717,7 +4805,7 @@ export class BorrowedXf000Execution {
           metadata,
           selected: selected.map(({ key, revision }) => ({ key, revision })),
           rows: nav.rows,
-          editOffset: 0,
+          editOffset: nav.editOffset,
           editable: nav.rows.map((row) => nav.editable(row)),
           lists: nav.rows.map((row) => nav.lists(row)),
           choices: {},
@@ -4756,13 +4844,32 @@ export class BorrowedXf000Execution {
           continue;
         }
         const checking = reply.action === 'batchCheck';
+        const previous =
+          batch.presentMain &&
+          reply.action === 'batchButton' &&
+          dialog.buttons.some(
+            ({ id, action, enabled }) => id === reply.source && action === 'PREV' && enabled,
+          );
         const updating =
           reply.action === 'batchButton' &&
           dialog.buttons.some(
             ({ id, action, enabled }) => id === reply.source && action === 'UPDATE' && enabled,
           );
         try {
-          if (!reply.cancel && !checking && !updating)
+          if (
+            !reply.cancel &&
+            !checking &&
+            !updating &&
+            !previous &&
+            (!batch.presentMain ||
+              ![
+                'batchEdit',
+                'batchCellPrompt',
+                'batchList',
+                'batchFieldPrompt',
+                'batchFieldList',
+              ].includes(reply.action ?? ''))
+          )
             throw new StorageError('この一括編集操作は登録されていません。', 422);
           nav.validate(reply, dialog);
           if (
@@ -4781,12 +4888,76 @@ export class BorrowedXf000Execution {
         }
         if (used.size >= 10_000) throw webLimitRefusal('一括編集の操作数が上限を超えました。');
         used.add(reply.operationId);
-        if (reply.cancel) return finish();
+        if (reply.cancel) {
+          if (reply.source === 'MENU') rules.routeReturnTo('MENU');
+          return finish();
+        }
         nav.accept(reply);
         for (const edit of reply.edits ?? []) {
           const row = nav.rows.find(({ key }) => batchRowKey(key) === batchRowKey(edit.key))!;
           rules.markDetailInputs(row.values, Object.keys(edit.values));
           if (edit.binaryInputs?.length) rules.applyBinaryInputs(row.values, edit.binaryInputs);
+        }
+        if (previous) {
+          nav.stage = 'main';
+          rules.setBatchEditing(false);
+          return undefined;
+        }
+        if (!checking && !updating) {
+          message = '';
+          try {
+            const source = reply.source ?? '';
+            if (reply.action === 'batchFieldList') {
+              await grouping.applyList(source, offered.batch!.lists![source]![reply.choice!]!);
+            } else if (reply.action === 'batchFieldPrompt' || reply.action === 'batchCellPrompt') {
+              const row =
+                reply.selection &&
+                nav.rows.find(({ key }) => batchRowKey(key) === batchRowKey(reply.selection!.key));
+              const call =
+                reply.action === 'batchCellPrompt'
+                  ? promptCall(fn.columns.find((column) => column.source === source)!.options)!
+                  : undefined;
+              const target = call ? recordPromptFunction(document, call) : undefined;
+              const request =
+                call && target
+                  ? {
+                      functionId: target.id,
+                      parameters: promptParameters(call, (key) => row!.values[key]),
+                    }
+                  : grouping.promptTarget(source);
+              const child = await this.#invoke(
+                request.functionId,
+                () => ({ ...request.parameters, RETURN_TO: fn.id }),
+                frame,
+              );
+              withView(() => {});
+              const route = child.returnMap.RETURN_TO;
+              rules.routeReturnTo(route);
+              if (xf100ReturnTo(fn.id, snapshot().returnMap, route).close) return finish();
+              if (call && target && row) {
+                const mapped = promptResult(call, child.returnMap, document, target, '00');
+                nav.applyPrompt(row, mapped, offered);
+                rules.markDetailInputs(row.values, Object.keys(mapped));
+              } else await grouping.applyPrompt(source, child.returnMap);
+              message = listChildMessage(child.returnMap) ?? '';
+            } else if (reply.action === 'batchList') {
+              const index = nav.rows.findIndex(
+                ({ key }) => batchRowKey(key) === batchRowKey(reply.selection!.key),
+              );
+              const candidate = offered.lists[index]![source]![reply.choice!]!;
+              nav.applyList(nav.rows[index]!, source, candidate);
+              rules.markDetailInputs(nav.rows[index]!.values, [
+                source,
+                ...Object.keys(candidate.key),
+              ]);
+            }
+          } catch (cause) {
+            if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+            if (!(cause instanceof StorageError) && !(cause instanceof NativeFunctionDispatchError))
+              throw cause;
+            message = cause.message;
+          }
+          continue;
         }
         const validation = await applicationValidateBatchRows(
           db,

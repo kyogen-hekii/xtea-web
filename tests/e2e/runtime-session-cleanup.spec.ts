@@ -7,6 +7,7 @@ import {
   type Request,
 } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
+import { reportFixture } from '../fixtures/report-pdf';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
 import { readRecords } from './support/read-records';
@@ -199,6 +200,8 @@ workspaceTest(
 type Previous = {
   base: string;
   run: string;
+  reply?: { stepId: string; values: {}; cancel: false; choice: 0 };
+  output?: string;
   list: string;
   auth: string;
   owners: { cookie: string; tab: string; session: string }[];
@@ -262,6 +265,12 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
   runtimeTab,
 }) => {
   const f = executionFixture('CleanupBoundary');
+  const pdf = reportFixture('CleanupOutput');
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    f.document.editorSystem = pdf.document.editorSystem;
+    f.document.tables.push(...pdf.document.tables);
+    f.document.functions.push(...pdf.document.functions);
+  }
   f.root.scripts[0]!.text = `
     var op=instance.createTableOperator('Insert','${f.table.id}');op.setValueOf('ID',1);op.setValueOf('COUNT',2);op.execute();
     var dialog=session.getOptionDialog();dialog.addOption('Finish');dialog.request('Cleanup pending');
@@ -325,6 +334,17 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
     ],
   };
   expect(new Set(previous.owners.map((owner) => owner.session)).size).toBe(3);
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const report = await (
+      await page.request.post(base + '/execute/' + pdf.root.id + '/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      })
+    ).json();
+    expect(report.status, report.error).toBe('completed');
+    expect(report.outputs).toHaveLength(1);
+    previous.output = `${base}/execute/runs/${report.id}/outputs/${report.outputs[0].id}`;
+    expect((await page.request.get(previous.output!)).ok()).toBe(true);
+  }
   const started = await (
     await page.request.post(base + '/execute/' + f.root.id + '/start', {
       data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
@@ -332,6 +352,7 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
   ).json();
   expect(started.status, started.error).toBe('waiting');
   previous.run = started.id;
+  previous.reply = { stepId: started.pending.stepId, values: {}, cancel: false, choice: 0 };
   // Intentionally no DELETE/Session End here: the shared fixture must cancel and
   // release each exact cookie/tab/project owner after the test body and page close.
 });
@@ -367,13 +388,11 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
       (
         await request.post(url + '/reply', {
           headers: original,
-          data: { stepId: randomUUID(), values: {}, cancel: false },
+          data: previous.reply!,
         })
       ).status(),
     ).toBe(404);
-    expect(
-      (await request.get(url + '/outputs/' + randomUUID(), { headers: original })).status(),
-    ).toBe(404);
+    expect((await request.get(previous.output!, { headers: original })).status()).toBe(404);
   }
   for (const owner of previous.owners) {
     const response = await request.get(previous.base + '/execute', { headers: headers(owner) });
