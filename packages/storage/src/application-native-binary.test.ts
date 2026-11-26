@@ -3,8 +3,20 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { newDocument, newField, newFunction, newTable, type ModelDocument } from '@xtea/model';
-import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import {
+  newDocument,
+  newField,
+  newFunction,
+  newTable,
+  nativeXf200ByteaCompanionSource,
+  nativeXf200FieldSources,
+  type ModelDocument,
+} from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -12,12 +24,15 @@ import { RuleExecution } from './application-rule-execution';
 import { bindSession, newRuntimeSession } from './application-session';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 
-function definition(imported: boolean): ModelDocument {
+function definition(imported: boolean, includeFunctionCompanion = true): ModelDocument {
   if (imported) {
-    const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/></Function></System>`;
+    const xml = `<System Name="NativeBinary"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="KIND"/><Field ID="KIND" Name="Type" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="FIXED" Name="Fixed" Type="BINARY" Size="5" Nullable="T"/><Field ID="VARIABLE" Name="Variable" Type="VARBINARY" Size="5" Nullable="T"/><Field ID="BLOBVALUE" Name="Blob" Type="BLOB" Size="0" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.RAW"/><Field DataSource="RECORDS.KIND"/><Field DataSource="RECORDS.FIXED"/><Field DataSource="RECORDS.VARIABLE"/><Field DataSource="RECORDS.BLOBVALUE"/><Tab Order="1" Caption="Main"><TabField Order="1" DataSource="RECORDS.RAW"/></Tab></Function></System>`;
+    const definitionXml = includeFunctionCompanion
+      ? xml
+      : xml.replace('<Field DataSource="RECORDS.KIND"/>', '');
     const { bundle, sources } = importLegacyFiles({
       name: 'native',
-      files: [{ name: 'native.xeaf', base64: Buffer.from(xml).toString('base64') }],
+      files: [{ name: 'native.xeaf', base64: Buffer.from(definitionXml).toString('base64') }],
     });
     return applicationFromLegacy(
       bundle,
@@ -36,132 +51,343 @@ function definition(imported: boolean): ModelDocument {
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
-  document.functions = [newFunction('EDIT', table, 'XF200')];
+  const edit = newFunction('EDIT', table, 'XF200');
+  if (!includeFunctionCompanion)
+    edit.fields = edit.fields.filter((field) => field.source !== 'RECORDS.KIND');
+  document.functions = [edit];
   return document;
 }
 
-test('BYTEA screen, list and editable detail retain distinct native objects and companion links', () => {
-  const document = definition(false);
-  const table = document.tables[0]!;
-  const list = newFunction('LIST', table, 'XF100');
-  const batch = newFunction('BATCH', table, 'XF110');
-  document.functions.push(list, batch);
-  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-binary-guest-')));
-  const id = store.create({ name: 'Guest bytes' }).id;
-  store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
-  store.applyApplication(id, 1, document.id);
-  const db = openDatabase(join(store.root, id, 'data.sqlite3'));
-  bindSession(db, newRuntimeSession(db, document, 1), document);
-  const values = {
-    ID: 'A',
-    RAW: 'AP+A',
-    KIND: 'png',
-    FIXED: null,
-    VARIABLE: null,
-    BLOBVALUE: null,
-  };
-  const scope = () =>
-    Object.fromEntries(Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]));
-  const run = (
-    rules: RuleExecution,
-    fn: typeof list,
-    state: Record<string, string | null>,
-    text: string,
-  ) => {
-    fn.scripts = [{ id: 'probe', name: 'probe', event: 'AR', phase: '', text, attributes: {} }];
-    rules.evaluate(
-      table,
-      fn,
-      Object.fromEntries(table.fields.map((f) => [f.id, state['RECORDS.' + f.id] ?? null])),
-      'AR',
-      '',
-      undefined,
-      state,
+function scriptOnlyByteaDocument(imported: boolean, referenceField = 'EXT'): ModelDocument {
+  if (imported) {
+    const xml =
+      '<System Name="ScriptBytea"><Table ID="TASKS" Name="Tasks"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="RAW" Name="Raw" Type="BYTEA" Size="0" Nullable="T" ByteaTypeField="EXT"/><Field ID="EXT" Name="Table extension" Type="VARCHAR" Size="20" Nullable="T"/><Field ID="REF_ID" Name="Reference ID" Type="CHAR" Size="8" Nullable="T"/><Key Type="PK" Fields="ID"/><Refer Order="1" ToTable="FILE_TYPES" TableAlias="R" WithKeyFields="TASKS.REF_ID" ToKeyFields="ID" Fields="EXT"/><Script Name="Update" EventP="BU" EventR="BU()"><![CDATA[.value = null; R_EXT.value = null;]]></Script></Table><Table ID="FILE_TYPES" Name="File types"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="EXT" Name="Reference extension" Type="VARCHAR" Size="20" Nullable="T"/><Key Type="PK" Fields="ID"/></Table><Function ID="EDIT" Name="Edit" Type="XF200" PrimaryTable="TASKS"><Field DataSource="TASKS.ID"/><Field DataSource="TASKS.RAW"/><Field DataSource="TASKS.REF_ID"/></Function></System>';
+    const importXml =
+      referenceField === 'EXT'
+        ? xml
+        : xml.replace('Fields="EXT"/><Script', 'Fields="' + referenceField + '"/><Script');
+    const { bundle, sources } = importLegacyFiles({
+      name: 'script bytea',
+      files: [{ name: 'script-bytea.xeaf', base64: Buffer.from(importXml).toString('base64') }],
+    });
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+    ).documents[0]!;
+  }
+  const document = newDocument('runtime', 'ScriptBytea', 'Script bytea');
+  const table = newTable('TASKS', 'Tasks');
+  const raw = { ...newField('RAW', 'Raw'), type: 'BYTEA' };
+  raw.attributes.ByteaTypeField = 'EXT';
+  table.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    raw,
+    newField('EXT', 'Table extension'),
+    newField('REF_ID', 'Reference ID'),
+  ];
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  table.references = [
+    {
+      id: 'file-types',
+      target: 'FILE_TYPES',
+      alias: 'R',
+      fields: ['TASKS.REF_ID'],
+      targetFields: ['ID'],
+      displayFields: [referenceField],
+      enforce: false,
+      attributes: {},
+    },
+  ];
+  table.scripts = [
+    {
+      id: 'update',
+      name: 'Update',
+      event: 'BU',
+      phase: '',
+      text: '.value = null; R_EXT.value = null;',
+      attributes: {},
+    },
+  ];
+  const reference = newTable('FILE_TYPES', 'File types');
+  reference.fields = [
+    { ...newField('ID', 'Id'), type: 'CHAR', nullable: false },
+    newField('EXT', 'Reference extension'),
+  ];
+  reference.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table, reference];
+  const fn = newFunction('EDIT', table, 'XF200');
+  fn.fields = fn.fields.filter((field) => field.source !== 'TASKS.EXT');
+  document.functions = [fn];
+  return document;
+}
+
+function importDocument(document: ModelDocument): ModelDocument {
+  const xml = exportRuntimeFunctionsXml(document);
+  const { bundle, sources } = importLegacyFiles({
+    name: document.name,
+    files: [{ name: `${document.id}.xeaf`, base64: Buffer.from(xml).toString('base64') }],
+  });
+  return applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  ).documents[0]!;
+}
+
+test.each([false, true])(
+  'script-only BYTEA reference companion precedes the primary fallback (authored/imported=%s; XF200.java:731–817; XFUtility.java:438–520)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('R.EXT');
+  },
+);
+
+test.each([
+  [false, 'function KeyFields'],
+  [true, 'function KeyFields'],
+  [false, 'table SK'],
+  [true, 'table SK'],
+] as const)(
+  'XF200 KeyFields and SK precede script-only BYTEA companions (%s; %s; XF200.java:715–737,4001–4041)',
+  (imported, priority) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    if (priority === 'function KeyFields') fn.attributes.KeyFields = 'ID;EXT';
+    else table.keys.push({ type: 'SK', fields: ['EXT'] });
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
+    expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'TASKS.EXT',
     );
-  };
-  try {
-    const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
-    const screenScope = scope(),
-      sr = new RuleExecution(db, document, screen.id);
+  },
+);
+
+test.each([false, true])(
+  'a declared reference companion precedes hidden function-key and SK companions (imported=%s)',
+  (imported) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    fn.fields.unshift({
+      source: 'R.EXT',
+      caption: 'Reference extension',
+      options: '',
+      visible: false,
+    });
+    fn.attributes.KeyFields = 'ID;EXT';
+    table.keys.push({ type: 'SK', fields: ['EXT'] });
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
+    expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'R.EXT',
+    );
+  },
+);
+
+test.each([
+  [
+    'put.from',
+    false,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)',
+  ],
+  [
+    'put.from',
+    true,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_PUT(TASKS.EXT),PROMPT_CALL_TO_PUT_TO(INPUT)',
+  ],
+  [
+    'get.to',
+    false,
+    'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)',
+  ],
+  ['get.to', true, 'PROMPT_CALL(EDIT),PROMPT_CALL_TO_GET(OUTPUT),PROMPT_CALL_TO_GET_TO(TASKS.EXT)'],
+] as const)(
+  'hidden PROMPT_CALL %s source precedes script-only BYTEA companions (imported=%s)',
+  (exchange, imported, options) => {
+    let document = scriptOnlyByteaDocument(false);
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    fn.fields[0]!.options = options;
+    if (imported) document = importDocument(document);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    expect(importedFn.fields[0]!.options).toContain(
+      exchange === 'put.from' ? 'PROMPT_CALL_TO_PUT(' : 'PROMPT_CALL_TO_GET_TO(',
+    );
+    const sources = nativeXf200FieldSources(document, importedFn, table);
+    expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, table, 'EXT')).toBe('TASKS.EXT');
+  },
+);
+
+test.each([false, true])(
+  'the effective KeyFields list falls back to the table PK before scripts (imported=%s)',
+  (imported) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    table.keys[0]!.fields = ['ID', 'EXT'];
+    delete fn.attributes.KeyFields;
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'TASKS.EXT',
+    );
+  },
+);
+
+test.each([false, true])(
+  'script references outside XF200 Refer Fields do not precede the primary BYTEA fallback (imported=%s; XF200.java:760–763,4404–4433)',
+  (imported) => {
+    const document = scriptOnlyByteaDocument(imported, 'ID');
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, fn, table);
+    expect(sources).not.toContain('R.EXT');
+    expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('TASKS.EXT');
+  },
+);
+
+test.each([false, true])(
+  'RV-u4-11: BYTEA result reads and script setters retain visible companion links (imported=%s; XF200.java:436–439,2868–2916,2924–2930; XFUtility.java:4000–4044)',
+  (imported) => {
+    const document = definition(imported);
+    const table = document.tables[0]!;
+    const list = newFunction('LIST', table, 'XF100');
+    const batch = newFunction('BATCH', table, 'XF110');
+    document.functions.push(list, batch);
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-binary-guest-')));
+    const id = store.create({ name: 'Guest bytes' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = {
+      ID: 'A',
+      RAW: 'AP+A',
+      KIND: 'png',
+      FIXED: null,
+      VARIABLE: null,
+      BLOBVALUE: null,
+    };
+    const scope = () =>
+      Object.fromEntries(Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]));
+    const run = (
+      rules: RuleExecution,
+      fn: typeof list,
+      state: Record<string, string | null>,
+      text: string,
+    ) => {
+      fn.scripts = [{ id: 'probe', name: 'probe', event: 'AR', phase: '', text, attributes: {} }];
+      rules.evaluate(
+        table,
+        fn,
+        Object.fromEntries(table.fields.map((f) => [f.id, state['RECORDS.' + f.id] ?? null])),
+        'AR',
+        '',
+        undefined,
+        state,
+      );
+    };
     try {
-      sr.initialize(table, values, screenScope, values);
-      sr.setupByteaTypes(screenScope);
-      run(
-        sr,
-        screen,
-        screenScope,
-        `
+      const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
+      const screenScope = scope(),
+        sr = new RuleExecution(db, document, screen.id);
+      try {
+        sr.initialize(table, values, screenScope, values);
+        sr.setupByteaTypes(screenScope);
+        run(
+          sr,
+          screen,
+          screenScope,
+          `
         const field=RECORDS_RAW, bytes=field.getValue();
         if(!(bytes instanceof Int8Array) || bytes.length!==3 || bytes[0]!==0 || bytes[1]!==-1 || field.isNull()) throw Error('screen bytes');
         var threw=false;try{field.getOldValue();}catch(e){threw=true;}if(!threw)throw Error('old getter must cast');
         field.setOldValue('ignored');threw=false;try{field.getOldValue();}catch(e){threw=true;}if(!threw)throw Error('BYTEA old setter must be ignored');
         instance.setVariant('heldBytes',bytes);bytes[0]=-128;
       `,
-      );
-      expect(screenScope['RECORDS.RAW']).toBe('gP+A');
-      run(
-        sr,
-        screen,
-        screenScope,
-        `
+        );
+        expect(screenScope['RECORDS.RAW']).toBe('gP+A');
+        run(
+          sr,
+          screen,
+          screenScope,
+          `
         const field=RECORDS_RAW;if(field.getValue()!==instance.getVariant('heldBytes'))throw Error('byte identity');
         field.setValue(null);if(field.getValue()!==null || RECORDS_KIND.getValue()!=='')throw Error('clear link');
       `,
-      );
-      expect(screenScope).toMatchObject({ 'RECORDS.RAW': null, 'RECORDS.KIND': '' });
-    } finally {
-      sr.close();
-    }
-    const listScope = scope(),
-      lr = new RuleExecution(db, document, list.id);
-    try {
-      lr.initialize(table, values, listScope, values);
-      run(
-        lr,
-        list,
-        listScope,
-        `
+        );
+        expect(screenScope).toMatchObject({ 'RECORDS.RAW': null, 'RECORDS.KIND': '' });
+      } finally {
+        sr.close();
+      }
+      const listScope = scope(),
+        lr = new RuleExecution(db, document, list.id);
+      try {
+        lr.initialize(table, values, listScope, values);
+        run(
+          lr,
+          list,
+          listScope,
+          `
         if(RECORDS_RAW.getValue().getInternalValue()!==null || RECORDS_RAW.getValue().getType()!=='null')throw Error('list read must omit bytes');
       `,
-      );
-      lr.setupByteaTypes(listScope);
-      run(
-        lr,
-        list,
-        listScope,
-        `
+        );
+        lr.setupByteaTypes(listScope);
+        run(
+          lr,
+          list,
+          listScope,
+          `
         const field=RECORDS_RAW;if(field.value.getType()!=='png' || field.oldValue!==field.value || field.valueChanged)throw Error('list placeholder');
       `,
-      );
-      expect(lr.columnReplyValues(listScope)['RECORDS.RAW']).toMatch(
-        /^xeadDriver\.XFByteArray@[0-9a-f]+$/,
-      );
-      expect(lr.binaryDisplayValues(listScope)['RECORDS.RAW']).toBe('<png>');
-      expect(listScope['RECORDS.RAW']).toBe('AP+A');
-    } finally {
-      lr.close();
-    }
-    const detailScope = scope(),
-      dr = new RuleExecution(db, document, batch.id);
-    dr.setBatchEditing(true);
-    try {
-      dr.initialize(table, values, detailScope, values);
-      run(
-        dr,
-        batch,
-        detailScope,
-        `
+        );
+        expect(lr.columnReplyValues(listScope)['RECORDS.RAW']).toMatch(
+          /^xeadDriver\.XFByteArray@[0-9a-f]+$/,
+        );
+        expect(lr.binaryDisplayValues(listScope)['RECORDS.RAW']).toBe('<png>');
+        expect(listScope['RECORDS.RAW']).toBe('AP+A');
+      } finally {
+        lr.close();
+      }
+      const detailScope = scope(),
+        dr = new RuleExecution(db, document, batch.id);
+      dr.setBatchEditing(true);
+      try {
+        dr.initialize(table, values, detailScope, values);
+        run(
+          dr,
+          batch,
+          detailScope,
+          `
         const cell=RECORDS_RAW,v=cell.value;if(v!==cell.oldValue || v.getInternalValue()[1]!==-1 || cell.valueChanged)throw Error('detail read snapshot');
         instance.setVariant('heldBinary',v);v.getInternalValue()[2]=7;
       `,
-      );
-      expect(detailScope['RECORDS.RAW']).toBe('AP8H');
-      dr.setupByteaTypes(detailScope);
-      run(
-        dr,
-        batch,
-        detailScope,
-        `
+        );
+        expect(detailScope['RECORDS.RAW']).toBe('AP8H');
+        dr.setupByteaTypes(detailScope);
+        run(
+          dr,
+          batch,
+          detailScope,
+          `
         const cell=RECORDS_RAW,v=cell.value;if(v!==instance.getVariant('heldBinary') || cell.oldValue!==v || cell.valueChanged)throw Error('detail identity');
         if(v.getTypeColumn()!==RECORDS_KIND || v.getType()!=='png')throw Error('column link');
         v.setType('doc');if(RECORDS_KIND.value!=='doc')throw Error('write through link');
@@ -169,14 +395,166 @@ test('BYTEA screen, list and editable detail retain distinct native objects and 
         const bytes=v.getInternalValue();v.setInternalValue(null);let threw=false;try{cell.valueChanged;}catch(e){threw=true;}if(!threw)throw Error('NULL comparison');
         v.setInternalValue(bytes);
       `,
-      );
+        );
+      } finally {
+        dr.close();
+      }
     } finally {
-      dr.close();
+      db.close();
     }
-  } finally {
-    db.close();
-  }
-});
+  },
+);
+
+test.each([false, true])(
+  'RV-u7-2: a visible BYTEA links a hidden primary-table companion omitted from function fields (imported=%s; XF200.java:565–570,773–777,2924–2930; XFUtility.java:4076–4095)',
+  (imported) => {
+    const document = definition(imported, false);
+    const table = document.tables[0]!;
+    const screen = document.functions.find((fn) => fn.id === 'EDIT')!;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-bytea-field-order-')));
+    const id = store.create({ name: 'BYTEA companion field list' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = {
+      ID: 'A',
+      RAW: 'AP+A',
+      KIND: 'png',
+      FIXED: null,
+      VARIABLE: null,
+      BLOBVALUE: null,
+    };
+    const scope = Object.fromEntries(
+      Object.entries(values).map(([key, value]) => ['RECORDS.' + key, value]),
+    );
+    const rules = new RuleExecution(db, document, screen.id);
+    try {
+      rules.initialize(table, values, scope, values);
+      rules.setupByteaTypes(scope);
+      screen.scripts = [
+        {
+          id: 'clear',
+          name: 'clear',
+          event: 'AR',
+          phase: '',
+          text: 'RECORDS_RAW.setValue(null);',
+          attributes: {},
+        },
+      ];
+      rules.evaluate(
+        table,
+        screen,
+        Object.fromEntries(
+          table.fields.map((field) => [field.id, values[field.id as keyof typeof values] ?? null]),
+        ),
+        'AR',
+        '',
+        undefined,
+        scope,
+      );
+      expect(scope['RECORDS.KIND']).toBe('');
+    } finally {
+      rules.close();
+      db.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 11: ordinary KUBUN fields do not retain PROMPT_CALL code state (imported=%s; XF200.java:2373–2405,3681,3913–3923)',
+  (imported) => {
+    const document = imported
+      ? (() => {
+          const xml =
+            '<System Name="PromptCode" UserVariantsTable="VARIANTS"><Table ID="RECORDS" Name="Records"><Field ID="ID" Name="Id" Type="CHAR" Size="8" Nullable="F"/><Field ID="CODE" Name="Code" Type="VARCHAR" Size="8" Nullable="T" TypeOptions="KUBUN(CATEGORY)"/><Field ID="PROMPT" Name="Prompt" Type="VARCHAR" Size="8" Nullable="T" TypeOptions="KUBUN(CATEGORY)"/><Key Type="PK" Fields="ID"/></Table><Table ID="VARIANTS" Name="Variants"><Field ID="IDUSERKUBUN" Name="Category" Type="CHAR" Size="8" Nullable="F"/><Field ID="KBUSERKUBUN" Name="Code" Type="CHAR" Size="8" Nullable="F"/><Field ID="TXUSERKUBUN" Name="Label" Type="VARCHAR" Size="20" Nullable="F"/><Field ID="SQLIST" Name="Order" Type="INTEGER" Size="9" Nullable="F"/><Key Type="PK" Fields="IDUSERKUBUN;KBUSERKUBUN"/></Table><Function ID="FORM" Name="Form" Type="XF200" PrimaryTable="RECORDS"><Field DataSource="RECORDS.ID"/><Field DataSource="RECORDS.CODE" FieldOptions=""/><Field DataSource="RECORDS.PROMPT" FieldOptions="PROMPT_CALL(LOOKUP)"/></Function><Function ID="SEED_VARIANTS" Name="Seed" Type="XF200" PrimaryTable="VARIANTS"><Field DataSource="VARIANTS.IDUSERKUBUN"/><Field DataSource="VARIANTS.KBUSERKUBUN"/><Field DataSource="VARIANTS.TXUSERKUBUN"/><Field DataSource="VARIANTS.SQLIST"/></Function></System>';
+          const { bundle, sources } = importLegacyFiles({
+            name: 'prompt-code',
+            files: [{ name: 'prompt-code.xeaf', base64: Buffer.from(xml).toString('base64') }],
+          });
+          return applicationFromLegacy(
+            bundle,
+            Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+          ).documents[0]!;
+        })()
+      : (() => {
+          const document = newDocument('runtime', 'PromptCode', 'Prompt code');
+          const table = newTable('RECORDS', 'Records');
+          const variants = newTable('VARIANTS', 'Variants');
+          variants.fields = [
+            { ...newField('IDUSERKUBUN', 'Category'), type: 'CHAR', size: 8, nullable: false },
+            { ...newField('KBUSERKUBUN', 'Code'), type: 'CHAR', size: 8, nullable: false },
+            { ...newField('TXUSERKUBUN', 'Label'), type: 'VARCHAR', size: 20, nullable: false },
+            { ...newField('SQLIST', 'Order'), type: 'INTEGER', size: 9, nullable: false },
+          ];
+          variants.keys = [{ type: 'PK', fields: ['IDUSERKUBUN', 'KBUSERKUBUN'] }];
+          document.attributes.UserVariantsTable = variants.id;
+          const code = {
+            ...newField('CODE', 'Code'),
+            type: 'VARCHAR',
+            size: 8,
+            attributes: { TypeOptions: 'KUBUN(CATEGORY)' },
+          };
+          const prompt = {
+            ...newField('PROMPT', 'Prompt'),
+            type: 'VARCHAR',
+            size: 8,
+            attributes: { TypeOptions: 'KUBUN(CATEGORY)' },
+          };
+          table.fields = [
+            { ...newField('ID', 'Id'), type: 'CHAR', size: 8, nullable: false },
+            code,
+            prompt,
+          ];
+          table.keys = [{ type: 'PK', fields: ['ID'] }];
+          const form = newFunction('FORM', table, 'XF200');
+          form.fields.find((field) => field.source === 'RECORDS.CODE')!.options = '';
+          form.fields.find((field) => field.source === 'RECORDS.PROMPT')!.options =
+            'PROMPT_CALL(LOOKUP)';
+          document.tables = [table, variants];
+          document.functions = [form, newFunction('SEED_VARIANTS', variants, 'XF200')];
+          return document;
+        })();
+    const table = document.tables[0]!;
+    const form = document.functions.find((fn) => fn.id === 'FORM')!;
+    const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-prompt-code-scope-')));
+    const id = store.create({ name: 'Prompt code scope' }).id;
+    store.saveApplication(id, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(id, 1, document.id);
+    store.writeApplicationRecord(id, 'SEED_VARIANTS', 'create', {
+      definitionRevision: 1,
+      values: { IDUSERKUBUN: 'CATEGORY', KBUSERKUBUN: 'A', TXUSERKUBUN: 'Alpha', SQLIST: '1' },
+    });
+    const db = openDatabase(join(store.root, id, 'data.sqlite3'));
+    bindSession(db, newRuntimeSession(db, document, 1), document);
+    const values = { ID: 'A', CODE: 'A', PROMPT: 'B' };
+    const scope = { 'RECORDS.ID': 'A', 'RECORDS.CODE': 'A', 'RECORDS.PROMPT': 'B' };
+    const rules = new RuleExecution(db, document, form.id);
+    try {
+      rules.initialize(table, values, scope, values);
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+      form.scripts = [
+        {
+          id: 'set-code',
+          name: 'set-code',
+          event: 'BC',
+          phase: '',
+          text: "RECORDS_CODE.value='A';RECORDS_CODE.value=null;",
+          attributes: {},
+        },
+      ];
+      rules.evaluate(table, form, values, 'BC', '', undefined, scope);
+      expect(rules.states(scope, true).RECORDS_CODE?.promptCode).toBeUndefined();
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+      rules.resetEditable(scope);
+      expect(rules.states(scope, true).RECORDS_CODE?.promptCode).toBeUndefined();
+      expect(rules.states(scope, true).RECORDS_PROMPT?.promptCode).toBe('B');
+    } finally {
+      rules.close();
+      db.close();
+    }
+  },
+);
 
 test('XF100 missing BYTEA reference clears its row before the source-visible type-link failure', () => {
   const document = definition(false),

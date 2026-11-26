@@ -16,6 +16,9 @@ import { quoteIdentifier as quote } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { boundValue, fail, wire } from './application-record-values';
 
+export const RECORD_LIST_CANDIDATE_LIMIT_MESSAGE =
+  'PROMPT_LISTの候補は空行を含め1000件までです。キー条件で絞り込んでください。';
+
 /** XF200_ReferTable.getSelectSQL(true): locked visible keys, function keys, upper
  * compound-key components and keys of other aliases constrain a PROMPT_LIST. */
 export function recordListCandidates(
@@ -44,7 +47,7 @@ export function recordListCandidates(
     const field = sourceField(document, table, name);
     if (!field) fail('PROMPT_LISTのキー項目がありません: ' + name);
     const item = fn.fields.find((item) => item.source === name);
-    const visible = !!item && recordFieldVisible(item);
+    const visible = !!item && recordFieldVisible(item) && controls[name]?.visible !== false;
     const controlledElsewhere = fn.fields.some(
       (item) =>
         item.source !== source &&
@@ -60,7 +63,8 @@ export function recordListCandidates(
         ? null
         : (scope[name] ?? null);
     const constrained =
-      ((visible || fn.type === 'XF110') && !controls[name]?.editable) ||
+      ((visible || fn.type === 'XF110') &&
+        (!controls[name]?.editable || !controls[name]?.enabled)) ||
       (!field.reference &&
         (functionKeyFields(fn, table).includes(field.field.id) ||
           (local.length > 1 && index < local.length - 1))) ||
@@ -81,8 +85,7 @@ export function recordListCandidates(
   );
   statement.setReadBigInts(true);
   const rows = statement.all(...params);
-  if (rows.length === 1000)
-    fail('PROMPT_LISTの候補は空行を含め1000件までです。キー条件で絞り込んでください。');
+  if (rows.length === 1000) fail(RECORD_LIST_CANDIDATE_LIMIT_MESSAGE);
   return [
     { label: '', key: blank },
     ...rows.map((row) => ({

@@ -51,7 +51,7 @@ import {
   recordTabs,
   recordInput,
   nativeBinaryType,
-  byteaCompanionSource,
+  nativeXf200ByteaCompanionSource,
   validByteaExtension,
   recordFieldVisible,
   recordZipPredecessor,
@@ -196,7 +196,10 @@ import {
   type MapTransferRoots,
 } from './application-map-transfer';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
-import { recordListCandidates } from './application-record-controls';
+import {
+  RECORD_LIST_CANDIDATE_LIMIT_MESSAGE,
+  recordListCandidates,
+} from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
 import { reportDetailReadValue, reportReadValue } from './application-report-values';
@@ -574,6 +577,9 @@ function initializeReferenceFields(
     }
   }
 }
+function fetchedSqlReadSources(table: ModelTable) {
+  return table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id);
+}
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
@@ -649,6 +655,7 @@ function* referenceSteps(
   initialRecordReferences = false,
   observeRuleBody?: () => () => void,
   reportRead = false,
+  sqlReadSources?: readonly string[],
 ): RuleSteps<RecordValues> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const detailOwner =
@@ -660,7 +667,7 @@ function* referenceSteps(
       Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
     ),
   });
-  const run = function* (phase: string): RuleSteps<void> {
+  const run = function* (phase: string, phaseSqlReadSources?: readonly string[]): RuleSteps<void> {
     if (!fn) return;
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
@@ -678,6 +685,7 @@ function* referenceSteps(
       undefined,
       false,
       observeRuleBody,
+      phaseSqlReadSources,
     ];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
     onValidationStage?.(result, phase);
@@ -685,7 +693,7 @@ function* referenceSteps(
   // XF390 initializes references before BR, not here or after BR(alias).
   if (fn?.type !== 'XF390') view((db) => initializeReferenceFields(db, document, table, result));
   if (fn && !retained) {
-    rules.initialize(table, values, result, previous, previousScope);
+    rules.initialize(table, values, result, previous, previousScope, sqlReadSources);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
   }
   // XF310:6806–6817 resets non-detail current columns before BU/BC BR(),
@@ -998,7 +1006,17 @@ function* referenceSteps(
       );
     }
     if (row) {
-      yield* run('AR(' + (reference.alias || reference.target) + ')');
+      const alias = reference.alias || reference.target;
+      const loadedSources = referenceFields
+        .filter(
+          (field) =>
+            !field.virtual &&
+            fetched.has(field.id) &&
+            (nativeSql === undefined || nativeColumns.includes(field.id)) &&
+            (fn?.type !== 'XF390' || Object.hasOwn(result, alias + '.' + field.id)),
+        )
+        .map((field) => alias + '.' + field.id);
+      yield* run('AR(' + alias + ')', loadedSources);
       // The original still dispatches terminal AR() after a reference-stage rejection,
       // but never reads any later reference for that row.
       if (selectedAt && !selectedAt(result, reference.alias || reference.target)) {
@@ -1974,6 +1992,7 @@ function* listRecordSteps(
                   return selected;
                 }
               : undefined,
+            fetchedSqlReadSources(table),
           );
     } catch (error) {
       if (error === SKIP_READ_ROW) {
@@ -2171,7 +2190,19 @@ function readApplicationRecord(
   }
   for (const field of table.fields.filter((field) => field.virtual))
     item.values[field.id] = prepared[field.id] ?? null;
-  const values = readValues(db, rules, document, table, fn, item.values, undefined, scope);
+  const values = readValues(
+    db,
+    rules,
+    document,
+    table,
+    fn,
+    item.values,
+    undefined,
+    scope,
+    'AR',
+    undefined,
+    fetchedSqlReadSources(table),
+  );
   if (ending?.isClosed()) return;
   return {
     ...item,
@@ -2196,6 +2227,7 @@ export class RecordInvocation {
   private readonly insertChoiceFields = new Set<string>();
   private readonly textChoiceKeys = new Set<string>();
   private readonly fixedChoiceOffers: FieldChoiceMap = {};
+  private scriptedReferenceListStaticEditable: Record<string, boolean> = {};
 
   private get choiceSources() {
     return new Set([...this.insertChoiceFields, ...this.textChoiceKeys]);
@@ -2339,7 +2371,7 @@ export class RecordInvocation {
           kind,
           items: Array.from({ length: 13 }, (_, i) => ({ value: String(i), code: String(i) })),
         };
-      } else if (keys.has(field.id) && kind === 'ymonth' && ['CHAR', 'TEXT'].includes(field.type)) {
+      } else if (keys.has(field.id) && kind === 'ymonth') {
         keyChoices[source] = { kind, items: [blank] };
       } else {
         // An XFTextField used as a list still owns a separate backing text.
@@ -2371,7 +2403,7 @@ export class RecordInvocation {
       this.scope = Object.fromEntries(
         Object.entries(input).map(([key, value]) => [table.id + '.' + key, value]),
       );
-      this.rules.initialize(table, input, this.scope);
+      this.rules.initialize(table, input, this.scope, undefined, undefined, []);
       this.initializeChoiceFields(input);
       if (!fetch) this.rules.initializeOldForCreate(this.scope, table);
     }
@@ -2479,6 +2511,26 @@ export class RecordInvocation {
   private async fetchRecord(input: RecordValues) {
     const { document, fn, table } = this.ctx;
     const sources = this.choiceSources;
+    const keys = functionKeyFields(fn, table);
+    const assertMseqSelection = (values: RecordValues, codes: RecordValues) => {
+      for (const id of keys) {
+        const field = table.fields.find((field) => field.id === id);
+        const item = fn.fields.find((field) => field.source === table.id + '.' + id);
+        const source = table.id + '.' + id;
+        if (!field || !item || recordInput(field, item).kind !== 'mseq' || codes[source] != null)
+          continue;
+        const text = sqlTemporalDigits(values[id] == null ? '' : String(values[id]));
+        if (!/^[+-]?\d+$/.test(text)) continue;
+        const index = Number(text);
+        if (
+          Number.isSafeInteger(index) &&
+          index >= -2147483648 &&
+          index <= 2147483647 &&
+          (index < 0 || index > 12)
+        )
+          throw new StorageError('MSEQ component selection index is out of range.', 422, source);
+      }
+    };
     if (sources.size) {
       input = this.rules.loadInsertKeyChoices(table, input, this.scope, sources, 'parameters');
       // XF200:1190–1191 copies the qualified argument, not the selected item,
@@ -2489,6 +2541,7 @@ export class RecordInvocation {
           .filter(({ source }) => sources.has(source)),
       );
     }
+    assertMseqSelection(input, this.rules.insertKeyChoiceCodes(this.scope));
     const prepared = await this.rules.evaluateAsync(
       table,
       fn,
@@ -2499,15 +2552,26 @@ export class RecordInvocation {
       this.scope,
     );
     if (this.closing && !this.retained) return;
-    const keys = functionKeyFields(fn, table);
-    const codes = sources.size ? this.rules.insertKeyChoiceCodes(this.scope) : {};
+    const codes = this.rules.insertKeyChoiceCodes(this.scope);
+    assertMseqSelection(prepared, codes);
     const lookup = Object.fromEntries(
       keys.map((id) => {
         const source = table.id + '.' + id;
         const code = codes[source];
-        // The bound draft is the item's SQL carrier. Use the pre-U4 lookup
-        // value if there's no retained component code (see U7).
-        return [id, code === '' ? code : (prepared[id] ?? code ?? null)];
+        const field = table.fields.find((field) => field.id === id)!;
+        const screenField = fn.fields.find((item) => item.source === source);
+        if (code == null && screenField && recordInput(field, screenField).kind === 'mseq') {
+          const text = sqlTemporalDigits(prepared[id] == null ? '' : String(prepared[id]));
+          let index = 0;
+          if (/^[-+]?\d+$/.test(text)) {
+            const parsed = BigInt(text);
+            if (parsed >= -2147483648n && parsed <= 2147483647n) index = Number(parsed);
+          }
+          return [id, String(index)];
+        }
+        // Native SELECT reads the component after arguments and BR setters.
+        // Keep the pre-U4 draft lookup only when no component code survives.
+        return [id, code ?? prepared[id] ?? null];
       }),
     );
     try {
@@ -2547,7 +2611,19 @@ export class RecordInvocation {
       values = this.rules.loadInsertKeyChoices(table, values, this.scope, sources, 'resultSet');
     this.scope = await runRuleStepsAsync(
       this.rules,
-      readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
+      readValueSteps(
+        this.db,
+        this.rules,
+        document,
+        table,
+        fn,
+        values,
+        undefined,
+        this.scope,
+        'AR',
+        undefined,
+        fetchedSqlReadSources(table),
+      ),
     );
   }
 
@@ -2581,14 +2657,37 @@ export class RecordInvocation {
     };
   }
 
-  private async initializeInput(checkErrors = false, initialRecordReferences = false) {
+  private currentRecordListControls(): RecordDialog['controls'] {
+    return this.dialog(undefined, 'error', false).controls;
+  }
+
+  private async initializeInput(
+    checkErrors = false,
+    initialRecordReferences = false,
+    visibleAction = false,
+  ) {
+    let listControls: RecordDialog['controls'] | undefined;
     try {
+      this.rules.states(this.scope, true);
+      listControls = this.currentRecordListControls();
+      this.rules.setScriptedReferenceListContext(
+        listControls,
+        visibleAction,
+        this.scriptedReferenceListStaticEditable,
+      );
       await this.initializeRecordInput(checkErrors, initialRecordReferences);
     } catch (error) {
       if (!this.retained) throw error;
       this.retained.onFault(error);
       const { table } = this.ctx;
       this.rules.collectAfterScriptError(table, localValues(table, this.scope), this.scope);
+    } finally {
+      if (visibleAction && listControls)
+        this.rules.setScriptedReferenceListContext(
+          listControls,
+          false,
+          this.scriptedReferenceListStaticEditable,
+        );
     }
   }
 
@@ -2625,12 +2724,14 @@ export class RecordInvocation {
   dialog(
     message: string | undefined = undefined,
     messageKind: RecordDialog['messageKind'] = 'error',
+    includeRecordLists = true,
   ): RecordDialog {
     const { document, fn, table } = this.ctx;
     const states = this.rules.states(this.scope);
     const choices = { ...screenChoices(this.db, document, table, fn), ...this.fixedChoiceOffers };
     const choiceSources = Object.keys(this.fixedChoiceOffers);
     const controls: RecordDialog['controls'] = {};
+    this.scriptedReferenceListStaticEditable = {};
     for (const item of fn.fields) {
       const resolved = sourceField(document, table, item.source);
       if (!resolved) continue;
@@ -2638,10 +2739,9 @@ export class RecordInvocation {
       const local = !resolved.reference && resolved.table.id === table.id;
       const detailNumber = local && recordAutoDetailField(table) === resolved.field.id;
       const input = recordInput(resolved.field, item);
-      const interactive =
+      const staticInteractive =
         this.mode !== 'DISPLAY' &&
         recordFieldVisible(item) &&
-        (state?.visible ?? true) &&
         !detailNumber &&
         (!item.tab || !!this.tabs.find((tab) => tab.id === item.tab)?.enabled) &&
         !(
@@ -2659,12 +2759,23 @@ export class RecordInvocation {
           local &&
           (this.mode === 'ADD' || this.mode === 'COPY') &&
           (autoNumberId(resolved.field) || this.supplied.has(item.source))
-        ) &&
-        (state?.editable ?? true);
+        );
+      const staticallyEditable =
+        staticInteractive &&
+        (local ||
+          (input.kind === 'list' &&
+            (!!choices[item.source] || optionTokens(item.options).includes('PROMPT_LIST')))) &&
+        !input.promptCodeText &&
+        (input.kind !== 'binary' || nativeBinaryType(resolved.field.type));
+      this.scriptedReferenceListStaticEditable[item.source] = staticallyEditable;
+      const interactive =
+        staticInteractive && (state?.visible ?? true) && (state?.editable ?? true);
       controls[item.source] = {
         editable:
           interactive &&
-          (local || (input.kind === 'list' && !!choices[item.source])) &&
+          (local ||
+            (input.kind === 'list' &&
+              (!!choices[item.source] || optionTokens(item.options).includes('PROMPT_LIST')))) &&
           !input.promptCodeText &&
           (input.kind !== 'binary' || nativeBinaryType(resolved.field.type)),
         selectable:
@@ -2699,28 +2810,63 @@ export class RecordInvocation {
         choices[item.source] = {
           kind: 'values',
           items: state.valueList.map((value) => ({
-            value: this.textChoiceKeys.has(item.source)
-              ? value
-              : resolved.field.type === 'CHAR'
-                ? unpadChar(value)
-                : (normalizeFieldValue(resolved.field, value) ?? ''),
+            value:
+              value === ''
+                ? ''
+                : this.textChoiceKeys.has(item.source)
+                  ? value
+                  : resolved.field.type === 'CHAR'
+                    ? unpadChar(value)
+                    : (normalizeFieldValue(resolved.field, value) ?? ''),
             label: value,
           })),
         };
     }
     this.lists = {};
+    if (includeRecordLists) {
+      for (const item of fn.fields) {
+        const resolved = sourceField(document, table, item.source);
+        if (
+          resolved?.reference &&
+          recordInput(resolved.field, item).kind === 'list' &&
+          !choices[item.source]
+        ) {
+          try {
+            this.lists[item.source] = recordListCandidates(
+              this.db,
+              document,
+              table,
+              fn,
+              item.source,
+              this.scope,
+              controls,
+            );
+          } catch (error) {
+            if (
+              !(error instanceof StorageError) ||
+              error.message !== RECORD_LIST_CANDIDATE_LIMIT_MESSAGE
+            )
+              throw error;
+            this.lists[item.source] = [];
+            const control = controls[item.source];
+            if (control)
+              control.error = control.error ? control.error + ' ' + error.message : error.message;
+          }
+        }
+      }
+    }
     for (const item of fn.fields) {
+      if (!optionTokens(item.options).includes('PROMPT_LIST')) continue;
       const resolved = sourceField(document, table, item.source);
-      if (resolved && recordInput(resolved.field, item).kind === 'list' && !choices[item.source])
-        this.lists[item.source] = recordListCandidates(
-          this.db,
-          document,
-          table,
-          fn,
-          item.source,
-          this.scope,
-          controls,
-        );
+      if (resolved?.reference || choices[item.source] || this.lists[item.source]) continue;
+      const control = controls[item.source];
+      if (control) {
+        control.editable = false;
+        control.selectable = false;
+        control.error =
+          control.error ||
+          'PROMPT_LISTには固定候補または参照項目を指定してください: ' + item.source;
+      }
     }
     const writable =
       !table.attributes.DB &&
@@ -2823,7 +2969,7 @@ export class RecordInvocation {
     // A BYTEA chooser writes its companion even when that field is hidden or
     // read-only. Grant only the exact companion of a submitted, currently
     // editable binary field; never let a client forge unrelated hidden fields.
-    const companions = new Map<string, string>();
+    const companions = new Map<string, Set<string>>();
     for (const [source, value] of Object.entries(values)) {
       const resolved = sourceField(this.ctx.document, this.ctx.table, source);
       const control = offered.controls[source];
@@ -2839,29 +2985,37 @@ export class RecordInvocation {
       normalizeFieldValue({ ...resolved.field, nullable: true }, value as string | null);
       const id =
         resolved.field.type === 'BYTEA' ? resolved.field.attributes.ByteaTypeField : undefined;
-      const companion = id && byteaCompanionSource(Object.keys(this.scope), id);
-      if (companion && companion !== source && Object.hasOwn(values, companion))
-        companions.set(companion, source);
+      const companion =
+        id && nativeXf200ByteaCompanionSource(this.ctx.document, this.ctx.fn, this.ctx.table, id);
+      if (companion && companion !== source && Object.hasOwn(values, companion)) {
+        const binaries = companions.get(companion) ?? new Set<string>();
+        binaries.add(source);
+        companions.set(companion, binaries);
+      }
     }
     for (const [source, value] of Object.entries(values)) {
       if (!Object.hasOwn(this.scope, source) || (value !== null && typeof value !== 'string'))
         fail('入力項目の形式を確認してください: ' + source, source);
       const control = offered.controls[source];
-      const binary = companions.get(source);
+      const binaries = companions.get(source);
       const fileChanged =
-        binary !== undefined &&
-        (binaryInputs.includes(binary) || values[binary] !== this.scope[binary]);
+        binaries !== undefined &&
+        [...binaries].some(
+          (binary) => binaryInputs.includes(binary) || values[binary] !== this.scope[binary],
+        );
       const validExtension =
         typeof value === 'string' &&
         validByteaExtension(value) &&
-        (binary === undefined || values[binary] !== null || value === '');
+        (binaries === undefined ||
+          [...binaries].some((binary) => values[binary] !== null) ||
+          value === '');
       const companionSetter =
         this.insertChoiceFields.has(source) &&
         fileChanged &&
         validExtension &&
         !Object.hasOwn(choiceItems, source);
       if (!control?.editable || !control.enabled || companionSetter) {
-        if (binary !== undefined && (fileChanged || value !== this.scope[source])) {
+        if (binaries !== undefined && fileChanged) {
           if (!validExtension) fail('BYTEA型項目を確認してください: ' + source, source);
           (companionSetter ? companionSetters : accepted)[source] = value;
         } else if (value !== this.scope[source]) fail('変更できない項目です: ' + source, source);
@@ -3082,7 +3236,65 @@ export class RecordInvocation {
           fail('変更できない項目です: ' + name);
       }
     }
-    this.applyDraftValues(mapped);
+    this.applyDraftValues(this.resolveRecordListAssignments(mapped));
+  }
+
+  private resolveRecordListAssignments(
+    values: RecordValues,
+    baseline: RecordValues = this.scope,
+  ): RecordValues {
+    const result = { ...values };
+    const working = { ...baseline, ...values };
+    const controls = this.dialog().controls;
+    for (const item of this.ctx.fn.fields) {
+      const source = item.source;
+      if (!Object.hasOwn(values, source)) continue;
+      const resolved = sourceField(this.ctx.document, this.ctx.table, source);
+      if (!resolved || recordInput(resolved.field, item).kind !== 'list') continue;
+      const value = values[source];
+      if (value == null) continue;
+      const label = driverPromptTrim(String(value));
+      const candidate = recordListCandidates(
+        this.db,
+        this.ctx.document,
+        this.ctx.table,
+        this.ctx.fn,
+        source,
+        working,
+        controls,
+      ).find((candidate) => candidate.label === label);
+      if (!candidate) {
+        delete result[source];
+        working[source] = baseline[source] ?? null;
+        continue;
+      }
+      for (const [linkedSource, value] of Object.entries(candidate.key)) {
+        const control = controls[linkedSource];
+        const linked = sourceField(this.ctx.document, this.ctx.table, linkedSource);
+        const linkedItem = this.ctx.fn.fields.find((field) => field.source === linkedSource);
+        const visible =
+          !!linkedItem && recordFieldVisible(linkedItem) && control?.visible !== false;
+        const linkedQualifier = linkedSource.includes('.')
+          ? linkedSource.slice(0, linkedSource.indexOf('.'))
+          : this.ctx.table.id;
+        const protectedKey =
+          this.mode === 'EDIT' &&
+          !!linked &&
+          linkedQualifier === this.ctx.table.id &&
+          [
+            ...primaryKey(this.ctx.table),
+            ...functionKeyFields(this.ctx.fn, this.ctx.table),
+          ].includes(linked.field.id);
+        if (
+          value !== (baseline[linkedSource] ?? null) &&
+          (protectedKey || control?.enabled === false || (visible && control?.editable === false))
+        )
+          fail('変更できない項目です: ' + linkedSource, linkedSource);
+      }
+      Object.assign(working, candidate.key, { [source]: candidate.label });
+      Object.assign(result, candidate.key, { [source]: candidate.label });
+    }
+    return result;
   }
 
   async transition(action: 'edit' | 'copy') {
@@ -3098,7 +3310,7 @@ export class RecordInvocation {
       this.rules.resetEditable(this.scope);
     }
     this.rules.clearErrors(this.scope);
-    await this.initializeInput(action === 'edit');
+    await this.initializeInput(action === 'edit', false, true);
     if (action === 'edit') this.normalizeRetainedValidationClose();
     if (action === 'copy') {
       // Source COPY runs BC on the source values, then resets generated fields.
@@ -3115,6 +3327,12 @@ export class RecordInvocation {
     const operation = action === 'delete' ? 'delete' : this.mode === 'EDIT' ? 'update' : 'create';
     // Input protections were checked against the server's offered state. Rule-owned fields
     // remain in the retained scope and need not be forged back as browser edits.
+    const listControls = this.dialog().controls;
+    this.rules.setScriptedReferenceListContext(
+      listControls,
+      true,
+      this.scriptedReferenceListStaticEditable,
+    );
     const prepared = await runRuleStepsAsync(
       this.rules,
       prepareWriteSteps(
@@ -3140,6 +3358,12 @@ export class RecordInvocation {
         this.retained?.onFault,
         false,
         this.retained?.project,
+      ),
+    ).finally(() =>
+      this.rules.setScriptedReferenceListContext(
+        listControls,
+        false,
+        this.scriptedReferenceListStaticEditable,
       ),
     );
     this.scope = prepared.scope;
@@ -3254,11 +3478,34 @@ export class RecordInvocation {
     if (keys.some((id) => table.fields.find((field) => field.id === id)?.virtual)) return;
     const pk = primaryKey(table);
     if (keys.length === pk.length && keys.every((id) => pk.includes(id))) return;
+    const duplicateValues = { ...values };
+    const selectedCodes = this.rules.insertKeyChoiceCodes(this.scope);
+    for (const id of keys) {
+      const source = table.id + '.' + id;
+      if (this.insertChoiceFields.has(source) && selectedCodes[source] === '') {
+        const field = table.fields.find((field) => field.id === id);
+        duplicateValues[id] =
+          field &&
+          [
+            'INTEGER',
+            'SMALLINT',
+            'BIGINT',
+            'DECIMAL',
+            'NUMERIC',
+            'REAL',
+            'FLOAT',
+            'DOUBLE',
+            'DOUBLE PRECISION',
+          ].includes(field.type)
+            ? '0'
+            : '';
+      }
+    }
     validateUniqueKeys(
       this.db,
       document,
       { ...table, keys: [{ type: 'PK', fields: keys }] },
-      values,
+      duplicateValues,
     );
   }
 
@@ -3268,8 +3515,31 @@ export class RecordInvocation {
   } {
     const values: ScriptParameters = Object.create(null);
     const roots: MapTransferRoots = Object.create(null);
-    for (const { field, internal, numeric } of this.keyComponents('INSERT')) {
+    const components = this.keyComponents('INSERT');
+    const nativeSources = components
+      .filter(({ field }) => ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB'].includes(field.type))
+      .map(({ field }) => this.ctx.table.id + '.' + field.id);
+    const componentReturns = this.rules.insertKeyComponentReturnValues(this.scope, nativeSources);
+    for (const { field, internal, numeric } of components) {
       const id = field.id;
+      const source = this.ctx.table.id + '.' + id;
+      if (nativeSources.includes(source)) {
+        values[id] = Object.hasOwn(componentReturns.values, source)
+          ? (componentReturns.values[source] ?? null)
+          : (written[id] ?? null);
+        if (Object.hasOwn(componentReturns.roots, source))
+          roots[id] = componentReturns.roots[source];
+        continue;
+      }
+      if (
+        field.type === 'CLOB' ||
+        ['CHAR FOR BIT DATA', 'VARCHAR FOR BIT DATA', 'LONG VARCHAR FOR BIT DATA'].includes(
+          field.type,
+        )
+      ) {
+        values[id] = written[id] ?? '';
+        continue;
+      }
       if (internal === undefined) {
         // No native component value could be derived. Preserve the pre-U4
         // return carrier, without broadening what the write validates (U7).
@@ -3328,6 +3598,58 @@ export class RecordInvocation {
     );
   }
 
+  private nativeDateComponentValue(text: string, virtual = false): string {
+    const integer = (part: string) => (/^[-+]?\d+$/.test(part) ? Number(part) : Number.NaN);
+    let year = Number.NaN;
+    let month = Number.NaN;
+    let day = Number.NaN;
+    let slashDate = false;
+    const hyphen = text.indexOf('-');
+    if (hyphen > 0) {
+      const second = text.indexOf('-', hyphen + 1);
+      if (second < 0 || second + 1 >= text.length) return '';
+      year = integer(text.slice(0, hyphen));
+      month = integer(text.slice(hyphen + 1, second)) - 1;
+      day = integer(text.slice(second + 1, second + 3));
+    } else {
+      const slash = text.indexOf('/');
+      if (slash > 0) {
+        slashDate = true;
+        const second = text.indexOf('/', slash + 1);
+        if (second < 0 || second + 1 >= text.length) return '';
+        year = integer(text.slice(0, slash));
+        month = integer(text.slice(slash + 1, second)) - 1;
+        day = integer(text.slice(second + 1, second + 3));
+      } else if (text.length === 8) {
+        year = integer(text.slice(0, 4));
+        month = integer(text.slice(4, 6)) - 1;
+        day = integer(text.slice(6, 8));
+      }
+    }
+    if (
+      ![year, month, day].every(Number.isSafeInteger) ||
+      year <= 0 ||
+      month < 0 ||
+      (day <= 0 && !(virtual && slashDate))
+    )
+      return '';
+    const date = new Date(0);
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCFullYear(year, month, day);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${String(date.getUTCFullYear()).padStart(4, '0')}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
+  }
+
+  private nativeYearMonthComponentValue(value: string): string {
+    const text = driverPromptTrim(value);
+    if (text.length !== 6 || !/^(?:0[1-9]|1[0-2])$/.test(text.slice(4))) return '';
+    const yearText = sqlTemporalDigits(text.slice(0, 4));
+    if (!/^[-+]?\d+$/.test(yearText)) return '';
+    const year = BigInt(yearText);
+    if (year < -2147483648n || year > 2147483647n) return '';
+    return ('000' + String(Number(year)) + text.slice(4)).slice(-6);
+  }
+
   private keyComponents(purpose: 'INSERT' | 'FunctionAfterInsert') {
     const { document, fn, table } = this.ctx;
     const insert = purpose === 'INSERT';
@@ -3340,6 +3662,7 @@ export class RecordInvocation {
       const kind = item ? recordInput(field, item).kind : 'text';
       const typeOptions = field.attributes.TypeOptions ?? '';
       const options = optionTokens(typeOptions);
+      const state = states[source.replace('.', '_')];
       const raw = this.scope[source] ?? null;
       const text = raw ?? '';
       const trimmed = driverPromptTrim(text);
@@ -3363,9 +3686,28 @@ export class RecordInvocation {
       else if (field.type === 'BYTEA' || kind === 'base64' || kind === 'binary')
         internal = unavailable('unsupported binary key component');
       else if (code != null) internal = code;
-      else if (kind === 'list' || states[source.replace('.', '_')]?.valueList)
-        internal = unavailable('native list selection is not retained');
-      else if (kind === 'choice') {
+      else if (kind === 'list') internal = unavailable('native list selection is not retained');
+      else if (state?.valueList != null) {
+        if (!insert) internal = unavailable('dynamic editor state is not retained');
+        else if (float) {
+          const value = String(state.value ?? '');
+          if (!value) internal = '';
+          else {
+            let input: number;
+            try {
+              input = javaNumericInput.parseDouble(value);
+            } catch (error) {
+              if (!(error instanceof SyntaxError)) throw error;
+              input = 0;
+            }
+            internal = !Number.isFinite(input)
+              ? undefined
+              : field.scale < 0 || field.scale > 9
+                ? ''
+                : (state.valueListBackingText ?? '');
+          }
+        } else internal = String(state.value ?? '');
+      } else if (kind === 'choice') {
         // Keep the pre-U4 successor path when no exact selection survives.
         // This path reads post-AC values; it is not the INSERT fallback.
         if (!insert) {
@@ -3379,28 +3721,40 @@ export class RecordInvocation {
             unavailable('native choice selection is not retained');
         }
       } else if (kind === 'date') {
-        const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
-        internal = !text
-          ? null
-          : civil
-            ? `${civil[1]}-${civil[3]}-${civil[4]}`
-            : unavailable('unsupported calendar date');
-        if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
+        if (insert) {
+          internal = this.nativeDateComponentValue(
+            state ? String(state.value ?? '') : text,
+            field.virtual,
+          );
+        } else {
+          const civil = /^(\d{4})([-/]?)(\d{2})\2(\d{2})$/.exec(text);
+          internal = !text
+            ? null
+            : civil
+              ? `${civil[1]}-${civil[3]}-${civil[4]}`
+              : unavailable('unsupported calendar date');
+          if (internal && !isSqlDate(internal)) internal = unavailable('unsupported calendar date');
+        }
       } else if (kind === 'ymonth') {
-        internal = numeric
-          ? unavailable('year-month component requires text input')
-          : /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed)
-            ? trimmed
-            : '';
+        if (insert) {
+          internal = this.nativeYearMonthComponentValue(state ? String(state.value ?? '') : text);
+        } else
+          internal = numeric
+            ? unavailable('year-month component requires text input')
+            : /^\d{4}(?:0[1-9]|1[0-2])$/.test(trimmed)
+              ? trimmed
+              : '';
       } else if (kind === 'mseq') {
-        const parsed = /^[-+]?\d+$/.test(text) ? Number(text) : 0;
-        const index = parsed < -2147483648 || parsed > 2147483647 ? 0 : parsed;
-        internal =
-          raw === null && !numeric
-            ? unavailable('unsupported null month sequence')
-            : index < 0 || index > 12
-              ? unavailable('month sequence outside 0–12')
-              : String(index);
+        const value = state ? String(state.value ?? '') : text;
+        const digits = sqlTemporalDigits(value);
+        const parsed = /^[-+]?\d+$/.test(digits) ? BigInt(digits) : 0n;
+        const index = parsed < -2147483648n || parsed > 2147483647n ? 0 : Number(parsed);
+        if (raw === null && !numeric) internal = unavailable('unsupported null month sequence');
+        else if (index < 0 || index > 12) {
+          if (insert)
+            throw new StorageError('MSEQ component selection index is out of range.', 422, source);
+          internal = unavailable('month sequence outside 0–12');
+        } else internal = String(index);
       } else if (kind === 'fyear')
         internal = unavailable('native fiscal-year selection is not retained');
       else if (kind === 'boolean' && optionArgument(typeOptions, 'BOOLEAN'))
@@ -3409,8 +3763,11 @@ export class RecordInvocation {
         internal = insert || !float || !text ? text : javaNumericInput.numberText(Number(text));
       else if (kind === 'textarea' && field.type !== 'LONGVARCHAR') internal = text;
       else if (kind === 'prompt') {
-        if (!text && optionArgument(typeOptions, 'KUBUN'))
-          internal = unavailable('native prompt code is not retained');
+        if (optionArgument(typeOptions, 'KUBUN'))
+          internal =
+            state?.promptCode == null
+              ? unavailable('native prompt code is not retained')
+              : String(state.promptCode);
         else if (options.includes('DIAL') || options.includes('ZIPNO'))
           internal = javaNumericInput.getStringNumber(text);
         else if (numeric && text)
@@ -3431,16 +3788,14 @@ export class RecordInvocation {
                   ? 'TIME'
                   : field.type === 'DATE'
                     ? 'DATE'
-                    : [
-                          'CHAR',
-                          'VARCHAR',
-                          'LONGVARCHAR',
-                          'LONG VARCHAR',
-                          'TEXT',
-                          'BOOLEAN',
-                        ].includes(field.type)
+                    : ['CHAR', 'VARCHAR', 'LONGVARCHAR', 'LONG VARCHAR', 'TEXT'].includes(
+                          field.type,
+                        ) ||
+                        (!insert && field.type === 'BOOLEAN')
                       ? 'STRING'
-                      : undefined;
+                      : insert
+                        ? 'STRING'
+                        : undefined;
         try {
           if (!type) internal = unavailable('unsupported key component');
           else if (insert && type === 'FLOAT' && (field.scale < 0 || field.scale > 9)) {
@@ -3543,6 +3898,7 @@ function* readValueSteps(
   scope?: RecordValues,
   readEvents = 'AR',
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
+  sqlReadSources?: readonly string[],
 ): RuleSteps<RecordValues> {
   const phases = [
     '',
@@ -3567,6 +3923,15 @@ function* readValueSteps(
     false,
     fn.type !== 'XF200' && !(fn.type === 'XF310' && readEvents === 'AR,BU'),
     selectedAt,
+    [],
+    true,
+    undefined,
+    [],
+    false,
+    false,
+    undefined,
+    false,
+    sqlReadSources,
   );
 }
 /** XF290:634–706. Uses the caller's connection and the same retained field VM;
@@ -4081,6 +4446,8 @@ function* loadHeaderSteps(
       undefined,
       scope,
       readEvents,
+      undefined,
+      fetchedSqlReadSources(table),
     );
   } catch (error) {
     if (!native?.onFetchedFault || !isOrdinaryScriptFault(error)) throw error;
