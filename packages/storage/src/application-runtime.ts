@@ -196,7 +196,10 @@ import {
   type MapTransferRoots,
 } from './application-map-transfer';
 import { fieldChoices, tableFieldChoices, validateFieldChoices } from './application-field-options';
-import { recordListCandidates } from './application-record-controls';
+import {
+  RECORD_LIST_CANDIDATE_LIMIT_MESSAGE,
+  recordListCandidates,
+} from './application-record-controls';
 import { systemVariant } from './application-system-variants';
 import { filterPromptLists as preparePromptLists } from './application-prompt-list';
 import { reportDetailReadValue, reportReadValue } from './application-report-values';
@@ -2788,15 +2791,29 @@ export class RecordInvocation {
           recordInput(resolved.field, item).kind === 'list' &&
           !choices[item.source]
         ) {
-          this.lists[item.source] = recordListCandidates(
-            this.db,
-            document,
-            table,
-            fn,
-            item.source,
-            this.scope,
-            controls,
-          );
+          try {
+            this.lists[item.source] = recordListCandidates(
+              this.db,
+              document,
+              table,
+              fn,
+              item.source,
+              this.scope,
+              controls,
+            );
+          } catch (error) {
+            if (
+              !(error instanceof StorageError) ||
+              error.message !== RECORD_LIST_CANDIDATE_LIMIT_MESSAGE
+            )
+              throw error;
+            this.lists[item.source] = [];
+            const control = controls[item.source];
+            if (control)
+              control.error = control.error
+                ? control.error + ' ' + error.message
+                : error.message;
+          }
         }
       }
     }

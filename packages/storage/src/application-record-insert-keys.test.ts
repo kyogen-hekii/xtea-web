@@ -3252,6 +3252,7 @@ test.each([false, true])(
         makeField('ID', 'ID', 'INTEGER', 9, false),
         makeField('GROUP_ID', 'Group ID', 'CHAR', 1, false),
         makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+        makeField('NOTES', 'Notes', 'VARCHAR', 24, true),
       ];
       tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       tasks.references = [
@@ -3293,6 +3294,12 @@ test.each([false, true])(
     try {
       h.insertDatabaseRow('OWNERS', { GROUP_ID: 'A', CODE: 'A1', NAME: 'Alpha' });
       h.insertDatabaseRow('OWNERS', { GROUP_ID: 'B', CODE: 'B1', NAME: 'Beta' });
+      for (let index = 0; index < 1000; index++)
+        h.insertDatabaseRow('OWNERS', {
+          GROUP_ID: 'C',
+          CODE: 'C' + String(index).padStart(7, '0'),
+          NAME: 'Owner ' + index,
+        });
       const initial = await h.start('FORM');
       const offered = keyComboDialog(initial);
       expect(offered.values).toMatchObject({
@@ -3333,6 +3340,35 @@ test.each([false, true])(
         'TASKS.OWNER_CODE': 'B1',
         'OWNER.NAME': 'Beta',
       });
+      const overLimit = await h.reply(selected, {
+        action: 'recordList',
+        source: 'OWNER.NAME',
+        values: { 'TASKS.GROUP_ID': 'C', 'TASKS.NOTES': 'keep this edit' },
+      });
+      const crowded = keyComboDialog(overLimit);
+      expect(crowded.values).toMatchObject({
+        'TASKS.GROUP_ID': 'C',
+        'TASKS.NOTES': 'keep this edit',
+      });
+      expect(crowded.recordLists?.['OWNER.NAME']).toEqual([]);
+      expect(crowded.controls['OWNER.NAME']?.error).toBe(
+        'PROMPT_LISTの候補は空行を含め1000件までです。キー条件で絞り込んでください。',
+      );
+      const corrected = await h.reply(overLimit, {
+        action: 'recordList',
+        source: 'OWNER.NAME',
+        values: { 'TASKS.GROUP_ID': 'A' },
+      });
+      const smallAgain = keyComboDialog(corrected);
+      expect(smallAgain.values).toMatchObject({
+        'TASKS.GROUP_ID': 'A',
+        'TASKS.NOTES': 'keep this edit',
+      });
+      expect(smallAgain.recordLists?.['OWNER.NAME']?.map((candidate) => candidate.label)).toEqual([
+        '',
+        'Alpha',
+      ]);
+      expect(smallAgain.controls['OWNER.NAME']?.error).toBe('');
     } finally {
       await h.close();
     }
