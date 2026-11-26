@@ -99,6 +99,12 @@ export type SqliteWorkspaceView = DatabaseSync &
 export const receiptsTable = 'xtea_workspace_receipts';
 export class DependencyConflict extends Error {}
 type Predicate = { table: ModelTable; where: string; params: SQLInputValue[] };
+type WorkspaceVersionDependency = {
+  document: string;
+  tableId: string;
+  recordKey: string;
+  token: SQLOutputValue | undefined;
+};
 type Rows = Record<string, SQLOutputValue>[];
 
 function rows(db: DatabaseSync, sql: string, params: SQLInputValue[] = []): Rows {
@@ -294,15 +300,13 @@ export class WorkspaceImage {
   readonly #scopes: {
     segments: number;
     changeset: Uint8Array;
+    versionReads: Map<string, WorkspaceVersionDependency>;
     restorers: (() => void)[];
   }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
   #fullTables = new Set<string>();
-  #versionReads = new Map<
-    string,
-    { document: string; tableId: string; recordKey: string; token: SQLOutputValue | undefined }
-  >();
+  #versionReads = new Map<string, WorkspaceVersionDependency>();
   #trackedReadDepth = 0;
   #checked = new Set<string>();
   #restrictedForeignTargets = new Set<string>();
@@ -874,6 +878,24 @@ export class WorkspaceImage {
 
   mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void, restore?: () => void) {
     this.#assertTransaction();
+    const beforeVersions = new Map<
+      string,
+      { dependency: WorkspaceVersionDependency; token: SQLOutputValue | undefined }
+    >();
+    const rememberVersions = (reads: Map<string, WorkspaceVersionDependency>) => {
+      for (const dependency of reads.values()) {
+        const key = JSON.stringify([dependency.document, dependency.tableId, dependency.recordKey]);
+        if (!beforeVersions.has(key))
+          beforeVersions.set(key, {
+            dependency,
+            token: this.base
+              .prepare(versionSql)
+              .get(dependency.document, dependency.tableId, dependency.recordKey)?.token,
+          });
+      }
+    };
+    rememberVersions(this.#versionReads);
+    for (const scope of this.#scopes) rememberVersions(scope.versionReads);
     const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
     if (delta.length) this.#segments.push(delta);
@@ -882,6 +904,22 @@ export class WorkspaceImage {
       .get()!.n!;
     try {
       replay([this.base, this.local]);
+      const advanceVersions = (reads: Map<string, WorkspaceVersionDependency>) => {
+        for (const [key, dependency] of reads) {
+          const before = beforeVersions.get(key);
+          if (!before || dependency.token !== before.token) continue;
+          const token = this.base
+            .prepare(versionSql)
+            .get(dependency.document, dependency.tableId, dependency.recordKey)?.token;
+          const localToken = this.local
+            .prepare(versionSql)
+            .get(dependency.document, dependency.tableId, dependency.recordKey)?.token;
+          if (token !== before.token && token === localToken)
+            reads.set(key, { ...dependency, token });
+        }
+      };
+      advanceVersions(this.#versionReads);
+      for (const scope of this.#scopes) advanceVersions(scope.versionReads);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
       if (restore)
         for (const scope of this.#scopes) {

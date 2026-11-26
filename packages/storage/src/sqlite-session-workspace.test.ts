@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { newDocument, newTable, newField, newFunction } from '@xtea/model';
 import { randomUUID } from 'node:crypto';
 import { ProjectStore } from './index';
+import { currentApplicationRevision } from './application-runtime';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
@@ -399,6 +400,116 @@ const checkpoint = (session: WorkspaceSession, ownerId: string, checkpointId: st
   checkpointId,
   reason: 'explicit' as const,
   outputIds: [],
+});
+
+function controlReadWorkspace(prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-control-read-reservation-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const f = numberingFixture(prefix);
+  const control = newFunction(prefix + '_Control', f.numbers, 'XF200');
+  f.document.functions.push(control);
+  const projectId = store.create({ name: prefix }).id;
+  store.saveApplication(projectId, 0, f.definition);
+  store.applyApplication(projectId, 1, f.document.id);
+  store.writeApplicationRecord(projectId, control.id, 'create', {
+    definitionRevision: 1,
+    values: {
+      IDNUMBER: 'PLAIN',
+      NRCURRENT: '0',
+      NRNUMDIGIT: '3',
+      TXPREFIX: 'N',
+      FGWITHCD: 'F',
+    },
+  });
+  const path = join(root, projectId, 'data.sqlite3');
+  const db = openDatabase(path);
+  cleanup.push(() => db.close());
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const session: WorkspaceSession = {
+    sessionId: prefix + '-owner',
+    projectId,
+    definitionId: f.document.id,
+    definitionRevision: 1,
+  };
+  port.register(session, false);
+  const use = kind(port.borrow({ session, ownerId: 'owner' }), 'borrowed').borrow;
+  const runtime = newRuntimeSession(db, f.document, 1);
+  bindSession(use.view, runtime, f.document, undefined, {
+    getNextNumber: (numberId) => port.getNextNumber(use, numberId, () => {}),
+    setNextNumber: (numberId, value) => port.setNextNumber(use, numberId, value, () => {}),
+  });
+  return { f, control, db, port, session, use };
+}
+
+test('direct XF200 CONTROL read advances across owned AUTO_NUMBER rollback', () => {
+  const h = controlReadWorkspace('ControlReadRollback');
+  const versionSql =
+    'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+  const recordKey = JSON.stringify(['PLAIN']);
+  currentApplicationRevision(h.use.view, h.control.id, { IDNUMBER: 'PLAIN' });
+  const before = h.use.view
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  const numbers = q(physicalTable(h.db, h.f.document.id, h.f.numbers.id));
+  const target = q(physicalTable(h.db, h.f.document.id, h.f.rows.id));
+  h.use.view.scope('savepoint', 'outer');
+  h.use.view.scope('savepoint', 'evaluator');
+  const generated = h.port.reserveEvaluatorNumbers(h.use, h.f.rows.id, () => {});
+  expect(generated).toEqual({ ID: 'N000' });
+  h.use.view
+    .prepare(`INSERT INTO ${target} (ID,LABEL) VALUES (?,?)`)
+    .run(generated.ID!, 'rollback');
+  const reserved = h.use.view
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  expect(reserved).not.toBe(before);
+  h.use.view.scope('rollback-to', 'evaluator');
+  h.use.view.scope('release', 'evaluator');
+  h.use.view.scope('rollback-to', 'outer');
+  h.use.view.scope('release', 'outer');
+  expect(h.use.view.prepare(`SELECT ID FROM ${target}`).all()).toEqual([]);
+  expect(h.use.view.prepare(`SELECT NRCURRENT FROM ${numbers}`).get()).toMatchObject({
+    NRCURRENT: 1,
+  });
+  const committed = kind(
+    h.port.commit({ ...checkpoint(h.session, 'owner', 'control-read-rollback'), use: h.use }),
+    'committed',
+  );
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(h.db.prepare(`SELECT ID FROM ${target}`).all()).toEqual([]);
+  expect(h.db.prepare(`SELECT NRCURRENT FROM ${numbers}`).get()).toMatchObject({ NRCURRENT: 1 });
+});
+
+test('direct XF200 CONTROL read still conflicts with a separate Session reservation', () => {
+  const h = controlReadWorkspace('ControlReadExternal');
+  const versionSql =
+    'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+  const recordKey = JSON.stringify(['PLAIN']);
+  currentApplicationRevision(h.use.view, h.control.id, { IDNUMBER: 'PLAIN' });
+  expect(h.port.reserveEvaluatorNumbers(h.use, h.f.rows.id, () => {})).toEqual({ ID: 'N000' });
+  const ownedToken = h.db
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  const external = { ...h.session, sessionId: 'external-control-owner' };
+  h.port.register(external, false);
+  const externalUse = kind(
+    h.port.borrow({ session: external, ownerId: 'external' }),
+    'borrowed',
+  ).borrow;
+  expect(h.port.getNextNumber(externalUse, 'PLAIN', () => {})).toBe('N001');
+  const externalToken = h.db
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  expect(externalToken).not.toBe(ownedToken);
+  expect(
+    kind(
+      h.port.commit({ ...checkpoint(h.session, 'owner', 'control-read-external'), use: h.use }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+  kind(h.port.returnBorrow(externalUse), 'returned');
 });
 
 test.each(['value', 'version', 'position', 'none'] as const)(
