@@ -1901,6 +1901,40 @@ test('XF310 CHECK child commit and rollback affect the shared Session; later sav
   }
 });
 
+test('XF310 CHECK roots-OFF retains the legacy child settlement behavior until save', async () => {
+  for (const operation of ['commit', 'rollback']) {
+    const prefix = operation === 'commit' ? 'CheckCommit' : 'CheckRollback';
+    const f = aggregateSetup(prefix, (definition) => {
+      const document = definition.documents[0]!;
+      const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
+      child.table = '';
+      child.scripts = [
+        script(`${note(prefix, 2)} session.setAttribute('child','saved');instance.${operation}();`),
+      ];
+      document.functions.push(child);
+      document.functions
+        .find((fn) => fn.type === 'XF310')!
+        .scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child') instance.callFunction('${child.id}');`,
+            'BU',
+            'AR()',
+          ),
+        );
+    });
+    const before = f.raw();
+    const state = await f.start();
+    const checked = await f.reply(state, { action: 'check', aggregate: f.input(state, 'child') });
+    expect(f.dialog(checked).message).toContain('入力確認中');
+    expect(f.raw()).toEqual(before);
+    expect(f.session().child).toBeUndefined();
+    const saved = await f.reply(checked, { action: 'save', aggregate: f.input(checked, 'child') });
+    expect(saved.status, saved.error).toBe('completed');
+    expect(f.raw().tables[2]).toHaveLength(operation === 'commit' ? 1 : 0);
+    expect(f.session().child).toBe('saved');
+  }
+});
+
 test.each([false, true])(
   'retained XF310 CHECK keeps real owner writes across readback and child rollback (child rollback=%s)',
   async (childRollback) => {

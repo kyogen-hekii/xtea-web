@@ -953,6 +953,12 @@ the superseded implementation and is not the current behavior.
   `application-table-evaluator.test.ts`,
   `application-table-operator.test.ts`, and
   `application-table-operator-write.test.ts` — **4 files, 401 tests passed**.
+- Compatibility coverage keeps the original roots-OFF child commit/rollback
+  oracle as a separate test: CHECK leaves storage and Session attributes
+  unchanged until save. The roots-ON counterpart follows the pinned shared
+  Session behavior and checkpoints completed script writes immediately; this
+  switched difference does not alter OFF behavior. The containing transaction
+  file passes with both cases present: **173/173 tests**.
 - The first targeted browser run exposed the obsolete forced-ON expectation
   that CHECK side rows must remain at zero (observed 1 ordinary / 2 atomic).
   The pinned XF310 script/checkpoint lines above prove those BU script writes
