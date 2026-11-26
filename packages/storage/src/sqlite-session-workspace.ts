@@ -7,7 +7,10 @@ import {
   mirrorWorkspaceReservation,
   recoverNumbering,
   preflightWorkspaceReservation,
+  preflightWorkspaceSystemVariant,
 } from './numbering-journal';
+import { physicalTable } from './application-store';
+import { setSystemVariant } from './application-system-variants';
 import { registerQueryFunctions } from './application-sql';
 import { readSqlContext } from './sql-compatibility-context';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
@@ -327,6 +330,42 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       receipt.changedRows,
       JSON.stringify({ ...receipt, ...details }),
     );
+  }
+
+  setSystemVariant(use: WorkspaceUse, id: unknown, value: unknown, authorize: () => void) {
+    const state = this.#owned(use);
+    if (!state) throw new Error('System variant requires a current workspace use-right.');
+    if (
+      typeof id !== 'string' ||
+      !id.length ||
+      typeof value !== 'string' ||
+      id.includes('\0') ||
+      value.includes('\0')
+    )
+      throw new Error('システム変数のIDと値は文字列で指定してください。');
+    const image = state.image!;
+    using db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
+    bindTransactionGuard(db, authorize);
+    return transaction(db, true, () => {
+      authorize();
+      recoverNumbering(db);
+      const document = applicationFor(db, state.identity);
+      bindCredentialSqlPolicy(db, document, state.runtime);
+      const table = document.attributes.VariantsTable ?? '';
+      image.assertReservationTarget(db, table);
+      const before = preflightWorkspaceSystemVariant(db, [image.base, image.local], {
+        kind: 'system-variant',
+        document: document.id,
+        table,
+        physical: physicalTable(db, document.id, table),
+        key: id,
+      });
+      const result = setSystemVariant(db, document, id, value);
+      image.mirrorReservation((copies) =>
+        mirrorWorkspaceReservation(db, copies, before, 'system-variant'),
+      );
+      return result;
+    });
   }
 
   /** Use the same independent numbering boundary for XF200 and the defined XF110 group target. */

@@ -2437,6 +2437,7 @@ export class ProjectStore {
       if (this.workspaceLists.get(sessionKey)?.reader.needsReturn)
         this.evictWorkspaceList(id, client);
       if (coordinator.idleSnapshot) registration.port.refreshIdleSqlContext(coordinator.session);
+      let checkpointSession = session;
       const appliedGeneration = this.hostFeedbackGenerations.get(id);
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
@@ -2474,6 +2475,8 @@ export class ProjectStore {
           coordinator,
           reserveBatchNumbers: (functionId) =>
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
+          setSystemVariant: (id, value) =>
+            registration.setSystemVariant(id, value, authorizeWorkspace),
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           publicRaw: true,
@@ -2483,7 +2486,8 @@ export class ProjectStore {
           },
           bindDetachedTimer: (view) => {
             authorizeWorkspace();
-            bindSession(view, this.sessions.get(sessionKey)!, active.document, preparation);
+            checkpointSession = this.sessions.get(sessionKey)!;
+            bindSession(view, checkpointSession, active.document, preparation);
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -2520,6 +2524,10 @@ export class ProjectStore {
         },
         (receipt) => {
           if (receipt.changedRows) this.invalidateListingCache(id);
+          // Publish the admitted Session snapshot only at a real receipt, not
+          // on a wait or on a retry that has not settled the current epoch.
+          if (this.sessions.get(sessionKey)?.id === checkpointSession.id && !this.shuttingDown)
+            this.sessions.set(sessionKey, structuredClone(checkpointSession));
         },
         () => {
           authorizeWorkspace();

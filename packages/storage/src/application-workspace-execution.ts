@@ -163,6 +163,7 @@ export class WorkspaceExecution {
       | 'reports'
       | 'assertAggregateOffer'
       | 'reserveBatchNumbers'
+      | 'setSystemVariant'
     > & { hostActor?: string },
 
     functionId: string,

@@ -117,7 +117,9 @@ import {
 } from './application-offer-projection';
 
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
-export class RuleScriptError extends StorageError {}
+export class RuleScriptError extends StorageError {
+  resumedRule = false;
+}
 /** Authored code can catch the denial, but cannot manufacture its host diagnostic. */
 export class RuleFieldReadRefusal extends RuleScriptError {}
 
@@ -664,6 +666,10 @@ export class RuleExecution {
   get hasActiveEvaluatorWrite() {
     return Boolean(this.evaluators?.inOperation);
   }
+  #ruleResumeCount = 0;
+  noteRetainedRuleResume() {
+    this.#ruleResumeCount++;
+  }
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
   private listBindingMetadata = new Map<string, string>();
@@ -999,7 +1005,8 @@ export class RuleExecution {
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
-        (this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'))) &&
+        (this.borrowedHeader &&
+          (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
       !!this.registeredProjection &&
       evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
@@ -1065,6 +1072,7 @@ export class RuleExecution {
           }
         },
         () => assertTransactionCheckpointAllowed(db),
+        !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
       );
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
@@ -3812,6 +3820,7 @@ export class RuleExecution {
     for (const source of this.sources(scripts, event + '/' + phase)) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.ruleBodyTurns++;
+      const resumedBefore = this.#ruleResumeCount;
       try {
         this.unwrap(
           await callGuestAsync(this.asyncVm, this.ownerCommand!, [source.text]),
@@ -3819,6 +3828,8 @@ export class RuleExecution {
         ).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
+        if (error instanceof RuleScriptError && resumedBefore !== this.#ruleResumeCount)
+          error.resumedRule = true;
         markRuleBodyError(error);
       } finally {
         this.ruleBodyTurns--;

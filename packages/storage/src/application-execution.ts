@@ -559,6 +559,7 @@ type BorrowedReturn = {
   normalErrorReturn: boolean;
   reportFault?: string;
   reportFaultOutputId?: string;
+  reportContinuationFault?: true;
   aggregateSaved?: true;
   aggregateKey?: RecordValues;
 };
@@ -920,6 +921,7 @@ export type BorrowedXf000Options = Readonly<{
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
+  setSystemVariant?: (id: unknown, value: unknown) => null;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -987,6 +989,8 @@ const unportedBorrow = (api: string) =>
  * constructs this graph. The coordinator owns rights/epochs; the live VM stack
  * owns the continuation. A modal return may leave a dormant timer VM but
  * never an active borrow, and does not end the Session. */
+const workspaceCheckLists = new WeakMap<object, CheckList>();
+
 export class BorrowedXf000Execution {
   readonly #options: BorrowedXf000Options;
   readonly #initial = deferred<BorrowedDelivery>();
@@ -1429,7 +1433,9 @@ export class BorrowedXf000Execution {
         this.#options.parent,
       );
       this.#rootFinished = true;
-      this.#emit({ kind: 'returned', result });
+      if (result.reportContinuationFault && result.reportFault)
+        this.#emit({ kind: 'failed', error: new Error(result.reportFault) });
+      else this.#emit({ kind: 'returned', result });
     } catch (error) {
       this.#rootFinished = true;
       this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? this.#terminal(error) });
@@ -1607,7 +1613,11 @@ export class BorrowedXf000Execution {
       if (!parent && !detachedParent && this.#options.bindRoot)
         coordinator.manual(frame.owner, this.#options.bindRoot);
       const turn = this.#manual(frame, (view) => {
-        if (TableEvaluators.inOperation(view) || isTransactionCheckpointProhibited(view))
+        if (
+          TableEvaluators.inOperation(view) ||
+          (isTransactionCheckpointProhibited(view) &&
+            !(parent && this.#aggregatePreviewOwners.has(parent.owner)))
+        )
           throw unportedBorrow('legacy transaction scope');
         authorizeConnection(view);
         return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
@@ -1692,6 +1702,7 @@ export class BorrowedXf000Execution {
             throw new StorageError('この入力要求は終了しています。', 409);
           if (resumed.kind !== 'resumed') throw this.#outcomeError('dialog resume', resumed);
           admitted = true;
+          this.#dialogAdmissions++;
           return reply;
         },
       });
@@ -1720,7 +1731,14 @@ export class BorrowedXf000Execution {
     }
   }
 
-  readonly #checkList = new CheckList();
+  get #checkList() {
+    const owner = this.#options.coordinator;
+    let list = workspaceCheckLists.get(owner);
+    if (!list) workspaceCheckLists.set(owner, (list = new CheckList()));
+    return list;
+  }
+  #dialogAdmissions = 0;
+  readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
 
@@ -1990,6 +2008,12 @@ export class BorrowedXf000Execution {
     );
     const retained = this.#registerRetainedCheck(frame, fn, input, transfer, receiver);
     const { rules } = retained;
+    const openPreviewScope = () => this.#openCancellationScope(frame, 'aggregate_preview');
+    let settleEdit: ReturnType<typeof openPreviewScope> | undefined;
+    const endEdit = (discard: boolean) => {
+      settleEdit?.(discard);
+      settleEdit = undefined;
+    };
     const readResult = () => {
       const maps = rules.snapshotMaps(true);
       validateReturnMap(maps.returnMap, fn.id);
@@ -2157,19 +2181,18 @@ export class BorrowedXf000Execution {
           entered = key;
           rules.mergeReturnMap(key);
         }
+        settleEdit ??= this.#openCancellationScope(frame, 'aggregate_edit');
         loaded = await load();
         if (!required || closing || loaded.kind !== 'not-found') break;
+        endEdit(true);
         keyMessage = HEADER_KEY_NOT_FOUND;
       }
       if (loaded.kind === 'not-found' && !closing) rules.mergeReturnMap({ RETURN_CODE: '01' });
-      if (loaded.kind !== 'loaded' || closing) return readResult();
+      if (loaded.kind !== 'loaded' || closing) {
+        endEdit(closing);
+        return readResult();
+      }
       const { snapshot } = loaded;
-      const openPreviewScope = () => this.#openCancellationScope(frame, 'aggregate_preview');
-      let settleEdit: ReturnType<typeof openPreviewScope> | undefined;
-      const endEdit = (discard: boolean) => {
-        settleEdit?.(discard);
-        settleEdit = undefined;
-      };
       let aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot, openPreviewScope });
       const act = retained.retainAggregate(
         aggregate,
@@ -2180,10 +2203,14 @@ export class BorrowedXf000Execution {
             prior.snapshot.rows.map(({ values }) => ({ table: detail, scope: values })),
           );
           try {
+            settleEdit ??= this.#openCancellationScope(frame, 'aggregate_edit');
             const loaded = await load(prior.snapshot.header.values);
             if (loaded.kind === 'not-found' && !closing)
               rules.mergeReturnMap({ RETURN_CODE: '01' });
-            if (loaded.kind !== 'loaded' || closing) return readResult();
+            if (loaded.kind !== 'loaded' || closing) {
+              endEdit(closing);
+              return readResult();
+            }
             return (aggregate = new AggregateFrame(db, fn.id, key, {
               rules,
               snapshot: loaded.snapshot,
@@ -2257,15 +2284,20 @@ export class BorrowedXf000Execution {
                 aggregate.discardRowPreview(row.rowId, row.version);
               else {
                 const revision = aggregate.acceptRowPreview(staged);
-                const preview = await aggregate.previewRowAsync(
-                  row.rowId,
-                  row.version,
-                  row.values,
-                  staged.header,
-                  revision,
-                  action.draft.rows,
-                );
-                addition.observePreview(row.rowId, preview);
+                this.#aggregatePreviewOwners.add(frame.owner);
+                try {
+                  const preview = await aggregate.previewRowAsync(
+                    row.rowId,
+                    row.version,
+                    row.values,
+                    staged.header,
+                    revision,
+                    action.draft.rows,
+                  );
+                  addition.observePreview(row.rowId, preview);
+                } finally {
+                  this.#aggregatePreviewOwners.delete(frame.owner);
+                }
               }
               offer = refresh();
               draft = makeDraft(action.draft);
@@ -3770,6 +3802,7 @@ export class BorrowedXf000Execution {
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let dispatchError: NativeFunctionDispatchError | undefined;
     let reportFault: string | undefined;
+    let reportContinuationFault: true | undefined;
     const rules = new RuleExecution(
       db,
       document,
@@ -3802,16 +3835,27 @@ export class BorrowedXf000Execution {
           returnMap,
           reportFault,
           reportFaultOutputId: reportFault ? output?.id : undefined,
+          reportContinuationFault,
           normalErrorReturn: returnMap.RETURN_CODE === '99',
         };
       };
       const signal = (error: Error, helper: boolean) => {
         reportFault ??= boundedConsoleText(error.message).text;
+        if (error instanceof RuleScriptError && error.resumedRule) {
+          // End the suspended Web continuation; synchronous native helper
+          // catches still return to execute and may render with Map99.
+          reportContinuationFault = true;
+          append(this.#logs, reportFault);
+          if (!this.#evaluatorChildDepth) this.#rewind(bound);
+          rules.mergeReturnMap({ RETURN_CODE: '99' });
+          return;
+        }
         if (helper) this.#rewind(bound);
         rules.signalOwnerClose(close, { origin: 'native-catch', error });
       };
       let cancelled = false;
       await rules.enableAsync(async ({ action, args }) => {
+        const admittedBefore = this.#dialogAdmissions;
         try {
           withView(() => {});
           switch (action) {
@@ -3860,6 +3904,8 @@ export class BorrowedXf000Execution {
         } catch (error) {
           if (error instanceof NativeFunctionDispatchError) throw error;
           throw this.#terminal(error);
+        } finally {
+          if (admittedBefore !== this.#dialogAdmissions) rules.noteRetainedRuleResume();
         }
       });
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
@@ -3887,6 +3933,7 @@ export class BorrowedXf000Execution {
         scope,
         (_stage, error) => signal(error, true),
       );
+      if (reportContinuationFault) return snapshot();
       if (!record) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (cancelled || !record) {
         const maps = snapshot();
@@ -3921,6 +3968,7 @@ export class BorrowedXf000Execution {
             (error) => signal(error, true),
           );
           withView(() => {});
+          if (reportContinuationFault) return snapshot();
           // Read the actual header cells even when the block exited mid-rule.
           Object.assign(detailValues, rules.reportValues(scope));
           if (result.kind === 'caught') {
@@ -4523,7 +4571,9 @@ export class BorrowedXf000Execution {
           throw this.#terminal(new Error('Invalid borrowed list control arguments.'));
         switch (action) {
           case 'call':
-          case 'sessionCall':
+          case 'sessionCall': {
+            const atomic = rules.hasActiveEvaluatorWrite;
+            if (atomic) this.#evaluatorChildDepth++;
             try {
               return await this.#invoke(
                 String(args[0]),
@@ -4536,7 +4586,10 @@ export class BorrowedXf000Execution {
               // Signal on the resumed VM stack, not inside its Asyncify host call.
               dispatchError = error;
               return null;
+            } finally {
+              if (atomic) this.#evaluatorChildDepth--;
             }
+          }
           case 'commit':
             // Fallible Map/graph and policy preflight before any settlement.
             try {
@@ -5297,21 +5350,31 @@ export class BorrowedXf000Execution {
           }
           continue;
         }
-        const validation = await applicationValidateBatchRows(
-          db,
-          fn.id,
-          nav.rows,
-          rules,
-          grouping.configuration?.links.map(({ source }) => source),
-          error,
-        );
-        if (sublistCancelled()) return finish();
-        try {
-          await grouping.check(rules, nav.rows);
-        } catch (cause) {
-          if (isTerminalHostError(cause) || !(cause instanceof FieldValidationError)) throw cause;
-          validation.errors.push(cause.message);
-        }
+        const endCheck = checking ? this.#openCancellationScope(frame, 'batch_check') : undefined;
+        const validation = await (async () => {
+          try {
+            const result = await applicationValidateBatchRows(
+              db,
+              fn.id,
+              nav.rows,
+              rules,
+              grouping.configuration?.links.map(({ source }) => source),
+              error,
+            );
+            if (!sublistCancelled()) {
+              try {
+                await grouping.check(rules, nav.rows);
+              } catch (cause) {
+                if (isTerminalHostError(cause) || !(cause instanceof FieldValidationError))
+                  throw cause;
+                result.errors.push(cause.message);
+              }
+            }
+            return result;
+          } finally {
+            endCheck?.(true);
+          }
+        })();
         if (sublistCancelled()) return finish();
         if (checking || validation.errors.length) {
           snapshot(); // Preflight the live Maps before a continuing CHECK checkpoint.
@@ -5642,6 +5705,7 @@ export class BorrowedXf000Execution {
           this.#manual(frame, (view) => this.#assertCommitView(view));
           snapshot();
         },
+        this.#options.dialog !== undefined,
       );
     // Expose the source-backed rejection for DB-tagged controls only.
     // MAIN setters require independent write admission and stay unported here.
@@ -5667,6 +5731,13 @@ export class BorrowedXf000Execution {
             name: string;
             args: unknown[];
           };
+          if (name === 'setSystemVariant' && this.#options.setSystemVariant) {
+            this.#manual(frame, (view) => this.#assertCommitView(view));
+            // A regular XF000 carries only its registered serializer scope.
+            if (frame.depth !== 0 || coordinator.activeScopeDepth(frame.owner) !== 1)
+              throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
+            return wire(this.#options.setSystemVariant(args[0], args[1]));
+          }
           if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();
           try {
@@ -5992,7 +6063,9 @@ export class BorrowedXf000Execution {
       boot = createXf000VmOwner(
         vm,
         fn.id,
-        sessionMethods,
+        this.#options.setSystemVariant && !console
+          ? [...sessionMethods, 'setSystemVariant']
+          : sessionMethods,
         parameters,
         transfer,
         [
@@ -6171,6 +6244,8 @@ export class BorrowedXf000Execution {
         snapshot();
         // XF000:579–601: the outer native helper rolls back, then invokes the
         // setter (which closes/rewinds again). No normal execute close follows.
+        if (this.#options.dialog) appendLog(error instanceof Error ? error.message : String(error));
+        if (frame.depth === 0) this.#reportOutputs.clear();
         this.#rewind(frame);
         boot.close!.signal(receiver, {
           origin: 'native-catch',

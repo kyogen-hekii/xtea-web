@@ -22,6 +22,7 @@ import type { WorkspaceSession } from './application-workspace-port';
 import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
+import { orderChangesetInserts } from './sqlite-changeset-order';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -573,7 +574,7 @@ export class WorkspaceImage {
    * The caller owns the main writer lease and supplies only its new events. */
   mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void) {
     this.#assertTransaction();
-    const delta = this.#changes.changeset();
+    const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
     if (delta.length) this.#segments.push(delta);
     const mark = this.local
@@ -604,7 +605,7 @@ export class WorkspaceImage {
     const auditRows = audits(this.local) - audits(this.base);
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
     return {
-      deltas: [...this.#segments, this.#changes.changeset()],
+      deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],
       effects: { changedRows, auditRows },
     };
   }
