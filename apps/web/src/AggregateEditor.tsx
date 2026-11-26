@@ -168,7 +168,9 @@ export function AggregateEditor({
   const headerTable = document.tables.find((item) => item.id === fn.table)!;
   const detail = fn.details[0];
   const supported = retained?.dialog.operations ?? aggregateOperations(document, fn);
-  const operations = snapshot?.directWrite ? { ...supported, add: false } : supported;
+  const switched = !retained && snapshot?.directWrite === true && !!snapshot.frameId;
+  const injectedDirect = snapshot?.directWrite && !switched;
+  const operations = injectedDirect ? { ...supported, add: false } : supported;
   const choicesPending = !retained && requestedChoices.pending;
   const choicesBusy = !choices.value || choicesPending;
   // Missing choices block edits, not read-only recovery. A retry fetches only
@@ -421,6 +423,24 @@ export function AggregateEditor({
     };
   }
   latestInput.current = () => input();
+  async function restoreSwitchedOffer(frameId: string) {
+    const offered = await readResponse(
+      await route.$post(
+        { param, json: headerKey },
+        { headers: { 'x-xtea-restore': '1', ...aggregateFrameHeaders(frameId) } },
+      ),
+    );
+    if (!offered.directWrite || offered.frameId !== frameId)
+      throw Error('一括編集の画面が変更されています。');
+    return offered;
+  }
+  function updateOfferIdentity(offered: AppAggregate) {
+    setSnapshot((current) =>
+      current?.frameId === offered.frameId && current
+        ? { ...current, revision: offered.revision, offerRevision: offered.offerRevision }
+        : current,
+    );
+  }
   function receiveOffer(offered: AppAggregate) {
     const merge = (
       target: ModelTable,
@@ -798,6 +818,11 @@ export function AggregateEditor({
         ),
       );
       if (!current()) return;
+      if (switched && snapshot.frameId) {
+        const refreshed = await restoreSwitchedOffer(snapshot.frameId);
+        if (!current()) return;
+        updateOfferIdentity(refreshed);
+      }
       if (offer.headerOffer) {
         setHeader(localValues(headerTable, offer.headerOffer));
         setSnapshot((previous) =>
@@ -1096,13 +1121,13 @@ export function AggregateEditor({
         !snapshot?.rowAddition?.offerId && (
           <ExecutionMessage dialog={retained.dialog} fallback="error" />
         )}
-      {snapshot?.directWrite ? (
+      {injectedDirect ? (
         <p className="muted">
           この同期編集では行追加・プロンプト操作は未対応です。行の削除は入力確認で承認します。
         </p>
       ) : (
         <AggregateRowAdditions
-          promptRef={runtimeScope && !retained ? promptRef : undefined}
+          promptRef={!retained && (runtimeScope || switched) ? promptRef : undefined}
           id={id}
           document={document}
           fn={fn}
@@ -1126,6 +1151,13 @@ export function AggregateEditor({
           onChildStarting={onChildStarting}
           onChildStarted={onChildStarted}
           onChildFinished={onChildFinished}
+          onOfferAdvance={
+            switched && snapshot?.frameId
+              ? async () => {
+                  updateOfferIdentity(await restoreSwitchedOffer(snapshot.frameId!));
+                }
+              : undefined
+          }
           onChildRecover={
             retained
               ? undefined
@@ -1133,9 +1165,16 @@ export function AggregateEditor({
                   const restored = await readResponse(
                     await route.$post(
                       { param, json: headerKey },
-                      { headers: { 'x-xtea-restore': '1' } },
+                      {
+                        headers: {
+                          'x-xtea-restore': '1',
+                          ...aggregateFrameHeaders(switched ? snapshot?.frameId : undefined),
+                        },
+                      },
                     ),
                   );
+                  if (switched && restored.frameId !== snapshot?.frameId)
+                    throw Error('一括編集の画面が変更されています。');
                   receiveOffer(restored);
                   return restored.rowAddition ?? {};
                 }
@@ -1261,11 +1300,11 @@ export function AggregateEditor({
                 fields={fn.fields}
                 values={header}
                 original={snapshot.header}
-                promptDisabled={actionBusy || snapshot.directWrite}
+                promptDisabled={actionBusy || injectedDirect}
                 onPrompt={
                   retained
                     ? (source) => retained.prompt(input(), source)
-                    : runtimeScope && snapshot.frameId
+                    : switched || (runtimeScope && snapshot.frameId)
                       ? (source) => promptRef.current?.invoke(source)
                       : undefined
                 }
@@ -1381,12 +1420,12 @@ export function AggregateEditor({
                         owner="columns"
                         values={row.values}
                         original={row.original}
-                        promptDisabled={actionBusy || snapshot.directWrite}
+                        promptDisabled={actionBusy || injectedDirect}
                         newRow={row.operation === 'create'}
                         onPrompt={
                           retained
                             ? (source) => retained.prompt(input(), source, index)
-                            : runtimeScope && snapshot.frameId
+                            : switched || (runtimeScope && snapshot.frameId)
                               ? (source) => promptRef.current?.invoke(source, index)
                               : undefined
                         }
