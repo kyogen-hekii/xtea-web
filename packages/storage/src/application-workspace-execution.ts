@@ -162,6 +162,7 @@ export class WorkspaceExecution {
       | 'parent'
       | 'reports'
       | 'assertAggregateOffer'
+      | 'independentOperators'
       | 'reserveBatchNumbers'
       | 'setSystemVariant'
     > & { hostActor?: string },

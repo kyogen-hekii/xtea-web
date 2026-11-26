@@ -453,7 +453,7 @@ test.each(['value', 'version', 'position', 'none'] as const)(
       expect(reserved.versions).toHaveLength(2);
       use.view
         .prepare(`INSERT INTO ${rowPhysical} (ID,LABEL) VALUES (?,?)`)
-        .run(values.ID, values.LABEL);
+        .run(values.ID!, values.LABEL!);
       use.view.scope('rollback-to', 'inner');
       use.view.scope('release', 'inner');
       use.view.scope('rollback-to', 'outer');
