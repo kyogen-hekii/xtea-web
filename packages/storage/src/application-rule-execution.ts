@@ -835,10 +835,6 @@ export class RuleExecution {
     borrowedList?: BorrowedInvocationBinding,
     private readonly syncRead?: SyncReadBinding,
     private readonly borrowedHeader?: BorrowedInvocationBinding,
-    private readonly retainedCheckPreview?: {
-      isActive: () => boolean;
-      discardWrite: <T>(operation: string, work: () => T) => T;
-    },
   ) {
     if (
       borrowedHeader &&
@@ -1035,7 +1031,6 @@ export class RuleExecution {
               !!this.recoverBatchEvaluatorInsert?.(message),
             this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
-            this.retainedCheckPreview?.isActive,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -1578,11 +1573,7 @@ export class RuleExecution {
               if (input.receiver !== 'owner') break;
               if (this.serializationTurns)
                 return this.registeredProjection!.table(input.request, this.functionId);
-              return this.retainedCheckPreview
-                ? this.retainedCheckPreview.discardWrite(input.request.operation, () =>
-                    execute(input.request),
-                  )
-                : execute(input.request);
+              return execute(input.request);
             case 'order':
               operatorInputLimit('setOrderBy', input.length);
               return null;

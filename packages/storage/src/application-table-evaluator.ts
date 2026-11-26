@@ -92,7 +92,7 @@ type Entry = {
   selected?: Pick<OperatorRequest, 'keys' | 'order'>;
   fetched?: boolean;
 };
-type WriteStart = { id: number; checkOnly: boolean; previewOnly: boolean; kind?: WriteKind };
+type WriteStart = { id: number; checkOnly: boolean; kind?: WriteKind };
 type LegacyOperation = WriteStart & {
   mode: 'legacy';
   token: string;
@@ -217,7 +217,6 @@ export class TableEvaluators {
     private onInsertScriptError?: (message: string) => boolean,
     private statementTurn?: OperatorStatementTurn,
     private discardCheckOnlyScope = false,
-    private isPreviewWrite = () => false,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -401,7 +400,7 @@ export class TableEvaluators {
     if (shared.at(-1) !== op) throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
     let released = false;
     try {
-      if (abort || op.checkOnly || op.previewOnly) {
+      if (abort || op.checkOnly) {
         this.db.exec('ROLLBACK TO ' + op.token);
         restoreRuntimeSession(runtimeSession(this.db), op.session);
       }
@@ -417,7 +416,7 @@ export class TableEvaluators {
       this.operations.pop();
       shared.pop();
       if (!shared.length) atomicOperations.delete(this.db);
-      if (abort || op.checkOnly || op.previewOnly || !released) {
+      if (abort || op.checkOnly || !released) {
         for (const restore of op.rollbacks.toReversed()) restore();
       } else {
         for (const restore of op.rollbacks) TableEvaluators.onRollback(this.db, restore);
@@ -429,8 +428,7 @@ export class TableEvaluators {
         recoverNumbering(this.db);
       }
     }
-    if (!abort && !op.checkOnly && !op.previewOnly && op.changed)
-      TableEvaluators.noteWrite(this.db, op.publish);
+    if (!abort && !op.checkOnly && op.changed) TableEvaluators.noteWrite(this.db, op.publish);
     return null;
   }
   #openScope(start: WriteStart) {
@@ -483,7 +481,7 @@ export class TableEvaluators {
     const state = coordinator.scopeState(owner, op.scope);
     if (state === 'busy' || state === 'foreign')
       throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
-    const discard = abort || op.previewOnly || (this.discardCheckOnlyScope && op.checkOnly);
+    const discard = abort || (this.discardCheckOnlyScope && op.checkOnly);
     const closed =
       state === 'ended'
         ? undefined
@@ -620,7 +618,6 @@ export class TableEvaluators {
     return {
       id: input.id!,
       checkOnly,
-      previewOnly: this.isPreviewWrite(),
       kind: kind as WriteKind | undefined,
     };
   }
