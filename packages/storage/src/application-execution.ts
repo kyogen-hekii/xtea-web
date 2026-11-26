@@ -2593,6 +2593,13 @@ export class BorrowedXf000Execution {
             takeDispatchError: () => undefined,
           }
         : undefined,
+      this.#options.aggregate && fn.type === 'XF310'
+        ? {
+            isActive: () => this.#isAggregateCheckPreview(frame, fn.id),
+            discardWrite: <T>(operation: string, work: () => T) =>
+              this.#discardAggregateCheckPreviewWrite(frame, fn.id, operation, work),
+          }
+        : undefined,
     );
     const independent = this.#independentFor(frame);
     const statementLog = (message: string) => {

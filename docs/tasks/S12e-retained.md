@@ -131,7 +131,7 @@ and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 69 closed, 93 open. Row 237's retained `RETURN_ROWS` branch
+ledger is 162 IDs: 76 closed, 86 open. Row 237's retained `RETURN_ROWS` branch
 now sets `選択行を返信しました。` when the rows are returned without routing;
 its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focused
 ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
@@ -303,11 +303,11 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
-| 451–453 | Open; focused ON assertions pass, broader validation incomplete | CSV rows 451–453 are `resumed XF310 ordinary options: check / decline / failure` in `option-dialog.spec.ts`. Current focused ON run passes all three; direct-consumer evidence shows the current aggregate-check scope is too broad, recorded below. Assertions remain unchanged. |
-| 456–458 | Open; focused ON assertions pass, broader validation incomplete | CSV rows 456–458 are `resumed XF310 atomic/common child options: check / decline / failure` in `option-dialog.spec.ts`. Current focused ON run passes all three; the explicit native-catch receiver path now logs its child error, while direct-consumer evidence still requires narrowing the aggregate-check scope. Assertions remain unchanged. |
+| 451–453 | Closed | Focused ordinary/common-child option cases pass 10/10 ON and 10/10 OFF. The prior CHECK first failure at line 412 (one persisted side row) is fixed by propagating preview state into the registered `RuleExecution` operator/evaluator routes. Assertions unchanged. |
+| 456–458 | Closed | Focused ordinary/common-child option cases pass 10/10 ON and 10/10 OFF. The prior CHECK first failure at line 412 (two persisted side rows) is fixed by the same preview propagation. Assertions unchanged. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
-| 616 | In progress; OFF containment pending | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The current forced-ON target passes 1/1 after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; it also passes in the current ON containing run. The current OFF containing run has not yet been run. |
+| 616 | Closed | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The focused target passes 1/1 ON and 1/1 OFF after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; the ON containing case also passes. The OFF target logged 0 guard events. |
 | 617 | Closed | CSV row 617 is `configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser` (`r08-list-actions.spec.ts:439`). It passes in the current forced-ON containing run and the prior focused ON/OFF cases. |
 | 622–623 | Closed | CSV rows 622–623 are the RV-02 duplicate Position/Number keyboard-resolution cases (`r08-list-actions.spec.ts:594`). Both pass in the current forced-ON containing run and the prior focused ON/OFF cases. |
 | 637 | Closed | The earlier RV-07 first assertion expected selected tab `controls` and received `helper` at `r14-record-controls.spec.ts:1132`; the unchanged test passes in the latest merged containing ON and OFF runs. |
@@ -490,7 +490,7 @@ is for the earlier merged checkpoint, not the current WIP.
 
 ## Seed/setup and retained list-action group (prior WIP; updated below)
 
-The ledger remains **162 unique assigned IDs: 69 closed, 93 open**. Row 237 and
+The ledger remains **162 unique assigned IDs: 76 closed, 86 open**. Row 237 and
 rows 617 / 622–623 retain their earlier focused ON/OFF evidence; they were not
 retested in this turn. Row 616's forced-ON target passes, while its OFF
 containing validation remains pending. The eight requested setup tests were
