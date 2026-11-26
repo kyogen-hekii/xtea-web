@@ -3243,6 +3243,103 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  'RV-d2u7-1111A-06: composite reference candidates refresh and reject stale selections (imported=%s; XF200.java:3271–3276,3499–3529)',
+  async (imported) => {
+    const h = createHarness('U7ReferenceListDependencyRefresh' + imported, imported, (document) => {
+      const tasks = newTable('TASKS', 'Tasks');
+      const owners = newTable('OWNERS', 'Owners');
+      tasks.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('GROUP_ID', 'Group ID', 'CHAR', 1, false),
+        makeField('OWNER_CODE', 'Owner code', 'CHAR', 8, true),
+      ];
+      tasks.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      tasks.references = [
+        {
+          id: 'owner',
+          target: owners.id,
+          alias: 'OWNER',
+          fields: ['GROUP_ID', 'OWNER_CODE'],
+          targetFields: ['GROUP_ID', 'CODE'],
+          displayFields: ['NAME'],
+          enforce: true,
+          attributes: {},
+        },
+      ];
+      tasks.scripts = [
+        script(
+          'initial-owner',
+          'BC',
+          "TASKS_GROUP_ID.setValue('A');OWNER_NAME.setValue('Alpha');",
+        ),
+      ];
+      owners.fields = [
+        makeField('GROUP_ID', 'Group ID', 'CHAR', 1, false),
+        makeField('CODE', 'Code', 'CHAR', 8, false),
+        makeField('NAME', 'Name', 'VARCHAR', 24, false),
+      ];
+      owners.keys = [{ id: 'PK', type: 'PK', fields: ['GROUP_ID', 'CODE'] }];
+      const form = newFunction('FORM', tasks, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.fields.push({
+        source: 'OWNER.NAME',
+        caption: 'Owner',
+        options: 'PROMPT_LIST',
+        visible: true,
+      });
+      document.tables.push(tasks, owners);
+      document.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('OWNERS', { GROUP_ID: 'A', CODE: 'A1', NAME: 'Alpha' });
+      h.insertDatabaseRow('OWNERS', { GROUP_ID: 'B', CODE: 'B1', NAME: 'Beta' });
+      const initial = await h.start('FORM');
+      const offered = keyComboDialog(initial);
+      expect(offered.values).toMatchObject({
+        'TASKS.GROUP_ID': 'A',
+        'OWNER.NAME': 'Alpha',
+      });
+      expect(offered.recordLists?.['OWNER.NAME']?.map((candidate) => candidate.label)).toEqual([
+        '',
+        'Alpha',
+      ]);
+      expect(
+        offered.recordLists?.['OWNER.NAME']?.find((candidate) => candidate.label === 'Alpha')?.key,
+      ).toMatchObject({ 'TASKS.GROUP_ID': 'A', 'TASKS.OWNER_CODE': 'A1' });
+      const staleChoice = offered.recordLists?.['OWNER.NAME']?.findIndex(
+        (candidate) => candidate.label === 'Alpha',
+      );
+      expect(staleChoice).toBe(1);
+      const refreshed = await h.reply(initial, {
+        action: 'recordList',
+        source: 'OWNER.NAME',
+        choice: staleChoice,
+        values: { ...offered.values, 'TASKS.GROUP_ID': 'B' },
+      });
+      const changed = keyComboDialog(refreshed);
+      expect(changed.message).toContain('依存項目が変わりました');
+      expect(changed.values['TASKS.GROUP_ID']).toBe('B');
+      expect(changed.recordLists?.['OWNER.NAME']?.map((candidate) => candidate.label)).toEqual([
+        '',
+        'Beta',
+      ]);
+      const selected = await h.reply(refreshed, {
+        action: 'recordList',
+        source: 'OWNER.NAME',
+        choice: 1,
+      });
+      expect(keyComboDialog(selected).values).toMatchObject({
+        'TASKS.GROUP_ID': 'B',
+        'TASKS.OWNER_CODE': 'B1',
+        'OWNER.NAME': 'Beta',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'RV-u4-12: a hidden BC reference-list setter retains the prior linked key (imported=%s; XF200.java:431,466–467,3274–3276,3499–3529)',
   async (imported) => {
     const h = createHarness('U7ScriptedReferenceList' + imported, imported, (document) => {

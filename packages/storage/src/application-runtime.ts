@@ -2788,10 +2788,15 @@ export class RecordInvocation {
           recordInput(resolved.field, item).kind === 'list' &&
           !choices[item.source]
         ) {
-          const refreshed = states[item.source.replace('.', '_')]?.recordListCandidates;
-          this.lists[item.source] =
-            refreshed ??
-            recordListCandidates(this.db, document, table, fn, item.source, this.scope, controls);
+          this.lists[item.source] = recordListCandidates(
+            this.db,
+            document,
+            table,
+            fn,
+            item.source,
+            this.scope,
+            controls,
+          );
         }
       }
     }
