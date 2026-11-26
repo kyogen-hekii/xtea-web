@@ -174,8 +174,9 @@ Remote checkpoint `04f19277` (XF310 CLOB fix `319979e8`, XF300 dispatch
 `7238d493`, and formatting fix) has been merged non-destructively with local
 protected-reply admission commit `fec8c7a6`. The sole documentation conflict
 was resolved by preserving both evidence sets and adopting the remote passing
-state for rows 146–147; the code changes had no conflict. The merge commit and
-push are pending after combined checkpoint validation. The temporary host override is absent from
+state for rows 146–147; the code changes had no conflict. Merge commit
+`8787ce09` was pushed to `origin/devin/s12e-retained` after combined
+checkpoint validation. The temporary host override is absent from
 `apps/server/src/app.ts`. The complete ledger maps 162 unique assigned rows
 (57 T4 and 105 T1): 33 closed, 129 open (113 with recorded failures and 16
 dependent/setup cases pending classification). Closed rows include T4 29–31,
