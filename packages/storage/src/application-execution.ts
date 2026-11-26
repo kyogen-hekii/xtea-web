@@ -1779,9 +1779,9 @@ export class BorrowedXf000Execution {
   }
   #dialogAdmissions = 0;
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
+  #aggregateCheckPreview: { owner: BorrowedFrame['owner']; functionId: string }[] = [];
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
-  #aggregateCheckPreview: { owner: BorrowedFrame['owner']; functionId: string }[] = [];
 
   async #auxiliaryDialog(
     frame: BorrowedFrame,
@@ -1949,11 +1949,15 @@ export class BorrowedXf000Execution {
   }
 
   #beginAggregateCheckPreview(frame: BorrowedFrame, functionId: string) {
+    const coordinator = this.#options.coordinator;
+    const epoch = coordinator.activeEpoch(frame.owner);
+    const settle = this.#openCancellationScope(frame, 'aggregate_check_preview');
     const context = { owner: frame.owner, functionId };
     this.#aggregateCheckPreview.push(context);
     return () => {
       const index = this.#aggregateCheckPreview.indexOf(context);
       if (index >= 0) this.#aggregateCheckPreview.splice(index, 1);
+      settle(epoch !== undefined && coordinator.activeEpoch(frame.owner) === epoch);
     };
   }
 
@@ -6273,39 +6277,39 @@ export class BorrowedXf000Execution {
               return wire(
                 this.#discardAggregateCheckPreviewWrite(frame, fn.id, input.request.operation, () =>
                   this.#manual(frame, (view) => {
-                    const { request } = input;
-                    if (!request.renderSql && !request.resolveTable) {
-                      const result = executeWorkspaceOperator(view, {
-                        input: request,
-                        functionId: fn.id,
-                        statement: { notice: appendLog },
-                      });
-                      if (result !== undefined) return result;
-                    }
-                    const turn = frame.statements?.turn;
-                    if (!turn)
-                      return executeTableOperator(view, document, input.request, fn.id, {
-                        throwWriteFailure: true,
-                      });
-                    // Bind diagnostics only during this lexical statement, not
-                    // across a wait or when the connection is lent to a child.
-                    const release = bindOperatorStatementLog(turn, (entry) =>
-                      appendLog(formatStatementDiagnostic(entry)),
+                  const { request } = input;
+                  if (!request.renderSql && !request.resolveTable) {
+                    const result = executeWorkspaceOperator(view, {
+                      input: request,
+                      functionId: fn.id,
+                      statement: { notice: appendLog },
+                    });
+                    if (result !== undefined) return result;
+                  }
+                  const turn = frame.statements?.turn;
+                  if (!turn)
+                    return executeTableOperator(view, document, input.request, fn.id, {
+                      throwWriteFailure: true,
+                    });
+                  // Bind diagnostics only during this lexical statement, not
+                  // across a wait or when the connection is lent to a child.
+                  const release = bindOperatorStatementLog(turn, (entry) =>
+                    appendLog(formatStatementDiagnostic(entry)),
+                  );
+                  try {
+                    // The workspace owns row/audit/version effects; the shared
+                    // bridge still reports the actual statement effect to turn.
+                    return dispatchTableOperator(
+                      view,
+                      document,
+                      input.request,
+                      fn.id,
+                      () => {},
+                      turn,
                     );
-                    try {
-                      // The workspace owns row/audit/version effects; the shared
-                      // bridge still reports the actual statement effect to turn.
-                      return dispatchTableOperator(
-                        view,
-                        document,
-                        input.request,
-                        fn.id,
-                        () => {},
-                        turn,
-                      );
-                    } finally {
-                      release();
-                    }
+                  } finally {
+                    release();
+                  }
                   }),
                 ),
               );

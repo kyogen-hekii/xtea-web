@@ -131,7 +131,8 @@ and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 76 closed, 86 open. Row 237's retained `RETURN_ROWS` branch
+ledger is 162 IDs: 70 closed, 92 open. The six option rows are reopened pending
+the epoch-aware preview validation. Row 237's retained `RETURN_ROWS` branch
 now sets `選択行を返信しました。` when the rows are returned without routing;
 its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focused
 ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
@@ -317,8 +318,8 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382 | Still failing after seed correction | CSV rows 381–382 are the Web/imported native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`; seed writes return 201. Trace of the start response shows `status: completed`, empty `logs`, and `errorDiagnostics: ["ルールの実行を取り消しました: header-bytes [AR,BU/BR()]: header current/old cast: undefined/false/false/undefined"]`. The first browser assertion then times out because `見出し添付を選択` is absent. The `header-bytes` rule received no initial BYTEA value; the retained binding cause is not fixed. No assertion was changed. |
-| 451–453 | Closed | Focused ordinary/common-child option cases pass 10/10 ON and 10/10 OFF. The prior CHECK first failure at line 412 (one persisted side row) is fixed by propagating preview state into the registered `RuleExecution` operator/evaluator routes. Assertions unchanged. |
-| 456–458 | Closed | Focused ordinary/common-child option cases pass 10/10 ON and 10/10 OFF. The prior CHECK first failure at line 412 (two persisted side rows) is fixed by the same preview propagation. Assertions unchanged. |
+| 451–453 | Open | The prior focused ordinary CHECK and containing XF310 cases pass with the local scope WIP, but the 4c input-refusal case exposed a new-epoch write being discarded. Reopen until the epoch-aware 4c matrix and six browser rows pass on the merged code. |
+| 456–458 | Open | The prior focused common-child CHECK and containing XF310 cases pass with the local scope WIP, but the 4c input-refusal case exposed a new-epoch write being discarded. Reopen until the epoch-aware 4c matrix and six browser rows pass on the merged code. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
 | 616 | Closed | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The focused target passes 1/1 ON and 1/1 OFF after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; the ON containing case also passes. The OFF target logged 0 guard events. |
@@ -673,6 +674,54 @@ commit count. The entire Area B assignment remains in progress at 74 closed /
 88 open: rows 700–701 are reopened because the original full journey fails
 without the test-injected cancellation. Full continuation and containing-file
 validation are pending.
+
+### Latest ordinary CHECK trace and impact map
+
+One forced-ON ordinary CHECK was run with temporary tracing:
+
+```text
+Running 1 test using 1 worker
+Expected: 0
+Received: 1
+at tests/e2e/option-dialog.spec.ts:412
+```
+
+The captured preview.begin event was in BorrowedXf000Execution instance 2,
+owner 1, frame 085fdb85-fe95-47f9-958e-31599be7fb11,
+RetainedXF310_BATCH, depth 0. Its active preview had the same owner and
+function ID. The stack continued through prepareHeader, aggregateWritePass,
+ordinaryPass, and aggregateWriteSteps. preview.end reported the same owner/frame
+and an empty preview list. The temporary trace did not emit a TableOperator or
+TableEvaluator dispatch event, even though the side-row assertion observed one
+inserted row; its saved output is
+.orchestration/s12e-retained/ordinary-check-owner-trace.log.
+
+Source tracing identifies the dispatch gap: AggregateFrame.validateRetainedCheck
+passes beginPreviewScope to aggregateWriteSteps; prepareHeader invokes
+prepareWriteSteps(db, rules, ...), whose rule body dispatch is the captured
+RuleExecution. Its TableOperator __table bridge uses the workspace
+workspaceReplay/executeWorkspaceOperator path in
+application-rule-execution.ts, not the BorrowedXf000Execution bridge where
+the owner/function matcher was installed. Thus the matcher was not consulted;
+the evidence does not indicate an owner-ID or function-ID mismatch. The trace
+captured the preview owner/frame, but not the actual INSERT stack from the
+separate RuleExecution adapter. No alternate matcher was tried.
+
+| Change | Direct consumer and affected path | Focused coverage |
+| --- | --- | --- |
+| Retained CHECK preview scope | BorrowedXf000Execution.#beginAggregateCheckPreview → AggregateFrame.validateRetainedCheck → prepareHeader / RuleExecution TableOperator and TableEvaluator dispatch | ordinary then atomic/common-child CHECK in option-dialog.spec.ts; existing 4c CHECK transaction tests in application-frame-transactions.test.ts |
+| OUTPUT warning state | Legacy ScriptExecution.outputExcel appends warnings through appendLog; workspace RuntimeExecution.outputExcel deduplicates with recordOutputWarnings then calls #set | application-list-actions.test.ts retained OUTPUT test retains stale-step/source/client assertions and checks the precise warning, sequence, pending, and commit delta |
+
+Pre-epoch scope validation: the focused ordinary CHECK and atomic/common-child CHECK each passed once; the 10 XF310 option-dialog cases passed ON (10/10) and OFF (10/10). The OUTPUT warning test passed. The direct storage consumers OFF run reported 267 passed and two failures, both `4c retained XF310 CHECK input refusal` (imported false/true). At `application-frame-transactions.test.ts:2527`, the broad savepoint discarded the later `NOTE` write B from the input-refusal child path. This run is superseded by the epoch-aware WIP below; rows 451–453 and 456–458 remain open.
+
+The current WIP captures the owner's active epoch when the retained CHECK
+header-preview scope opens. Coordinator source confirms that rewind invalidates
+the old epoch and rebinds registered scopes in the new epoch; consequently the
+scope can still report active after a child rewind. On close, the WIP aborts
+only if the active epoch is still the captured one; otherwise it finishes the
+reactivated scope so post-rewind work is preserved. This epoch-aware behavior
+and the registered RuleExecution/TableEvaluator preview routes are pending
+validation against the 4c matrix and six browser rows.
 
 ### Branch integration note
 
