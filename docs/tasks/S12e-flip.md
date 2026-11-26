@@ -382,3 +382,31 @@ For this local-only run, `apps/server/src/app.ts:createApp` temporarily used the
 The filter-history evidence remains ON 2/3 and OFF 3/3 (physical row 218 is the known B-screen failure; the physical row-219 logout test passes after its setup fix). U2 row 760 remains ON-failing at the unchanged audit assertion and OFF 1/1; that test was not rerun in this prompt-only verification. The prompt verification adds no guard events and does not change the four C-open workspace-port dependencies.
 
 Final `npm run check` after removing the temporary `createApp` override: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. The override, recorder preload, and any diagnostic trace are absent from the final product diff.
+
+## Coordinator reconciliation: `origin/devin/s12e-reports`
+
+### Reconciliation change → consumer → test
+
+| Change | Consumer / invariant | Test |
+| --- | --- | --- |
+| Resolve the six numbering/reservation conflicts to one `numberingTarget` path and one Session reservation implementation. Keep `getNextNumber` and `setNextNumber` registrations, the single `independentOperators` route, journal recovery/reconciliation, and sequence-bounded image mirroring. | `application-numbering.ts:numberingTarget` serves automatic and Session numbering; `ApplicationSessionWorkspaces`, `WorkspaceExecution`, `index.ts`, `SqliteSessionWorkspacePort.#sessionNumber`, `numbering-journal.ts`, and `WorkspaceImage.mirrorReservation` use the shared route. No parallel per-area target or reservation path remains. | `sqlite-session-workspace.test.ts` 37/37, including F9/F11, Session number and nested system-variant reservations; `application-numbering.test.ts` 48/48; `application-frame-transactions.test.ts` 171/171. Row 722 in `system-variants.spec.ts` passed ON and OFF, 1/1 each. |
+| Keep active retained-CHECK numbering local: when `hasNumberingPreview(view)` is true, call `getNextNumber(view, document, id)` directly rather than `sessionApi(view)`, which is bound to the independent Session-number callback. | `BorrowedXf000Execution.#frame` lets CHECK and child XF000 read/update the provisional preview only; no durable reservation is emitted until the actual save. The no-preview workspace route still uses the independent reservation callback. | `application-aggregate-numbering-delete.test.ts` retained CHECK preview case: initially failed with one extra journal event at line 1491; after the routing fix, focused enabled-workspace test passed 1/1 and the full file passed 182/182. No assertion was changed. `application-report-transactions.test.ts` passed 165/165. |
+
+The authoritative 81-row inventory above is unchanged: 38 closed, 39 reassigned, four Area C rows still open (Flip 754–756 and U2 760). The supplemental project-backup browser selection below does not change those dispositions.
+
+### Dependency restoration and verification
+
+The single blueprint maintenance install (`npm install --no-save --package-lock=false`) had left semver-newer package trees under `node_modules`. I inspected `tools/distribution.mjs`, the repo maintenance guidance, `package-lock.json`, and `docs/distribution/materials.json`; restored d3-color 3.1.0 and the 11 mismatched d3 packages, React/React DOM, and semver only after each tarball's SHA-512 matched the lock integrity and its extracted tree matched the reviewed catalog. A fresh scan checked 45 reviewed trees with zero mismatches; the only absent entry was optional/external `node_modules/@img/sharp-win32-x64`. The validator, lockfile, and reviewed catalog were not weakened or edited. No further dependency install was run.
+
+| Verification step | Result |
+| --- | --- |
+| Targeted retained-CHECK preview, workspace roots enabled in the fixture | 1 passed, 181 skipped. |
+| Containing/consumer unit files | `sqlite-session-workspace.test.ts` 37; `application-aggregate-numbering-delete.test.ts` 182; `application-report-transactions.test.ts` 165; `application-frame-transactions.test.ts` 171; `application-numbering.test.ts` 48; `project-backup.test.ts` plus `project-backup-review.test.ts` 86. **689 tests passed across 7 files.** These are focused files, not the full unit suite. |
+| Switch-OFF direct consumers | `application-numbering.test.ts` and the two project-backup unit files: 134 passed. |
+| `npm run build` before focused browser runs (local-only host-force hook present) | `✓ built in 3.81s`; `✔ Build complete in 1843ms`; extraction verified. |
+| Row 722 browser, ON / OFF | `tests/e2e/system-variants.spec.ts` passed 1/1 ON and 1/1 OFF. Recorder: 0 events in both runs. |
+| Project-backup/independent-numbering browser, ON / OFF | `tests/e2e/project-backup.spec.ts` focused case failed in both modes before backup assertions, at line 300: Playwright's click on the backup button timed out after 30s while the button detached. Trace showed the page/API requests returned 200; the cause is not established. The same browser case is not repaired here. Recorder: 0 events in both runs. |
+| Clean build after removing the local-only host-force hook | `✓ built in 3.68s`; `✔ Build complete in 1789ms`; extraction verified. |
+| `npm run check` | The first post-merge run found formatting in `sqlite-session-workspace.ts`; after formatting that file, the final run passed: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 17 warnings in 1566 files`; exit 0. |
+
+The first post-restoration consumer selection exposed the journal-event regression above; the code now routes preview reads through the current view and all subsequent unit consumers pass. The browser backup failure was reproduced with the switch both forced ON and unset, so it is not evidence of an ON/OFF difference; it remains a separate UI-navigation blocker. The guard recorder was not loaded for the unit runs, so no unit guard-hit count is claimed. The force hook was removed from `apps/server/src/app.ts` before the clean build and is absent from the worktree diff.

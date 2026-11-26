@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
 import {
-  automaticNumberTarget,
   automaticNumbers,
   automaticNumberTargets,
   getNextNumber as reserveSessionNumber,
+  numberingTarget,
   setNextNumber as setSessionNumber,
 } from './application-numbering';
 import { bindTransactionGuard } from './connection-authorization';
@@ -14,7 +14,9 @@ import {
   recoverNumbering,
   preflightWorkspaceReservation,
   preflightWorkspaceSystemVariant,
+  workspaceReservationCheckpoint,
 } from './numbering-journal';
+import { StorageError } from './errors';
 import { assertMainWrite, physicalTable } from './application-store';
 import { setSystemVariant } from './application-system-variants';
 import { registerQueryFunctions } from './application-sql';
@@ -186,6 +188,32 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     state.active = { owners, use };
     this.#rights.set(use.right, state);
     return { kind: 'borrowed', borrow: { ...use, view } } as const;
+  }
+
+  #reconcileWorkspaceJournal(db: DatabaseSync, image: WorkspaceImage) {
+    const before = workspaceReservationCheckpoint(image.base);
+    const through = workspaceReservationCheckpoint(db);
+    if (through === before) return;
+    if (through < before) throw new StorageError('独立確定: 採番の基準が変更されました。', 409);
+    registerQueryFunctions(db);
+    try {
+      image.validate(db);
+    } catch (error) {
+      if (error instanceof DependencyConflict)
+        throw new StorageError('独立確定: 採番の基準が変更されました。', 409);
+      throw error;
+    }
+    let replayedThrough: number | undefined;
+    image.mirrorReservation(
+      (copies) => {
+        replayedThrough = mirrorWorkspaceReservation(db, copies, before);
+      },
+      () => {
+        if (replayedThrough === undefined)
+          throw new Error('Workspace journal reconciliation was not mirrored.');
+        mirrorWorkspaceReservation(this.#main, [image.local], before, undefined, replayedThrough);
+      },
+    );
   }
 
   borrow(owner: WorkspaceOwner, parent?: WorkspaceUse): WorkspaceAdmission<SqliteWorkspaceView> {
@@ -363,6 +391,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         for (const connection of [db, image.base, image.local])
           assertMainWrite(connection, document.id, tableDefinition, 'VariantsTable');
       image.assertReservationTarget(db, table);
+      this.#reconcileWorkspaceJournal(db, image);
       const before = preflightWorkspaceSystemVariant(db, [image.base, image.local], {
         kind: 'system-variant',
         document: document.id,
@@ -371,8 +400,16 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         key: id,
       });
       const result = setSystemVariant(db, document, id, value);
-      image.mirrorReservation((copies) =>
-        mirrorWorkspaceReservation(db, copies, before, 'system-variant'),
+      let through: number | undefined;
+      image.mirrorReservation(
+        (copies) => {
+          through = mirrorWorkspaceReservation(db, copies, before, 'system-variant');
+        },
+        () => {
+          if (through === undefined)
+            throw new Error('System-variant reservation was not mirrored.');
+          mirrorWorkspaceReservation(this.#main, [image.local], before, 'system-variant', through);
+        },
       );
       return result;
     });
@@ -405,11 +442,24 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       recoverNumbering(db);
       const document = applicationFor(db, state.identity);
       bindCredentialSqlPolicy(db, document, state.runtime);
-      const target = automaticNumberTarget(db, document, numberId);
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
-      const before = preflightWorkspaceReservation(db, [image.base, image.local], [target]);
+      this.#reconcileWorkspaceJournal(db, image);
+      const before = preflightWorkspaceReservation(
+        db,
+        [image.base, image.local],
+        [numberingTarget(db, document, numberId)],
+      );
       const result = operation(db, document, numberId);
-      image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
+      let through: number | undefined;
+      image.mirrorReservation(
+        (copies) => {
+          through = mirrorWorkspaceReservation(db, copies, before, 'number');
+        },
+        () => {
+          if (through === undefined) throw new Error('Numbering reservation was not mirrored.');
+          mirrorWorkspaceReservation(this.#main, [image.local], before, 'number', through);
+        },
+      );
       return result;
     });
   }
@@ -448,9 +498,19 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const targets = automaticNumberTargets(db, document, table);
       if (type === 'XF110' && !targets.length) return {};
       image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
+      this.#reconcileWorkspaceJournal(db, image);
       const before = preflightWorkspaceReservation(db, [image.base, image.local], targets);
       const values = automaticNumbers(db, document, table);
-      image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
+      let through: number | undefined;
+      image.mirrorReservation(
+        (copies) => {
+          through = mirrorWorkspaceReservation(db, copies, before, 'number');
+        },
+        () => {
+          if (through === undefined) throw new Error('Numbering reservation was not mirrored.');
+          mirrorWorkspaceReservation(this.#main, [image.local], before, 'number', through);
+        },
+      );
       return values;
     });
   }

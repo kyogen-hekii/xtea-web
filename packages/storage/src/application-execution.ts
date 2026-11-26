@@ -164,7 +164,8 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
-import { numberingChanges, recoverNumbering } from './numbering-journal';
+import { getNextNumber } from './application-numbering';
+import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
   isTransactionCheckpointProhibited,
@@ -197,7 +198,11 @@ import {
   validateReturnMap,
 } from './application-argument-contracts';
 import { installSqlReplay } from './application-sql-replay';
-import { executeWorkspaceOperator, IndependentNativeException } from './sqlite-workspace-image';
+import {
+  executeWorkspaceOperator,
+  IndependentNativeException,
+  isWorkspaceWrite,
+} from './sqlite-workspace-image';
 import {
   installIndependentOperators,
   installWorkspaceSqlReplay,
@@ -565,15 +570,31 @@ type BorrowedReturn = {
   aggregateKey?: RecordValues;
 };
 
+type BorrowedTimerWrites = {
+  dirty: boolean;
+  parent?: BorrowedTimerWrites;
+  state: BorrowedTimerState;
+};
+type BorrowedTimerState = {
+  markers: Set<BorrowedTimerWrites>;
+  snapshots: Set<BorrowedTimerSnapshot>;
+};
+type BorrowedTimerSnapshot = {
+  active: boolean;
+  state?: BorrowedTimerState;
+  markers: Map<BorrowedTimerWrites, boolean>;
+};
 type BorrowedFrame = Readonly<{
   id: string;
   owner: TransactionOwner;
   functionId: string;
   depth: number;
+  timerWrites?: BorrowedTimerWrites;
   /** A retained CHECK cannot rebind its live field VM to another SQLite connection yet. */
   checkView?: DatabaseSync;
   /** XF000 admission pins the view's statement policy, including its absence. */
   statements?: Readonly<{ turn?: OperatorStatementTurn }>;
+  rootCancellationScope?: true;
 }>;
 type RetainedCheckControls = Readonly<{
   validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
@@ -925,6 +946,7 @@ export type BorrowedXf000Options = Readonly<{
   batch?: BorrowedBatchRegistration;
   reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
+  getNextNumber?: (numberId: unknown) => string;
   setSystemVariant?: (id: unknown, value: unknown) => null;
   sessionNumbers?: SessionNumberOperations;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
@@ -1383,6 +1405,7 @@ export class BorrowedXf000Execution {
     else {
       this.#parked = undefined;
       try {
+        this.#clearTimerWrites(parked.frame);
         this.#committed(outcome);
         parked.continuation.resolve();
       } catch (error) {
@@ -1591,6 +1614,18 @@ export class BorrowedXf000Execution {
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
+    const timerWrites: BorrowedTimerWrites | undefined = parent?.timerWrites
+      ? { dirty: false, parent: parent.timerWrites, state: parent.timerWrites.state }
+      : timer && timer.kind !== 'none'
+        ? {
+            dirty: false,
+            state: {
+              markers: new Set<BorrowedTimerWrites>(),
+              snapshots: new Set<BorrowedTimerSnapshot>(),
+            },
+          }
+        : undefined;
+    if (timerWrites) timerWrites.state.markers.add(timerWrites);
     // 4c owns the live CHECK lane; it does not admit another modal owner.
     if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
       throw unportedBorrow('XF000 console');
@@ -1613,6 +1648,7 @@ export class BorrowedXf000Execution {
         owner: admission.owner,
         functionId,
         depth,
+        timerWrites,
         checkView: parent?.checkView,
       });
       if (!parent && !detachedParent && this.#options.bindRoot)
@@ -1628,9 +1664,23 @@ export class BorrowedXf000Execution {
         return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
       });
       if (fn.type === 'XF000') frame = Object.freeze({ ...frame, statements: { turn } });
+      if (!parent && !detachedParent) {
+        this.#openCancellationScope(frame, 'root_execution');
+        frame = Object.freeze({ ...frame, rootCancellationScope: true });
+      }
       const input = parameters();
-      if (timer && timer.kind !== 'none')
-        return await this.#openConsole(frame, fn, timer.kind, input, transfer);
+      if (timer && timer.kind !== 'none') {
+        const { result, backgroundScheduled } = await this.#openConsole(
+          frame,
+          fn,
+          timer.kind,
+          input,
+          transfer,
+        );
+        if (!backgroundScheduled && frame.timerWrites?.dirty && frame.timerWrites.parent)
+          frame.timerWrites.parent.dirty = true;
+        return result;
+      }
       const result = await (selection
         ? this.#selection(frame, fn, input, transfer, selection)
         : header
@@ -1649,6 +1699,8 @@ export class BorrowedXf000Execution {
       if (fn.type !== 'XF110' && !record && !aggregate && typeof returnCode === 'string')
         this.#observeNativeClose(fn.id, returnCode);
       this.#returnBorrow(frame);
+      if (frame.timerWrites?.dirty && frame.timerWrites.parent)
+        frame.timerWrites.parent.dirty = true;
       return result;
     } catch (cause) {
       const error = this.#terminal(cause);
@@ -1660,6 +1712,7 @@ export class BorrowedXf000Execution {
       } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
+      if (parent && frame?.timerWrites) frame.timerWrites.state.markers.delete(frame.timerWrites);
       this.#options.frameObserver?.leave(observed);
     }
   }
@@ -1891,16 +1944,48 @@ export class BorrowedXf000Execution {
 
   #openCancellationScope(frame: BorrowedFrame, purpose: string) {
     const { coordinator } = this.#options;
-    const opened = coordinator.openScope(frame.owner, () => {
-      const name = purpose + '_' + randomUUID().replaceAll('-', '');
-      return {
-        activate: (view) => view.exec('SAVEPOINT ' + name),
-        finish: (view) => view.exec('RELEASE ' + name),
-        abort: (view) => view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name),
-        abortOnRetire: true,
-      };
-    });
-    if (opened.kind !== 'opened') throw this.#outcomeError(purpose, opened);
+    const timerSnapshot = this.#captureTimerWrites(frame);
+    let opened: ReturnType<typeof coordinator.openScope>;
+    try {
+      opened = coordinator.openScope(frame.owner, (view) => {
+        const name = purpose + '_' + randomUUID().replaceAll('-', '');
+        const workspaceScope = (view: DatabaseSync) =>
+          (
+            view as DatabaseSync & {
+              scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+            }
+          ).scope;
+        return {
+          activate: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) scope.call(view, 'savepoint', name);
+            else view.exec('SAVEPOINT ' + name);
+          },
+          finish: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) scope.call(view, 'release', name);
+            else view.exec('RELEASE ' + name);
+            this.#settleTimerWriteSnapshot(timerSnapshot, false);
+          },
+          abort: (view) => {
+            const scope = workspaceScope(view as DatabaseSync);
+            if (scope) {
+              scope.call(view, 'rollback-to', name);
+              scope.call(view, 'release', name);
+            } else view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+            this.#settleTimerWriteSnapshot(timerSnapshot, true);
+          },
+          abortOnRetire: true,
+        };
+      });
+    } catch (error) {
+      this.#settleTimerWriteSnapshot(timerSnapshot, false);
+      throw error;
+    }
+    if (opened.kind !== 'opened') {
+      this.#settleTimerWriteSnapshot(timerSnapshot, false);
+      throw this.#outcomeError(purpose, opened);
+    }
     return (discard: boolean) => {
       const state = coordinator.scopeState(frame.owner, opened.scope);
       // A parked child or retired epoch is unwound by the host, not this finally.
@@ -1934,7 +2019,32 @@ export class BorrowedXf000Execution {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+    this.#clearTimerWrites(frame);
     if (frame.checkView) this.#manual(frame, authorizeConnection);
+  }
+
+  #captureTimerWrites(frame: BorrowedFrame): BorrowedTimerSnapshot {
+    const state = frame.timerWrites?.state;
+    const markers = new Map([...(state?.markers ?? [])].map((marker) => [marker, marker.dirty]));
+    const snapshot = { active: true, state, markers };
+    state?.snapshots.add(snapshot);
+    return snapshot;
+  }
+
+  #settleTimerWriteSnapshot(snapshot: BorrowedTimerSnapshot, restore: boolean) {
+    if (!snapshot.active) return;
+    if (restore && snapshot.state)
+      for (const marker of snapshot.state.markers)
+        marker.dirty = snapshot.markers.get(marker) ?? false;
+    snapshot.active = false;
+    snapshot.state?.snapshots.delete(snapshot);
+  }
+
+  #clearTimerWrites(frame: BorrowedFrame) {
+    const state = frame.timerWrites?.state;
+    if (!state) return;
+    for (const marker of state.markers) marker.dirty = false;
+    for (const snapshot of state.snapshots) if (snapshot.active) snapshot.markers.clear();
   }
 
   #assertCommitView(view: DatabaseSync) {
@@ -1950,6 +2060,7 @@ export class BorrowedXf000Execution {
     this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), authority);
     if (outcome.kind !== 'merge-conflict') {
+      if (outcome.kind === 'committed') this.#clearTimerWrites(frame);
       this.#committed(outcome);
       return;
     }
@@ -3267,7 +3378,7 @@ export class BorrowedXf000Execution {
     mode: BorrowedConsoleMode,
     parameters: ScriptParameters,
     transfer?: MapTransfer,
-  ) {
+  ): Promise<{ result: BorrowedReturn; backgroundScheduled: boolean }> {
     const clock = this.#options.consoleClock!;
     const modal = deferred<BorrowedReturn>();
     const calendar = this.#manual(frame, (view) => {
@@ -3312,7 +3423,10 @@ export class BorrowedXf000Execution {
       .finally(() => this.#visibleConsoles.delete(frame.id));
     this.#consoleTasks.add(task);
     void task.then(() => this.#consoleTasks.delete(task));
-    return modal.promise;
+    return modal.promise.then((result) => ({
+      result,
+      backgroundScheduled: console.schedule?.armed === true && !this.#retiringConsoles,
+    }));
   }
 
   #waitConsole(
@@ -5586,6 +5700,10 @@ export class BorrowedXf000Execution {
       }
     };
     let latch = false;
+    const markDirty = (write: boolean, result: unknown) => {
+      if (write && typeof result === 'number' && result > 0 && frame.timerWrites)
+        frame.timerWrites.dirty = true;
+    };
     let cancelMessage = '';
     let modalReturned = false;
     let borrowedUnder: ConsoleWait | undefined;
@@ -5818,7 +5936,11 @@ export class BorrowedXf000Execution {
         )
         .map(([method]) => method),
     );
-    const sessionMethods = [...borrowedSessionMethods, ...remoteControls];
+    const sessionMethods = [
+      ...borrowedSessionMethods,
+      ...remoteControls,
+      ...(this.#options.getNextNumber ? ['getNextNumber'] : []),
+    ];
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
@@ -5828,8 +5950,12 @@ export class BorrowedXf000Execution {
           };
           if (name === 'setSystemVariant' && this.#options.setSystemVariant) {
             this.#manual(frame, (view) => this.#assertCommitView(view));
-            // A regular XF000 carries only its registered serializer scope.
-            if (frame.depth !== 0 || coordinator.activeScopeDepth(frame.owner) !== 1)
+            // The registered serializer scope and root cancellation scope are the only allowed scopes.
+            const expectedScopeDepth = frame.rootCancellationScope ? 2 : 1;
+            if (
+              frame.depth !== 0 ||
+              coordinator.activeScopeDepth(frame.owner) !== expectedScopeDepth
+            )
               throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
             try {
               return wire(this.#options.setSystemVariant(args[0], args[1]));
@@ -5842,6 +5968,16 @@ export class BorrowedXf000Execution {
                 return { error: vm.newError(error.message) };
               throw error;
             }
+          }
+          if (name === 'getNextNumber' && this.#options.getNextNumber) {
+            return wire(
+              this.#manual(frame, (view) => {
+                authorizeConnection(view);
+                return hasNumberingPreview(view)
+                  ? getNextNumber(view, document, args[0])
+                  : this.#options.getNextNumber!(args[0]);
+              }),
+            );
           }
           if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();
@@ -5968,19 +6104,26 @@ export class BorrowedXf000Execution {
               return wire(
                 this.#manual(frame, (view) => {
                   const { request } = input;
+                  const write = isWorkspaceWrite({ input: request, functionId: fn.id });
                   if (!request.renderSql && !request.resolveTable) {
                     const result = executeWorkspaceOperator(view, {
                       input: request,
                       functionId: fn.id,
                       statement: { notice: appendLog },
                     });
-                    if (result !== undefined) return result;
+                    if (result !== undefined) {
+                      markDirty(write, result);
+                      return result;
+                    }
                   }
                   const turn = frame.statements?.turn;
-                  if (!turn)
-                    return executeTableOperator(view, document, input.request, fn.id, {
+                  if (!turn) {
+                    const result = executeTableOperator(view, document, input.request, fn.id, {
                       throwWriteFailure: true,
                     });
+                    markDirty(write, result);
+                    return result;
+                  }
                   // Bind diagnostics only during this lexical statement, not
                   // across a wait or when the connection is lent to a child.
                   const release = bindOperatorStatementLog(turn, (entry) =>
@@ -5989,7 +6132,7 @@ export class BorrowedXf000Execution {
                   try {
                     // The workspace owns row/audit/version effects; the shared
                     // bridge still reports the actual statement effect to turn.
-                    return dispatchTableOperator(
+                    const result = dispatchTableOperator(
                       view,
                       document,
                       input.request,
@@ -5997,6 +6140,8 @@ export class BorrowedXf000Execution {
                       () => {},
                       turn,
                     );
+                    markDirty(write, result);
+                    return result;
                   } finally {
                     release();
                   }
@@ -6285,6 +6430,7 @@ export class BorrowedXf000Execution {
           // Adapter preflight is not part of the authored task's native catch.
           if (repeatedScript) command('timerBindings').dispose();
           consoleLine('処理を開始しました。');
+          let tickResult: BorrowedReturn | undefined;
           try {
             if (repeatedScript) {
               unwrap(
@@ -6298,6 +6444,18 @@ export class BorrowedXf000Execution {
               ).dispose();
             } else if (source !== undefined) {
               unwrap(await vm.evalCodeAsync(source, 'console script'), 'console script').dispose();
+            }
+            if (source !== undefined) {
+              tickResult = snapshot();
+              if (
+                (console?.mode !== 'schedule' || !console.visible) &&
+                !latch &&
+                frame.timerWrites?.dirty &&
+                tickResult.returnMap.RETURN_CODE !== '99'
+              )
+                throw new Error(
+                  '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+                );
             }
           } catch (error) {
             if (this.#failure || isTerminalHostError(error) || error instanceof RuleVMError)
@@ -6317,7 +6475,7 @@ export class BorrowedXf000Execution {
             continue;
           }
           guard();
-          consoleResult = snapshot();
+          consoleResult = tickResult ?? snapshot();
           if (source !== undefined) {
             const { returnMap } = consoleResult;
             if (returnMap.RETURN_CODE === '99') latch = true;

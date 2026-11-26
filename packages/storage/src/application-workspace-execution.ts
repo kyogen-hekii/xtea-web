@@ -169,6 +169,7 @@ export class WorkspaceExecution {
       | 'assertAggregateOffer'
       | 'reserveRecordNumbers'
       | 'reserveBatchNumbers'
+      | 'getNextNumber'
       | 'setSystemVariant'
       | 'sessionNumbers'
       | 'nativeFunctionCloseObserver'

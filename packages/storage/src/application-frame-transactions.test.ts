@@ -17,6 +17,7 @@ import {
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { workspaceRootFixture } from '../../../tests/fixtures/workspace-root';
+import { systemVariantsFixture } from '../../../tests/fixtures/system-variants';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import {
@@ -142,6 +143,97 @@ test.each([false, true])(
     }
   },
 );
+
+test('root cancellation discards a mirrored business delta but keeps variant and committed receipt', async () => {
+  const f = workspaceRootFixture(false);
+  const variants = systemVariantsFixture('WorkspaceRoot');
+  f.document.tables.push(variants.table);
+  f.document.functions.push(...variants.document.functions);
+  f.document.attributes.VariantsTable = variants.table.id;
+  const update = (code: string, title: string) => `
+    var op=instance.createTableOperator('Update','${f.header.table}');
+    op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','${code}');
+    op.setValueOf('TITLE','${title}');if(op.execute()!==1)throw Error('expected one update');`;
+  f.document.functions.find(({ id }) => id === f.writer)!.scripts[0]!.text =
+    update('A', 'durable') + 'instance.commit();';
+  const ownerTable = f.document.tables.find(({ id }) => id === f.header.table)!;
+  const cancellation = newFunction('WorkspaceRoot_CANCEL_VARIANT', ownerTable, 'XF000');
+  cancellation.scripts = [
+    script(
+      update('A', 'cancelled') +
+        `session.setSystemVariant('CANCEL_VARIANT','kept');var d=session.getOptionDialog();d.addOption('cancel');d.request('Parent wait');`,
+    ),
+  ];
+  const later = newFunction('WorkspaceRoot_LATER_COMMIT', ownerTable, 'XF000');
+  later.scripts = [script(update('B', 'later') + 'instance.commit();')];
+  f.document.functions.push(cancellation, later);
+
+  const dir = mkdtempSync(join(tmpdir(), 'xtea-root-variant-cancel-'));
+  const store = new ProjectStore(dir);
+  store.enableSessionWorkspaceRoots();
+  const project = store.create({ name: 'Root variant cancellation' }).id;
+  try {
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    for (const [code, title] of [
+      ['A', 'seed'],
+      ['B', 'other'],
+    ] as const)
+      store.writeApplicationRecord(project, f.edit, 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, CODE: code, TITLE: title },
+      });
+    const start = (functionId: string) =>
+      store.startExecution(
+        project,
+        functionId,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'one',
+      );
+    const title = (code: string) =>
+      store.applicationRecord(project, f.edit, { TENANT: '2026', CODE: code }, 'one').values[
+        f.header.table + '.TITLE'
+      ];
+
+    expect(await start(f.writer)).toMatchObject({ status: 'completed', commits: 1 });
+    expect(title('A')).toBe('durable');
+    using observer = new DatabaseSync(join(dir, project, 'data.sqlite3'), { readOnly: true });
+    const receiptIds = () =>
+      observer
+        .prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid')
+        .all()
+        .map((row) => row.id);
+    const priorReceiptId = receiptIds().at(-1);
+    expect(priorReceiptId).toBeDefined();
+
+    const waiting = await start(cancellation.id);
+    expect(waiting, waiting.error).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'option' } },
+    });
+    expect(await store.cancelExecution(project, waiting.id, 'one')).toMatchObject({
+      status: 'cancelled',
+    });
+    expect(title('A')).toBe('durable');
+    expect(receiptIds()).toContain(priorReceiptId);
+    const variant = store.applicationRecord(
+      project,
+      variants.document.functions[0]!.id,
+      { IDVARIANT: 'CANCEL_VARIANT' },
+      'one',
+    );
+    expect(variant.values[variants.table.id + '.TXVALUE']).toBe('kept');
+
+    const laterCommit = await start(later.id);
+    expect(laterCommit, laterCommit.error).toMatchObject({ status: 'completed' });
+    expect(title('A')).toBe('durable');
+    expect(title('B')).toBe('later');
+    expect(receiptIds()).toContain(priorReceiptId);
+  } finally {
+    await store.closeExecutions();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test.each(['none', 'return', 'list'] as const)(
   'W1a receipt before child wait and drain: %s',

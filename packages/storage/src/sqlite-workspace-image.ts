@@ -23,6 +23,7 @@ import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-vi
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
+import { workspaceNumberingCheckpointTable } from './numbering-journal';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -59,6 +60,7 @@ export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
+    withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
@@ -179,7 +181,11 @@ function selection(db: DatabaseSync, document: string, { table, where, params }:
 }
 
 function schema(db: DatabaseSync) {
-  return rows(db, 'SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name');
+  return rows(
+    db,
+    'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name<>? AND tbl_name<>? ORDER BY type,name',
+    [workspaceNumberingCheckpointTable, workspaceNumberingCheckpointTable],
+  );
 }
 
 function checkMergeTable(db: DatabaseSync, physical: string) {
@@ -215,10 +221,20 @@ export class WorkspaceImage {
   readonly document: ModelDocument;
   #changes: ReturnType<DatabaseSync['createSession']>;
   readonly #segments: Uint8Array[] = [];
+  readonly #savepointScopes = new Map<
+    string,
+    { scope: { finish(): void; abort(): void }; aborting: boolean }
+  >();
+  readonly #scopes: {
+    segments: number;
+    changeset: Uint8Array;
+    restorers: (() => void)[];
+  }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
   #checked = new Set<string>();
   #triggers = new Set<string>();
+  #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
 
   constructor(
@@ -288,6 +304,7 @@ export class WorkspaceImage {
         for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
           const trigger = keyFunction + '_' + op;
           this.#triggers.add(trigger);
+          this.#counterTriggers.set(trigger, { table: name, keys, keyFunction });
           const log = (source: string, count: number) =>
             'INSERT INTO workspace_counts VALUES (' +
             "'" +
@@ -349,6 +366,17 @@ export class WorkspaceImage {
       check();
       return this.execute(command);
     };
+    const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
+      check();
+      const mark = this.local
+        .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+        .get()!.n!;
+      try {
+        return operation();
+      } finally {
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      }
+    };
     const view = borrowedDatabase(
       (policy, operation, untracked) => {
         if (initialized) {
@@ -401,14 +429,17 @@ export class WorkspaceImage {
             )
               return deny;
             if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
-            // The port already verified this exact internal counter trigger.
-            // It is not a business-side trigger write subject to guest SQL policy.
+            const counter = source ? this.#counterTriggers.get(source) : undefined;
             if (
-              code === constants.SQLITE_INSERT &&
-              schema === 'temp' &&
-              a === 'workspace_counts' &&
-              source &&
-              this.#triggers.has(source)
+              counter &&
+              ((code === constants.SQLITE_INSERT &&
+                schema === 'temp' &&
+                a === 'workspace_counts') ||
+                (code === constants.SQLITE_FUNCTION && b === counter.keyFunction) ||
+                (code === constants.SQLITE_READ &&
+                  schema === 'main' &&
+                  a === counter.table &&
+                  counter.keys.includes(b ?? '')))
             )
               return ok;
             return policy?.(code, a, b, schema, source) ?? ok;
@@ -419,6 +450,7 @@ export class WorkspaceImage {
       {
         execute,
         [trackedOperator]: execute,
+        withUncountedWorkspaceAccounting,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
           check();
           this.scope(op, name);
@@ -479,10 +511,31 @@ export class WorkspaceImage {
   }
 
   scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
-    const keyword = { savepoint: 'SAVEPOINT', release: 'RELEASE', 'rollback-to': 'ROLLBACK TO' }[
-      operation
-    ];
-    this.local.exec(keyword + ' ' + q('scope_' + name));
+    const key = 'scope_' + name;
+    if (operation === 'savepoint') {
+      const scope = this.openScope();
+      try {
+        this.local.exec('SAVEPOINT ' + q(key));
+        this.#savepointScopes.set(name, { scope, aborting: false });
+      } catch (error) {
+        scope.abort();
+        throw error;
+      }
+      return;
+    }
+    if (operation === 'rollback-to') {
+      this.local.exec('ROLLBACK TO ' + q(key));
+      const scope = this.#savepointScopes.get(name);
+      if (scope) scope.aborting = true;
+      return;
+    }
+    this.local.exec('RELEASE ' + q(key));
+    const scope = this.#savepointScopes.get(name);
+    if (scope) {
+      this.#savepointScopes.delete(name);
+      if (scope.aborting) scope.scope.abort();
+      else scope.scope.finish();
+    }
   }
 
   trial<T>(probe: (db: DatabaseSync) => T) {
@@ -514,7 +567,7 @@ export class WorkspaceImage {
     const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
     for (const { name } of metadata) {
       const table = String(name);
-      if (table === receiptsTable) continue;
+      if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
       if (
         !this.#full &&
         (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))
@@ -572,7 +625,36 @@ export class WorkspaceImage {
 
   /** Keep autonomous journal effects out of the manual changeset and counts.
    * The caller owns the main writer lease and supplies only its new events. */
-  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void) {
+  openScope() {
+    const scope = {
+      segments: this.#segments.length,
+      changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      restorers: [] as (() => void)[],
+    };
+    this.#scopes.push(scope);
+    let settled = false;
+    const close = (abort: boolean) => {
+      if (settled) return;
+      if (this.#scopes.at(-1) !== scope) throw new Error('Workspace scopes closed out of order.');
+      this.#scopes.pop();
+      settled = true;
+      if (!abort || !scope.restorers.length) return;
+      this.#segments.length = scope.segments;
+      if (scope.changeset.length) this.#segments.push(scope.changeset);
+      for (const restore of scope.restorers) {
+        const mark = this.local
+          .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+          .get()!.n!;
+        restore();
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      }
+      this.#changes.close();
+      this.#changes = this.local.createSession();
+    };
+    return { finish: () => close(false), abort: () => close(true) };
+  }
+
+  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void, restore?: () => void) {
     this.#assertTransaction();
     const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
@@ -583,6 +665,15 @@ export class WorkspaceImage {
     try {
       replay([this.base, this.local]);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      if (restore)
+        for (const scope of this.#scopes) {
+          let restored = false;
+          scope.restorers.push(() => {
+            if (restored) return;
+            restore();
+            restored = true;
+          });
+        }
     } finally {
       this.#changes = this.local.createSession();
     }

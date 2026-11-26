@@ -26,7 +26,8 @@ export type { NumberState, NumberTarget } from './numbering-keys';
 const columns = ['NRCURRENT', 'NRNUMDIGIT', 'TXPREFIX', 'FGWITHCD', 'UPDCOUNTER'] as const;
 const keyMigrationTable = 'xtea_numbering_key_migrations';
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
-const checkpointTable = 'xtea_numbering_checkpoint';
+export const workspaceNumberingCheckpointTable = 'xtea_numbering_checkpoint';
+const checkpointTable = workspaceNumberingCheckpointTable;
 const identityTable = 'xtea_numbering_identity';
 const trialNumbering = new WeakSet<DatabaseSync>();
 function assertNumberingPublicationAllowed(db: DatabaseSync) {
@@ -137,6 +138,11 @@ function checkpoint(db: DatabaseSync, id: string) {
     db.prepare('SELECT sequence FROM ' + checkpointTable + ' WHERE journal=?').get(id)?.sequence ??
       0,
   );
+}
+export function workspaceReservationCheckpoint(db: DatabaseSync) {
+  const id = db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
+  if (typeof id !== 'string') return failure('採番の基準が変更されました。');
+  return checkpoint(db, id);
 }
 const recordTargetSchema = z
   .object({
@@ -973,6 +979,11 @@ const previews = new WeakMap<DatabaseSync, Preview[]>();
 // A trigger or cascading write cannot be compensated by restoring two columns.
 function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberState) {
   try {
+    const withUncountedWorkspaceAccounting = (
+      db as DatabaseSync & {
+        withUncountedWorkspaceAccounting?: <T>(operation: () => T) => T;
+      }
+    ).withUncountedWorkspaceAccounting;
     withSqlPolicy(
       db,
       (code, table, column, schema, trigger) => {
@@ -990,7 +1001,12 @@ function reversibleMirror(db: DatabaseSync, target: NumberTarget, state: NumberS
           return constants.SQLITE_DENY;
         return constants.SQLITE_OK;
       },
-      () => trackNumberingChanges(db, () => mirror(db, target, state)),
+      () => {
+        const apply = () => mirror(db, target, state);
+        trackNumberingChanges(db, () =>
+          withUncountedWorkspaceAccounting ? withUncountedWorkspaceAccounting(apply) : apply(),
+        );
+      },
     );
   } catch (error) {
     throw terminalHostError(new Error('確認用の仮採番を安全に反映できません。', { cause: error }));
@@ -1025,6 +1041,10 @@ export function beginNumberingPreview(db: DatabaseSync, mode: 'mirror' | 'revers
   };
 }
 
+export function hasNumberingPreview(db: DatabaseSync) {
+  return previews.has(db);
+}
+
 /** The coordinator's disposable image may see provisional counters, including
  * multiple allocations in statement order. Its entire image is thrown away;
  * no restoration, journal recovery or independent publication is permitted. */
@@ -1045,24 +1065,29 @@ export function withTrialNumbering(db: DatabaseSync, probe: () => void) {
 }
 
 /** Main DB's writer lock serializes callers; a separate FULL-synchronous DB commits the number. */
-// Import only this reservation into a private baseline and its manual image.
-// A gap is another writer's journal work; never bless it as our own dependency.
+// Import committed journal events into a private baseline and its manual image.
 export function mirrorWorkspaceReservation(
   main: DatabaseSync,
   copies: readonly DatabaseSync[],
   before: number,
-  kind: 'number' | 'system-variant' = 'number',
+  kind?: 'number' | 'system-variant',
+  through?: number,
 ) {
   using log = journal(numberingJournalPath(main), true).log;
   const id = String(main.prepare('SELECT journal FROM ' + identityTable).get()!.journal);
+  const latest = through ?? checkpoint(main, id);
   const events = pending(copies[0]!, log, id).filter(
-    (event) => event.sequence <= checkpoint(main, id),
+    (event) => event.sequence > before && event.sequence <= latest,
   );
+  const identity = (db: DatabaseSync) =>
+    db.prepare('SELECT journal FROM ' + identityTable).get()?.journal;
   if (
-    events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')) ||
-    checkpoint(copies[0]!, id) !== before
+    copies.some((db) => identity(db) !== id || checkpoint(db, id) !== before) ||
+    (kind !== undefined &&
+      events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')))
   )
     failure('採番の基準が変更されました。');
+  const expected = new Map<string, { record: boolean; state: NumberState | RecordState }>();
   for (const event of events) {
     const { document, table, recordKey } = event.target;
     const version = (db: DatabaseSync) =>
@@ -1071,10 +1096,37 @@ export function mirrorWorkspaceReservation(
           'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
         )
         .get(document, table, recordKey)?.token;
-    if (copies.some((db) => version(db) !== version(copies[0]!)))
-      failure('採番制御行の変更を先に確定してください。');
+    const record = isRecordEvent(event);
+    const targetKey = JSON.stringify([
+      record ? 'record' : 'number',
+      event.target.physical,
+      document,
+      table,
+      event.target.key,
+      recordKey,
+    ]);
+    const previous = expected.get(targetKey);
+    if (previous) {
+      const continuous = record
+        ? previous.record && isDeepStrictEqual(previous.state, event.before)
+        : !previous.record && same(previous.state as NumberState, event.before);
+      if (!continuous) failure('未反映の採番・システム変数と制御行が一致しません。');
+    } else {
+      if (
+        copies.some((db) =>
+          record
+            ? !isDeepStrictEqual(readRecord(db, event.target), event.before)
+            : !same(read(db, event.target), event.before),
+        )
+      )
+        failure('未反映の採番・システム変数と制御行が一致しません。');
+      if (copies.some((db) => version(db) !== version(copies[0]!)))
+        failure('採番制御行の変更を先に確定してください。');
+    }
+    expected.set(targetKey, { record, state: event.after });
   }
   for (const db of copies) replayEvents(db, log, id, events);
+  return latest;
 }
 /** Before publishing any new reservation, compare every target under the main
  * writer lease. Journal COMMIT cannot be undone by rolling back that lease. */
