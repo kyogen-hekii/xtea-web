@@ -8,11 +8,17 @@ import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { promptFixture } from '../../../tests/fixtures/prompt';
 import { ProjectStore } from './index';
 
-function invalidCandidateSetup(prefix: string, childWrites = false, childCommits = false) {
+function invalidCandidateSetup(
+  prefix: string,
+  childWrites = false,
+  childCommits = false,
+  initialReadCount?: string,
+) {
   const definition = promptFixture(prefix),
     doc = definition.documents[0]!,
     list = doc.functions[0]!,
     filter = list.filters[1]!;
+  if (initialReadCount !== undefined) list.attributes.InitialReadCount = initialReadCount;
   if (childWrites) delete list.attributes.DetailFunction;
   if (childWrites)
     list.scripts.push({
@@ -201,24 +207,32 @@ test('workspace XF100 invalid prompt result preserves unsent filters across list
 });
 
 test('workspace XF100 record-save relist preserves rejected prompt filters until explicit search', async () => {
-  const f = invalidCandidateSetup('BadCandidateRecordRelist');
+  const f = invalidCandidateSetup('BadCandidateRecordRelist', false, false, '1');
   try {
+    f.store.writeApplicationRecord(f.id, 'BadCandidateRecordRelist_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'B', TITLE: 'second row' },
+    });
     let state = await f.start();
     expect(state.pending?.dialog.kind, state.error).toBe('selection');
     if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    const lastSubmittedFilters = JSON.stringify({ '0': '2026' });
     state = await f.reply(state, {
       action: 'selectionQuery',
       query: {
         search: '',
         offset: 0,
         direction: 'asc',
-        filters: JSON.stringify({ '0': '2026', '1': 'A' }),
+        filters: lastSubmittedFilters,
       },
     });
     expect(state.pending?.dialog.kind).toBe('selection');
     if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
     const first = state.pending.dialog.page?.records[0];
     if (!first) throw new Error('The record-save detail requires an offered row.');
+    expect(state.pending.dialog.page?.hasMore).toBe(true);
+    expect(state.pending.dialog.page?.readCount).toBe(1);
+    expect(state.pending.dialog.continuationUsesSubmittedFilters).toBe(true);
 
     state = await f.reply(state, {
       action: 'selectionPrompt',
@@ -256,6 +270,54 @@ test('workspace XF100 record-save relist preserves rejected prompt filters until
     expect(state.pending.dialog.page?.records[0]?.values[project.id + '.TITLE']).toBe(
       'saved after prompt',
     );
+    expect(state.pending.dialog.page?.hasMore).toBe(true);
+    expect(state.pending.dialog.page?.readCount).toBe(1);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(lastSubmittedFilters);
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
+
+    const lastQuery = state.pending.dialog.lastQuery;
+    if (!lastQuery) throw new Error('The submitted query was not retained for continuation.');
+    const pageReadCount = state.pending.dialog.page?.readCount;
+    if (pageReadCount === undefined)
+      throw new Error('The partial page has no continuation offset.');
+    const continuationQuery = (filters: string) => ({
+      search: lastQuery.search ?? '',
+      offset: pageReadCount,
+      direction: lastQuery.direction ?? 'asc',
+      filters,
+      ...(lastQuery.sort !== undefined && { sort: lastQuery.sort }),
+      ...(lastQuery.reverseOrder !== undefined && {
+        reverseOrder: lastQuery.reverseOrder === true || lastQuery.reverseOrder === 'true',
+      }),
+      ...(lastQuery.parameters !== undefined && { parameters: lastQuery.parameters }),
+      ...(lastQuery.readAll !== undefined && {
+        readAll: lastQuery.readAll === true || lastQuery.readAll === 'true',
+      }),
+      ...(lastQuery.refresh !== undefined && { refresh: lastQuery.refresh }),
+      ...(lastQuery.remember !== undefined && {
+        remember: lastQuery.remember === true || lastQuery.remember === 'true',
+      }),
+      more: true,
+    });
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: continuationQuery(JSON.stringify({ '0': '2026', '1': 'unsent draft' })),
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records[0]?.key.CODE).toBe('A');
+    expect(state.pending.dialog.page?.hasMore).toBe(true);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(lastSubmittedFilters);
+    expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
+
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: continuationQuery(lastSubmittedFilters),
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records.map((record) => record.key.CODE)).toContain('B');
+    expect(state.pending.dialog.page?.hasMore).toBe(false);
     expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
 
     const submittedFilters = JSON.stringify({ '0': '2026', '1': 'A' });

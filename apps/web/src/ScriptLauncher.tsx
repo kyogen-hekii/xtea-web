@@ -1551,6 +1551,7 @@ export function ScriptLauncher({
           loadPage={loadSelection}
           initialPage={selection.page}
           initialQuery={selection.lastQuery}
+          continuationUsesSubmittedFilters={selection.continuationUsesSubmittedFilters}
           initialFilters={selection.filterDraft}
           initialMetadata={selection.metadata}
           buttons={selection.buttons}

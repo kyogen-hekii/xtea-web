@@ -353,6 +353,17 @@ Follow-up review found that the c840 reset was too broad: the same successful-se
 
 The PR #4 `git_pr_checks` snapshot for c840f864 returned 0 passed, 0 failed, 0 pending, and 0 skipped: no actual CI jobs or logs were available. Optional Devin Review was not awaited.
 
+### Saved-record continuation consumer impact
+
+| Changed behavior | Direct consumer and caller | Focused regression |
+| --- | --- | --- |
+| The borrowed XF100 detail-return refresh keeps its last submitted query, partial page, and rejected filter draft distinct. | `ScriptLauncher.tsx` passes `selection.lastQuery` and `selection.filterDraft` to `FunctionPrompt`; `loadSelection` forwards its query to the retained selection reply. | `application-prompt-exchange.test.ts` saves a row, verifies the partial page and draft, rejects a draft-filter continuation, then accepts the same cursor with the submitted filters. |
+| Continue Reading and Read All in workspace selection use the query represented by the current page, not the unsent filter draft shown in the remounted prompt. | `ApplicationWorkspaceExecution` marks workspace selection dialogs; `ScriptLauncher.tsx` forwards the opt-in to `FunctionPrompt.tsx`, which builds both continuation requests. Legacy `ScriptExecution` leaves the opt-in unset. | `FunctionPrompt.test.tsx` covers both workspace controls, the unset legacy-style default, and a successful filter search followed by a remount with the latest `initialQuery`; the storage regression verifies the workspace dialog flag, accepted continuation cursor, and `lastQuery` update. |
+
+The saved-record path is reachable with `InitialReadCount='1'` and two rows. The boundary regression now performs an invalid prompt, XF300 detail, XF200 save, and automatic relist; after relist, `lastQuery` still has only the submitted tenant filter, the partial page remains, and the rejected prompt draft is separate. A continuation carrying that draft leaves row A, `lastQuery`, and `hasMore` unchanged; the same cursor with the submitted filters returns row B while preserving the visible draft. Before the UI fix, both new `FunctionPrompt.test.tsx` cases failed with `expected '{"0":"2026","1":"unsent draft"}' to be '{"0":"2026","1":"A"}'`, showing Continue Reading and Read All sent the draft. The storage guard continues to enforce query-key equality.
+
+The fix is opt-in only for `ApplicationWorkspaceExecution` selection dialogs. `ScriptLauncher` forwards `continuationUsesSubmittedFilters`; the legacy `ScriptExecution` listing does not set it, so the component retains its prior draft-based payload when the switch-OFF route is used. The component regression covers this unset default. After the fix, `FunctionPrompt.test.tsx` plus `FunctionPrompt-pagination.test.tsx` passed 18/18, the record-save boundary regression passed 1/1, and `npm run build` completed in 2053ms. No task-row disposition changed; the latest ledger remains 38 closed, 25 B, 14 A, and 4 C (55-row discovery subset: 22 closed, 23 B, 7 A, 3 C). Rows 754–756 still require a supported generated-write port for direct XF200 owner/nested scope, and U2 row 760 still requires a WorkspaceImage audit-fault seam.
+
 ### Later remote prompt-exchange commits
 
 While this bounded audit was in progress, `origin/devin/s12e-flip` advanced from `2d795548c15476b7588ee66550e0d8b4d8fbb849` to `c840f864e0d503d082ca6be2085f61ea685bed25`. These commits were all authored and committed by Devin AI `<158243242+devin-ai-integration[bot]@users.noreply.github.com>`:
@@ -384,6 +395,13 @@ The filter-history evidence remains ON 2/3 and OFF 3/3 (physical row 218 is the 
 
 Final `npm run check` after removing the temporary `createApp` override: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0. The override, recorder preload, and any diagnostic trace are absent from the final product diff.
 ## Coordinator reconciliation: `origin/devin/s12e-reports`
+### Saved-record continuation latest-query follow-up
+
+The successful explicit-search path is grounded across the UI and retained workspace execution. `FunctionPrompt` submits the current filter key on Search/Re-search. `ScriptLauncher.loadSelection` posts that query as `action: 'selectionQuery'`, receives the next execution state, and calls `receive(next)`; its renderer keys `FunctionPrompt` by the returned `pending.stepId` and supplies `selection.lastQuery` as `initialQuery`. In `BorrowedXf000Execution.search`, a successful explicit non-continuation query stores `lastQuery = requested` and clears the rejected draft. The focused storage regression asserts the new `lastQuery.filters` after that successful query. The component regression then remounts with those latest filters and verifies that both Continue Reading and Read All submit them, rather than the first query's filters.
+
+Focused validation on the current source: `FunctionPrompt.test.tsx` passed 16/16 after the remount case was added. The other three containing/direct-consumer files (`FunctionPrompt-pagination.test.tsx`, `application-prompt-exchange.test.tsx`, and legacy `application-execution.test.ts`) passed 44 tests in the scoped run. `npx tsc --noEmit` passed after the test was added. The existing matching product build passed (`✔ Build complete in 2053ms`); no production source changed after that build. The two selected browser cases (`direct read blocks retain one VM and globally sort evaluated rows`, exercising Continue Reading, and `imported default-all filters fill accepted-row pages, next/back retain them and read-all completes the set`, exercising Read All) passed ON 2/2 and OFF 2/2 with `--workers=1`. These two focused browser runs did not load the owner-close guard recorder and therefore add no new guard measurement. No full suite or gate was run; no visual screenshot was taken.
+
+The focused continuation work does not change row dispositions. The checked-out ledger remains 38 closed, 25 B, 14 A, and 4 C; the 55-row discovery subset remains 22 closed, 23 B, 7 A, and 3 C. The open C rows recorded in the current source are 754–756 (direct XF200 owner/nested generated-write port) and U2 760 (WorkspaceImage audit-fault seam). The historical thread also contains a 38-closed/38-reassigned/5-C count; this differs from the current per-row task record and is not substituted for it.
 
 ### Reconciliation change → consumer → test
 
@@ -423,3 +441,16 @@ The installed dependency tree initially failed the build provenance check with `
 | Browser build | `npm run build` with the local force-host hook | `✔ Build complete in 1813ms`; exit 0. Playwright Chromium was available after installing the matching browser. |
 
 The 81-row ledger remains 38 closed, 25 reassigned to B, 14 to A, and 4 C-open (`754–756`, U2 `760`); the 55-row discovery subset remains 22 closed, 23 B, 7 A, and 3 C-open (`754–756`). The focused and containing-file runs reproduced the recorded first failures and did not change row ownership. After removing the local hook, final `npm run check` passed: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0.
+
+Saved-record continuation follow-up final `npm run check`: all 1632 files formatted; 0 errors and 16 warnings in 1566 files; exit 0. `git diff --check` passed.
+
+### Combined remote continuation verification before push
+
+The fetched continuation adds `continuationUsesSubmittedFilters` from `WorkspaceExecution` through `ScriptLauncher` to `FunctionPrompt`: Continue Reading and Read All use the last submitted query while retaining the visible unsent filter draft.
+
+| Change | Consumer / invariant | Test |
+| --- | --- | --- |
+| Carry the last submitted filters through saved-record continuation actions. | `WorkspaceExecution` → `ScriptLauncher` → `FunctionPrompt`; drafts remain visible, while continuation uses `lastQuery.filters`. | Four scoped files (`FunctionPrompt.test.tsx`, `FunctionPrompt-pagination.test.tsx`, `application-prompt-exchange.test.ts`, `application-execution.test.ts`): 46/46 passed after fixing local duplicate-React resolution. The first run failed 20 tests because root and `apps/web/node_modules` resolved separate React/React DOM 19.3.0 copies; removing the redundant ignored nested copies made both resolve to the root instances. No tracked dependency file changed. |
+| Exercise continuation and pagination consumers on the combined tree. | `FunctionPrompt` retained-screen pagination and direct-read continuation. | `direct read blocks retain one VM and globally sort evaluated rows` passed 1/1 ON and 1/1 OFF; recorder 0 in both. `imported default-all filters fill accepted-row pages, next/back retain them and read-all completes the set` passed 1/1 OFF, but failed twice ON at line 110 after Next showed row 76: the previous button stayed disabled, and the failure DOM showed 100 loaded / 149 scanned, range `1–100`, and disabled Previous. Recorder 0 in all attempts. This newly observed combined-tree browser discrepancy is assigned to Area B (retained screens); it is not a numbered ledger row, and no assertion was changed. |
+
+The build with the local-only host-force hook passed before the focused browser checks (`✔ Build complete in 1759ms`, extraction verified, 302 files). The hook was removed again before this reconciliation commit. The 81-row inventory and dispositions are unchanged: 38 closed, 25 B, 14 A, and four C-open (754–756, 760); the 55-row discovery subset remains 22 closed, 23 B, 7 A, and 3 C-open. The numbering/reservation code and the already-recorded post-A-merge ON/OFF test inputs were not changed by the fetched continuation, so the existing 689 ON / 134 OFF evidence remains applicable.

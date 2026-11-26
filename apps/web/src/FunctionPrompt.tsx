@@ -202,6 +202,7 @@ export function FunctionPrompt({
   loadPage,
   initialPage,
   initialQuery,
+  continuationUsesSubmittedFilters,
   initialFilters,
   initialMetadata,
   onSelect,
@@ -231,6 +232,7 @@ export function FunctionPrompt({
   ) => Promise<AppPage>;
   initialPage?: AppPage;
   initialQuery?: ExecuteQuery;
+  continuationUsesSubmittedFilters?: boolean;
   initialFilters?: RecordValues;
   initialMetadata?: Pick<AppPage, 'filterDefaults' | 'fieldChoices' | 'filterPromptLists'> & {
     diagnostic?: string;
@@ -329,6 +331,8 @@ export function FunctionPrompt({
     }),
   );
   const filterKey = JSON.stringify(submittedFilters);
+  const continuationFilterKey =
+    continuationUsesSubmittedFilters && initialQuery ? initialQuery.filters : filterKey;
   const rowKey = (key: RecordValues) =>
     JSON.stringify(Object.entries(key).sort(([a], [b]) => a.localeCompare(b)));
   useEffect(() => {
@@ -762,7 +766,7 @@ export function FunctionPrompt({
                       direction,
                       refresh: searchRequest,
                       remember,
-                      filters: filterKey,
+                      filters: continuationFilterKey,
                       parameters: parameterKey,
                       offset: page.readCount ?? 0,
                       more: true,
@@ -828,7 +832,7 @@ export function FunctionPrompt({
                       direction,
                       refresh: searchRequest,
                       remember,
-                      filters: filterKey,
+                      filters: continuationFilterKey,
                       parameters: parameterKey,
                       offset: page.readCount ?? 0,
                       more,
