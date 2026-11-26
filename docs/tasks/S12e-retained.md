@@ -215,30 +215,43 @@ Retained batch presentation changes are limited to `BorrowedXf000Execution.#subL
 | Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | Focused forced-on case: 2 passed, 168 skipped. Containing files: ON 184/184, OFF 184/184. Direct consumers OFF: 15/15. Logs: `.orchestration/s12e-retained/ref-reference-focused-final.log`, `on-containing.log`, `off-containing.log`, `off-consumers.log`. |
 | Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. |
 | Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Imported runtime browser path passes in both viewports ON and OFF; final counts are recorded below. |
-| Add the existing record-attempt header to the imported runtime journey's direct conflict probe. | The switched XF200 write endpoint requires an attempt ID before admitting the request; the original 409, draft retention, and save assertions stay unchanged. | Both viewports pass the original conflict probe; the final forced-ON run also exercises the recoverable close conflict and reaches the unchanged apply assertions. |
-| Expose cancellation for the exact retained run in checkpoint-conflict state; keep retry and unrelated actions fenced. | `ScriptLauncher.act` admits only DELETE `/runs/<current-id>` while `checkpointConflict` is present; `WorkspaceExecution.cancel` retires the current execution scope. | `runtime.spec.ts` passes 2/2 ON and 2/2 OFF; `ScriptLauncher-runtime-scope.test.tsx` passes 19/19 OFF; `application-delete-transactions.test.ts` passes 30/30 ON and OFF. |
+| Add the existing record-attempt header to the imported runtime journey's direct conflict probe. | The switched XF200 write endpoint requires an attempt ID before admitting the request; the original 409, draft retention, and save assertions stay unchanged. | The direct conflict probe still passes. After the normal list close, the unaltered forced-ON journey times out at `runtime.spec.ts:109` waiting for `バックアップして適用`; OFF passes 2/2. |
+| Expose cancellation for the exact retained run in checkpoint-conflict state; keep retry and unrelated actions fenced. | `ScriptLauncher.act` admits only DELETE `/runs/<current-id>` while `checkpointConflict` is present; `WorkspaceExecution.cancel` retires the current execution scope. | Separate scope test: `ScriptLauncher-runtime-scope.test.tsx` 19/19 OFF; `application-delete-transactions.test.ts` 30/30 ON and OFF. This UI capability is not used to close rows 700–701. |
 | Preserve the retained reference-page result type, narrow Excel output to function-bearing dialogs, and make non-selection button replies type-safe. | `AppPage` is imported for retained reference reads; reference identity is captured only after selection validation; unsupported Excel output and list-button dispatch remain rejected without changing switch-OFF execution. | Focused consumers OFF: 282/282 tests pass (`retained-type-consumers.log`); final `npm run check` is recorded below. |
 
-The first checkpoint conflict is now explained. The draft save in the browser
-journey advanced `xtea_definition_versions` to draft revision 2 while the
-active Session remained pinned to applied revision 1. The trace captured
-`Workspace dependency changed in xtea_definition_versions`. The reachable
-chain is the retained XF100 close reply (`cancel: true`) →
-`BorrowedXf000Execution.#selection` close/native-automatic checkpoint →
-`SqliteSessionWorkspacePort.commit` →
-`WorkspaceImage.validate` at `packages/storage/src/sqlite-workspace-image.ts:523`,
-which scans that changed metadata table and returns a dependency conflict. This
-protective conflict is not suppressed or settled as a successful reply.
+The original retained-reference failure at CSV rows 700–701 was a 422 on
+`runtime.spec.ts:39` (`このワークスペース実行では使用できない操作です。`).
+Reference dispatch/page reads now pass their focused and containing checks. The
+subsequent normal close/apply journey is a separate, still-failing path. The
+normal `閉じて戻る` button calls `reply(true)`
+(`ExecutionHeader.tsx:272–273`, `ScriptLauncher.tsx:1769–1771`), which sends
+the existing workspace reply. `BorrowedXf000Execution.#selection` accepts the
+close at `application-execution.ts:5146–5148`; its ordinary XF100 close calls
+the native-automatic checkpoint at `application-execution.ts:4772–4773`.
+The prior trace shows this checkpoint returns
+`Workspace dependency changed in xtea_definition_versions`: the Session is
+pinned to applied revision 1 while the definition dependency has advanced to
+revision 2. `WorkspaceImage.validate` scans and rejects that changed metadata
+at `sqlite-workspace-image.ts:523`; `WorkspaceExecution.#settle` preserves the
+pending work as a waiting `checkpointConflict`
+(`application-workspace-execution.ts:928–938`). This is not settled as a
+successful close.
 
-The in-scope recovery was missing from the conflict panel: it offered retry but
-did not let the user cancel the pending run. `ScriptLauncher` now exposes
-`処理を中止`; its dispatcher permits only DELETE for that exact current run
-while conflicted. The cancelled state is observed by the test, then the
-unchanged definition-apply and list assertions pass. No server override, stale
-reply, or oracle behavior was changed. The Session-end experiment after
-cancellation still reports `セッションを終了できません。変更は確定していません。`;
-it is not required by this reference/apply journey and is recorded as an
-adjacent storage-level dependency-validation issue, not claimed fixed here.
+The old ON-only test block then sent DELETE to cancel that exact waiting run
+before continuing to apply the definition. No original Driver source supports
+that added action: `FIX-1124b-owner-close-design.md:14` describes XF100's
+native error-close/Map99 rollback and ordinary `cancelWithMessage`, not a
+workspace DELETE after normal close. The block has been removed from
+`runtime.spec.ts`. With the normal journey restored, forced ON fails in both
+viewports at line 109 while waiting for `バックアップして適用`; OFF passes
+2/2. The checkpoint conflict protects stale Session state and is not suppressed.
+Rows 700–701 remain open; the earlier 2/2 ON result that used the test-injected
+DELETE is historical and does not close them.
+
+`ScriptLauncher` still exposes a separate explicit conflict-cancel action;
+its dispatcher permits only DELETE for that exact current run
+(`ScriptLauncher.tsx:631–636,1140–1160`). Its own scope/transaction tests remain
+the evidence for that feature, not for the normal close/apply journey.
 
 The guard recorder was verified with a synthetic diagnostics-channel event,
 which wrote exactly one JSONL entry. The final forced-ON browser run produced
@@ -267,7 +280,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 347 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entry: CSV row 347 and broad-run log. |
 | 437, 441 | Still failing | First failure is `scrollIntoViewIfNeeded`: target page/context/browser closed; exact source/test entry: CSV rows 437 and 441 and broad-run log. |
 | 647 | Still failing | First assertion expected 2 and received 3; exact test and assertion are CSV row 647 and the broad-run log. |
-| 700–701 | Closed | The retained reference picker and expected 409 write-conflict probe pass; for the later XF100 close conflict, the test cancels only the exact waiting run and observes `status: cancelled`. The original apply/list assertions then pass unchanged in both viewports ON and OFF. Cause and recovery chain are in the reference checkpoint above. |
+| 700–701 | Still failing | The original reference-reply 422 at `runtime.spec.ts:39` is fixed by the retained reference dispatch/page path. However, with the ON-only DELETE removed, the full unchanged journey fails in both viewports at `runtime.spec.ts:109`, waiting for `バックアップして適用` after the normal XF100 close meets the stale `xtea_definition_versions` checkpoint conflict. The prior trace captured `Workspace dependency changed in xtea_definition_versions`; source chain and no-cancel ON/OFF results are in the reference checkpoint above. |
 | 420–435 | Still failing | The forced-ON rerun included the complete O01 spec and prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases. The exact first failures and setup fallout are recorded above; no reassignment is inferred. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”
@@ -533,15 +546,16 @@ setup group is closed.
 
 | Change | Consumer | Test evidence |
 | --- | --- | --- |
-| Add a cancel action to the retained checkpoint-conflict panel and permit only its current-run DELETE through the client guard. | `ScriptLauncher` dispatches to the existing `WorkspaceExecution.cancel` route; all non-cancel operations remain fenced while conflicted. | `runtime.spec.ts` ON: 2 passed; OFF: 2 passed. |
+| Add a cancel action to the retained checkpoint-conflict panel and permit only its current-run DELETE through the client guard. | `ScriptLauncher` dispatches to the existing `WorkspaceExecution.cancel` route; all non-cancel operations remain fenced while conflicted. | The focused scope and delete tests pass as recorded above. The earlier `runtime.spec.ts` ON 2/2 used a test-injected DELETE; without it the journey is ON 0/2 at line 109 and OFF 2/2. |
 | Verify that cancellation does not discard an earlier explicit checkpoint. | Existing workspace transaction cancellation semantics; no storage behavior was changed in this step. | `application-delete-transactions.test.ts`: 30 passed ON and 30 passed OFF. `ScriptLauncher-runtime-scope.test.tsx`: 19 passed OFF. |
 
-The forced-ON runtime trace exposed the first cause exactly as
-`Workspace dependency changed in xtea_definition_versions`; after the
-client-only cancellation path, both viewport journeys passed. Recorder probe:
-one synthetic event produced one JSONL row; the post-merge ON and OFF runs
-wrote no guard events (0 hits each). The temporary host override was removed
-before the final build and will be excluded from the merge commit.
+The forced-ON runtime trace exposed the stale dependency as
+`Workspace dependency changed in xtea_definition_versions`. The ON-only test
+cancellation was removed rather than treating downstream assertions as proof
+of the original journey. The current no-cancel run is 0/2 ON and 2/2 OFF; both
+guard recorders had zero rows (the recorder was previously validated by one
+synthetic diagnostic event). The temporary host override is local-only and
+must be removed before commit.
 
 - Post-merge forced-ON build: `✔ Build complete in 1805ms`,
   `"extractionVerified": true`. Log:
@@ -655,8 +669,10 @@ application-list-actions (the first two passed 257/257 before the focused
 expectation correction; the full list-actions file passes 99/99 after it).
 The warning-state mismatch at application-list-actions.test.ts:975 is
 corrected with an exact full-state expectation preserving the pending wait and
-commit count. The entire Area B assignment remains in progress at 76 closed /
-86 open; full continuation and containing-file validation are pending.
+commit count. The entire Area B assignment remains in progress at 74 closed /
+88 open: rows 700–701 are reopened because the original full journey fails
+without the test-injected cancellation. Full continuation and containing-file
+validation are pending.
 
 ### Branch integration note
 
