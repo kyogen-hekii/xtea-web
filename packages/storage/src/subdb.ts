@@ -305,8 +305,23 @@ const attached = new WeakMap<DatabaseSync, Map<string, Attached>>();
 // Private in-memory Session images resolve immutable attachments through the same
 // verified project directory as their source. Their main database has no filename.
 const imageDirectories = new WeakMap<DatabaseSync, string>();
+const imageAttachments = new WeakMap<
+  DatabaseSync,
+  (document: string, id: string) => ReturnType<typeof ensurePhysicalSubDb>
+>();
 export function bindSubDbImageDirectory(db: DatabaseSync, directory: string) {
   imageDirectories.set(db, directory);
+}
+
+/** The verified host resolver follows the active borrow, not general SQL. */
+export function inheritSubDbImage(view: DatabaseSync, backing: DatabaseSync, check: () => void) {
+  const directory = imageDirectories.get(backing);
+  if (!directory) throw new Error('Missing workspace sub-DB directory.');
+  bindSubDbImageDirectory(view, directory);
+  imageAttachments.set(view, (document, id) => {
+    check();
+    return ensureSubDb(backing, directory, document, id);
+  });
 }
 
 /** A stable, non-user-controlled schema name. Callers quote schema and table separately. */
@@ -712,6 +727,11 @@ export function validateAppliedSubDbSchemas(db: DatabaseSync, directory: string)
  * SQLite cannot DETACH a read database while a transaction holds it, so it remains
  * attached until connection close; SQLite's attachment limit is an explicit error. */
 export function ensureSubDb(db: DatabaseSync, directory: string, document: string, id: string) {
+  const attach = imageAttachments.get(db);
+  return attach ? attach(document, id) : ensurePhysicalSubDb(db, directory, document, id);
+}
+
+function ensurePhysicalSubDb(db: DatabaseSync, directory: string, document: string, id: string) {
   const binding = subDbBindings(db).find((item) => item.document === document && item.id === id);
   if (!binding) return fail(id + ': SQLiteファイルが割り当てられていません。');
   const path = checkSubDbFile(directory, binding);

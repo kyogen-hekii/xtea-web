@@ -71,6 +71,7 @@ test('batch editor saves header/detail changes atomically and retains every inpu
   await added.getByLabel('作業名', { exact: true }).fill('競合しても残る明細');
   const first = aggregate.rows[0];
   const concurrent = await page.request.put(base + '/execute/WORK_TASK_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       key: first.key,

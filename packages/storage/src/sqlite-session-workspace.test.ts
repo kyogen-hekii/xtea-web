@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
-import { newDocument, newTable, newField } from '@xtea/model';
+import { newDocument, newTable, newField, newFunction } from '@xtea/model';
+import { randomUUID } from 'node:crypto';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
@@ -23,6 +24,10 @@ import { numberingFixture } from '../../../tests/fixtures/numbering';
 import { numberingJournalPath } from './numbering-journal';
 import { getNextNumber } from './application-numbering';
 import { openDatabase } from './sqlite';
+import { compileFixedWhere } from './application-fixed-where';
+import { writeSqlContext } from './sql-compatibility-context';
+import { referenceTable } from './application-reference-table';
+import { ListReadSnapshot } from './application-list-read-snapshot';
 import type { WorkspaceSession } from './application-workspace-port';
 
 function kind<T extends { kind: string }, K extends T['kind']>(value: T, want: K) {
@@ -94,6 +99,187 @@ function setup(remote = false) {
   const receipts = () => count('xtea_workspace_receipts');
   return { a, b, db, path, port, borrow, data, receipts, physical, count, projectId };
 }
+test('S12d workspace reads preserve the pinned SQL context on the physical reader', () => {
+  const f = setup();
+  using db = openDatabase(f.path);
+  writeSqlContext(db, 0, {
+    version: 1,
+    connectionUser: 'one',
+    currentSchema: 'APP',
+    currentRole: null,
+    sqlAuthorization: true,
+    territory: null,
+    formatProfile: null,
+  });
+  const document = activeApplication(db).document;
+  const view = f.borrow().view;
+  const fixed = compileFixedWhere(
+    view,
+    document.tables[0]!,
+    'VALUE=CURRENT_USER',
+    'r',
+    undefined,
+    document,
+  );
+  const statement = view.prepare(`SELECT ID FROM ${f.physical} AS r WHERE ${fixed.sql}`);
+  expect([...statement.iterate(...fixed.params)]).toEqual([{ ID: 1 }]);
+  const snapshot = new ListReadSnapshot();
+  try {
+    expect(snapshot.captureRows(view, statement, fixed.params)).toEqual(['ID']);
+    expect(snapshot.state?.keys).toEqual([[1n]]);
+  } finally {
+    snapshot.clear();
+  }
+});
+
+test('S12d changed SQL context leaves the pending journal and its epoch intact', () => {
+  const f = setup();
+  const before = f.borrow();
+  expect(before.view.execute(op('update', 1, 'pending'))).toBe(1);
+  kind(f.port.returnBorrow(before), 'returned');
+  writeSqlContext(f.db, 0, {
+    version: 1,
+    connectionUser: 'LaterOwner',
+    currentSchema: 'APP',
+    currentRole: null,
+    sqlAuthorization: true,
+    territory: null,
+    formatProfile: null,
+  });
+  f.port.refreshIdleSqlContext(f.a);
+  const after = f.borrow();
+  expect(after.epoch).toBe(before.epoch);
+  expect(after.view.prepare(`SELECT VALUE FROM ${f.physical} WHERE ID=1`).get()).toEqual({
+    VALUE: 'pending',
+  });
+  expect(f.data()[0]).toEqual({ ID: 1, VALUE: 'one' });
+  expect(f.receipts()).toBe(0);
+});
+
+test('S12d workspace reader resolves the verified managed sub-DB without opening guest ATTACH', () => {
+  const f = setup(true);
+  const document = activeApplication(f.db).document;
+  const view = f.borrow().view;
+  const from = referenceTable(view, document, document.tables[1]!);
+  expect(view.prepare('SELECT VALUE FROM ' + from).get()).toEqual({ VALUE: 'snapshot' });
+  expect(() => view.exec("ATTACH DATABASE ':memory:' AS guest")).toThrow();
+});
+
+test('S12d runtime raw DML resolves mixed-case logical IDs without widening the native startup constructor', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-raw-dml-workspace-'));
+  const store = new ProjectStore(root);
+  try {
+    const document = newDocument('runtime', 'RAW', 'Raw');
+    const table = newTable('MixedRows', 'Rows');
+    table.fields = [{ ...newField('ID', 'ID'), type: 'INTEGER', nullable: false }];
+    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    const fn = newFunction('DoWrite', table, 'XF000');
+    fn.table = '';
+    fn.scripts = [
+      {
+        id: 'body',
+        name: 'body',
+        event: 'execute',
+        phase: '',
+        attributes: {},
+        text: `
+      const insert = instance.createTableOperator('INSERT INTO MixedRows (ID) VALUES (1)');
+      instance.returnMap.put('INSERTED', insert.execute());
+      instance.returnMap.put('DELETED', instance.createTableOperator('DELETE FROM MixedRows WHERE ID=1').execute());
+      instance.commit();
+    `,
+      },
+    ];
+    document.tables = [table];
+    document.functions = [fn];
+    store.enableSessionWorkspaceRoots();
+    const project = store.create({ name: 'Raw SQL' }).id;
+    store.saveApplication(project, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(project, 1, document.id);
+    using db = openDatabase(join(root, project, 'data.sqlite3'));
+    expect(
+      classifyTableOperatorConstruction(db, document, {
+        receiver: 'session',
+        form: { kind: 'sql', text: 'DELETE FROM MixedRows WHERE ID=1' },
+      }).outcome,
+    ).toBe('constructor-failure');
+    const state = await store.startExecution(project, fn.id, {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    });
+    expect(state, state.error).toMatchObject({
+      status: 'completed',
+      commits: 1,
+      result: { INSERTED: 1, DELETED: 1 },
+    });
+    expect(
+      db.prepare(`SELECT * FROM ${q(physicalTable(db, document.id, table.id))}`).all(),
+    ).toEqual([]);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('S12d XF100 initial page evaluates pinned FixedWhere on the admitted reader', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-sql-context-workspace-'));
+  const store = new ProjectStore(root);
+  try {
+    store.enableSessionWorkspaceRoots();
+    const project = store.create({ name: 'SQL context' }).id;
+    const document = newDocument('runtime', 'CONTEXT', 'Context');
+    const table = newTable('ROWS', 'Rows');
+    table.fields = [
+      { ...newField('ID', 'ID'), type: 'INTEGER', nullable: false },
+      { ...newField('OWNER', 'Owner'), attributes: { Default: 'CURRENT_USER' } },
+    ];
+    table.keys = [{ type: 'PK', fields: ['ID'] }];
+    const browse = newFunction('BROWSE', table, 'XF100');
+    browse.attributes.FixedWhere = 'OWNER=CURRENT_USER';
+    document.tables = [table];
+    document.functions = [browse];
+    const context = {
+      version: 1 as const,
+      connectionUser: 'Owner',
+      currentSchema: 'APP',
+      currentRole: null,
+      sqlAuthorization: true,
+      territory: null,
+      formatProfile: null,
+    };
+    store.saveSqlCompatibilityContext(project, 0, context);
+    store.saveApplication(project, 0, { formatVersion: 2, documents: [document], mappings: [] });
+    store.applyApplication(project, 1, document.id);
+    using db = openDatabase(join(root, project, 'data.sqlite3'));
+    db.exec(`INSERT INTO ${q(physicalTable(db, document.id, table.id))}(ID) VALUES (1)`);
+    const state = await store.startExecution(project, browse.id, {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    });
+    expect(state, state.error).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'selection', page: { records: [{ key: { ID: '1' } }] } } },
+    });
+    await store.cancelExecution(project, state.id);
+    store.saveSqlCompatibilityContext(project, 1, { ...context, connectionUser: 'LaterOwner' });
+    db.exec(`INSERT INTO ${q(physicalTable(db, document.id, table.id))}(ID) VALUES (2)`);
+    const updated = await store.startExecution(project, browse.id, {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    });
+    expect(updated, updated.error).toMatchObject({
+      status: 'waiting',
+      pending: { dialog: { kind: 'selection', page: { records: [{ key: { ID: '2' } }] } } },
+    });
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 function op(operation: string, id?: number, value?: string): WorkspaceOperator {
   return {
     functionId: 'test',
