@@ -127,10 +127,9 @@ OFF-control fixture and remains OFF.
 | Formatting-fix consumer files | OFF/default | Same 3 files: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-off.log`. |
 | `npm run check` | OFF/default | Passed after formatting fix; output: `Found 0 errors and 17 warnings in 1566 files (304ms, 8 threads)`. Command chain `tsc --noEmit && vp check && node tools/check-e2e-sync.mjs` exited 0. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-check.log`. |
 
-Merged checkpoint `9140eae0` (including the concurrent XF300 dispatch commit
-`7238d493` and the XF310 CLOB commit `319979e8`) is pushed to
-`origin/devin/s12e-retained`. The force override is absent from
-`apps/server/src/app.ts`. T4 rows 29–31, 33–34, 146–147, baseline-pass rows, and
-focused rows 91/236 are closed; rows 249 and 280–281, O01 rows 420–435, and
-other unclassified baseline failures remain open. The Area B assignment is not
-complete.
+Code checkpoint `200c4637` is pushed to `origin/devin/s12e-retained`; it includes
+the XF310 CLOB fix (`319979e8`), concurrent XF300 dispatch (`7238d493`), and the
+formatting fix. The force override is absent from `apps/server/src/app.ts`. T4
+rows 29–31, 33–34, 146–147, baseline-pass rows, and focused rows 91/236 are
+closed; rows 249 and 280–281, O01 rows 420–435, and other unclassified baseline
+failures remain open. The Area B assignment is not complete.
