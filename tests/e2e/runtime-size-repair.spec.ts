@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { reloadSettled } from './support/settle';
+import { recordSeedHeaders } from './support/record-seed';
 
 test('an imported malformed native field size can be repaired in the shared model editor without changing its original', async ({
   page,
@@ -54,6 +55,7 @@ test('an imported malformed native field size can be repaired in the shared mode
     expect(
       (
         await page.request.post(base + `/execute/${fn}/records`, {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).status(),

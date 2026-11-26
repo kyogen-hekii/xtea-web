@@ -5,6 +5,7 @@ import { committedRows } from './support/business-snapshot';
 import { reloadSettled, settled } from './support/settle';
 import { historyServer } from './support/history-server';
 import { loginOwner } from './support/owner-auth';
+import { recordSeedHeaders } from './support/record-seed';
 
 for (const imported of [false, true]) {
   test(`C6 restored aggregate and search-condition prompts use scoped frames (${imported ? 'imported' : 'Web-created'})`, async ({
@@ -50,6 +51,7 @@ for (const imported of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/' + fn + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values },
           })
         ).status(),
@@ -106,8 +108,16 @@ for (const imported of [false, true]) {
       });
       expect(intent.status()).toBe(200);
       const attemptId = (await intent.json()).attemptId as string;
+      const frame = snapshot.directWrite
+        ? { 'X-Xtea-Aggregate-Owner': snapshot.frameId as string }
+        : {};
       const started = await context.request.post(aggregate + '/add', {
-        headers: { ...headers, 'X-Xtea-Detached-Request': attemptId },
+        headers: {
+          ...headers,
+          ...frame,
+          ...(snapshot.directWrite && { 'X-Xtea-Aggregate-Attempt': randomUUID() }),
+          'X-Xtea-Detached-Request': attemptId,
+        },
         data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
       });
       expect(started.status(), await started.text()).toBe(200);
@@ -131,7 +141,11 @@ for (const imported of [false, true]) {
       expect(
         (
           await context.request.post(aggregate + '/add', {
-            headers,
+            headers: {
+              ...headers,
+              ...frame,
+              ...(snapshot.directWrite && { 'X-Xtea-Aggregate-Attempt': randomUUID() }),
+            },
             data: {
               action: 'finish',
               executionId: first.id,
@@ -346,6 +360,7 @@ for (const imported of [false, true]) {
         expect(
           (
             await owner.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).status(),
@@ -410,7 +425,14 @@ for (const imported of [false, true]) {
           ...extra,
         };
         const options = {
-          headers: { ...headers, 'X-Xtea-Detached-Request': attemptId },
+          headers: {
+            ...headers,
+            ...(snapshot.directWrite && {
+              'X-Xtea-Aggregate-Owner': frameId,
+              'X-Xtea-Aggregate-Attempt': randomUUID(),
+            }),
+            'X-Xtea-Detached-Request': attemptId,
+          },
           data: input,
         };
         const response = await runtime.request.post(aggregate + '/add', options);

@@ -11,6 +11,9 @@ import { reloadSettled } from './support/settle';
 import { readRecords } from './support/read-records';
 import { timerServer } from './support/timer-server';
 import { workspaceRecordBrowser } from './support/workspace-record';
+import { recordSeedHeaders } from './support/record-seed';
+import { browserJson } from './support/browser-json';
+import { withoutForcedWorkspaceHost } from './support/without-forced-workspace-host';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 
@@ -53,7 +56,12 @@ for (const runtime of [false, true])
           page.request.fetch(records, { method, headers: { ...attempt, ...extra }, data: input });
         db.exec(`UPDATE ${physical} SET NOTE='peer' WHERE ID=3`);
         const committed = rows();
-        const first = await send();
+        await page.goto(server.origin + '/api/health');
+        const first = await browserJson(page, records, method, attempt, input);
+        const wire = await first.request().allHeaders();
+        expect(wire['x-xtea-record-attempt']).toBe(attempt['x-xtea-record-attempt']);
+        expect(wire['x-xtea-record-attempt']).toMatch(/^[\da-f-]{36}$/i);
+        expect(wire['x-xtea-record-retry']).toBeUndefined();
         expect(first.status(), await first.text()).toBe(409);
         const conflict = await first.json();
         expect(conflict).toMatchObject({
@@ -96,11 +104,14 @@ for (const [method, mode] of [
     const store = new ProjectStore(dir);
     const f = syncRecordFixture(store, method !== 'POST', mode);
     const origin = new URL(baseURL!).origin;
-    const app = createApp(store, [origin], {
-      devSkipLogin: true,
-      directRecord: (project, client, fn, authorize) =>
-        project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
-    });
+    const app = withoutForcedWorkspaceHost(() =>
+      createApp(store, [origin], {
+        devSkipLogin: true,
+        directRecord: (project, client, fn, authorize) =>
+          project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
+      }),
+    );
+    expect(store.sessionWorkspaceRootsEnabled).toBe(false);
     const path = `/api/projects/${f.project}/execute/${f.fn}/records`;
     const attempt = randomUUID();
     const uid = randomUUID();
@@ -213,6 +224,7 @@ test('R12 retained browser CRUD: add/cancel, correct rule and scale errors, quer
   expect(
     (
       await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { A: 'R', B: 'S', NAME: 'found' } },
       })
     ).ok(),

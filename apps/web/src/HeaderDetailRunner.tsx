@@ -15,7 +15,14 @@ import {
   type ExecuteQuery,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { api, readResponse, errorMessage } from './api';
+import {
+  api,
+  directListRequest,
+  readResponse,
+  errorMessage,
+  workspaceAttemptHeaders,
+  useWorkspaceReadRecovery,
+} from './api';
 import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
 import { ScreenTable } from './ScreenLayout';
@@ -44,6 +51,7 @@ export function HeaderDetailRunner({
   const [header, setHeader] = useState<AppRecord>();
   const [error, setError] = useState('');
   const route = api.api.projects[':id'].execute[':functionId'];
+  const workspaceRead = useWorkspaceReadRecovery();
   useEffect(() => {
     if (!selected) {
       setHeader(undefined);
@@ -52,16 +60,23 @@ export function HeaderDetailRunner({
     let live = true;
     setHeader(undefined);
     setError('');
-    void route.record
-      .$post({ param: { id, functionId: fn.id }, json: selected })
-      .then(readResponse)
-      .then((value) => {
+    const attempt = crypto.randomUUID();
+    const request = { param: { id, functionId: fn.id }, json: selected };
+    void workspaceRead.run(
+      (retry) =>
+        route.record
+          .$post(request, {
+            headers: workspaceAttemptHeaders('Record', attempt, retry),
+          })
+          .then(readResponse),
+      (value) => {
         if ('kind' in value) throw new Error('レコードの読取が終了しました。');
-        if (live) setHeader(value);
-      })
-      .catch((error) => {
-        if (live) setError(errorMessage(error));
-      });
+        setError('');
+        setHeader(value);
+      },
+      (error) => setError(errorMessage(error)),
+      () => live,
+    );
     return () => {
       live = false;
     };
@@ -108,6 +123,7 @@ export function HeaderDetailRunner({
         </>
       )}
       {error && <Notice>{error}</Notice>}
+      {workspaceRead.button}
       {selected && !header && !error && <Loading />}
       {header && <AggregateEditor id={id} document={document} fn={fn} headerKey={selected!} />}
     </div>
@@ -129,20 +145,24 @@ export function HeaderPicker({
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
+  const workspaceRead = useWorkspaceReadRecovery();
   useEffect(() => {
     let live = true;
     setError('');
     setPage(undefined);
     const cancel = activityTimeout(() => {
-      void api.api.projects[':id'].execute[':functionId'].records
-        .$get({ param: { id, functionId: fn.id }, query: { search, offset: String(offset) } })
-        .then(readResponse)
-        .then((value) => {
-          if (live) setPage(value);
-        })
-        .catch((error) => {
-          if (live) setError(errorMessage(error));
-        });
+      void workspaceRead.run(
+        directListRequest({
+          param: { id, functionId: fn.id },
+          query: { search, offset: String(offset) },
+        }),
+        (value) => {
+          setError('');
+          setPage(value);
+        },
+        (error) => setError(errorMessage(error)),
+        () => live,
+      );
     }, 180);
     return () => {
       live = false;
@@ -163,6 +183,7 @@ export function HeaderPicker({
         />
       </label>
       {error && <Notice>{error}</Notice>}
+      {workspaceRead.button}
       {!page && !error && <Loading />}
       {page && (
         <>
