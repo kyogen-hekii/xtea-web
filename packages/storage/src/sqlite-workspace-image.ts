@@ -19,7 +19,11 @@ import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
-import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
+import {
+  bindWorkspaceAccounting,
+  borrowedDatabase,
+  workspaceReadDependency,
+} from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
@@ -37,6 +41,8 @@ export type WorkspaceOperator = Readonly<{
   authorize?: () => void;
   authorizePersistence?: () => void;
   retainResult?: boolean;
+  literalValues?: true;
+  rawRows?: true;
 }>;
 
 export class IndependentNativeException extends Error {
@@ -49,7 +55,14 @@ export type WorkspaceOperatorResult = Exclude<
   null | string
 >;
 const trackedOperator = Symbol('workspace tracked TableOperator');
-const generatedEvaluatorWrite = Symbol('workspace generated Evaluator write');
+const generatedWrite = Symbol('workspace generated write');
+const versionRead = Symbol('workspace version read');
+const columnExists = Symbol('workspace column exists');
+
+export function withWorkspaceGeneratedWrite<T>(db: DatabaseSync, target: string, run: () => T) {
+  const bind = (db as Partial<SqliteWorkspaceView>)[generatedWrite];
+  return bind ? bind(target, run) : run();
+}
 
 /** Host-only manual VM adapter. Undefined means no workspace capability; SQL
  * results (including native -1) and real faults must not fall back or rerun. */
@@ -57,20 +70,23 @@ export function executeWorkspaceOperator(db: DatabaseSync, command: WorkspaceOpe
   return (db as Partial<SqliteWorkspaceView>)[trackedOperator]?.(command);
 }
 
-export function executeWorkspaceEvaluatorWrite<T>(
-  db: DatabaseSync,
-  tableId: string,
-  run: () => T,
-): { handled: true; value: T } | { handled: false } {
-  const execute = (db as Partial<SqliteWorkspaceView>)[generatedEvaluatorWrite];
-  return execute ? { handled: true, value: execute(tableId, run) } : { handled: false };
-}
-
 export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
-    [generatedEvaluatorWrite]: <T>(tableId: string, run: () => T) => T;
+    [generatedWrite]: <T>(target: string, run: () => T) => T;
+    [workspaceReadDependency]: <T>(
+      table: ModelTable,
+      where: string,
+      params: SQLInputValue[],
+      operation: () => T,
+    ) => T;
+    [versionRead]: (
+      document: string,
+      tableId: string,
+      recordKey: string,
+    ) => SQLOutputValue | undefined;
+    [columnExists]: (physical: string, column: string) => boolean;
     withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
@@ -127,11 +143,19 @@ export function runOperator(
   if (command.input.resolveTable || command.input.renderSql)
     throw new Error('Expected an executable workspace operator.');
   const write = isWorkspaceWrite(command);
-  const options = { throwWriteFailure: true, observePredicate, independentWrite };
+  const options = {
+    throwWriteFailure: true,
+    observePredicate,
+    independentWrite,
+    literalValues: command.literalValues,
+    rawRows: command.rawRows,
+  };
   let result;
   if (command.statement) {
     const { replay, replayInputs, notice } = command.statement;
-    const release = bindRuntimeOperatorStatements(db, notice);
+    const release = operatorStatementTurn(db)
+      ? undefined
+      : bindRuntimeOperatorStatements(db, notice);
     try {
       const turn = operatorStatementTurn(db)!;
       const outcome = executeOperatorStatement(
@@ -149,7 +173,7 @@ export function runOperator(
       if (outcome.kind === 'native-exception') throw new IndependentNativeException(outcome.error);
       result = consumeOperatorStatement(outcome, turn, () => {});
     } finally {
-      release();
+      release?.();
     }
   } else result = executeTableOperator(db, document, command.input, command.functionId, options);
   if (result == null || typeof result === 'string' || (write && typeof result !== 'number'))
@@ -168,6 +192,28 @@ function scan(db: DatabaseSync, table: string) {
 }
 const versionSql =
   'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+
+export function readWorkspaceVersion(
+  db: DatabaseSync,
+  document: string,
+  tableId: string,
+  recordKey: string,
+) {
+  const read = (db as Partial<SqliteWorkspaceView>)[versionRead];
+  return read
+    ? read(document, tableId, recordKey)
+    : db.prepare(versionSql).get(document, tableId, recordKey)?.token;
+}
+
+export function workspaceColumnExists(db: DatabaseSync, physical: string, column: string) {
+  const exists = (db as Partial<SqliteWorkspaceView>)[columnExists];
+  return exists
+    ? exists(physical, column)
+    : db
+        .prepare('PRAGMA table_info(' + q(physical) + ')')
+        .all()
+        .some((field) => field.name === column);
+}
 
 function selection(db: DatabaseSync, document: string, { table, where, params }: Predicate) {
   const keys = primaryKey(table);
@@ -243,9 +289,14 @@ export class WorkspaceImage {
   }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
+  #fullTables = new Set<string>();
+  #versionReads = new Map<
+    string,
+    { document: string; tableId: string; recordKey: string; token: SQLOutputValue | undefined }
+  >();
+  #trackedReadDepth = 0;
   #checked = new Set<string>();
-  #evaluatorChecked = new Set<string>();
-  #generatedEvaluatorTarget?: string;
+  #restrictedForeignTargets = new Set<string>();
   #triggers = new Set<string>();
   #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
@@ -286,16 +337,23 @@ export class WorkspaceImage {
   #installCounters() {
     const db = this.local;
     const foreignTables = new Set<string>();
+    const actionTargets = new Set<string>();
     for (const row of rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'")) {
       const table = String(row.name);
       for (const fk of rows(this.base, 'PRAGMA foreign_key_list(' + q(table) + ')')) {
         foreignTables.add(table.toLowerCase());
         foreignTables.add(String(fk.table).toLowerCase());
+        if (
+          [fk.on_update, fk.on_delete].some(
+            (action) => action !== 'NO ACTION' && action !== 'RESTRICT',
+          )
+        )
+          actionTargets.add(String(fk.table).toLowerCase());
       }
     }
     for (const name of ['xtea_app_history', 'xtea_app_versions', ...this.#business]) {
-      const related = foreignTables.has(name.toLowerCase());
-      if (related && !this.#business.has(name)) continue;
+      const foreign = foreignTables.has(name.toLowerCase());
+      if (foreign && (!this.#business.has(name) || actionTargets.has(name.toLowerCase()))) continue;
       let keys: string[];
       try {
         keys = checkMergeTable(this.base, name);
@@ -308,8 +366,8 @@ export class WorkspaceImage {
           .get(name)!.table_id;
         const model = this.document.tables.find((table) => table.id === logical);
         if (!model || model.attributes.DB || !isDeepStrictEqual(primaryKey(model), keys)) continue;
-        const keyFunction = 'xtea_workspace_key_' + this.#evaluatorChecked.size;
-        this.#evaluatorChecked.add(name);
+        const keyFunction =
+          'xtea_workspace_key_' + (this.#checked.size + this.#restrictedForeignTargets.size);
         const char = keys.map(
           (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
         );
@@ -345,11 +403,17 @@ export class WorkspaceImage {
           );
         }
       }
-      if (!related) this.#checked.add(name);
+      (foreign ? this.#restrictedForeignTargets : this.#checked).add(name);
     }
   }
 
-  #writePolicy(code: number, table: string | null, schema: string | null, source: string | null) {
+  #writePolicy(
+    code: number,
+    table: string | null,
+    schema: string | null,
+    source: string | null,
+    target?: string,
+  ) {
     if (![constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE].includes(code))
       return constants.SQLITE_OK;
     if (
@@ -368,7 +432,7 @@ export class WorkspaceImage {
     return !source &&
       schema === 'main' &&
       table &&
-      (this.#checked.has(table) || table === this.#generatedEvaluatorTarget)
+      (this.#checked.has(table) || (table === target && this.#restrictedForeignTargets.has(table)))
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
   }
@@ -376,13 +440,14 @@ export class WorkspaceImage {
   view(assertActive: () => void): SqliteWorkspaceView {
     this.#assertTransaction();
     let initialized = false;
+    let target: string | undefined;
     const check = () => {
       assertActive();
       this.#assertTransaction();
     };
     const execute = (command: WorkspaceOperator) => {
       check();
-      return this.execute(command);
+      return this.execute(command, target);
     };
     const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
       check();
@@ -399,7 +464,7 @@ export class WorkspaceImage {
       (policy, operation, untracked) => {
         if (initialized) {
           check();
-          if (untracked) this.#full = true;
+          if (untracked && !this.#trackedReadDepth) this.#full = true;
         }
         return withSqlPolicy(
           this.local,
@@ -446,7 +511,7 @@ export class WorkspaceImage {
               (schema === 'temp' && (!source || !this.#triggers.has(source)))
             )
               return deny;
-            if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
+            if (this.#writePolicy(code, a, schema, source, target) !== ok) return deny;
             const counter = source ? this.#counterTriggers.get(source) : undefined;
             if (
               counter &&
@@ -468,20 +533,50 @@ export class WorkspaceImage {
       {
         execute,
         [trackedOperator]: execute,
-        [generatedEvaluatorWrite]: <T>(tableId: string, run: () => T) => {
+        [generatedWrite]: <T>(physical: string, run: () => T) => {
           check();
-          if (this.#generatedEvaluatorTarget)
-            throw new Error('Nested generated workspace Evaluator writes are not supported.');
-          const physical = physicalTable(this.local, this.identity.definitionId, tableId);
-          if (!this.#evaluatorChecked.has(physical))
-            throw new Error('Unsupported generated workspace Evaluator write for ' + physical);
-          this.#full = true;
-          this.#generatedEvaluatorTarget = physical;
+          if (target || !this.#scopes.length)
+            throw new Error('Workspace generated write requires an active scope.');
+          target = physical;
           try {
             return run();
           } finally {
-            this.#generatedEvaluatorTarget = undefined;
+            target = undefined;
           }
+        },
+        [workspaceReadDependency]: <T>(
+          table: ModelTable,
+          where: string,
+          params: SQLInputValue[],
+          operation: () => T,
+        ) => {
+          check();
+          this.#predicates.push({ table, where, params: [...params] });
+          this.#trackedReadDepth++;
+          try {
+            return operation();
+          } finally {
+            this.#trackedReadDepth--;
+          }
+        },
+        [versionRead]: (document: string, tableId: string, recordKey: string) => {
+          check();
+          if (document !== this.identity.definitionId)
+            throw new Error('Workspace version read application does not match.');
+          const key = JSON.stringify([document, tableId, recordKey]);
+          const token = this.local.prepare(versionSql).get(document, tableId, recordKey)?.token;
+          const baseline = this.base.prepare(versionSql).get(document, tableId, recordKey)?.token;
+          this.#versionReads.set(key, { document, tableId, recordKey, token: baseline });
+          return token;
+        },
+        [columnExists]: (physical: string, column: string) => {
+          check();
+          if (!this.#business.has(physical))
+            throw new Error('Workspace column probe requires a business table.');
+          return this.local
+            .prepare('PRAGMA table_info(' + q(physical) + ')')
+            .all()
+            .some((field) => field.name === column);
         },
         withUncountedWorkspaceAccounting,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
@@ -508,13 +603,15 @@ export class WorkspaceImage {
       throw new Error('SQLite rolled back the private workspace transaction.');
   }
 
-  execute(command: WorkspaceOperator) {
+  execute(command: WorkspaceOperator, generatedTarget?: string) {
     let observed = false;
+    const observedTables = new Set<string>();
     const write = isWorkspaceWrite(command);
     try {
       const execute = () =>
         runOperator(this.local, this.document, command, (table, where, params) => {
           observed = true;
+          observedTables.add(table.id);
           // INSERT has no scan predicate. The version target and changeset still validate its key.
           if (command.input.operation.toLowerCase() !== 'insert')
             this.#predicates.push({ table, where, params: [...params] });
@@ -525,13 +622,13 @@ export class WorkspaceImage {
         ? withSqlPolicy(
             this.local,
             (code, table, _column, schema, trigger) =>
-              this.#writePolicy(code, table, schema, trigger),
+              this.#writePolicy(code, table, schema, trigger, generatedTarget),
             execute,
           )
         : execute();
       // A rejection can depend on a row outside the authored predicate (e.g.
       // a uniqueness collision). Do not claim single-table predicate evidence.
-      if (result === -1) this.#full = true;
+      if (result === -1) for (const table of observedTables) this.#fullTables.add(table);
       return result;
     } catch (error) {
       this.#full = true;
@@ -601,12 +698,20 @@ export class WorkspaceImage {
     for (const { name } of metadata) {
       const table = String(name);
       if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
-      if (
-        !this.#full &&
-        (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))
-      )
-        continue;
-      same(scan(this.base, table), scan(main, table), 'Workspace dependency changed in ' + table);
+      const logicalTable = this.document.tables.find(
+        ({ id, attributes }) =>
+          !attributes.DB && physicalTable(this.base, this.identity.definitionId, id) === table,
+      )?.id;
+      if (!this.#full) {
+        if (
+          (this.#business.has(table) && (!logicalTable || !this.#fullTables.has(logicalTable))) ||
+          (!logicalTable && ['xtea_app_history', 'xtea_app_versions'].includes(table))
+        )
+          continue;
+      }
+      const before = scan(this.base, table);
+      const current = scan(main, table);
+      same(before, current, 'Workspace dependency changed in ' + table);
     }
     for (const predicate of this.#predicates) {
       same(
@@ -615,6 +720,13 @@ export class WorkspaceImage {
         'Workspace predicate changed in ' + predicate.table.id,
       );
     }
+    const liveReadVersion = main.prepare(versionSql);
+    for (const dependency of this.#versionReads.values())
+      same(
+        dependency.token,
+        liveReadVersion.get(dependency.document, dependency.tableId, dependency.recordKey)?.token,
+        'Workspace version dependency changed.',
+      );
 
     // Includes INSERT, DELETE, changed keys and write/delete/reinsert ABA, even when
     // the data changeset coalesced an intermediate write away.
@@ -662,6 +774,10 @@ export class WorkspaceImage {
     const scope = {
       segments: this.#segments.length,
       changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      predicates: this.#predicates.length,
+      full: this.#full,
+      fullTables: new Set(this.#fullTables),
+      versionReads: new Map(this.#versionReads),
       restorers: [] as (() => void)[],
     };
     this.#scopes.push(scope);
@@ -671,7 +787,12 @@ export class WorkspaceImage {
       if (this.#scopes.at(-1) !== scope) throw new Error('Workspace scopes closed out of order.');
       this.#scopes.pop();
       settled = true;
-      if (!abort || !scope.restorers.length) return;
+      if (!abort) return;
+      this.#predicates.length = scope.predicates;
+      this.#full = scope.full;
+      this.#fullTables = new Set(scope.fullTables);
+      this.#versionReads = new Map(scope.versionReads);
+      if (!scope.restorers.length) return;
       this.#segments.length = scope.segments;
       if (scope.changeset.length) this.#segments.push(scope.changeset);
       for (const restore of scope.restorers) {
