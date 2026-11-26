@@ -238,11 +238,19 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
     if (Number(${f.table.id}_ID.value) === 52) session.setAttribute('LastVisited','row52');`;
   const { project, base } = await create(page, f);
   let queries = 0;
+  const initialStart = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/start'),
+  );
   page.on('request', (request) => {
     if (isRetainedQuery(request)) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const startState = await (await initialStart).json();
+  const dialog = startState.pending?.dialog;
+  // The Workspace start may return its initial page inline instead of using /query.
+  if (queries === 0 && dialog?.kind === 'selection' && dialog.page) queries++;
   let listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
   await expect(listing.getByRole('cell', { name: 'row52' })).toHaveCount(0);
