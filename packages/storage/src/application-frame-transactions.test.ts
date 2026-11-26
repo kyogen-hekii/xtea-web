@@ -2047,131 +2047,156 @@ test('retained XF310 CHECK detail self-writes rebase the client draft before sav
   }
 });
 
-test('retained XF310 CHECK keeps refer-filtered detail selection when rebasing a header self-write', async () => {
-  const prefix = 'CheckFilteredSelfWrite';
-  const f = aggregateSetup(
-    prefix,
-    (definition) => {
-      const document = definition.documents[0]!;
-      const detail = document.tables.find((table) => table.id === prefix + '_TASK')!;
-      const lookup = document.tables.find((table) => table.id === prefix + '_NOTE')!;
-      detail.fields.push({ ...newField('LOOKUP', '分類日'), type: 'DATE', size: 10 });
-      detail.references.push({
-        id: 'lookup',
-        alias: 'lookup',
-        target: lookup.id,
-        fields: ['LOOKUP'],
-        targetFields: ['DAY'],
-        displayFields: ['TEXT'],
-        enforce: false,
-        attributes: {},
-      });
-      const lookupField = {
-        source: detail.id + '.LOOKUP',
-        caption: '',
-        options: '',
-        visible: true,
-      };
-      document.functions.find((fn) => fn.id === prefix + '_TASK_EDIT')!.fields.push(lookupField);
-      const owner = document.functions.find((fn) => fn.type === 'XF310')!;
-      owner.details[0]!.columns.push(lookupField, {
-        source: 'lookup.TEXT',
-        caption: '',
-        options: '',
-        visible: true,
-      });
-      owner.details[0]!.filters = [
-        { source: 'lookup.TEXT', caption: '', options: 'EQ,VALUE(visible)', visible: true },
-      ];
-      owner.scripts.push(
-        script(
-          `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkSelfWrite')!=='done'){
-              session.setAttribute('checkSelfWrite','done');
-              var op=instance.createTableOperator('Update','${prefix}_PROJECT');
+test.each([
+  'header self-write',
+  'reference field update excludes offered row',
+  'reference lookup update excludes offered row',
+] as const)(
+  'retained XF310 CHECK preserves refer-filtered membership after a %s',
+  async (writeCase) => {
+    const prefix = 'CheckFilteredSelfWrite';
+    const f = aggregateSetup(
+      prefix,
+      (definition) => {
+        const document = definition.documents[0]!;
+        const detail = document.tables.find((table) => table.id === prefix + '_TASK')!;
+        const lookup = document.tables.find((table) => table.id === prefix + '_NOTE')!;
+        detail.fields.push({ ...newField('LOOKUP', '分類日'), type: 'DATE', size: 10 });
+        detail.references.push({
+          id: 'lookup',
+          alias: 'lookup',
+          target: lookup.id,
+          fields: ['LOOKUP'],
+          targetFields: ['DAY'],
+          displayFields: ['TEXT'],
+          enforce: false,
+          attributes: {},
+        });
+        const lookupField = {
+          source: detail.id + '.LOOKUP',
+          caption: '',
+          options: '',
+          visible: true,
+        };
+        document.functions.find((fn) => fn.id === prefix + '_TASK_EDIT')!.fields.push(lookupField);
+        const owner = document.functions.find((fn) => fn.type === 'XF310')!;
+        owner.details[0]!.columns.push(lookupField, {
+          source: 'lookup.TEXT',
+          caption: '',
+          options: '',
+          visible: true,
+        });
+        owner.details[0]!.filters = [
+          { source: 'lookup.TEXT', caption: '', options: 'EQ,VALUE(visible)', visible: true },
+        ];
+        const write =
+          writeCase === 'header self-write'
+            ? `var op=instance.createTableOperator('Update','${prefix}_PROJECT');
               op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
-              op.setValueOf('TITLE','CHECK self-write');
+              op.setValueOf('TITLE','CHECK self-write');`
+            : writeCase === 'reference field update excludes offered row'
+              ? `var op=instance.createTableOperator('Update','${prefix}_TASK');
+              op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');
+              op.setValueOf('LOOKUP','2026-10-02');`
+              : `var op=instance.createTableOperator('Update','${prefix}_NOTE');
+              op.addKeyValue('DAY','2026-10-01'); op.addKeyValue('REF','A');
+              op.setValueOf('TEXT','hidden');`;
+        owner.scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkSelfWrite')!=='done'){
+              session.setAttribute('checkSelfWrite','done');
+              ${write}
               if(op.execute()!==1) throw Error('CHECK header update failed');
             }`,
-          'BU',
-          'AR()',
-        ),
-      );
-    },
-    '',
-    true,
-  );
-  try {
-    const visibleDay = '2026-10-01';
-    const hiddenDay = '2026-10-02';
-    for (const [day, text] of [
-      [visibleDay, 'visible'],
-      [hiddenDay, 'hidden'],
-    ] as const)
-      f.store.writeApplicationRecord(f.id, prefix + '_NOTE_EDIT', 'create', {
-        definitionRevision: 1,
-        values: { DAY: day, REF: 'A', TEXT: text },
-      });
-    const task = f.store.applicationRecord(f.id, prefix + '_TASK_EDIT', {
-      YEAR: '2026',
-      OWNER: 'A',
-      SEQ: '1',
-    });
-    f.store.writeApplicationRecord(f.id, prefix + '_TASK_EDIT', 'update', {
-      definitionRevision: 1,
-      key: task.key,
-      revision: task.revision,
-      values: { LOOKUP: visibleDay },
-    });
-    f.store.writeApplicationRecord(f.id, prefix + '_TASK_EDIT', 'create', {
-      definitionRevision: 1,
-      values: {
+            'BU',
+            'AR()',
+          ),
+        );
+      },
+      '',
+      true,
+    );
+    try {
+      const visibleDay = '2026-10-01';
+      const hiddenDay = '2026-10-02';
+      for (const [day, text] of [
+        [visibleDay, 'visible'],
+        [hiddenDay, 'hidden'],
+      ] as const)
+        f.store.writeApplicationRecord(f.id, prefix + '_NOTE_EDIT', 'create', {
+          definitionRevision: 1,
+          values: { DAY: day, REF: 'A', TEXT: text },
+        });
+      const task = f.store.applicationRecord(f.id, prefix + '_TASK_EDIT', {
         YEAR: '2026',
         OWNER: 'A',
-        SEQ: '2',
-        LABEL: 'hidden detail',
-        LOOKUP: hiddenDay,
-      },
-    });
+        SEQ: '1',
+      });
+      f.store.writeApplicationRecord(f.id, prefix + '_TASK_EDIT', 'update', {
+        definitionRevision: 1,
+        key: task.key,
+        revision: task.revision,
+        values: { LOOKUP: visibleDay },
+      });
+      f.store.writeApplicationRecord(f.id, prefix + '_TASK_EDIT', 'create', {
+        definitionRevision: 1,
+        values: {
+          YEAR: '2026',
+          OWNER: 'A',
+          SEQ: '2',
+          LABEL: 'hidden detail',
+          LOOKUP: hiddenDay,
+        },
+      });
 
-    const state = await f.start();
-    expect(f.dialog(state).snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
-    const checkInput = f.input(state, 'child');
-    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
-    const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
-    const checkedDialog = f.dialog(checked);
-    expect(checkedDialog.message).toBe('入力内容を確認しました。まだ保存していません。');
-    expect(checkedDialog.snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
-    expect(checkedDialog.input?.rows.map((row) => row.key?.SEQ)).toEqual(['1']);
-    expect(f.raw().tables[1]).toHaveLength(2);
+      const state = await f.start();
+      expect(f.dialog(state).snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
+      const checkInput = f.input(state, 'child');
+      checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+      const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
+      const checkedDialog = f.dialog(checked);
+      expect(checkedDialog.message).toBe('入力内容を確認しました。まだ保存していません。');
+      expect(checkedDialog.snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
+      expect(checkedDialog.input?.rows.map((row) => row.key?.SEQ)).toEqual(['1']);
+      expect(f.raw().tables[1]).toHaveLength(2);
 
-    const draft = checkedDialog.input!;
-    const saved = await f.reply(checked, {
-      action: 'save',
-      aggregate: {
-        ...draft,
-        offerRevision: checkedDialog.snapshot.offerRevision,
-        revision: checkedDialog.snapshot.revision,
-        header: { ...draft.header, TITLE: 'saved after CHECK' },
-      },
-    });
-    expect(saved.status, saved.error).toBe('completed');
-    expect(f.raw().tables[1]).toHaveLength(2);
-    expect(
-      f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
-        TENANT: '2026',
-        CODE: 'A',
-      }).values[prefix + '_PROJECT.TITLE'],
-    ).toBe('saved after CHECK');
-    expect(
-      f.store
-        .applicationAggregate(f.id, prefix + '_BATCH', { TENANT: '2026', CODE: 'A' })
-        .rows.map((row) => row.key.SEQ),
-    ).toEqual(['1']);
-  } finally {
-    await f.store.closeExecutions();
-    rmSync(f.store.root, { recursive: true, force: true });
-  }
-});
+      const draft = checkedDialog.input!;
+      const saved = await f.reply(checked, {
+        action: 'save',
+        aggregate: {
+          ...draft,
+          offerRevision: checkedDialog.snapshot.offerRevision,
+          revision: checkedDialog.snapshot.revision,
+          header: { ...draft.header, TITLE: 'saved after CHECK' },
+        },
+      });
+      if (writeCase === 'header self-write') {
+        expect(saved.status, saved.error).toBe('completed');
+        expect(f.raw().tables[1]).toHaveLength(2);
+        expect(
+          f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
+            TENANT: '2026',
+            CODE: 'A',
+          }).values[prefix + '_PROJECT.TITLE'],
+        ).toBe('saved after CHECK');
+        expect(
+          f.store
+            .applicationAggregate(f.id, prefix + '_BATCH', { TENANT: '2026', CODE: 'A' })
+            .rows.map((row) => row.key.SEQ),
+        ).toEqual(['1']);
+      } else {
+        expect(saved.status, saved.error).toBe('waiting');
+        expect(f.dialog(saved).message).toContain('別の画面で変更されています');
+        expect(f.raw().tables[1]).toHaveLength(2);
+        const reloaded = await f.reply(saved, { action: 'aggregateReload' });
+        expect(f.dialog(reloaded).snapshot.rows).toHaveLength(0);
+      }
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
+  },
+);
 
 test.each(['insert', 'delete'] as const)(
   'retained XF310 CHECK %s of an aggregate detail keeps the old membership fence until reload',

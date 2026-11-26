@@ -8293,6 +8293,7 @@ export class AggregateFrame {
   readonly accepted: AppAggregate;
   membership: string | undefined;
   private retainedCheckDetailKeysBefore?: RecordValues[];
+  private retainedCheckSelectionBefore?: string;
   private pendingRowPreview?: {
     row: NonNullable<ExecutionReply['row']>;
     initial: boolean;
@@ -8437,7 +8438,11 @@ export class AggregateFrame {
     this.pendingRowPreview = undefined;
   }
   rebaseCheckOwnerState() {
-    if (this.membership === undefined || this.retainedCheckDetailKeysBefore === undefined)
+    if (
+      this.membership === undefined ||
+      this.retainedCheckDetailKeysBefore === undefined ||
+      this.retainedCheckSelectionBefore === undefined
+    )
       return false;
     const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
     let currentHeader: AppRecord;
@@ -8471,6 +8476,11 @@ export class AggregateFrame {
       snapshotKeys.some((key) => !currentByKey.has(key))
     )
       return false;
+    if (
+      aggregateCheckSelectionFingerprint(this.db, this.functionId, currentRows) !==
+      this.retainedCheckSelectionBefore
+    )
+      return false;
     const headerRevision = currentHeader.revision;
     const rowRevisions = this.snapshot.rows.map(
       (row) => currentByKey.get(identity(row.key))!.revision,
@@ -8496,11 +8506,13 @@ export class AggregateFrame {
     return true;
   }
   captureRetainedCheckDetailKeys() {
-    this.retainedCheckDetailKeysBefore = aggregateDetailRecords(
+    const rows = aggregateDetailRecords(this.db, this.functionId, this.snapshot.header.values);
+    this.retainedCheckDetailKeysBefore = rows.map((row) => row.key);
+    this.retainedCheckSelectionBefore = aggregateCheckSelectionFingerprint(
       this.db,
       this.functionId,
-      this.snapshot.header.values,
-    ).map((row) => row.key);
+      rows,
+    );
   }
   refreshOffer() {
     this.rules.projectOffer(() => this.refreshProjectedFields());
@@ -9124,6 +9136,7 @@ export class AggregateFrame {
       if (aggregateSqlChanges(this.db) !== writesBefore) this.rebaseCheckOwnerState();
     } finally {
       this.retainedCheckDetailKeysBefore = undefined;
+      this.retainedCheckSelectionBefore = undefined;
     }
   }
 
@@ -9511,6 +9524,92 @@ function aggregateDetailRecords(
   );
   statement.setReadBigInts(true);
   return statement.all(...query.params).map((row) => record(db, document, table, row));
+}
+
+function aggregateCheckSelectionFingerprint(
+  db: DatabaseSync,
+  functionId: string,
+  candidates: AppRecord[],
+): string | undefined {
+  const { document, fn, table, detail } = aggregateContext(db, functionId);
+  const hasReadRules = (scripts: typeof fn.scripts) =>
+    scripts.some((script) => hasRuleEvent(script, 'AR') || hasRuleEvent(script, 'BR'));
+  const headerTable = document.tables.find((item) => item.id === fn.table);
+  if (
+    hasReadRules(table.scripts) ||
+    hasReadRules(detail.scripts) ||
+    hasReadRules(fn.scripts) ||
+    (headerTable && hasReadRules(headerTable.scripts)) ||
+    document.functions.some(
+      (headerFn) =>
+        headerTable && headerFn.table === headerTable.id && hasReadRules(headerFn.scripts),
+    )
+  )
+    return;
+  const query = compileQuery(db, document, table, detailFunction(fn, detail), {});
+  const dependencies: unknown[] = [query.filterDefaults, query.filterPromptLists];
+  for (const filter of detail.filters) {
+    const resolved = sourceField(document, table, filter.source);
+    if (!resolved) return;
+    if (!resolved.reference) {
+      if (resolved.field.virtual) return;
+      dependencies.push([
+        filter.source,
+        filter.options,
+        candidates.map((row) => [
+          row.key,
+          row.values[resolved.table.id + '.' + resolved.field.id] ??
+            row.values[resolved.field.id] ??
+            null,
+        ]),
+      ]);
+      continue;
+    }
+    const reference = resolved.reference;
+    const target = resolved.table;
+    if (resolved.field.virtual || hasReadRules(target.scripts)) return;
+    if (
+      reference.fields.some((id) => table.fields.find((item) => item.id === id)?.virtual) ||
+      reference.targetFields.some((id) => target.fields.find((item) => item.id === id)?.virtual)
+    )
+      return;
+    if (
+      document.functions.some(
+        (targetFn) => targetFn.table === target.id && hasReadRules(targetFn.scripts),
+      )
+    )
+      return;
+    const statement = db.prepare(
+      'SELECT ' +
+        runtimeReadProjection(db, document, target) +
+        ' FROM ' +
+        referenceTable(db, document, target) +
+        ' AS ' +
+        quote(FIXED_WHERE_ALIAS) +
+        ' WHERE ' +
+        reference.targetFields.map((id) => quote(id) + ' IS ?').join(' AND '),
+    );
+    statement.setReadBigInts(true);
+    const referenceRows = candidates.map((row) => {
+      const values = reference.fields.map((id) => {
+        const source = id.includes('.') ? id : table.id + '.' + id;
+        return row.values[source] ?? row.values[id] ?? null;
+      });
+      const params = reference.targetFields.map((id, index) => {
+        const value = values[index];
+        return value == null ? null : boundValue(target, id, value);
+      });
+      return [row.key, values, statement.all(...params)];
+    });
+    dependencies.push([filter.source, filter.options, referenceRows]);
+  }
+  return createHash('sha256')
+    .update(
+      JSON.stringify(dependencies, (_, value) =>
+        typeof value === 'bigint' ? value.toString() : value,
+      ),
+    )
+    .digest('hex');
 }
 
 function aggregateMembership(db: DatabaseSync, functionId: string, header: RecordValues) {
