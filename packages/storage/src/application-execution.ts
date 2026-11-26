@@ -4510,6 +4510,7 @@ export class BorrowedXf000Execution {
         withView,
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
+        sessionNumbers: this.#options.sessionNumbers,
         independent: this.#independentFor(frame),
         takeDispatchError: () => {
           const error = dispatchError;
@@ -4954,7 +4955,16 @@ export class BorrowedXf000Execution {
           const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
           rules.routeReturnTo(child.returnMap.RETURN_TO);
           if (routed.close) return await close();
-          const mapped = promptResult(call, child.returnMap, document, target, 'non99');
+          let mapped: RecordValues;
+          try {
+            mapped = promptResult(call, child.returnMap, document, target, 'non99');
+          } catch (error) {
+            message =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            append(this.#logs, message);
+            continue;
+          }
           const exchangedFilters = { ...current };
           let exchanged = false;
           for (const [index, filter] of fn.filters.entries())
