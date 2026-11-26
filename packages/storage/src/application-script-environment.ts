@@ -115,12 +115,13 @@ export function xf000Environment(
   borrowedXf000 = false,
   ownerEvaluator = false,
   independentSessionOperators = false,
+  workspaceReplay = false,
 ) {
   return `
     (function(__session, __table, __evaluator, __evaluatorCompile, __dynamicProgram, __control, __refuseGuestTransport, __adapterRefusal, __nativeEvaluatorInsertAC${privateOwnerClose ? ', __ownerClose, __refuseSessionTableOperator' : ''}${borrowedXf000 ? ', __borrowedXf000' : ''}) {
       const host=this, __cells={}, globalThis=host;
       ${guestIntrinsics}
-      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator, false, false, independentSessionOperators)}
+      ${scriptHostEnvironment(functionId, methods, parameters, 'XF000', transfer, undefined, privateOwnerClose, borrowedXf000, false, ownerEvaluator, false, false, independentSessionOperators, workspaceReplay)}
       ${scriptDialogEnvironment}
       ${publishScriptGlobals}
       const intrinsicEval=host.eval;
@@ -200,13 +201,18 @@ export function xf000Environment(
 
 export type InitialReturnEdits = { put: Record<string, unknown>; remove: string[] };
 
-// No SQL replay or independent Session execution is selected by this factory.
 // Pin the construction receiver and binding; changing guest properties cannot
 // turn a Session operator, or a forged object, into a manual operator.
-const borrowedOperatorBinding = `
+const borrowedOperatorBinding = (workspaceReplay: boolean) => `
     const __operatorToken={}, __operatorBindings=new WeakMap();
     const __borrowedRequest=value=>__adapterBridge(__borrowedXf000,()=>__hostWireJSON(value),__nativeParse);
     const __makeBorrowedOperator=(receiver,operation,table)=>{
+      ${
+        workspaceReplay
+          ? `if(receiver==='owner' && table===undefined && __sqlReplay.has(operation))
+        return new TableOperator(__operatorToken,{receiver,operation:__sqlReplay.operation(operation),tableId:__sqlReplay.table(operation),form:{kind:'sql',text:operation}});`
+          : ''
+      }
       const form=table===undefined ? {kind:'sql',text:String(operation)} : {kind:'named',operation:String(operation),tableId:String(table)};
       const binding=__borrowedRequest({action:'construct',request:{receiver,form}});
       return binding===null ? null : new TableOperator(__operatorToken,{...binding,form});
@@ -215,6 +221,12 @@ const borrowedOperatorBinding = `
       const binding=__weakMapGet(__operatorBindings,op);
       if(!binding) __transportRefusal('Unregistered TableOperator');
       const receiver=binding.receiver;
+      ${
+        workspaceReplay
+          ? `if(receiver==='owner' && __sqlReplay.has(op.sqlText))
+        return __sqlReplay.execute(op,false,{operation:binding.operation,table:binding.tableId,sqlConstructor:binding.form.kind==='sql'});`
+          : ''
+      }
       const request=__adapterWire(()=>{
         const {keys,order,fields,distinct,additionalWhere,values}=__operatorPayload(op);
         const sqlText=op.sqlText;
@@ -265,6 +277,7 @@ export function scriptHostEnvironment(
   strictSessionApi = false,
   ownerlessLogin = false,
   independentSessionOperators = false,
+  workspaceReplay = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -356,7 +369,7 @@ export function scriptHostEnvironment(
       }
       return value;
     }));
-    ${borrowedXf000 ? borrowedOperatorBinding : ''}
+    ${borrowedXf000 ? borrowedOperatorBinding(workspaceReplay) : ''}
     ${ownerlessLogin ? 'const __loginOperatorToken={};' : ''}
     ${
       independentSessionOperators
@@ -435,11 +448,20 @@ export function scriptHostEnvironment(
       setSelectFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=false; }
       setDistinctFields(value) { this.sqlText=''; this.fields=String(value); this.distinct=true; }
       addWhere(value) { this.additionalWhere=String(value); }
-      setSqlText(value) { ${borrowedXf000 ? `${independentSessionOperators ? 'if(!__sessionOperators.has(this)) ' : ''}__transportRefusal('Unported borrowed TableOperator SQL replacement');` : ''} this.sqlText=__sqlReplay.has(value)?value:String(value); }
+      setSqlText(value) { ${borrowedXf000 ? `if(${independentSessionOperators ? '!__sessionOperators.has(this) && ' : ''}${workspaceReplay ? '!__sqlReplay.has(value)' : 'true'}) __transportRefusal('Unported borrowed TableOperator SQL replacement');` : ''} this.sqlText=__sqlReplay.has(value)?value:String(value); }
       getSqlText() {
         if (this.sqlText) return this.sqlText;
         ${independentSessionOperators ? 'if(__sessionOperators.has(this)) return __sessionOperators.mint(this);' : ''}
-        ${borrowedXf000 ? "__transportRefusal('Unported borrowed TableOperator SQL replay');" : ''}
+        ${
+          borrowedXf000
+            ? workspaceReplay
+              ? `
+        const binding=__weakMapGet(__operatorBindings,this);
+        if(!binding || binding.receiver!=='owner') __transportRefusal('Unregistered TableOperator');
+        return __sqlReplay.named(__adapterWire(()=>({...__operatorPayload(this),operation:binding.operation,table:binding.tableId,sqlConstructor:binding.form.kind==='sql'})), '');`
+              : "__transportRefusal('Unported borrowed TableOperator SQL replay');"
+            : ''
+        }
         if (__arrayIncludes(['insert','update','delete'],String(this.operation).toLowerCase()))
           return __sqlReplay.named(__adapterWire(()=>__operatorPayload(this)),'');
         const column=this.operation.toLowerCase()==='count'?'count(*)':this.fields?(this.distinct?'distinct ':'')+this.fields:'*';

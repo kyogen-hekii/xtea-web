@@ -10,6 +10,84 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { test as workspaceTest } from '@playwright/test';
+import { loginOwner } from './support/owner-auth';
+import { timerOwner, timerServer } from './support/timer-server';
+
+workspaceTest(
+  'S12b U2 retains ACT and replays authorized owner and Session SQL through HTTP',
+  async ({ page }) => {
+    const host = await timerServer({ workspaceRoots: true });
+    try {
+      const owner = timerOwner(host.origin)!;
+      await page.context().clearCookies();
+      await page.context().setExtraHTTPHeaders({ Origin: host.origin, 'x-xtea-tab': randomUUID() });
+      await loginOwner(page.request, host.origin, owner.id, owner.password);
+      const f = executionFixture('S12bReplay');
+      f.document.scripts = [
+        {
+          ...f.root.scripts[0]!,
+          event: 'LoginScript',
+          text: `
+        if(session.getStatus()==='ACT') {
+          var op=session.createTableOperator('Insert','${f.table.id}');
+          op.setValueOf('ID',1);op.setValueOf('COUNT',1);op.setValueOf('NOTE','startup');
+          if(op.execute()!==1) throw Error('ACT insert');
+          session.setAttribute('phase',session.getStatus());
+        }`,
+        },
+      ];
+      f.root.scripts[0]!.text = `
+      var named=instance.createTableOperator('Select','${f.table.id}'); named.addKeyValue('ID',1);
+      var verified=named.getSqlText(); named.setSqlText(verified);
+      if(!named.next()) throw Error('missing named replay');
+      var ev=instance.createTableEvaluator('${f.table.id}');ev.addKeyValue('ID',1);
+      var diagnostic=ev.getSQLToSelect();
+      var owner=instance.createTableOperator(diagnostic), independent=session.createTableOperator(verified);
+      if(!owner.next() || !independent.next()) throw Error('owner or Session replay refused');
+      instance.returnMap.put('ACT',session.getAttribute('phase'));
+      instance.returnMap.put('NAMED',named.getValueOf('NOTE'));
+      instance.returnMap.put('OWNER',owner.getValueOf('NOTE'));
+      instance.returnMap.put('INDEPENDENT',independent.getValueOf('NOTE'));`;
+      const request = page.request;
+      const project = (
+        await (
+          await request.post(host.origin + '/api/projects', { data: { name: 'Authorized replay' } })
+        ).json()
+      ).project.id as string;
+      const url = host.origin + '/api/projects/' + project;
+      for (const response of [
+        await request.put(url + '/application', {
+          data: { revision: 0, definition: f.definition },
+        }),
+        await request.post(url + '/application/apply', {
+          data: { revision: 1, documentId: f.document.id },
+        }),
+        await request.get(url + '/execute'),
+        await request.get(url + '/execute'),
+      ])
+        expect(response.ok(), await response.text()).toBe(true);
+      const result = await request.post(url + '/execute/' + f.root.id + '/start', {
+        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      });
+      expect(result.status(), await result.text()).toBe(200);
+      expect(await result.json()).toMatchObject({
+        status: 'completed',
+        commits: 0,
+        result: { ACT: 'ACT', NAMED: 'startup', OWNER: 'startup', INDEPENDENT: 'startup' },
+      });
+      using db = new DatabaseSync(join(host.root, project, 'data.sqlite3'), { readOnly: true });
+      expect(
+        db
+          .prepare('SELECT count(*) AS n FROM xtea_workspace_receipts WHERE statement IS NOT NULL')
+          .get()?.n,
+      ).toBe(1);
+      expect(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()?.n).toBe(1);
+    } finally {
+      await host.close();
+    }
+  },
+);
 
 test('I04 Evaluator reads a remote primary across a retained wait and cancels only the main transaction', async ({
   page,

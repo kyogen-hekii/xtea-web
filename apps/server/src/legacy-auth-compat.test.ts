@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,6 +24,41 @@ import { createApp } from './app';
 
 const rm = runtimeRootRemover();
 const origin = 'http://localhost';
+
+/** The switched host may initialize its empty receipt schema on a cold read.
+ * Preserve every other schema object and logical row, and check receipts too. */
+function startupStorageImage(file: string, workspace: boolean) {
+  if (!workspace) return readFileSync(file);
+  using db = new DatabaseSync(file, { readOnly: true });
+  const schema = db
+    .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+    .all();
+  const receipts = 'xtea_workspace_receipts';
+  const digest = (rows: unknown[]) =>
+    createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+  const content = (table: string) => {
+    const read = db.prepare(`SELECT * FROM ${quote(table)}`);
+    read.setReadBigInts(true);
+    return digest(
+      read
+        .all()
+        .map((row) =>
+          JSON.stringify(row, (_name, value) =>
+            typeof value === 'bigint' ? { integer: String(value) } : value,
+          ),
+        )
+        .sort(),
+    );
+  };
+  return {
+    schema: schema.filter(({ tbl_name }) => tbl_name !== receipts),
+    contents: schema
+      .filter(({ type, name }) => type === 'table' && name !== receipts)
+      .map(({ name }) => [name, content(String(name))]),
+    receipts: schema.some(({ name }) => name === receipts) ? content(receipts) : digest([]),
+  };
+}
+
 async function fixture(
   imported = false,
   credential = false,
@@ -149,6 +184,7 @@ async function fixture(
     unregisterLogin,
     receipts,
     closing: () => store.sessionWorkspaces.lookup(receipts[0]!.session.sessionId)!,
+    storageImage: () => startupStorageImage(file, store.sessionWorkspaceRootsEnabled),
     authSession: () => app.request(origin + '/api/auth/session', { headers }),
     close: async () => {
       unregisterLogin?.();
@@ -1227,7 +1263,7 @@ for (const imported of [false, true]) {
         {
           ownerless: true,
           text: `
-        if (typeof instance==='undefined') {
+        if (typeof instance==='undefined' && session.createTableOperator('Count','LOGIN_DATA').execute()===0) {
           session.setAttribute('unpublished','private-before-refusal');
           try { session.createTableOperator(${args}); } catch(ignored) {}
           // Try to continue after the catch. The terminal refusal must win even
@@ -1245,23 +1281,28 @@ for (const imported of [false, true]) {
         },
       );
       try {
-        const before = readFileSync(h.file);
+        const before = h.storageImage();
         const cold = await h.request('/presentation');
         const text = await cold.text();
         expect(cold.status, text).toBe(422);
         expect(JSON.parse(text).error).toMatch(diagnostic);
         expect(JSON.parse(text)).not.toHaveProperty('menus');
         expect(text).not.toMatch(/unpublished|private-(?:before|after)-refusal|must not persist/);
-        expect(readFileSync(h.file)).toEqual(before);
-        // Same authenticated project, client and tab, but no private startup
-        // registration. It must initialize afresh, not reuse the refused Session.
-        h.unregisterLogin!();
+        expect(h.storageImage()).toEqual(before);
+        // Same login/tab. On ON advance only the script's committed guard
+        // input; on OFF remove the private ownerless registration as before.
+        if (h.store.sessionWorkspaceRootsEnabled) {
+          using db = new DatabaseSync(h.file);
+          const table = quote(physicalTable(db, h.document.id, 'LOGIN_DATA'));
+          db.exec(`INSERT INTO ${table}(ID) VALUES(1)`);
+        } else h.unregisterLogin!();
+        const retryBaseline = h.storageImage();
         const retry = await h.request('/' + h.fn.id + '/records');
         expect(retry.status, await retry.clone().text()).toBe(200);
         expect(await retry.json()).toMatchObject({
           records: [{ values: { 'OwnerInfo.TXNAME': 'Alice' } }],
         });
-        expect(readFileSync(h.file)).toEqual(before);
+        expect(h.storageImage()).toEqual(retryBaseline);
       } finally {
         await h.close();
       }
