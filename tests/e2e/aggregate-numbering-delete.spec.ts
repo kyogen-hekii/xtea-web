@@ -37,6 +37,135 @@ import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
 import { browserJson } from './support/browser-json';
+import { rowAdditionFixture } from '../fixtures/detail-row-add';
+
+for (const operation of ['select', 'approval'] as const)
+  test(`S12d standalone ${operation}: recover an accepted response on the same frame`, async ({
+    page,
+  }) => {
+    const host = await timerServer({ workspaceRoots: true });
+    try {
+      const owner = timerOwner(host.origin)!;
+      await page.context().clearCookies();
+      await page.context().setExtraHTTPHeaders({ Origin: host.origin });
+      await loginOwner(page.request, host.origin, owner.id, owner.password);
+      const f = rowAdditionFixture('DeliveryRecovery');
+      f.edit.buttons.push(
+        { action: 'CHECK', caption: '確認' },
+        { action: 'REMOVE_ROW', caption: '削除' },
+      );
+      const create = await page.request.post(`${host.origin}/api/projects`, {
+        data: { name: 'Aggregate delivery' },
+      });
+      expect(create.status()).toBe(201);
+      const id = (await create.json()).project.id as string;
+      const base = `${host.origin}/api/projects/${id}`;
+      expect(
+        (
+          await page.request.put(base + '/application', {
+            data: { revision: 0, definition: f.definition },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect(
+        (
+          await page.request.post(base + '/application/apply', {
+            data: { revision: 1, documentId: f.document.id },
+          })
+        ).ok(),
+      ).toBe(true);
+      const seed = async (table: string, values: Record<string, string>) => {
+        const response = await page.request.post(`${base}/execute/${table}_CRUD/records`, {
+          headers: recordSeedHeaders(),
+          data: { definitionRevision: 1, values },
+        });
+        expect(response.status(), await response.text()).toBe(201);
+      };
+      await seed(f.header.id, { ...f.key, TITLE: 'parent' });
+      if (operation === 'select')
+        await seed(f.source.id, {
+          ...f.key,
+          CODE: 'A',
+          VER: '1',
+          NAME: 'only candidate',
+          STATE: 'Y',
+          QTY: '1',
+        });
+      else
+        await seed(f.detail.id, {
+          ...f.key,
+          SKU: 'A',
+          EDITION: '1',
+          LABEL: 'only detail',
+          COST: '1',
+        });
+      // Select the standalone editor in the owner shell. The aggregate offer,
+      // writes, and retries themselves use real HTTP with the actual browser tab.
+      await page.route(base + '/execute', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: {
+            ...(await response.json()),
+            execution: { aggregateOwner: { functionId: f.edit.id, key: f.key } },
+          },
+        });
+      });
+      const deliveries: { body: unknown; frame: string; attempt?: string }[] = [];
+      const endpoint = `${base}/execute/${f.edit.id}/aggregate/${operation === 'select' ? 'add' : 'check/approval'}`;
+      await page.route(endpoint, async (route) => {
+        const req = route.request(),
+          body = req.postDataJSON(),
+          headers = req.headers();
+        if (operation === 'select' && body.action !== 'select') return route.continue();
+        deliveries.push({
+          body,
+          frame: headers['x-xtea-aggregate-owner']!,
+          attempt: headers['x-xtea-aggregate-attempt'],
+        });
+        const response = await route.fetch();
+        expect(response.status(), await response.text()).toBe(200);
+        if (deliveries.length === 1) await route.abort('failed');
+        else await route.fulfill({ response });
+      });
+      await page.goto(`${host.origin}/#/projects/${id}/run`);
+      const editor = page.locator('.aggregate-editor');
+      if (operation === 'select') {
+        await editor.getByRole('button', { name: '候補から行を追加' }).click();
+        const candidates = page.getByRole('dialog', { name: '行追加候補' });
+        await candidates.getByRole('checkbox').check();
+        await candidates.getByRole('button', { name: '選択した行を追加' }).click();
+        await candidates.getByRole('button', { name: '行追加の結果を再確認' }).click();
+        await expect(editor.getByRole('region', { name: /明細行/ })).toHaveCount(1);
+        await expect(editor.getByLabel('内容', { exact: true })).toHaveValue('only candidate');
+        expect(deliveries[0]?.attempt).toBeTruthy();
+      } else {
+        await editor.getByRole('button', { name: '行を削除', exact: true }).click();
+        await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: '明細行削除の確認' });
+        await dialog.getByRole('button', { name: '行を削除する', exact: true }).click();
+        const retry = dialog.getByRole('button', { name: '明細削除の回答を再送' });
+        await expect(retry).toBeVisible();
+        await expect(dialog.getByRole('button', { name: '削除しない', exact: true })).toHaveCount(
+          0,
+        );
+        await retry.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(editor.getByRole('region', { name: /明細行/ })).toHaveCount(0);
+      }
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries[0]?.frame).toBeTruthy();
+      expect(deliveries[1]).toEqual(deliveries[0]);
+      using db = new DatabaseSync(join(host.root, id, 'data.sqlite3'), { readOnly: true });
+      const detail = quote(physicalTable(db, f.document.id, f.detail.id));
+      expect(db.prepare(`SELECT count(*) AS n FROM ${detail}`).get()!.n).toBe(
+        operation === 'select' ? 0 : 1,
+      );
+    } finally {
+      await page.context().close();
+      await host.close();
+    }
+  });
 
 for (const transport of ['direct', 'retained'] as const)
   test(`W1h granted runtime ${transport} CHECK approves one real removal without replay`, async ({

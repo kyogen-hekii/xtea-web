@@ -4,6 +4,9 @@ const accounting = new WeakMap<DatabaseSync, () => bigint>();
 export function bindWorkspaceAccounting(db: DatabaseSync, count: () => bigint) {
   accounting.set(db, count);
 }
+export function hasWorkspaceAccounting(db: DatabaseSync) {
+  return accounting.has(db);
+}
 export function workspaceAccounting(db: DatabaseSync) {
   return accounting.get(db)?.() ?? 0n;
 }

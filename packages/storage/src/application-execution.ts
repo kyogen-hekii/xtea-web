@@ -1657,7 +1657,7 @@ export class BorrowedXf000Execution {
     }
   }
 
-  async #scriptDialog(frame: BorrowedFrame, payload: unknown) {
+  async #scriptDialog(frame: BorrowedFrame, payload: unknown, evaluator?: { checking: boolean }) {
     const parsed = scriptDialogSchema.safeParse(payload);
     if (!parsed.success)
       throw terminalHostError(new Error('未対応または不正なダイアログ定義です。'));
@@ -1720,11 +1720,19 @@ export class BorrowedXf000Execution {
       const field = dialog.fields.find(({ key }) => key === reply.source)!;
       const call = inputPromptCall(field, dialog.fields);
       try {
-        const child = await this.#invoke(
-          call.functionId,
-          () => inputPromptParameters(call, dialog.fields),
-          frame,
-        );
+        if (evaluator) this.#evaluatorChildDepth++;
+        if (evaluator?.checking) this.#evaluatorReportPreviewDepth++;
+        let child: BorrowedReturn;
+        try {
+          child = await this.#invoke(
+            call.functionId,
+            () => inputPromptParameters(call, dialog.fields),
+            frame,
+          );
+        } finally {
+          if (evaluator?.checking) this.#evaluatorReportPreviewDepth--;
+          if (evaluator) this.#evaluatorChildDepth--;
+        }
         this.#authorize('dispatch', frame.functionId);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
         if (child.returnMap.RETURN_TO === 'MENU')
@@ -4733,14 +4741,16 @@ export class BorrowedXf000Execution {
             batch &&
             !reply.query.more &&
             !offset &&
-            !isDeepStrictEqual(queryKey(reply.query), lastQuery && queryKey(lastQuery))
+            (reply.query.refresh !== lastQuery?.refresh ||
+              !isDeepStrictEqual(queryKey(reply.query), lastQuery && queryKey(lastQuery)))
           )
             selected = [];
           if (
             retainedBatchMain &&
             page?.pagedRead &&
-            !reply.query.more &&
+            reply.query.more === undefined &&
             lastQuery &&
+            reply.query.refresh === lastQuery.refresh &&
             isDeepStrictEqual(queryKey(reply.query), queryKey(lastQuery)) &&
             offset >= 0 &&
             offset < page.records.length
@@ -4814,6 +4824,18 @@ export class BorrowedXf000Execution {
             () => offers,
             (key) => withView((view) => currentApplicationRevision(view, fn.id, key)),
           );
+          // NEXT can refuse a grouping key before starting any edit rules.
+          // Keep the same main offer available for another selection.
+          if (retainedBatchMain) {
+            try {
+              navigation.grouping.assertWritable();
+              navigation.grouping.assertKeys(rows);
+            } catch (error) {
+              if (isTerminalHostError(error) || !(error instanceof StorageError)) throw error;
+              diagnostic = error.message;
+              continue;
+            }
+          }
           const outcome = await this.#subList(
             frame,
             fn,
@@ -5656,7 +5678,11 @@ export class BorrowedXf000Execution {
                 break;
               case 'dialog':
                 if (modalReturned) throw unportedBorrow('detached timer dialog');
-                result = await this.#scriptDialog(frame, input.args[0]);
+                result = await this.#scriptDialog(
+                  frame,
+                  input.args[0],
+                  evaluators?.inOperation ? { checking: evaluators.checking } : undefined,
+                );
                 break;
               case 'commit':
                 await this.#commit(frame);
