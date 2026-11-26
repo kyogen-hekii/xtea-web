@@ -5,6 +5,7 @@ import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-
 import { headerRule } from '../fixtures/header-execution';
 import { newFunction } from '@xtea/model';
 import { reloadSettled, settled } from './support/settle';
+import { recordSeedHeaders } from './support/record-seed';
 
 async function seed(
   page: Page,

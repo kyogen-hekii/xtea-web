@@ -40,6 +40,10 @@ test.each(['owner', 'runtime'] as const)(
         const field = dialog.addField('Value', 'KANJI');
         if (dialog.request('Input') !== 0) throw Error('unexpected cancellation');
         instance.returnMap.put('VALUE', field.getValue());
+        const checks = session.getCheckListDialog();
+        checks.addRow('A', 'Alpha', false); checks.addRow('B', 'Beta', true);
+        if (checks.request('Choices') !== 0) throw Error('unexpected checklist cancellation');
+        instance.returnMap.put('CHECKED', checks.getListSelected());
         instance.returnMap.put('SID', session.getSessionID());
       }
     `;
@@ -131,14 +135,27 @@ test.each(['owner', 'runtime'] as const)(
       expect((await send(run + '/reply', { ...entered, values: { OTHER: 'bad' } })).status).toBe(
         422,
       );
-      const done = await json(await send(run + '/reply', entered));
+      const checklist = await json(await send(run + '/reply', entered));
+      expect(checklist.pending.dialog).toMatchObject({
+        kind: 'checklist',
+        title: 'Choices',
+        rows: [
+          { key: 'A', label: 'Alpha', selected: false },
+          { key: 'B', label: 'Beta', selected: true },
+        ],
+      });
+      const checked = { stepId: checklist.pending.stepId, values: {}, checked: ['B', 'A'] };
+      expect((await send(run + '/reply', { ...checked, checked: ['B', 'B'] })).status).toBe(422);
+      expect((await send(run + '/reply', { ...checked, checked: ['forged'] })).status).toBe(422);
+      expect(await json(await send(run))).toEqual(checklist);
+      const done = await json(await send(run + '/reply', checked));
       expect(done).toMatchObject({
         status: 'completed',
         commits: 0,
-        result: { VALUE: 'one value', PARENT_TAIL: 'one', SID: expect.any(String) },
+        result: { VALUE: 'one value', CHECKED: 'A;B', PARENT_TAIL: 'one', SID: expect.any(String) },
       });
       expect(done.result.SID).not.toBe(other.result.PEER);
-      expect(await json(await send(run + '/reply', entered))).toEqual(done);
+      expect(await json(await send(run + '/reply', checked))).toEqual(done);
     } finally {
       await store.closeExecutions();
       sessions.closeRecovery();

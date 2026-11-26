@@ -306,7 +306,7 @@ export function workspaceChooser(
   };
 }
 export function acceptWorkspaceChoice(
-  main: DatabaseSync,
+  main: DatabaseSync | string,
   dialog: Extract<ScriptDialog, { kind: 'workspaceFile' }>,
   value: unknown,
 ) {

@@ -270,6 +270,10 @@ export const borrowedRuleSessionMethods = [
   'getUserEmployeeNo',
   'getUserEmailAddress',
   'getFileFolder',
+  'existsFile',
+  'copyFile',
+  'renameFile',
+  'deleteFile',
   'getFilterValue',
   'getFilterValueMap',
   'getUserVariantDescription',
@@ -657,6 +661,9 @@ export class RuleExecution {
   private trustedErrorReader?: QuickJSHandle;
   private deniedFieldReader?: QuickJSHandle;
   private scopedFieldDenials = new Set<string>();
+  get hasActiveEvaluatorWrite() {
+    return Boolean(this.evaluators?.inOperation);
+  }
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
   private listBindingMetadata = new Map<string, string>();
@@ -987,9 +994,12 @@ export class RuleExecution {
       this.batchEditing ? this.ownerClose?.sublist : this.ownerClose?.main;
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
-    // Only the explicitly registered SubList extends the borrowed list with Evaluators.
+    const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
+    // A report has a registered, pinned owner view just like the SubList.
     const coordinatedEvaluator =
-      (!borrowed || borrowedList?.sublist) &&
+      (!borrowed ||
+        borrowedList?.sublist ||
+        (this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'))) &&
       !!db &&
       !!this.registeredProjection &&
       evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
@@ -1013,6 +1023,7 @@ export class RuleExecution {
               !this.vmFailure &&
               !!this.recoverBatchEvaluatorInsert?.(message),
             this.statementTurn,
+            !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -1055,7 +1066,6 @@ export class RuleExecution {
         },
         () => assertTransactionCheckpointAllowed(db),
       );
-    const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     if (this.ownerClose) {
       this.ownerCloseBridge = new OwnerCloseBridge(vm, {
         ...(borrowed ? { withConnection: borrowed.withView } : { db }),

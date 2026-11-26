@@ -185,7 +185,6 @@ export class WorkspaceExecution {
     this.#run = new BorrowedXf000Execution(
       {
         ...options,
-        stageAggregateGridRemoval: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -226,6 +225,10 @@ export class WorkspaceExecution {
                   ['aggregateReload', 'RELOAD'],
                   ['aggregateOutput', 'OUTPUT'],
                   ['aggregateAddition', 'ADD_ROW'],
+                  ['aggregateRow', 'ADD_ROW'],
+                  ['aggregateRowPrepare', 'ADD_ROW'],
+                  ['aggregateRowDiscard', 'ADD_ROW'],
+                  ['prompt', 'PROMPT_CALL'],
                 ]);
                 const operation = operations.get(reply.action ?? '');
                 return operation ? { kind: 'after-veto', operation } : unavailable();
@@ -339,8 +342,23 @@ export class WorkspaceExecution {
                   },
                 };
               }
-              if ('rowIndex' in reply && 'aggregate' in reply && reply.action === 'aggregateRemove')
-                return unavailable(); // This presenter stages removals via the draft instead.
+              if (
+                'rowIndex' in reply &&
+                'aggregate' in reply &&
+                reply.action === 'aggregateRemove'
+              ) {
+                if (
+                  !dialog.operations?.remove ||
+                  !dialog.buttons?.some(
+                    ({ id, action, enabled }) =>
+                      (reply.source === undefined || id === reply.source) &&
+                      action === 'REMOVE_ROW' &&
+                      enabled,
+                  )
+                )
+                  return unavailable();
+                return { kind: 'remove', source: reply.source, input: () => reply };
+              }
               if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
                 return {
                   kind: 'check',
@@ -352,7 +370,13 @@ export class WorkspaceExecution {
             },
             true,
           ),
-        dialog: ({ stepId, dialog, admit }) => this.#present(stepId, dialog, admit),
+        dialog: ({ stepId, dialog, admit, chooserNavigation }) =>
+          this.#present(stepId, dialog, (reply) => {
+            if (dialog.kind === 'input')
+              for (const { key, chooser } of dialog.fields)
+                if (chooser) chooserNavigation?.(key, chooser.currentFolder, chooser.filter);
+            return admit(reply);
+          }),
         record: ({ stepId, dialog }) =>
           this.#present(stepId, dialog, (reply) => {
             if (reply.cancel) return { ...reply, menu: reply.source === 'MENU' };
@@ -368,7 +392,9 @@ export class WorkspaceExecution {
             if (dialog.kind !== 'record') return unavailable();
             const action = reply.action ?? 'save';
             if (
-              !['recordTab', 'recordList', 'prompt', 'call', 'recordButton'].includes(action) &&
+              !['recordTab', 'recordList', 'recordZip', 'prompt', 'call', 'recordButton'].includes(
+                action,
+              ) &&
               !dialog.actions.some((offered) => offered === action)
             )
               return unavailable();
@@ -389,6 +415,16 @@ export class WorkspaceExecution {
               )
                 return admit(reply);
               if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
+                return admit(reply);
+              if (
+                dialog.kind === 'header' &&
+                ((reply.action === 'headerRows' &&
+                  reply.selections &&
+                  dialog.buttons.some(
+                    ({ action, enabled }) => action === 'RETURN_ROWS' && enabled,
+                  )) ||
+                  (reply.action === 'headerCheck' && reply.selection))
+              )
                 return admit(reply);
               if (
                 reply.action === 'headerButton' &&

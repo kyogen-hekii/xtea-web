@@ -7,6 +7,7 @@ import {
 } from '@xtea/legacy-import';
 import type { ApplicationDefinition } from '@xtea/model';
 import { zipAddressFixture } from '../fixtures/r14-zip-address';
+import { recordSeedHeaders } from './support/record-seed';
 import { pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 for (const imported of [false, true]) {

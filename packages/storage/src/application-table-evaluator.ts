@@ -216,6 +216,7 @@ export class TableEvaluators {
     private changed = () => {},
     private onInsertScriptError?: (message: string) => boolean,
     private statementTurn?: OperatorStatementTurn,
+    private discardCheckOnlyScope = false,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -479,10 +480,11 @@ export class TableEvaluators {
     const state = coordinator.scopeState(owner, op.scope);
     if (state === 'busy' || state === 'foreign')
       throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
+    const discard = abort || (this.discardCheckOnlyScope && op.checkOnly);
     const closed =
       state === 'ended'
         ? undefined
-        : abort
+        : discard
           ? coordinator.abortScope(owner, op.scope)
           : coordinator.finishScope(owner, op.scope);
     if (closed?.kind === 'refused') return this.#fault(closed);
