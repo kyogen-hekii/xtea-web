@@ -188,6 +188,20 @@ cancel-history policies were removed; the row stays open and no oracle changed.
 
 Retained batch presentation changes are limited to `BorrowedXf000Execution.#subList`; switch-OFF `ScriptExecution` is not edited. The 251-target case now passes its full NEXT/edit/PREV/restore journey. A separate retained XF100 detail auto-selection change is still incomplete: the post-write test displays the child-updated row, but its retained-query count is one instead of two, and the initial-list child message is not rendered. T4 rows 146–147 are now closed: retained XF310 aggregate reads previously reused one live detail scope across rows while storing copied row values, so CHECK rebound fresh CLOB fields and replaced the old-value carrier identity. The retained read now gives each row its own live scope and keeps that scope as the row values; the forced-ON Web/imported CHECK cases preserve the old CLOB identity. No test oracle changed.
 
+## Reference-selection checkpoint (CSV rows 700–701)
+
+| Change | Consumer / invariant | Evidence |
+| --- | --- | --- |
+| Admit generic XF200 `reference` replies in `RecordInvocation`; expose the existing reference-page reader | `BorrowedXf000Execution.#record` performs reference selection in the borrowed Session and applies only an offered candidate/revision | `application-frame-transactions.test.ts -t 'reply action and candidate admission precede draft adoption'`: 2 passed, 168 skipped, forced-on env; `.orchestration/s12e-retained/ref-reference-diagnostic-final.log` |
+| Temporarily resume the same retained owner around reference-page reads, then re-wait on the same step and refresh its epoch | `WorkspaceExecution.queryPage` and `RuntimePresentationService.workspaceQuery` query while XF200 selection is pending without settling or creating a second Session borrow | Focused test initially exposed `No active manual transaction use-right`; after this fix the focused authored/imported cases pass. Containing ON/OFF suites and browser rows 700–701 remain pending. |
+| Project reference-page results against the authorized target table | Runtime-principal `/query` consumer continues to enforce active retained function/reference identity | Not yet directly tested; pending runtime consumer suite/browser rows. |
+
+This group remains open: its first forced-ON browser failure was CSV rows 700–701,
+`POST /api/projects/<id>/execute/runs/<id>/reply -> 422 このワークスペース実行では使用できない操作です。`
+The focused unit cases pass after the same-step query suspension fix, but the
+unchanged browser journeys have not yet been rerun. No oracle was changed. The
+temporary local host override was removed before this checkpoint.
+
 ## Assigned row ledger
 
 Row numbers are the physical source rows (including the header) from the assigned

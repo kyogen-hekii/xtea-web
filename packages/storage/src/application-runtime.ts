@@ -2915,8 +2915,6 @@ export class RecordInvocation {
   acceptReply(input: ExecutionReply, dialog: RecordDialog) {
     const action = input.action ?? 'save';
     const source = input.source ?? '';
-    if (this.retained && action === 'reference')
-      fail('この単票の参照選択は同期候補の版確認に未対応です。');
     if (action === 'call' || action === 'recordButton') this.callTarget(source);
     else if (action === 'recordTab') this.validateTab(source);
     else if (action === 'recordList')
@@ -3188,6 +3186,10 @@ export class RecordInvocation {
       title: document.tables.find((table) => table.id === reference.target)!.name + 'を選択',
       parameters: {},
     };
+  }
+
+  referencePage(referenceId: string, search: string, offset: number) {
+    return referenceOptions(this.db, this.ctx.fn.id, referenceId, search, offset);
   }
 
   applySelection(action: 'prompt' | 'reference', source: string, returned: ScriptParameters) {

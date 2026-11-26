@@ -12,6 +12,7 @@ import {
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
+  type BorrowedRecordReference,
   type RetainedAggregateAction,
   type BorrowedConsoleOffer,
   type BorrowedXf000Options,
@@ -106,6 +107,14 @@ export class WorkspaceExecution {
   }
   readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
   readonly #hostChoices = new Map<string, { step: string; path: string; validate: () => void }>();
+  readonly #referenceQueries = new Map<
+    string,
+    {
+      functionId: string;
+      referenceId: string;
+      reference: BorrowedRecordReference;
+    }
+  >();
 
   hostChooserField(stepId: string, key: string) {
     this.assertPresentation();
@@ -406,8 +415,16 @@ export class WorkspaceExecution {
                 if (chooser) chooserNavigation?.(key, chooser.currentFolder, chooser.filter);
             return admit(reply);
           }),
-        record: ({ stepId, dialog }) =>
-          this.#present(stepId, dialog, (reply) => {
+        record: ({ stepId, dialog, reference }) => {
+          if (dialog.kind === 'selection' && dialog.referenceId) {
+            if (!reference) return unavailable();
+            this.#referenceQueries.set(stepId, {
+              functionId: dialog.functionId,
+              referenceId: dialog.referenceId,
+              reference,
+            });
+          }
+          return this.#present(stepId, dialog, (reply) => {
             if (reply.cancel) return { ...reply, menu: reply.source === 'MENU' };
             if (
               dialog.kind === 'option' &&
@@ -418,6 +435,21 @@ export class WorkspaceExecution {
               !Object.keys(reply.values).length
             )
               return reply;
+            if (dialog.kind === 'selection' && dialog.referenceId) {
+              if (
+                !reference ||
+                !reply.selection ||
+                reply.action ||
+                reply.source ||
+                reply.query ||
+                reply.selections ||
+                reply.selectionDelta ||
+                Object.keys(reply.values).length
+              )
+                return unavailable();
+              reference.admit(reply.selection);
+              return reply;
+            }
             if (dialog.kind !== 'record') return unavailable();
             const action = reply.action ?? 'save';
             if (
@@ -434,6 +466,7 @@ export class WorkspaceExecution {
                 'recordList',
                 'recordZip',
                 'prompt',
+                'reference',
                 'selectionPrompt',
                 'call',
                 'recordButton',
@@ -442,7 +475,10 @@ export class WorkspaceExecution {
             )
               return unavailable();
             return reply;
-          }),
+          }).finally(() => {
+            this.#referenceQueries.delete(stepId);
+          });
+        },
         header: ({ stepId, dialog, admit }) =>
           this.#present(stepId, headerPresentation(dialog), (reply) => {
             if (
@@ -1092,6 +1128,22 @@ export class WorkspaceExecution {
   queryPage(stepId: string, query: QueryPageInput) {
     const functionId = this.queryFunction(stepId);
     this.#authorize('replay', functionId);
+    const reference = this.#referenceQueries.get(stepId);
+    if (reference) {
+      const pending = this.state.pending;
+      if (
+        pending?.stepId !== stepId ||
+        pending.dialog.kind !== 'selection' ||
+        pending.dialog.functionId !== reference.functionId ||
+        pending.dialog.referenceId !== reference.referenceId
+      )
+        throw new StorageError('この検索要求は終了しています。', 409);
+      const page = reference.reference.page(query);
+      if (this.state.pending?.stepId !== stepId)
+        throw new StorageError('この検索要求は終了しています。', 409);
+      this.#authorize('replay', functionId);
+      return page;
+    }
     const prior = this.#queries.get(stepId);
     if (prior) {
       if (!isDeepStrictEqual(prior.query, query))

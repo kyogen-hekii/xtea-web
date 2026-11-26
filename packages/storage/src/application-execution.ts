@@ -737,6 +737,11 @@ type BorrowedBatchRegistration = Readonly<{
   mainIsClosing?: () => boolean;
 }>;
 
+export type BorrowedRecordReference = Readonly<{
+  page: (query: NonNullable<ExecutionReply['query']>) => AppPage;
+  admit: (selection: NonNullable<ExecutionReply['selection']>) => AppRecord;
+}>;
+
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
@@ -914,7 +919,12 @@ export type BorrowedXf000Options = Readonly<{
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
   /** 5a's private retained record transport. No ScriptExecution or route uses it. */
   record?: (
-    turn: Readonly<{ stepId: string; dialog: ScriptDialog; refusal?: string }>,
+    turn: Readonly<{
+      stepId: string;
+      dialog: ScriptDialog;
+      refusal?: string;
+      reference?: BorrowedRecordReference;
+    }>,
   ) => Promise<ExecutionReply & { menu?: boolean }>;
   aggregate?: (turn: {
     stepId: string;
@@ -3487,17 +3497,38 @@ export class BorrowedXf000Execution {
       this.#rewind(bound);
       withView(() => {});
     };
-    const wait = async (dialog: ScriptDialog) => {
+    const wait = async (dialog: ScriptDialog, reference?: BorrowedRecordReference) => {
       withView(() => {});
       const stepId = randomUUID();
       const waiting = coordinator.wait(frame.owner, { stepId });
       if (waiting.kind !== 'waiting') throw this.#outcomeError('record wait', waiting);
       const step = { stepId, epoch: waiting.retained.epoch };
+      const queryReference = reference && {
+        page: (query: NonNullable<ExecutionReply['query']>) => {
+          const resumed = coordinator.resume(frame.owner, step);
+          if (resumed.kind !== 'resumed')
+            throw this.#outcomeError('record reference query resume', resumed);
+          try {
+            return reference.page(query);
+          } finally {
+            const suspended = coordinator.wait(frame.owner, { stepId });
+            if (suspended.kind !== 'waiting')
+              throw this.#outcomeError('record reference query wait', suspended);
+            step.epoch = suspended.retained.epoch;
+          }
+        },
+        admit: reference.admit,
+      };
       let refusal: string | undefined;
       for (;;) {
         let reply: Awaited<ReturnType<typeof present>>;
         try {
-          reply = await present({ stepId, dialog: structuredClone(dialog), refusal });
+          reply = await present({
+            stepId,
+            dialog: structuredClone(dialog),
+            refusal,
+            ...(queryReference ? { reference: queryReference } : {}),
+          });
           this.#authorize('dispatch', fn.id);
         } catch (cause) {
           if (cause === retireBorrowedWait) throw cause;
@@ -3696,6 +3727,63 @@ export class BorrowedXf000Execution {
             const { RETURN_TO, ...rest } = result.returnMap;
             if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
             project(() => invocation.applySelection('prompt', source, rest));
+            continue;
+          }
+          if (action === 'reference') {
+            const source = reply.source ?? '';
+            const target = project(() => invocation.selection('reference', source));
+            const referenceId = target.referenceId;
+            if (!referenceId) throw new StorageError('参照定義がありません。', 422);
+            const offers = new Map<string, AppRecord>();
+            const rowKey = (key: RecordValues) => JSON.stringify(Object.entries(key).sort());
+            const reference = {
+              page: (query: NonNullable<ExecutionReply['query']>): AppPage => {
+                const result = project(() =>
+                  invocation.referencePage(
+                    referenceId,
+                    query.search ?? '',
+                    Number(query.offset ?? 0),
+                  ),
+                );
+                offers.clear();
+                for (const candidate of result.records)
+                  offers.set(rowKey(candidate.key), candidate);
+                return {
+                  records: result.records,
+                  total: result.total,
+                  offset: result.offset,
+                  limit: 50,
+                };
+              },
+              admit: (selection: NonNullable<ExecutionReply['selection']>) => {
+                const candidate = offers.get(rowKey(selection.key));
+                if (!candidate || candidate.revision !== selection.revision)
+                  throw new StorageError('参照候補を再検索して選び直してください。', 422);
+                return candidate;
+              },
+            };
+            const selected = await wait(
+              {
+                kind: 'selection',
+                ...target,
+                message: '',
+                options: [],
+                fields: [],
+              },
+              reference,
+            );
+            if (selected.cancel) {
+              if (selected.menu) {
+                settleCall(true);
+                rules.routeReturnTo('MENU');
+                break;
+              }
+              continue;
+            }
+            if (!selected.selection)
+              throw new StorageError('参照候補を選択してください。', 422);
+            const candidate = reference.admit(selected.selection);
+            project(() => invocation.applySelection('reference', source, candidate.values));
             continue;
           }
           if (action === 'edit' || action === 'copy') {

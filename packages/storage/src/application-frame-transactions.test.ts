@@ -464,13 +464,30 @@ for (const definition of borrowedXf000Routes) {
   test(`5a ${definition}: reply action and candidate admission precede draft adoption`, async () => {
     const f = borrowedXf000Fixture(definition, '', '', '', 'XF000', undefined, [], { list: true });
     const choices: string[] = [];
+    let referenceReplies = 0;
     const run = new BorrowedXf000Execution(
       {
         document: f.document,
         coordinator: f.tx,
         classifyOperator: classifyTableOperatorConstruction,
         authorize: () => {},
-        record: async ({ stepId, dialog }) => {
+        record: async ({ stepId, dialog, reference }) => {
+          if (dialog.kind === 'selection') {
+            if (!reference) throw Error('Reference selection was not admitted');
+            const candidate = reference
+              .page({ search: '', offset: 0 })
+              .records.find(({ values }) => values.NOTE === 'seed 2');
+            if (!candidate) throw Error('Reference candidate was not offered');
+            return {
+              stepId,
+              cancel: false,
+              selection: {
+                key: candidate.key,
+                revision: ++referenceReplies === 1 ? 'stale' : candidate.revision,
+              },
+              values: {},
+            };
+          }
           if (dialog.kind !== 'record') throw Error('Unadmitted selection was presented');
           const mode = dialog.mode;
           choices.push(mode);
@@ -482,26 +499,46 @@ for (const definition of borrowedXf000Routes) {
               stepId,
               cancel: false,
               action: 'reference',
+              source: recordSource('ID'),
+              values: { [note]: 'forged' },
+            };
+          if (choices.length === 3) {
+            expect(dialog.values[note]).toBe('seed 1');
+            expect(dialog.message).toContain('この項目から候補を選択できません');
+            return {
+              stepId,
+              cancel: false,
+              action: 'reference',
               source: count,
               values: { [note]: 'forged' },
             };
-          expect(dialog.values[note]).toBe('seed 1');
-          if (choices.length === 3) {
-            expect(dialog.message).toContain('参照選択');
+          }
+          expect(dialog.values[note]).toBe('forged');
+          if (choices.length === 4) {
+            expect(dialog.message).toContain('参照候補を再検索して選び直してください');
+            return {
+              stepId,
+              cancel: false,
+              action: 'reference',
+              source: count,
+              values: { [note]: 'forged' },
+            };
+          }
+          expect(dialog.values).toMatchObject({ [count]: '2', 'lookup.NOTE': 'seed 2' });
+          if (choices.length === 5)
             return {
               stepId,
               cancel: false,
               action: 'recordList',
               source: 'lookup.NOTE',
               choice: 999,
-              values: { [note]: 'forged' },
+              values: { [note]: 'must not change' },
             };
-          }
           const index = dialog.recordLists!['lookup.NOTE']!.findIndex(
             ({ label }) => label === 'seed 2',
           );
           expect(index).toBeGreaterThan(0);
-          if (choices.length === 4) {
+          if (choices.length === 6) {
             expect(dialog.message).toContain('提示したリスト候補');
             return {
               stepId,
@@ -512,7 +549,11 @@ for (const definition of borrowedXf000Routes) {
               values: { [count]: '1' },
             };
           }
-          expect(dialog.values).toMatchObject({ [count]: '2', 'lookup.NOTE': 'seed 2' });
+          expect(dialog.values).toMatchObject({
+            [count]: '2',
+            [note]: 'forged',
+            'lookup.NOTE': 'seed 2',
+          });
           return { stepId, cancel: true, values: {} };
         },
       },
@@ -520,12 +561,13 @@ for (const definition of borrowedXf000Routes) {
       { ID: '1' },
     );
     try {
-      expect(await run.start()).toMatchObject({
+      const outcome = await run.start();
+      expect(outcome).toMatchObject({
         kind: 'returned',
         result: { returnMap: { RETURN_CODE: '21' } },
         receipts: [],
       });
-      expect(choices).toEqual(['DISPLAY', 'EDIT', 'EDIT', 'EDIT', 'EDIT']);
+      expect(choices).toEqual(['DISPLAY', 'EDIT', 'EDIT', 'EDIT', 'EDIT', 'EDIT', 'EDIT']);
       expect(f.pending()).toEqual(f.seed);
     } finally {
       await f.close();
@@ -3233,8 +3275,9 @@ for (const definition of borrowedXf000Routes) {
         );
         try {
           const run = f.run();
-          const outcome = await run.start();
-          expect(outcome).toMatchObject({
+      const outcome = await run.start();
+      if (outcome.kind === 'failed') console.error('BORROWED_OUTCOME', outcome.error);
+      expect(outcome).toMatchObject({
             kind: 'returned',
             diagnostics: [],
             result: {
