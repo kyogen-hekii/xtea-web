@@ -716,6 +716,7 @@ type BorrowedSelectionReply =
       deferAuto?: boolean;
       selections?: NonNullable<ExecutionReply['selections']>;
     }
+  | { action: 'prompt'; source: string; values: ScriptParameters }
   | { action: 'rows'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'null' }
   | { action: 'select'; key: RecordValues; revision: string }
@@ -4931,6 +4932,54 @@ export class BorrowedXf000Execution {
         if (initialReadFault || reply.action === 'close') {
           if (reply.action === 'close' && reply.menu) rules.routeReturnTo('MENU');
           return await close();
+        }
+        if (reply.action === 'prompt') {
+          const field = fn.filters.find((item) => item.source === reply.source)!;
+          const call = promptCall(field.options)!;
+          const target = recordPromptFunction(document, call);
+          const current: RecordValues = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+            ...(reply.values as RecordValues),
+          };
+          const sent = {
+            ...promptParameters(call, (source) => {
+              const index = fn.filters.findIndex((filter) => filter.source === source);
+              return index < 0 ? undefined : (current[String(index)] as string | null | undefined);
+            }),
+            RETURN_TO: fn.id,
+          };
+          const child = await this.#invoke(target.id, () => sent, frame);
+          this.#authorize('dispatch', fn.id);
+          message = String(child.returnMap.RETURN_MESSAGE ?? '');
+          const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
+          rules.routeReturnTo(child.returnMap.RETURN_TO);
+          if (routed.close) return await close();
+          const mapped = promptResult(call, child.returnMap, document, target, 'non99');
+          const exchangedFilters = { ...current };
+          let exchanged = false;
+          for (const [index, filter] of fn.filters.entries())
+            if (
+              Object.hasOwn(mapped, filter.source) &&
+              !optionTokens(filter.options).some((option) =>
+                ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+              )
+            ) {
+              exchangedFilters[String(index)] = mapped[filter.source]!;
+              exchanged = true;
+            }
+          if (exchanged) {
+            selected = [];
+            await search({
+              ...(lastQuery ?? { offset: 0 }),
+              filters: JSON.stringify(exchangedFilters),
+              offset: 0,
+              more: undefined,
+              readAll: undefined,
+              refresh: randomUUID(),
+            });
+          }
+          continue;
         }
         if (reply.action === 'rows' || reply.action === 'null') {
           const table = document.tables.find((table) => table.id === fn.table)!;
