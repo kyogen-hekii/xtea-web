@@ -2051,8 +2051,15 @@ test.each([
   'header self-write',
   'reference field update excludes offered row',
   'reference lookup update excludes offered row',
+  'reference lookup update includes hidden row',
+  'reference default key fallback',
+  'reference range update keeps the offered row',
+  'local SQL range update keeps the offered row',
+  'local SQL range update excludes the offered row',
+  'unrelated header AR rule',
+  'unrelated reference-target AR rule',
 ] as const)(
-  'retained XF310 CHECK preserves refer-filtered membership after a %s',
+  'retained XF310 CHECK preserves offered-key membership after a %s',
   async (writeCase) => {
     const prefix = 'CheckFilteredSelfWrite';
     const f = aggregateSetup(
@@ -2061,13 +2068,26 @@ test.each([
         const document = definition.documents[0]!;
         const detail = document.tables.find((table) => table.id === prefix + '_TASK')!;
         const lookup = document.tables.find((table) => table.id === prefix + '_NOTE')!;
+        if (writeCase === 'unrelated reference-target AR rule')
+          lookup.scripts.push(script("session.setAttribute('unrelatedLookupAR','ran')", 'AR'));
+        if (writeCase === 'reference range update keeps the offered row') {
+          lookup.fields.push({ ...newField('RANK', '順位'), type: 'INTEGER', size: 4 });
+          document.functions
+            .find((fn) => fn.id === prefix + '_NOTE_EDIT')!
+            .fields.push({
+              source: lookup.id + '.RANK',
+              caption: '',
+              options: '',
+              visible: true,
+            });
+        }
         detail.fields.push({ ...newField('LOOKUP', '分類日'), type: 'DATE', size: 10 });
         detail.references.push({
           id: 'lookup',
           alias: 'lookup',
           target: lookup.id,
           fields: ['LOOKUP'],
-          targetFields: ['DAY'],
+          targetFields: writeCase === 'reference default key fallback' ? [] : ['DAY'],
           displayFields: ['TEXT'],
           enforce: false,
           attributes: {},
@@ -2086,11 +2106,34 @@ test.each([
           options: '',
           visible: true,
         });
-        owner.details[0]!.filters = [
-          { source: 'lookup.TEXT', caption: '', options: 'EQ,VALUE(visible)', visible: true },
-        ];
+        owner.details[0]!.filters =
+          writeCase === 'reference range update keeps the offered row'
+            ? [{ source: 'lookup.RANK', caption: '', options: 'GE,VALUE(1)', visible: true }]
+            : [
+                  'local SQL range update keeps the offered row',
+                  'local SQL range update excludes the offered row',
+                ].includes(writeCase)
+              ? [
+                  {
+                    source: detail.id + '.COST',
+                    caption: '',
+                    options: 'GE,VALUE(1)',
+                    visible: true,
+                  },
+                ]
+              : [
+                  {
+                    source: 'lookup.TEXT',
+                    caption: '',
+                    options: 'EQ,VALUE(visible)',
+                    visible: true,
+                  },
+                ];
         const write =
-          writeCase === 'header self-write'
+          writeCase === 'header self-write' ||
+          writeCase === 'reference default key fallback' ||
+          writeCase === 'unrelated header AR rule' ||
+          writeCase === 'unrelated reference-target AR rule'
             ? `var op=instance.createTableOperator('Update','${prefix}_PROJECT');
               op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
               op.setValueOf('TITLE','CHECK self-write');`
@@ -2098,9 +2141,26 @@ test.each([
               ? `var op=instance.createTableOperator('Update','${prefix}_TASK');
               op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');
               op.setValueOf('LOOKUP','2026-10-02');`
-              : `var op=instance.createTableOperator('Update','${prefix}_NOTE');
+              : writeCase === 'reference range update keeps the offered row'
+                ? `var op=instance.createTableOperator('Update','${prefix}_NOTE');
               op.addKeyValue('DAY','2026-10-01'); op.addKeyValue('REF','A');
-              op.setValueOf('TEXT','hidden');`;
+              op.setValueOf('RANK',3);`
+                : writeCase === 'local SQL range update keeps the offered row' ||
+                    writeCase === 'local SQL range update excludes the offered row'
+                  ? `var op=instance.createTableOperator('Update','${prefix}_TASK');
+              op.addKeyValue('YEAR','2026'); op.addKeyValue('OWNER','A'); op.addKeyValue('SEQ','1');
+              op.setValueOf('COST',${writeCase === 'local SQL range update excludes the offered row' ? 0 : 3});`
+                  : `var op=instance.createTableOperator('Update','${prefix}_NOTE');
+              op.addKeyValue('DAY','${writeCase === 'reference lookup update includes hidden row' ? '2026-10-02' : '2026-10-01'}'); op.addKeyValue('REF','A');
+              op.setValueOf('TEXT','${writeCase === 'reference lookup update includes hidden row' ? 'visible' : 'hidden'}');`;
+        if (writeCase === 'unrelated header AR rule') {
+          const unrelated = newFunction(prefix + '_UNRELATED_HEADER', document.tables[0]!, 'XF100');
+          unrelated.scripts.push(
+            script("throw Error('unrelated header reader ran')", 'AR'),
+            script("throw Error('unrelated header reader ran')", 'BR'),
+          );
+          document.functions.push(unrelated);
+        }
         owner.scripts.push(
           script(
             `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkSelfWrite')!=='done'){
@@ -2125,7 +2185,14 @@ test.each([
       ] as const)
         f.store.writeApplicationRecord(f.id, prefix + '_NOTE_EDIT', 'create', {
           definitionRevision: 1,
-          values: { DAY: day, REF: 'A', TEXT: text },
+          values: {
+            DAY: day,
+            REF: 'A',
+            TEXT: text,
+            ...(writeCase === 'reference range update keeps the offered row'
+              ? { RANK: day === visibleDay ? '2' : '0' }
+              : {}),
+          },
         });
       const task = f.store.applicationRecord(f.id, prefix + '_TASK_EDIT', {
         YEAR: '2026',
@@ -2136,7 +2203,15 @@ test.each([
         definitionRevision: 1,
         key: task.key,
         revision: task.revision,
-        values: { LOOKUP: visibleDay },
+        values: {
+          LOOKUP: visibleDay,
+          ...([
+            'local SQL range update keeps the offered row',
+            'local SQL range update excludes the offered row',
+          ].includes(writeCase)
+            ? { COST: '2' }
+            : {}),
+        },
       });
       f.store.writeApplicationRecord(f.id, prefix + '_TASK_EDIT', 'create', {
         definitionRevision: 1,
@@ -2146,16 +2221,27 @@ test.each([
           SEQ: '2',
           LABEL: 'hidden detail',
           LOOKUP: hiddenDay,
+          ...([
+            'local SQL range update keeps the offered row',
+            'local SQL range update excludes the offered row',
+          ].includes(writeCase)
+            ? { COST: '0' }
+            : {}),
         },
       });
 
+      delete f.session().unrelatedLookupAR;
       const state = await f.start();
+      if (writeCase === 'unrelated reference-target AR rule')
+        expect(f.session().unrelatedLookupAR).toBeUndefined();
       expect(f.dialog(state).snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
       const checkInput = f.input(state, 'child');
       checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
       const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
       const checkedDialog = f.dialog(checked);
       expect(checkedDialog.message).toBe('入力内容を確認しました。まだ保存していません。');
+      if (writeCase === 'unrelated reference-target AR rule')
+        expect(f.session().unrelatedLookupAR).toBeUndefined();
       expect(checkedDialog.snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
       expect(checkedDialog.input?.rows.map((row) => row.key?.SEQ)).toEqual(['1']);
       expect(f.raw().tables[1]).toHaveLength(2);
@@ -2170,7 +2256,14 @@ test.each([
           header: { ...draft.header, TITLE: 'saved after CHECK' },
         },
       });
-      if (writeCase === 'header self-write') {
+      if (
+        writeCase === 'header self-write' ||
+        writeCase === 'reference default key fallback' ||
+        writeCase === 'reference range update keeps the offered row' ||
+        writeCase === 'local SQL range update keeps the offered row' ||
+        writeCase === 'unrelated header AR rule' ||
+        writeCase === 'unrelated reference-target AR rule'
+      ) {
         expect(saved.status, saved.error).toBe('completed');
         expect(f.raw().tables[1]).toHaveLength(2);
         expect(
@@ -2189,7 +2282,9 @@ test.each([
         expect(f.dialog(saved).message).toContain('別の画面で変更されています');
         expect(f.raw().tables[1]).toHaveLength(2);
         const reloaded = await f.reply(saved, { action: 'aggregateReload' });
-        expect(f.dialog(reloaded).snapshot.rows).toHaveLength(0);
+        expect(f.dialog(reloaded).snapshot.rows.map((row) => row.key.SEQ)).toEqual(
+          writeCase === 'reference lookup update includes hidden row' ? ['1', '2'] : [],
+        );
       }
     } finally {
       await f.store.closeExecutions();
