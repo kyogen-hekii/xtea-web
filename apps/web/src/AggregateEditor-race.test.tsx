@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { AggregateAdditionState, AppAggregate, ExecutionState } from '@xtea/model';
+import type {
+  AggregateAdditionState,
+  AggregateDialog,
+  AggregateWrite,
+  AppAggregate,
+  ExecutionState,
+} from '@xtea/model';
 import { runtimeRestoredPromptFixture } from '../../../tests/fixtures/runtime-restored-prompts';
 import { AggregateEditor } from './AggregateEditor';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
@@ -168,6 +174,70 @@ test('lost switched removal approval can only resend the same answer', async () 
       approve: true,
     }),
   );
+});
+
+test('undo restores a staged retained delete without another removal request', async () => {
+  const f = runtimeRestoredPromptFixture();
+  f.edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove' });
+  const key = { ...f.key, SKU: 'A', EDITION: '1' };
+  const row = {
+    key,
+    revision: 'row',
+    values: { [f.detail.id + '.LABEL']: 'staged row' },
+  };
+  const snapshot: AppAggregate = {
+    header: { key: f.key, revision: 'header', values: { [f.header.id + '.TITLE']: 'before' } },
+    detailId: f.edit.details[0]!.id,
+    rows: [row],
+    revision: 'a'.repeat(64),
+    definitionRevision: 1,
+    frameId: 'frame',
+    directWrite: true,
+  };
+  const dialog = {
+    kind: 'aggregate',
+    functionId: f.edit.id,
+    title: f.edit.name,
+    message: '',
+    options: [],
+    fields: [],
+    snapshot,
+    input: {
+      definitionRevision: 1,
+      key: f.key,
+      revision: snapshot.revision,
+      header: { TITLE: 'before' },
+      rows: [{ operation: 'delete', values: { LABEL: 'staged row' }, key, revision: 'row' }],
+    } satisfies AggregateWrite,
+    previews: {},
+    choices: { header: {}, details: {} },
+  } satisfies AggregateDialog;
+  const remove = vi.fn();
+  const retained = {
+    dialog,
+    busy: false,
+    submit: vi.fn(),
+    delete: vi.fn(),
+    remove,
+    removeAfterVeto: vi.fn(),
+    reload: vi.fn(),
+    close: vi.fn(),
+    addition: vi.fn(async () => undefined),
+    prompt: vi.fn(),
+    preview: vi.fn(async () => undefined),
+  };
+  const view = render(
+    <AggregateEditor
+      id="project"
+      document={f.document}
+      fn={f.edit}
+      headerKey={f.key}
+      retained={retained}
+    />,
+  );
+  fireEvent.click(await view.findByRole('button', { name: '削除を取り消す' }));
+  await view.findByRole('button', { name: '行を削除' });
+  expect(remove).not.toHaveBeenCalled();
 });
 
 function deferred<T>() {
