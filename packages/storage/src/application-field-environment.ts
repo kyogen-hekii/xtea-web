@@ -485,7 +485,12 @@ export const fieldEnvironment = `
       else {
         let input;
         try { input=__javaNumeric.parseDouble(String(this.raw)); }
-        catch(error) { if(!(error instanceof SyntaxError)) throw error;input=0; }
+        catch(error) {
+          if(!(error instanceof SyntaxError)) throw error;
+          const number=__javaNumeric.getStringNumber(String(this.raw));
+          try { input=number ? __javaNumeric.parseDouble(number) : 0; }
+          catch(fallbackError) { if(!(fallbackError instanceof SyntaxError)) throw fallbackError;input=0; }
+        }
         if(!Number.isFinite(input)) this.valueListBackingText=null;
         else {
           const text=__reportNumericText(input,scale,true);
@@ -521,7 +526,18 @@ export const fieldEnvironment = `
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
     editableAssignment(value) {
       if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
-      const assigned=this.detailAssignment(value);
+      let assigned;
+      if(this.kind==='screen' && this.valueList!==null && this.getBasicType()==='FLOAT' && value!=null && value!=='') {
+        let number;
+        try { number=__javaNumeric.parseDouble(String(value)); }
+        catch(error) {
+          if(!(error instanceof SyntaxError)) throw error;
+          const text=__javaNumeric.getStringNumber(String(value));
+          try { number=text ? __javaNumeric.parseDouble(text) : 0; }
+          catch(fallbackError) { if(!(fallbackError instanceof SyntaxError)) throw fallbackError;throw error; }
+        }
+        assigned=this.detailAssignment(number);
+      } else assigned=this.detailAssignment(value);
       const options=this.getTypeOptionList();
       const integerMask=options.includes('NO_EDIT') ? 'NO_EDIT'
         : options.includes('ZERO_SUPPRESS') ? 'ZERO_SUPPRESS'

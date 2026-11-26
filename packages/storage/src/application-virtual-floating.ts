@@ -1,4 +1,4 @@
-import { fieldOptionDefinition, javaNumericInput, type ModelField } from '@xtea/model';
+import { javaNumericInput, type ModelField } from '@xtea/model';
 import { FieldValidationError } from './errors';
 
 /** XFUtility:843–856 classifies these as FLOAT; XF100:3734–3770 compares
@@ -8,14 +8,6 @@ export const virtualFloatingField = (field: ModelField) =>
   field.virtual && ['FLOAT', 'REAL', 'DOUBLE', 'DOUBLE PRECISION'].includes(field.type);
 
 export function virtualFloatingValue(field: ModelField, input: string): number {
-  const choice = fieldOptionDefinition(field);
-  if (
-    input.length > 0 &&
-    !input.trim() &&
-    choice?.kind === 'values' &&
-    choice.values.includes(input)
-  )
-    return 0;
   const value = input.trim();
   // XF100:3734–3740 and XFUtility:1005–1045 both pass the ORIGINAL text to
   // getStringNumber (:179–210). trim() above is only the input-validation view:

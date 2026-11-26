@@ -97,7 +97,10 @@ function createHarness(name: string, imported: boolean, build: (document: ModelD
       db.close();
     }
   };
-  const insertDatabaseRow = (tableId: string, values: Record<string, string | null>) => {
+  const insertDatabaseRow = (
+    tableId: string,
+    values: Record<string, string | null | Uint8Array>,
+  ) => {
     const db = openDatabase(join(rootPath, projectId, 'data.sqlite3'));
     try {
       const fields = Object.keys(values);
@@ -2713,9 +2716,9 @@ if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('FLOAT dynamic-list getter did n
 );
 
 test.each([false, true])(
-  'U7 row 7 follow-up: dynamic FLOAT backing refreshes after load (imported=%s)',
+  'U7 row 7 follow-up: dynamic FLOAT selection is rebound before save and keeps raw persistence (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
   async (imported) => {
-    const h = createHarness('U7FloatLoadBacking' + imported, imported, (doc) => {
+    const h = createHarness('U7FloatRebindSelection' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
       table.fields = [
         makeField('ID', 'Id', 'INTEGER', 9, false),
@@ -2726,11 +2729,8 @@ test.each([false, true])(
         script(
           'bc',
           'BC',
-          `T_FLOAT_AMOUNT.setValueList(['1.236','2.345']);T_FLOAT_AMOUNT.setValue('1.236');
-if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('initial dynamic FLOAT getter mismatch');
-T_FLOAT_AMOUNT.load('2.345',false);
-if(T_FLOAT_AMOUNT.getValue()!==2.35)throw Error('dynamic FLOAT backing was stale after load');
-T_FLOAT_AMOUNT.setValue('1.236');`,
+          `if(instance.returnMap.get('FLOAT_CANDIDATES_READY')==null){T_FLOAT_AMOUNT.setValueList(['1.236','2.345']);T_FLOAT_AMOUNT.setValue('1.236');instance.returnMap.put('FLOAT_CANDIDATES_READY',true);if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('initial dynamic FLOAT getter mismatch');}
+else {if(T_FLOAT_AMOUNT.getValue()!==2.35)throw Error('pre-save dynamic FLOAT getter mismatch: '+T_FLOAT_AMOUNT.getValue());instance.returnMap.put('PRE_SAVE_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());}`,
         ),
         script('ac', 'AC', `instance.returnMap.put('AC_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());`),
       ];
@@ -2740,13 +2740,19 @@ T_FLOAT_AMOUNT.setValue('1.236');`,
       doc.functions.push(form);
     });
     try {
-      const done = await h.reply(await h.start('FORM'), {
+      const initial = await h.start('FORM');
+      expect(keyComboDialog(initial).values['T.FLOAT_AMOUNT']).toBe('1.236');
+      const done = await h.reply(initial, {
         action: 'save',
-        values: { 'T.ID': '1', 'T.FLOAT_AMOUNT': '1.236' },
+        values: { ...keyComboDialog(initial).values, 'T.ID': '1', 'T.FLOAT_AMOUNT': '2.345' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ FLOAT_AMOUNT: 1.24, AC_FLOAT_AMOUNT: 1.24 });
-      expect(Number(h.rows('T')[0]!.FLOAT_AMOUNT)).toBe(1.236);
+      expect(done.result).toMatchObject({
+        FLOAT_AMOUNT: 2.35,
+        PRE_SAVE_FLOAT_AMOUNT: 2.35,
+        AC_FLOAT_AMOUNT: 2.35,
+      });
+      expect(Number(h.rows('T')[0]!.FLOAT_AMOUNT)).toBe(2.345);
     } finally {
       await h.close();
     }
@@ -2754,7 +2760,7 @@ T_FLOAT_AMOUNT.setValue('1.236');`,
 );
 
 test.each([false, true])(
-  'U7 row 7 follow-up: lowercase exponent and ZIPNO share component backing conversion (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
+  'U7 row 7 follow-up: public FLOAT setter uses Double conversion and ZIPNO text formatting (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
   async (imported) => {
     const h = createHarness('U7FloatComponentFormatting' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -2772,7 +2778,7 @@ test.each([false, true])(
           'BC',
           `T_FLOAT_EXPONENT.setValueList(['1e3','0']);T_FLOAT_EXPONENT.setValue('1e3');
 T_FLOAT_ZIPNO.setValueList(['1234567','0']);T_FLOAT_ZIPNO.setValue('1234567');
-if(T_FLOAT_EXPONENT.getValue()!==13)throw Error('FLOAT exponent getter mismatch: '+T_FLOAT_EXPONENT.getValue());
+if(T_FLOAT_EXPONENT.getValue()!==1000)throw Error('FLOAT exponent getter mismatch: '+T_FLOAT_EXPONENT.getValue());
 if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FLOAT_ZIPNO.getValue());`,
         ),
         script(
@@ -2792,7 +2798,7 @@ if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FL
         values: { 'T.ID': '1' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ FLOAT_EXPONENT: 13, AC_FLOAT_EXPONENT: 13 });
+      expect(done.result).toMatchObject({ FLOAT_EXPONENT: 1000, AC_FLOAT_EXPONENT: 1000 });
       expect(done.result?.FLOAT_ZIPNO).toBe(done.result?.AC_FLOAT_ZIPNO);
       expect(done.result?.FLOAT_ZIPNO).toBe(0);
     } finally {
@@ -2802,21 +2808,65 @@ if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FL
 );
 
 test.each([false, true])(
-  'U7 row 7: virtual NBSP FLOAT VALUES choice uses the native getter zero fallback (imported=%s; XFUtility.java:179–209,302–355,5067–5084,5144–5194)',
+  'U7 row 7 follow-up: raw dynamic exponent candidate uses native getter text and persists unrounded (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
   async (imported) => {
-    const nbsp = '\u00a0';
+    const h = createHarness('U7FloatExponentCandidate' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('FLOAT_AMOUNT', 'Float amount', 'DOUBLE', 18, false, 2),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `if(instance.returnMap.get('FLOAT_CANDIDATES_READY')==null){T_FLOAT_AMOUNT.setValueList(['1.236','1e-4']);T_FLOAT_AMOUNT.setValue('1.236');instance.returnMap.put('FLOAT_CANDIDATES_READY',true);}
+else {if(T_FLOAT_AMOUNT.getValue()!==0)throw Error('raw exponent candidate getter mismatch: '+T_FLOAT_AMOUNT.getValue());instance.returnMap.put('PRE_SAVE_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());}`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;FLOAT_AMOUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const initial = await h.start('FORM');
+      const done = await h.reply(initial, {
+        action: 'save',
+        values: { ...keyComboDialog(initial).values, 'T.ID': '1', 'T.FLOAT_AMOUNT': '1e-4' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        FLOAT_AMOUNT: 0,
+        PRE_SAVE_FLOAT_AMOUNT: 0,
+        AC_FLOAT_AMOUNT: 0,
+      });
+      expect(Number(h.rows('T')[0]!.FLOAT_AMOUNT)).toBe(0.0001);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 7: numeric NBSP dynamic FLOAT candidate passes unchanged form validation (imported=%s; XFUtility.java:179–209,302–355,5067–5084,5144–5194)',
+  async (imported) => {
+    const nbsp = '\u00a01.236';
     const h = createHarness('U7VirtualNbspFloat' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
       const value = makeField('FLOAT_NBSP', 'Float NBSP', 'DOUBLE', 18, true, 2);
       value.virtual = true;
-      value.attributes.TypeOptions = `VIRTUAL,VALUES(${nbsp})`;
+      value.attributes.TypeOptions = 'VIRTUAL';
       table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), value];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
         script(
           'bc',
           'BC',
-          `T_FLOAT_NBSP.setValue(${JSON.stringify(nbsp)});if(T_FLOAT_NBSP.getValue()!==0)throw Error('Virtual NBSP FLOAT getter did not use the native zero fallback.');`,
+          `if(instance.returnMap.get('NBSP_CANDIDATES_READY')==null){T_FLOAT_NBSP.setValueList([${JSON.stringify(nbsp)},'2.345']);T_FLOAT_NBSP.setValue('2.345');instance.returnMap.put('NBSP_CANDIDATES_READY',true);}
+else {if(T_FLOAT_NBSP.getValue()!==1.24)throw Error('Numeric NBSP FLOAT getter mismatch: '+T_FLOAT_NBSP.getValue());instance.returnMap.put('PRE_SAVE_FLOAT_NBSP',T_FLOAT_NBSP.getValue());}`,
         ),
         script('ac', 'AC', `instance.returnMap.put('AC_FLOAT_NBSP',T_FLOAT_NBSP.getValue());`),
       ];
@@ -2831,7 +2881,11 @@ test.each([false, true])(
         values: { 'T.ID': '1', 'T.FLOAT_NBSP': nbsp },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ FLOAT_NBSP: 0, AC_FLOAT_NBSP: 0 });
+      expect(done.result).toMatchObject({
+        FLOAT_NBSP: 1.24,
+        PRE_SAVE_FLOAT_NBSP: 1.24,
+        AC_FLOAT_NBSP: 1.24,
+      });
       expect(h.rows('T')).toHaveLength(1);
     } finally {
       await h.close();
@@ -3434,7 +3488,76 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'U7 row 2: hidden function KeyFields precede script-only BYTEA companions (imported=%s; XF200.java:715–737,4001–4041)',
+  'U7 row 2: visible BYTEA uses the first matching hidden function-field companion before table fallback (imported=%s; XF200.java:434–438,565–570,773–777,2924–2930)',
+  async (imported) => {
+    const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Table extension', 'VARCHAR', 20, true),
+        makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const reference = newTable('FILE_TYPES', 'File types');
+      reference.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 20, true),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'file-type',
+          alias: 'R',
+          target: reference.id,
+          fields: ['REF_ID'],
+          targetFields: ['ID'],
+          displayFields: ['EXT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      form.fields = [
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
+        { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
+        { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
+        { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
+        { source: 'ATTACHMENTS.REF_ID', caption: 'Reference ID', options: '', visible: true },
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('FILE_TYPES', { ID: '1', EXT: 'reference-extension' });
+      const state = await h.start('ATTACH');
+      expect(keyComboDialog(state).controls['R.EXT']?.editable).toBe(false);
+      const submitted = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.ID': '1',
+          'ATTACHMENTS.FILE': 'QVE9PQ==',
+          'ATTACHMENTS.EXT': 'table',
+          'R.EXT': 'ref',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(submitted.error).toBeUndefined();
+      expect(keyComboDialog(submitted).values).toMatchObject({
+        'ATTACHMENTS.EXT': 'table',
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 2: declared local T.EXT precedes script-only BYTEA companions (imported=%s; XF200.java:715–737,4001–4041)',
   async (imported) => {
     const h = createHarness('U7ByteaFunctionFieldOrder' + imported, imported, (doc) => {
       const table = newTable('ATTACHMENTS', 'Attachments');
@@ -3520,6 +3643,261 @@ test.each([false, true])(
         'ATTACHMENTS.FILE': null,
         'ATTACHMENTS.EXT': '',
       });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([
+  { priority: 'KeyFields', imported: false },
+  { priority: 'KeyFields', imported: true },
+  { priority: 'SK', imported: false },
+  { priority: 'SK', imported: true },
+])(
+  'RV01 hidden $priority T.EXT loads and handles replace/clear ahead of script-only R.EXT (imported=$imported; XF200.java:715–737,4001–4041)',
+  async ({ priority, imported }) => {
+    const h = createHarness('U7ByteaHidden' + priority + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      const extension = makeField('EXT', 'Extension', 'VARCHAR', 20, true);
+      extension.attributes.TypeOptions = 'VALUES(pdf;png)';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        extension,
+        makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
+      ];
+      table.keys = [
+        { id: 'PK', type: 'PK', fields: ['ID'] },
+        ...(priority === 'SK' ? [{ id: 'SK1', type: 'SK', fields: ['EXT'] }] : []),
+      ];
+      const reference = newTable('FILE_TYPES', 'File types');
+      reference.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 20, true),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'file-type',
+          alias: 'R',
+          target: reference.id,
+          fields: ['REF_ID'],
+          targetFields: ['ID'],
+          displayFields: ['EXT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      table.scripts = [
+        script('reference extension read', 'AD', 'R_EXT.value;'),
+        script(
+          'loaded BYTEA companion',
+          'BU',
+          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('BYTEA_INITIAL_TYPE',file==null?null:file.getType());}
+else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='pdf'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='pdf'||ATTACHMENTS_EXT.getValue()!=='png'||(file!=null&&file.getType()!=='png'))throw Error('hidden BYTEA companion priority/load mismatch');}`,
+        ),
+        script(
+          'after update',
+          'AC',
+          `instance.returnMap.put('AC_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AC_R_EXT',R_EXT.getValue());instance.returnMap.put('AC_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AC_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
+        ),
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = priority === 'KeyFields' ? 'ID;EXT' : 'ID';
+      form.fields = [
+        { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
+        { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
+        { source: 'ATTACHMENTS.REF_ID', caption: 'Reference ID', options: '', visible: true },
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('FILE_TYPES', { ID: '1', EXT: 'reference-extension' });
+      h.insertDatabaseRow('ATTACHMENTS', {
+        ID: '1',
+        FILE: new Uint8Array([65, 81, 61, 61]),
+        EXT: 'pdf',
+        REF_ID: '1',
+      });
+      const state = await h.start('ATTACH', {
+        INSTANCE_MODE: 'EDIT',
+        ...(priority === 'KeyFields' ? { ID: '1', EXT: 'pdf' } : { 'ATTACHMENTS.ID': '1' }),
+      });
+      expect(
+        state.pending?.dialog.kind,
+        state.error ??
+          state.pending?.dialog.message ??
+          `Missing record dialog: status=${state.status} return=${String(state.result?.RETURN_CODE)}`,
+      ).toBe('record');
+      expect(keyComboDialog(state).values).toMatchObject({
+        'ATTACHMENTS.FILE': 'QVE9PQ==',
+        'ATTACHMENTS.EXT': 'pdf',
+        'R.EXT': 'reference-extension',
+      });
+      const replaced = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.FILE': 'QkI=',
+          'ATTACHMENTS.EXT': 'png',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(replaced.error).toBeUndefined();
+      expect(keyComboDialog(replaced).values).toMatchObject({
+        'ATTACHMENTS.FILE': 'QkI=',
+        'ATTACHMENTS.EXT': 'png',
+        'R.EXT': 'reference-extension',
+      });
+      const cleared = await h.reply(replaced, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(replaced).values,
+          'ATTACHMENTS.FILE': null,
+          'ATTACHMENTS.EXT': '',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(cleared.error).toBeUndefined();
+      expect(keyComboDialog(cleared).values).toMatchObject({
+        'ATTACHMENTS.FILE': null,
+        'ATTACHMENTS.EXT': 'png',
+        'R.EXT': 'reference-extension',
+      });
+      const done = await h.reply(cleared, {
+        action: 'save',
+        values: keyComboDialog(cleared).values,
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        AC_T_EXT: 'png',
+        AC_R_EXT: 'reference-extension',
+        AC_INITIAL_EXT: 'pdf',
+        AC_INITIAL_TYPE: 'pdf',
+      });
+      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'png' }]);
+      expect(h.rows('FILE_TYPES')).toMatchObject([{ ID: 1n, EXT: 'reference-extension' }]);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'RV01 declared R.EXT BYTEA companion saves without changing the table key (imported=%s; comment 4703548066; XF200.java:434–438,715–737,4001–4041)',
+  async (imported) => {
+    const h = createHarness('U7DeclaredReferenceByteaKey' + imported, imported, (doc) => {
+      const table = newTable('ATTACHMENTS', 'Attachments');
+      const file = makeField('FILE', 'File', 'BYTEA', 0, true);
+      file.attributes.ByteaTypeField = 'EXT';
+      table.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        file,
+        makeField('EXT', 'Table extension', 'VARCHAR', 20, true),
+        makeField('REF_ID', 'Reference ID', 'INTEGER', 9, true),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const reference = newTable('FILE_TYPES', 'File types');
+      reference.fields = [
+        makeField('ID', 'ID', 'INTEGER', 9, false),
+        makeField('EXT', 'Reference extension', 'VARCHAR', 20, true),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'file-type',
+          alias: 'R',
+          target: reference.id,
+          fields: ['REF_ID'],
+          targetFields: ['ID'],
+          displayFields: ['EXT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      table.scripts = [
+        script(
+          'before update',
+          'BU',
+          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('BYTEA_INITIAL_TYPE',file==null?null:file.getType());instance.returnMap.put('BYTEA_INITIAL_REF',R_EXT.getValue());}
+else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='table'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='reference'||instance.returnMap.get('BYTEA_INITIAL_REF')!=='reference'||ATTACHMENTS_EXT.getValue()!=='table'||R_EXT.getValue()!=='reference'||file==null||file.getType()!=='reference')throw Error('declared R.EXT was not the loaded BYTEA type source');}`,
+        ),
+        script(
+          'after update',
+          'AC',
+          `instance.returnMap.put('AC_R_EXT',R_EXT.getValue());instance.returnMap.put('AC_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AC_FILE_TYPE',ATTACHMENTS_FILE.getValue().getType());instance.returnMap.put('AC_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AC_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
+        ),
+      ];
+      const form = newFunction('ATTACH', table, 'XF200');
+      form.attributes.KeyFields = 'ID;EXT';
+      form.fields = [
+        { source: 'R.EXT', caption: 'Reference extension', options: '', visible: false },
+        { source: 'ATTACHMENTS.FILE', caption: 'File', options: '', visible: true },
+        { source: 'ATTACHMENTS.EXT', caption: 'Table extension', options: '', visible: true },
+        { source: 'ATTACHMENTS.ID', caption: 'ID', options: '', visible: true },
+        { source: 'ATTACHMENTS.REF_ID', caption: 'Reference ID', options: '', visible: true },
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('FILE_TYPES', { ID: '1', EXT: 'reference' });
+      h.insertDatabaseRow('ATTACHMENTS', {
+        ID: '1',
+        FILE: new Uint8Array([65, 81, 61, 61]),
+        EXT: 'table',
+        REF_ID: '1',
+      });
+      const state = await h.start('ATTACH', {
+        INSTANCE_MODE: 'EDIT',
+        'ATTACHMENTS.ID': '1',
+        'ATTACHMENTS.EXT': 'table',
+      });
+      expect(
+        state.pending?.dialog.kind,
+        state.error ??
+          state.pending?.dialog.message ??
+          `Missing record dialog: status=${state.status} return=${String(state.result?.RETURN_CODE)}`,
+      ).toBe('record');
+      expect(keyComboDialog(state).values).toMatchObject({
+        'ATTACHMENTS.EXT': 'table',
+        'R.EXT': 'reference',
+      });
+      const replaced = await h.reply(state, {
+        action: 'check',
+        values: {
+          ...keyComboDialog(state).values,
+          'ATTACHMENTS.FILE': 'QkI=',
+        },
+        binaryInputs: ['ATTACHMENTS.FILE'],
+      });
+      expect(replaced.error).toBeUndefined();
+      expect(keyComboDialog(replaced).values).toMatchObject({
+        'ATTACHMENTS.EXT': 'table',
+        'R.EXT': 'reference',
+      });
+      const done = await h.reply(replaced, {
+        action: 'save',
+        values: keyComboDialog(replaced).values,
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        ID: 1,
+        EXT: 'table',
+        AC_T_EXT: 'table',
+        AC_R_EXT: 'reference',
+        AC_FILE_TYPE: 'reference',
+        AC_INITIAL_EXT: 'table',
+        AC_INITIAL_TYPE: 'reference',
+      });
+      expect(h.rows('ATTACHMENTS')).toMatchObject([
+        { ID: 1n, EXT: 'table', FILE: new Uint8Array([66, 66]) },
+      ]);
+      expect(h.rows('FILE_TYPES')).toMatchObject([{ ID: 1n, EXT: 'reference' }]);
     } finally {
       await h.close();
     }
