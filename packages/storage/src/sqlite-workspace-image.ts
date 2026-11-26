@@ -215,6 +215,15 @@ export class WorkspaceImage {
   readonly document: ModelDocument;
   #changes: ReturnType<DatabaseSync['createSession']>;
   readonly #segments: Uint8Array[] = [];
+  readonly #savepointScopes = new Map<
+    string,
+    { scope: { finish(): void; abort(): void }; aborting: boolean }
+  >();
+  readonly #scopes: {
+    segments: number;
+    changeset: Uint8Array;
+    restorers: (() => void)[];
+  }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
   #checked = new Set<string>();
@@ -479,10 +488,31 @@ export class WorkspaceImage {
   }
 
   scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
-    const keyword = { savepoint: 'SAVEPOINT', release: 'RELEASE', 'rollback-to': 'ROLLBACK TO' }[
-      operation
-    ];
-    this.local.exec(keyword + ' ' + q('scope_' + name));
+    const key = 'scope_' + name;
+    if (operation === 'savepoint') {
+      const scope = this.openScope();
+      try {
+        this.local.exec('SAVEPOINT ' + q(key));
+        this.#savepointScopes.set(name, { scope, aborting: false });
+      } catch (error) {
+        scope.abort();
+        throw error;
+      }
+      return;
+    }
+    if (operation === 'rollback-to') {
+      this.local.exec('ROLLBACK TO ' + q(key));
+      const scope = this.#savepointScopes.get(name);
+      if (scope) scope.aborting = true;
+      return;
+    }
+    this.local.exec('RELEASE ' + q(key));
+    const scope = this.#savepointScopes.get(name);
+    if (scope) {
+      this.#savepointScopes.delete(name);
+      if (scope.aborting) scope.scope.abort();
+      else scope.scope.finish();
+    }
   }
 
   trial<T>(probe: (db: DatabaseSync) => T) {
@@ -572,7 +602,36 @@ export class WorkspaceImage {
 
   /** Keep autonomous journal effects out of the manual changeset and counts.
    * The caller owns the main writer lease and supplies only its new events. */
-  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void) {
+  openScope() {
+    const scope = {
+      segments: this.#segments.length,
+      changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      restorers: [] as (() => void)[],
+    };
+    this.#scopes.push(scope);
+    let settled = false;
+    const close = (abort: boolean) => {
+      if (settled) return;
+      if (this.#scopes.at(-1) !== scope) throw new Error('Workspace scopes closed out of order.');
+      this.#scopes.pop();
+      settled = true;
+      if (!abort || !scope.restorers.length) return;
+      this.#segments.length = scope.segments;
+      if (scope.changeset.length) this.#segments.push(scope.changeset);
+      for (const restore of scope.restorers) {
+        const mark = this.local
+          .prepare('SELECT coalesce(max(rowid),0) AS n FROM workspace_counts')
+          .get()!.n!;
+        restore();
+        this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      }
+      this.#changes.close();
+      this.#changes = this.local.createSession();
+    };
+    return { finish: () => close(false), abort: () => close(true) };
+  }
+
+  mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void, restore?: () => void) {
     this.#assertTransaction();
     const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
@@ -583,6 +642,7 @@ export class WorkspaceImage {
     try {
       replay([this.base, this.local]);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
+      if (restore) for (const scope of this.#scopes) scope.restorers.push(restore);
     } finally {
       this.#changes = this.local.createSession();
     }

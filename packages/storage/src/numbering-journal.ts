@@ -1052,11 +1052,13 @@ export function mirrorWorkspaceReservation(
   copies: readonly DatabaseSync[],
   before: number,
   kind: 'number' | 'system-variant' = 'number',
+  through?: number,
 ) {
   using log = journal(numberingJournalPath(main), true).log;
   const id = String(main.prepare('SELECT journal FROM ' + identityTable).get()!.journal);
+  const latest = through ?? checkpoint(main, id);
   const events = pending(copies[0]!, log, id).filter(
-    (event) => event.sequence <= checkpoint(main, id),
+    (event) => event.sequence > before && event.sequence <= latest,
   );
   if (
     events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')) ||
@@ -1075,6 +1077,7 @@ export function mirrorWorkspaceReservation(
       failure('採番制御行の変更を先に確定してください。');
   }
   for (const db of copies) replayEvents(db, log, id, events);
+  return latest;
 }
 /** Before publishing any new reservation, compare every target under the main
  * writer lease. Journal COMMIT cannot be undone by rolling back that lease. */

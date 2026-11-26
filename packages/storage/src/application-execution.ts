@@ -1891,12 +1891,30 @@ export class BorrowedXf000Execution {
 
   #openCancellationScope(frame: BorrowedFrame, purpose: string) {
     const { coordinator } = this.#options;
-    const opened = coordinator.openScope(frame.owner, () => {
+    const opened = coordinator.openScope(frame.owner, (view) => {
       const name = purpose + '_' + randomUUID().replaceAll('-', '');
+      const workspaceScope = (view: DatabaseSync) =>
+        (view as DatabaseSync & {
+          scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+        }).scope;
       return {
-        activate: (view) => view.exec('SAVEPOINT ' + name),
-        finish: (view) => view.exec('RELEASE ' + name),
-        abort: (view) => view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name),
+        activate: (view) => {
+          const scope = workspaceScope(view as DatabaseSync);
+          if (scope) scope.call(view, 'savepoint', name);
+          else view.exec('SAVEPOINT ' + name);
+        },
+        finish: (view) => {
+          const scope = workspaceScope(view as DatabaseSync);
+          if (scope) scope.call(view, 'release', name);
+          else view.exec('RELEASE ' + name);
+        },
+        abort: (view) => {
+          const scope = workspaceScope(view as DatabaseSync);
+          if (scope) {
+            scope.call(view, 'rollback-to', name);
+            scope.call(view, 'release', name);
+          } else view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
+        },
         abortOnRetire: true,
       };
     });
