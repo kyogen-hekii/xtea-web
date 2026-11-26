@@ -41,10 +41,19 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-test.each(['finish', 'field-options', 'failed field-options'] as const)(
+test.each([
+  'finish',
+  'field-options',
+  'failed field-options',
+  'switched finish',
+  'switched restore',
+] as const)(
   'post-cancel %s holds every aggregate action until the draft is ready',
   async (held) => {
     const failure = held === 'failed field-options';
+    const switched = held.startsWith('switched');
+    const restored = held === 'switched restore';
+    const attemptHeaders: string[] = [];
     const f = runtimeRestoredPromptFixture();
     const row = {
       key: { ...f.key, SKU: 'A', EDITION: '1' },
@@ -58,6 +67,7 @@ test.each(['finish', 'field-options', 'failed field-options'] as const)(
       revision: 'a'.repeat(64),
       definitionRevision: 1,
       frameId: 'frame',
+      ...(switched && { directWrite: true }),
     };
     let draft = {
       header: { ...f.key, TITLE: 'keep this header' },
@@ -96,9 +106,24 @@ test.each(['finish', 'field-options', 'failed field-options'] as const)(
         retrying = true;
         return retryChoices.promise;
       }
-      if (url.endsWith('/aggregate')) return Response.json(snapshot);
+      if (url.endsWith('/aggregate'))
+        return Response.json(
+          restored && !finishing ? { ...snapshot, rowAddition: { child, draft } } : snapshot,
+        );
       if (url.endsWith('/aggregate/add')) {
         const operation = JSON.parse(String(init?.body));
+        if (switched) {
+          const headers = new Headers(init?.headers);
+          expect(headers.get('X-Xtea-Aggregate-Owner')).toBe(snapshot.frameId);
+          const attempt = headers.get('X-Xtea-Aggregate-Attempt');
+          expect(attempt).toMatch(/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i);
+          expect(attemptHeaders).not.toContain(attempt);
+          attemptHeaders.push(attempt!);
+          if (operation.action === 'prompt') {
+            expect(headers.get('X-Xtea-Detached-Request')).toBe('attempt');
+            expect(operation.frameId).toBe(snapshot.frameId);
+          }
+        }
         if (operation.action === 'prompt') {
           draft = operation.draft;
           return Response.json({ child, draft });
@@ -127,7 +152,7 @@ test.each(['finish', 'field-options', 'failed field-options'] as const)(
       </RuntimeRenderScopeContext.Provider>,
     );
     const add = await view.findByRole('button', { name: '行を追加' });
-    await waitFor(() => expect(add.matches(':disabled')).toBe(false));
+    await waitFor(() => expect(add.matches(':disabled')).toBe(restored));
     if (failure) {
       fireEvent.change(view.getByLabelText('見出し名'), { target: { value: 'unsaved header' } });
       fireEvent.change(view.getByLabelText('内容'), { target: { value: 'unsaved row' } });
@@ -136,8 +161,10 @@ test.each(['finish', 'field-options', 'failed field-options'] as const)(
       name: held === 'finish' ? '内容を検索して選択' : '見出し名を検索して選択',
     });
     prompt.focus();
-    fireEvent.click(prompt);
-    fireEvent.click(await view.findByRole('button', { name: 'cancel child' }));
+    if (!restored) fireEvent.click(prompt);
+    const cancel = await view.findByRole('button', { name: 'cancel child' });
+    if (restored) expect(attemptHeaders).toHaveLength(0);
+    fireEvent.click(cancel);
     await waitFor(() => expect(finishing).toBe(true));
     const actions = [
       '行を追加',
@@ -212,6 +239,7 @@ test.each(['finish', 'field-options', 'failed field-options'] as const)(
     const added = await view.findByRole('region', { name: '明細行 2' });
     await waitFor(() => expect(add.matches(':disabled')).toBe(false));
     expect(added).toBeTruthy();
+    if (switched) expect(attemptHeaders).toHaveLength(restored ? 1 : 2);
     expect(
       (
         view

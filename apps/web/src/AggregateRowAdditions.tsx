@@ -28,12 +28,20 @@ import {
   screenColumnGrid,
   screenItemLayout,
 } from '@xtea/model';
-import { useApi, errorMessage, readResponse } from './api';
+import {
+  aggregateFrameHeaders,
+  checkpointConflict,
+  workspaceAttemptHeaders,
+  useApi,
+  errorMessage,
+  readResponse,
+} from './api';
 import { Modal, Notice } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ExecutionReturnContext, useRuntimeDetachedAggregate } from './ExecutionReturnContext';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { validRuntimeStartResponse } from './runtime-fetch';
 
 export function childOutcomeMessage(
   child: NonNullable<AggregateAdditionState['child']>,
@@ -64,6 +72,7 @@ export function AggregateRowAdditions({
   onChildStarted,
   onChildFinished,
   onChildRecover,
+  onOfferAdvance,
   retainedRequest,
   buttons,
   buttonKeys = {},
@@ -82,6 +91,7 @@ export function AggregateRowAdditions({
   onChildStarted?: () => void;
   onChildFinished?: (message?: string) => void;
   onChildRecover?: () => Promise<AggregateAdditionState>;
+  onOfferAdvance?: () => Promise<void>;
   retainedRequest?: (input: AggregateAdditionInput) => Promise<AggregateAdditionState | undefined>;
   buttons?: HeaderDialog['buttons'];
   buttonKeys?: Record<string, string>;
@@ -98,7 +108,9 @@ export function AggregateRowAdditions({
     onChildStarting,
     onChildStarted,
   });
-  const [state, setState] = useState<AggregateAdditionState>({});
+  const [state, setState] = useState<AggregateAdditionState>(() => snapshot?.rowAddition ?? {});
+  const restoreIdentity =
+    snapshot?.directWrite && snapshot.frameId ? snapshot.frameId : snapshot?.revision;
   const [childMetadata, setChildMetadata] = useState<{ key: string; error?: string }>();
   const [childRetry, setChildRetry] = useState(0);
   const [finishRetry, setFinishRetry] = useState(false);
@@ -119,11 +131,11 @@ export function AggregateRowAdditions({
     setState(snapshot?.rowAddition ?? {});
     if (snapshot?.rowAddition?.filterDraft) setFilters(snapshot.rowAddition.filterDraft);
     if (!snapshot?.rowAddition?.draft) setError('');
-  }, [snapshot?.revision, snapshot?.rowAddition]);
+  }, [restoreIdentity, snapshot?.rowAddition]);
   useEffect(() => {
     setSelected([]);
     setError('');
-  }, [snapshot?.revision, snapshot?.rowAddition?.offerId]);
+  }, [restoreIdentity, snapshot?.rowAddition?.offerId]);
   const childId = state.child?.id;
   const childStatus = state.child?.status;
   const childStep = state.child?.pending?.stepId;
@@ -201,30 +213,55 @@ export function AggregateRowAdditions({
         renderScope.role === 'runtime' &&
         !retainedRequest &&
         ['call', 'prompt'].includes(operation.action);
-      const next = guardedCall
-        ? await detached.start(async (signal, attemptId) =>
-            readResponse(
-              await route.$post(
-                { param: { id, functionId: fn.id }, json: input },
-                {
-                  init: {
-                    signal,
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'X-Xtea-Detached-Request': attemptId,
-                    },
-                  },
+      const frameId = snapshot.directWrite ? snapshot.frameId : undefined;
+      const headers = frameId
+        ? {
+            ...aggregateFrameHeaders(frameId),
+            ...workspaceAttemptHeaders('Aggregate', crypto.randomUUID()),
+          }
+        : {};
+      async function send(
+        signal?: AbortSignal,
+        detachedAttempt?: string,
+      ): Promise<AggregateAdditionState> {
+        const response = await route.$post(
+          { param: { id, functionId: fn.id }, json: input },
+          {
+            headers,
+            ...(signal && {
+              init: {
+                signal,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...headers,
+                  'X-Xtea-Detached-Request': detachedAttempt!,
                 },
-              ),
-            ),
+              },
+            }),
+          },
+        );
+        if (frameId && response.status === 409) {
+          const data = await response.clone().json();
+          const child = (data as AggregateAdditionState | undefined)?.child;
+          if (
+            validRuntimeStartResponse(child, child?.functionId ?? '') &&
+            child.aggregateOwner?.functionId === fn.id &&
+            checkpointConflict(child.checkpointConflict)
           )
-        : retainedRequest
-          ? await retainedRequest(input)
-          : await readResponse(
-              await route.$post({ param: { id, functionId: fn.id }, json: input }),
-            );
+            return { child };
+        }
+        return readResponse(response);
+      }
+      const next = retainedRequest
+        ? await retainedRequest(input)
+        : guardedCall
+          ? await detached.start(send)
+          : await send();
       if (!next || (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()))
         return;
+      if (!next.child && !next.returnTo && ['finish', 'select'].includes(operation.action))
+        await onOfferAdvance?.();
+      if (renderScope.role === 'runtime' && !retainedRequest && !detached.isMounted()) return;
       if (next.child && renderScope.role === 'runtime') {
         if (['call', 'prompt'].includes(operation.action)) freshChild.current = next.child.id;
         if (!guardedCall) onChildStarted?.();
@@ -465,9 +502,14 @@ export function AggregateRowAdditions({
                     defaults={state.page?.filterDefaults}
                     choices={state.page?.fieldChoices}
                     promptLists={state.page?.filterPromptLists}
-                    promptsDisabled={renderScope.role !== 'runtime' || busy || !!state.child}
+                    promptsDisabled={
+                      (renderScope.role !== 'runtime' &&
+                        !(snapshot?.directWrite && snapshot.frameId)) ||
+                      busy ||
+                      !!state.child
+                    }
                     onPrompt={
-                      renderScope.role === 'runtime'
+                      renderScope.role === 'runtime' || (snapshot?.directWrite && snapshot.frameId)
                         ? (source, values) => {
                             void send({
                               action: 'prompt',
