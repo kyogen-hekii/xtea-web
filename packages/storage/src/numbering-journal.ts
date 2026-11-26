@@ -1087,10 +1087,7 @@ export function mirrorWorkspaceReservation(
       events.some((event) => isRecordEvent(event) !== (kind === 'system-variant')))
   )
     failure('採番の基準が変更されました。');
-  const expected = new Map<
-    string,
-    { record: boolean; state: NumberState | RecordState }
-  >();
+  const expected = new Map<string, { record: boolean; state: NumberState | RecordState }>();
   for (const event of events) {
     const { document, table, recordKey } = event.target;
     const version = (db: DatabaseSync) =>

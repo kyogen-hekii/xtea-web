@@ -1608,10 +1608,16 @@ export class BorrowedXf000Execution {
       throw unportedBorrow(fn.type + ' mixed or unregistered frame');
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
-    const timerWrites = parent?.timerWrites
+    const timerWrites: BorrowedTimerWrites | undefined = parent?.timerWrites
       ? { dirty: false, parent: parent.timerWrites, state: parent.timerWrites.state }
       : timer && timer.kind !== 'none'
-        ? { dirty: false, state: { markers: new Set(), snapshots: new Set() } }
+        ? {
+            dirty: false,
+            state: {
+              markers: new Set<BorrowedTimerWrites>(),
+              snapshots: new Set<BorrowedTimerSnapshot>(),
+            },
+          }
         : undefined;
     if (timerWrites) timerWrites.state.markers.add(timerWrites);
     // 4c owns the live CHECK lane; it does not admit another modal owner.
@@ -2022,8 +2028,7 @@ export class BorrowedXf000Execution {
     const state = frame.timerWrites?.state;
     if (!state) return;
     for (const marker of state.markers) marker.dirty = false;
-    for (const snapshot of state.snapshots)
-      if (snapshot.active) snapshot.markers.clear();
+    for (const snapshot of state.snapshots) if (snapshot.active) snapshot.markers.clear();
   }
 
   #assertCommitView(view: DatabaseSync) {

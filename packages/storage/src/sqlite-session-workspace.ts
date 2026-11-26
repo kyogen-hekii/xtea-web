@@ -193,8 +193,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     const before = workspaceReservationCheckpoint(image.base);
     const through = workspaceReservationCheckpoint(db);
     if (through === before) return;
-    if (through < before)
-      throw new StorageError('独立確定: 採番の基準が変更されました。', 409);
+    if (through < before) throw new StorageError('独立確定: 採番の基準が変更されました。', 409);
     registerQueryFunctions(db);
     try {
       image.validate(db);

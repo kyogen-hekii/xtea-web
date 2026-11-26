@@ -702,7 +702,9 @@ test('R02 C4.3: a child shared rewind clears parent tick writes but preserves th
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
   await expect(f.console.getByRole('alert')).toBeHidden();
   await expect(f.console.getByRole('log')).toContainText('shared rewind completed');
-  await expect(f.console.getByRole('button', { name: 'コンソール終了', exact: true })).toBeEnabled();
+  await expect(
+    f.console.getByRole('button', { name: 'コンソール終了', exact: true }),
+  ).toBeEnabled();
   await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
   const rows = await readRecords(
     page,
@@ -729,7 +731,9 @@ test('R02 C5.3: cancelling a record child discards its scope writes without dirt
     (model) => {
       model.child.table = model.table.id;
       const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
-      edit.buttons = [{ caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 }];
+      edit.buttons = [
+        { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
+      ];
     },
   );
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
@@ -753,7 +757,9 @@ test('R02 C5.3: cancelling a record child discards its scope writes without dirt
   expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
 });
 
-test('R02 C5.3: cancelling a record child preserves pending parent tick effects', async ({ page }) => {
+test('R02 C5.3: cancelling a record child preserves pending parent tick effects', async ({
+  page,
+}) => {
   const f = await project(
     page,
     'NOW',
@@ -768,7 +774,9 @@ test('R02 C5.3: cancelling a record child preserves pending parent tick effects'
     (model) => {
       model.child.table = model.table.id;
       const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
-      edit.buttons = [{ caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 }];
+      edit.buttons = [
+        { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
+      ];
     },
   );
   await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
