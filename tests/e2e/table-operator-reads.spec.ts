@@ -391,8 +391,7 @@ test('public TableOperator continues after raw and replay rejections across star
   sessionWriter.fields = [];
   sessionWriter.columns = [];
   sessionWriter.filters = [];
-  const sessionWriterCommit =
-    process.env.XTEA_S12_FORCE_HOST === '1' ? '' : 'instance.commit();';
+  const sessionWriterCommit = process.env.XTEA_S12_FORCE_HOST === '1' ? '' : 'instance.commit();';
   sessionWriter.scripts = [
     {
       id: 'session-write',

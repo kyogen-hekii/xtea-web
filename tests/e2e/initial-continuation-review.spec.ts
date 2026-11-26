@@ -242,9 +242,7 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
     const initialListingStart =
-      workspaceInitialListing &&
-      request.method() === 'POST' &&
-      path.endsWith('/start');
+      workspaceInitialListing && request.method() === 'POST' && path.endsWith('/start');
     if (isRetainedQuery(request) || initialListingStart) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');

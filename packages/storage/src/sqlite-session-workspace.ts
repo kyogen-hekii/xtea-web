@@ -9,7 +9,7 @@ import {
   preflightWorkspaceReservation,
   preflightWorkspaceSystemVariant,
 } from './numbering-journal';
-import { physicalTable } from './application-store';
+import { assertMainWrite, physicalTable } from './application-store';
 import { setSystemVariant } from './application-system-variants';
 import { registerQueryFunctions } from './application-sql';
 import { readSqlContext } from './sql-compatibility-context';
@@ -352,6 +352,10 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const document = applicationFor(db, state.identity);
       bindCredentialSqlPolicy(db, document, state.runtime);
       const table = document.attributes.VariantsTable ?? '';
+      const tableDefinition = document.tables.find((item) => item.id === table);
+      if (tableDefinition)
+        for (const connection of [db, image.base, image.local])
+          assertMainWrite(connection, document.id, tableDefinition, 'VariantsTable');
       image.assertReservationTarget(db, table);
       const before = preflightWorkspaceSystemVariant(db, [image.base, image.local], {
         kind: 'system-variant',

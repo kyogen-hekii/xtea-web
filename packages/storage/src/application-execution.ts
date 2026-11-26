@@ -5736,7 +5736,17 @@ export class BorrowedXf000Execution {
             // A regular XF000 carries only its registered serializer scope.
             if (frame.depth !== 0 || coordinator.activeScopeDepth(frame.owner) !== 1)
               throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
-            return wire(this.#options.setSystemVariant(args[0], args[1]));
+            try {
+              return wire(this.#options.setSystemVariant(args[0], args[1]));
+            } catch (error) {
+              if (
+                remoteControls.has(name) &&
+                !isTerminalHostError(error) &&
+                error instanceof ReadOnlySubDbWrite
+              )
+                return { error: vm.newError(error.message) };
+              throw error;
+            }
           }
           if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();
