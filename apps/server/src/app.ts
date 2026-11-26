@@ -1397,7 +1397,7 @@ export function createApp(
                 c.req.param('executionId'),
               )
             ).execution
-          : await store.awaitExecutionState(
+          : await store.awaitOwnerExecutionState(
               c.req.param('id'),
               c.req.param('executionId'),
               c.get('runtimeClient'),
@@ -1678,9 +1678,25 @@ export function createApp(
         );
       },
     )
-    .delete('/api/projects/:id/execute/session', jsonBody(z.object({}).strict()), async (c) => {
-      return c.json(await store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
-    })
+    .delete(
+      '/api/projects/:id/execute/session',
+      jsonBody(
+        store.sessionWorkspaceRootsEnabled
+          ? z.object({ discard: z.literal(true).optional() }).strict()
+          : z.object({}).strict(),
+      ),
+      async (c) => {
+        const input = c.req.valid('json');
+        if ('discard' in input && input.discard) {
+          if (c.get('principal').role !== 'owner')
+            return c.json({ error: 'この操作は許可されていません。' }, 403);
+          return c.json(
+            await store.discardApplicationSession(c.req.param('id'), c.get('runtimeClient')),
+          );
+        }
+        return c.json(await store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
+      },
+    )
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
       if (store.sessionWorkspaceRootsEnabled) {
         const { project, client, fn, authorize } = workspaceAggregate(c);

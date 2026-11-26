@@ -503,9 +503,34 @@ for (const kind of transactionReportKinds) {
         NIL: null,
         OBJECT: { value: 2 },
       });
-      expect(state.result.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+      if (
+        kind === 'XF390-modern' &&
+        invocation === 'instance' &&
+        process.env.XTEA_S12_FORCE_HOST === '1'
+      ) {
+        // XF390.java:1179–1186 catches the BR failure without setting isClosing;
+        // execute :179–186 still browses its PDF and :594–599 puts FILE_NAME.
+        const { FILE_NAME, OUTPUT_ID } = state.result.FAILED_REPORT;
+        expect(FILE_NAME).toMatch(/^report-.*\.pdf$/);
+        expect(OUTPUT_ID).toEqual(expect.any(String));
+        expect(state.outputs).toContainEqual(
+          expect.objectContaining({ id: OUTPUT_ID, name: FILE_NAME }),
+        );
+        const failedPdf = await page.request.get(
+          base + '/execute/runs/' + state.id + '/outputs/' + OUTPUT_ID,
+        );
+        expect(failedPdf.status()).toBe(200);
+        expect(
+          Buffer.from(await failedPdf.body())
+            .subarray(0, 5)
+            .toString(),
+        ).toBe('%PDF-');
+        expect(state.outputs).toHaveLength(2);
+      } else {
+        expect(state.result.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+        expect(state.outputs).toHaveLength(1);
+      }
       expect(state.commits).toBe(1);
-      expect(state.outputs).toHaveLength(1);
       await settled(page);
       expect(rows()).toEqual(before);
       const notes = (

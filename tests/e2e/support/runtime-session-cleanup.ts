@@ -412,10 +412,11 @@ export class RuntimeSessionCleanup {
       for (const owner of owners)
         await attempt(async () => {
           await check(
-            await api.delete(
-              owner.origin + '/api/projects/' + owner.project + '/execute/session',
-              options(owner),
-            ),
+            await api.delete(owner.origin + '/api/projects/' + owner.project + '/execute/session', {
+              ...options(owner),
+              // Test teardown is a discard, never the switched business End checkpoint.
+              data: process.env.XTEA_S12_FORCE_HOST === '1' ? { discard: true } : {},
+            }),
             'session cleanup',
             owner,
           );
