@@ -3425,7 +3425,9 @@ export class RecordInvocation {
         undefined,
         operation === 'create'
           ? {
-              reserveNumbers: this.retained?.reserveNumbers,
+              reserveNumbers: table.fields.some((field) => !field.virtual && autoNumberId(field))
+                ? this.retained?.reserveNumbers
+                : undefined,
               assignGenerated: (generated) => {
                 const sources = this.choiceSources;
                 const choices = Object.entries(generated).filter(([id]) =>
