@@ -90,9 +90,10 @@ OFF-control fixture and remains OFF.
 | Assigned T4 rows 280–281, baseline | ON, `--workers=1` | 2 failed: row 280 at line 154 (`child 1` missing); row 281 at line 208 (`row1 updated` missing). 0 guard hits. Log: `.orchestration/s12e-retained/group-c2-continuation-on.log`. |
 | Assigned T4 rows 280–281, direct-close experiment | ON, `--workers=1` | Build passed (302 files); 2 failed. The start returned a completed root with generic return text rather than the child continuation. Logs: `.orchestration/s12e-retained/group-c3-build.log`, `.orchestration/s12e-retained/group-c3-continuation-on.log`. |
 | Assigned T4 rows 280–281, retained auto-selection experiment | ON, `--workers=1` | Build passed (302 files); 2 failed. Row 280 still fails at line 154; row 281 now renders `row1 updated` but fails line 209 because `queries` is 1, expected 2. 0 guard hits. Logs: `.orchestration/s12e-retained/group-c4-build.log`, `.orchestration/s12e-retained/group-c4-continuation-on.log`. |
+| Remaining assigned T4/T1 browser baseline | ON, `--workers=1` | 153 tests selected across 37 specs; 80 outcomes currently emitted. Two guard events observed (`XF300 checklist`, `XF300 dialog`); the full test result and per-row classifications are pending. Log: `.orchestration/s12e-retained/step1-assigned-browser-on.log`; guard log: `.orchestration/s12e-retained/step1-assigned-browser-on-guards.jsonl`. |
 | `npm run check` | OFF/default | Pending. |
 
-Checkpoint `24382c69` is pushed to `origin/devin/s12e-retained`. The force
-override is currently local and uncommitted. T4 rows 29–31 and 33–34 are closed;
-rows 146–147 and 280–281 still fail; the other 48 open T4 rows and all 105
-assigned T1 rows remain to be reproduced or completed.
+Checkpoint `f6407a36` is pushed to `origin/devin/s12e-retained`. The force
+override is removed before this checkpoint. T4 rows 29–31 and 33–34 are closed;
+rows 146–147 and 280–281 still fail. The remaining 153 assigned T4/T1 browser
+cases are in the forced-ON baseline; final row counts are pending its completion.
