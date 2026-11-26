@@ -1703,9 +1703,10 @@ export function classifyTableOperatorConstruction(
   db: DatabaseSync,
   document: ModelDocument,
   request: TableOperatorConstructionRequest,
+  options?: { logicalReadIds: true },
 ): TableOperatorConstruction {
   const { receiver, form } = request;
-  const construct = () => classifyNativeConstruction(document, receiver, form);
+  const construct = () => classifyNativeConstruction(document, receiver, form, options);
   try {
     if (request.orderByLength !== undefined)
       operatorInputLimit('setOrderBy', request.orderByLength);
@@ -1728,6 +1729,7 @@ function classifyNativeConstruction(
   document: ModelDocument,
   receiver: TableOperatorConstructionReceiver,
   form: TableOperatorConstructionForm,
+  options?: { logicalReadIds: true },
 ): TableOperatorConstruction {
   // The named operation is stored verbatim; a verified replay is never
   // reclassified from text. Java's extraction is used only for native binding.
@@ -1753,7 +1755,18 @@ function classifyNativeConstruction(
       reason: 'unrecognized-statement',
       diagnostic: `'null' is invalid to get Table-Operator.`,
     };
-  const table = resolveConstructionTable(document, binding.tableId);
+  // Use the public raw-read compiler's folded logical lookup when the host
+  // requests it. No physical alias, named or replay grant, and no fallback
+  // for malformed extraction or ambiguous definition IDs.
+  const folded =
+    options?.logicalReadIds &&
+    form.kind === 'sql' &&
+    (binding.operation === 'SELECT' || binding.operation === 'COUNT')
+      ? document.tables.filter(({ id }) => id.toUpperCase() === binding.tableId.toUpperCase())
+      : [];
+  const table =
+    resolveConstructionTable(document, binding.tableId) ??
+    (folded.length === 1 ? folded[0] : undefined);
   return table
     ? finishConstruction(receiver, binding.operation, table, document)
     : {

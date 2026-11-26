@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { ProjectStore } from '@xtea/storage';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { startHostSmtp } from '../../../tests/fixtures/host-smtp-fixture';
-import { loginOwner } from '../../../tests/fixtures/owner-auth';
+import { loginOwner, logoutOwner } from '../../../tests/fixtures/owner-auth';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import { setupOwner, createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
@@ -75,9 +75,7 @@ test('a revoked owner with a held policy body cannot widen the policy; cross-ori
       } as RequestInit & { duplex: 'half' }),
     );
     await consumed;
-    expect(
-      (await app.request(origin + '/api/auth/logout', request('POST', owner.cookie, {}))).status,
-    ).toBe(200);
+    expect((await logoutOwner(app, owner)).status).toBe(200);
     release();
     expect((await pending).status).toBe(401);
     expect(store.hostAccess.read(id)).toMatchObject({

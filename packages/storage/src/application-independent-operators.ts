@@ -52,6 +52,7 @@ export function createIndependentOperators(
     owner: () => TransactionOwner | 'startup',
     authorize: () => void,
     authorizePersistence = authorize,
+    startupReadIds?: { logicalReadIds: true },
   ) => {
     const inspect = <T>(run: (db: DatabaseSync, document: ModelDocument) => T) => {
       authorize();
@@ -73,10 +74,12 @@ export function createIndependentOperators(
       },
       construct: (form: Form) =>
         inspect((db, document) => {
-          const construction = classifyTableOperatorConstruction(db, document, {
-            receiver: 'session',
-            form,
-          });
+          const construction = classifyTableOperatorConstruction(
+            db,
+            document,
+            { receiver: 'session', form },
+            startupReadIds,
+          );
           if (construction.outcome === 'refusal') throw terminalHostError(construction.error);
           return construction.outcome === 'constructed' ? construction : null;
         }),

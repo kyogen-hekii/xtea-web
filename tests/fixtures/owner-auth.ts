@@ -19,7 +19,8 @@ async function login(
   const cookie = response.headers.get('set-cookie')?.split(';')[0];
   if (!cookie?.startsWith('xtea-auth='))
     throw new Error('Test owner login did not issue a cookie.');
-  return { cookie, headers: { cookie, origin } };
+  const { ownerLogoutLifetime } = (await response.json()) as { ownerLogoutLifetime?: string };
+  return { cookie, headers: { cookie, origin }, ownerLogoutLifetime };
 }
 
 /** Unit-side helper: obtains a real cookie through the public login route. */
@@ -30,6 +31,24 @@ export function loginOwner(
   origin = 'http://localhost',
 ) {
   return login(async (url, init) => app.request(url, init), id, password, origin);
+}
+
+/** Send the actual lifetime from login, without weakening switched logout admission. */
+export function logoutOwner(
+  app: Pick<AppType, 'request'>,
+  owner: Awaited<ReturnType<typeof loginOwner>>,
+) {
+  return app.request(owner.headers.origin + '/api/auth/logout', {
+    method: 'POST',
+    headers: {
+      ...owner.headers,
+      'content-type': 'application/json',
+      ...(owner.ownerLogoutLifetime
+        ? { 'x-xtea-owner-logout-lifetime': owner.ownerLogoutLifetime }
+        : {}),
+    },
+    body: '{}',
+  });
 }
 
 // Unit fixtures provision only their own isolated roots. Passwords exist only in

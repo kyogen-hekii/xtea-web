@@ -1792,7 +1792,12 @@ export class ProjectStore {
                 const lifecycle = new SessionLoginScriptLifecycle(
                   loginDb,
                   active.document,
-                  registration.independent(() => origin, check),
+                  registration.independent(
+                    () => origin,
+                    check,
+                    check,
+                    identity.runtime ? undefined : { logicalReadIds: true },
+                  ),
                 );
                 registration.login = {
                   lifecycle,

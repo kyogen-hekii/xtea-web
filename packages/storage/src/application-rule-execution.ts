@@ -4013,6 +4013,7 @@ export function withOwnedReadRules<T, Prepared>(
       if (signal.origin === 'native-catch') log(signal.error.message);
     };
     let realWriteTurn = false;
+    let rowPreviewTurn = false;
     let statementRollbackClose = false;
     const main = new OwnerClose(
       fn.type,
@@ -4106,18 +4107,37 @@ export function withOwnedReadRules<T, Prepared>(
       },
     );
     const independent = retainXf310 && ownership.workspace?.independent;
-    if (independent)
+    if (independent) {
+      const assertWriteTurn = () => {
+        authorize(functionId);
+        if (!realWriteTurn)
+          throw terminalHostError(
+            new Error('Independent Session writes are prohibited during row preview.'),
+          );
+      };
+      const admission = independent(
+        () => owner,
+        () => authorize(functionId),
+        assertWriteTurn,
+      );
       rules.bindIndependentOperators(
-        independent(
-          () => owner,
-          () => authorize(functionId),
-        ),
+        {
+          ...admission,
+          execute: (id, command, notice) => {
+            // The retained row preview may read the independent committed
+            // image and deliver a statement notice, but must never persist it.
+            if (rowPreviewTurn && !/^(select|count)$/i.test(command.input.operation))
+              assertWriteTurn();
+            return admission.execute(id, command, notice);
+          },
+        },
         (text) => {
           log(text);
           ownership.workspace?.notice?.(text);
         },
-        () => realWriteTurn,
+        () => realWriteTurn || rowPreviewTurn,
       );
+    }
     rules.onGeneratedReadFailure = log;
     if (sublist) rules.setBatchEditing(true);
     const closedValue = (): SyncReadClosed => {
@@ -4173,12 +4193,12 @@ export function withOwnedReadRules<T, Prepared>(
         }
         try {
           const decision = (() => {
-            previewTurn = lane === 'preview';
+            rowPreviewTurn = previewTurn = lane === 'preview';
             realWriteTurn = !previewTurn;
             try {
               return run(input);
             } finally {
-              previewTurn = false;
+              rowPreviewTurn = previewTurn = false;
               realWriteTurn = false;
             }
           })();
