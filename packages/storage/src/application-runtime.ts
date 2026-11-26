@@ -3653,17 +3653,18 @@ export class RecordInvocation {
           const value = String(state.value ?? '');
           if (!value) internal = '';
           else {
-            const input = javaNumericInput.parseDouble(value);
+            let input: number;
+            try {
+              input = javaNumericInput.parseDouble(value);
+            } catch (error) {
+              if (!(error instanceof SyntaxError)) throw error;
+              input = 0;
+            }
             internal = !Number.isFinite(input)
               ? undefined
               : field.scale < 0 || field.scale > 9
                 ? ''
-                : nativeTextFieldInternalValue(input, {
-                    type: 'FLOAT',
-                    size: field.size,
-                    scale: field.scale,
-                    options,
-                  });
+                : state.valueListBackingText ?? '';
           }
         } else internal = String(state.value ?? '');
       } else if (kind === 'choice') {

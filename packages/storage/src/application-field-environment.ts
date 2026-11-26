@@ -482,7 +482,16 @@ export const fieldEnvironment = `
       if(this.kind!=='screen' || this.valueList===null || this.getBasicType()!=='FLOAT' || this.raw==null || this.raw==='') {
         this.valueListBackingText=null;
       } else if(scale<0 || scale>9) this.valueListBackingText='';
-      else this.valueListBackingText=Number.isFinite(Number(this.raw)) ? __reportNumericText(this.raw,scale,true) : null;
+      else {
+        let input;
+        try { input=__javaNumeric.parseDouble(String(this.raw)); }
+        catch(error) { if(!(error instanceof SyntaxError)) throw error;input=0; }
+        if(!Number.isFinite(input)) this.valueListBackingText=null;
+        else {
+          const text=__reportNumericText(input,scale,true);
+          this.valueListBackingText=this.getTypeOptionList().includes('ZIPNO') ? __javaNumeric.textFieldNumber(text,true) : text;
+        }
+      }
     }
     // XF290:1228 uses editable setters, but its public numeric getters (:1287)
     // throw on invalid components rather than XF200's catch-and-zero. The
@@ -1022,6 +1031,7 @@ export const fieldEnvironment = `
         }
       }
       this.raw=value===undefined ? null : value;
+      this.refreshValueListBackingText();
     }
     toJSON() {
       if(this.isClob() && (this.ruleAssigned || this.kind==='evaluator')) this.raw=this.evaluatorTransfer();
@@ -1041,7 +1051,7 @@ export const fieldEnvironment = `
         // Script getWarning() has a batch resource prefix even when empty; UI state is raw.
         warning:__arrayIncludes(['column','static-header'],this.kind)?'':this.warning,editable:this.isEditable(),enabled:this.isEnabled(),color:this.color,
         // Candidate getter null is not permission to remove actual UI choices.
-        valueList:this.candidateReplacement?this.valueList:this.getValueList(),
+        valueList:this.candidateReplacement?this.valueList:this.getValueList(),valueListBackingText:this.valueListBackingText,
         ...(this.recordListCandidates!==null?{recordListCandidates:this.recordListCandidates}:{}),
         ...(this.promptCode && String(this.definition.attributes.TypeOptions??'').includes('KUBUN')?{promptCode:this.promptCodeValue??this.raw??''}:{})};
     }

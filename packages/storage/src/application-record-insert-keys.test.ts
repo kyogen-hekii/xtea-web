@@ -2713,6 +2713,141 @@ if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('FLOAT dynamic-list getter did n
 );
 
 test.each([false, true])(
+  'U7 row 7 follow-up: dynamic FLOAT backing refreshes after load (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U7FloatLoadBacking' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('FLOAT_AMOUNT', 'Float amount', 'DOUBLE', 18, false, 2),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `T_FLOAT_AMOUNT.setValueList(['1.236','2.345']);T_FLOAT_AMOUNT.setValue('1.236');
+if(T_FLOAT_AMOUNT.getValue()!==1.24)throw Error('initial dynamic FLOAT getter mismatch');
+T_FLOAT_AMOUNT.load('2.345',false);
+if(T_FLOAT_AMOUNT.getValue()!==2.35)throw Error('dynamic FLOAT backing was stale after load');
+T_FLOAT_AMOUNT.setValue('1.236');`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_FLOAT_AMOUNT',T_FLOAT_AMOUNT.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;FLOAT_AMOUNT';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.FLOAT_AMOUNT': '1.236' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ FLOAT_AMOUNT: 1.24, AC_FLOAT_AMOUNT: 1.24 });
+      expect(Number(h.rows('T')[0]!.FLOAT_AMOUNT)).toBe(1.236);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 7 follow-up: lowercase exponent and ZIPNO share component backing conversion (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
+  async (imported) => {
+    const h = createHarness('U7FloatComponentFormatting' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const exponent = makeField('FLOAT_EXPONENT', 'Float exponent', 'DOUBLE', 18, true, 2);
+      exponent.virtual = true;
+      exponent.attributes.TypeOptions = 'VIRTUAL';
+      const zipno = makeField('FLOAT_ZIPNO', 'Float ZIPNO', 'DOUBLE', 18, true, 2);
+      zipno.virtual = true;
+      zipno.attributes.TypeOptions = 'VIRTUAL,ZIPNO';
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        exponent,
+        zipno,
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `T_FLOAT_EXPONENT.setValueList(['1e3','0']);T_FLOAT_EXPONENT.setValue('1e3');
+T_FLOAT_ZIPNO.setValueList(['1234567','0']);T_FLOAT_ZIPNO.setValue('1234567');
+if(T_FLOAT_EXPONENT.getValue()!==13)throw Error('FLOAT exponent getter mismatch: '+T_FLOAT_EXPONENT.getValue());
+if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FLOAT_ZIPNO.getValue());`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_FLOAT_EXPONENT',T_FLOAT_EXPONENT.getValue());instance.returnMap.put('AC_FLOAT_ZIPNO',T_FLOAT_ZIPNO.getValue());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;FLOAT_EXPONENT;FLOAT_ZIPNO';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ FLOAT_EXPONENT: 13, AC_FLOAT_EXPONENT: 13 });
+      expect(done.result?.FLOAT_ZIPNO).toBe(done.result?.AC_FLOAT_ZIPNO);
+      expect(done.result?.FLOAT_ZIPNO).toBe(0);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 7: virtual NBSP FLOAT VALUES choice uses the native getter zero fallback (imported=%s; XFUtility.java:179–209,302–355,5067–5084,5144–5194)',
+  async (imported) => {
+    const nbsp = '\u00a0';
+    const h = createHarness('U7VirtualNbspFloat' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const value = makeField('FLOAT_NBSP', 'Float NBSP', 'DOUBLE', 18, true, 2);
+      value.virtual = true;
+      value.attributes.TypeOptions = `VIRTUAL,VALUES(${nbsp})`;
+      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), value];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `T_FLOAT_NBSP.setValue(${JSON.stringify(nbsp)});if(T_FLOAT_NBSP.getValue()!==0)throw Error('Virtual NBSP FLOAT getter did not use the native zero fallback.');`,
+        ),
+        script(
+          'ac',
+          'AC',
+          `instance.returnMap.put('AC_FLOAT_NBSP',T_FLOAT_NBSP.getValue());`,
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;FLOAT_NBSP';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1', 'T.FLOAT_NBSP': nbsp },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({ FLOAT_NBSP: 0, AC_FLOAT_NBSP: 0 });
+      expect(h.rows('T')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 8: an out-of-window FYEAR browser value uses the native blank-item setter (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
   async (imported) => {
     const h = createHarness('U7FYearHttp' + imported, imported, (doc) => {

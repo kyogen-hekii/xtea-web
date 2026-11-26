@@ -168,6 +168,7 @@ type FieldState = {
   visible?: boolean;
   color: string;
   valueList: string[] | null;
+  valueListBackingText: string | null;
   recordListCandidates?: { label: string; key: RecordValues }[] | null;
   promptCode?: string | null;
 };
