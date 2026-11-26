@@ -440,9 +440,10 @@ test('public TableOperator continues after raw and replay rejections across star
   } finally {
     fixtureDb.close();
   }
-  const start = async (fn: string, parameters = {}) => {
+  const start = async (fn: string, parameters = {}, tab?: string) => {
     const response = await page.request.post(base + '/execute/' + fn + '/start', {
       data: { requestId: randomUUID(), parameters, definitionRevision: 1 },
+      ...(tab ? { headers: { 'X-Xtea-Tab': tab } } : {}),
     });
     expect(response.ok(), await response.text()).toBe(true);
     return (await response.json()) as ExecutionState;
@@ -511,6 +512,20 @@ test('public TableOperator continues after raw and replay rejections across star
     error: expect.stringContaining('文字列の集合演算'),
   });
   expect(d16.logs).toEqual([]);
+  const workspaceEffects = () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return {
+        business: db.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+        receipts: db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all(),
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const beforeHostFault = workspaceEffects();
   const auditDb = new DatabaseSync(dbPath);
   try {
     auditDb.exec(`CREATE TRIGGER broken_audit BEFORE INSERT ON xtea_app_history
@@ -525,6 +540,7 @@ test('public TableOperator continues after raw and replay rejections across star
     error: expect.stringContaining('audit unavailable'),
   });
   expect(hostFault.logs).toEqual([]);
+  expect(workspaceEffects()).toEqual(beforeHostFault);
   const url = base + '/execute';
   expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({ entries: [] });
   const record = await page.request.post(url + '/' + f.document.id + '_Edit/record', {
@@ -557,6 +573,43 @@ test('public TableOperator continues after raw and replay rejections across star
     ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }, { record_key: '["9"]' }]);
   } finally {
     db.close();
+  }
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const triggerDb = new DatabaseSync(dbPath);
+    try {
+      triggerDb.exec('DROP TRIGGER broken_audit');
+      triggerDb.exec(`CREATE TRIGGER trigger_originated_write AFTER INSERT ON xtea_app_history
+        BEGIN UPDATE ${physical} SET "COUNT"=999 WHERE ID=1; END`);
+    } finally {
+      triggerDb.close();
+    }
+    const beforeTriggerWrite = workspaceEffects();
+    const triggerWrite = await start(f.child.id, {}, randomUUID());
+    expect(triggerWrite).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('not authorized'),
+    });
+    expect(workspaceEffects()).toEqual(beforeTriggerWrite);
+
+    const successDb = new DatabaseSync(dbPath);
+    try {
+      successDb.exec('DROP TRIGGER trigger_originated_write');
+      successDb.exec(
+        'CREATE TRIGGER successful_audit AFTER INSERT ON xtea_app_history BEGIN SELECT 1; END',
+      );
+    } finally {
+      successDb.close();
+    }
+    const beforeSuccessfulAppend = workspaceEffects();
+    const successfulAppend = await start(f.child.id, {}, randomUUID());
+    const afterSuccessfulAppend = workspaceEffects();
+    expect(successfulAppend).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('Unsupported workspace merge schema for xtea_app_history'),
+    });
+    expect(afterSuccessfulAppend).toEqual(beforeSuccessfulAppend);
   }
 });
 
