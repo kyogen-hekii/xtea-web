@@ -130,6 +130,13 @@ export function nativeXf200FieldSources(
   const add = (source: string) => {
     if (source.includes('.') && !sources.includes(source)) sources.push(source);
   };
+  for (const fieldId of (fn.attributes.KeyFields ?? '')
+    .split(';')
+    .map((field) => field.trim())
+    .filter(Boolean))
+    add(table.id + '.' + fieldId);
+  for (const key of table.keys.filter((key) => key.type === 'SK'))
+    for (const fieldId of key.fields) add(table.id + '.' + fieldId);
   for (const field of fn.fields) add(field.source);
   for (const field of fn.fields) {
     let exchange = nativeOptionValue(field.options, 'PROMPT_CALL');

@@ -12,7 +12,11 @@ import {
   nativeXf200FieldSources,
   type ModelDocument,
 } from '@xtea/model';
-import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { ProjectStore } from './index';
 import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier } from './application-store';
@@ -117,6 +121,18 @@ function scriptOnlyByteaDocument(imported: boolean, referenceField = 'EXT'): Mod
   return document;
 }
 
+function importDocument(document: ModelDocument): ModelDocument {
+  const xml = exportRuntimeFunctionsXml(document);
+  const { bundle, sources } = importLegacyFiles({
+    name: document.name,
+    files: [{ name: `${document.id}.xeaf`, base64: Buffer.from(xml).toString('base64') }],
+  });
+  return applicationFromLegacy(
+    bundle,
+    Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+  ).documents[0]!;
+}
+
 test.each([false, true])(
   'script-only BYTEA reference companion precedes the primary fallback (authored/imported=%s; XF200.java:731–817; XFUtility.java:438–520)',
   (imported) => {
@@ -127,6 +143,31 @@ test.each([false, true])(
     expect(sources.indexOf('R.EXT')).toBeGreaterThanOrEqual(0);
     expect(sources.indexOf('R.EXT')).toBeLessThan(sources.indexOf('TASKS.EXT'));
     expect(nativeXf200ByteaCompanionSource(document, fn, table, 'EXT')).toBe('R.EXT');
+  },
+);
+
+test.each([
+  [false, 'function KeyFields'],
+  [true, 'function KeyFields'],
+  [false, 'table SK'],
+  [true, 'table SK'],
+] as const)(
+  'XF200 KeyFields and SK precede script BYTEA companions (%s; %s; XF200.java:715–737,4001–4041)',
+  (imported, priority) => {
+    let document = scriptOnlyByteaDocument(false);
+    const table = document.tables.find((item) => item.id === 'TASKS')!;
+    const fn = document.functions.find((item) => item.id === 'EDIT')!;
+    if (priority === 'function KeyFields') fn.attributes.KeyFields = 'ID;EXT';
+    else table.keys.push({ type: 'SK', fields: ['EXT'] });
+    if (imported) document = importDocument(document);
+    const importedTable = document.tables.find((item) => item.id === 'TASKS')!;
+    const importedFn = document.functions.find((item) => item.id === 'EDIT')!;
+    const sources = nativeXf200FieldSources(document, importedFn, importedTable);
+    expect(sources.indexOf('TASKS.EXT')).toBeGreaterThanOrEqual(0);
+    expect(sources.indexOf('TASKS.EXT')).toBeLessThan(sources.indexOf('R.EXT'));
+    expect(nativeXf200ByteaCompanionSource(document, importedFn, importedTable, 'EXT')).toBe(
+      'TASKS.EXT',
+    );
   },
 );
 
