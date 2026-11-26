@@ -158,12 +158,27 @@ const isReply = (response: Response, action: string) =>
   response.request().postDataJSON().action === action;
 const runState = async (page: Page, base: string) =>
   (await (await page.request.get(base + '/execute')).json()).execution;
+const recordObserverTabs = new WeakMap<Page, string>();
+const recordObserverTab = (page: Page) => {
+  const existing = recordObserverTabs.get(page);
+  if (existing) return existing;
+  const created = randomUUID();
+  recordObserverTabs.set(page, created);
+  return created;
+};
 async function records(page: Page, base: string, fn: string) {
   let data: { total: number; records: { values: Record<string, string | null> }[] } | undefined;
   // Ordinary SAVE opens a fresh retained editor; wait for its clean idle boundary, not a race with start.
   await expect
     .poll(async () => {
-      const response = await page.request.get(base + '/execute/' + fn + '/records');
+      const headers =
+        process.env.XTEA_S12_FORCE_HOST === '1'
+          ? { 'x-xtea-tab': recordObserverTab(page) }
+          : undefined;
+      const response = await page.request.get(
+        base + '/execute/' + fn + '/records',
+        headers ? { headers } : undefined,
+      );
       data = await response.json();
       return response.ok();
     })

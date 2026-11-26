@@ -37,10 +37,10 @@ is excluded from every commit.
   added; those targeted runs recorded 0 post-fix guard hits. The retained XF310
   CLOB cases also pass with 0 recorded guard hits. The recorder writes only on
   an unported-guard event.
-- The `application-execution.ts` formatting issue has been corrected in the
-  retained `#selection` guard. `npm run check` now completes: 0 errors and 17
-  warnings across 1,566 files; T4 rows 29–31, 33–34, and 146–147 are closed,
-  while rows 280–281 and other assigned rows remain open.
+- The `application-execution.ts` formatting issue was corrected in the retained
+  `#selection` guard. At merged checkpoint `8787ce09`, `npm run check` completed
+  with 0 errors and 17 warnings across 1,566 files. The final check for the
+  current working changes remains pending until the remaining groups are done.
 
 ## Change → consumer → test impact
 
@@ -53,6 +53,8 @@ is excluded from every commit.
 | Route retained XF100 `ProcessRowIfOnlyOne` detail rows through the auto-selection reply rather than direct list close (incomplete WIP). | `BorrowedXf000Execution.#selection` produces `autoSelection`; `WorkspaceExecution` consumes it through the retained selection/reply dispatcher and invokes `DetailFunction`. | `tests/e2e/initial-continuation-review.spec.ts`: row 280 still fails at line 154 (`child 1` absent); row 281 shows `row1 updated` after this change but fails the query-count assertion (1 received, 2 expected). |
 | Dispatch retained XF300 `dialog` and `checklist` actions through the existing `#scriptDialog` and `#auxiliaryDialog` helpers. | The retained XF300 `RuleExecution.control` runs inside `BorrowedXf000Execution.#header`; `WorkspaceExecution.#present` and `reply()` already admit, park, and resume the same borrowed frame, so the missing dispatch belongs at the owner boundary, not in `/reply`. The legacy `ScriptExecution` route is untouched. | Forced-ON browser cases `check-list.spec.ts` / `XF300 header and detail checklist callers resume in the same browser frame` and `header-execution.spec.ts` / `detail read input resumes the pending search instead of using a separate query connection` pass; each recorded 0 guard hits. `group-e1-browser-on.log` includes the first; `group-e1-xf300-dialog-on.log` includes the second. |
 | Reject changed values for disabled retained record controls and batch-edit controls in `WorkspaceExecution.#present` before resolving the parked wait. | `apps/server/src/app.ts` routes switched runtime replies to the workspace owner; `WorkspaceExecution.reply()` calls the active `#present.send`, while `BorrowedXf000Execution.#subList` previously caught `nav.validate()` failures after the wait resumed and returned a re-offered state (HTTP 200). The validation is now a pure admission check against the offered `RecordDialog.controls` / `BatchDialog.editable` state, so rejected edits do not consume the step or mutate the draft. | Existing refusal assertions in `tests/e2e/field-state.spec.ts` (batch and record replies) and `tests/e2e/r14-record-controls.spec.ts` (protected record replies) remain unchanged. Rebuilt forced-ON focused cases: 9/9 pass, 0 guard hits; containing ON files: 26 executions, 15 pass/11 fail, 4 retained-CHECK guard hits; containing OFF files: 26/26 pass, 0 guard hits; direct OFF consumers: 92/92 pass. |
+| Give forced-ON `detail-row-add.spec.ts` record-count probes a stable observer `X-Xtea-Tab`, while leaving switch-OFF requests unchanged. The probe reads committed rows in a separate Session instead of attempting another borrow from the active aggregate Session. | `apps/server/src/app.ts` derives `runtimeClient` from `X-Xtea-Tab`; the switched `/records` route delegates to the workspace list owner. This is test setup only; application storage admission and record-count assertions are unchanged. | Initial same-tab forced-ON candidate polls returned 409 with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`. Focused candidate cases pass 2/2 ON and 2/2 OFF; the latest full `detail-row-add.spec.ts` after stale-delete repair is 20/21 ON (only row 190 remains) and 21/21 OFF, 0 retries and 0 guard hits. |
+| Remove uncommitted `create` rows locally before routing persisted-row deletion through the retained approval callback. | `ScriptLauncher` offers retained `removalApproval` and its removal callback is unavailable while another reply is busy; `AggregateEditor` is also consumed by `ApplicationRunner`, `HeaderDetailRunner`, and `RuntimeApplicationRunner`. Non-retained callers keep their existing local behavior. | Forced-ON stale-delete cases pass 3/3; the containing `detail-row-add.spec.ts` passes all deletion cases in its 20/21 ON run and 21/21 OFF run. `apps/web/src/AggregateEditor-race.test.tsx` passes 9/9 OFF. All recorded guard counts are zero. |
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
 
 The `application-execution.ts` edit is needed because the retained `/reply`
@@ -88,7 +90,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 437, 441 | Still failing | First failure is `scrollIntoViewIfNeeded`: target page/context/browser closed; exact source/test entry: CSV rows 437 and 441 and broad-run log. |
 | 647 | Still failing | First assertion expected 2 and received 3; exact test and assertion are CSV row 647 and the broad-run log. |
 | 700–701 | Still failing | First failure is `locator.fill`: target page/context/browser closed; exact source/test entries are CSV rows 700–701 and the broad-run log. |
-| 420–435 | Still failing / dependent setup cases pending classification | The next forced-ON rerun included the complete O01 spec, including both G08.1 groups' prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 then failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 then failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases, so rows 420–426 and 429–433 are genuine first-failure candidates; keep their ownership in retained until traced. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
+| 420–435 | Still failing | The forced-ON rerun included the complete O01 spec and prerequisites: 36 O01 test executions, 16 assigned rows, 0 retries. Rows 420–421 first failed with a visible dialog remaining (`getByRole('dialog')`: expected 0, received 1); row 422 timed out selecting `Orders search`; row 423 expected 2 selected-row checkboxes, received 0; row 424 timed out on the authored order button. Row 425 failed the PDF/XLSX `toMatchObject`; row 426 failed the backup/restore `toMatchObject`. Rows 427–428 failed with `ENOENT` for `o01-model-authored-restore.bin` at `tests/e2e/support/o01-model-restore.ts:46`; these are dependent setup fallout, not product failures. Row 429 first failed with a visible dialog remaining; row 430 timed out selecting the `Journey search` row; row 431 timed out on the native order button. Rows 432–433 failed their PDF/backup `toMatchObject`; rows 434–435 failed with `ENOENT` for `o01-model-native-restore.bin` at the same helper. Prerequisites passed before these assigned cases. The exact first failures and setup fallout are recorded above; no reassignment is inferred. Full-run evidence: `.orchestration/s12e-retained/group-e1-browser-on.log`. |
 
 ### T1 rows assigned to “T4 / retained”
 
@@ -99,12 +101,14 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
 | 249 | Still failing | Forced-ON `NULL remains an invocation error, while input cancellation returns normally to the caller` first fails at `tests/e2e/header-key-input.spec.ts:330`: the `プロジェクトの詳細` dialog count is expected 0 after cancel but is 1. The containing OFF run passes this test; leave the retained ON cancellation behavior open, not reassigned. |
 | 209, 629, 633–636, 638–639 | Closed | Retained disabled-control refusal probes in `field-state.spec.ts` and `r14-record-controls.spec.ts` pass forced ON after rebuilt server output; all 9 selected cases (including T4 row 203), 0 retries, 0 guard hits. Exact run: `.orchestration/s12e-retained/group-f-refusal-on-built.log`. |
-| 63, 190, 261, 390–391, 399–400, 521–523, 528, 618–621, 632, 644 | Still failing | First assertion is `expect(locator).toBeVisible()`; exact locator, test title, and source assertion are keyed by physical row ID in CSV and the broad-run log. |
+| 63, 261, 390–391, 399–400, 521–523, 528, 618–621, 632, 644 | Still failing | First assertion is `expect(locator).toBeVisible()`; exact locator, test title, and source assertion are keyed by physical row ID in CSV and the broad-run log. |
 | 105 | Still failing | First assertion is `expect(locator).toBeChecked()`; exact locator/source assertion is CSV row 105 and the broad-run log. |
 | 165, 168–170 | Still failing | First assertion is `expect(received).toContain(expected)`; exact values/source assertion are CSV rows and the broad-run log. |
-| 166, 177–178 | Still failing | First assertion expected locator count 0 and received 1; exact locator/source assertion is keyed by these CSV rows and the broad-run log. |
-| 171–172, 174–176, 179–180, 182–189 | Still failing | `detail-row-add.spec.ts` first fails in `records()` while polling `GET /execute/<function>/records`: `response.ok()` remains false and the poll times out at the `.toBe(true)` assertion (test source lines 168–170; the callers' exact rows are in CSV). No downstream record-count assertion is reached. |
-| 181 | Still failing | First assertion is `expect(received).toHaveLength(expected)`; exact expected/received and source location are CSV row 181 and the broad-run log. |
+| 166 | Still failing | First assertion expected locator count 0 and received 1; exact locator/source assertion is keyed by CSV row 166 and the broad-run log. |
+| 171–172, 174–176, 179–180, 182–189 | Closed | Forced-ON candidate selection purchase and delivery cases pass 2/2 after `records()` uses a separate stable observer tab; the rest of these rows pass in the latest containing `detail-row-add.spec.ts` run (20 passed, row 190 failed). The containing OFF run passes 21/21. The unchanged downstream record-count assertions are reached. Initial same-tab requests returned HTTP 409 with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`; the exact busy-guard branch/disjunct was not instrumented, so no storage path was changed. |
+| 177–178 | Closed | `RV-R21-06 deleted row` and `deleted row error` pass after uncommitted `create` rows use the existing local draft-removal path while a preview reply is pending. The focused forced-ON deletion selection passes 3/3; all three deletion rows pass in the containing 20/21 ON run and the 21/21 OFF run. No assertions changed. |
+| 181 | Closed | `INT-RV01 ... row deletion through final SAVE` passes after the stale uncommitted row is removed locally; the containing `detail-row-add.spec.ts` passes 20/21 ON (row 190 is the only failure) and 21/21 OFF. No assertions changed. |
+| 190 | Still failing | `external child failure and malformed mapped replies...` first fails at `tests/e2e/detail-row-add.spec.ts:908`: expected the `外部処理の失敗` alert, but none appears; malformed mapping is not reached. A forced-ON response diagnostic showed `aggregateAddition call` returned HTTP 200 with an aggregate pending dialog, no message, and no child; the page execution log contains `PURCHASE_RETURN / execute script: 外部処理の失敗`. A focused rerun after a `caughtScriptError` propagation experiment returned the same response and failed the same alert assertion, so that unverified change was removed. The precise branch that drops the error remains unisolated; the full OFF file passes. |
 | 193–201 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact first-failure blocks and source rows are in CSV and the broad-run log. |
 | 205 | Still failing | Fixture POST fails first with `{"error":"このセッションは処理の実行・入力待ちです。","fields":{}}`; the unchanged `response.ok()` assertion receives false at `field-state.spec.ts:299` (CSV row 205 / broad-run test at line 214). |
 | 206 | Still failing | Forged aggregate request expects 422 but receives 404 at `field-state.spec.ts:433`; this is the first failure for the row, before later UI assertions. |
@@ -169,19 +173,29 @@ OFF-control fixture and remains OFF.
 | Formatting-fix consumer files | ON, `XTEA_S12_FORCE_HOST=1` | `application-borrowed-batch`, `application-list-lifecycle`, `application-batch-navigation`: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-on.log`. |
 | Formatting-fix consumer files | OFF/default | Same 3 files: 3 files, 77 passed. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-unit-off.log`. |
 | `npm run check` | OFF/default | Passed after formatting fix; output: `Found 0 errors and 17 warnings in 1566 files (304ms, 8 threads)`. Command chain `tsc --noEmit && vp check && node tools/check-e2e-sync.mjs` exited 0. Log: `/home/ubuntu/.orchestration/s12e-retained/format-fix-check.log`. |
+| Detail-row-add focused forced-ON stale-delete cases | ON, `--workers=1` | 3 passed, 0 retries, 0 guard hits. The temporary row-count logs confirmed the draft row remained before the `AggregateEditor` change; those logs were removed. |
+| Detail-row-add records-poll candidates | ON/OFF, `--workers=1` | 2 cases passed in each switch mode; the helper uses a stable observer tab only when forced ON. The original same-tab ON requests returned HTTP 409; no storage admission path was changed. |
+| Containing `detail-row-add.spec.ts` | ON, `--workers=1` | 21 executions: 20 passed, 1 failed at row 190's alert assertion; 0 retries, 0 guard hits. |
+| Containing `detail-row-add.spec.ts` | OFF, `--workers=1` | 21 passed, 0 retries, 0 guard hits. |
+| Direct `AggregateEditor` consumer | OFF/default | `AggregateEditor-race.test.tsx`: 9 passed. |
+| Row 190 error diagnostic after attempted owner propagation | ON, `--workers=1` | The single selected case failed again at the alert assertion after an unverified `caughtScriptError` propagation experiment. The reply diagnostic showed `aggregateAddition call`, HTTP 200, pending aggregate, no message and no child; the execution log contained `PURCHASE_RETURN / execute script: 外部処理の失敗`. The experiment was removed; no production fix is claimed. |
+| Detail-row-add build after diagnostic revert | ON | `npm run build` passed; distribution extraction verified 302 files. Log: `.orchestration/s12e-retained/group-detail-row-add-final-build.log`. |
 
 Remote checkpoint `04f19277` (XF310 CLOB fix `319979e8`, XF300 dispatch
-`7238d493`, and formatting fix) has been merged non-destructively with local
-protected-reply admission commit `fec8c7a6`. The sole documentation conflict
-was resolved by preserving both evidence sets and adopting the remote passing
-state for rows 146–147; the code changes had no conflict. Merge commit
-`8787ce09` was pushed to `origin/devin/s12e-retained` after combined
-checkpoint validation. The temporary host override is absent from
-`apps/server/src/app.ts`. The complete ledger maps 162 unique assigned rows
-(57 T4 and 105 T1): 33 closed, 129 open (113 with recorded failures and 16
-dependent/setup cases pending classification). Closed rows include T4 29–31,
-33–34 and 146–147, the baseline-pass rows, and focused rows 91/236. Rows 249,
-280–281, O01 rows 420–435, records() polling cases, retained CHECK guard hits,
-and other broad-run failures remain open. The earlier broad browser baseline
-covered 153 row IDs; that execution sample is distinct from the full ledger.
-Run `npm run check` only after the remaining fixes and required tests.
+`7238d493`, and formatting fix) was merged non-destructively with local
+protected-reply admission commit `fec8c7a6`. The documentation conflict was
+resolved by preserving both evidence sets and adopting the remote passing state
+for rows 146–147; no substantive code conflict occurred. Merge commit
+`8787ce09` was pushed to `origin/devin/s12e-retained` after combined checkpoint
+validation. The current local detail-row-add group adds the stable observer-tab
+test setup and the `AggregateEditor` create-row removal fix; its checkpoint is
+being prepared for push with the host override excluded. The ledger maps 162
+unique assigned rows (57 T4 and 105 T1): 51 closed, 111 still open, with each
+open row's first failure recorded in the row tables. O01 rows 427–428 and
+434–435 are downstream restore-file ENOENT setup fallout, not independent
+product failures. The detail-row-add records-poll and stale-delete rows are
+closed; row 190 remains failing at the expected alert. Rows 249, 280–281,
+420–435, retained-CHECK guard hits, and other recorded browser failures remain
+open. The earlier broad browser baseline covered 153 row IDs; that execution
+sample is distinct from the full ledger. Run `npm run check` only after the
+remaining fixes and required tests.
