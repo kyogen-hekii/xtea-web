@@ -131,8 +131,14 @@ and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 63 closed, 99 open. Row 237 remains open on its forced-ON
-`RETURN_ROWS` status failure. Row 444 is mapped and closed below.
+ledger is 162 IDs: 67 closed, 95 open. Row 237's retained `RETURN_ROWS` branch
+now sets `選択行を返信しました。` when the rows are returned without routing;
+its focused ON and OFF cases pass. Rows 617 and 622–623 also pass their focused
+ON/OFF cases and the current ON containing run. Row 616 passes its forced-ON
+target case after retained CALL relist/reset support, but its current OFF
+containing run remains pending. Rows 381–382 and 451–453 / 456–458 have moved
+past setup writes but still fail at downstream product assertions, recorded
+below. Row 444 is mapped and closed below.
 The final check exposed `TS2339` in the merged retained owner because it read
 `operation.draft` for every union variant. Guarding with `'draft' in operation`
 preserves submitted state for variants that carry it and leaves selection,
@@ -160,6 +166,9 @@ unchanged.
 | Admit retained header-row and XF100 selection-prompt replies; surface retained batch-prompt exceptions at error severity; stage component-origin aggregate row removal without invoking native removal approval. | `WorkspaceExecution` validates retained header/selection/record replies; `BorrowedXf000Execution.#header`, `#record`, `#selection`, and `#retainedRemove` consume them; `ScriptLauncher` and `AggregateEditor` preserve the pending state/draft. | Initial focused forced-ON run: 8 selected cases, 5 pass / 3 fail; first failures are recorded above. Later target rows 233, 234, 521–523, 528, 559 and 561 are closed. Prompt containing files: 18 passed / 24 failed ON (22 T3/report rows plus 2 unmapped cases), 42/42 OFF; direct storage consumers 7 files, 260/260 OFF. The current final `npm run check` result is below. |
 | Preserve the aggregate draft for typed prompt-value/key validation and field validation; propagate unexpected callback failures. | `AggregateRowAddition.preparePrompt` owns this retained prompt-completion callback and sees `applyFormPrompt`'s protected-key refusal; `WorkspaceExecution` only delivers the reply and cannot distinguish that recoverable row-field error from a programmer/runtime failure. A small `PromptValidationError` type in `packages/model/src/prompt.ts` marks only existing prompt-value and locked-key validation outcomes, while `FieldValidationError` covers ordinary input rules. The storage change remains limited to this callback in `packages/storage/src/application-row-addition.ts`, not the general `/reply` dispatcher. `AggregateEditor` renders the refreshed detail offer and preserves the draft. The switched-host test change uses a stable observer tab only when `XTEA_S12_FORCE_HOST=1`; the retained wait, OFF request sequence, and downstream assertions remain unchanged. | Exact browser acceptance: `tests/e2e/prompt.spec.ts` row 561, unchanged alert/draft/data assertions. Storage failure-path regression: `application-aggregate-prompt-integration.test.ts` injects a `TypeError` from `AggregateFrame.refreshOffer` and asserts it escapes field-error conversion; typed mapping is covered in `application-prompt.test.ts`. Direct consumers to run OFF: `application-aggregate-prompt-integration.test.ts`, `application-retained-prompt.test.ts`, `application-prompt-exchange.test.ts`, `application-filter-prompt.test.ts`, `application-prompt.test.ts`, `application-aggregate-numbering-delete.test.ts`; browser consumer: `runtime-restored-prompts.spec.ts`. |
 | Dispatch a retained CHECK child through an already registered function-type owner instead of rejecting it before owner dispatch; preserve the guard for unregistered child types. | `BorrowedXf000Execution.#invoke` admits registered selection/header/record/aggregate owners (or an admitted report) while carrying the parent transaction owner and `checkView`; `/reply` remains only the parked-wait delivery path. | Four focused `R14 XF390` cases pass ON, 4/4 with 0 guards. Containing `field-state.spec.ts` + `r14-record-controls.spec.ts` pass 26/26 ON and 26/26 OFF, 0 guards. Direct OFF consumers pass 501/501 in 8 files. Build verified 302 files; logs are listed in the guard section below. |
+| Match the retained header-row reply status when `RETURN_ROWS` updates the caller without routing away. | `BorrowedXf000Execution.#header` consumes the header reply delivered by `WorkspaceExecution`; the legacy `ScriptExecution.#header` path and the OFF behavior are unchanged. | Row 237's unchanged `header-execution.spec.ts` assertion verifies the status, retained row values, and return to the caller. The focused forced-ON trace showed both `headerCheck` replies accepted before `headerRows`; the retained branch previously omitted the status that the legacy branch already sets. |
+| Give the positive R08 review fixture writes unique record-attempt headers. | `r08ReviewFixture` is consumed only by `tests/e2e/r08-list-actions.spec.ts`; the browser-only fixture now lives under `tests/e2e/support` and uses the shared seed-header helper. | Rows 616–617 and 622–623 are the exact `RV-01`, configured `RETURN_ROWS`, and `RV-02` cases; unchanged downstream assertions remain the acceptance checks. The forced-ON baseline traced all four first failures to the missing `X-Xtea-Record-Attempt` on the fixture seed POST. |
+| Admit documented retained XF100 `CALL(...)` and `LINKED_CALL(...)` list actions plus Excel output against the active selection offer. | `WorkspaceExecution` validates enabled list buttons, linked row identity and the offered checked set before `BorrowedXf000Execution.#selection` dispatches by the model's configured call/mapping; `WorkspaceExecution.outputExcel` projects the still-pending dialog/page without consuming the wait. Legacy `ScriptExecution` remains unchanged. | `r08-list-actions.spec.ts` `RV-01` and both `RV-02` keyboard variants cover checked-row preservation, CALL/LINKED errors and routing, and Excel export. Traces reproduced the initial 422 `selectionButton` refusal, then the separate Excel refusal, and now the unsupported retained `selectionLink` after Excel succeeds. |
 
 The `application-execution.ts` edit is needed because the retained `/reply`
 dispatcher only delivers an admitted reply to its parked wait; it does not own
@@ -223,7 +232,8 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 236 | Closed | Forced-ON `detail read input resumes the pending search instead of using a separate query connection` passes (1 test, 0 guard hits). This exercises `session.getInputDialog()` from a retained XF300 detail rule. |
 | 249 | Still failing; source distinction unverified | Forced-ON first failure: `tests/e2e/header-key-input.spec.ts:330`, expected no `プロジェクトの詳細` dialog after cancellation but received 1 after the subsequent bare-null call. `HeaderInvocation.read`'s retained null catch is reachable; O09's initial-null cases use the same instance-call API. The captured `XF300.fetchHeaderRecord:1278` trace proves only the initial-null NPE; no original Driver source or cancel-then-null probe was available. No oracle change or owner reassignment; API-origin-only and shared-cancel-history candidates were removed as unsupported. |
 | 209, 629, 633–636, 638–639 | Closed | Retained disabled-control refusal probes in `field-state.spec.ts` and `r14-record-controls.spec.ts` pass forced ON after rebuilt server output; all 9 selected cases (including T4 row 203), 0 retries, 0 guard hits. Exact run: `.orchestration/s12e-retained/group-f-refusal-on-built.log`. |
-| 63, 261, 390–391, 399–400, 618–621, 632, 644 | Still failing | These rows retain their recorded first failures; row 521 is tracked separately below after its focused ON pass. |
+| 63, 261, 390–391, 399–400, 632, 644 | Still failing | These rows retain their recorded first failures; row 521 is tracked separately below after its focused ON pass. |
+| 618–621 | Still failing | Current forced-ON containing run fails all four `RV-R08-05: shared row-return values survive refresh/reload before routing` variants (MENU/self routing × nested false/true). The first assertion is `expect(refresh).toBeVisible()` at `r08-list-actions.spec.ts:573`; after `reloadSettled(page)`, the `共有値の再読取` dialog is absent. Log: `.orchestration/s12e-retained/r08-containing-on.log`. |
 | 521 | Closed | CSV row 521 is the retained filter-prompt variant generated at `prompt-exchange.spec.ts:500`; its unchanged assertion passes in the current containing ON/OFF runs. |
 | 522–523, 528 | Closed | Rows 522–523 are the retained header/detail prompt variants (`prompt-exchange.spec.ts:521`, generated at line 500); row 528 is the record-to-InputDialog prompt (`prompt-exchange.spec.ts:836`, declaration at line 812). Their unchanged assertions pass in the current containing ON/OFF runs. |
 | 105 | Still failing | First assertion is `expect(locator).toBeChecked()`; exact locator/source assertion is CSV row 105 and the broad-run log. |
@@ -238,17 +248,22 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 206 | Closed | The earlier forged-aggregate 422/404 mismatch at `field-state.spec.ts:433` is superseded by the latest merged containing run: the unchanged test passes ON and OFF. |
 | 233 | Closed | CSV row 233 is `native definitions open header tabs from a list, edit a child and retain parent context` (`header-detail.spec.ts:164`; test declaration line 122). Its unchanged assertion passes in the containing ON/OFF runs. |
 | 234 | Closed | CSV row 234 is `common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update` (`header-detail.spec.ts:335`; declaration line 279). Its unchanged assertion passes in the containing ON/OFF runs; the final records read uses the active tab identity. |
-| 237 | Still failing; separate T4 row | CSV row 237 is `detail rows call their function and checked rows return to the caller` (`header-execution.spec.ts:217`; declaration line 176). Its three seeds return 201 with `recordSeedHeaders()`. Forced ON first fails at line 254: expected `選択行を返信しました。`, but the status element is absent after `RETURN_ROWS`; OFF passes. Keep open and separate from the header setup fix; no reassignment. |
+| 237 | Closed | CSV row 237 is `detail rows call their function and checked rows return to the caller` (`header-execution.spec.ts:217`; declaration line 176). When retained `rowsReturn()` does not route away, the owner now sets `選択行を返信しました。`; focused ON and OFF cases pass with the unchanged status assertion and seeded records. |
 | 262 | Still failing | First assertion expected locator count 2 and received 0; exact selector/source assertion is CSV row 262 and the broad-run log. |
-| 294, 344, 615, 643, 658 | Still failing | First assertion is `expect(locator).toHaveValue(expected)`; exact value/source assertion is keyed by each row in CSV and the broad-run log. |
+| 294, 344, 643, 658 | Still failing | First assertion is `expect(locator).toHaveValue(expected)`; exact value/source assertion is keyed by each row in CSV and the broad-run log. |
+| 615 | Still failing | CSV row 615 is `configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout` (`r08-list-actions.spec.ts:11`). In the current forced-ON containing run its first failure is the unchanged `toHaveValue('')` assertion for the `年度` label at line 137; the locator is absent. Log: `.orchestration/s12e-retained/r08-containing-on.log`. |
 | 346, 358, 360–362 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 359 | Still failing | First assertion expected 1 and received 0; exact test/source assertion is CSV row 359 and the broad-run log. |
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
-| 381–382, 451–453, 456–458 | Still failing | First setup assertion expects `response.ok() === true` and receives false (record seed/write setup); exact request, test title, and source assertion are keyed by each CSV row. Downstream product assertions did not execute. |
+| 381–382 | Still failing after seed correction | CSV rows 381–382 are the native BYTEA retained aggregate cases in `native-binary-aggregate.spec.ts`. Their seed writes now use `recordSeedHeaders()` and return 201. The first remaining failure is that the aggregate editor does not expose the expected `見出し添付を選択` input; the downstream native BYTEA retention checks cannot proceed. No assertion was changed. |
+| 451–453 | Still failing after seed correction | CSV rows 451–453 are `resumed XF310 ordinary options` check/decline/failure in `option-dialog.spec.ts`. Seeds proceed. CHECK first exposes one side-effect row where the unchanged oracle expects zero; decline/failure diagnostics are present in `done.errorDiagnostics` rather than `done.logs`, so the unchanged log assertion fails. |
+| 456–458 | Still failing after seed correction | CSV rows 456–458 are `resumed XF310 atomic/common child options` check/decline/failure. Seeds proceed. CHECK first exposes two side-effect rows where the unchanged oracle expects zero; decline/failure diagnostics are present in `done.errorDiagnostics` rather than `done.logs`, so the unchanged log assertion fails. |
 | 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
-| 616–617, 622–623 | Still failing | First failure is a seed/setup response with `Expected: true; Received: false`; the corresponding setup request/assertion is row-specific in CSV and the broad-run log. |
+| 616 | In progress; OFF containment pending | CSV row 616 is `RV-01: checked offered rows survive CALL cancel/00, LINKED20 and recoverable exception, but relists clear them` (`r08-list-actions.spec.ts:351`). The current forced-ON target passes 1/1 after retained Excel output, configured LINKED dispatch, and CALL return-code 10/20/30 relist/reset support; it also passes in the current ON containing run. The current OFF containing run has not yet been run. |
+| 617 | Closed | CSV row 617 is `configured RETURN_ROWS and NULL retain authoritative source return semantics in the browser` (`r08-list-actions.spec.ts:439`). It passes in the current forced-ON containing run and the prior focused ON/OFF cases. |
+| 622–623 | Closed | CSV rows 622–623 are the RV-02 duplicate Position/Number keyboard-resolution cases (`r08-list-actions.spec.ts:594`). Both pass in the current forced-ON containing run and the prior focused ON/OFF cases. |
 | 637 | Closed | The earlier RV-07 first assertion expected selected tab `controls` and received `helper` at `r14-record-controls.spec.ts:1132`; the unchanged test passes in the latest merged containing ON and OFF runs. |
 | 657 | Still failing | First assertion is `expect(locator).toContainText(expected)`; exact content/source assertion is CSV row 657 and the broad-run log. |
 | 661, 663 | Still failing | First assertion expected `record` and received `undefined`; exact test/source assertion is CSV rows 661 and 663 and the broad-run log. |
@@ -418,10 +433,43 @@ passed and verified 302 distribution files. Logs: build
 containing ON/OFF `.orchestration/s12e-retained/guard-merged-containing-*.log`;
 direct OFF `.orchestration/s12e-retained/guard-merged-direct-consumers-off.log`.
 
-The Area B row ledger is **162 assigned IDs: 63 closed, 99 open**; the latest
-merged containing runs close rows 205, 206 and 637 as recorded above. This
 guard fix has not been used to close or reassign rows whose S12d ownership was
-not directly mapped to these four containment cases. The older group-F broad-run
-failure list above is historical; its four guard hits are eliminated by this
-fix. The current `npm run check` passes; the 99 open assigned rows remain to be
-worked through separately.
+At the time of this guard-fix checkpoint, the Area B ledger was **162 assigned
+IDs: 63 closed, 99 open**; the latest merged containing runs close rows 205,
+206 and 637 as recorded above. This guard fix has not been used to close or
+reassign rows whose S12d ownership was not directly mapped to those four
+containment cases. The older group-F broad-run failure list above is historical;
+its four guard hits are eliminated by this fix. The prior `npm run check` result
+is for the earlier merged checkpoint, not the current WIP.
+
+## Seed/setup and retained list-action group (current WIP)
+
+The current ledger is **162 unique assigned IDs: 67 closed, 95 open**. This
+checkpoint closes row 237 and rows 617 / 622–623 based on focused ON/OFF
+evidence; row 616's forced-ON target passes, with its current OFF containing
+run still pending. The other eight requested setup rows now pass their fixture
+seed writes but remain open at the downstream failures listed in the row ledger.
+
+- Build after the retained CALL/link changes: `✔ Build complete in 1813ms`, 302
+  files, `extractionVerified: true`, exit 0. Log:
+  `.orchestration/s12e-retained/seedrows-call-error-on-build.log`.
+- Direct storage consumers OFF: `Test Files  2 passed (2)`; `Tests 111 passed
+  (111)`. Log:
+  `.orchestration/s12e-retained/call-error-direct-consumers-off.log`.
+- Focused row 616 RV-01, forced ON: `1 passed (10.7s)`, 0 guard hits. Log:
+  `.orchestration/s12e-retained/r08-rv01-after-call-fix-on.log`.
+- R08 containing file, forced ON: `4 passed, 5 failed (49.4s)`, 0 guard hits.
+  The four assigned cases 616, 617, 622 and 623 pass. The five first failures
+  are row 615's missing `年度` input and rows 618–621's missing
+  `共有値の再読取` dialog after reload; details are in the ledger above. Log:
+  `.orchestration/s12e-retained/r08-containing-on.log`.
+- Current R08 containing OFF, native BYTEA ON/OFF, option-dialog ON/OFF, and
+  final `npm run check` are pending. No visual verification was performed.
+- Review follow-up before final validation: reject duplicate keys in retained
+  CALL selection arrays before consuming the wait, add malformed/stale/foreign
+  reply coverage, and verify Excel output's authorization/current-offer and
+  pending-frame constraints.
+
+The temporary host override was removed before this checkpoint and is absent
+from the working tree. The current WIP is not the final checkpoint; row 616's
+OFF containment and the review follow-up remain open.

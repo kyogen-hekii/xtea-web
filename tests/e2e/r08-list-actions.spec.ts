@@ -5,7 +5,7 @@ import { readXlsx } from '../fixtures/read-xlsx';
 import { isRetainedQuery } from './retained-query';
 import { newFunction, newField } from '@xtea/model';
 import { headerDetailFixture } from '../fixtures/header-detail';
-import { r08ReviewFixture } from '../fixtures/r08-review';
+import { r08ReviewFixture } from './support/r08-review';
 import { focusOn, pressFocused, pressKey, reloadSettled, settled } from './support/settle';
 
 test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, composite keys and narrow layout', async ({

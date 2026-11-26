@@ -724,6 +724,13 @@ type BorrowedSelectionReply =
   | { action: 'batchSelect'; delta: NonNullable<ExecutionReply['selectionDelta']> }
   | { action: 'batchSelection'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
+  | {
+      action: 'link';
+      source: string;
+      selection: NonNullable<ExecutionReply['selection']>;
+      selections?: NonNullable<ExecutionReply['selections']>;
+    }
+  | { action: 'button'; source: string; selections?: NonNullable<ExecutionReply['selections']> }
   | { action: 'close'; menu?: boolean };
 
 type BorrowedBatchRegistration = Readonly<{
@@ -4397,6 +4404,7 @@ export class BorrowedXf000Execution {
           invocation.toggleCheck(reply.selection);
         } else if (reply.action === 'headerRows' && reply.selections) {
           if (invocation.rowsReturn(reply.selections)) return await finish();
+          message = '選択行を返信しました。';
         } else {
           const activeGraph = rules.mapGraph();
           const button =
@@ -5105,6 +5113,130 @@ export class BorrowedXf000Execution {
               '候補の呼出を終了しました: ' +
               (error instanceof Error ? error.message : String(error));
             message = undefined;
+          }
+        } else if (reply.action === 'link' && xf100) {
+          const column = fn.columns.find(({ source }) => source === reply.source);
+          const link = column && listLinkedCall(column.options);
+          if (!column || !link)
+            throw new StorageError('この列ではリンクを利用できません。', 422);
+          const row = offers.get(rowKey(reply.selection.key));
+          if (!row || row.revision !== reply.selection.revision || !liveOffer(reply.selection)) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          if (mode === 'multiple' && reply.selections !== undefined) {
+            const keys = new Set<string>();
+            const checked = reply.selections.map((item) => {
+              const selectedRow = offers.get(rowKey(item.key));
+              const key = rowKey(item.key);
+              if (
+                !selectedRow ||
+                selectedRow.revision !== item.revision ||
+                !liveOffer(item) ||
+                keys.has(key)
+              )
+                return undefined;
+              keys.add(key);
+              return selectedRow;
+            });
+            if (checked.some((item) => !item)) {
+              diagnostic = '候補を再検索して行を選び直してください。';
+              continue;
+            }
+            selected = checked as AppRecord[];
+          }
+          diagnostic = undefined;
+          const table = document.tables.find(({ id }) => id === fn.table)!;
+          const values = row.replyValues ?? row.values;
+          const missing = link.put.filter(({ from }) => values[from] == null);
+          if (missing.length)
+            diagnostic = '送信できない列: ' + missing.map(({ from }) => from).join(', ');
+          const target = listLinkedParameters(document, table, column.options, row);
+          const diagnosticsBefore = this.#diagnostics.length;
+          let child: BorrowedReturn;
+          try {
+            child = await this.#invoke(link.functionId, () => target, frame);
+            this.#authorize('dispatch', fn.id);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+          } catch (cause) {
+            if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+            if (
+              !(cause instanceof NativeFunctionDispatchError) &&
+              (!(cause instanceof StorageError) || ![409, 422].includes(cause.status))
+            )
+              throw cause;
+            const reason = cause instanceof Error ? cause.message : String(cause);
+            const failure =
+              '子の処理を終了しました: ' + reason;
+            diagnostic = failure;
+            if (!this.#logs.some((entry) => entry.includes(reason))) append(this.#logs, reason);
+            continue;
+          }
+          const route = child.returnMap.RETURN_TO;
+          if (route != null) {
+            rules.routeReturnTo(String(route));
+            if (route && route !== fn.id) return await close();
+          }
+        } else if (reply.action === 'button' && xf100) {
+          const button = listButtons(document, fn).find(
+            ({ id, enabled, action }) =>
+              id === reply.source && enabled && action.startsWith('CALL('),
+          );
+          if (!button) throw unportedBorrow('disabled XF100 CALL button');
+          if (mode === 'multiple' && reply.selections) {
+            const checked = reply.selections.map((item) => {
+              const row = offers.get(rowKey(item.key));
+              return row && row.revision === item.revision && liveOffer(item) ? row : undefined;
+            });
+            if (checked.some((row) => !row)) {
+              diagnostic = '候補を再検索して行を選び直してください。';
+              continue;
+            }
+            selected = checked as AppRecord[];
+          }
+          const target = listCallTarget(button.action);
+          diagnostic = undefined;
+          const diagnosticsBefore = this.#diagnostics.length;
+          let child: BorrowedReturn;
+          try {
+            child = await this.#invoke(target.functionId, () => target.parameters, frame);
+            this.#authorize('dispatch', fn.id);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+          } catch (cause) {
+            if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+            if (!(cause instanceof NativeFunctionDispatchError)) throw cause;
+            diagnostic = '子の処理を終了しました: ' + cause.message;
+            if (!this.#logs.some((entry) => entry.includes(cause.message)))
+              append(this.#logs, cause.message);
+            continue;
+          }
+          const route = child.returnMap.RETURN_TO;
+          if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) {
+            selected = [];
+            clearOffers();
+            page = undefined;
+            nextOffset = 0;
+            lastQuery = {
+              ...lastQuery,
+              offset: 0,
+              more: undefined,
+              refresh: randomUUID(),
+            };
+            if (route != null) {
+              deferAuto = true;
+              await search(lastQuery);
+            }
+          }
+          message = listChildMessage(child.returnMap);
+          if (route != null) {
+            rules.routeReturnTo(String(route));
+            if (route && route !== fn.id) return await close();
           }
         } else if (reply.action === 'batchSelection' && retainedBatchMain && !firstReadMore) {
           const rows = [...offers.values()].filter(
