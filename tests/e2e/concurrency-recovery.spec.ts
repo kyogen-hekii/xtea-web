@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from '@playwright/test';
 import { concurrencyRecoveryFixture } from '../fixtures/concurrency-recovery';
 import { executionFixture } from '../fixtures/execution';
@@ -35,6 +36,7 @@ async function setup(page: Page, prefix: string) {
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'one', LABEL: 'initial' } },
       })
     ).ok(),
@@ -254,6 +256,7 @@ for (const loseResponse of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { ID: '1', COUNT: '0' } },
           })
         ).ok(),

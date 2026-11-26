@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { promptFixture } from '../fixtures/prompt';
 import { newDocument, newField, newFunction, newTable, restoreExecutionResult } from '@xtea/model';
@@ -44,6 +45,7 @@ test('legacy field prompt runs detail and NULL through the retained selection re
   expect(
     (
       await page.request.post(base + '/execute/DETAILPROMPT_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'A計画' } },
       })
     ).ok(),
@@ -123,6 +125,7 @@ test('legacy field prompt exposes multiple-selection without applying native cod
     expect(
       (
         await page.request.post(base + '/execute/MULPROMPT_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
@@ -203,6 +206,7 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     expect(
       (
         await page.request.post(base + '/execute/WEB_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: year, CODE: code, TITLE: code + '計画' },
@@ -457,6 +461,7 @@ test('U4 INSERT HTTP POST and GET restore typed keys; direct XF100 filters consu
   });
   expect(applied.ok(), await applied.text()).toBe(true);
   const seeded = await request.post(`${base}/execute/${seed.id}/records`, {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: {

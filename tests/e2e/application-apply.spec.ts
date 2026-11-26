@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from '@playwright/test';
 import { join } from 'node:path';
@@ -250,6 +251,7 @@ for (const imported of [false, true])
     expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(1);
     const seed = async (fn: string, values: Record<string, string | null>) => {
       const response = await page.request.post(base + '/execute/' + fn + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values },
       });
       expect(response.ok(), await response.text()).toBe(true);
@@ -398,6 +400,7 @@ test('UI rejects stale data/draft/schema inspections, then rolls back a late fai
   expect(
     (
       await page.request.post(base + '/execute/DAYS_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { DAY: '2028-01-01', TITLE: 'before' } },
       })
     ).ok(),
@@ -496,6 +499,7 @@ test('browser inspection rejects duplicate keys and precision loss, then applies
     expect(
       (
         await page.request.post(base + '/execute/Maintain/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { SKU, QTY, PHOTO: null, MEMO: 'same' } },
         })
       ).ok(),
@@ -583,6 +587,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 2, values },
         })
       ).ok(),
@@ -631,6 +636,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   expect(
     (
       await page.request.put(base + '/execute/ENTRY_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 3,
           key: record.key,
@@ -730,6 +736,7 @@ test('D7 inspection names retained index/trigger/views and refused CHECK before 
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -901,6 +908,7 @@ test('D11(c) dynamic reference inspection publishes enforced alias descendants b
   expect((await (await page.request.get(base + '/application')).json()).activeRevision).toBe(2);
   const create = (fn: string, values: Record<string, string>) =>
     page.request.post(base + '/execute/' + fn + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 2, values },
     });
   expect(
@@ -1002,6 +1010,7 @@ test('D7 applies an unrelated-column type rebuild with unmanaged CHECK/default S
   expect(
     (
       await page.request.post(base + '/execute/DAYS_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { DAY: '2028-01-01', TITLE: '7' } },
       })
     ).ok(),

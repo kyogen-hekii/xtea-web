@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page, type Locator } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
 import {
@@ -415,6 +416,7 @@ for (const imported of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/' + fn + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: state.revision, values },
           })
         ).ok(),
@@ -598,6 +600,7 @@ test('RV-02: mixed DATE/INTEGER/DECIMAL three-part mapping and branching hidden 
   await waitForAppliedRunner(page, base);
   const create = async (fn: string, values: Record<string, string>) => {
     const response = await page.request.post(base + '/execute/' + fn + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: saved.revision, values },
     });
     expect(response.ok(), await response.text()).toBe(true);

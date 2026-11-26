@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { excelOutputFixture } from '../fixtures/excel-output';
@@ -35,6 +36,7 @@ async function setup(
     expect(
       (
         await page.request.post(base + '/execute/' + m.form.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -43,6 +45,7 @@ async function setup(
     expect(
       (
         await page.request.post(base + '/execute/' + m.lineForm.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -331,6 +334,7 @@ test('a structurally unrelated imported catalog exports visible column order, cu
     expect(
       (
         await page.request.post(base + '/execute/Entry/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { CODE, LABEL } },
         })
       ).ok(),

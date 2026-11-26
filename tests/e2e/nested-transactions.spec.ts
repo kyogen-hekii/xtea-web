@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
@@ -254,6 +255,7 @@ test('XF310 nested DELETE child checkpoint survives late error, parent resume, r
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -400,6 +402,7 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
           })
         ).ok(),
@@ -407,6 +410,7 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },

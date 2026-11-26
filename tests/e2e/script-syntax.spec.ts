@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from '@playwright/test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
 import { chooseFiles, reloadSettled } from './support/settle';
@@ -24,6 +25,7 @@ async function setup(page: Page, name: string) {
   ).toBeOK();
   await expect(
     await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { ID: '1', DAY: '2028-03-01', NOTE: '検査で変わらない' },

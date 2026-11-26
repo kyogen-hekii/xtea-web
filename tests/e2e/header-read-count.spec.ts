@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from './support/runtime-test';
 import { headerReadCountFixture, headerReadCountNativeXml } from '../fixtures/header-read-count';
 import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-import/src/index';
@@ -87,6 +88,7 @@ async function seed(
     expect(
       (
         await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + ' parent' },
@@ -98,6 +100,7 @@ async function seed(
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: {

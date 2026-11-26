@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { batchFilterGroupsFixture, filterGroupsFixture } from '../fixtures/filter-groups';
@@ -42,6 +43,7 @@ test('web filter options edit/save/reload and browser OR/AND, zero and REFLECT u
   expect(
     (
       await page.request.post(base + '/execute/BrowserGroups_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Alpha Plan' } },
       })
     ).ok(),
@@ -54,6 +56,7 @@ test('web filter options edit/save/reload and browser OR/AND, zero and REFLECT u
     expect(
       (
         await page.request.post(base + '/execute/BrowserGroups_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {
@@ -159,6 +162,7 @@ test('XF110 Editor reload, real grouped filtering and selection-only REFLECT sur
   expect(
     (
       await page.request.post(base + '/execute/BrowserBatchGroups_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Alpha Plan' } },
       })
     ).ok(),
@@ -171,6 +175,7 @@ test('XF110 Editor reload, real grouped filtering and selection-only REFLECT sur
     expect(
       (
         await page.request.post(base + '/execute/BrowserBatchGroups_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {
@@ -413,6 +418,7 @@ test('R25-RV-01/RV-02 virtual FLOAT comparisons and guest REFLECT agree in real 
   expect(
     (
       await page.request.post(base + '/execute/BrowserFloat_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Alpha Plan' } },
       })
     ).ok(),
@@ -421,6 +427,7 @@ test('R25-RV-01/RV-02 virtual FLOAT comparisons and guest REFLECT agree in real 
     expect(
       (
         await page.request.post(base + '/execute/BrowserFloat_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {

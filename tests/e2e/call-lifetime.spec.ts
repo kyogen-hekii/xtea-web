@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
 import { join } from 'node:path';
@@ -65,6 +66,7 @@ async function setupReportLifetime(
   expect(
     (
       await page.request.post(base + '/execute/' + f.record.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', KEY: 'one', TITLE: 'before' } },
       })
     ).ok(),
@@ -73,6 +75,7 @@ async function setupReportLifetime(
     expect(
       (
         await page.request.post(base + '/execute/' + f.prefix + '_OutputEdit/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { ORG: '2026', OWNER: 'one', SEQ: '1', TEXT: 'before row' },
@@ -456,6 +459,7 @@ async function setup(
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'A', LABEL: '保存前' } },
       })
     ).ok(),
@@ -663,6 +667,7 @@ async function setupRetainedOwner(
   expect(
     (
       await page.request.post(base + '/execute/' + f.header.id + '_CRUD/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
       })
     ).ok(),
@@ -1110,6 +1115,7 @@ async function setupAggregateCall(
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
@@ -133,6 +134,7 @@ test('I04 Evaluator reads a remote primary across a retained wait and cancels on
       ).ok(),
     ).toBe(true);
     const seeded = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ID: '7', COUNT: '1', NOTE: 'main shadow' } },
     });
     expect(seeded.ok(), await seeded.text()).toBe(true);
@@ -475,6 +477,7 @@ for (const reason of ['unique', 'foreign-key', 'varchar-length'] as const) {
       const response = await page.request.post(
         base + '/execute/' + f.document.id + '_Edit/records',
         {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ID: '4', COUNT: '40' } },
         },
       );

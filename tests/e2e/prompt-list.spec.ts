@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
@@ -26,6 +27,7 @@ async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed
   if (seed) {
     const create = async (fn: string, values: Record<string, string | null>) => {
       const response = await page.request.post(base + '/execute/' + fn + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values },
       });
       expect(response.ok(), await response.text()).toBe(true);

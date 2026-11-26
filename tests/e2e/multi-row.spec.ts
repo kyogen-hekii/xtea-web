@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { newFunction } from '@xtea/model';
@@ -40,6 +41,7 @@ test('a Web-created record prompt closes RETURN_ROWS to its caller without excha
     expect(
       (
         await page.request.post(base + '/execute/Selected_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
@@ -119,6 +121,7 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   expect(
     (
       await page.request.post(base + '/execute/LegacyRows_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'A計画' } },
       })
     ).ok(),
@@ -126,6 +129,7 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   expect(
     (
       await page.request.post(base + '/execute/LegacyRows_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'draft', COST: '1.0' },
@@ -265,6 +269,7 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   expect(
     (
       await page.request.post(base + '/execute/BrowserDraft_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'offered' } },
       })
     ).ok(),

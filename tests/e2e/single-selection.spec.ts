@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
@@ -92,6 +93,7 @@ test('XF200 prompt single selection resumes the parent with filtered caller valu
   expect(
     (
       await page.request.post(base + '/execute/SingleBrowser_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'A計画' } },
       })
     ).ok(),

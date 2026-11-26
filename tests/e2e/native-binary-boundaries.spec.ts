@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { businessSnapshot } from './support/business-snapshot';
 import { readFileSync } from 'node:fs';
@@ -88,6 +89,7 @@ for (const imported of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/EDIT/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { ID: '1', DATA: null, EXT: null } },
           })
         ).ok(),

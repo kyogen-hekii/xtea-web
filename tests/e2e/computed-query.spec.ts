@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { computedQueryFixture } from '../fixtures/computed-query';
 import { startAndSettle } from './support/settle';
@@ -28,6 +29,7 @@ test('computed conditions filter the imported-style list and reset to the defini
   expect(
     (
       await page.request.post(base + '/execute/WEB_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { TENANT: '2026', CODE: 'A', TITLE: '検索用プロジェクト' },
@@ -39,6 +41,7 @@ test('computed conditions filter the imported-style list and reset to the defini
     expect(
       (
         await page.request.post(base + '/execute/WEB_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {

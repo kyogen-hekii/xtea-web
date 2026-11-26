@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { sessionFixture } from '../fixtures/session';
 import { startAndSettle } from './support/settle';
@@ -20,6 +21,7 @@ test('session startup supplies the displayed date filter and ending a session re
     ['2', '2028-02-29', 'うるう日の予定'],
   ]) {
     const response = await page.request.post(base + '/execute/AGENDA_EDIT/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ID, DAY, NOTE } },
     });
     expect(response.ok()).toBe(true);

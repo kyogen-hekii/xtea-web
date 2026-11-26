@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -40,6 +41,7 @@ test('G07.4 alternate-root restore survives a real server process restart, then 
   expect(
     (
       await source.request.post(base + '/execute/' + f.edit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { KEY: 'before', TITLE: 'Before backup' } },
       })
     ).ok(),

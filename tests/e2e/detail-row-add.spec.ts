@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import {
   test,
   expect,
@@ -128,17 +129,20 @@ async function setup(
   expect(
     (
       await page.request.post(base + '/execute/' + model.header.id + '_CRUD/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ...model.key, TITLE: '元の見出し' } },
       })
     ).ok(),
   ).toBe(true);
   await page.request.post(base + '/execute/' + model.dictionary.id + '_CRUD/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { STATE: 'Y', DESCRIPTION: '使用可能' } },
   });
   for (const values of model.candidates)
     expect(
       (
         await page.request.post(base + '/execute/' + model.source.id + '_CRUD/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

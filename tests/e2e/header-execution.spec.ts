@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
 import { pressKey, reloadHeld, reloadSettled, settled, startAndSettle } from './support/settle';
@@ -31,11 +32,13 @@ test('common XF300 retains search and tab through child save, browser recovery a
   expect(
     (
       await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '親の名前' } },
       })
     ).ok(),
   ).toBe(true);
   await page.request.post(base + '/execute/HeaderBrowser_TASK_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'visible task' },
@@ -144,6 +147,7 @@ test('detail read input resumes the pending search instead of using a separate q
     data: { revision: 1, documentId: m.document.id },
   });
   await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '入力待ちの親' } },
   });
   await page.goto('/#/projects/' + project.id + '/run');
@@ -195,9 +199,11 @@ test('detail rows call their function and checked rows return to the caller', as
     data: { revision: 1, documentId: m.document.id },
   });
   await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '行の親' } },
   });
   await page.request.post(base + '/execute/HeaderRows_TASK_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'row task' },
@@ -208,6 +214,7 @@ test('detail rows call their function and checked rows return to the caller', as
     ['2026-09-21', 'memo2'],
   ] as const) {
     await page.request.post(base + '/execute/HeaderRows_NOTE_EDIT/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { DAY: day, REF: 'A', TEXT: text } },
     });
   }

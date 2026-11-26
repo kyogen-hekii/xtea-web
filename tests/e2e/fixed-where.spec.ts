@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import {
@@ -38,6 +39,7 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
     expect(
       (
         await page.request.post(base + '/execute/FIXED_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
@@ -49,6 +51,7 @@ test('the editor saves fixed header/detail conditions; applying them scopes the 
       expect(
         (
           await page.request.post(base + '/execute/FIXED_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { YEAR: '2026', OWNER: code, SEQ: seq, LABEL: code + '作業' + seq },
@@ -167,6 +170,7 @@ for (const native of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/E/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ID: 'A' } },
         })
       ).ok(),
@@ -241,6 +245,7 @@ test('a named USER_ATTRIBUTE fixed condition reads the login-script session attr
     expect(
       (
         await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ID: note, NOTE: note, N: '0', FLAG: 'N' } },
         })
       ).ok(),

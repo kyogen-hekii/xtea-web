@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { fieldOptionsFixture } from '../fixtures/field-options';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
@@ -33,6 +34,7 @@ test('designers set code and fixed choices; forms store codes, exact decimals an
     ['A', '受付', '10'],
   ]) {
     const response = await page.request.post(base + '/execute/BrowserChoices_CodesEdit/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { IDUSERKUBUN: 'STATUS', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },

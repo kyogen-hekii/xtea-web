@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { sessionRatesFixture } from '../fixtures/session-rates';
 import { reloadSettled } from './support/settle';
@@ -22,6 +23,7 @@ test('Web-created control metadata survives apply/reload and drives guest rate, 
   expect(applied.ok(), await applied.text()).toBe(true);
   const create = async (table: { id: string }, values: Record<string, string>) => {
     const response = await page.request.post(base + '/execute/' + table.id + '_edit/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values },
     });
     expect(response.ok(), await response.text()).toBe(true);

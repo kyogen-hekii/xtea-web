@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { readXlsx } from '../fixtures/read-xlsx';
@@ -94,6 +95,7 @@ test('configured XF100 buttons and LINKED calls retain state, keyboard/reload, c
     expect(
       (
         await page.request.post(base + '/execute/' + edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {
@@ -544,6 +546,7 @@ for (const nested of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/' + edit.id + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: { TENANT: '2026', CODE: code, TITLE: code } },
             })
           ).ok(),

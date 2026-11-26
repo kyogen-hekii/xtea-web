@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newDocument, newTable, newFunction, type ApplicationDefinition } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
@@ -191,6 +192,7 @@ for (const width of [1440, 390]) {
     expect(
       (
         await page.request.post(base + '/execute/' + f.projectEditId + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: longLabel } },
         })
       ).ok(),
@@ -198,6 +200,7 @@ for (const width of [1440, 390]) {
     expect(
       (
         await page.request.post(base + '/execute/' + f.editIds[19] + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: '20', LABEL: 'Last row' } },
         })
       ).ok(),
@@ -267,12 +270,14 @@ for (const width of [1440, 390]) {
     const { base, project } = await installO08(page, definition);
     const prefix = 'AggregateAccess' + width;
     await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: longLabel } },
     });
     for (let i = 1; i <= 30; i++)
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { YEAR: '2026', OWNER: 'A', SEQ: String(i), LABEL: longLabel },
@@ -537,6 +542,7 @@ for (const inline of [true, false])
     expect(
       (
         await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Initial' } },
         })
       ).ok(),
@@ -545,6 +551,7 @@ for (const inline of [true, false])
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { YEAR: '2026', OWNER: 'A', SEQ: String(i), LABEL: longLabel },

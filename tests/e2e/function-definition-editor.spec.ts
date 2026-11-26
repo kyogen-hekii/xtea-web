@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { readFileSync } from 'node:fs';
 import {
   applicationFromLegacy,
@@ -262,6 +263,7 @@ test('RV-04: non-XF200 FieldOptions synchronize caption/visibility across save/n
     ).ok(),
   ).toBe(true);
   const seed = await page.request.post(base + '/execute/F200/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 3, values: { ID: 'A', VALUE: 'hidden value' } },
   });
   expect(seed.ok(), await seed.text()).toBe(true);
@@ -450,6 +452,7 @@ for (const mode of ['new', 'imported'] as const) {
     expect((await execution.json()).result.EDITED).toBe('from UI');
     for (const key of ['A', 'B']) {
       const write = await page.request.post(base + '/execute/F200/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 3, values: { ID: key, VALUE: 'value ' + key } },
       });
       expect(write.ok(), await write.text()).toBe(true);

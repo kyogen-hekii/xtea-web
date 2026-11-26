@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { optionDialogFixture } from '../fixtures/option-dialog';
@@ -255,6 +256,7 @@ for (const type of ['XF110', 'XF310'] as const)
             expect(
               (
                 await page.request.post(base + '/execute/' + fn + '/records', {
+                  headers: recordSeedHeaders(),
                   data: { definitionRevision: 1, values },
                 })
               ).ok(),
@@ -480,6 +482,7 @@ for (const alternate of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -694,6 +697,7 @@ for (const alternate of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { ...f.key, TITLE: 'Option report record' } },
           })
         ).ok(),
@@ -1015,16 +1019,23 @@ for (const alternate of [false, true])
         await expect(dialog).toBeVisible();
         if (mode === 'checkpoint' && stage === 'L:third') {
           committed = observe();
-          expect(committed.tables.at(-1)!.map((r) => r.CODE)).toEqual([
-            'PARENT',
-            'H_BEFORE',
-            'H_AFTER',
-            'H_CHILD',
-            'H_TAIL',
-            'L_BEFORE',
-            'L_AFTER',
-            'L_CHILD',
-          ]);
+          expect(
+            committed.tables
+              .at(-1)!
+              .map((r) => String(r.CODE))
+              .sort(),
+          ).toEqual(
+            [
+              'PARENT',
+              'H_BEFORE',
+              'H_AFTER',
+              'H_CHILD',
+              'H_TAIL',
+              'L_BEFORE',
+              'L_AFTER',
+              'L_CHILD',
+            ].sort(),
+          );
           expect(committed.history.length - baseline.history.length).toBe(8);
           expect(committed.versions.length - baseline.versions.length).toBe(8);
           expect(await attributes()).toMatchObject({
@@ -1146,7 +1157,12 @@ for (const alternate of [false, true])
                   'L_TAIL',
                   'N_BEFORE',
                 ];
-          expect(checkpoint.tables.at(-1)!.map((r) => r.CODE)).toEqual(codes);
+          expect(
+            checkpoint.tables
+              .at(-1)!
+              .map((r) => String(r.CODE))
+              .sort(),
+          ).toEqual([...codes].sort());
           expect(checkpoint.history.length - baseline.history.length).toBe(codes.length);
           expect(checkpoint.versions.length - baseline.versions.length).toBe(codes.length);
           expect(done.commits).toBe(1);

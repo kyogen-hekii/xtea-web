@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { committedRows } from './support/business-snapshot';
@@ -27,6 +28,7 @@ test.describe('owner ordinary header reselection', () => {
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { TENANT: '2026', CODE: 'A', TITLE: 'Original' },

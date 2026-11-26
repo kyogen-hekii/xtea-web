@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page, type Request } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
@@ -125,6 +126,7 @@ test('ordinary XF300: disabled tabs/keys, nested child focus, tab arrows, search
   expect(
     (
       await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Header' } },
       })
     ).ok(),
@@ -235,6 +237,7 @@ test('ordinary prompt Shift+Enter, scoped child keys, row navigation/selection a
     expect(
       (
         await page.request.post(base + '/execute/KeyboardPrompt_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
@@ -421,6 +424,7 @@ for (const nested of [false, true])
     f.document.functions.push(root);
     const { base, project } = await install(page, f.definition);
     await page.request.post(base + '/execute/' + f.header.id + '_CRUD/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
     });
     const state = await (
@@ -561,6 +565,7 @@ for (const nested of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/HeaderEdit/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
         })
       ).ok(),
@@ -780,6 +785,7 @@ for (const nested of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/HeaderEdit/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { ...key, TITLE: 'before' } },
           })
         ).ok(),
@@ -788,6 +794,7 @@ for (const nested of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/LineEdit/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: { ...f.rowLinks(key), TEXT: text } },
             })
           ).ok(),
@@ -1194,6 +1201,7 @@ async function reviewAggregate(
   expect(
     (
       await page.request.post(base + '/execute/' + f.header.id + '_CRUD/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ...f.key, TITLE: 'before' } },
       })
     ).ok(),
@@ -1202,6 +1210,7 @@ async function reviewAggregate(
     expect(
       (
         await page.request.post(base + '/execute/' + f.source.id + '_CRUD/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -1365,6 +1374,7 @@ for (const type of ['XF100', 'XF110', 'XF200', 'XF300', 'XF310'])
         expect(
           (
             await page.request.post(base + '/execute/' + fn.id + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -1576,6 +1586,7 @@ test('selected-menu F1 and click view and download only authorized relative help
   ).toBe(true);
   for (const values of f.headers)
     await page.request.post(base + '/execute/' + f.form.id + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values },
     });
   await page.goto('/#/projects/' + project.id + '/run');

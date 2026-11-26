@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -201,7 +202,7 @@ test('RV-R02-E-02: CHECK refuses a timer child without losing the record draft o
       ).ok(),
     ).toBe(true);
     const seed = await page.request.post(`${base}/execute/${m.form.id}/records`, {
-      headers,
+      headers: recordSeedHeaders(headers),
       data: { definitionRevision: 1, values: { ID: 'A', LABEL: 'before', AMOUNT: '12.00' } },
     });
     expect(seed.ok(), await seed.text()).toBe(true);

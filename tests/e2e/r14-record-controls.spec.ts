@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { join, resolve } from 'node:path';
@@ -68,6 +69,7 @@ for (const legacy of [false, true])
       ).toBe(true);
       for (const [fn, values] of recordReportControlSeeds(f)) {
         const seeded = await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         });
         expect(seeded.ok(), await seeded.text()).toBe(true);
@@ -274,6 +276,7 @@ test('I04 R14 real-applied record reference choices come from a sub-DB', async (
     });
     expect(response.ok(), await response.text()).toBe(true);
     response = await page.request.post(base + '/execute/' + f.form.id + '/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { ID: 'A', TITLE: 'before', STATE: 'new', GROUP: 'A' },
@@ -356,6 +359,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
     ['B', '3', '別分類'],
   ]) {
     const response = await page.request.post(base + '/execute/' + f.catalogEdit.id + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 2, values: { GROUP: group, CODE: code, LABEL: label } },
     });
     expect(response.ok(), await response.text()).toBe(true);
@@ -363,6 +367,7 @@ test('Web layout editing and retained tab/control flow includes dependent choice
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 2,
           values: {
@@ -560,6 +565,7 @@ test('hidden-tab required validation reaches the server, reveals the error tab a
   });
   expect(applied.ok(), await applied.text()).toBe(true);
   const seeded = await page.request.post(base + '/execute/' + f.form.id + '/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: {
@@ -671,6 +677,7 @@ test('FOR BIT DATA Base64 inputs remain editable and use shared validation befor
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', STATE: 'new' } },
       })
     ).ok(),
@@ -739,6 +746,7 @@ for (const type of ['XF110', 'XF310'] as const)
     expect(
       (
         await page.request.post(base + '/execute/' + f.catalogEdit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { GROUP: 'A', CODE: '1', LABEL: 'candidate' } },
         })
       ).ok(),
@@ -746,6 +754,7 @@ for (const type of ['XF110', 'XF310'] as const)
     expect(
       (
         await page.request.post(base + '/execute/' + seed.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {
@@ -896,6 +905,7 @@ test('R13 shared numbering: XF200 COPY and repeated ADD retain tab scalar drafts
     expect(
       (
         await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ORG: 'O', GROUP, LABEL: 'source' } },
         })
       ).ok(),
@@ -1013,6 +1023,7 @@ async function prepareReview(
     ['B', '完了', '2'],
   ]) {
     const response = await page.request.post(base + '/execute/' + f.codeEdit.id + '/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { IDUSERKUBUN: 'STATUS', KBUSERKUBUN: code, TXUSERKUBUN: label, SQLIST: order },
@@ -1021,6 +1032,7 @@ async function prepareReview(
     expect(response.ok(), await response.text()).toBe(true);
   }
   const seeded = await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: f.seedValues },
   });
   expect(seeded.ok(), await seeded.text()).toBe(true);
@@ -1308,6 +1320,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   expect(
     (
       await page.request.post(base + '/execute/' + report.seed.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { KEY: 'one' } },
       })
     ).ok(),
@@ -1315,6 +1328,7 @@ test('IMAGE shared assets preserve filename, protected previews, tabs and drafts
   expect(
     (
       await page.request.post(base + '/execute/' + seed.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {
@@ -1494,6 +1508,7 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
   expect(
     (
       await page.request.post(base + '/execute/' + seed.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 2, values: { ID: 'A', TITLE: 'before', PHOTO: 'photo.png' } },
       })
     ).ok(),

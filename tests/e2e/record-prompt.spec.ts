@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { promptFixture } from '../fixtures/prompt';
@@ -49,6 +50,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
     expect(
       (
         await page.request.post(base + '/execute/Flow_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + '計画' },
@@ -71,6 +73,7 @@ test('ordinary forms resume a prompt after reload, retain exact draft values and
   expect(
     (
       await page.request.post(base + '/execute/Flow_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { TENANT: '2026', CODE: 'other', TITLE: '他の更新' },

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { readFileSync } from 'node:fs';
@@ -63,6 +64,7 @@ for (const type of ['XF290', 'XF390'] as const) {
       expect(
         (
           await page.request.post(project.base + '/execute/' + f.reportEdit.id + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { KEY: 'A', TITLE: 'Normal99 rendered bytes' } },
           })
         ).ok(),
@@ -121,6 +123,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           expect(
             (
               await page.request.post(project.base + '/execute/' + fn + '/records', {
+                headers: recordSeedHeaders(),
                 data: { definitionRevision: 1, values },
               })
             ).ok(),
@@ -180,6 +183,7 @@ for (const type of ['XF290', 'XF390'] as const) {
         expect(
           (
             await page.request.post(project.base + '/execute/' + f.reportEdit.id + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: { KEY: '2026', TITLE: 'Component PDF' } },
             })
           ).ok(),
@@ -188,6 +192,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           expect(
             (
               await page.request.post(project.base + '/execute/' + f.lineEdit.id + '/records', {
+                headers: recordSeedHeaders(),
                 data: {
                   definitionRevision: 1,
                   values: { OWNER: '2026', SEQ: '1', TEXT: 'Independent component detail' },
@@ -295,6 +300,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           expect(
             (
               await page.request.post(project.base + '/execute/' + fn + '/records', {
+                headers: recordSeedHeaders(),
                 data: { definitionRevision: 1, values },
               })
             ).ok(),
@@ -303,6 +309,7 @@ for (const type of ['XF290', 'XF390'] as const) {
           expect(
             (
               await page.request.post(project.base + '/execute/' + f.lineEdit.id + '/records', {
+                headers: recordSeedHeaders(),
                 data: {
                   definitionRevision: 1,
                   values: { OWNER: 'A', SEQ: '1', TEXT: 'Independent report detail' },
@@ -428,6 +435,7 @@ test('RV-R28-07: XF390 detail cancel01/99 finish private PDFs, nested selection/
     expect(
       (
         await page.request.post(project.base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -512,6 +520,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
       expect(
         (
           await page.request.post(f.base + '/execute/Owner_PROJECT_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: { TENANT: '2026', CODE: code, TITLE: code + ' title' },
@@ -522,6 +531,7 @@ for (const caller of ['filter', 'header', 'detail'] as const) {
     expect(
       (
         await page.request.post(f.base + '/execute/Owner_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before', COST: '1.25' },
@@ -681,6 +691,7 @@ test('RV-R28-04 detail prompt sends colliding header source without changing the
     expect(
       (
         await page.request.post(project.base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -714,6 +725,7 @@ test('InputDialog nested prompters use one retained run, restore drafts on reloa
   expect(
     (
       await page.request.post(f.base + '/execute/Browser_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: '1', TITLE: 'Selected choice' } },
       })
     ).ok(),
@@ -830,6 +842,7 @@ test('record to script to InputDialog to list restores the same parent draft, an
   expect(
     (
       await page.request.post(f.base + '/execute/Record_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'A title' } },
       })
     ).ok(),

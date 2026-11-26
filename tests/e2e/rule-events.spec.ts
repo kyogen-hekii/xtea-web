@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { newField, newFunction, type ModelScript } from '@xtea/model';
@@ -89,6 +90,7 @@ test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail
   expect(
     (
       await page.request.post(base + '/execute/EventContextBrowser_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -97,6 +99,7 @@ test('S02 review XF310: phase veto survives clearing; normal AS/AU retain detail
     expect(
       (
         await page.request.post(base + '/execute/EventContextBrowser_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },
@@ -219,6 +222,7 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   expect(
     (
       await page.request.post(base + '/execute/EventOrderBrowser_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -227,6 +231,7 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
     expect(
       (
         await page.request.post(base + '/execute/EventOrderBrowser_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },
@@ -338,6 +343,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   expect(
     (
       await page.request.post(base + '/execute/ReferenceCheckBrowser_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -345,6 +351,7 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
   expect(
     (
       await page.request.post(base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row' },
@@ -535,6 +542,7 @@ test('imported multi-event rule and held rule survive apply; read and update con
   expect(
     (
       await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { ID: 'A', TITLE: 'before', LOCKED: 'initial', STATE: 'new' },
@@ -712,6 +720,7 @@ for (const missing of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/HeaderEdit/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ...f.key, TITLE: 'original' } },
         })
       ).ok(),
@@ -720,6 +729,7 @@ for (const missing of [false, true])
       expect(
         (
           await page.request.post(base + '/execute/LineEdit/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values: { ...f.rowLinks(f.key), TEXT: text } },
           })
         ).ok(),

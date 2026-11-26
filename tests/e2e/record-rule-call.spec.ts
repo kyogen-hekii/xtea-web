@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { recordRuleCallFixture } from '../fixtures/record-rule-call';
 import { reloadHeld, settled } from './support/settle';
@@ -30,6 +31,7 @@ test('a form rule waits for input and a child screen, survives reload and resume
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { ID: 'A', LABEL: '保存前', AMOUNT: '999999999999999999.99' },

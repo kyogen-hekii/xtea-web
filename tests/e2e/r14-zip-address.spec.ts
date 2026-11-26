@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import {
   applicationFromLegacy,
@@ -47,6 +48,7 @@ for (const imported of [false, true]) {
     expect(
       (
         await page.request.post(base + '/execute/' + f.form.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {

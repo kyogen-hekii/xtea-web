@@ -29,6 +29,17 @@ import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
 
 const empty = { cookies: [], origins: [] };
 
+async function ownerLogoutHeaders(api: APIRequestContext, token: string, origin: string) {
+  const headers = { Cookie: 'xtea-auth=' + token, Origin: origin };
+  const response = await api.get('/api/auth/session', { headers });
+  expect(response.status()).toBe(200);
+  const auth = await response.json();
+  expect(auth).toMatchObject({ authenticated: true, user: { role: 'owner' } });
+  if (!auth.workspaceLogout) return headers;
+  expect(auth.ownerLogoutLifetime).toMatch(/^[a-f0-9]{64}$/);
+  return { ...headers, 'X-Xtea-Owner-Logout-Lifetime': auth.ownerLogoutLifetime };
+}
+
 for (const role of ['owner', 'runtime'] as const)
   test(`W6 ${role} logout keeps the original login through a real settlement conflict`, async ({
     page,
@@ -361,8 +372,13 @@ test('shared browser and API fixtures use a real owner login while anonymous pro
   playwright,
   baseURL,
 }) => {
-  const status = await request.get('/api/auth/session');
-  expect(await status.json()).toEqual({
+  const status = await (await request.get('/api/auth/session')).json();
+  if (status.workspaceLogout) expect(status.ownerLogoutLifetime).toMatch(/^[a-f0-9]{64}$/);
+  expect(status).toEqual({
+    ...(status.workspaceLogout && {
+      workspaceLogout: true,
+      ownerLogoutLifetime: status.ownerLogoutLifetime,
+    }),
     authenticated: true,
     user: { id: testOwnerId, role: 'owner' },
     protection: 'enforced',
@@ -502,7 +518,7 @@ test('a revoked session returns an open workspace to the login shell on the next
     expect(
       (
         await revoker.post('/api/auth/logout', {
-          headers: { Cookie: 'xtea-auth=' + token, Origin: new URL(baseURL!).origin },
+          headers: await ownerLogoutHeaders(revoker, token, new URL(baseURL!).origin),
           data: {},
         })
       ).status(),
@@ -749,14 +765,26 @@ test('RV-S12-CP1C-02: missing-run 404 retains valid login; logout during input r
     await expect(page.getByRole('heading', { name: '所有者ログイン' })).toHaveCount(0);
     expect(starts).toBe(1);
     const token = (await context.cookies()).find((cookie) => cookie.name === 'xtea-auth')!.value;
-    expect(
-      (
-        await revoker.post('/api/auth/logout', {
-          headers: { Cookie: 'xtea-auth=' + token, Origin: origin },
-          data: {},
-        })
-      ).status(),
-    ).toBe(200);
+    const logoutHeaders = await ownerLogoutHeaders(revoker, token, origin);
+    const logout = () => revoker.post('/api/auth/logout', { headers: logoutHeaders, data: {} });
+    if ('X-Xtea-Owner-Logout-Lifetime' in logoutHeaders) {
+      const busy = await logout();
+      expect(busy.status()).toBe(409);
+      expect((await busy.json()).logout.sessions).toEqual([
+        expect.objectContaining({ status: 'busy' }),
+      ]);
+      const released = await revoker.post('/api/auth/logout', {
+        headers: logoutHeaders,
+        data: { releaseBusy: true },
+      });
+      expect(released.status()).toBe(409);
+      expect(await released.json()).toMatchObject({ authenticated: true, released: 1 });
+    }
+    const ended = await revoker.post('/api/auth/logout', {
+      headers: logoutHeaders,
+      data: 'X-Xtea-Owner-Logout-Lifetime' in logoutHeaders ? { retryId: randomUUID() } : {},
+    });
+    expect(ended.status(), await ended.text()).toBe(200);
     const revoked = page.waitForResponse(
       (response) => response.url().includes('/execute/runs/') && response.url().endsWith('/reply'),
     );
@@ -822,9 +850,13 @@ test('browser login and logout use separate opaque sessions and reject cross-ori
     expect(csrf.status()).toBe(403);
     expect((await (await second.get('/api/auth/session')).json()).authenticated).toBe(true);
     const loggedOut = await page.evaluate(async () => {
+      const auth = await (await fetch('/api/auth/session')).json();
       const response = await fetch('/api/auth/logout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(auth.workspaceLogout && { 'X-Xtea-Owner-Logout-Lifetime': auth.ownerLogoutLifetime }),
+        },
         body: '{}',
       });
       return response.status;

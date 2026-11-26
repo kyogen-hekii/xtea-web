@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { join } from 'node:path';
@@ -42,6 +43,7 @@ test('BINARY and BLOB file controls store exact bytes and distinguish empty from
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { ID: 'A', TITLE: 'before', LOCKED: '', STATE: '', EXACT: null },

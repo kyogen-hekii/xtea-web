@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from './support/runtime-test';
 import { readFile } from 'node:fs/promises';
 import { batchFixture } from '../fixtures/batch-list';
@@ -188,6 +189,7 @@ test('native table: string order, Hold retains exact attributes, release diagnos
   await apply(page);
   const active = await (await page.request.get(base + '/application')).json();
   const created = await page.request.post(base + '/execute/FORM/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: active.revision, values: { ID: 'A', TITLE: 'start' } },
   });
   expect(created.ok(), await created.text()).toBe(true);

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import type { ExecutionReply, ExecutionState } from '@xtea/model';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
@@ -201,6 +202,7 @@ test('nested prompt cancellation/restoration uses retained parent fields and tru
 }) => {
   const f = await prepare(page, inputPromptFixture('AnotherPrompt'));
   await page.request.post(f.base + '/execute/AnotherPrompt_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { ID: '1', TITLE: 'Chosen' } },
   });
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
@@ -256,6 +258,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         expect(
           (
             await page.request.post(base + '/execute/' + functionId + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -416,6 +419,7 @@ async function prepareDeleteInput(page: Page, alternate = false) {
       expect(
         (
           await page.request.post(base + '/execute/' + functionId + '/records', {
+            headers: recordSeedHeaders(),
             data: { definitionRevision: 1, values },
           })
         ).ok(),
@@ -834,6 +838,7 @@ async function prepareReportInput(page: Page, alternate = false, preview = false
     expect(
       (
         await page.request.post(base + '/execute/' + functionId + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
