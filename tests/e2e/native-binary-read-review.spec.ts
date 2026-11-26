@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
 import { join } from 'node:path';
@@ -105,6 +106,7 @@ async function recordFixture(page: Page) {
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { ID: 'A', TITLE: 'before', LOCKED: '', STATE: '', EXACT: null },
@@ -345,6 +347,7 @@ test('RV-S03-1027-03 XF310 header and detail file reads merge with concurrent ed
   expect(
     (
       await page.request.post(base + '/execute/' + header.id + '_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -352,6 +355,7 @@ test('RV-S03-1027-03 XF310 header and detail file reads merge with concurrent ed
   expect(
     (
       await page.request.post(base + '/execute/' + detail.id + '_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before row' },

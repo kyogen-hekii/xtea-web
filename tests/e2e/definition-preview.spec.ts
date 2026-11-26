@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test, type Page } from './support/runtime-test';
 import { join } from 'node:path';
@@ -119,6 +120,7 @@ test('imported draft layout, hidden fields, diagnostics and function keys have n
   expect(
     (
       await page.request.post(base + '/execute/' + f.numbersEdit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {
@@ -620,6 +622,7 @@ test('RV05/07: saved candidate columns, button Position order and Number aliases
   expect(applied.ok(), await applied.text()).toBe(true);
   async function create(table: string, values: object) {
     const response = await page.request.post(base + '/execute/' + table + '_CRUD/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: saved.revision, values },
     });
     expect(response.ok(), await response.text()).toBe(true);

@@ -1936,9 +1936,14 @@ export class ProjectStore {
     return drain ? drain.then(finish) : finish();
   }
 
+  /** Observe an existing Session for the authenticated caller, without booting one. */
+  observedApplicationSession(id: string, client: string) {
+    return this.sessions.get(client + ':' + id)?.id;
+  }
+
   /** Explicit host disposal, not W5 Session End: discard the private image
    * without a checkpoint or a closing script. Only the exact idle client can use it. */
-  async discardApplicationSession(id: string, client: string) {
+  async discardApplicationSession(id: string, client: string, observedSessionId: string) {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
     this.assertNotLoggingOut(client);
@@ -1952,15 +1957,21 @@ export class ProjectStore {
       (session && !isDeepStrictEqual(session.user, identity.user))
     )
       throw new StorageError('認証セッションが終了しました。', 401);
+    if (!session || session.id !== observedSessionId)
+      throw new StorageError('終了するセッションが変更されました。', 409);
     await this.stopIdleSessionTimers(id, client);
     this.assertRuntimeClient(client);
     this.assertNotLoggingOut(client);
+    if (!isDeepStrictEqual(identity, this.authenticatedContext(id, client)))
+      throw new StorageError('認証セッションが終了しました。', 401);
     if (
       this.workspaceTurns.has(key) ||
       this.runningProjects.has(id) ||
-      this.sessions.get(key) !== session
+      this.sessions.get(key) !== session ||
+      this.workspaceAggregates.get(key)?.owner.additionActive()
     )
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
+    this.retireWorkspaceAggregate(key);
     this.retireApplicationSession(id, client);
     return { ended: true as const };
   }

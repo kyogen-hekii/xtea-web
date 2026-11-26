@@ -1386,7 +1386,8 @@ test.each([
       const bReceipts = receipts();
       expect(bReceipts).toMatchObject([{ changedRows: 1, auditRows: 1 }]);
       const first = await dispatch();
-      expect(first.status, await first.clone().text()).toBe(direct ? 409 : 200);
+      const conflictStatus = kind === 'explicit' ? 200 : 409;
+      expect(first.status, await first.clone().text()).toBe(conflictStatus);
       const conflict: ExecutionState & { checkpointId?: string } = await first.json();
       const retained = async () =>
         stateOf(
@@ -1480,8 +1481,11 @@ test.each([
             );
       expect((await retry(foreign)).status).toBe(direct ? 409 : 404);
       expect((await retry()).status).toBe(401);
-      expect(await (await dispatch()).json()).toEqual(conflict);
+      const resent = await dispatch();
+      expect(resent.status, await resent.clone().text()).toBe(conflictStatus);
+      expect(await resent.json()).toEqual(conflict);
       expect(privateImages).toHaveLength(1);
+      expect(receipts()).toEqual(bReceipts);
       expect((await launch(f.writer)).status).toBe(409);
       const peer = await stateOf(
         await app.request(

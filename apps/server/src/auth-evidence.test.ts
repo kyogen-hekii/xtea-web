@@ -16,6 +16,7 @@ import {
   executionClient,
   sessionFor,
   workspaceDiscardFixture,
+  workspaceImage,
 } from '../../../tests/fixtures/workspace-discard';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -147,6 +148,116 @@ async function fixture(
     },
   };
 }
+
+test('S12d exact discard refuses unowned/stale requests and releases its idle XF310 without settlement', async () => {
+  const f = workspaceDiscardFixture();
+  const doc = headerDetailFixture('DiscardOffer').documents[0]!;
+  const aggregate = doc.functions.find(({ type }) => type === 'XF310')!;
+  f.document.tables.push(...doc.tables);
+  f.document.functions.push(...doc.functions);
+  const h = await fixture(f);
+  try {
+    const base = `${origin}/api/projects/${h.id}/execute`;
+    const runtime = await h.login();
+    const image = () => {
+      using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'), { readOnly: true });
+      return workspaceImage(db, f);
+    };
+    const pristine = image();
+    for (const extra of ['', '; xtea-runtime=invalid']) {
+      const denied = await h.app.request(base + '/session', {
+        ...json({ discard: true }, runtime.cookie + extra),
+        method: 'DELETE',
+        headers: {
+          ...json({}, runtime.cookie + extra).headers,
+          'x-xtea-runtime-lifetime': runtime.body.runtimeLifetime,
+        },
+      });
+      expect(denied.status).toBe(403);
+      expect(denied.headers.get('set-cookie')).toBeNull();
+    }
+    expect(image()).toEqual(pristine);
+    const login = await h.app.request(
+      origin + '/api/auth/login',
+      json({ id: 'owner', password: ownerPassword }),
+    );
+    const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
+    let beganReading!: () => void;
+    let releaseBody!: () => void;
+    const reading = new Promise<void>((done) => (beganReading = done));
+    const release = new Promise<void>((done) => (releaseBody = done));
+    const client = executionClient(base, { cookie }, (url, init) => {
+      const headers = new Headers(init.headers);
+      if (!headers.has('x-test-held-body')) return h.app.request(url, init);
+      headers.delete('x-test-held-body');
+      const req = new Request(url, {
+        ...init,
+        headers,
+        duplex: 'half',
+        body: new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              beganReading();
+              await release;
+              controller.enqueue(new TextEncoder().encode(String(init.body)));
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      } as RequestInit);
+      return h.app.request(req);
+    });
+    const first = await client.call('/presentation');
+    const observed = first.headers.get('X-Xtea-Session-Id')!;
+    expect(observed).toEqual(expect.any(String));
+    const selector = { 'X-Xtea-Session-Id': observed };
+    const pending = client.call(
+      '/session',
+      'DELETE',
+      { discard: true },
+      { ...selector, 'x-test-held-body': '1' },
+    );
+    await reading;
+    expect((await client.call('/session', 'DELETE', { discard: true }, selector)).status).toBe(200);
+    expect(h.store.sessionWorkspaces.lookup(observed)).toBeUndefined();
+    expect(durableWorkspaceImage(h.root, h.id, f)).toEqual({ ...pristine, receipts: [] });
+    const key = { TENANT: '2026', CODE: 'A' };
+    h.store.writeApplicationRecord(h.id, 'DiscardOffer_PROJECT_EDIT', 'create', {
+      definitionRevision: 1,
+      values: { ...key, TITLE: 'before' },
+    });
+    const path = '/' + aggregate.id + '/aggregate';
+    const opened = await client.call(path, 'POST', key);
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    const successor = opened.headers.get('X-Xtea-Session-Id')!;
+    expect(successor).not.toBe(observed);
+    const { frameId } = await opened.json();
+    const before = durableWorkspaceImage(h.root, h.id, f);
+    releaseBody();
+    const stale = await pending;
+    expect(stale.status).toBe(409);
+    expect(h.store.sessionWorkspaces.lookup(successor)).toBeDefined();
+    expect(durableWorkspaceImage(h.root, h.id, f)).toEqual(before);
+    const ended = await client.call(
+      '/session',
+      'DELETE',
+      { discard: true },
+      { 'X-Xtea-Session-Id': successor },
+    );
+    expect(ended.status, await ended.clone().text()).toBe(200);
+    expect(await ended.json()).toEqual({ ended: true });
+    expect(
+      (await client.call(path + '/close', 'POST', {}, { 'x-xtea-aggregate-owner': frameId }))
+        .status,
+    ).toBe(404);
+    expect(durableWorkspaceImage(h.root, h.id, f)).toEqual(before);
+    expect(h.store.sessionWorkspaces.lookup(successor)).toBeUndefined();
+    expect(h.store.saveApplication(h.id, 1, f.definition).revision).toBe(2);
+  } finally {
+    await h.close();
+  }
+}, 30000);
 
 test.each(['expired', 'recovered'] as const)(
   'W7 fresh owner login sweeps a %s old owner and rejects its live removal approval',
@@ -1365,7 +1476,7 @@ test.each([
         const waiting = await client.start(f.list.id);
         expect(waiting, JSON.stringify(waiting)).toMatchObject({
           status: 'waiting',
-          pending: { dialog: { kind: 'selection' } },
+          pending: { dialog: { kind: 'batch', stage: 'main' } },
         });
         expect((await end()).status).toBe(409);
         expect(rows()).toEqual([]);
@@ -1989,13 +2100,13 @@ test.each(['disjoint', 'same', 'phantom', 'visible'] as const)(
         'x-xtea-tab': randomUUID(),
         'x-xtea-runtime-lifetime': login.body.runtimeLifetime,
       };
-      const call = async (path: string, body: object, method = 'POST') => {
+      const call = async (path: string, body: object, method = 'POST', expected = 200) => {
         const res = await h.app.request(`${origin}/api/projects/${h.id}/execute/${path}`, {
           method,
           headers,
           body: JSON.stringify(body),
         });
-        expect(res.status, await res.clone().text()).toBe(200);
+        expect(res.status, await res.clone().text()).toBe(expected);
         return (await res.json()) as ExecutionState;
       };
       const start = (fn: string) =>
@@ -2005,13 +2116,17 @@ test.each(['disjoint', 'same', 'phantom', 'visible'] as const)(
           parameters: {},
         });
       let state = await start(f.root.id);
-      if (mode === 'visible')
-        state = await call(`runs/${state.id}/reply`, {
+      if (mode === 'visible') {
+        const path = `runs/${state.id}/reply`;
+        const reply = {
           stepId: state.pending!.stepId,
           choice: 0,
           values: { runNow: true, repeat: true, runOnOffDays: true },
           cancel: false,
-        });
+        };
+        state = await call(path, reply, 'POST', 409);
+        expect(await call(path, reply, 'POST', 409)).toEqual(state);
+      }
       using db = new DatabaseSync(join(h.root, h.id, 'data.sqlite3'));
       const receipts = () =>
         db.prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid').all();
@@ -2750,7 +2865,7 @@ test('W6 owner logout settles END, real intermediate ERR and empty lifetimes, bu
     const waiting = await start(err, err.fixture.list.id);
     expect(waiting).toMatchObject({
       status: 'waiting',
-      pending: { dialog: { kind: 'selection' } },
+      pending: { dialog: { kind: 'batch', stage: 'main' } },
     });
     expect(
       await request(err.base + '/runs/' + waiting.id + '/reply', 'POST', {

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { detailCallEditorFixture } from '../fixtures/detail-call-editor';
 import { chooseFiles, reloadSettled, startAndSettle } from './support/settle';
@@ -24,15 +25,18 @@ async function setup(
     data: { revision: 1, documentId: m.document.id },
   });
   await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '呼出の親' } },
   });
   await page.request.post(base + '/execute/' + m.prefix + '_TASK_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'row task' },
     },
   });
   await page.request.post(base + '/execute/' + m.prefix + '_NOTE_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { DAY: '2026-09-20', REF: 'A', TEXT: 'memo1' } },
   });
   return { m, base, projectId: project.id as string };

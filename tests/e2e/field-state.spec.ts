@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { headerDetailFixture } from '../fixtures/header-detail';
@@ -177,6 +178,7 @@ test('S04-RV-02/04: XF200 [] restores scalar input and flag-only errors render, 
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', STATE: 'old' } },
       })
     ).ok(),
@@ -250,6 +252,7 @@ test('S04-RV-02: XF310 [] restores header and detail scalar inputs and permits s
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
       })
     ).ok(),
@@ -257,6 +260,7 @@ test('S04-RV-02: XF310 [] restores header and detail scalar inputs and permits s
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
@@ -389,6 +393,7 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
       })
     ).ok(),
@@ -396,6 +401,7 @@ test('batch header and row rule controls disable real inputs and guard forged ag
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'original' },
@@ -522,6 +528,7 @@ test('batch save rechecks BU after edits and shows rule errors before a successf
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
       })
     ).ok(),
@@ -529,6 +536,7 @@ test('batch save rechecks BU after edits and shows rule errors before a successf
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {
@@ -614,6 +622,7 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'initial' } },
       })
     ).ok(),
@@ -621,6 +630,7 @@ test('batch retry accepts an already edited field after BU disables it, but reje
   expect(
     (
       await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {
@@ -719,6 +729,7 @@ test('renamed Web definition keeps rule controls across reload and rejects forge
   expect(
     (
       await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'A', TITLE: 'before', STATE: 'new' } },
       })
     ).ok(),

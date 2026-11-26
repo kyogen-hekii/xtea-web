@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { join } from 'node:path';
@@ -94,6 +95,7 @@ for (const imported of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/' + header.id + '_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
         })
       ).ok(),
@@ -101,6 +103,7 @@ for (const imported of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/' + detail.id + '_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'detail', COST: '1.50' },

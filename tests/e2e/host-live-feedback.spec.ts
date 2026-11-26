@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from './support/runtime-test';
 import { liveHostFixture } from './support/host-live-feedback';
 import { pressKey, settled } from './support/settle';
@@ -100,11 +101,24 @@ for (const role of ['owner', 'runtime'] as const)
           const headers = { Origin: new URL(baseURL!).origin };
           const auth = await (await context.request.get('/api/auth/session', { headers })).json();
           if (auth.authenticated) {
-            const logout = await context.request.post('/api/auth/logout', {
-              headers: { ...headers, 'X-Xtea-Runtime-Lifetime': auth.runtimeLifetime },
-              data: {},
-            });
-            expect(logout.ok()).toBe(true);
+            const logoutHeaders = { ...headers, 'X-Xtea-Runtime-Lifetime': auth.runtimeLifetime };
+            const logout = (data: object = {}) =>
+              context.request.post('/api/auth/logout', { headers: logoutHeaders, data });
+            let ended = await logout();
+            if (path === 'add' && auth.workspaceLogout) {
+              // Closing the child leaves a real retained XF310 parent. Verify
+              // the busy settlement and release it explicitly, without merging.
+              expect(ended.status(), await ended.text()).toBe(409);
+              expect(await ended.json()).toMatchObject({
+                authenticated: true,
+                logout: { sessions: [{ project: f.project.id, status: 'busy' }] },
+              });
+              const released = await logout({ releaseBusy: true });
+              expect(released.status(), await released.text()).toBe(409);
+              expect(await released.json()).toMatchObject({ authenticated: true, released: 1 });
+              ended = await logout({ retryId: randomUUID() });
+            }
+            expect(ended.status(), await ended.text()).toBe(200);
           }
           await context.close();
         }

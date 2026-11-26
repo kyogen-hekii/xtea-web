@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { isRetainedQuery } from './retained-query';
 import { initialListingFixture } from '../fixtures/initial-listing';
@@ -107,6 +108,7 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
             f.document.functions.find((fn) => fn.id.endsWith('_CodesEdit'))!.id +
             '/records',
           {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: {
@@ -129,6 +131,7 @@ test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN 
     expect(
       (
         await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { ID, STATE, CONFIRM, CHANNEL: 'email', AMOUNT: '1.5' },

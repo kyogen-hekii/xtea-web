@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from '@playwright/test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { newFunction } from '@xtea/model';
@@ -18,9 +19,11 @@ test('batch editor saves header/detail changes atomically and retains every inpu
     data: { revision: 1, documentId: 'WORK' },
   });
   await page.request.post(base + '/execute/WORK_PROJECT_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '元の名前' } },
   });
   await page.request.post(base + '/execute/WORK_TASK_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: '元の作業' },
@@ -155,6 +158,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
     expect(
       (
         await page.request.post(base + '/execute/PLAN_PROJECT_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + 'のプロジェクト' },
@@ -165,6 +169,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
     expect(
       (
         await page.request.post(base + '/execute/PLAN_TASK_EDIT/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: {
@@ -182,6 +187,7 @@ test('native definitions open header tabs from a list, edit a child and retain p
   expect(
     (
       await page.request.post(base + '/execute/PLAN_NOTE_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { DAY: '2026-09-19', REF: 'A', TEXT: '別の構造のメモ' },
@@ -312,10 +318,12 @@ test('common child XF310 shows later-rule failure, retains drafts across browser
     ).ok(),
   ).toBe(true);
   await page.request.post(base + '/execute/CHILD_PROJECT_EDIT/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'before' } },
   });
   for (const seq of ['1', '2'])
     await page.request.post(base + '/execute/CHILD_TASK_EDIT/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { YEAR: '2026', OWNER: 'A', SEQ: seq, LABEL: 'before ' + seq },

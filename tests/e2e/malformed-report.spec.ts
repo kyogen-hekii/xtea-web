@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -40,6 +41,7 @@ for (const kind of ['XF390-modern', 'XF390-legacy'] as const)
         expect(
           (
             await page.request.post(base + '/execute/' + seed.functionId + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: seed.values },
             })
           ).ok(),

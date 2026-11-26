@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { newFunction, type ModelScript } from '@xtea/model';
 import { ownerCollisionFixture } from '../fixtures/owner-collision';
@@ -78,6 +79,7 @@ test('G01-RV-01: same-alias header bindings and detail displays remain independe
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

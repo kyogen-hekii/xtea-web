@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 import { startAndSettle } from './support/settle';
@@ -41,6 +42,7 @@ test('empty BOOLEAN false stays visible on initialization/reset and differs from
     ['2', '', 'false-row'],
   ]) {
     const response = await page.request.post(base + '/execute/BooleanJoin_Edit/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: { ID, STATE, TERM, OWNER: 'H', CHANNEL: 'beta', REF: null },

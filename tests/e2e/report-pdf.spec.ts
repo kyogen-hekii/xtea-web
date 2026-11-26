@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -116,6 +117,7 @@ test('RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF
   expect(
     (
       await page.request.post(base + '/execute/Borrowed_PROJECT_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { TENANT: '2026', CODE: 'A', TITLE: 'Parent retained' },

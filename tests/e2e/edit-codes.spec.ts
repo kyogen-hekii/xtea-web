@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { dateEditCodes, newDocument, newTable, newField, newFunction } from '@xtea/model';
 import { chooseFiles, focusOn, reloadSettled, settled } from './support/settle';
@@ -56,6 +57,7 @@ test('shared EditCodes display, editor selection/diagnostic, raw API values and 
     EXACT: '999999999999999999.99',
   };
   const create = await page.request.post(base + '/execute/' + form.id + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values },
   });
   expect(create.ok(), await create.text()).toBe(true);
@@ -187,6 +189,7 @@ test('RV-03 oversized PERCENT paste/blur stays local, preserves other drafts thr
   expect(
     (
       await page.request.post(base + '/execute/' + form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: original },
       })
     ).ok(),

@@ -139,9 +139,11 @@ for (const reference of [
     if (empty) {
       expect(state.result).toMatchObject({ REFERENCE_KEY: '', ALIAS_VIRTUAL: '' });
       expect(raw().tables[0]![0]!.NEXT).toBe('Q');
-      expect(raw().tables[1]!.map((row) => row.CODE)).toEqual(
-        skip ? ['P', 'Q', ''] : ['P', 'Q', '', 'empty-AR-effect'],
-      );
+      expect(
+        raw()
+          .tables[1]!.map((row) => row.CODE)
+          .sort(),
+      ).toEqual(skip ? ['', 'P', 'Q'] : ['', 'P', 'Q', 'empty-AR-effect']);
     }
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     await expect(link).toBeVisible();

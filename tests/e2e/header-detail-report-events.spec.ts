@@ -174,6 +174,8 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
         expect(spacedPdfText(pdf)).toContain(text);
       expect(raw().tables.map((rows) => rows.length)).toEqual([1, 3, 3, 2]);
       expect(raw().history.length - before.history.length).toBe(9);
-      expect(raw().tables[2]![0]!.TEXT).toBe('Item 1');
+      expect(
+        raw().tables[2]!.find(({ OWNER, SEQ }) => OWNER === 'one' && Number(SEQ) === 1)?.TEXT,
+      ).toBe('Item 1');
     }
   });

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { recordExecutionFixture } from '../fixtures/record-execution';
 import { reloadSettled, startAndSettle } from './support/settle';
@@ -34,6 +35,7 @@ test('a suspended record shows dynamic controls, keeps rejected input through re
   expect(
     (
       await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {
@@ -122,6 +124,7 @@ test('O07 CHAR Unicode suffixes remain in keys and untouched values through reco
   expect(
     (
       await page.request.post(base + '/execute/' + model.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { ID: key, TITLE: title, LOCKED: 'before', STATE: 'new', EXACT: '1.00' },

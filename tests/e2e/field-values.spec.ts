@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import { recordExecutionFixture } from '../fixtures/record-execution';
@@ -390,6 +391,7 @@ test('typed values and old snapshots survive a failed save, reload, checkOnly an
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {

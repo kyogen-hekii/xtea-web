@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { headerExecutionFixture } from '../fixtures/header-execution';
@@ -43,6 +44,7 @@ test('unsearched XF300 filter drafts survive prompt cancel and child error witho
   expect(
     (
       await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
       })
     ).ok(),
@@ -50,6 +52,7 @@ test('unsearched XF300 filter drafts survive prompt cancel and child error witho
   expect(
     (
       await page.request.post(base + '/execute/DraftPrompt_TASK_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'offered row' },
@@ -144,6 +147,7 @@ test('retained XF300 filter prompt returns code 10 and NULL without losing heade
     expect(
       (
         await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: code, TITLE: code } },
         })
       ).ok(),

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { randomUUID } from 'node:crypto';
@@ -39,6 +40,7 @@ for (const operation of ['create', 'update', 'delete'] as const)
         expect(
           (
             await page.request.post(base + '/execute/' + f.lookupEdit.id + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: { CODE: code, LABEL: code } },
             })
           ).ok(),
@@ -46,6 +48,7 @@ for (const operation of ['create', 'update', 'delete'] as const)
       expect(
         (
           await page.request.post(base + '/execute/' + f.form.id + '/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: {

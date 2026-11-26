@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newFunction } from '@xtea/model';
 import { numberingFixture } from '../fixtures/numbering';
@@ -32,6 +33,7 @@ test('numbering settings persist and a form assigns numbers only when saved, inc
   expect(
     (
       await page.request.post(base + '/execute/ControlEdit/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: {

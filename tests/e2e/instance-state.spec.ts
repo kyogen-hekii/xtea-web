@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect, type Page } from './support/runtime-test';
 import { newField, type ApplicationDefinition } from '@xtea/model';
 import {
@@ -52,6 +53,7 @@ test('dynamic script bindings and field identity survive input, child, reload an
   expect(
     (
       await page.request.post(base + '/execute/' + f.form.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { ID: 'A', LABEL: '保存前' } },
       })
     ).ok(),
@@ -189,6 +191,7 @@ test('XF310 shared header/row objects survive dynamic input, child return, retry
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

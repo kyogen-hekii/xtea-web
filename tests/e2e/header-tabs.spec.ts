@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newField } from '@xtea/model';
 import {
@@ -34,12 +35,15 @@ test('the common frame reaches the 20th tab, keeps rows and query state, and sur
     ).ok(),
   ).toBe(true);
   await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '20タブの親' } },
   });
   await page.request.post(base + '/execute/' + m.editIds[0]! + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: '1', LABEL: 'row 0' } },
   });
   await page.request.post(base + '/execute/' + m.editIds[19]! + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: '20', LABEL: 'row 19' } },
   });
   await page.goto('/#/projects/' + project.id + '/run');
@@ -173,6 +177,7 @@ for (const disabledFirst of [false, true])
     expect(
       (
         await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' } },
         })
       ).ok(),
@@ -289,9 +294,11 @@ test('a deferred tab waits for the search press while HEADER-20 re-lists readabl
     data: { revision: 1, documentId: m.document.id },
   });
   await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '親の名前' } },
   });
   await page.request.post(base + '/execute/' + m.editIds[2]! + '/records', {
+    headers: recordSeedHeaders(),
     data: {
       definitionRevision: 1,
       values: { TENANT: '2026', CODE: 'A', LINE: '1', MEMO: 'memorized' },
@@ -358,6 +365,7 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
     data: { revision: 1, documentId: m.document.id },
   });
   await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+    headers: recordSeedHeaders(),
     data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: '無効化の親' } },
   });
   for (const [index, label] of [
@@ -365,6 +373,7 @@ test('an active tab disabled by a re-read keeps the frame usable', async ({ page
     [1, 'row 1'],
   ] as const) {
     await page.request.post(base + '/execute/' + m.editIds[index]! + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: String(index + 1), LABEL: label } },
     });
   }

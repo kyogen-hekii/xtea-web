@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { checkListFixture } from '../fixtures/check-list';
@@ -226,6 +227,7 @@ test('XF300 header and detail checklist callers resume in the same browser frame
   expect(
     (
       await page.request.post(base + '/execute/' + f.projectEditId + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'original' } },
       })
     ).ok(),
@@ -233,6 +235,7 @@ test('XF300 header and detail checklist callers resume in the same browser frame
   expect(
     (
       await page.request.post(base + '/execute/' + f.editIds[0]! + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' },
@@ -419,6 +422,7 @@ for (const schedule of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/HeaderEdit/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: { ...key, TITLE: 'original' } },
             })
           ).ok(),
@@ -427,6 +431,7 @@ for (const schedule of [false, true])
           expect(
             (
               await page.request.post(base + '/execute/LineEdit/records', {
+                headers: recordSeedHeaders(),
                 data: { definitionRevision: 1, values: { ...f.rowLinks(key), TEXT } },
               })
             ).ok(),
@@ -601,6 +606,7 @@ for (const type of ['XF110', 'XF310'] as const) {
         expect(
           (
             await page.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -1078,6 +1084,7 @@ for (const alternate of [false, true])
         expect(
           (
             await page.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),

@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -336,6 +337,7 @@ for (const imported of [false, true]) {
       const { id, active, base } = await project(page);
       const revision = active.activeRevision;
       const control = await page.request.post(base + '/execute/' + f.control.id + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: revision,
           values: {

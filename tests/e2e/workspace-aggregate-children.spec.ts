@@ -14,7 +14,7 @@ import { loginWorkspaceRuntime } from './support/workspace-record';
 const lanes = [
   ['timer', 'timerConsole'],
   ['XF100', 'selection'],
-  ['XF110', 'selection'],
+  ['XF110', 'batch'],
   ['XF200', 'record'],
   ['XF300', 'header'],
   ['XF310', 'aggregate'],
@@ -216,7 +216,12 @@ for (const role of ['owner', 'runtime'] as const)
             if (!selected) throw new Error('Missing offered selection');
             const { key, revision } = selected;
             expect((await reply({ selection: { key, revision } })).status).toBe('completed');
-          } else expect((await reply({ cancel: true })).status).toBe('completed');
+          } else {
+            if (type === 'XF110') {
+              expect(pending.dialog).toMatchObject({ kind: 'batch', stage: 'main', selected: [] });
+            }
+            expect((await reply({ cancel: true })).status).toBe('completed');
+          }
         }
         const finish = { action: 'finish', executionId: state.id };
         const attempt = randomUUID();

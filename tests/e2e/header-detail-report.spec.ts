@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import type { ApplicationDefinition } from '@xtea/model';
@@ -44,7 +45,10 @@ test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference
     ).toBe(true);
     const seeded = await page.request.post(
       base + '/execute/' + f.document.id + '_PartyEdit/records',
-      { data: { definitionRevision: 1, values: { CODE: 'P', LABEL: 'Main party' } } },
+      {
+        headers: recordSeedHeaders(),
+        data: { definitionRevision: 1, values: { CODE: 'P', LABEL: 'Main party' } },
+      },
     );
     expect(seeded.ok(), await seeded.text()).toBe(true);
     const source = join(temporary, 'source.sqlite');

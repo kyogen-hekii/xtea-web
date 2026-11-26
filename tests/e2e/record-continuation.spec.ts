@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { test, expect } from './support/runtime-test';
 import { recordContinuationFixture } from '../fixtures/record-continuation';
@@ -46,6 +47,7 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   expect(
     (
       await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+        headers: recordSeedHeaders(),
         data: { definitionRevision: 2, values: { ORG: 'O', GROUP: 'G', LABEL: '原本' } },
       })
     ).ok(),
@@ -388,6 +390,7 @@ for (const afterInsert of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/' + f.seed.id + '/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 2,
               values: {

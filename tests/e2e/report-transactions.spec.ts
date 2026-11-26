@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { DatabaseSync } from 'node:sqlite';
@@ -112,6 +113,7 @@ for (const kind of transactionReportKinds)
         expect(
           (
             await page.request.post(base + '/execute/' + fn + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -120,6 +122,7 @@ for (const kind of transactionReportKinds)
         expect(
           (
             await page.request.post(base + '/execute/' + f.prefix + '_OutputEdit/records', {
+              headers: recordSeedHeaders(),
               data: {
                 definitionRevision: 1,
                 values: { ORG: '2026', OWNER: 'one', SEQ: '1', TEXT: 'output before' },
@@ -293,6 +296,7 @@ for (const kind of transactionReportKinds)
         expect(
           (
             await page.request.post(base + '/execute/' + seed.functionId + '/records', {
+              headers: recordSeedHeaders(),
               data: { definitionRevision: 1, values: seed.values },
             })
           ).ok(),

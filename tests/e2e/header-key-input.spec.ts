@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test, type Page } from './support/runtime-test';
 import { headerAddMapCase, headerExecutionFixture, headerRule } from '../fixtures/header-execution';
 import { headerReadCountNativeXml } from '../fixtures/header-read-count';
@@ -140,6 +141,7 @@ async function seed(page: Page, change: (m: Fixture) => void, native = false, ke
     ['EntryBrowser_TASK_EDIT', { YEAR: key, OWNER: 'A', SEQ: '1', LABEL: 'typed detail' }],
   ] as const) {
     const response = await page.request.post(base + '/execute/' + fn + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values },
     });
     expect(response.ok(), await response.text()).toBe(true);
@@ -398,6 +400,7 @@ for (const mode of ['rebound', 'values', 'structure'] as const) {
     });
     if (mode === 'rebound') {
       const response = await page.request.post(m.base + '/execute/EntryBrowser_NOTE_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { DAY: '2026-11-05', REF: 'child', TEXT: 'added note' },
@@ -477,6 +480,7 @@ test('RV-02 changed qualified key reaches BR, the selected row and the next call
     ['EntryBrowser_TASK_EDIT', { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'other detail' }],
   ] as const) {
     const response = await page.request.post(m.base + '/execute/' + fn + '/records', {
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values },
     });
     expect(response.ok(), await response.text()).toBe(true);

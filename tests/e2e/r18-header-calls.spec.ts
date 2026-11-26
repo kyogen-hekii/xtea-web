@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { applicationFromLegacy, importLegacyFiles } from '@xtea/legacy-import';
 import { headerCallsFixture, importedHeaderCallsXml } from '../fixtures/r18-header-calls';
@@ -38,6 +39,7 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
   expect(
     (
       await page.request.post(base + '/execute/' + m.projectEditId + '/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 1,
           values: { TENANT: '2026', CODE: 'A', TITLE: 'ordinary parent' },
@@ -53,6 +55,7 @@ test('ordinary header launch uses retained execution, edited links on tab 20, ch
     expect(
       (
         await page.request.post(base + '/execute/' + m.editIds[i] + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { KEYA: 'A', KEYB: String(i + 1), LABEL: label } },
         })
       ).ok(),
@@ -181,6 +184,7 @@ test('imported definitions round-trip through the same editor and ordinary retai
     expect(
       (
         await page.request.post(base + '/execute/' + fn + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

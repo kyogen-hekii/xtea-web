@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { newField, type ApplicationDefinition } from '@xtea/model';
 import {
@@ -64,6 +65,7 @@ for (const imported of [false, true])
     });
     expect(applied.ok(), await applied.text()).toBe(true);
     const seed = await page.request.post(base + '/execute/' + f.form.id + '/records', {
+      headers: recordSeedHeaders(),
       data: {
         definitionRevision: 1,
         values: {

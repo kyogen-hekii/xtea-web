@@ -1,3 +1,4 @@
+import { recordSeedHeaders } from './support/record-seed';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type BrowserContext, type Page } from './support/runtime-test';
 import { historyServer } from './support/history-server';
@@ -48,6 +49,7 @@ test('normal filter defaults stay typed and tab-local; held invocation overrides
     expect(
       (
         await page.request.post(base + '/execute/' + f.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { ID, NOTE, N, FLAG } },
         })
       ).ok(),
@@ -201,6 +203,7 @@ test('R26 authenticated owner and two users isolate visible history across funct
         expect(
           (
             await owner.request.post(base + '/execute/' + f.edit.id + '/records', {
+              headers: recordSeedHeaders(),
               data: {
                 definitionRevision: 1,
                 values: { ID: value, NOTE: value, N: '0', FLAG: 'N' },
