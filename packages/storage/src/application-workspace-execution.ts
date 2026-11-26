@@ -561,6 +561,7 @@ export class WorkspaceExecution {
                   metadata,
                   page,
                   lastQuery: query,
+                  continuationUsesSubmittedFilters: true,
                   filterDraft,
                   selected: listSelection,
                   rowMode,

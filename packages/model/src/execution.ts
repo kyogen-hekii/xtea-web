@@ -395,6 +395,7 @@ export type ScriptDialog = ExecutionMessagePresentation &
         /** Last explicitly loaded page, retained with the suspended invocation across browser reloads. */
         page?: AppPage;
         lastQuery?: ExecuteQuery;
+        continuationUsesSubmittedFilters?: boolean;
         /** Unsearched filter input retained while a filter prompt suspends this list. */
         filterDraft?: RecordValues;
         /** Prepared without listing rows or executing list read rules. */
