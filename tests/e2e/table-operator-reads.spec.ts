@@ -391,6 +391,8 @@ test('public TableOperator continues after raw and replay rejections across star
   sessionWriter.fields = [];
   sessionWriter.columns = [];
   sessionWriter.filters = [];
+  const sessionWriterCommit =
+    process.env.XTEA_S12_FORCE_HOST === '1' ? '' : 'instance.commit();';
   sessionWriter.scripts = [
     {
       id: 'session-write',
@@ -401,6 +403,7 @@ test('public TableOperator continues after raw and replay rejections across star
       text: `
         const result=session.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT") VALUES (3,30)').execute();
         instance.returnMap.put('SESSION_RESULT',result);
+        ${sessionWriterCommit}
       `,
     },
   ];
