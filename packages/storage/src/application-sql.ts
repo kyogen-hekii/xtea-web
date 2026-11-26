@@ -14,7 +14,7 @@ import {
   registerDerbyNumericFunctions,
 } from './application-decimal';
 import { registerDerbyPredicateFunctions } from './application-derby-compare';
-import { bindSqlNativeFunctions } from './sql-native-functions';
+import { bindSqlNativeFunctions, inheritSqlNativeFunctions } from './sql-native-functions';
 import { registerDerbyQueryAggregates } from './sql-query-aggregates';
 import { StorageError, terminalHostError } from './errors';
 
@@ -57,6 +57,7 @@ const registered = new WeakSet<DatabaseSync>();
  * preflight wrappers; do not install a second catalog on the immutable proxy. */
 export function inheritQueryFunctions(view: DatabaseSync, backing: DatabaseSync) {
   if (!registered.has(backing)) throw new Error('Missing workspace query catalog.');
+  inheritSqlNativeFunctions(view, backing);
   registered.add(view);
 }
 export function registerQueryFunctions(db: DatabaseSync) {

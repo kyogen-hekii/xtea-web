@@ -410,6 +410,14 @@ export class ApplicationTransactionCoordinator<
     return { kind: 'staged' } as const;
   }
 
+  /** An idle snapshot may be replaced, but not while a graph or staged output
+   * still depends on its epoch. The caller must separately establish clean SQL. */
+  get idleSnapshot() {
+    return (
+      !this.#fenced && !this.#busy && !this.#active && !this.#parked.size && !this.#effects.length
+    );
+  }
+
   /** Primitive for a source-backed native rewind or a separately authorized explicit rollback. */
   rewind(owner: TransactionOwner) {
     const current = this.#current(owner);

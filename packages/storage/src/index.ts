@@ -2436,6 +2436,7 @@ export class ProjectStore {
       // Active/conflicted reads were refused before reaching this handoff.
       if (this.workspaceLists.get(sessionKey)?.reader.needsReturn)
         this.evictWorkspaceList(id, client);
+      if (coordinator.idleSnapshot) registration.port.refreshIdleSqlContext(coordinator.session);
       const appliedGeneration = this.hostFeedbackGenerations.get(id);
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
@@ -2486,7 +2487,10 @@ export class ProjectStore {
             this.bindWorkspaceHostFeedback(view, id, client);
           },
           classifyOperator: (view, document, request) =>
-            classifyTableOperatorConstruction(view, document, request, { logicalReadIds: true }),
+            classifyTableOperatorConstruction(view, document, request, {
+              logicalReadIds: true,
+              logicalWriteIds: true,
+            }),
           authorize: (phase, functionId, conflict) => {
             if (phase === 'timer') authorizeTimer();
             else authorizeWorkspace();

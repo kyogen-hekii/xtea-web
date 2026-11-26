@@ -1037,6 +1037,13 @@ function createSqlNativeCatalog(dependencies: {
     throw new Error('SQL接続state adapterに未定義のregisterです: ' + name);
   }
   const bound = new WeakSet<DatabaseSync>();
+  /** A workspace facade delegates SQL to the already bound physical connection.
+   * Registering native functions on it again would replace the carrier callback
+   * while prepared statements are still preflighted on the backing connection. */
+  function inheritSqlNativeFunctions(view: DatabaseSync, backing: DatabaseSync) {
+    if (!bound.has(backing)) throw new Error('Missing workspace native SQL catalog.');
+    bound.add(view);
+  }
   /** Read within the caller's snapshot, including uncommitted project settings.
    * Isolated readers deserialize the same main snapshot and register this same
    * callback; no host/session identity or separate child adapter is consulted. */
@@ -1541,6 +1548,7 @@ function createSqlNativeCatalog(dependencies: {
     bindSqlPredicateFunctions,
     sqlNativeConnectionState,
     bindSqlNativeFunctions,
+    inheritSqlNativeFunctions,
     sqlNativeFunctionNames,
   };
 }
@@ -1577,6 +1585,7 @@ export const {
   bindSqlPredicateFunctions,
   sqlNativeConnectionState,
   bindSqlNativeFunctions,
+  inheritSqlNativeFunctions,
   sqlNativeFunctionNames,
 } = createSqlNativeCatalog({
   SqliteResourceRefusal,

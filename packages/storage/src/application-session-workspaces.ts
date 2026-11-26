@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
 import { bindWorkspaceSidecars } from './workspace-files';
+import { inheritQueryFunctions } from './application-sql';
+import { inheritSubDbImage } from './subdb';
 import type { DatabaseSync } from 'node:sqlite';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import type {
@@ -101,10 +103,18 @@ export class ApplicationSessionWorkspaces {
     });
     bindWorkspaceSidecars(facade, path);
     bindWorkspaceAccounting(facade, () => (current ? workspaceAccounting(current.view) : 0n));
+    const bindBorrow = (borrow: WorkspaceBorrow<SqliteWorkspaceView> | undefined) => {
+      current = borrow;
+      if (!borrow) return;
+      inheritQueryFunctions(facade, borrow.view);
+      inheritSubDbImage(facade, borrow.view, () => {
+        if (current !== borrow) throw new Error('Workspace has no active SQL use-right.');
+      });
+    };
     const admitted = (
       result: Extract<WorkspaceAdmission<SqliteWorkspaceView>, { kind: 'borrowed' }>,
     ) => {
-      current = result.borrow;
+      bindBorrow(result.borrow);
       return { kind: 'borrowed', borrow: { ...result.borrow, view: facade } } as const;
     };
     const admit = (result: WorkspaceAdmission<SqliteWorkspaceView>) =>
@@ -125,7 +135,7 @@ export class ApplicationSessionWorkspaces {
       returnBorrow(use) {
         const result = port.returnBorrow(use);
         if (result.kind !== 'returned' || 'wait' in use) return result;
-        current = result.parent;
+        bindBorrow(result.parent);
         return result.parent
           ? { kind: 'returned', parent: { ...result.parent, view: facade } }
           : result;

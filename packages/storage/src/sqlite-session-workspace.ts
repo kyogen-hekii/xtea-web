@@ -9,6 +9,7 @@ import {
   preflightWorkspaceReservation,
 } from './numbering-journal';
 import { registerQueryFunctions } from './application-sql';
+import { readSqlContext } from './sql-compatibility-context';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { batchConfiguration, type ModelDocument } from '@xtea/model';
 import {
@@ -274,6 +275,34 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
   rewind(use: WorkspaceUse) {
     const state = this.#owned(use);
     return state ? this.#replace(state) : lost;
+  }
+
+  /** Called only at a fresh root boundary, with no coordinator-staged outputs. */
+  refreshIdleSqlContext(session: WorkspaceSession) {
+    const state = this.#state(session);
+    const image = state?.image;
+    if (
+      !state ||
+      !image ||
+      state.active ||
+      state.ending ||
+      [...this.#waits.values()].some((wait) => wait.state === state) ||
+      readSqlContext(image.base).revision === readSqlContext(this.#main).revision
+    )
+      return;
+    const { deltas, effects } = image.prepareMerge();
+    if (effects.changedRows || effects.auditRows || deltas.some((delta) => delta.byteLength))
+      return;
+    const next = new WorkspaceImage(this.#main, state.identity, state.runtime);
+    try {
+      image.close();
+    } catch (error) {
+      next.close();
+      throw error;
+    }
+    state.image = next;
+    state.epoch = token();
+    state.epochId = randomUUID();
   }
 
   #revision(db: DatabaseSync, changed: number, id: string) {

@@ -21,7 +21,7 @@ import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy'
 import type { WorkspaceSession } from './application-workspace-port';
 import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
-import { bindSubDbImageDirectory } from './subdb';
+import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -426,6 +426,7 @@ export class WorkspaceImage {
     );
     bindCredentialSqlPolicy(view, this.document, this.runtime);
     inheritQueryFunctions(view, this.local);
+    inheritSubDbImage(view, this.local, check);
     bindWorkspaceAccounting(view, () => {
       check();
       const count = this.local.prepare('SELECT count(*) AS n FROM workspace_counts');

@@ -1,5 +1,6 @@
 import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
+import { recordSeedHeaders } from './support/record-seed';
 import { executionFixture } from '../fixtures/execution';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -231,6 +232,8 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
     expect(afterProbe.records).toHaveLength(rows.records.length);
     expect(afterProbe.records[0].values[f.table.id + '.NOTE']).toBe('snapshot row');
     const denied = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      // Valid operation selector so the read-only oracle reaches its target.
+      headers: recordSeedHeaders(),
       data: { definitionRevision: 1, values: { ID: '2', COUNT: '4', NOTE: 'denied' } },
     });
     expect(denied.status()).toBe(422);
