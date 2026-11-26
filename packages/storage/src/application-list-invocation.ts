@@ -646,6 +646,7 @@ export class OwnedListInvocation {
                     }
                   })
               : undefined,
+            notice: this.workspace?.onDiagnostic,
             independent: this.independentOperators?.(
               () => owner,
               () => this.#authorize!(this.functionId),

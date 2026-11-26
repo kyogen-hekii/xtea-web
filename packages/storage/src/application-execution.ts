@@ -183,6 +183,7 @@ import {
   RuleScriptError,
   RuleVMError,
   adapterTransferError,
+  borrowedRuleSessionMethods,
 } from './application-rule-execution';
 import {
   consumeInitialMessage,
@@ -205,7 +206,7 @@ import {
 import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
-import { guardHostAccess } from './host-access';
+import { guardHostAccess, regulatedSessionMethods } from './host-access';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import {
@@ -827,7 +828,7 @@ type ParkedXf000Checkpoint = {
 /** Only a source-level Session dispatch exception may take XF000.callFunction's local catch. */
 export class NativeFunctionDispatchError extends Error {}
 
-const borrowedSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
+const borrowedSessionMethods = borrowedRuleSessionMethods;
 import { observeUnportedOwnerClose } from './errors';
 
 const unportedBorrow = (api: string) =>
@@ -4327,6 +4328,7 @@ export class BorrowedXf000Execution {
     let dispatchError: NativeFunctionDispatchError | undefined;
     let boot: ReturnType<typeof createXf000VmOwner> | undefined;
     let errorReader: QuickJSHandle | undefined;
+    let protectedRead: QuickJSHandle | undefined;
     const unwrap = (result: ReturnType<QuickJSContext['evalCode']>, label: string) => {
       if (checkpointRetired()) {
         (result.error ?? result.value).dispose();
@@ -4338,6 +4340,11 @@ export class BorrowedXf000Execution {
       }
       if (!result.error) return result.value;
       using error = result.error;
+      if (protectedRead) {
+        using match = vm.unwrapResult(vm.callFunction(protectedRead, vm.undefined, error));
+        if (vm.typeof(match) === 'string')
+          throw this.#terminal(new StorageError(vm.getString(match), 422));
+      }
       const detail = errorReader && readGuestError(vm, errorReader, error);
       if (detail?.name === 'InternalError' || Date.now() > deadline)
         throw new RuleVMError(detail?.message ?? 'スクリプトエンジンを中断しました。');
@@ -4528,7 +4535,13 @@ export class BorrowedXf000Execution {
             args: unknown[];
           };
           if (!borrowedSessionMethods.includes(name)) throw unportedBorrow(name);
-          return wire(this.#manual(frame, (view) => sessionApi(view, document)[name]!(...args)));
+          const began = Date.now();
+          const result = this.#manual(frame, (view) => {
+            authorizeConnection(view);
+            return sessionApi(view, document)[name]!(...args);
+          });
+          if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
+          return wire(result);
         }),
       );
       using evaluator = nativeEvaluator
@@ -4542,7 +4555,24 @@ export class BorrowedXf000Execution {
                     )
                   : undefined;
               try {
-                return wire(nativeEvaluator.request(input));
+                try {
+                  return wire(nativeEvaluator.request(input));
+                } catch (error) {
+                  // Match legacy: a denied field reveals no value and is terminal only
+                  // if this exact host-created error escapes the authored rule.
+                  if (!(error instanceof ProtectedFieldReadError)) throw error;
+                  const exception = vm.newError(error.message);
+                  try {
+                    using message = vm.newString(error.message);
+                    vm.unwrapResult(
+                      vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+                    ).dispose();
+                    return { error: exception };
+                  } catch (registrationError) {
+                    exception.dispose();
+                    throw registrationError;
+                  }
+                }
               } finally {
                 release?.();
               }
@@ -4791,6 +4821,7 @@ export class BorrowedXf000Execution {
         },
       );
       errorReader = command('errorReader');
+      if (nativeEvaluator) protectedRead = command('protectedRead');
       if (console) {
         for (;;) {
           const releasing = !console.visible && !modalReturned;
@@ -4958,6 +4989,7 @@ export class BorrowedXf000Execution {
       try {
         evaluators?.close();
       } finally {
+        protectedRead?.dispose();
         errorReader?.dispose();
         boot?.close?.dispose();
         boot?.command.dispose();

@@ -445,7 +445,12 @@ export class ProjectStore {
   private readonly hostChooser: HostChooser;
   private readonly hostFeedbackJournal = new HostFeedbackJournal();
   private readonly hostFeedbackGenerations = new Map<string, number>();
-  private bindStandaloneHostFeedback(db: DatabaseSync, project: string, client: string) {
+  private bindStandaloneHostFeedback(
+    db: DatabaseSync,
+    project: string,
+    client: string,
+    statements = true,
+  ) {
     const generation = this.hostFeedbackGenerations.get(project) ?? 0;
     const authorize = () => {
       this.assertAcceptingWork();
@@ -466,10 +471,15 @@ export class ProjectStore {
       },
       authorizeExternal,
     );
-    bindRuntimeOperatorStatements(db, (message) => {
-      authorize();
-      this.recordStatementNotice(project, client, message);
-    });
+    if (statements)
+      bindRuntimeOperatorStatements(db, (message) => {
+        authorize();
+        this.recordStatementNotice(project, client, message);
+      });
+  }
+  private bindWorkspaceHostFeedback(view: DatabaseSync, project: string, client: string) {
+    bindHostProject(view, this.hostAccess, project);
+    this.bindStandaloneHostFeedback(view, project, client, false);
   }
   private recordStatementNotice(project: string, client: string, message: string) {
     try {
@@ -2354,7 +2364,9 @@ export class ProjectStore {
     if (this.#workspaceEnabled) {
       const fn = active.document.functions.find(({ id }) => id === functionId)!;
       const identity = this.authenticatedContext(id, client);
-      if (!['XF000', 'XF100', 'XF110', 'XF200', 'XF300', 'XF310', 'XF390'].includes(fn.type))
+      if (
+        !['XF000', 'XF100', 'XF110', 'XF200', 'XF290', 'XF300', 'XF310', 'XF390'].includes(fn.type)
+      )
         throw new StorageError('この機能はワークスペース実行に未対応です。', 422);
       const registration = this.sessionWorkspaces.lookup(session.id);
       if (!registration) throw new Error('Authenticated Session has no workspace registration.');
@@ -2412,6 +2424,7 @@ export class ProjectStore {
             authorizeWorkspace();
             bindSession(view, this.sessions.get(sessionKey)!, active.document, preparation);
             bindTransactionGuard(view, authorizeWorkspace);
+            this.bindWorkspaceHostFeedback(view, id, client);
           },
           classifyOperator: classifyTableOperatorConstruction,
           authorize: (phase, functionId, conflict) => {
@@ -2428,6 +2441,7 @@ export class ProjectStore {
           bindRoot: (view) => {
             bindSession(view, session, active.document, preparation);
             bindTransactionGuard(view, authorizeWorkspace);
+            this.bindWorkspaceHostFeedback(view, id, client);
           },
         },
         functionId,
@@ -3306,6 +3320,7 @@ export class ProjectStore {
             authorize();
             bindSession(view, this.sessions.get(key)!, document, preparation);
             bindTransactionGuard(view, authorize);
+            this.bindWorkspaceHostFeedback(view, project, client);
           },
           authorizeRetry: (conflict) => {
             this.authorizeWorkspaceListRetry(project, client, fn, conflict);
@@ -3739,6 +3754,11 @@ export class ProjectStore {
             bind: (view) => {
               bindSession(view, session, document, preparation);
               bindTransactionGuard(view, authorize);
+              this.bindWorkspaceHostFeedback(view, project, client);
+            },
+            notice: (message) => {
+              authorize();
+              this.recordStatementNotice(project, client, message);
             },
             onReceipt: (receipt) => {
               if (receipt.changedRows) this.invalidateListingCache(project);
@@ -3830,6 +3850,7 @@ export class ProjectStore {
               authorizeChild(true);
               bindSession(view, session, document, preparation);
               bindTransactionGuard(view, () => authorizeChild(true));
+              this.bindWorkspaceHostFeedback(view, project, client);
             },
             authorize: (phase, fn, conflict) => {
               authorizeChild(phase === 'timer' || phase === 'replay');
@@ -4478,6 +4499,7 @@ export class ProjectStore {
             authorize();
             bindSession(view, this.sessions.get(key)!, document, preparation);
             bindTransactionGuard(view, authorize);
+            this.bindWorkspaceHostFeedback(view, project, client);
             return () => bindTransactionGuard(view, undefined);
           },
           reserveNumbers: () => {

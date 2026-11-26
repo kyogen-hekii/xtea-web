@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
 import { existsSync } from 'node:fs';
+import { workspaceSidecarPath } from './workspace-files';
 import {
   fieldOptionDefinition,
   filterInitialValue,
@@ -62,12 +63,14 @@ function withHistory<T>(
   owner: boolean,
   action: (history: DatabaseSync, table: string) => T,
 ): T | undefined {
-  const file = String(
-    db
-      .prepare('PRAGMA database_list')
-      .all()
-      .find((row) => row.name === 'main')?.file ?? '',
-  );
+  const file =
+    workspaceSidecarPath(db) ??
+    String(
+      db
+        .prepare('PRAGMA database_list')
+        .all()
+        .find((row) => row.name === 'main')?.file ?? '',
+    );
   if (!file) throw new StorageError('検索履歴には永続プロジェクトが必要です。', 422);
   const path = sqlitePath(file + '.filters');
   if (read) {

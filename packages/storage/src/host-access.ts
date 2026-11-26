@@ -382,6 +382,16 @@ function fileBytes(policy: HostPolicy, input: string, db?: DatabaseSync) {
   }
 }
 
+export const regulatedSessionMethods: readonly string[] = Object.freeze([
+  'executeProgram',
+  'browseFile',
+  'editFile',
+  'sendMail',
+  'requestWebService',
+  'createWebServiceRequest',
+  'getAddressFromZipNo',
+]);
+
 /** One synchronous host adapter also serves synchronous table/evaluator rules. SMTP runs in
  * a bounded isolated Node child so no synchronous VM can deadlock the server event loop on I/O. */
 export function hostOperation(

@@ -43,6 +43,7 @@ import {
   webLimitRefusal,
 } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
+import { regulatedSessionMethods } from './host-access';
 import {
   OwnerCloseBridge,
   OwnerClose,
@@ -201,6 +202,7 @@ export type BorrowedInvocationBinding = BorrowedRuleBinding &
   Readonly<{
     takeDispatchError: () => Error | undefined;
     sublist?: true;
+    notice?: (text: string) => void;
     independent?: ReturnType<IndependentOperators>;
     execute?: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
@@ -208,6 +210,7 @@ type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
     suspendRecordCommit?: true;
+    notice?: (text: string) => void;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
   }>;
 
@@ -243,10 +246,13 @@ type ListReferEntry = {
   physicalFirst?: ListReferRow;
 };
 
-const listSessionMethods = ['getAttribute', 'setAttribute', 'getSessionID', 'getFunctionName'];
-// Shared API implementations only; no independent I/O or durable control writes.
-const syncReadSessionMethods = [
-  ...listSessionMethods,
+// Shared API implementations, including the separately policy-bound host lane.
+export const borrowedRuleSessionMethods = [
+  'getAttribute',
+  'setAttribute',
+  'getSessionID',
+  'getFunctionName',
+  ...regulatedSessionMethods,
   'getUserID',
   'getUserName',
   'getUserEmployeeNo',
@@ -941,7 +947,7 @@ export class RuleExecution {
     };
     const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
     if (methods && this.#loginStatus) methods.getStatus = this.#loginStatus;
-    const sessionMethods = this.syncRead ? syncReadSessionMethods : listSessionMethods;
+    const sessionMethods = borrowedRuleSessionMethods;
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
         ? vm.true
@@ -1211,9 +1217,12 @@ export class RuleExecution {
               input.name,
             ),
           );
-        return borrowed.withView((view) =>
+        const began = Date.now();
+        const result = borrowed.withView((view) =>
           sessionApi(view, this.document)[input.name]!(...input.args),
         );
+        if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
+        return result;
       }
       legacyOnly('Session');
       evaluators!.assertActive();
@@ -1222,18 +1231,7 @@ export class RuleExecution {
       const began = Date.now();
       const result = methods![input.name]!(...input.args);
       // A thrown refusal/argument error earns no host-time credit.
-      if (
-        [
-          'executeProgram',
-          'browseFile',
-          'editFile',
-          'sendMail',
-          'requestWebService',
-          'createWebServiceRequest',
-          'getAddressFromZipNo',
-        ].includes(input.name)
-      )
-        this.deadline += Date.now() - began;
+      if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
       return result;
     });
     const independentAdmission =
@@ -1278,6 +1276,7 @@ export class RuleExecution {
         (message) =>
           (
             this.#independent?.notice ??
+            borrowed?.notice ??
             this.offerLog ??
             this.onGeneratedReadFailure ??
             this.statementTurn?.notice
@@ -3765,6 +3764,7 @@ export type SyncReadOwner = Readonly<{
     onReceipt: (receipt: WorkspaceCommitReceipt) => void;
     assertOffer: (rows: readonly { table: string; key: RecordValues }[]) => void;
     independent?: IndependentOperators;
+    notice?: (text: string) => void;
     onNativeClose?: (returnCode: string) => void;
   }>;
 }>;
@@ -4002,7 +4002,11 @@ export function withOwnedReadRules<T, Prepared>(
           source: refusal.source,
         }),
       },
-      onDiagnostic: (entry) => log(formatStatementDiagnostic(entry)),
+      onDiagnostic: (entry) => {
+        const text = formatStatementDiagnostic(entry);
+        log(text);
+        ownership.workspace?.notice?.(text);
+      },
     };
     const noteSignal = (signal: OwnerCloseSignal) => {
       if (signal.origin === 'operator-constructor') log(signal.diagnostic);
@@ -4049,6 +4053,7 @@ export function withOwnedReadRules<T, Prepared>(
       undefined,
       {
         withView,
+        notice: ownership.workspace?.notice,
         classify: (view, request) => {
           try {
             return classifyTableOperatorConstruction(view, document, request);
@@ -4107,7 +4112,10 @@ export function withOwnedReadRules<T, Prepared>(
           () => owner,
           () => authorize(functionId),
         ),
-        log,
+        (text) => {
+          log(text);
+          ownership.workspace?.notice?.(text);
+        },
         () => realWriteTurn,
       );
     rules.onGeneratedReadFailure = log;
