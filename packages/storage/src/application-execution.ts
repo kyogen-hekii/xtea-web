@@ -5909,6 +5909,8 @@ export class BorrowedXf000Execution {
           undefined,
           statementTurn,
           this.#options.dialog !== undefined,
+          false,
+          appendLog,
         );
     const nativeEvaluator =
       evaluators &&

@@ -1186,7 +1186,7 @@ export class TableEvaluators {
               offset: 0,
             })
           : -1;
-      const writeKey = keyCondition(table, values);
+      const writeKey = keyCondition(table, this.key(table, values));
       const recordRejection = () =>
         withWorkspaceReadDependency(this.db, table, ' WHERE ' + writeKey.sql, writeKey.params, () =>
           this.withGeneratedStatementTurn(reject),
@@ -1263,10 +1263,9 @@ export class TableEvaluators {
         const tracked = executeWorkspaceOperator(this.db, {
           input: request,
           functionId: this.functionId,
-          statement: this.statementTurn
-            ? { notice: this.statementTurn.notice ?? (() => {}) }
-            : this.statementNotice
-              ? { notice: this.statementNotice }
+          statement:
+            this.statementTurn || this.statementNotice
+              ? { notice: this.statementTurn?.notice ?? this.statementNotice ?? (() => {}) }
               : undefined,
           literalValues: true,
           rawRows: true,
