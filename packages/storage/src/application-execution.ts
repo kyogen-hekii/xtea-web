@@ -50,6 +50,7 @@ import {
   reportDefinition,
   type BatchDialog,
   type AppAggregate,
+  type AppPage,
   type AggregateWrite,
   type AggregateAdditionInput,
   type AggregateDialog,
@@ -1142,6 +1143,17 @@ export class BorrowedXf000Execution {
   #archivedConsoleLines: string[] = [];
   #archivedConsoleOmitted = 0;
 
+  recordOutputWarnings(warnings: readonly string[]) {
+    let changed = false;
+    for (const warning of warnings) {
+      if (this.#logs.includes(warning)) continue;
+      this.#logs.push(warning);
+      if (this.#logs.length > 200) this.#logs.shift();
+      changed = true;
+    }
+    return changed;
+  }
+
   processLogs(includeConsole = false) {
     const process = this.#logs;
     const console = includeConsole ? this.#archivedConsoleLines : [];
@@ -2028,9 +2040,16 @@ export class BorrowedXf000Execution {
     let closing = false;
     const receiver = new OwnerClose(
       'XF310',
-      () => {
+      (signal) => {
         closing = true;
         this.#observeNativeClose(fn.id, '99');
+        if (signal.origin === 'native-catch') {
+          const message = boundedConsoleText(signal.error.message).text;
+          if (message && !this.#logs.includes(message)) {
+            this.#logs.push(message);
+            if (this.#logs.length > 200) this.#logs.shift();
+          }
+        }
       },
       { coordinator, owner: frame.owner },
     );
@@ -2706,7 +2725,8 @@ export class BorrowedXf000Execution {
     const onFault = (error: Error) => {
       rewind();
       rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
-      this.#diagnostics.push(boundedConsoleText(error.message).text);
+      const message = boundedConsoleText(error.message).text;
+      this.#diagnostics.push(message);
     };
     const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
       const maps = projectRetainedCheck(db, projection, () => {
@@ -3184,13 +3204,18 @@ export class BorrowedXf000Execution {
         )
           throw this.#terminal(new Error('Invalid retained aggregate CHECK frame.'));
         validatedAggregate = true;
-        await frame.validateRetainedCheck(
-          input,
-          (recover) => {
-            recoverAggregate = recover;
-          },
-          removal,
-        );
+        const settle = this.#openCancellationScope(bound, 'aggregate_check');
+        try {
+          await frame.validateRetainedCheck(
+            input,
+            (recover) => {
+              recoverAggregate = recover;
+            },
+            removal,
+          );
+        } finally {
+          settle(true);
+        }
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
         guestTurn();
@@ -3262,7 +3287,8 @@ export class BorrowedXf000Execution {
         this.#rewind(bound);
         authorize();
         rules.signalOwnerClose(receiver, { origin: 'native-catch', error: bodyFault });
-        this.#diagnostics.push(boundedConsoleText(bodyFault.message).text);
+        const message = boundedConsoleText(bodyFault.message).text;
+        this.#diagnostics.push(message);
         return closed();
       }
       if (!refusal && isClosing()) {
@@ -3787,8 +3813,7 @@ export class BorrowedXf000Execution {
               }
               continue;
             }
-            if (!selected.selection)
-              throw new StorageError('参照候補を選択してください。', 422);
+            if (!selected.selection) throw new StorageError('参照候補を選択してください。', 422);
             const candidate = reference.admit(selected.selection);
             project(() => invocation.applySelection('reference', source, candidate.values));
             continue;
@@ -5225,8 +5250,7 @@ export class BorrowedXf000Execution {
         } else if (reply.action === 'link' && xf100) {
           const column = fn.columns.find(({ source }) => source === reply.source);
           const link = column && listLinkedCall(column.options);
-          if (!column || !link)
-            throw new StorageError('この列ではリンクを利用できません。', 422);
+          if (!column || !link) throw new StorageError('この列ではリンクを利用できません。', 422);
           const row = offers.get(rowKey(reply.selection.key));
           if (!row || row.revision !== reply.selection.revision || !liveOffer(reply.selection)) {
             diagnostic = '候補を再検索して行を選び直してください。';
@@ -5278,8 +5302,7 @@ export class BorrowedXf000Execution {
             )
               throw cause;
             const reason = cause instanceof Error ? cause.message : String(cause);
-            const failure =
-              '子の処理を終了しました: ' + reason;
+            const failure = '子の処理を終了しました: ' + reason;
             diagnostic = failure;
             if (!this.#logs.some((entry) => entry.includes(reason))) append(this.#logs, reason);
             continue;
@@ -5300,12 +5323,7 @@ export class BorrowedXf000Execution {
             const checked = reply.selections.map((item) => {
               const key = rowKey(item.key);
               const row = offers.get(key);
-              if (
-                !row ||
-                row.revision !== item.revision ||
-                !liveOffer(item) ||
-                keys.has(key)
-              )
+              if (!row || row.revision !== item.revision || !liveOffer(item) || keys.has(key))
                 return undefined;
               keys.add(key);
               return row;
@@ -5450,13 +5468,7 @@ export class BorrowedXf000Execution {
           if (mode === 'single') return await close(chosen);
           const table = document.tables.find((table) => table.id === fn.table)!;
           const target = fn.attributes.DetailFunction!;
-          const input = selectionDetailParameters(
-            fn,
-            table,
-            chosen,
-            parameters,
-            document,
-          );
+          const input = selectionDetailParameters(fn, table, chosen, parameters, document);
           const child = await this.#invoke(target, () => input, frame, childTransfer());
           this.#authorize('dispatch', fn.id);
           rules.applyGraph(child.graph);

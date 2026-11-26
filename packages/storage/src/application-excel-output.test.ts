@@ -41,11 +41,13 @@ async function setup(
   prefix = 'Catalog',
   configure?: (model: OutputFixture) => void,
   assets: ProjectAsset[] = [],
+  workspaceRoots = false,
 ) {
   const m: OutputFixture = excelOutputFixture(prefix, type),
     path = mkdtempSync(join(tmpdir(), 'xtea-excel-'));
   configure?.(m);
   const store = new ProjectStore(path);
+  if (workspaceRoots) store.enableSessionWorkspaceRoots();
   const cleanup = { store, path, id: '', execution: '' };
   stores.push(cleanup);
   const id = store.create({ name: prefix }).id;
@@ -787,6 +789,39 @@ test.each([false, true])(
 
 const pixel =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+
+test('retained OUTPUT embeds project images and logs rounding once without consuming the wait', async () => {
+  const m = await setup(
+    'XF200',
+    'RetainedImages',
+    ({ header, headers, document }) => {
+      header.fields.find(({ id }) => id === 'TITLE')!.attributes.TypeOptions = 'IMAGE';
+      for (const row of headers) row.TITLE = 'pixel.png';
+      document.attributes.ImageFileFolder = '<CURRENT>/images';
+    },
+    [
+      {
+        path: 'images/pixel.png',
+        name: 'pixel.png',
+        kind: 'image',
+        mime: 'image/png',
+        metadata: {},
+        base64: pixel,
+      },
+    ],
+    true,
+  );
+  const before = m.store.executionState(m.id, m.state().id, 'owner');
+  const output = m.output();
+  expect(readXlsxEntries(output.bytes)['xl/media/image1.png']?.toString('base64')).toBe(pixel);
+  expect(output.warnings).toEqual([expect.stringContaining('丸め')]);
+  expect(m.output().bytes).toEqual(output.bytes);
+  const after = m.store.executionState(m.id, m.state().id, 'owner');
+  expect(after.logs).toEqual([...before.logs, ...output.warnings]);
+  expect(after.pending).toEqual(before.pending);
+  expect(after.commits).toBe(before.commits);
+});
+
 test.each(['XF100', 'XF200'])(
   'project-owned images embed as actual XLSX drawing/media with no local/network reads: %s',
   async (type) => {

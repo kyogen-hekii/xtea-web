@@ -14,6 +14,7 @@ import {
 } from './application-table-operator';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
+import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
 type LogoutSessionOutcome = Readonly<{
@@ -3053,7 +3054,14 @@ export class ProjectStore {
     input: import('@xtea/model').ExcelOutputInput,
     client?: string,
   ) {
-    return this.execution(id, executionId, client).outputExcel(input);
+    const execution = this.execution(id, executionId, client);
+    if (!(execution instanceof WorkspaceExecution)) return execution.outputExcel(input);
+    const readAssetsSnapshot = () => this.readProjectAssets(id).assets;
+    let assets: ReturnType<typeof readAssetsSnapshot> | undefined;
+    return execution.outputExcel(input, (reference, folder) => {
+      assets ??= readAssetsSnapshot();
+      return resolveOutputAssetFromAssets(assets, reference, folder);
+    });
   }
   chooseExecutionHost(
     id: string,

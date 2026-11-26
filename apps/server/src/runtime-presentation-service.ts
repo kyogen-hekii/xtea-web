@@ -1128,15 +1128,20 @@ export class RuntimePresentationService {
       !pending ||
       pending.stepId !== stepId ||
       pending.dialog.kind !== 'selection' ||
+      !('functionId' in pending.dialog) ||
       pending.dialog.functionId !== turn.functionId
     )
       throw missing();
+    const referenceId =
+      'referenceId' in pending.dialog && typeof pending.dialog.referenceId === 'string'
+        ? pending.dialog.referenceId
+        : undefined;
     let tableId = functions[0]!.table;
-    if (pending.dialog.referenceId) {
+    if (referenceId) {
       const source = before.document.tables.filter((table) => table.id === tableId);
       const references =
         source.length === 1
-          ? source[0]!.references.filter((reference) => reference.id === pending.dialog.referenceId)
+          ? source[0]!.references.filter((reference) => reference.id === referenceId)
           : [];
       const target =
         references.length === 1
@@ -1160,7 +1165,7 @@ export class RuntimePresentationService {
       before.document,
       tableId,
       definitionSecrets(before.document),
-      !pending.dialog.referenceId,
+      !referenceId,
     );
   }
 

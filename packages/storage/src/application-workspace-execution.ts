@@ -24,6 +24,7 @@ import {
 import { isTerminalHostError, StorageError, terminalHostError } from './errors';
 import { publicExecutionResult } from './application-map-transfer';
 import { applicationExcelOutput } from './application-excel-output';
+import type { OutputAssetResolver } from './runtime-output-assets';
 import type { WorkspaceCommitReceipt } from './application-workspace-port';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 
@@ -95,7 +96,10 @@ export class WorkspaceExecution {
   get disposalFailure() {
     return this.#deliveryFailure ?? this.#run.disposalFailure;
   }
-  outputExcel(input: Parameters<typeof applicationExcelOutput>[2]) {
+  outputExcel(
+    input: Parameters<typeof applicationExcelOutput>[2],
+    resolveImage: OutputAssetResolver,
+  ) {
     this.assertPresentation();
     const pending = this.state.pending;
     if (
@@ -105,13 +109,19 @@ export class WorkspaceExecution {
       pending.stepId !== input.stepId
     )
       throw new StorageError('この出力要求は終了しています。', 409);
+    if (!('functionId' in pending.dialog))
+      throw new StorageError('この画面ではExcel出力を利用できません。', 422);
     this.#authorize?.('dispatch', pending.dialog.functionId);
-    return applicationExcelOutput(
+    const output = applicationExcelOutput(
       this.#document,
       pending.dialog,
       input,
       pending.dialog.kind === 'selection' ? pending.dialog.page : undefined,
+      resolveImage,
     );
+    if (this.#run.recordOutputWarnings(output.warnings))
+      this.#set({ logs: this.#run.processLogs(true) }, false);
+    return output;
   }
   output(id: string) {
     if (
@@ -209,6 +219,7 @@ export class WorkspaceExecution {
       BorrowedXf000Options,
       | 'document'
       | 'coordinator'
+      | 'independentOperators'
       | 'bindRoot'
       | 'classifyOperator'
       | 'publicRaw'
@@ -220,6 +231,7 @@ export class WorkspaceExecution {
       | 'assertAggregateOffer'
       | 'reserveBatchNumbers'
       | 'setSystemVariant'
+      | 'nativeFunctionCloseObserver'
     > & { hostActor?: string },
 
     functionId: string,
@@ -654,8 +666,12 @@ export class WorkspaceExecution {
                 reply.action === 'batchButton' &&
                 buttons.find(({ id, enabled }) => id === reply.source && enabled);
               const listButton =
-                reply.action === 'selectionButton' &&
-                list.find(({ id, enabled }) => id === reply.source && enabled);
+                reply.action === 'selectionButton'
+                  ? list.find(
+                      (button): button is Exclude<(typeof list)[number], false> =>
+                        !!button && button.id === reply.source && button.enabled,
+                    )
+                  : undefined;
               if (
                 reply.cancel ||
                 (button && button.action === 'EXIT') ||
@@ -709,12 +725,7 @@ export class WorkspaceExecution {
                   ...(reply.selections && { selections: reply.selections }),
                 } as const;
               }
-              if (
-                !batch &&
-                reply.action === 'selectionLink' &&
-                reply.source &&
-                reply.selection
-              ) {
+              if (!batch && reply.action === 'selectionLink' && reply.source && reply.selection) {
                 const column = fn.columns.find(({ source }) => source === reply.source);
                 if (!column || !listLinkedCall(column.options))
                   throw new StorageError('この列ではリンクを利用できません。', 422);

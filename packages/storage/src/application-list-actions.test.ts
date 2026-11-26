@@ -941,9 +941,9 @@ test('retained CALL rejects duplicate, stale and foreign checked rows without co
     [{ ...check, key: { ...check.key, TAG: 'foreign' } }],
   ];
   for (const selections of invalid) {
-    expect(() =>
-      f.reply(state, { action: 'selectionButton', source: '2', selections }),
-    ).toThrow('候補を再検索');
+    expect(() => f.reply(state, { action: 'selectionButton', source: '2', selections })).toThrow(
+      '候補を再検索',
+    );
     expect(f.store.executionState(f.id, state.id, 'owner')).toEqual(before);
   }
   await f.button(state, '0');
