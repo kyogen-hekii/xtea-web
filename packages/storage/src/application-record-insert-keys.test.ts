@@ -4482,7 +4482,7 @@ test('XF200 PROMPT_CALL exchanges wrapped 00 with numeric Long text and Double s
 });
 
 test.each([false, true])(
-  'U7 row 13: virtual BOOLEAN keys use XFUtility default STRING components (imported=%s; XFUtility.java:843–876,1056–1098; XF200.java:2457–2458,3136–3163)',
+  'U7 row 13: virtual BOOLEAN keys use the explicit STRING component path (imported=%s; XFUtility.java:843–876,1056–1098; XF200.java:2457–2458,3136–3163)',
   async (imported) => {
     const h = createHarness('U7DefaultStringKey' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -4517,6 +4517,63 @@ test.each([false, true])(
         OPAQUE: '1',
         EMPTY: '',
         AC_OPAQUE: '1',
+        AC_EMPTY: '',
+      });
+      expect(h.rows('T')).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  'U7 row 13: virtual unclassified keys use the default STRING component (imported=%s; XFUtility.java:843–876,1056–1098; XF200.java:2457–2458,3136–3163)',
+  async (imported) => {
+    const h = createHarness('U7DefaultStringFallback' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      const value = makeField('OPAQUE', 'Opaque', 'UNCLASSIFIED', 20, true);
+      value.virtual = true;
+      value.attributes.TypeOptions = 'VIRTUAL';
+      const empty = makeField('EMPTY', 'Empty', 'UNCLASSIFIED', 20, true);
+      empty.virtual = true;
+      empty.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), value, empty];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          "if(T_OPAQUE.getBasicType()!=='STRING'||T_EMPTY.getBasicType()!=='STRING')throw Error('Unclassified virtual field did not use the default STRING component.');T_OPAQUE.setValue('unclassified text');T_EMPTY.setValue(null);",
+        ),
+        script(
+          'ac',
+          'AC',
+          "instance.returnMap.put('AC_OPAQUE',T_OPAQUE.getValue());instance.returnMap.put('AC_EMPTY',T_EMPTY.getValue());",
+        ),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID;OPAQUE;EMPTY';
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      expect(
+        h.document.tables.find(({ id }) => id === 'T')?.fields
+          .filter(({ id }) => id === 'OPAQUE' || id === 'EMPTY')
+          .map(({ id, type, virtual }) => ({ id, type, virtual })),
+      ).toEqual([
+        { id: 'OPAQUE', type: 'UNCLASSIFIED', virtual: true },
+        { id: 'EMPTY', type: 'UNCLASSIFIED', virtual: true },
+      ]);
+      const done = await h.reply(await h.start('FORM'), {
+        action: 'save',
+        values: { 'T.ID': '1' },
+      });
+      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+      expect(done.result).toMatchObject({
+        OPAQUE: 'unclassified text',
+        EMPTY: '',
+        AC_OPAQUE: 'unclassified text',
         AC_EMPTY: '',
       });
       expect(h.rows('T')).toHaveLength(1);
