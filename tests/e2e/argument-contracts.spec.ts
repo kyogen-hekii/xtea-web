@@ -1447,77 +1447,85 @@ test('XF100 consumes a nonempty-list message from both maps; XF200 retains its r
   }
 });
 
-test('XF200 CALL copies arguments, preserves explicit empty message, rereads child writes and rolls them back on close', async ({
-  page,
-}) => {
-  const f = await install(page.request, 'ArgumentCall', (m) => {
-    m.edit.buttons = [
-      {
-        caption: 'Call mapped child',
-        action: `CALL(${m.child.id},INSTANCE_MODE:EDIT)`,
-        number: '4',
-        position: 1,
-      },
-    ];
-    m.child.scripts[0]!.text = `
+for (const forced of [false, true])
+  test(
+    'XF200 CALL copies arguments, preserves explicit empty message, rereads child writes and rolls them back on close' +
+      (forced ? ' (forced DELETE)' : ''),
+    async ({ page }) => {
+      const f = await install(page.request, 'ArgumentCall', (m) => {
+        m.edit.buttons = [
+          {
+            caption: 'Call mapped child',
+            action: `CALL(${m.child.id},INSTANCE_MODE:EDIT)`,
+            number: '4',
+            position: 1,
+          },
+        ];
+        m.child.scripts[0]!.text = `
       if(instance.parmMap.get('INSTANCE_MODE')!=='EDIT') throw Error('mode cleanup order');
       instance.parmMap.remove('PARENT_ONLY');
       var op=instance.createTableOperator('Update','${m.table.id}');op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.setValueOf('TITLE','child pending update');op.execute();
       instance.returnMap.put('RETURN_CODE','20');instance.returnMap.put('RETURN_MESSAGE','');instance.returnMap.put('LEAK','not copied');
     `;
-  });
-  const started = await page.request.post(f.base + '/execute/' + f.edit.id + '/start', {
-    data: {
-      requestId: crypto.randomUUID(),
-      definitionRevision: 1,
-      parameters: {
-        TENANT: 2026,
-        CODE: 'A',
-        INSTANCE_MODE: 'INQ',
-        INITIAL_MESSAGE: 'record initial',
-        PARENT_ONLY: 0,
-      },
+      });
+      const started = await page.request.post(f.base + '/execute/' + f.edit.id + '/start', {
+        data: {
+          requestId: crypto.randomUUID(),
+          definitionRevision: 1,
+          parameters: {
+            TENANT: 2026,
+            CODE: 'A',
+            INSTANCE_MODE: 'INQ',
+            INITIAL_MESSAGE: 'record initial',
+            PARENT_ONLY: 0,
+          },
+        },
+      });
+      const initial = await started.json();
+      expect(initial.status, initial.error).toBe('waiting');
+      await page.goto('/#/projects/' + f.project.id + '/run');
+      const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+      await expect(record.getByText('record initial', { exact: true })).toBeVisible();
+      const called = page.waitForResponse(
+        (r) => r.url().endsWith('/reply') && r.request().postDataJSON().action === 'call',
+      );
+      await record.getByRole('button', { name: 'Call mapped child', exact: true }).click();
+      const response = await called;
+      const child = await response.json();
+      expect(child.status, child.error).toBe('waiting');
+      expect(child.pending.dialog.message).toBe('');
+      await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'child pending update',
+      );
+      await reloadSettled(page);
+      await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
+        'child pending update',
+      );
+      const run = f.base + '/execute/runs/' + initial.id;
+      const finished = forced
+        ? await page.request.delete(run, { data: {} })
+        : await page.request.post(run + '/reply', {
+            data: { stepId: child.pending.stepId, cancel: true, values: {} },
+          });
+      expect(finished.ok(), await finished.text()).toBe(true);
+      const state = await finished.json();
+      expect(state.status, state.error).toBe(forced ? 'cancelled' : 'completed');
+      if (!forced)
+        expect(state.result).toEqual({
+          TENANT: 2026,
+          CODE: 'A',
+          INSTANCE_MODE: 'INQ',
+          INITIAL_MESSAGE: 'record initial',
+          PARENT_ONLY: 0,
+          RETURN_CODE: '20',
+        });
+      expect(state.commits).toBe(0);
+      const rows = await readRecords(page, f.base + '/execute/' + f.list.id + '/records', {
+        settle: true,
+      });
+      expect(rows.records[0].values[f.table.id + '.TITLE']).toBe('parent');
     },
-  });
-  const initial = await started.json();
-  expect(initial.status, initial.error).toBe('waiting');
-  await page.goto('/#/projects/' + f.project.id + '/run');
-  const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
-  await expect(record.getByText('record initial', { exact: true })).toBeVisible();
-  const called = page.waitForResponse(
-    (r) => r.url().endsWith('/reply') && r.request().postDataJSON().action === 'call',
   );
-  await record.getByRole('button', { name: 'Call mapped child', exact: true }).click();
-  const response = await called;
-  const child = await response.json();
-  expect(child.status, child.error).toBe('waiting');
-  expect(child.pending.dialog.message).toBe('');
-  await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
-    'child pending update',
-  );
-  await reloadSettled(page);
-  await expect(record.getByLabel('プロジェクト名', { exact: true })).toHaveValue(
-    'child pending update',
-  );
-  const finished = await page.request.post(f.base + '/execute/runs/' + initial.id + '/reply', {
-    data: { stepId: child.pending.stepId, cancel: true, values: {} },
-  });
-  const state = await finished.json();
-  expect(state.status, state.error).toBe('completed');
-  expect(state.result).toEqual({
-    TENANT: 2026,
-    CODE: 'A',
-    INSTANCE_MODE: 'INQ',
-    INITIAL_MESSAGE: 'record initial',
-    PARENT_ONLY: 0,
-    RETURN_CODE: '20',
-  });
-  expect(state.commits).toBe(0);
-  const rows = await readRecords(page, f.base + '/execute/' + f.list.id + '/records', {
-    settle: true,
-  });
-  expect(rows.records[0].values[f.table.id + '.TITLE']).toBe('parent');
-});
 
 for (const type of ['XF100', 'XF300'] as const)
   test(`RV-01 ${type} malformed close rolls back parent/read writes after reload and reply replay`, async ({

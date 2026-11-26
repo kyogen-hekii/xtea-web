@@ -49,6 +49,8 @@ export type TransactionScopeBinding<View> = Readonly<{
   quiesce?: (view: View) => void;
   finish: (view: View) => void;
   abort: (view: View) => void;
+  /** The host may abandon this cancellable edit without dispatching the guest. */
+  abortOnRetire?: true;
 }>;
 /** Binding callbacks use the view supplied at invocation, not the use-right at registration. */
 type BindScope<View> = (view: View, epoch: WorkspaceEpoch) => TransactionScopeBinding<View>;
@@ -241,12 +243,18 @@ export class ApplicationTransactionCoordinator<
   }
 
   /** Retire the active leaf (or a whole off-turn stack) without settling pending work. */
-  retire(owner: TransactionOwner) {
+  retire(owner: TransactionOwner, abandoned = false) {
     if (this.#fenced) return refuse('stale');
     const current = this.#current(owner);
     const turn = current?.turn ?? this.#parked.get(owner);
     if (!turn || turn.ending) return refuse('stale');
     return this.#run(turn, () => {
+      const unwindScope = (scope: Scope<View>, view: View) => {
+        if (abandoned && scope.binding.abortOnRetire) {
+          scope.binding.abort(view);
+          this.#discardEffects(scope.effects);
+        } else scope.binding.finish(view);
+      };
       if (!current && turn.scopes.length) {
         // Dispose physical handles under the current right, never under the one
         // fenced by wait. This is host cleanup; no reply input or guest dispatch.
@@ -257,7 +265,7 @@ export class ApplicationTransactionCoordinator<
           // An invalidated epoch has no usable physical handles to dispose.
         } else {
           this.#quiesce(turn);
-          while (turn.scopes.length) turn.scopes.pop()!.binding.finish(turn.use!.view);
+          while (turn.scopes.length) unwindScope(turn.scopes.pop()!, turn.use!.view);
           // Unwind abandoned borrowers without executing their continuations.
           while (turn.frames.length > 1) {
             const returned = this.port.returnBorrow(turn.use!);
@@ -269,7 +277,7 @@ export class ApplicationTransactionCoordinator<
       } else if (current) {
         this.#quiesce(turn);
         while (turn.scopes.at(-1)?.owner === owner)
-          turn.scopes.pop()!.binding.finish(current.use.view);
+          unwindScope(turn.scopes.pop()!, current.use.view);
       }
       const result = this.port.returnBorrow(turn.use ?? turn.retained!);
       if (!turn.use && result.kind === 'ownership-lost') {
