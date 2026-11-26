@@ -22,6 +22,7 @@ const rm = runtimeRootRemover();
 test.each([
   ['call', 'owner'],
   ['call', 'runtime'],
+  ['preview-cancel', 'owner'],
   ['prompt', 'owner'],
   ['prompt', 'runtime'],
   ['list', 'owner'],
@@ -92,6 +93,22 @@ test.each([
         if (action === 'XF310') fn.details = structuredClone(f.edit.details);
         f.document.functions.push(fn);
         f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id}) PUT_FROM(${f.header.id}.YEAR;${f.header.id}.ACCOUNT) PUT_TO(YEAR;ACCOUNT)`;
+      }
+      if (action === 'preview-cancel') {
+        f.edit.buttons.push({ caption: 'New detail', action: 'ADD_ROW' });
+        f.detail.scripts = [
+          {
+            id: 'holdBC',
+            name: 'holdBC',
+            event: 'BC',
+            phase: '',
+            attributes: {},
+            text: `const op = instance.createTableOperator('Update','${lookup}');
+            op.addKeyValue('STATE','Y'); op.setValueOf('DESCRIPTION','pending BC');
+            if(op.execute()!==1) throw Error('BC UPDATE did not run');
+            const dialog=session.getOptionDialog(); dialog.addOption('Continue'); dialog.request('BC wait');`,
+          },
+        ];
       }
       if (action === 'timer') f.child.attributes.TimerOption = 'NOW';
       if (action === 'repeat') {
@@ -264,6 +281,68 @@ test.each([
         db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
       const draft = { header: {}, rows: [] };
       const before = receipts();
+      if (action === 'preview-cancel') {
+        expect(
+          (await send(path + '/close', {}, { 'x-xtea-aggregate-owner': offer.frameId })).status,
+        ).toBe(200);
+        const started = await send(f.edit.id + '/start', {
+          parameters: f.key,
+          definitionRevision: 1,
+          requestId: randomUUID(),
+        });
+        expect(started.status, await started.clone().text()).toBe(200);
+        const run = await started.json();
+        expect(run.pending?.dialog.kind, JSON.stringify(run)).toBe('aggregate');
+        const snapshot = run.pending.dialog.snapshot;
+        const route = 'runs/' + run.id;
+        const preview = await send(route + '/reply', {
+          stepId: run.pending.stepId,
+          action: 'aggregateRow',
+          values: {},
+          row: { rowId: randomUUID(), version: 1, values: {} },
+          aggregate: {
+            ...draft,
+            key: snapshot.header.key,
+            revision: snapshot.revision,
+            definitionRevision: 1,
+            offerRevision: snapshot.offerRevision,
+          },
+        });
+        expect(preview.status, await preview.clone().text()).toBe(200);
+        const waiting = await preview.json();
+        expect(waiting).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { title: 'BC wait' } },
+        });
+        expect(rows()).toEqual([{ DESCRIPTION: 'seed' }]);
+        const accepted = await send(route + '/reply', {
+          stepId: waiting.pending.stepId,
+          choice: 0,
+          values: {},
+        });
+        expect(accepted.status, await accepted.clone().text()).toBe(200);
+        const editor = await accepted.json();
+        expect(editor).toMatchObject({
+          status: 'waiting',
+          pending: { dialog: { kind: 'aggregate' } },
+        });
+        expect(editor.pending.dialog.message).toBe('');
+        const exit = await send(route + '/reply', {
+          stepId: editor.pending.stepId,
+          cancel: true,
+          values: {},
+        });
+        expect(exit.status, await exit.clone().text()).toBe(200);
+        expect(await exit.json()).toMatchObject({ status: 'completed', commits: 0 });
+        const ended = await app.request(base + 'session', {
+          method: 'DELETE',
+          headers,
+          body: '{}',
+        });
+        expect(ended.ok, await ended.text()).toBe(true);
+        expect(rows()).toEqual([{ DESCRIPTION: 'seed' }]);
+        return;
+      }
       if (action === 'veto') {
         const deleted = await send(
           path + '/delete',

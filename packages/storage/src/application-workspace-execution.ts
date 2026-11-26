@@ -392,6 +392,14 @@ export class WorkspaceExecution {
             if (dialog.kind !== 'record') return unavailable();
             const action = reply.action ?? 'save';
             if (
+              (action === 'call' || action === 'recordButton') &&
+              !dialog.buttons.some(
+                (button) =>
+                  button.id === reply.source && button.enabled && button.action === 'call',
+              )
+            )
+              return unavailable();
+            if (
               !['recordTab', 'recordList', 'recordZip', 'prompt', 'call', 'recordButton'].includes(
                 action,
               ) &&
@@ -709,14 +717,21 @@ export class WorkspaceExecution {
         }
       },
     };
-    this.#set({ status: 'waiting', pending: { stepId, dialog } });
+    const { console, suspendedTimers } = this.#run.consolePresentation();
+    this.#set({
+      status: 'waiting',
+      pending: { stepId, dialog },
+      console,
+      suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
+      logs: this.#run.processLogs(true),
+    });
     return pending.promise;
   }
 
   #settle(outcome: BorrowedXf000Outcome) {
     const metadata = {
       commits: outcome.receipts.length,
-      logs: [...outcome.logs],
+      logs: this.#run.processLogs(true),
       errorDiagnostics: [...outcome.diagnostics],
     };
     if (outcome.kind === 'removal-approval' && !this.#cancelled) {
@@ -744,19 +759,13 @@ export class WorkspaceExecution {
     }
     if (outcome.kind === 'console' && outcome.console.visible) {
       const offer = (this.#console = outcome.console);
+      const { console, suspendedTimers } = this.#run.consolePresentation();
       this.#set({
         ...metadata,
         status: 'waiting',
         error: undefined,
-        console: {
-          title: offer.title,
-          mode: offer.mode,
-          executed: offer.executed,
-          timeZone: this.#clock!.timeZone,
-          schedule: offer.schedule,
-          lines: [...offer.lines],
-          omitted: 0,
-        },
+        suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
+        console,
         pending: {
           stepId: offer.stepId,
           dialog: {
@@ -900,7 +909,7 @@ export class WorkspaceExecution {
         pending: undefined,
         checkpointConflict: undefined,
         commits: outcome.receipts.length,
-        logs: [...outcome.logs],
+        logs: this.#run.processLogs(true),
         errorDiagnostics: [...outcome.diagnostics],
         error: outcome.kind === 'failed' ? outcome.error.message : root.error,
       },
@@ -923,8 +932,16 @@ export class WorkspaceExecution {
     this.#hostChoices.clear();
     this.#reply = undefined;
     this.#console = undefined;
+    const { closedConsole, closedConsoleError } = this.#run.consolePresentation();
     this.#set(
-      { ...state, console: undefined, pending: undefined, checkpointConflict: undefined },
+      {
+        ...state,
+        error: state.error ?? closedConsoleError,
+        console: closedConsole,
+        suspendedTimers: undefined,
+        pending: undefined,
+        checkpointConflict: undefined,
+      },
       false,
     );
     try {
@@ -1092,8 +1109,18 @@ export class WorkspaceExecution {
   }
 
   stopTimer(generation: number) {
-    this.renewTimer(generation);
-    return this.#consoleReply(this.#console!, { kind: 'stop' });
+    this.assertPresentation();
+    if (this.#console?.schedule?.armed && this.#console.schedule.generation === generation)
+      return this.#consoleReply(this.#console, { kind: 'stop' });
+    // A tick can have reached a child wait before the browser receives its
+    // reply. Fence that exact ancestor without resuming either continuation.
+    this.#run.stopSuspendedConsole(generation);
+    const { console, suspendedTimers } = this.#run.consolePresentation();
+    this.#set(
+      { console, suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined },
+      false,
+    );
+    return this.nextState();
   }
 
   retryCheckpoint(checkpointId: string, retryId: string) {
