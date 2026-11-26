@@ -353,7 +353,7 @@ export const fieldEnvironment = `
     constructor(definition, table, alias, kind='screen', locked=false, permanent=false, controls=kind) {
       this.definition=definition; this.table=table; this.alias=alias; this.kind=kind; this.controls=controls;
       this.raw=null; this.previous=null; this.promptCode=false; this.successorKey=false; this.recordList=false; this.suppressRecordList=false; this.recordListCandidates=null; this.scopeId=null; this.message=''; this.invalid=false; this.warning='';
-      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null; this.valueListBackingText=null; this.valueListBackingNumericRead=false;
+      this.permanent=permanent; this.editable=!locked; this.enabled=true; this.visible=true; this.color='black'; this.valueList=null; this.valueListBackingText=null; this.valueListBackingFromSqlRead=false;
       this.columnOrigin='initialize'; this.previousOrigin='initialize'; this.ruleAssigned=false;
       this.floatRead=false; this.floatValue=0;
       this.binaryValue=null; this.binaryPrevious=null; this.binaryTypeField=null; this.binaryType='null'; this.binaryVisible=false;
@@ -450,7 +450,7 @@ export const fieldEnvironment = `
         this.raw=__activeRecordKeyText(this) ? this.detailNumeric() ? this.editableAssignment(value ?? '') : this.detailTrim(value ?? '')
           : this.report ? this.reportAssignment(value) : value==null ? null : this.isDetail() || this.kind==='column' ? this.detailAssignment(value) : __arrayIncludes(['screen','batch','static-header'],this.kind) && this.detailNumeric() ? this.editableAssignment(value) : value;
       }
-      this.valueListBackingNumericRead=false;
+      this.valueListBackingFromSqlRead=false;
       if(this.kind==='screen' && this.recordList && !this.suppressRecordList && value!=null) {
         const source=this.alias+'.'+this.definition.id;
         const cells=Object.values(__scopes[this.scopeId]??{}), scope=Object.create(null), controls=Object.create(null);
@@ -485,7 +485,7 @@ export const fieldEnvironment = `
       } else if(scale<0 || scale>9) this.valueListBackingText='';
       else {
         let input;
-        const number=this.valueListBackingNumericRead ? __javaNumeric.numberText(this.raw) : __javaNumeric.getStringNumber(this.raw);
+        const number=this.valueListBackingFromSqlRead ? __javaNumeric.numberText(this.raw) : __javaNumeric.getStringNumber(this.raw);
         try { input=number ? __javaNumeric.parseDouble(number) : 0; }
         catch(error) {
           if(!(error instanceof SyntaxError)) throw error;
@@ -950,14 +950,14 @@ export const fieldEnvironment = `
       this.refreshValueListBackingText();
     }
     initializeCurrent() {
-      this.load(this.getNullValue(),false);
+      this.load(this.getNullValue(),false,false);
       // initValue/initialize use the basic-type NULL, not a physical BYTEA read
       // and not the file-input replacement wrapper produced by load(false).
       if(this.isBytea() && (this.isDetail() || this.kind==='column')) {
         this.binaryValue=null;this.binaryPendingColumn=null;
       }
     }
-    load(value,fromRead=true) {
+    load(value,fromRead=true,sqlReadOrigin) {
       // Rule activation may pass a normalized SQL value (e.g. CHAR padding)
       // for this same component. That is not a native setter: keep the item
       // and its draft, even when the incoming string is different.
@@ -1035,8 +1035,12 @@ export const fieldEnvironment = `
           this.floatValue=Math.fround(Number(value)); this.floatRead=true;
         }
       }
+      const previousRaw=this.raw;
       this.raw=value===undefined ? null : value;
-      this.valueListBackingNumericRead=fromRead && this.kind==='screen' && this.getBasicType()==='FLOAT';
+      if(this.kind==='screen' && this.getBasicType()==='FLOAT') {
+        if(sqlReadOrigin!==undefined)this.valueListBackingFromSqlRead=sqlReadOrigin;
+        else if(!Object.is(previousRaw,this.raw))this.valueListBackingFromSqlRead=false;
+      } else this.valueListBackingFromSqlRead=false;
       this.refreshValueListBackingText();
     }
     toJSON() {

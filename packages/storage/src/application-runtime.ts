@@ -652,6 +652,7 @@ function* referenceSteps(
   initialRecordReferences = false,
   observeRuleBody?: () => () => void,
   reportRead = false,
+  sqlReadSources?: readonly string[],
 ): RuleSteps<RecordValues> {
   const view = <T>(read: (db: DatabaseSync) => T) => rules.listReadView(db, read);
   const detailOwner =
@@ -688,7 +689,7 @@ function* referenceSteps(
   // XF390 initializes references before BR, not here or after BR(alias).
   if (fn?.type !== 'XF390') view((db) => initializeReferenceFields(db, document, table, result));
   if (fn && !retained) {
-    rules.initialize(table, values, result, previous, previousScope);
+    rules.initialize(table, values, result, previous, previousScope, sqlReadSources);
     if (event === 'BC' && !previous) rules.initializeOldForCreate(result, table);
   }
   // XF310:6806–6817 resets non-detail current columns before BU/BC BR(),
@@ -2375,7 +2376,7 @@ export class RecordInvocation {
       this.scope = Object.fromEntries(
         Object.entries(input).map(([key, value]) => [table.id + '.' + key, value]),
       );
-      this.rules.initialize(table, input, this.scope);
+      this.rules.initialize(table, input, this.scope, undefined, undefined, []);
       this.initializeChoiceFields(input);
       if (!fetch) this.rules.initializeOldForCreate(this.scope, table);
     }
@@ -2583,7 +2584,19 @@ export class RecordInvocation {
       values = this.rules.loadInsertKeyChoices(table, values, this.scope, sources, 'resultSet');
     this.scope = await runRuleStepsAsync(
       this.rules,
-      readValueSteps(this.db, this.rules, document, table, fn, values, undefined, this.scope),
+      readValueSteps(
+        this.db,
+        this.rules,
+        document,
+        table,
+        fn,
+        values,
+        undefined,
+        this.scope,
+        'AR',
+        undefined,
+        table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
+      ),
     );
   }
 
@@ -3858,6 +3871,7 @@ function* readValueSteps(
   scope?: RecordValues,
   readEvents = 'AR',
   selectedAt?: (scope: RecordValues, alias?: string) => boolean,
+  sqlReadSources?: readonly string[],
 ): RuleSteps<RecordValues> {
   const phases = [
     '',
@@ -3882,6 +3896,15 @@ function* readValueSteps(
     false,
     fn.type !== 'XF200' && !(fn.type === 'XF310' && readEvents === 'AR,BU'),
     selectedAt,
+    [],
+    true,
+    undefined,
+    [],
+    false,
+    false,
+    undefined,
+    false,
+    sqlReadSources,
   );
 }
 /** XF290:634–706. Uses the caller's connection and the same retained field VM;

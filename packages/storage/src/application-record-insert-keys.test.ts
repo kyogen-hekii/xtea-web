@@ -3043,6 +3043,45 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  '4704474345: ADD-prefilled dynamic DOUBLE keeps literal text conversion without a key (imported=%s; XFUtility.java:179–209,302–355,1056–1098)',
+  async (imported) => {
+    const h = createHarness('U7AddPrefilledDoubleValueList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 7),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [
+        script(
+          'bc',
+          'BC',
+          `T_AMOUNT.setValueList(['1e3','13']);const value=T_AMOUNT.getValue();if(value!==13)throw Error('ADD prefill must keep text-field conversion');instance.returnMap.put('BC_AMOUNT',value);`,
+        ),
+        script('ac', 'AC', `instance.returnMap.put('AC_AMOUNT',T_AMOUNT.getValue());`),
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'AMOUNT');
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      const initial = await h.start('FORM', { 'T.AMOUNT': '1e3' });
+      const dialog = initial.pending!.dialog as RecordDialog;
+      expect(dialog.mode).toBe('ADD');
+      expect(dialog.values['T.AMOUNT']).toBe('1e3');
+      const saved = await h.reply(initial, { action: 'save', values: { 'T.ID': '1' } });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(saved.result?.BC_AMOUNT).toBe(13);
+      expect(saved.result?.AC_AMOUNT).toBe(13);
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 8: an out-of-window FYEAR browser value uses the native blank-item setter (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
   async (imported) => {
     const h = createHarness('U7FYearHttp' + imported, imported, (doc) => {

@@ -183,6 +183,7 @@ type BindingEntry = {
   value: unknown;
   previous: unknown;
   read?: boolean;
+  sqlReadOrigin?: boolean;
   [key: string]: unknown;
 };
 
@@ -1723,7 +1724,7 @@ export class RuleExecution {
             if(keepVirtualRead) {
               if(fresh) cell.initializeCurrent();
               if(cell.isDetail()) cell.capturePrevious(cell.raw,true);
-            } else if(!keepBatchNative) cell.load(spec.value,initializedNativeColumn?false:spec.read ?? fresh);
+            } else if(!keepBatchNative) cell.load(spec.value,initializedNativeColumn?false:spec.read ?? fresh,spec.sqlReadOrigin);
           }
           // A physical BYTEA snapshot is the same object as its just-loaded
           // current value; capture after load, not from the prior placeholder.
@@ -2298,13 +2299,14 @@ export class RuleExecution {
     scope: RecordValues,
     previous?: RecordValues,
     previousScope?: RecordValues,
+    sqlReadSources?: readonly string[],
   ) {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     // The API budget belongs to a row's rule evaluation, not the lifetime of a listing.
     this.operations = 0;
-    // fromRead preserves snapshot/value conversion, but this binds the whole scope,
-    // including unread references. Only markColumnRead resets physical-read colors.
-    this.bind(table, values, scope, previous, true);
+    // fromRead preserves snapshot/value conversion. SQL value-list origins are
+    // separately provided by the fetched-row boundary and exclude prefills.
+    this.bind(table, values, scope, previous, true, sqlReadSources);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =
       previousScope ??
@@ -2324,6 +2326,7 @@ export class RuleExecution {
     scope: RecordValues,
     previous?: RecordValues,
     fromRead?: boolean,
+    sqlReadSources?: readonly string[],
   ) {
     this.activeScriptScope = scope;
     this.retainReadScope(table, values, scope);
@@ -2527,6 +2530,7 @@ export class RuleExecution {
                 ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(definition.type)
                   ? false
                   : fromRead,
+              sqlReadOrigin: sqlReadSources===undefined ? undefined : sqlReadSources.includes(source),
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
                 if (isBatchScope && fn) {
