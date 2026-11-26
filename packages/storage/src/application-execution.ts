@@ -2407,6 +2407,15 @@ export class BorrowedXf000Execution {
           offer = result.offer;
           closeOnly = result.closeOnly;
         }
+        if (
+          result.kind === 'refused' &&
+          action.kind === 'save' &&
+          isAggregateCheckDiagnostic(result.error)
+        ) {
+          const submitted = action.input();
+          offer = this.#manual(frame, () => aggregate.restore());
+          draft = this.#manual(frame, () => aggregate.restoreDraft(submitted));
+        }
       }
     } finally {
       retained.close();
