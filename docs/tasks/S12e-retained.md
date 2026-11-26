@@ -44,10 +44,11 @@ is excluded from every commit.
   were restored; neither file remains modified. The last full `npm run check`
   passed at merged checkpoint `8787ce09` with 0 errors and 17 warnings across
   1,566 files, before the current row-249 and detail-row-add investigations. A
-  final check of the current worktree is pending. Rows 29–31, 33–34, and
+  final check was pending at that checkpoint; the current merged-worktree
+  check is recorded in the final test table below. Rows 29–31, 33–34, and
   146–147 are closed; rows 249, 280–281, and other assigned rows remain open.
 
-## Prompt exchange group checkpoint (WIP)
+## Prompt exchange group checkpoint (historical WIP; superseded below)
 
 Exact CSV/spec mappings: row 233 is `header-detail.spec.ts:164` (declaration at
 line 122); row 234 is `header-detail.spec.ts:335` (declaration at line 279);
@@ -67,9 +68,10 @@ includes that tab in `runtimeClient`, and the workspace aggregate route selects
 the Session root by that client. The test's direct `page.request` final query
 omitted the tab header, so it queried the cookie-only client root, which still
 had the original data. The test setup now sends the active tab ID; no assertion
-changed. Its focused forced-ON rerun passes: **1 passed (11.4s)**. Containing
-ON/OFF and direct-consumer OFF validation remain pending, so row 234 is not yet
-closed. A later corrected 8-case forced-ON run passed 5 and failed 3 (2.6m):
+changed. Its focused forced-ON rerun passes: **1 passed (11.4s)**. At this WIP
+checkpoint, containing ON/OFF and direct-consumer OFF validation remained
+pending. Later containing runs close row 234 as recorded below. A corrected
+8-case forced-ON run passed 5 and failed 3 (2.6m):
 rows 233, 522–523, 528, and 559 passed; row 234 timed out filling row 2's
 `作業名`, row 521 lacked the recoverable-prompt alert, and row 561's nested
 prompt search click ended with its target page/context closed. Log:
@@ -92,10 +94,7 @@ candidate passed 1/1 (12.3s), but is reverted because it changes the OFF
 journey. Use the established forced-ON stable observer-tab setup instead; the
 downstream record assertions stay unchanged. These prompt results predate the
 incoming merge and do not validate the merged tree. The temporary projection
-instrumentation is removed. Row 237 was not selected; its CSV first failure
-is the missing `row task` detail text after its three seed writes receive 422
-for missing `X-Xtea-Record-Attempt`. It remains a separate assigned row, not
-absorbed into 234. Logs: `.orchestration/s12e-retained/prompt-group-after-merge-focused-on.log`
+instrumentation is removed. Logs: `.orchestration/s12e-retained/prompt-group-after-merge-focused-on.log`
 `.orchestration/s12e-retained/prompt-group-corrected-on.log`,
 `.orchestration/s12e-retained/row234-tab-query-on.log`,
 `.orchestration/s12e-retained/row561-diagnostic-on.log`, and
@@ -120,16 +119,20 @@ counts or missing report-prompt diagnostics); they remain outside this area.
 The other ON failures are the concurrent-child-edit assertion at
 `header-detail.spec.ts:8` and the U4 SQLite assertion at `prompt.spec.ts:382`;
 neither is mapped here to an assigned retained-prompt row. Direct storage
-consumers passed 260/260 OFF. The separate browser consumer
-`runtime-restored-prompts.spec.ts` remains unresolved: 2/4 OFF passed; the two
-restored-frame cases timed out at both 30s and 60s. Their trace shows
-`POST /aggregate/row` returning 409, followed by `/aggregate/add` returning
-422; no guard events were recorded. No cause or row reassignment is claimed.
+consumers passed 260/260 OFF. `runtime-restored-prompts.spec.ts` now passes 4/4
+ON and 4/4 OFF. The reproduced OFF chain was a client protocol mismatch: the
+restored response included a `frameId`, and `AggregateEditor` sent its private
+aggregate-owner header on the legacy row-preview request. The OFF
+`/aggregate/row` route calls `guardUnportedAggregateOperation`; without a direct
+registration it rejects that header with 409. The missing preview then caused
+`/aggregate/add` to reject the draft with 422. `AggregateEditor` now attaches
+that header only for the switched/direct path, preserving the ON owner protocol
+and the OFF legacy request. Assertions are unchanged; guard hits are zero.
 
 The post-merge row-190 `CALL_TO_ADD` case passes 1/1 forced ON with zero guard
 hits, preserving its explicit `caughtScriptError` path. The unique assigned-row
-ledger is 162 IDs: 62 closed, 100 open. Row 237 and the separately recorded
-row-444 evidence conflict remain open.
+ledger is 162 IDs: 63 closed, 99 open. Row 237 remains open on its forced-ON
+`RETURN_ROWS` status failure. Row 444 is mapped and closed below.
 The final check exposed `TS2339` in the merged retained owner because it read
 `operation.draft` for every union variant. Guarding with `'draft' in operation`
 preserves submitted state for variants that carry it and leaves selection,
@@ -154,7 +157,7 @@ unchanged.
 | Keep a distinct retained XF310 detail scope bound to each row snapshot between initial load and CHECK. | The `nativeAggregateRead` path in `loadBorrowedAggregateAsync` is consumed by `BorrowedXf000Execution.#aggregate`, then `AggregateFrame.validateRetainedCheck`; switch-OFF reads do not supply `nativeAggregateRead`. | `tests/e2e/clob-detail-review.spec.ts` preserves the unchanged Web/imported XF310 CLOB assertions (2 target cases pass ON); the containing four-case spec passes ON/OFF. Direct consumer suites are recorded below. |
 | Re-offer retained XF310 field-state diagnostics after a refused validation save. | `AggregateEditor.save(false)` calls `retained.submit(input(), false)`; `ScriptLauncher` sends `action: 'save'`; `BorrowedXf000Execution.#aggregate` consumes the refusal from `#retainedAggregateAction`. For an `AggregateCheckDiagnostic` only, it now obtains `aggregate.restore()` and restores the submitted draft via `restoreDraft`. `AggregateEditor.receiveOffer` then receives the refreshed field-state maps while retaining user values. The legacy `ScriptExecution` and the separate retained CHECK path are unchanged. | Forced-ON exact cases in `tests/e2e/field-state.spec.ts` (lines 482 and 585) initially failed at `.field-error` visibility; response traces showed an aggregate message but empty header/row `fieldStates`. Both cases pass after the change. Despite the handoff's “CHECK” label, both requests were `action: "save"`. No assertion or oracle changed. |
 | Rejected candidate: distinguish row 249's bare-null invocation by API origin or a prior key-input cancel. | `HeaderInvocation.read` catches `NullHeaderKey` for the retained native owner and opens the unloaded-header modal. The initial-null O09 probes use the same `instance.callFunction` API; no original Driver source evidence was available to justify changing the result after an earlier cancellation. | Row 249 remains open. The API-origin-only candidate passed the row-249 browser test but caused four O09 explicit-null modal-return failures. A later shared-history candidate passed both sides, but was removed because no source-backed rule supports that sequence distinction. The original source paths/hashes and probe evidence are described below; no oracle changed. |
-| Admit retained header-row and XF100 selection-prompt replies; surface retained batch-prompt exceptions at error severity; stage component-origin aggregate row removal without invoking native removal approval. | `WorkspaceExecution` validates retained header/selection/record replies; `BorrowedXf000Execution.#header`, `#record`, `#selection`, and `#retainedRemove` consume them; `ScriptLauncher` and `AggregateEditor` preserve the pending state/draft. | Focused forced-ON run: 8 selected cases, 5 pass / 3 fail; exact first failures and log are above. `npm run build` passed with 302 files and extraction verified. Containing-file ON/OFF, direct-consumer OFF, and final `npm run check` are pending. |
+| Admit retained header-row and XF100 selection-prompt replies; surface retained batch-prompt exceptions at error severity; stage component-origin aggregate row removal without invoking native removal approval. | `WorkspaceExecution` validates retained header/selection/record replies; `BorrowedXf000Execution.#header`, `#record`, `#selection`, and `#retainedRemove` consume them; `ScriptLauncher` and `AggregateEditor` preserve the pending state/draft. | Initial focused forced-ON run: 8 selected cases, 5 pass / 3 fail; first failures are recorded above. Later target rows 233, 234, 521–523, 528, 559 and 561 are closed. Prompt containing files: 18 passed / 24 failed ON (22 T3/report rows plus 2 unmapped cases), 42/42 OFF; direct storage consumers 7 files, 260/260 OFF. The current final `npm run check` result is below. |
 | Preserve the aggregate draft for typed prompt-value/key validation and field validation; propagate unexpected callback failures. | `AggregateRowAddition.preparePrompt` owns this retained prompt-completion callback and sees `applyFormPrompt`'s protected-key refusal; `WorkspaceExecution` only delivers the reply and cannot distinguish that recoverable row-field error from a programmer/runtime failure. A small `PromptValidationError` type in `packages/model/src/prompt.ts` marks only existing prompt-value and locked-key validation outcomes, while `FieldValidationError` covers ordinary input rules. The storage change remains limited to this callback in `packages/storage/src/application-row-addition.ts`, not the general `/reply` dispatcher. `AggregateEditor` renders the refreshed detail offer and preserves the draft. The switched-host test change uses a stable observer tab only when `XTEA_S12_FORCE_HOST=1`; the retained wait, OFF request sequence, and downstream assertions remain unchanged. | Exact browser acceptance: `tests/e2e/prompt.spec.ts` row 561, unchanged alert/draft/data assertions. Storage failure-path regression: `application-aggregate-prompt-integration.test.ts` injects a `TypeError` from `AggregateFrame.refreshOffer` and asserts it escapes field-error conversion; typed mapping is covered in `application-prompt.test.ts`. Direct consumers to run OFF: `application-aggregate-prompt-integration.test.ts`, `application-retained-prompt.test.ts`, `application-prompt-exchange.test.ts`, `application-filter-prompt.test.ts`, `application-prompt.test.ts`, `application-aggregate-numbering-delete.test.ts`; browser consumer: `runtime-restored-prompts.spec.ts`. |
 | Dispatch a retained CHECK child through an already registered function-type owner instead of rejecting it before owner dispatch; preserve the guard for unregistered child types. | `BorrowedXf000Execution.#invoke` admits registered selection/header/record/aggregate owners (or an admitted report) while carrying the parent transaction owner and `checkView`; `/reply` remains only the parked-wait delivery path. | Four focused `R14 XF390` cases pass ON, 4/4 with 0 guards. Containing `field-state.spec.ts` + `r14-record-controls.spec.ts` pass 26/26 ON and 26/26 OFF, 0 guards. Direct OFF consumers pass 501/501 in 8 files. Build verified 302 files; logs are listed in the guard section below. |
 
@@ -235,7 +238,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 206 | Closed | The earlier forged-aggregate 422/404 mismatch at `field-state.spec.ts:433` is superseded by the latest merged containing run: the unchanged test passes ON and OFF. |
 | 233 | Closed | CSV row 233 is `native definitions open header tabs from a list, edit a child and retain parent context` (`header-detail.spec.ts:164`; test declaration line 122). Its unchanged assertion passes in the containing ON/OFF runs. |
 | 234 | Closed | CSV row 234 is `common child XF310 shows later-rule failure, retains drafts across browser restoration, CHECKs and retries an atomic removal/update` (`header-detail.spec.ts:335`; declaration line 279). Its unchanged assertion passes in the containing ON/OFF runs; the final records read uses the active tab identity. |
-| 237 | Still failing; separate T4 row | CSV row 237 is `detail rows call their function and checked rows return to the caller` (`header-execution.spec.ts:217`; declaration line 176). It was not selected in this focused run. Its current CSV first failure is the missing `row task` detail text; the three fixture record writes return 422 `単票の操作IDを確認してください。` because `X-Xtea-Record-Attempt` is absent. Keep separate from row 234; no reassignment. |
+| 237 | Still failing; separate T4 row | CSV row 237 is `detail rows call their function and checked rows return to the caller` (`header-execution.spec.ts:217`; declaration line 176). Its three seeds return 201 with `recordSeedHeaders()`. Forced ON first fails at line 254: expected `選択行を返信しました。`, but the status element is absent after `RETURN_ROWS`; OFF passes. Keep open and separate from the header setup fix; no reassignment. |
 | 262 | Still failing | First assertion expected locator count 2 and received 0; exact selector/source assertion is CSV row 262 and the broad-run log. |
 | 294, 344, 615, 643, 658 | Still failing | First assertion is `expect(locator).toHaveValue(expected)`; exact value/source assertion is keyed by each row in CSV and the broad-run log. |
 | 346, 358, 360–362 | Still failing | First failure is `page.waitForEvent`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
@@ -243,7 +246,7 @@ S12d files. Untested rows are explicitly left open until reproduced or covered.
 | 376 | Still failing | First assertion expected HTTP 200 but received 422; exact request and source assertion are CSV row 376 and the broad-run log. |
 | 377, 385, 640 | Still failing | First failure is `locator.click`: target page/context/browser closed; exact source/test entries are in CSV and the broad-run log. |
 | 381–382, 451–453, 456–458 | Still failing | First setup assertion expects `response.ok() === true` and receives false (record seed/write setup); exact request, test title, and source assertion are keyed by each CSV row. Downstream product assertions did not execute. |
-| 444 | Still open; row evidence conflicts | `S12d-t1.md` Chunk 06 assigns physical row 444 to the retained aggregate inline-invalid-header field-state gap, while this T1 ledger entry records a first failure of `TypeError: Cannot read properties of undefined (reading 'FocusAggregate_PROJECT.TITLE')` at `o08-accessibility.spec.ts:620`. The forced-ON field-state cases at lines 482 and 585 now pass after the retained save-response fix, but the sources do not map those cases to this row consistently. Keep open; do not close or reassign until the row/CSV mapping is reconciled. |
+| 444 | Closed | Exact CSV row 444 maps to `O08 RV04: 390px ordinary inline XF310 reveals invalid header after bottom CHECK and preserves ordinary restoration scroll` (`o08-accessibility.spec.ts:513`); the adjacent nested-modal variant is the second case. Line 620 is the ordinary-inline saved-value read, not a different test. Same-tab ON read returned 409 while the retained owner was waiting; forced-ON-only observer-tab setup passes both variants ON and OFF. Assertions are unchanged. |
 | 561 | Closed | CSV row 561 is `definition-driven prompts exchange filter, form and aggregate values; cancel and protected keys preserve drafts` (`prompt.spec.ts:212`; declaration line 175). Its unchanged row-alert, draft, and record assertions pass with a separate stable observer tab only under forced ON; OFF omits the observer header and keeps the original retained wait. `PromptValidationError` and `FieldValidationError` are the only expected recoverable errors handled by the retained completion callback; the unexpected-`TypeError` regression passes in the roots-enabled integration test. |
 | 616–617, 622–623 | Still failing | First failure is a seed/setup response with `Expected: true; Received: false`; the corresponding setup request/assertion is row-specific in CSV and the broad-run log. |
 | 637 | Closed | The earlier RV-07 first assertion expected selected tab `controls` and received `helper` at `r14-record-controls.spec.ts:1132`; the unchanged test passes in the latest merged containing ON and OFF runs. |
@@ -255,17 +258,26 @@ OFF-control fixture and remains OFF.
 
 ## Staged test counts and checkpoints
 
+| Change | Consumer | Test evidence |
+| --- | --- | --- |
+| Gate `AggregateEditor`'s row-preview owner header on the switched/direct predicate. | OFF `/aggregate/row` guard rejects owner headers without direct registration; the resulting missing preview prevented retained prompt-add validation. | Full `runtime-restored-prompts.spec.ts` passes 4/4 ON and 4/4 OFF, 0 guards; see the causal trace and implementation row above. |
+| Use a stable observer tab to read the committed O08 RV04 result only under the forced-ON host. | The active retained XF310 owner is still waiting after save; same-tab `/record` read returned 409. | Exact CSV row 444 maps to both O08 RV04 variants. They pass 2/2 ON and 2/2 OFF with unchanged field-state and saved-value assertions. |
+
 | Stage | Switch | Result |
 | --- | --- | --- |
 | Prompt containing browser files | ON, `--workers=1` | 18 passed / 24 failed; rows 233, 234, 521–523, 528, 559, and 561 passed; 0 guard hits. 22 failures map to T3/report rows 530–540 and 542–552; the remaining two are `header-detail.spec.ts:8` and `prompt.spec.ts:382`, not mapped to an assigned retained-prompt row. Log: `.orchestration/s12e-retained/prompt-containing-on.log`. |
 | Prompt containing browser files | OFF, `--workers=1` | 42/42 passed; 0 guard hits. Log: `.orchestration/s12e-retained/prompt-containing-off.log`. |
 | Prompt storage consumers | OFF | 7 files, 260/260 passed. Log: `.orchestration/s12e-retained/prompt-direct-consumers-off.log`. |
-| Restored-prompt browser consumer | OFF, `--workers=1` | 2/4 passed; both `C6 restored aggregate and search-condition prompts use scoped frames` variants timed out at 30s. Repeating only those variants with a 60s test timeout also timed out; trace shows `/aggregate/row` 409 then `/aggregate/add` 422. 0 guard events. Logs: `.orchestration/s12e-retained/runtime-restored-prompts-off.log`, `runtime-restored-prompts-off-60s.log`. |
+| Restored-prompt browser consumer | ON, `--workers=1` | 4/4 passed; 0 guard hits. Log: `.orchestration/s12e-retained/runtime-restored-on.log`. |
+| Restored-prompt browser consumer | OFF, `--workers=1` | 4/4 passed; 0 guard hits. Log: `.orchestration/s12e-retained/runtime-restored-off-final.log`. |
+| Row 237 + exact row 444 RV04 consumers | ON, `--workers=1` | Row 237 fails 0/1 at `header-execution.spec.ts:254` (missing `選択行を返信しました。` status); after the observer setup, row 444's two variants pass 2/2. 0 guard hits. Logs: `.orchestration/s12e-retained/row237-444-on.log`, `row444-on.log`. |
+| Row 237 + exact row 444 RV04 consumers | OFF, `--workers=1` | 3/3 passed; row 237 plus both RV04 variants, 0 guard hits. Log: `.orchestration/s12e-retained/row237-444-off.log`. |
+| Direct web consumers of `AggregateEditor` / runtime aggregate restore | OFF/default | `AggregateEditor-race.test.tsx`: 9/9 passed; `RuntimeAggregateRestore-real.test.tsx` and `RuntimeAggregateDetached-real.test.tsx`: 11/11 passed. Logs: `.orchestration/s12e-retained/aggregate-editor-direct-off.log`, `aggregate-runtime-direct-off.log`. |
 | Row 561 observer-tab case | ON, `--workers=1` | 1/1 passed (13.9s), no guard events. Log: `.orchestration/s12e-retained/row561-observer-on.log`. |
 | Row-190 post-merge child-error case | ON, `--workers=1` | 1/1 passed (8.8s), no guard events; explicit `caughtScriptError` behavior retained. Log: `.orchestration/s12e-retained/row190-post-merge-on.log`. |
 | Retained prompt error-path unit coverage | ON | `application-aggregate-prompt-integration.test.ts`: 3/3 passed with roots enabled, including injected `TypeError` propagation. `application-prompt.test.ts` and `input-prompt.test.ts` passed in the focused multi-file run; an earlier combined run had 41 passed / 1 regression-test setup failure before the regression enabled roots. |
-| Final build | ON | `npm run build`: passed in 1966ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/final-build2.log`. |
-| Final `npm run check` | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files (271ms, 8 threads)`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/final-check4.log`. |
+| Final build without local force override | OFF | `npm run build`: passed in 3027ms; 302 files, extraction verified. Log: `.orchestration/s12e-retained/runtime-restored-build-off-final.log`. |
+| Final `npm run check` on current tree | ON/OFF | Exit 0; `Found 0 errors and 17 warnings in 1566 files (271ms, 8 threads)`. The required `check-e2e-sync.mjs` step completed. Log: `.orchestration/s12e-retained/current-final-check.log`. |
 | Retained prompt focused acceptance, pre-merge local WIP | ON, `--workers=1` | Latest unchanged row-561 test reached its existing alert/draft assertions, then failed 0/1 at `prompt.spec.ts:358` because the records GET returned HTTP 409 while the same tab's retained owner was parked at a wait. Temporary close-before-read candidate passed 1/1 (12.3s) but was reverted because it changed OFF behavior. No guard file was written. Logs: `.orchestration/s12e-retained/row561-field-error-on.log` and `row561-field-error-after-close-on.log`; not current merged-tree evidence. |
 | Focused Vitest baseline | ON | 10 passed, 2 failed, 40 skipped; see environment baseline above. |
 | Containing/direct storage test files | ON | Latest run after source edits: `application-borrowed-batch`, `application-list-lifecycle`, and `application-batch-navigation`: 3 files, 77 tests passed. Log: `.orchestration/s12e-retained/group-b3-unit-on.log`. |
@@ -348,19 +360,19 @@ validation evidence and row-444 source/mapping ambiguity alongside the local
 records-poll, stale-delete, and row-190 results, as well as prior row-249 and
 protected-reply evidence. The force override is absent from
 `apps/server/src/app.ts`. The ledger maps 162 unique assigned rows (57 T4 and
-105 T1): 62 closed and 100 still open, with first-failure or passing evidence
-recorded per row. O01 rows 427–428 and 434–435 are downstream restore-file
+105 T1): at that merge checkpoint, 62 closed and 100 still open, with
+first-failure or passing evidence recorded per row. The current ledger is
+63 closed and 99 open. O01 rows 427–428 and 434–435 are downstream restore-file
 ENOENT setup fallout, not independent product failures. Detail-row-add records
 polling, stale deletion, and row 190 are closed. The forced-ON cases at
 `field-state.spec.ts:482` and `:585` pass after the incoming retained-save fix,
-but T1 row 444 remains open because its source assignment conflicts with its
-recorded first failure; it is not silently closed or reassigned. Row 249 remains
+T1 row 444 is now closed against the exact O08 RV04 titles. Row 249 remains
 open because the cancel-then-null Driver distinction is unverified; rows
 280–281, O01 rows 420–435, and other recorded browser failures also remain open.
-The four historical retained-CHECK guard hits are eliminated below. The remote
-branch's `npm run check` result is recorded
-above but does not validate this combined local checkpoint; the required final
-check remains pending until the remaining fixes and staged tests are complete.
+The four historical retained-CHECK guard hits are eliminated below. The
+remote branch's check did not validate that combined local checkpoint; at that
+time the final check remained pending. The current local final check passes as
+recorded in the staged test table.
 The prompt-group merge with `origin/devin/s12e-retained` at `84a72979` auto-merged
 the code and was reconciled by combining the local prompt evidence with the
 incoming retained-CHECK guard evidence. The row ledger was recomputed by
@@ -406,10 +418,10 @@ passed and verified 302 distribution files. Logs: build
 containing ON/OFF `.orchestration/s12e-retained/guard-merged-containing-*.log`;
 direct OFF `.orchestration/s12e-retained/guard-merged-direct-consumers-off.log`.
 
-The Area B row ledger is **162 assigned IDs: 62 closed, 100 open**; the latest
+The Area B row ledger is **162 assigned IDs: 63 closed, 99 open**; the latest
 merged containing runs close rows 205, 206 and 637 as recorded above. This
 guard fix has not been used to close or reassign rows whose S12d ownership was
 not directly mapped to these four containment cases. The older group-F broad-run
 failure list above is historical; its four guard hits are eliminated by this
-fix. `npm run check` remains pending until the remaining Area B work and staged
-validation are complete.
+fix. The current `npm run check` passes; the 99 open assigned rows remain to be
+worked through separately.

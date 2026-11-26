@@ -830,7 +830,7 @@ export function AggregateEditor({
               rows: input(drafts).rows,
             },
           },
-          { headers: aggregateFrameHeaders(snapshot.frameId) },
+          { headers: aggregateFrameHeaders(switched ? snapshot.frameId : undefined) },
         ),
       );
       if (!current()) return;
