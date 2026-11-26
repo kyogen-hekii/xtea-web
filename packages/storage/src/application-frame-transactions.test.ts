@@ -1150,6 +1150,8 @@ for (const operation of ['commit', 'rollback'] as const)
       });
     });
 
+// Pinned XeadDriver 6c077773b74c6d7dbcc253835cf8d347e4ffb1ef, XF310.java:102–107,
+// 470–476, 1598–1668: CHECK validates the detail rows already displayed by the initial selection.
 test.each([
   'recovery',
   'sql',
@@ -2059,7 +2061,7 @@ test.each([
   'unrelated header AR rule',
   'unrelated reference-target AR rule',
 ] as const)(
-  'retained XF310 CHECK preserves offered-key membership after a %s',
+  'retained XF310 CHECK keeps the original offered rows and draft after a %s',
   async (writeCase) => {
     const prefix = 'CheckFilteredSelfWrite';
     const f = aggregateSetup(
@@ -2237,6 +2239,10 @@ test.each([
       expect(f.dialog(state).snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
       const checkInput = f.input(state, 'child');
       checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+      checkInput.rows[0]!.values = {
+        ...checkInput.rows[0]!.values,
+        LABEL: 'CHECK draft',
+      };
       const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
       const checkedDialog = f.dialog(checked);
       expect(checkedDialog.message).toBe('入力内容を確認しました。まだ保存していません。');
@@ -2244,6 +2250,7 @@ test.each([
         expect(f.session().unrelatedLookupAR).toBeUndefined();
       expect(checkedDialog.snapshot.rows.map((row) => row.key.SEQ)).toEqual(['1']);
       expect(checkedDialog.input?.rows.map((row) => row.key?.SEQ)).toEqual(['1']);
+      expect(checkedDialog.input?.rows[0]?.values.LABEL).toBe('CHECK draft');
       expect(f.raw().tables[1]).toHaveLength(2);
 
       const draft = checkedDialog.input!;
@@ -2256,36 +2263,21 @@ test.each([
           header: { ...draft.header, TITLE: 'saved after CHECK' },
         },
       });
-      if (
-        writeCase === 'header self-write' ||
-        writeCase === 'reference default key fallback' ||
-        writeCase === 'reference range update keeps the offered row' ||
-        writeCase === 'local SQL range update keeps the offered row' ||
-        writeCase === 'unrelated header AR rule' ||
-        writeCase === 'unrelated reference-target AR rule'
-      ) {
-        expect(saved.status, saved.error).toBe('completed');
-        expect(f.raw().tables[1]).toHaveLength(2);
-        expect(
-          f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
-            TENANT: '2026',
-            CODE: 'A',
-          }).values[prefix + '_PROJECT.TITLE'],
-        ).toBe('saved after CHECK');
-        expect(
-          f.store
-            .applicationAggregate(f.id, prefix + '_BATCH', { TENANT: '2026', CODE: 'A' })
-            .rows.map((row) => row.key.SEQ),
-        ).toEqual(['1']);
-      } else {
-        expect(saved.status, saved.error).toBe('waiting');
-        expect(f.dialog(saved).message).toContain('別の画面で変更されています');
-        expect(f.raw().tables[1]).toHaveLength(2);
-        const reloaded = await f.reply(saved, { action: 'aggregateReload' });
-        expect(f.dialog(reloaded).snapshot.rows.map((row) => row.key.SEQ)).toEqual(
-          writeCase === 'reference lookup update includes hidden row' ? ['1', '2'] : [],
-        );
-      }
+      expect(saved.status, saved.error).toBe('completed');
+      const savedRows = f.raw().tables[1];
+      expect(savedRows).toHaveLength(2);
+      expect(savedRows).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ SEQ: 1, LABEL: 'CHECK draft' }),
+          expect.objectContaining({ SEQ: 2, LABEL: 'hidden detail' }),
+        ]),
+      );
+      expect(
+        f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
+          TENANT: '2026',
+          CODE: 'A',
+        }).values[prefix + '_PROJECT.TITLE'],
+      ).toBe('saved after CHECK');
     } finally {
       await f.store.closeExecutions();
       rmSync(f.store.root, { recursive: true, force: true });
@@ -2293,8 +2285,10 @@ test.each([
   },
 );
 
+// Pinned XeadDriver 6c077773b74c6d7dbcc253835cf8d347e4ffb1ef, XF310.java:1681–1723,
+// 8768–8827: SAVE updates current displayed rows with key/update-counter predicates; absent rows are not deleted.
 test.each(['insert', 'delete'] as const)(
-  'retained XF310 CHECK %s of an aggregate detail keeps the old membership fence until reload',
+  'retained XF310 CHECK keeps the original offered rows after a self detail %s',
   async (operation) => {
     const prefix = operation === 'insert' ? 'CheckDetailInsert' : 'CheckDetailDelete';
     const write =
@@ -2327,28 +2321,53 @@ test.each(['insert', 'delete'] as const)(
       const snapshot = f.dialog(state).snapshot;
       const input = f.input(state, 'child');
       input.offerRevision = snapshot.offerRevision;
-      input.rows[0]!.values = { YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: 'before' };
+      input.rows[0]!.values = {
+        YEAR: '2026',
+        OWNER: 'A',
+        SEQ: '1',
+        LABEL: 'draft before CHECK',
+      };
       const checked = await f.reply(state, { action: 'check', aggregate: input });
       const dialog = f.dialog(checked);
       expect(dialog.message).toBe('入力内容を確認しました。まだ保存していません。');
       expect(f.raw().tables[1]).toHaveLength(operation === 'insert' ? 2 : 0);
       expect(dialog.snapshot.rows).toHaveLength(1);
-      const refused = await f.reply(checked, {
-        action: 'save',
-        aggregate: {
-          ...dialog.input!,
-          offerRevision: dialog.snapshot.offerRevision,
-          revision: dialog.snapshot.revision,
-        },
-      });
-      expect(refused.status, refused.error).toBe('waiting');
-      expect(f.dialog(refused).message).toBe(
-        '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
-      );
-      expect(f.raw().tables[1]).toHaveLength(operation === 'insert' ? 2 : 0);
-      const reloaded = await f.reply(refused, { action: 'aggregateReload' });
-      expect(f.dialog(reloaded).snapshot.rows).toHaveLength(operation === 'insert' ? 2 : 0);
-      expect(f.dialog(reloaded).operations?.save).toBe(true);
+      if (operation === 'insert') {
+        const saved = await f.reply(checked, {
+          action: 'save',
+          aggregate: {
+            ...dialog.input!,
+            offerRevision: dialog.snapshot.offerRevision,
+            revision: dialog.snapshot.revision,
+          },
+        });
+        expect(saved.status, saved.error).toBe('completed');
+        const rows = f.raw().tables[1];
+        expect(rows).toHaveLength(2);
+        expect(rows).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ SEQ: 1, LABEL: 'draft before CHECK' }),
+            expect.objectContaining({ SEQ: 2, LABEL: 'CHECK inserted detail' }),
+          ]),
+        );
+      } else {
+        const refused = await f.reply(checked, {
+          action: 'save',
+          aggregate: {
+            ...dialog.input!,
+            offerRevision: dialog.snapshot.offerRevision,
+            revision: dialog.snapshot.revision,
+          },
+        });
+        expect(refused.status, refused.error).toBe('waiting');
+        expect(f.dialog(refused).message).toBe(
+          '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+        );
+        expect(f.raw().tables[1]).toHaveLength(0);
+        const reloaded = await f.reply(refused, { action: 'aggregateReload' });
+        expect(f.dialog(reloaded).snapshot.rows).toHaveLength(0);
+        expect(f.dialog(reloaded).operations?.save).toBe(true);
+      }
     } finally {
       await f.store.closeExecutions();
       rmSync(f.store.root, { recursive: true, force: true });
@@ -2419,6 +2438,129 @@ test.each(['insert', 'delete'] as const)(
     }
   },
 );
+
+test('retained XF310 CHECK rejects an independent header edit made before its rules', async () => {
+  const prefix = 'CheckSelfWriteBeforeConcurrent';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child'){
+              session.setAttribute('checkRuleRan','yes');
+              var op=instance.createTableOperator('Update','${prefix}_PROJECT');
+              op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
+              op.setValueOf('TITLE','owner CHECK write');
+              if(op.execute()!==1) throw Error('CHECK header update failed');
+            }`,
+          'BU',
+          'AR()',
+        ),
+      );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const offered = f.store.applicationRecord(f.id, prefix + '_PROJECT_EDIT', {
+      TENANT: '2026',
+      CODE: 'A',
+    });
+    f.store.writeApplicationRecord(
+      f.id,
+      prefix + '_PROJECT_EDIT',
+      'update',
+      {
+        definitionRevision: 1,
+        key: offered.key,
+        revision: offered.revision,
+        values: { TITLE: 'independent before CHECK' },
+      },
+      'concurrent-tab',
+    );
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const rejected = await f.reply(state, { action: 'check', aggregate: checkInput });
+    expect(rejected.status).toBe('waiting');
+    expect(rejected.checkpointConflict?.message).toContain('Not committed; pending work retained');
+    expect(f.raw().tables[0]).toMatchObject([{ TITLE: 'independent before CHECK' }]);
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
+test('retained XF310 CHECK keeps a suspended child writer conflict instead of rebasing it', async () => {
+  const prefix = 'CheckSelfWriteSuspendedConcurrent';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      const document = definition.documents[0]!;
+      const child = newFunction(prefix + '_Child', document.tables[2]!, 'XF000');
+      child.table = '';
+      child.scripts = [
+        script(
+          `var d=session.getOptionDialog();d.addOption('Continue');d.request('CHECK suspended');`,
+        ),
+      ];
+      document.functions.push(child);
+      document.functions
+        .find((fn) => fn.type === 'XF310')!
+        .scripts.push(
+          script(
+            `if(${prefix}_PROJECT_TITLE.value==='child'){
+              session.setAttribute('checkSuspended','yes');
+              instance.callFunction('${child.id}');
+              var op=instance.createTableOperator('Update','${prefix}_PROJECT');
+              op.addKeyValue('TENANT','2026'); op.addKeyValue('CODE','A');
+              op.setValueOf('TITLE','owner after child');
+              if(op.execute()!==1) throw Error('CHECK header update failed');
+            }`,
+            'BU',
+            'AR()',
+          ),
+        );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const paused = await f.reply(state, { action: 'check', aggregate: checkInput });
+    expect(paused.status).toBe('waiting');
+    expect(paused.pending?.dialog.kind).toBe('option');
+    const independent = f.store.applicationRecord(
+      f.id,
+      prefix + '_PROJECT_EDIT',
+      { TENANT: '2026', CODE: 'A' },
+      'concurrent-tab',
+    );
+    f.store.writeApplicationRecord(
+      f.id,
+      prefix + '_PROJECT_EDIT',
+      'update',
+      {
+        definitionRevision: 1,
+        key: independent.key,
+        revision: independent.revision,
+        values: { TITLE: 'independent during CHECK' },
+      },
+      'concurrent-tab',
+    );
+    const conflicted = await f.reply(paused, { choice: 0 });
+    expect(conflicted.status).toBe('waiting');
+    expect(conflicted.checkpointConflict?.message).toContain(
+      'Not committed; pending work retained',
+    );
+    expect(f.raw().tables[0]).toMatchObject([{ TITLE: 'independent during CHECK' }]);
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
 
 test('retained XF310 CHECK save still rejects a concurrent header update', async () => {
   const prefix = 'CheckSelfWriteConcurrent';
