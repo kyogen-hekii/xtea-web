@@ -902,5 +902,70 @@ changed and no original Driver source was needed for this parity fix.
   `application-report-prompt.test.ts` **119/119**.
 - No assigned row is attributed to this fix or newly closed; the ledger remains
   **74 closed / 88 open**. No browser guard recorder was used for these storage
-  unit tests, so guard hits were not measured. No browser or visual check was
-  required for this storage-only change.
+unit tests, so guard hits were not measured. No browser or visual check was
+required for this storage-only change.
+
+### CHECK trial DML versus real script writes
+
+The previous retained CHECK preview suppression was incorrect. The pinned
+XeadDriver source is at commit
+`6c077773b74c6d7dbcc253835cf8d347e4ffb1ef`; fetched `XF310.java`,
+`Session.java`, `XFTableEvaluator.java`, and `XF000.java` match the SHA-256
+hashes and byte sizes in `docs/inventory/sources.json`.
+
+`XF310.java:1646` runs the header BU script before its CHECK branch;
+`1662–1668` suppress only the native generated header update for CHECK.
+The normal tail at `1764–1769` rolls back when the parent is closing, otherwise
+commits. The child call at `1109–1117` adopts its return map without setting
+the parent closing flag. `XF000.java:538–544` calls Session commit/rollback,
+and `Session.java:3289–3308` routes those calls to the shared JDBC transaction.
+Thus CHECK script TableOperator writes and default TableEvaluator writes are
+real Session writes, not trial DML. The default evaluator `insert()` uses
+`insert(false)` (`XFTableEvaluator.java:507–509`); generated insert/update DML
+is gated by `!isCheckOnly` (`547–567`, `576–580`, `620–627`). Session
+attributes are stored in the shared attribute map (`Session.java:4289–4298`)
+and are not rewound with SQL.
+
+This matches `FIX-1124b-owner-close-design.md:120–125`: only generated
+check-only DML is trial; guest/child writes are not dispatched into that lane,
+and real and trial writes must not be mixed in a savepoint and filtered later.
+Accordingly, retained CHECK no longer opens an owner-write discard scope or
+marks evaluator writes preview-only. Generated check-only DML gating remains
+unchanged. After a child rollback, earlier epoch writes disappear, while later
+owner and child writes reach the non-closing parent's automatic checkpoint.
+
+| Change | Consumer | Regression |
+| --- | --- | --- |
+| Remove per-write rollback and preview-only evaluator markers | Retained XF310 owner TableOperator and TableEvaluator | `application-frame-transactions.test.ts`: owner insert/readback and evaluator write/readback |
+| Remove outer preview-scope plumbing | Retained XF310 CHECK through `AggregateFrame.validateRetainedCheck` and aggregate write preparation | Same test: normal child persistence and child rollback followed by owner writes |
+| Restore direct Java checkpoint semantics in the roots-enabled test | Nested XF000 commit/rollback, Session attributes, automatic CHECK tail | Same test asserts exact commit counts and committed rows; generated header/detail rows remain unchanged |
+| Count real script/child writes after CHECK's non-closing automatic checkpoint | Option-dialog resumed XF310 ordinary and atomic child flows | `tests/e2e/option-dialog.spec.ts`: roots ON CHECK preserves 1 ordinary / 2 atomic side rows; switch-OFF keeps its zero-row expectation |
+
+The earlier section “Review finding 2 and CHECK preview-write follow-up” records
+the superseded implementation and is not the current behavior.
+
+- Before the fix, roots-enabled focused cases failed: the owner TableOperator
+  write was not visible to the immediate read, and nested child checkpoint
+  expectations were suppressed. After the fix, the focused CHECK pattern passed
+  **31 tests** (141 skipped) in `application-frame-transactions.test.ts`.
+- Containing and directly affected default-root/OFF consumers passed:
+  `application-frame-transactions.test.ts`,
+  `application-table-evaluator.test.ts`,
+  `application-table-operator.test.ts`, and
+  `application-table-operator-write.test.ts` — **4 files, 401 tests passed**.
+- The first targeted browser run exposed the obsolete forced-ON expectation
+  that CHECK side rows must remain at zero (observed 1 ordinary / 2 atomic).
+  The pinned XF310 script/checkpoint lines above prove those BU script writes
+  are real. The option-dialog assertion now expects them only when
+  `XTEA_S12_FORCE_HOST=1`; switch-OFF retains the zero-row expectation. Final
+  `option-dialog.spec.ts` selected CHECK cases with `--workers=1`: roots ON
+  **2/2 passed**, roots OFF **2/2 passed**.
+- Final override-free build: `✔ Build complete in 1814ms`,
+  `"extractionVerified": true`, exit 0. Final `npm run check`, exit 0:
+  `Found 0 errors and 19 warnings in 1566 files (329ms, 8 threads)`. The
+  initial check reported formatting issues in the changed transaction test and
+  TableEvaluator file; targeted `vp fmt` corrected those two files before the
+  final check. `git diff --check` is clean.
+- The temporary `XTEA_S12_FORCE_HOST` line was removed from `apps/server/src/app.ts`
+  before final build/check and is absent from the commit. No assigned row was
+  closed by this correction; the ledger remains **74 closed / 88 open**.
