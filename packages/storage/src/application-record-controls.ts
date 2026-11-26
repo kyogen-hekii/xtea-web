@@ -14,6 +14,7 @@ import {
 } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import { hasWorkspaceAccounting } from './sqlite-workspace-view';
 import { boundValue, fail, wire } from './application-record-values';
 
 export const RECORD_LIST_CANDIDATE_LIMIT_MESSAGE =
@@ -81,6 +82,7 @@ export function recordListCandidates(
       ' FROM ' +
       referenceTable(db, document, target) +
       (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+      (hasWorkspaceAccounting(db) ? ' ORDER BY ' + keys.map(quote).join(', ') : '') +
       ' LIMIT 1000',
   );
   statement.setReadBigInts(true);
