@@ -156,6 +156,10 @@ export function AggregateEditor({
   const [directUncertain, setDirectUncertain] = useState(false);
   const [directConflict, setDirectConflict] = useState<CheckpointConflict>();
   const approvalRecovery = useRef(false);
+  const [approvalDelivery, setApprovalDelivery] = useState<{
+    frameId: string;
+    input: { stepId: string; approvalId: string; revision: string; approve: boolean };
+  }>();
   const directRegistered = useRef<string>(undefined);
   const [refresh, setRefresh] = useState(0);
   // Like XF310's active cell row: focusing a definition button keeps the row selection.
@@ -557,17 +561,24 @@ export function AggregateEditor({
   }
   async function answerDirect(approve: boolean) {
     if (!directApproval || busy) return;
+    const { stepId, approvalId, revision } = directApproval;
+    const pending =
+      approvalDelivery ??
+      (snapshot?.frameId
+        ? { frameId: snapshot.frameId, input: { stepId, approvalId, revision, approve } }
+        : undefined);
+    if (pending && pending.input.stepId !== stepId) return;
     setBusy(true);
     setError('');
     try {
-      const { stepId, approvalId, revision } = directApproval;
       const response = await route.check.approval.$post(
-        { param, json: { stepId, approvalId, revision, approve } },
-        { headers: aggregateFrameHeaders(snapshot?.frameId) },
+        { param, json: pending?.input ?? { stepId, approvalId, revision, approve } },
+        { headers: aggregateFrameHeaders(pending?.frameId) },
       );
       const data: unknown = await response.json();
       const conflict = aggregateConflict(data, response.status);
       if (conflict) {
+        setApprovalDelivery(undefined);
         setDirectApproval(undefined);
         setDirectConflict(conflict);
         return;
@@ -590,15 +601,18 @@ export function AggregateEditor({
         (result.kind === 'checkpoint-conflict' ? response.status !== 409 : !response.ok)
       )
         throw Error('明細削除の応答が一致しません。');
-      setDirectApproval(undefined);
       await receiveDirect(result);
+      setApprovalDelivery(undefined);
+      if (result.kind !== 'removal-approval') setDirectApproval(undefined);
       if (result.kind !== 'removal-approval') directAttempt.current = undefined;
     } catch (error) {
-      // The server may already have consumed this choice. Recover the
-      // original CHECK outcome, never resend the approval itself.
-      setDirectApproval(undefined);
-      approvalRecovery.current = true;
-      setDirectUncertain(true);
+      if (pending) setApprovalDelivery(pending);
+      else {
+        // The injected legacy adapter recovers the original CHECK.
+        setDirectApproval(undefined);
+        approvalRecovery.current = true;
+        setDirectUncertain(true);
+      }
       setError(errorMessage(error));
     } finally {
       setBusy(false);
@@ -953,28 +967,43 @@ export function AggregateEditor({
         <Modal
           key={directApproval.stepId}
           title="明細行削除の確認"
-          busy={busy}
-          onClose={() => void answerDirect(false)}
+          busy={busy || !!approvalDelivery}
+          onClose={() => {
+            if (!approvalDelivery) void answerDirect(false);
+          }}
         >
           <p>明細行 {directApproval.rowNumber} を保存前の明細から削除しますか？</p>
           {error && <Notice>{error}</Notice>}
           <div className="dialog-actions" data-aggregate-removal-approval>
-            <button
-              className="button danger"
-              type="button"
-              disabled={busy}
-              onClick={() => void answerDirect(true)}
-            >
-              行を削除する
-            </button>
-            <button
-              className="button secondary"
-              type="button"
-              disabled={busy}
-              onClick={() => void answerDirect(false)}
-            >
-              削除しない
-            </button>
+            {approvalDelivery ? (
+              <button
+                className="button secondary"
+                type="button"
+                disabled={busy}
+                onClick={() => void answerDirect(approvalDelivery.input.approve)}
+              >
+                明細削除の回答を再送
+              </button>
+            ) : (
+              <>
+                <button
+                  className="button danger"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void answerDirect(true)}
+                >
+                  行を削除する
+                </button>
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void answerDirect(false)}
+                >
+                  削除しない
+                </button>
+              </>
+            )}
           </div>
         </Modal>
       )}

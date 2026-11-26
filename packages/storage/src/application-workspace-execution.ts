@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   batchButtons,
+  listButtons,
+  xf100SelectionMode,
   type AppPage,
   type ExecutionReply,
   type ExecutionState,
@@ -417,15 +419,22 @@ export class WorkspaceExecution {
                 dialog.buttons.find(({ id, enabled }) => id === reply.source && enabled);
               if (
                 !reply.cancel &&
-                reply.action !== 'batchCheck' &&
-                (!button || !['UPDATE', 'EXIT'].includes(button.action))
+                ![
+                  'batchCheck',
+                  'batchEdit',
+                  'batchCellPrompt',
+                  'batchList',
+                  'batchFieldPrompt',
+                  'batchFieldList',
+                ].includes(reply.action ?? '') &&
+                (!button || !['UPDATE', 'PREV', 'EXIT'].includes(button.action))
               )
                 return unavailable();
-              return {
-                ...reply,
-                cancel: reply.cancel || (!!button && button.action === 'EXIT'),
-                operationId: stepId,
-              };
+              // The defined EXIT button carries the editor's draft on the
+              // legacy wire. This is a close, never an implicit draft update.
+              if (button && button.action === 'EXIT')
+                return { stepId, operationId: stepId, cancel: true, values: {} };
+              return { ...reply, operationId: stepId };
             }),
         },
         retainInitialSelectionFault: true,
@@ -435,6 +444,8 @@ export class WorkspaceExecution {
           functionId: id,
           metadata,
           page,
+          query,
+          selected: listSelection,
           batchMain,
           diagnostic,
           message,
@@ -447,6 +458,11 @@ export class WorkspaceExecution {
           const fn = options.document.functions.find((fn) => fn.id === id)!;
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
+          const rowMode = xf100SelectionMode(fn);
+          const list = fn.type === 'XF100' ? listButtons(options.document, fn) : [];
+          const allowed = (action: string) =>
+            list.some((item) => item.action === action && item.enabled);
+          const offered = (row: unknown) => selectable.some((item) => isDeepStrictEqual(item, row));
           const waiting = this.#present(
             stepId,
             batch && batchMain
@@ -482,6 +498,12 @@ export class WorkspaceExecution {
                   message: diagnostic ?? message ?? '',
                   metadata,
                   page,
+                  lastQuery: query,
+                  selected: listSelection,
+                  rowMode,
+                  multiple: rowMode === 'multiple',
+                  allowNull: allowed('NULL'),
+                  ...(fn.type === 'XF100' && { buttons: list }),
                   fields: [],
                   options: [],
                   parameters: {},
@@ -491,8 +513,44 @@ export class WorkspaceExecution {
                 batch &&
                 reply.action === 'batchButton' &&
                 buttons.find(({ id, enabled }) => id === reply.source && enabled);
-              if (reply.cancel || (button && button.action === 'EXIT'))
-                return { action: 'close' } as const;
+              const listButton =
+                reply.action === 'selectionButton' &&
+                list.find(({ id, enabled }) => id === reply.source && enabled);
+              if (
+                reply.cancel ||
+                (button && button.action === 'EXIT') ||
+                (listButton && listButton.action === 'EXIT')
+              )
+                return { action: 'close', menu: reply.source === 'MENU' } as const;
+              if (
+                (reply.action === 'returnNull' || (listButton && listButton.action === 'NULL')) &&
+                allowed('NULL')
+              )
+                return { action: 'null' } as const;
+              if (
+                (reply.action === 'returnRows' ||
+                  (listButton && listButton.action === 'RETURN_ROWS')) &&
+                rowMode === 'multiple' &&
+                allowed('RETURN_ROWS')
+              ) {
+                if (
+                  !reply.selections?.length ||
+                  reply.selections.length > 200 ||
+                  !reply.selections.every(offered)
+                )
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                return { action: 'rows', rows: reply.selections } as const;
+              }
+              if (
+                batch &&
+                reply.action === 'batchSelect' &&
+                !reply.selectionDelta &&
+                reply.selections
+              ) {
+                if (reply.selections.length > 200 || !reply.selections.every(offered))
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                return { action: 'batchSelection', rows: reply.selections } as const;
+              }
               if (batch && reply.action === 'batchSelect' && reply.selectionDelta) {
                 if (
                   !reply.selectionDelta.rows.length ||
@@ -525,9 +583,15 @@ export class WorkspaceExecution {
                   operationId: stepId,
                   query: reply.query,
                   deferAuto: this.#queryDispatch,
+                  ...(rowMode === 'multiple' &&
+                    reply.selections?.length &&
+                    reply.selections.length <= 200 &&
+                    reply.selections.every(offered) && { selections: reply.selections }),
                 } as const;
               if (
                 !batch &&
+                (rowMode === 'single' || rowMode === 'detail') &&
+                !reply.action &&
                 reply.selection &&
                 selectable.some((row) => isDeepStrictEqual(row, reply.selection))
               )

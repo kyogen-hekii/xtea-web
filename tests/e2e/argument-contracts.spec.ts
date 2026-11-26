@@ -808,8 +808,18 @@ for (const invocation of ['instance', 'session'] as const)
           afterFailure: 'kept',
         });
         if (switchedReportContracts) {
-          for (const { id } of state.outputs!)
+          for (const [index, { id }] of state.outputs!.entries()) {
+            const link = page.getByRole('link', {
+              name: `PDFをダウンロード (${index + 1})`,
+              exact: true,
+            });
+            await expect(link).toBeVisible();
+            await expect(link).toHaveAttribute(
+              'href',
+              `${f.base}/execute/runs/${state.id}/outputs/${id}`,
+            );
             expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
+          }
         } else {
           const url = await page
             .getByRole('link', { name: 'PDFをダウンロード', exact: true })
@@ -835,8 +845,18 @@ for (const invocation of ['instance', 'session'] as const)
       expect(state.commits).toBe(1);
       if (switchedReportContracts && outcome === 'parentError') {
         expect(state.outputs).toHaveLength(2);
-        for (const { id } of state.outputs!)
+        for (const [index, { id }] of state.outputs!.entries()) {
+          const link = page.getByRole('link', {
+            name: `PDFをダウンロード (${index + 1})`,
+            exact: true,
+          });
+          await expect(link).toBeVisible();
+          await expect(link).toHaveAttribute(
+            'href',
+            `${f.base}/execute/runs/${state.id}/outputs/${id}`,
+          );
           expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
+        }
       } else expect(state.outputs ?? []).toEqual([]);
       expect(f.observe()).toEqual(kept);
       expect(
