@@ -230,6 +230,7 @@ export class TableEvaluators {
     private discardCheckOnlyScope = false,
     private bindStatementTurn = false,
     private statementNotice?: (message: string) => void,
+    private reserveEvaluatorNumbers?: (tableId: string) => RecordValues,
   ) {
     if ('coordinator' in source) {
       if (source.coordinator.session.definitionId !== document.id)
@@ -1115,7 +1116,13 @@ export class TableEvaluators {
       throw error;
     }
     if (operation.checkOnly) return { count: 0, values };
-    const generated = kind === 'insert' ? automaticNumbers(this.db, this.document, table) : {};
+    const generated =
+      kind === 'insert'
+        ? this.reserveEvaluatorNumbers &&
+          table.fields.some((field) => !field.virtual && autoNumberId(field))
+          ? this.reserveEvaluatorNumbers(table.id)
+          : automaticNumbers(this.db, this.document, table)
+        : {};
     if (kind === 'insert' && detail) {
       const parents = primaryKey(table).filter((id) => id !== detail);
       const statement = this.db.prepare(
