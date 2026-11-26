@@ -2271,6 +2271,7 @@ export class RecordInvocation {
       onFault: (error: unknown) => void;
       onStatementRejected: (error: Error) => void;
       project: <T>(work: () => T) => T;
+      reserveNumbers?: () => RecordValues;
     }>,
   ) {
     this.ctx = context(db, functionId);
@@ -3424,6 +3425,7 @@ export class RecordInvocation {
         undefined,
         operation === 'create'
           ? {
+              reserveNumbers: this.retained?.reserveNumbers,
               assignGenerated: (generated) => {
                 const sources = this.choiceSources;
                 const choices = Object.entries(generated).filter(([id]) =>

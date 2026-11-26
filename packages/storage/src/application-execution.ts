@@ -920,6 +920,7 @@ export type BorrowedXf000Options = Readonly<{
   assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
+  reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   setSystemVariant?: (id: unknown, value: unknown) => null;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
@@ -3542,6 +3543,9 @@ export class BorrowedXf000Execution {
           closeWithFault(error);
         },
         project,
+        reserveNumbers: this.#options.reserveRecordNumbers
+          ? () => this.#options.reserveRecordNumbers!(fn.id)
+          : undefined,
       }));
       const { rules } = invocation;
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);

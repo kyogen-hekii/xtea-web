@@ -187,6 +187,7 @@ import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './l
 import { applicationFromV1 } from './application-v1';
 import {
   bindSession,
+  bindWorkspaceNumbering,
   newRuntimeSession,
   runtimeApplication,
   runtimeSession,
@@ -2473,6 +2474,8 @@ export class ProjectStore {
           },
           document: active.document,
           coordinator,
+          reserveRecordNumbers: (functionId) =>
+            registration.reserveRecordNumbers(functionId, authorizeWorkspace),
           reserveBatchNumbers: (functionId) =>
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
           setSystemVariant: (id, value) =>
@@ -2488,6 +2491,9 @@ export class ProjectStore {
             authorizeWorkspace();
             checkpointSession = this.sessions.get(sessionKey)!;
             bindSession(view, checkpointSession, active.document, preparation);
+            bindWorkspaceNumbering(view, (numberId) =>
+              registration.getNextNumber(numberId, authorizeWorkspace),
+            );
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -2510,6 +2516,9 @@ export class ProjectStore {
           },
           bindRoot: (view) => {
             bindSession(view, session, active.document, preparation);
+            bindWorkspaceNumbering(view, (numberId) =>
+              registration.getNextNumber(numberId, authorizeWorkspace),
+            );
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -3421,6 +3430,9 @@ export class ProjectStore {
           bindView: (view) => {
             authorize();
             bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindWorkspaceNumbering(view, (numberId) =>
+              this.sessionWorkspaces.lookup(session.id)!.getNextNumber(numberId, authorize),
+            );
             bindTransactionGuard(view, authorize);
             this.bindWorkspaceHostFeedback(view, project, client);
           },
@@ -4601,6 +4613,9 @@ export class ProjectStore {
           bindView: (view) => {
             authorize();
             bindSession(view, this.sessions.get(key)!, document, preparation);
+            bindWorkspaceNumbering(view, (numberId) =>
+              this.sessionWorkspaces.lookup(session.id)!.getNextNumber(numberId, authorize),
+            );
             bindTransactionGuard(view, authorize);
             this.bindWorkspaceHostFeedback(view, project, client);
             return () => bindTransactionGuard(view, undefined);

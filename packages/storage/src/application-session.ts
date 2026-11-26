@@ -37,6 +37,7 @@ export type RuntimeSession = {
 const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
 const documents = new WeakMap<DatabaseSync, ModelDocument>();
 const preparations = new WeakMap<DatabaseSync, FunctionPreparation>();
+const workspaceNumbering = new WeakMap<DatabaseSync, (id: unknown) => string>();
 export function bindSession(
   db: DatabaseSync,
   session: RuntimeSession,
@@ -46,6 +47,10 @@ export function bindSession(
   assertSessionPreparation(document, preparation);
   bindCredentialSqlPolicy(db, document, session.principalRole === 'runtime');
   setSessionMetadata(db, session, document, preparation);
+}
+
+export function bindWorkspaceNumbering(db: DatabaseSync, getNextNumber: (id: unknown) => string) {
+  workspaceNumbering.set(db, getNextNumber);
 }
 
 /** Bind a revocable view's metadata without replacing the real port's SQL policy. */
@@ -554,7 +559,7 @@ export function sessionApi(
           ),
       ]),
     ),
-    getNextNumber: (id) => getNextNumber(db, document, id),
+    getNextNumber: (id) => workspaceNumbering.get(db)?.(id) ?? getNextNumber(db, document, id),
     setNextNumber: (id, value) => setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
     getUserID: () => userAttribute('ID'),

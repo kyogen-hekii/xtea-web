@@ -194,6 +194,7 @@ test('I04 real-applied XF300 header/detail browse snapshots and XF110 refuses th
     const deniedControl = await page.request.post(
       base + '/execute/' + f.document.id + '_CodesEdit/records',
       {
+        headers: { 'X-Xtea-Record-Attempt': randomUUID() },
         data: {
           definitionRevision: 2,
           values: { IDUSERKUBUN: 'STATE', KBUSERKUBUN: 'B', TXUSERKUBUN: 'bad', SQLIST: '2' },

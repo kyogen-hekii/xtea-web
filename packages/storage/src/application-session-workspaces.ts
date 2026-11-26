@@ -40,6 +40,10 @@ type Registration = {
     functionId: string,
     authorize: () => void,
   ) => ReturnType<SqliteSessionWorkspacePort['reserveBatchNumbers']>;
+  getNextNumber: (
+    numberId: unknown,
+    authorize: () => void,
+  ) => ReturnType<SqliteSessionWorkspacePort['getNextNumber']>;
   setSystemVariant: (id: unknown, value: unknown, authorize: () => void) => null;
   runtime: boolean;
   login?: {
@@ -173,6 +177,10 @@ export class ApplicationSessionWorkspaces {
       reserveBatchNumbers: (functionId: string, authorize: () => void) => {
         if (!current) throw new Error('Numbering requires a current workspace use-right.');
         return port.reserveBatchNumbers(current, functionId, authorize);
+      },
+      getNextNumber: (numberId: unknown, authorize: () => void) => {
+        if (!current) throw new Error('Numbering requires a current workspace use-right.');
+        return port.getNextNumber(current, numberId, authorize);
       },
       setSystemVariant: (id: unknown, value: unknown, authorize: () => void) => {
         if (!current) throw new Error('System variant requires a current workspace use-right.');
