@@ -4215,7 +4215,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
-  'review: fixed local PROMPT_LIST keeps its offered values (imported=%s)',
+  'RV-d2u7-1111A-02: scripted fixed local PROMPT_LIST selects and saves its value (imported=%s)',
   async (imported) => {
     const h = createHarness('LocalPromptList' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
@@ -4223,6 +4223,7 @@ test.each([false, true])(
       code.attributes.TypeOptions = 'VALUES(A;B)';
       table.fields = [makeField('ID', 'ID', 'INTEGER', 9, false), code];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.scripts = [script('bc', 'BC', "T_CODE.value='B';")];
       const form = newFunction('FORM', table, 'XF200');
       form.attributes.KeyFields = 'ID';
       addScreenField(form, table, 'ID');
@@ -4234,6 +4235,13 @@ test.each([false, true])(
       const state = await h.start('FORM');
       const dialog = keyComboDialog(state);
       expect(dialog.choices['T.CODE']?.items.map((item) => item.value)).toEqual(['A', 'B']);
+      expect(dialog.values['T.CODE']).toBe('B');
+      const saved = await h.reply(state, {
+        action: 'save',
+        values: { ...dialog.values, 'T.ID': '1' },
+      });
+      expect(saved.status, saved.error ?? saved.pending?.dialog.message).toBe('completed');
+      expect(h.rows('T')).toMatchObject([{ ID: 1n, CODE: 'B' }]);
     } finally {
       await h.close();
     }

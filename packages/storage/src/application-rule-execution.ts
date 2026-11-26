@@ -2485,6 +2485,7 @@ export class RuleExecution {
                 functionKeyFields(owner, scopeTable).includes(fieldId),
               recordList:
                 owner?.type === 'XF200' &&
+                !!resolved?.reference &&
                 owner.fields.some(
                   (field) => field.source === source && field.options.includes('PROMPT_LIST'),
                 ),
