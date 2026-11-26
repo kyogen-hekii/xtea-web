@@ -1,7 +1,32 @@
+import { randomUUID } from 'node:crypto';
+import { test as playwrightTest } from '@playwright/test';
 import { expect, test, type Page } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { focusOn, pressKey, reloadSettled, settled } from './support/settle';
 import { readRecords } from './support/read-records';
+import { loginOwner } from './support/owner-auth';
+import { timerOwner, timerServer } from './support/timer-server';
+
+const workspaceTest = playwrightTest.extend<{
+  workspaceHost: Awaited<ReturnType<typeof timerServer>>;
+}>({
+  workspaceHost: async ({ page }, use) => {
+    const host = await timerServer({ workspaceRoots: true });
+    try {
+      const owner = timerOwner(host.origin);
+      if (!owner) throw new Error('Workspace timer host has no owner.');
+      await page.context().clearCookies();
+      await page.context().setExtraHTTPHeaders({
+        Origin: host.origin,
+        'X-Xtea-Tab': randomUUID(),
+      });
+      await loginOwner(page.request, host.origin, owner.id, owner.password);
+      await use(host);
+    } finally {
+      await host.close();
+    }
+  },
+});
 
 async function project(
   page: Page,
@@ -11,11 +36,13 @@ async function project(
   message = '',
   childScript?: string,
   prepare?: (model: ReturnType<typeof executionFixture>) => void,
+  origin?: string,
 ) {
+  const url = (path: string) => (origin ? new URL(path, origin).toString() : path);
   const { project } = await (
-    await page.request.post('/api/projects', { data: { name: 'Immediate console' } })
+    await page.request.post(url('/api/projects'), { data: { name: 'Immediate console' } })
   ).json();
-  const base = '/api/projects/' + project.id;
+  const base = url('/api/projects/' + project.id);
   const model = executionFixture(configured ? 'AutomaticConsole' : 'ManualConsole');
   prepare?.(model);
   const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
@@ -42,7 +69,7 @@ async function project(
       })
     ).ok(),
   ).toBe(true);
-  await page.goto(`/#/projects/${project.id}/run`);
+  await page.goto(url(`/#/projects/${project.id}/run`));
   if (!configured) {
     await page.getByLabel('実行メニュー').selectOption('MAIN');
     await page
@@ -625,43 +652,47 @@ test('R02 C4.3/C5.3: an uncommitted tick is rolled back and its error stays visi
   expect(rows.records).toEqual([]);
 });
 
-test('R02 C4.3/C5.3: a dirty scheduled child makes its NOW parent roll back', async ({ page }) => {
-  const f = await project(
-    page,
-    'NOW',
-    true,
-    `instance.callFunction('$CHILD');instance.setStatusMessage('parent resumed');`,
-    '',
-    `var insert=instance.createTableOperator('Insert','$TABLE');insert.setValueOf('ID',2);insert.setValueOf('COUNT',2);insert.execute();`,
-    (model) => {
-      model.child.attributes = {
-        TimerOption: 'REPEAT(00:00,23:59,60)',
-        TimerMessage: 'scheduled child',
-      };
-    },
-  );
-  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
-  await expect(f.console.getByRole('heading')).toHaveText(f.model.child.name);
-  const opening = (await (await page.request.get(f.base + '/execute')).json()).execution;
-  expect(opening.console).toMatchObject({ mode: 'schedule', executed: false });
-  await expect(f.console.getByLabel('今すぐ実行')).toBeEnabled();
-  await f.console.getByLabel('今すぐ実行').check();
-  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
-  await expect(f.console.getByRole('log')).toContainText('処理は正常に完了しました。');
-  const waiting = (await (await page.request.get(f.base + '/execute')).json()).execution;
-  expect(waiting.status).toBe('waiting');
-  expect(waiting.console).toMatchObject({ mode: 'schedule', executed: true });
-  expect(waiting.commits).toBe(0);
+workspaceTest(
+  'R02 C4.3/C5.3: a dirty scheduled child makes its NOW parent roll back',
+  async ({ page, workspaceHost }) => {
+    const f = await project(
+      page,
+      'NOW',
+      true,
+      `instance.callFunction('$CHILD');instance.setStatusMessage('parent resumed');`,
+      '',
+      `var insert=instance.createTableOperator('Insert','$TABLE');insert.setValueOf('ID',2);insert.setValueOf('COUNT',2);insert.execute();`,
+      (model) => {
+        model.child.attributes = {
+          TimerOption: 'REPEAT(00:00,23:59,60)',
+          TimerMessage: 'scheduled child',
+        };
+      },
+      workspaceHost.origin,
+    );
+    await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(f.console.getByRole('heading')).toHaveText(f.model.child.name);
+    const opening = (await (await page.request.get(f.base + '/execute')).json()).execution;
+    expect(opening.console).toMatchObject({ mode: 'schedule', executed: false });
+    await expect(f.console.getByLabel('今すぐ実行')).toBeEnabled();
+    await f.console.getByLabel('今すぐ実行').check();
+    await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    await expect(f.console.getByRole('log')).toContainText('処理は正常に完了しました。');
+    const waiting = (await (await page.request.get(f.base + '/execute')).json()).execution;
+    expect(waiting.status).toBe('waiting');
+    expect(waiting.console).toMatchObject({ mode: 'schedule', executed: true });
+    expect(waiting.commits).toBe(0);
 
-  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
-  await expect(f.console.getByRole('alert')).toContainText('未確定');
-  const rows = await readRecords(
-    page,
-    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    { settle: true },
-  );
-  expect(rows.records).toEqual([]);
-});
+    await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    await expect(f.console.getByRole('alert')).toContainText('未確定');
+    const rows = await readRecords(
+      page,
+      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      { settle: true },
+    );
+    expect(rows.records).toEqual([]);
+  },
+);
 
 test('R02 C4.3: zero-row UPDATE and DELETE do not dirty an immediate tick', async ({ page }) => {
   const f = await project(
@@ -752,85 +783,91 @@ test('R02 C4.3: a child shared rewind clears parent tick writes but preserves th
   expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
 });
 
-test('R02 C5.3: cancelling a record child discards its scope writes without dirtying a committed parent tick', async ({
-  page,
-}) => {
-  const f = await project(
-    page,
-    'NOW',
-    true,
-    `
+workspaceTest(
+  'R02 C5.3: cancelling a record child discards its scope writes without dirtying a committed parent tick',
+  async ({ page, workspaceHost }) => {
+    const f = await project(
+      page,
+      'NOW',
+      true,
+      `
     var seed=instance.createTableOperator('Insert','$TABLE');seed.setValueOf('ID',1);seed.setValueOf('COUNT',1);seed.execute();instance.commit();
     instance.parmMap.put('ID',1);instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('$EDIT');instance.returnMap.put('RETURN_CODE','00');
     instance.setStatusMessage('record child cancelled');
   `,
-    '',
-    `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
-    (model) => {
-      model.child.table = model.table.id;
-      const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
-      edit.buttons = [
-        { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
-      ];
-    },
-  );
-  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
-  const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
-  await expect(record).toBeVisible();
-  const runChild = record.getByRole('button', { name: 'Run child', exact: true });
-  await expect(runChild).toBeEnabled();
-  await runChild.click();
-  await expect(record).toContainText('child write attempted');
-  await expect(record).toBeVisible();
-  await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  await expect(f.console.getByRole('alert')).toBeHidden();
-  await expect(f.console.getByRole('log')).toContainText('record child cancelled');
-  await expect(f.console.getByRole('alert')).toBeHidden();
-  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
-  const rows = await readRecords(
-    page,
-    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    { settle: true },
-  );
-  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
-});
+      '',
+      `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
+      (model) => {
+        model.child.table = model.table.id;
+        const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
+        edit.buttons = [
+          { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
+        ];
+      },
+      workspaceHost.origin,
+    );
+    await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+    await expect(record).toBeVisible();
+    const runChild = record.getByRole('button', { name: 'Run child', exact: true });
+    await expect(runChild).toBeEnabled();
+    await runChild.click();
+    await expect(record).toContainText('child write attempted');
+    await expect(record).toBeVisible();
+    await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(f.console.getByRole('alert')).toBeHidden();
+    await expect(f.console.getByRole('log')).toContainText('record child cancelled');
+    await expect(f.console.getByRole('alert')).toBeHidden();
+    await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    const rows = await readRecords(
+      page,
+      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      { settle: true },
+    );
+    expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
+  },
+);
 
-test('R02 C5.3: cancelling a record child preserves pending parent tick effects', async ({
-  page,
-}) => {
-  const f = await project(
-    page,
-    'NOW',
-    true,
-    `
+workspaceTest(
+  'R02 C5.3: cancelling a record child preserves pending parent tick effects',
+  async ({ page, workspaceHost }) => {
+    const f = await project(
+      page,
+      'NOW',
+      true,
+      `
     var seed=instance.createTableOperator('Insert','$TABLE');seed.setValueOf('ID',1);seed.setValueOf('COUNT',1);seed.execute();
     instance.parmMap.put('ID',1);instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('$EDIT');instance.returnMap.put('RETURN_CODE','00');
     instance.commit();instance.setStatusMessage('pre-scope write committed after cancel');
   `,
-    '',
-    `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
-    (model) => {
-      model.child.table = model.table.id;
-      const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
-      edit.buttons = [
-        { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
-      ];
-    },
-  );
-  await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
-  const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
-  await expect(record).toBeVisible();
-  const runChild = record.getByRole('button', { name: 'Run child', exact: true });
-  await expect(runChild).toBeEnabled();
-  await runChild.click();
-  await expect(record).toContainText('child write attempted');
-  await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
-  await expect(f.console.getByRole('log')).toContainText('pre-scope write committed after cancel');
-  await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
-  const rows = await readRecords(
-    page,
-    `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
-    { settle: true },
-  );
-  expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
-});
+      '',
+      `var child=instance.createTableOperator('Insert','$TABLE');child.setValueOf('ID',2);child.setValueOf('COUNT',2);child.execute();instance.returnMap.put('RETURN_MESSAGE','child write attempted');`,
+      (model) => {
+        model.child.table = model.table.id;
+        const edit = model.document.functions.find((fn) => fn.type === 'XF200')!;
+        edit.buttons = [
+          { caption: 'Run child', action: `CALL(${model.child.id})`, number: '8', position: 0 },
+        ];
+      },
+      workspaceHost.origin,
+    );
+    await f.console.getByRole('button', { name: 'コンソール開始', exact: true }).click();
+    const record = page.getByRole('dialog', { name: f.edit.name, exact: true });
+    await expect(record).toBeVisible();
+    const runChild = record.getByRole('button', { name: 'Run child', exact: true });
+    await expect(runChild).toBeEnabled();
+    await runChild.click();
+    await expect(record).toContainText('child write attempted');
+    await record.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await expect(f.console.getByRole('log')).toContainText(
+      'pre-scope write committed after cancel',
+    );
+    await f.console.getByRole('button', { name: 'コンソール終了', exact: true }).click();
+    const rows = await readRecords(
+      page,
+      `${f.base}/execute/${f.model.root.id.replace('_Start', '_List')}/records`,
+      { settle: true },
+    );
+    expect(rows.records.map((row: { key: { ID: string } }) => row.key.ID)).toEqual(['1']);
+  },
+);
