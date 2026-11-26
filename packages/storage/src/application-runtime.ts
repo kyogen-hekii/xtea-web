@@ -1902,7 +1902,9 @@ function* listRecordSteps(
     // Native lists dispatch BR once per source row, never for a zero-row query.
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
-    const readScope: RecordValues = nativeHeaderRead?.scope ?? nativeAggregateRead?.scope ?? {};
+    const readScope: RecordValues = nativeAggregateRead
+      ? { ...nativeAggregateRead.scope }
+      : (nativeHeaderRead?.scope ?? {});
     for (const key of Object.keys(readScope)) delete readScope[key];
     Object.assign(readScope, ambient);
     if (aggregateCandidate) rules.setAggregateCandidateScope(readScope);
@@ -2017,7 +2019,7 @@ function* listRecordSteps(
       ...item,
       // Native XF300 and the private XF310 load reuse the live column objects.
       // The next BR must never clear or overwrite an earlier row's stored values.
-      values: seededOnFault ?? (nativeHeaderRead || nativeAggregateRead ? { ...values } : values),
+      values: seededOnFault ?? (nativeHeaderRead ? { ...values } : values),
       ...(Object.keys(displayValues).length ? { displayValues } : {}),
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)
