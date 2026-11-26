@@ -128,10 +128,10 @@ OFF-control fixture and remains OFF.
 | Group E1 (XF310) build | ON | `npm run build` passed; verified 302 files. Log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-build.log`. |
 | `npm run check` | OFF/default | Two runs failed at `vp check` in the same file. Before merging XF300: `packages/storage/src/application-execution.ts (43ms)`; `Found formatting issues in 1 file (682ms, 8 threads). Run vp check --fix to fix them.` After merge: `packages/storage/src/application-execution.ts (32ms)`; `Found formatting issues in 1 file (593ms, 8 threads). Run vp check --fix to fix them.` `tsc --noEmit` completed; `node tools/check-e2e-sync.mjs` was not reached. The first failure preceded the XF300 addition and XF310 Group E1 did not edit this file. Latest log: `/home/ubuntu/.orchestration/s12e-retained/group-e1-merged-check.log`. |
 
-Concurrent XF300 dispatch checkpoint `7238d493` is on the remote branch, and
-XF310 CLOB checkpoint `319979e8` is committed locally. They are being integrated
-on `devin/s12e-retained`; the merge commit and push are pending. The force
-override is absent from `apps/server/src/app.ts`. T4 rows 29–31, 33–34,
-146–147, baseline-pass rows, and focused rows 91/236 are closed; rows 249 and
-280–281, O01 rows 420–435, and other unclassified baseline failures remain
-open. The Area B assignment is not complete.
+Merged checkpoint `9140eae0` (including the concurrent XF300 dispatch commit
+`7238d493` and the XF310 CLOB commit `319979e8`) is pushed to
+`origin/devin/s12e-retained`. The force override is absent from
+`apps/server/src/app.ts`. T4 rows 29–31, 33–34, 146–147, baseline-pass rows, and
+focused rows 91/236 are closed; rows 249 and 280–281, O01 rows 420–435, and
+other unclassified baseline failures remain open. The Area B assignment is not
+complete.
