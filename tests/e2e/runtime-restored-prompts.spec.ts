@@ -108,8 +108,16 @@ for (const imported of [false, true]) {
       });
       expect(intent.status()).toBe(200);
       const attemptId = (await intent.json()).attemptId as string;
+      const frame = snapshot.directWrite
+        ? { 'X-Xtea-Aggregate-Owner': snapshot.frameId as string }
+        : {};
       const started = await context.request.post(aggregate + '/add', {
-        headers: { ...headers, 'X-Xtea-Detached-Request': attemptId },
+        headers: {
+          ...headers,
+          ...frame,
+          ...(snapshot.directWrite && { 'X-Xtea-Aggregate-Attempt': randomUUID() }),
+          'X-Xtea-Detached-Request': attemptId,
+        },
         data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
       });
       expect(started.status(), await started.text()).toBe(200);
@@ -133,7 +141,11 @@ for (const imported of [false, true]) {
       expect(
         (
           await context.request.post(aggregate + '/add', {
-            headers,
+            headers: {
+              ...headers,
+              ...frame,
+              ...(snapshot.directWrite && { 'X-Xtea-Aggregate-Attempt': randomUUID() }),
+            },
             data: {
               action: 'finish',
               executionId: first.id,
@@ -413,7 +425,14 @@ for (const imported of [false, true]) {
           ...extra,
         };
         const options = {
-          headers: { ...headers, 'X-Xtea-Detached-Request': attemptId },
+          headers: {
+            ...headers,
+            ...(snapshot.directWrite && {
+              'X-Xtea-Aggregate-Owner': frameId,
+              'X-Xtea-Aggregate-Attempt': randomUUID(),
+            }),
+            'X-Xtea-Detached-Request': attemptId,
+          },
           data: input,
         };
         const response = await runtime.request.post(aggregate + '/add', options);

@@ -15,9 +15,14 @@ import {
   type ExecuteQuery,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
-import { api, directListRequest, readResponse, errorMessage } from './api';
-import { workspaceAttemptHeaders } from './workspace-requests';
-import { useWorkspaceReadRecovery } from './WorkspaceReadRecovery';
+import {
+  api,
+  directListRequest,
+  readResponse,
+  errorMessage,
+  workspaceAttemptHeaders,
+  useWorkspaceReadRecovery,
+} from './api';
 import { Loading, Notice } from './components';
 import { AggregateEditor } from './AggregateEditor';
 import { ScreenTable } from './ScreenLayout';

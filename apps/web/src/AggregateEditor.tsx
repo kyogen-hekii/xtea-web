@@ -31,15 +31,17 @@ import {
   type AggregateAdditionInput,
   type AggregateAdditionState,
 } from '@xtea/model';
-import { useApi, readResponse, errorMessage } from './api';
 import {
+  useApi,
+  readResponse,
+  errorMessage,
   aggregateFrameHeaders,
   checkpointConflict,
   checkpointRetry,
   workspaceAttemptHeaders,
   type CheckpointConflict,
   type CheckpointRetry,
-} from './workspace-requests';
+} from './api';
 import { Loading, Modal, Notice } from './components';
 import { ExecutionMessage } from './ExecutionMessage';
 import { PromptButton } from './FunctionPrompt';

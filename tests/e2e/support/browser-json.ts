@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test';
 export async function browserJson(
   page: Page,
   url: string,
-  method: string,
+  method: 'POST' | 'PUT' | 'DELETE',
   headers: Record<string, string>,
   data: object,
 ) {

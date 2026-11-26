@@ -151,17 +151,22 @@ async function restoredAggregate(
   );
   expect(requested.status(), await requested.text()).toBe(200);
   const intent = await requested.json();
-  const first = await alice.context.request.post(aggregate + '/add', {
-    headers: { ...alice.headers, 'X-Xtea-Detached-Request': intent.attemptId },
-    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
+  const aggregateHeaders = () => ({
+    ...alice.headers,
+    ...(snapshot.directWrite && {
+      'X-Xtea-Aggregate-Owner': snapshot.frameId as string,
+      'X-Xtea-Aggregate-Attempt': randomUUID(),
+    }),
   });
+  const start = {
+    headers: { ...aggregateHeaders(), 'X-Xtea-Detached-Request': intent.attemptId },
+    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
+  };
+  const first = await alice.context.request.post(aggregate + '/add', start);
   expect(first.status(), await first.text()).toBe(200);
   const child = (await first.json()).child;
   expect(child.status).toBe('waiting');
-  const replay = await alice.context.request.post(aggregate + '/add', {
-    headers: { ...alice.headers, 'X-Xtea-Detached-Request': intent.attemptId },
-    data: { action: 'call', button: 0, draft, key: f.key, revision: snapshot.revision },
-  });
+  const replay = await alice.context.request.post(aggregate + '/add', start);
   expect(replay.status()).toBe(409);
   const confirmed = await alice.context.request.post(
     project.base + '/execute/session-recovery/confirm',
@@ -180,7 +185,7 @@ async function restoredAggregate(
   );
   expect(reply.status()).toBe(200);
   const finish = await alice.context.request.post(aggregate + '/add', {
-    headers: alice.headers,
+    headers: aggregateHeaders(),
     data: { action: 'finish', executionId: child.id, key: f.key, revision: snapshot.revision },
   });
   expect(finish.status(), await finish.text()).toBe(200);

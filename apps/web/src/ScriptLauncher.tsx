@@ -29,8 +29,15 @@ import {
   RuntimeTimerStopContext,
   RuntimeAncestorTimerStopContext,
 } from './components';
-import { CheckpointConflictError, ListClosedError, errorMessage, readResponse } from './api';
-import { checkpointConflict, checkpointRetry, type CheckpointRetry } from './workspace-requests';
+import {
+  CheckpointConflictError,
+  ListClosedError,
+  errorMessage,
+  readResponse,
+  checkpointConflict,
+  checkpointRetry,
+  type CheckpointRetry,
+} from './api';
 import { FunctionPrompt } from './FunctionPrompt';
 import { ExecutionRecord } from './ExecutionRecord';
 import { ExecutionLog, ExecutionMessage } from './ExecutionMessage';

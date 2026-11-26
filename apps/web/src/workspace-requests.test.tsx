@@ -6,9 +6,14 @@ import { runtimeRestoredPromptFixture } from '../../../tests/fixtures/runtime-re
 import { AggregateEditor } from './AggregateEditor';
 import { ScriptLauncher } from './ScriptLauncher';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
-import { CheckpointConflictError, ListClosedError, readResponse } from './api';
-import { useWorkspaceReadRecovery } from './WorkspaceReadRecovery';
-import { workspaceAttemptHeaders, type CheckpointRetry } from './workspace-requests';
+import {
+  CheckpointConflictError,
+  ListClosedError,
+  readResponse,
+  useWorkspaceReadRecovery,
+  workspaceAttemptHeaders,
+  type CheckpointRetry,
+} from './api';
 
 afterEach(cleanup);
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -31,13 +36,12 @@ test('retained conflict: only an explicit request uses the run checkpoint endpoi
     commits: 1,
     checkpointConflict: undefined,
   };
+  let retryCount = 0;
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
     if (url.endsWith('/runs/' + runId) && init?.method === 'GET') return Response.json(held);
     if (url.endsWith('/runs/' + runId + '/checkpoint/retry') && init?.method === 'POST') {
-      return fetcher.mock.calls.length === 2
-        ? Response.json(held, { status: 409 })
-        : Response.json(settled);
+      return ++retryCount === 1 ? Response.json(held, { status: 409 }) : Response.json(settled);
     }
     throw Error('Unexpected request ' + url);
   });

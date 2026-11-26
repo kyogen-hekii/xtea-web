@@ -86,7 +86,11 @@ for (const native of [false, true]) {
         else {
           await fillKeys(page, f, f.otherKey);
           if (ending !== 'failure') {
-            await expect(keys).toContainText('見つかりません');
+            // The workspace uses Driver's missing-key diagnostic. Both paths
+            // must explain the rejected lookup before keeping the same dialog.
+            await expect(keys).toContainText(
+              /見つかりません|＊指定されたキー値を持つデータが存在しません。/,
+            );
             await reloadSettled(page);
             for (const [id, value] of Object.entries(f.otherKey))
               await expect(
