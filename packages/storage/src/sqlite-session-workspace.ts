@@ -362,17 +362,14 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       });
       const result = setSystemVariant(db, document, id, value);
       let through: number | undefined;
-      let restored = false;
       image.mirrorReservation(
         (copies) => {
           through = mirrorWorkspaceReservation(db, copies, before, 'system-variant');
         },
         () => {
-          if (restored) return;
           if (through === undefined)
             throw new Error('System-variant reservation was not mirrored.');
           mirrorWorkspaceReservation(this.#main, [image.local], before, 'system-variant', through);
-          restored = true;
         },
       );
       return result;
@@ -417,16 +414,13 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const before = preflightWorkspaceReservation(db, [image.base, image.local], targets);
       const values = automaticNumbers(db, document, table);
       let through: number | undefined;
-      let restored = false;
       image.mirrorReservation(
         (copies) => {
           through = mirrorWorkspaceReservation(db, copies, before, 'number');
         },
         () => {
-          if (restored) return;
           if (through === undefined) throw new Error('Numbering reservation was not mirrored.');
           mirrorWorkspaceReservation(this.#main, [image.local], before, 'number', through);
-          restored = true;
         },
       );
       return values;

@@ -642,7 +642,15 @@ export class WorkspaceImage {
     try {
       replay([this.base, this.local]);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
-      if (restore) for (const scope of this.#scopes) scope.restorers.push(restore);
+      if (restore)
+        for (const scope of this.#scopes) {
+          let restored = false;
+          scope.restorers.push(() => {
+            if (restored) return;
+            restore();
+            restored = true;
+          });
+        }
     } finally {
       this.#changes = this.local.createSession();
     }

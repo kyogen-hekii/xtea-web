@@ -441,6 +441,9 @@ test.each(['value', 'version', 'position', 'none'] as const)(
     const before = baseline(db),
       journalBefore = events();
     if (conflict === 'none') {
+      const rowPhysical = q(physicalTable(db, f.document.id, f.rows.id));
+      use.view.scope('savepoint', 'outer');
+      use.view.scope('savepoint', 'inner');
       const values = port.reserveRecordNumbers(use, f.document.id + '_Edit', () => {});
       expect(values).toEqual({ ID: 'P07', LABEL: 'P07' });
       expect(events()).toHaveLength(2);
@@ -448,7 +451,15 @@ test.each(['value', 'version', 'position', 'none'] as const)(
       expect(reserved.numbers.map(({ NRCURRENT }) => NRCURRENT)).toEqual([8, 8]);
       expect(reserved.audit).toHaveLength(2);
       expect(reserved.versions).toHaveLength(2);
+      use.view
+        .prepare(`INSERT INTO ${rowPhysical} (ID,LABEL) VALUES (?,?)`)
+        .run(values.ID, values.LABEL);
+      use.view.scope('rollback-to', 'inner');
+      use.view.scope('release', 'inner');
+      use.view.scope('rollback-to', 'outer');
+      use.view.scope('release', 'outer');
       expect(baseline(use.view)).toEqual(reserved);
+      expect(use.view.prepare(`SELECT ID,LABEL FROM ${rowPhysical}`).all()).toEqual([]);
       const committed = kind(
         port.commit({ ...checkpoint(session, 'create', 'check-counts'), use }),
         'committed',
