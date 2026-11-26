@@ -417,7 +417,16 @@ test('R26 authenticated owner and two users isolate visible history across funct
     await searchAndClose(alicePage, a.id, 'FORGED');
     // Revoked owner cookies cannot read or use the history-bearing start API either.
     const oldOwner = await owner.storageState();
-    expect((await owner.request.post('/api/auth/logout', { data: {} })).status()).toBe(200);
+    const ownerSession = await owner.request.get('/api/auth/session');
+    const ownerSessionBody = await ownerSession.json();
+    const logoutHeaders: Record<string, string> = {};
+    if (ownerSessionBody.ownerLogoutLifetime)
+      logoutHeaders['x-xtea-owner-logout-lifetime'] = ownerSessionBody.ownerLogoutLifetime;
+    const logout = await owner.request.post('/api/auth/logout', {
+      headers: logoutHeaders,
+      data: {},
+    });
+    expect(logout.status()).toBe(200);
     const stale = await context();
     await stale.addCookies(oldOwner.cookies);
     expect((await stale.request.get(a.base + '/execute/presentation')).status()).toBe(401);
