@@ -3082,6 +3082,97 @@ test.each([false, true])(
 );
 
 test.each([false, true])(
+  '4704584975: synchronous applicationRecord marks the fetched row before AR dynamic-list getter copy (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U7SyncReadDoubleValueList' + imported, imported, (doc) => {
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 7),
+        makeField('COPY', 'Copy', 'DOUBLE', 18, true, 7),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'AMOUNT');
+      addScreenField(form, table, 'COPY');
+      form.scripts = [
+        script(
+          'ar',
+          'AR',
+          `T_AMOUNT.setValueList(['1e-7','0']);T_COPY.setValue(T_AMOUNT.getValue());`,
+        ),
+      ];
+      doc.tables.push(table);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('T', { ID: '1', AMOUNT: '1e-7', COPY: '0' });
+      const result = h.store.applicationRecord(h.projectId, 'FORM', { ID: '1' });
+      expect(result.values['T.COPY']).toBe('1.0E-7');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
+  '4704584975: synchronous applicationRecord marks a fetched reference row before AR dynamic-list getter copy (imported=%s)',
+  async (imported) => {
+    const h = createHarness('U7SyncReadReferenceDoubleList' + imported, imported, (doc) => {
+      const reference = newTable('R', 'Reference');
+      reference.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('AMOUNT', 'Amount', 'DOUBLE', 18, true, 7),
+      ];
+      reference.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      const table = newTable('T', 'Record');
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        makeField('REF', 'Reference', 'INTEGER', 9, true),
+        makeField('COPY', 'Copy', 'DOUBLE', 18, true, 7),
+      ];
+      table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
+      table.references = [
+        {
+          id: 'R_REF',
+          target: reference.id,
+          alias: 'R',
+          fields: ['REF'],
+          targetFields: ['ID'],
+          displayFields: ['AMOUNT'],
+          enforce: false,
+          attributes: {},
+        },
+      ];
+      const form = newFunction('FORM', table, 'XF200');
+      form.attributes.KeyFields = 'ID';
+      addScreenField(form, table, 'COPY');
+      form.fields.push({ source: 'R.AMOUNT', caption: '', options: '', visible: true });
+      form.scripts = [
+        script('br-reference', 'AR', `R_AMOUNT.setValue('2');`, 'BR(R)'),
+        script(
+          'ar-reference',
+          'AR',
+          `R_AMOUNT.setValueList(['1e-7','0']);T_COPY.setValue(R_AMOUNT.getValue());`,
+          'AR(R)',
+        ),
+      ];
+      doc.tables.push(table, reference);
+      doc.functions.push(form);
+    });
+    try {
+      h.insertDatabaseRow('R', { ID: '1', AMOUNT: '1e-7' });
+      h.insertDatabaseRow('T', { ID: '1', REF: '1', COPY: '0' });
+      const result = h.store.applicationRecord(h.projectId, 'FORM', { ID: '1' });
+      expect(result.values['T.COPY']).toBe('1.0E-7');
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+test.each([false, true])(
   'U7 row 8: an out-of-window FYEAR browser value uses the native blank-item setter (imported=%s; XFUtility.java:6010–6036,6062–6064,6083–6102)',
   async (imported) => {
     const h = createHarness('U7FYearHttp' + imported, imported, (doc) => {

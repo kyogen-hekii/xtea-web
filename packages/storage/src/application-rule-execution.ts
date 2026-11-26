@@ -2306,7 +2306,7 @@ export class RuleExecution {
     this.operations = 0;
     // fromRead preserves snapshot/value conversion. SQL value-list origins are
     // separately provided by the fetched-row boundary and exclude prefills.
-    this.bind(table, values, scope, previous, true, sqlReadSources);
+    this.bind(table, values, scope, previous, true, sqlReadSources, sqlReadSources !== undefined);
     // BR may have bound empty fields before the DB read. Only the DB load resets their old value.
     const snapshot =
       previousScope ??
@@ -2327,6 +2327,7 @@ export class RuleExecution {
     previous?: RecordValues,
     fromRead?: boolean,
     sqlReadSources?: readonly string[],
+    clearUnlistedSqlReadOrigins = false,
   ) {
     this.activeScriptScope = scope;
     this.retainReadScope(table, values, scope);
@@ -2529,9 +2530,22 @@ export class RuleExecution {
                 value === null &&
                 ['BYTEA', 'BINARY', 'VARBINARY', 'BLOB', 'CLOB'].includes(definition.type)
                   ? false
-                  : fromRead,
+                  : (fromRead ??
+                    (sqlReadSources?.includes(source) &&
+                    owner?.type === 'XF200' &&
+                    ['DECIMAL', 'NUMERIC', 'REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION'].includes(
+                      definition.type,
+                    )
+                      ? true
+                      : undefined)),
               sqlReadOrigin:
-                sqlReadSources === undefined ? undefined : sqlReadSources.includes(source),
+                sqlReadSources === undefined
+                  ? undefined
+                  : sqlReadSources.includes(source)
+                    ? true
+                    : clearUnlistedSqlReadOrigins
+                      ? false
+                      : undefined,
               locked: (() => {
                 const fn = this.document.functions.find((fn) => fn.id === this.functionId);
                 if (isBatchScope && fn) {
@@ -3576,10 +3590,11 @@ export class RuleExecution {
     readScope?: 'QUERY' | 'ROW',
     nativeWildcard = false,
     observeRuleBody?: () => () => void,
+    sqlReadSources?: readonly string[],
   ): RecordValues {
     const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.bind(table, values, scope, previous);
+    this.bind(table, values, scope, previous, undefined, sqlReadSources);
     const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
     this.run(scripts, event + '/' + phase);
     bodyFinished?.();
@@ -3599,10 +3614,11 @@ export class RuleExecution {
     readScope?: 'QUERY' | 'ROW',
     nativeWildcard = false,
     observeRuleBody?: () => () => void,
+    sqlReadSources?: readonly string[],
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.bind(table, values, scope, previous);
+    this.bind(table, values, scope, previous, undefined, sqlReadSources);
     const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
     const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
     for (const source of this.sources(scripts, event + '/' + phase)) {

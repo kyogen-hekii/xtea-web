@@ -577,6 +577,9 @@ function initializeReferenceFields(
     }
   }
 }
+function fetchedSqlReadSources(table: ModelTable) {
+  return table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id);
+}
 function references(...args: Parameters<typeof referenceSteps>): RecordValues {
   return runRuleSteps(args[1], referenceSteps(...args));
 }
@@ -664,7 +667,7 @@ function* referenceSteps(
       Object.entries(values).map(([key, value]) => [table.id + '.' + key, value]),
     ),
   });
-  const run = function* (phase: string): RuleSteps<void> {
+  const run = function* (phase: string, phaseSqlReadSources?: readonly string[]): RuleSteps<void> {
     if (!fn) return;
     const input = Object.fromEntries(
       table.fields.map((field) => [field.id, result[table.id + '.' + field.id] ?? null]),
@@ -682,6 +685,7 @@ function* referenceSteps(
       undefined,
       false,
       observeRuleBody,
+      phaseSqlReadSources,
     ];
     for (const [key, value] of Object.entries(output)) result[table.id + '.' + key] = value;
     onValidationStage?.(result, phase);
@@ -1002,7 +1006,17 @@ function* referenceSteps(
       );
     }
     if (row) {
-      yield* run('AR(' + (reference.alias || reference.target) + ')');
+      const alias = reference.alias || reference.target;
+      const loadedSources = referenceFields
+        .filter(
+          (field) =>
+            !field.virtual &&
+            fetched.has(field.id) &&
+            (nativeSql === undefined || nativeColumns.includes(field.id)) &&
+            (fn?.type !== 'XF390' || Object.hasOwn(result, alias + '.' + field.id)),
+        )
+        .map((field) => alias + '.' + field.id);
+      yield* run('AR(' + alias + ')', loadedSources);
       // The original still dispatches terminal AR() after a reference-stage rejection,
       // but never reads any later reference for that row.
       if (selectedAt && !selectedAt(result, reference.alias || reference.target)) {
@@ -1978,6 +1992,7 @@ function* listRecordSteps(
                   return selected;
                 }
               : undefined,
+            fetchedSqlReadSources(table),
           );
     } catch (error) {
       if (error === SKIP_READ_ROW) {
@@ -2175,7 +2190,19 @@ function readApplicationRecord(
   }
   for (const field of table.fields.filter((field) => field.virtual))
     item.values[field.id] = prepared[field.id] ?? null;
-  const values = readValues(db, rules, document, table, fn, item.values, undefined, scope);
+  const values = readValues(
+    db,
+    rules,
+    document,
+    table,
+    fn,
+    item.values,
+    undefined,
+    scope,
+    'AR',
+    undefined,
+    fetchedSqlReadSources(table),
+  );
   if (ending?.isClosed()) return;
   return {
     ...item,
@@ -2595,7 +2622,7 @@ export class RecordInvocation {
         this.scope,
         'AR',
         undefined,
-        table.fields.filter((field) => !field.virtual).map((field) => table.id + '.' + field.id),
+        fetchedSqlReadSources(table),
       ),
     );
   }
@@ -4419,6 +4446,8 @@ function* loadHeaderSteps(
       undefined,
       scope,
       readEvents,
+      undefined,
+      fetchedSqlReadSources(table),
     );
   } catch (error) {
     if (!native?.onFetchedFault || !isOrdinaryScriptFault(error)) throw error;
