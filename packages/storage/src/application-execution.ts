@@ -4805,6 +4805,7 @@ export class BorrowedXf000Execution {
               : {}),
           };
           lastQuery = requested;
+          if (requested.more === undefined) filterDraft = undefined;
         } catch (error) {
           if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;

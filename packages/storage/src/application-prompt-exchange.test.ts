@@ -184,6 +184,16 @@ test('workspace XF100 invalid prompt result preserves unsent filters across list
     if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
     expect(state.pending.dialog.filterDraft).toEqual({ '0': '2026', '1': 'unsent draft' });
     expect(state.pending.dialog.lastQuery?.filters).toBe(filters);
+    const searchedFilters = JSON.stringify({ '0': '2026', '1': 'A' });
+    state = await f.reply(state, {
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc', filters: searchedFilters },
+    });
+    expect(state.pending?.dialog.kind).toBe('selection');
+    if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+    expect(state.pending.dialog.page?.records).toHaveLength(1);
+    expect(state.pending.dialog.lastQuery?.filters).toBe(searchedFilters);
+    expect(state.pending.dialog.filterDraft).toBeUndefined();
     await f.reply(state, { cancel: true });
   } finally {
     await f.store.closeExecutions();
