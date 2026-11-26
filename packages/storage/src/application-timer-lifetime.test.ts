@@ -362,6 +362,50 @@ test('R02 C5.5/Q4: a dirty scheduled child propagates to its NOW parent before m
   });
 });
 
+test('R02 C5.5: a hidden repeating child clears its marker after a committed tick', async () => {
+  const f = setup((m) => {
+    m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');`;
+    const closer = newFunction('CloseTimer', m.table, 'XF000');
+    closer.table = '';
+    closer.scripts = [
+      {
+        ...m.child.scripts[0]!,
+        id: 'CloseTimerScript',
+        text: `instance.returnMap.put('RETURN_TO','${m.root.id}');`,
+      },
+    ];
+    m.document.functions.push(closer);
+    m.child.scripts[0]!.text = `
+      var count=Number(session.getAttribute('timerCount')||0)+1;
+      session.setAttribute('timerCount',String(count));
+      var op=instance.createTableOperator('Insert','${m.table.id}');op.setValueOf('ID',count);op.setValueOf('COUNT',count);op.execute();instance.commit();
+      if(count===1)instance.callFunction('${closer.id}');
+    `;
+  });
+  f.store.enableSessionWorkspaceRoots();
+  vi.useFakeTimers();
+  try {
+    const first = await f.start();
+    expect(first.pending?.dialog.kind, first.error).toBe('timerConsole');
+    const armed = await f.arm(first);
+    const firstTarget = armed.console!.schedule!.target!;
+    const firstTick = await f.tick(armed);
+    expect(firstTick.status, firstTick.error).toBe('completed');
+    expect(f.rows()).toEqual([{ ID: 1 }]);
+
+    f.setNow(firstTarget + 60000);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    const hiddenTick = f.store.executionState(f.id, first.id, 'owner');
+    expect(f.rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
+    expect(hiddenTick.error).toBeUndefined();
+    expect(hiddenTick.errorDiagnostics).toEqual([]);
+  } finally {
+    await f.store.closeExecutions();
+    vi.useRealTimers();
+  }
+});
+
 test('R02 C5.5/C3.12 partial: a failed nested tick retains its child error record and committed prefix', async () => {
   const f = setup((m) => {
     m.root.scripts[0]!.text = `instance.callFunction('${m.child.id}');`;

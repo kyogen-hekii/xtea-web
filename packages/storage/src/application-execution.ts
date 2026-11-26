@@ -164,7 +164,7 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
-import { getNextNumber } from './application-numbering';
+import { getNextNumber, setNextNumber } from './application-numbering';
 import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
@@ -1640,6 +1640,7 @@ export class BorrowedXf000Execution {
     // cannot fault-discard the Session's pending image.
     this.#options.frameObserver?.enter(observed);
     let frame: BorrowedFrame | undefined;
+    let consoleOwnsTimerWrites = false;
     try {
       const admission = coordinator.borrow(id, parent?.owner ?? detachedParent);
       if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
@@ -1670,13 +1671,9 @@ export class BorrowedXf000Execution {
       }
       const input = parameters();
       if (timer && timer.kind !== 'none') {
-        const { result, backgroundScheduled } = await this.#openConsole(
-          frame,
-          fn,
-          timer.kind,
-          input,
-          transfer,
-        );
+        const consoleResult = this.#openConsole(frame, fn, timer.kind, input, transfer);
+        consoleOwnsTimerWrites = true;
+        const { result, backgroundScheduled } = await consoleResult;
         if (!backgroundScheduled && frame.timerWrites?.dirty && frame.timerWrites.parent)
           frame.timerWrites.parent.dirty = true;
         return result;
@@ -1712,7 +1709,8 @@ export class BorrowedXf000Execution {
       } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
-      if (parent && frame?.timerWrites) frame.timerWrites.state.markers.delete(frame.timerWrites);
+      if (parent && frame?.timerWrites && !consoleOwnsTimerWrites)
+        frame.timerWrites.state.markers.delete(frame.timerWrites);
       this.#options.frameObserver?.leave(observed);
     }
   }
@@ -3420,7 +3418,11 @@ export class BorrowedXf000Execution {
     this.#visibleConsoles.set(frame.id, { fn, console });
     const task = this.#frame(frame, fn, parameters, transfer, console)
       .then(() => {}, modal.reject)
-      .finally(() => this.#visibleConsoles.delete(frame.id));
+      .finally(() => {
+        this.#visibleConsoles.delete(frame.id);
+        const marker = frame.timerWrites;
+        if (marker) marker.state.markers.delete(marker);
+      });
     this.#consoleTasks.add(task);
     void task.then(() => this.#consoleTasks.delete(task));
     return modal.promise.then((result) => ({
@@ -5987,7 +5989,9 @@ export class BorrowedXf000Execution {
               if (name === 'getNextNumber' && this.#options.sessionNumbers)
                 return this.#options.sessionNumbers.getNextNumber(args[0]);
               if (name === 'setNextNumber' && this.#options.sessionNumbers)
-                return this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
+                return hasNumberingPreview(view)
+                  ? setNextNumber(view, document, args[0], args[1])
+                  : this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
               return sessionApi(view, document)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
