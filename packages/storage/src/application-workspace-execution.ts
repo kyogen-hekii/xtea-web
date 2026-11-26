@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   batchButtons,
   listButtons,
+  listLinkedCall,
   xf100SelectionMode,
   type AppPage,
   type ExecutionReply,
@@ -22,6 +23,7 @@ import {
 } from './application-execution';
 import { isTerminalHostError, StorageError, terminalHostError } from './errors';
 import { publicExecutionResult } from './application-map-transfer';
+import { applicationExcelOutput } from './application-excel-output';
 import type { WorkspaceCommitReceipt } from './application-workspace-port';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 
@@ -93,7 +95,24 @@ export class WorkspaceExecution {
   get disposalFailure() {
     return this.#deliveryFailure ?? this.#run.disposalFailure;
   }
-  readonly outputExcel = unavailable;
+  outputExcel(input: Parameters<typeof applicationExcelOutput>[2]) {
+    this.assertPresentation();
+    const pending = this.state.pending;
+    if (
+      this.#historyExpired ||
+      this.state.status !== 'waiting' ||
+      !pending ||
+      pending.stepId !== input.stepId
+    )
+      throw new StorageError('この出力要求は終了しています。', 409);
+    this.#authorize?.('dispatch', pending.dialog.functionId);
+    return applicationExcelOutput(
+      this.#document,
+      pending.dialog,
+      input,
+      pending.dialog.kind === 'selection' ? pending.dialog.page : undefined,
+    );
+  }
   output(id: string) {
     if (
       this.#historyExpired ||
@@ -164,6 +183,7 @@ export class WorkspaceExecution {
   observer?: ExecutionFrameObserver;
   readonly #frames: ExecutionFrame[] = [];
   readonly #run: BorrowedXf000Execution;
+  readonly #document: BorrowedXf000Options['document'];
   readonly #authorize: BorrowedXf000Options['authorize'];
   #next = response<ExecutionState>();
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
@@ -211,6 +231,7 @@ export class WorkspaceExecution {
   ) {
     this.hostActor = options.hostActor ?? '';
     this.#clock = options.consoleClock;
+    this.#document = options.document;
     this.#authorize = options.authorize;
     this.state = {
       id: randomUUID(),
@@ -659,6 +680,57 @@ export class WorkspaceExecution {
                 )
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
                 return { action: 'rows', rows: reply.selections } as const;
+              }
+              if (
+                !batch &&
+                reply.action === 'selectionButton' &&
+                reply.source &&
+                listButton?.action.startsWith('CALL(')
+              ) {
+                if (
+                  reply.selections &&
+                  (reply.selections.length > 200 || !reply.selections.every(offered))
+                )
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                return {
+                  action: 'button',
+                  source: reply.source,
+                  ...(reply.selections && { selections: reply.selections }),
+                } as const;
+              }
+              if (
+                !batch &&
+                reply.action === 'selectionLink' &&
+                reply.source &&
+                reply.selection
+              ) {
+                const column = fn.columns.find(({ source }) => source === reply.source);
+                if (!column || !listLinkedCall(column.options))
+                  throw new StorageError('この列ではリンクを利用できません。', 422);
+                if (!offered(reply.selection))
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                if (reply.selections !== undefined) {
+                  const keys = new Set<string>();
+                  if (
+                    reply.selections.length > 200 ||
+                    !reply.selections.every((selection) => {
+                      if (!offered(selection)) return false;
+                      const key = JSON.stringify(
+                        Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
+                      );
+                      if (keys.has(key)) return false;
+                      keys.add(key);
+                      return true;
+                    })
+                  )
+                    throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                }
+                return {
+                  action: 'link',
+                  source: reply.source,
+                  selection: reply.selection,
+                  ...(reply.selections !== undefined && { selections: reply.selections }),
+                } as const;
               }
               if (
                 batch &&
