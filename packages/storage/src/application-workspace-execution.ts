@@ -163,6 +163,7 @@ export class WorkspaceExecution {
       | 'parent'
       | 'reports'
       | 'assertAggregateOffer'
+      | 'reserveRecordNumbers'
       | 'reserveBatchNumbers'
       | 'setSystemVariant'
       | 'sessionNumbers'

@@ -2271,6 +2271,7 @@ export class RecordInvocation {
       onFault: (error: unknown) => void;
       onStatementRejected: (error: Error) => void;
       project: <T>(work: () => T) => T;
+      reserveNumbers?: () => RecordValues;
     }>,
   ) {
     this.ctx = context(db, functionId);
@@ -3451,6 +3452,7 @@ export class RecordInvocation {
                 const published = this.functionKeys(values);
                 this.rules.mergeReturnMap(published.values, published.roots);
               },
+              reserveNumbers: this.retained?.reserveNumbers,
             }
           : undefined,
         this.retained?.onStatementRejected,

@@ -921,6 +921,7 @@ export type BorrowedXf000Options = Readonly<{
   assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
+  reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   setSystemVariant?: (id: unknown, value: unknown) => null;
   sessionNumbers?: SessionNumberOperations;
@@ -3425,7 +3426,7 @@ export class BorrowedXf000Execution {
     transfer: MapTransfer | undefined,
     present: NonNullable<BorrowedXf000Options['record']>,
   ): Promise<BorrowedReturn> {
-    const { coordinator, document, classifyOperator } = this.#options;
+    const { coordinator, document, classifyOperator, reserveRecordNumbers } = this.#options;
     const db = this.#manual(frame, (view) => view);
     const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
     const withView = <T>(work: (view: DatabaseSync) => T) => {
@@ -3545,6 +3546,7 @@ export class BorrowedXf000Execution {
           closeWithFault(error);
         },
         project,
+        reserveNumbers: reserveRecordNumbers ? () => reserveRecordNumbers(fn.id) : undefined,
       }));
       const { rules } = invocation;
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
