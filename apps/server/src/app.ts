@@ -770,10 +770,14 @@ export function createApp(
       );
       return next(); // Never allocate a cookie when confirming an existing run.
     }
+    const sessionEnd = c.req.method === 'DELETE' && classified?.kind === 'session';
     let client = getCookie(c, 'xtea-runtime');
     if (classified?.kind === 'feedback' && (!client || !z.uuid().safeParse(client).success))
       return c.json({ error: '外部処理の通知が見つかりません。' }, 404);
     if (!client || !z.uuid().safeParse(client).success) {
+      // Switched Session End/discard operates on an existing client only. Run
+      // the bounded body/authorization middleware, but never allocate here.
+      if (store.sessionWorkspaceRootsEnabled && sessionEnd) return next();
       client = randomUUID();
       setCookie(c, 'xtea-runtime', client, {
         httpOnly: true,
@@ -788,13 +792,22 @@ export function createApp(
     const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
     const runtimeClient = namespace + (tab ? `xtea-tab:${tab}:${client}` : client);
     c.set('runtimeClient', runtimeClient);
-    const sessionEnd = c.req.method === 'DELETE' && classified?.kind === 'session';
     if (store.sessionWorkspaceRootsEnabled && !sessionEnd) {
       const guard = () => store.assertSessionNotEnding(c.req.param('id'), runtimeClient);
       guard();
       c.set('checkSessionEnd', guard);
     }
+    const observesSession =
+      store.sessionWorkspaceRootsEnabled && principal.role === 'owner' && !sessionEnd;
+    const observedBefore = observesSession
+      ? store.observedApplicationSession(c.req.param('id'), runtimeClient)
+      : undefined;
     await next();
+    if (observesSession) {
+      const sessionId = store.observedApplicationSession(c.req.param('id'), runtimeClient);
+      if (sessionId && (!observedBefore || sessionId === observedBefore))
+        c.header('X-Xtea-Session-Id', sessionId);
+    }
     c.header(
       'X-Xtea-Host-Feedback',
       store.hasHostFeedback(c.req.param('id'), c.get('runtimeClient')) ? '1' : '0',
@@ -1488,7 +1501,7 @@ export function createApp(
       async (c, next) => {
         const principal = c.get('principal');
         if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();
-        return c.json(
+        const state =
           principal.role === 'runtime'
             ? await runtimePresentation.reply(
                 principal,
@@ -1502,7 +1515,10 @@ export function createApp(
                 c.req.param('executionId'),
                 c.req.valid('json'),
                 c.get('runtimeClient'),
-              ),
+              );
+        return c.json(
+          state,
+          store.sessionWorkspaceRootsEnabled && state.checkpointConflict ? 409 : 200,
         );
       },
     )
@@ -1694,14 +1710,21 @@ export function createApp(
       ),
       async (c) => {
         const input = c.req.valid('json');
+        const client = c.get('runtimeClient');
+        const project = c.req.param('id');
         if ('discard' in input && input.discard) {
           if (c.get('principal').role !== 'owner')
             return c.json({ error: 'この操作は許可されていません。' }, 403);
-          return c.json(
-            await store.discardApplicationSession(c.req.param('id'), c.get('runtimeClient')),
-          );
+          const observed = z.uuid().safeParse(c.req.header('X-Xtea-Session-Id'));
+          if (!client || !observed.success)
+            return c.json({ error: '終了するセッションを確認できません。' }, 409);
+          return c.json(await store.discardApplicationSession(project, client, observed.data));
         }
-        return c.json(await store.endApplicationSession(c.req.param('id'), c.get('runtimeClient')));
+        if (!client && store.sessionWorkspaceRootsEnabled) {
+          store.get(project);
+          return c.json({ ended: true as const });
+        }
+        return c.json(await store.endApplicationSession(project, client));
       },
     )
     .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {

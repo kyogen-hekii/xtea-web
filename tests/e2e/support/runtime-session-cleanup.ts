@@ -7,6 +7,7 @@ type Owner = {
   cookie: string;
   auth?: string;
   tab?: string;
+  sessionId?: string;
   runs: Map<string, string>;
   unresolved: Set<symbol>;
 };
@@ -171,6 +172,8 @@ export class RuntimeSessionCleanup {
       if (this.runtimeURL(response.url())) {
         // runtimeState may publish a session BEFORE /start returns 409/422.
         const owner = (await this.acquire(response.url(), dispatched, setCookie))!;
+        if (response.ok())
+          owner.sessionId = response.headers()['x-xtea-session-id'] ?? owner.sessionId;
         const token = Symbol('API response body');
         owner.unresolved.add(token);
         if (response.ok() && response.headers()['content-type']?.includes('application/json'))
@@ -305,8 +308,11 @@ export class RuntimeSessionCleanup {
           try {
             // Content-Type is non-sensitive and already in the response snapshot;
             // another asynchronous allHeaders call only adds a target-close race.
-            if (response.ok() && response.headers()['content-type']?.includes('application/json'))
-              this.remember(owner, await response.json());
+            if (response.ok()) {
+              owner.sessionId = response.headers()['x-xtea-session-id'] ?? owner.sessionId;
+              if (response.headers()['content-type']?.includes('application/json'))
+                this.remember(owner, await response.json());
+            }
             if (completeHeaders) owner.unresolved.delete(token);
           } catch (error) {
             // An exact owner was acquired. Keep its token so finish MUST recover
@@ -404,18 +410,27 @@ export class RuntimeSessionCleanup {
               options(owner),
             );
             await check(response, 'retained execution recovery', owner);
-            if (response.ok()) this.remember(owner, await response.json());
+            if (response.ok()) {
+              owner.sessionId = response.headers()['x-xtea-session-id'] ?? owner.sessionId;
+              this.remember(owner, await response.json());
+            }
           });
       for (const owner of owners) await cancel(owner);
       // Continue releasing other owners even if one observer/cancel/end failed;
       // report EVERY error, including 409, rather than masking or retrying it.
       for (const owner of owners)
         await attempt(async () => {
+          const request = options(owner);
+          // Switched teardown is never the business End checkpoint. An owner
+          // without an observed Session has no discard selector.
+          if (process.env.XTEA_S12_FORCE_HOST === '1' && !owner.sessionId) return;
           await check(
             await api.delete(owner.origin + '/api/projects/' + owner.project + '/execute/session', {
-              ...options(owner),
-              // Test teardown is a discard, never the switched business End checkpoint.
-              data: process.env.XTEA_S12_FORCE_HOST === '1' ? { discard: true } : {},
+              ...request,
+              ...(owner.sessionId && {
+                headers: { ...request.headers, 'X-Xtea-Session-Id': owner.sessionId },
+              }),
+              data: owner.sessionId ? { discard: true } : {},
             }),
             'session cleanup',
             owner,
