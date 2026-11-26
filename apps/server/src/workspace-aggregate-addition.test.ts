@@ -42,6 +42,7 @@ test.each([
   ['aggregate-key-cancel', 'runtime'],
   ['aggregate-delete', 'owner'],
   ['aggregate-delete', 'runtime'],
+  ['aggregate-removal', 'owner'],
   ['picker', 'owner'],
   ['picker', 'runtime'],
   ['XF110', 'owner'],
@@ -99,7 +100,8 @@ test.each([
       const keyInput =
         action === 'aggregate-key' ||
         action === 'aggregate-key-cancel' ||
-        action === 'aggregate-delete';
+        action === 'aggregate-delete' ||
+        action === 'aggregate-removal';
       if (action === 'sublist' || keyInput) {
         const fn = newFunction(
           'CHILD_FORM',
@@ -118,6 +120,8 @@ test.each([
             { caption: 'Update', action: 'UPDATE' },
             { caption: 'Delete', action: 'DELETE' },
           ];
+          if (action === 'aggregate-removal')
+            fn.buttons.push({ caption: 'Remove row', action: 'REMOVE_ROW' });
         }
         f.document.functions.push(fn);
         f.edit.buttons[0]!.action = `CALL_TO_ADD(${fn.id})`;
@@ -178,8 +182,14 @@ test.each([
           values,
         });
       seed(f.header.id, { ...f.key, TITLE: 'original' });
-      if (action === 'aggregate-key' || action === 'aggregate-delete')
+      if (
+        action === 'aggregate-key' ||
+        action === 'aggregate-delete' ||
+        action === 'aggregate-removal'
+      )
         seed(f.header.id, { ...f.key, ACCOUNT: 'B', TITLE: 'second' });
+      if (action === 'aggregate-removal')
+        seed(f.detail.id, { ...f.key, ACCOUNT: 'B', SKU: 'X', EDITION: '1', LABEL: 'remove me' });
       seed(lookup, { STATE: 'Y', DESCRIPTION: 'seed' });
       if (report) {
         const edit = report.document.functions.find(
@@ -535,6 +545,57 @@ test.each([
             kind: 'aggregate',
             snapshot: { header: { key: second } },
           });
+          if (action === 'aggregate-removal') {
+            const snapshot = child.pending.dialog.snapshot;
+            expect(snapshot.rows).toHaveLength(1);
+            const row = snapshot.rows[0]!;
+            const removal = {
+              action: 'aggregateRemove',
+              rowIndex: 0,
+              aggregate: {
+                key: second,
+                definitionRevision: 1,
+                revision: snapshot.revision,
+                offerRevision: snapshot.offerRevision,
+                header: {},
+                rows: [{ operation: 'update', key: row.key, revision: row.revision, values: {} }],
+              },
+            };
+            const removeRow = (source?: string) =>
+              send(runPath + '/reply', { stepId: child.pending.stepId, ...removal, source });
+            expect((await removeRow('0')).status).toBe(422);
+            const removing = await removeRow();
+            expect(removing.status, await removing.clone().text()).toBe(200);
+            child = await removing.json();
+            expect(child.pending.dialog.kind).toBe('aggregateRemovalApproval');
+            const { stepId, dialog } = child.pending;
+            const approval = {
+              stepId,
+              approvalId: dialog.approvalId,
+              revision: dialog.revision,
+              approve: true,
+            };
+            const approved = await send(runPath + '/reply', approval);
+            expect(approved.status, await approved.clone().text()).toBe(200);
+            child = await approved.json();
+            expect(child.pending.dialog).toMatchObject({
+              kind: 'aggregate',
+              input: { rows: [{ operation: 'delete', key: row.key }] },
+            });
+            expect(await (await send(runPath + '/reply', approval)).json()).toEqual(child);
+            expect(receipts()).toHaveLength(before.length + 1); // Automatic CHECK, no DELETE DML.
+            expect(db.prepare(`SELECT LABEL FROM ${physical(f.detail.id)}`).get()?.LABEL).toBe(
+              'remove me',
+            );
+            await reply({ action: 'delete', source: '1', aggregate: child.pending.dialog.input });
+            expect(child.pending.dialog.title).toBe('見出し削除の確認');
+            await reply({ choice: 0 });
+            expect(child).toMatchObject({ status: 'completed', result: { RETURN_CODE: '30' } });
+            expect(db.prepare(`SELECT LABEL FROM ${physical(f.detail.id)}`).all()).toEqual([]);
+            expect(receipts()).toHaveLength(before.length + 2);
+            expect((await finish()).status).toBe(200);
+            return;
+          }
           if (action === 'aggregate-delete') {
             const staleStep = child.pending.stepId;
             await reply({ action: 'aggregateReload' });

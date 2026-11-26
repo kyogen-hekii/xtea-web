@@ -5,7 +5,7 @@ import {
 } from './application-table-evaluator';
 import { ownerEvaluatorBoundary } from './application-evaluator-environment';
 import { randomUUID } from 'node:crypto';
-import { workspaceChooser, acceptWorkspaceChoice } from './workspace-files';
+import { workspaceChooser, acceptWorkspaceChoice, workspaceSidecarPath } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
@@ -552,6 +552,8 @@ type BorrowedReturn = {
   returnMap: ScriptParameters;
   graph: MapTransfer;
   normalErrorReturn: boolean;
+  reportFault?: string;
+  reportFaultOutputId?: string;
   aggregateSaved?: true;
   aggregateKey?: RecordValues;
 };
@@ -875,8 +877,9 @@ export type BorrowedXf000Options = Readonly<{
   reports?: true;
   dialog?: (turn: {
     stepId: string;
-    dialog: ScriptDialog & { kind: 'input' | 'option' };
+    dialog: ScriptDialog & { kind: 'input' | 'option' | 'checklist' | 'workspaceFile' };
     admit: (reply: ExecutionReply) => ExecutionReply;
+    chooserNavigation?: (field: string, folder: string, filter?: number) => void;
   }) => Promise<ExecutionReply>;
   /** Explicit host registration for the retained XF300 owner (direct or nested). */
   header?: (
@@ -899,7 +902,6 @@ export type BorrowedXf000Options = Readonly<{
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
-  stageAggregateGridRemoval?: true;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -1540,7 +1542,7 @@ export class BorrowedXf000Execution {
 
   async #dialogWait(
     frame: BorrowedFrame,
-    dialog: ScriptDialog & { kind: 'input' | 'option' },
+    dialog: ScriptDialog & { kind: 'input' | 'option' | 'checklist' | 'workspaceFile' },
     validate: (reply: ExecutionReply) => ExecutionReply,
   ) {
     const present = this.#options.dialog;
@@ -1555,11 +1557,18 @@ export class BorrowedXf000Execution {
       const reply = await present({
         stepId,
         dialog: structuredClone(dialog),
+        chooserNavigation: (key, folder, filter) => {
+          if (admitted || dialog.kind !== 'input') return;
+          const config = dialog.fields.find((field) => field.key === key)?.chooser;
+          if (!config) return;
+          config.currentFolder = folder;
+          config.filter = filter;
+        },
         admit: (input) => {
           if (input.stepId !== stepId || admitted)
             throw new StorageError('この入力要求は終了しています。', 409);
-          const reply = validate(input);
           this.#options.authorize('dispatch', frame.functionId);
+          const reply = validate(input);
           const resumed = resume();
           if (resumed.kind === 'refused')
             throw new StorageError('この入力要求は終了しています。', 409);
@@ -1579,6 +1588,61 @@ export class BorrowedXf000Execution {
         else if (resumed.kind === 'terminal') this.#outcomeError('dialog wait failure', resumed);
       }
       throw error;
+    }
+  }
+
+  readonly #checkList = new CheckList();
+  #evaluatorChildDepth = 0;
+  #evaluatorReportPreviewDepth = 0;
+
+  async #auxiliaryDialog(
+    frame: BorrowedFrame,
+    action: 'checklist' | 'workspaceFile',
+    args: unknown[],
+  ) {
+    if (action === 'workspaceFile') {
+      const { dialog, path } = this.#manual(frame, (view) => ({
+        dialog: workspaceChooser(view, args),
+        path: workspaceSidecarPath(view),
+      }));
+      if (!path) throw unportedBorrow('workspace chooser without project sidecar');
+      const reply = await this.#dialogWait(frame, dialog, (input) => {
+        if (
+          Object.keys(input).some((key) => !['stepId', 'cancel', 'values'].includes(key)) ||
+          Object.keys(input.values).some((key) => key !== 'path')
+        )
+          throw new StorageError('作業領域の選択を確認してください。', 422);
+        return input.cancel
+          ? input
+          : {
+              ...input,
+              values: { path: acceptWorkspaceChoice(path, dialog, input.values.path) },
+            };
+      });
+      return reply.cancel ? '' : reply.values.path;
+    }
+    const [method, ...rest] = args;
+    if (method !== 'request') return this.#checkList.operation(String(method), rest);
+    const dialog = this.#checkList.request(rest[0]);
+    try {
+      const offered = new Set(dialog.rows.map(({ key }) => key));
+      const reply = await this.#dialogWait(frame, dialog, (input) => {
+        if (
+          Object.keys(input).some(
+            (key) => !['stepId', 'cancel', 'values', 'checked'].includes(key),
+          ) ||
+          Object.keys(input.values).length ||
+          (!input.cancel && !input.checked) ||
+          (input.checked &&
+            (new Set(input.checked).size !== input.checked.length ||
+              input.checked.some((key) => !offered.has(key))))
+        )
+          throw new StorageError('表示されたチェック項目を選び直してください。', 422);
+        return input;
+      });
+      return this.#checkList.accept(dialog, reply.checked ?? [], reply.cancel);
+    } finally {
+      this.#checkList.clear();
     }
   }
 
@@ -1607,6 +1671,19 @@ export class BorrowedXf000Execution {
               field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value)),
           ]),
       );
+    const choosers = () =>
+      Object.fromEntries(
+        dialog.fields.flatMap((field) =>
+          field.chooser
+            ? [
+                [
+                  field.key,
+                  { currentFolder: field.chooser.currentFolder, filter: field.chooser.filter },
+                ],
+              ]
+            : [],
+        ),
+      );
     for (;;) {
       const reply = await this.#dialogWait(frame, dialog, (input) =>
         validateBorrowedScriptReply(dialog, input),
@@ -1623,7 +1700,12 @@ export class BorrowedXf000Execution {
               : field.items.findIndex((item) => isDeepStrictEqual(item.value, field.value)));
       }
       if (reply.cancel || reply.action !== 'inputPrompt')
-        return { cancel: reply.cancel, values: values(), inputItems: indexes() };
+        return {
+          cancel: reply.cancel,
+          values: values(),
+          inputItems: indexes(),
+          choosers: choosers(),
+        };
       const field = dialog.fields.find(({ key }) => key === reply.source)!;
       const call = inputPromptCall(field, dialog.fields);
       try {
@@ -1635,7 +1717,7 @@ export class BorrowedXf000Execution {
         this.#authorize('dispatch', frame.functionId);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
         if (child.returnMap.RETURN_TO === 'MENU')
-          return { cancel: true, values: values(), inputItems: indexes() };
+          return { cancel: true, values: values(), inputItems: indexes(), choosers: choosers() };
       } catch (error) {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         dialog.message =
@@ -1773,6 +1855,9 @@ export class BorrowedXf000Execution {
               return null;
             case 'dialog':
               return await this.#scriptDialog(frame, args[0]);
+            case 'checklist':
+            case 'workspaceFile':
+              return await this.#auxiliaryDialog(frame, action, args);
             case 'cancel':
               closing = true;
               if (args[0]) this.#logs.push(boundedConsoleText(String(args[0])).text);
@@ -1968,7 +2053,7 @@ export class BorrowedXf000Execution {
             operations: aggregateOperations(document, fn, input),
             buttons: aggregateButtons(document, fn, input),
             closingAfterDeleteVeto: closeOnly || undefined,
-            removalApproval: this.#options.stageAggregateGridRemoval ? undefined : true,
+            removalApproval: true,
             ...(draft && { input: draft }),
           },
         });
@@ -2078,7 +2163,7 @@ export class BorrowedXf000Execution {
             choice.cancel || choice.choice !== 0
               ? { kind: 'declined' }
               : await act({ ...action, confirm: async () => true });
-          if (this.#options.stageAggregateGridRemoval && result.kind !== 'closed')
+          if (result.kind !== 'closed')
             draft = this.#manual(frame, () => aggregate.restoreDraft(submitted));
         } else result = await act(action);
         if (result.kind === 'closed') return result.result;
@@ -2391,7 +2476,6 @@ export class BorrowedXf000Execution {
         action.kind,
         input,
         {
-          stagedRemoval: this.#options.stageAggregateGridRemoval,
           beforePersistence: () => {
             reachedWrite = true;
           },
@@ -2443,14 +2527,6 @@ export class BorrowedXf000Execution {
         );
         await commit(); // Native update validation can reach the tail without any generated write.
       }
-      if (this.#options.stageAggregateGridRemoval && diagnostic && action.kind === 'save')
-        return projectRetainedCheck(db, projection, () => ({
-          kind: 'removal',
-          approved: false,
-          offer: frame.restore(),
-          input: frame.restoreDraft(action.input()),
-          error,
-        }));
       return { kind: 'refused', error };
     }
     authorize();
@@ -2717,8 +2793,6 @@ export class BorrowedXf000Execution {
         !operations.remove
       )
         return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
-      if (this.#options.stageAggregateGridRemoval && !removeNewRows.length)
-        return await runCheck(aggregate, undefined, false);
       const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
       let input = batch.input;
       if (!batch.indices.length) return await runCheck(input, batch.check, false);
@@ -2843,7 +2917,6 @@ export class BorrowedXf000Execution {
             recoverAggregate = recover;
           },
           removal,
-          this.#options.stageAggregateGridRemoval,
         );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {
@@ -3288,6 +3361,9 @@ export class BorrowedXf000Execution {
             return null;
           case 'dialog':
             return await this.#scriptDialog(bound, args[0]);
+          case 'checklist':
+          case 'workspaceFile':
+            return await this.#auxiliaryDialog(bound, action, args);
           case 'cancel':
             invocation.requestClose();
             if (args[0]) append(this.#logs, String(args[0]));
@@ -3334,6 +3410,10 @@ export class BorrowedXf000Execution {
           }
           if (action === 'recordList') {
             project(() => invocation.chooseList(reply.source ?? '', reply.choice));
+            continue;
+          }
+          if (action === 'recordZip') {
+            invocation.lookupZip(reply.source ?? '');
             continue;
           }
           if (action === 'call' || action === 'recordButton') {
@@ -3428,11 +3508,31 @@ export class BorrowedXf000Execution {
         await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
         withView(() => {});
         if (after?.functionId && successor) {
+          let fault: string | undefined;
           try {
-            await child(after.functionId, successor);
+            const result = await child(after.functionId, successor);
+            fault = result.reportFault;
+            // The post-registration error acknowledgement is not a report
+            // return to the caller. Do not advertise the failed helper's PDF;
+            // ordinary direct/nested report returns still own their output.
+            if (result.reportFaultOutputId) this.#reportOutputs.delete(result.reportFaultOutputId);
           } catch (error) {
             if (!(error instanceof NativeFunctionDispatchError)) throw error;
-            append(this.#diagnostics, error.message);
+            fault = error.message;
+          }
+          if (fault) {
+            // Only the current epoch is rewound: the INSERT and any explicit
+            // report checkpoint have already settled independently.
+            this.#rewind(bound);
+            const message = '登録は完了しました。登録後の処理で問題が発生しました: ' + fault;
+            append(this.#logs, message);
+            await wait({
+              kind: 'option',
+              title: '登録後の処理',
+              message,
+              options: ['閉じる'],
+              fields: [],
+            });
           }
         } else if (after?.continueAdd) {
           const choice = await wait({
@@ -3498,6 +3598,7 @@ export class BorrowedXf000Execution {
     );
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let dispatchError: NativeFunctionDispatchError | undefined;
+    let reportFault: string | undefined;
     const rules = new RuleExecution(
       db,
       document,
@@ -3525,9 +3626,16 @@ export class BorrowedXf000Execution {
         withView(() => {});
         const maps = rules.finalizeBorrowedReportReturn(output);
         const returnMap = validateReturnMap(readCallWireParameters(maps.returnMap), fn.id);
-        return { ...maps, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
+        return {
+          ...maps,
+          returnMap,
+          reportFault,
+          reportFaultOutputId: reportFault ? output?.id : undefined,
+          normalErrorReturn: returnMap.RETURN_CODE === '99',
+        };
       };
       const signal = (error: Error, helper: boolean) => {
+        reportFault ??= boundedConsoleText(error.message).text;
         if (helper) this.#rewind(bound);
         rules.signalOwnerClose(close, { origin: 'native-catch', error });
       };
@@ -3538,6 +3646,8 @@ export class BorrowedXf000Execution {
           switch (action) {
             case 'call':
             case 'sessionCall':
+              const insideWrite = rules.hasActiveEvaluatorWrite;
+              if (insideWrite) this.#evaluatorChildDepth++;
               try {
                 return await this.#invoke(
                   String(args[0]),
@@ -3550,6 +3660,8 @@ export class BorrowedXf000Execution {
                   throw error;
                 dispatchError = error;
                 return null;
+              } finally {
+                if (insideWrite) this.#evaluatorChildDepth--;
               }
             case 'commit':
               snapshot();
@@ -3560,6 +3672,9 @@ export class BorrowedXf000Execution {
               return null;
             case 'dialog':
               return await this.#scriptDialog(bound, args[0]);
+            case 'checklist':
+            case 'workspaceFile':
+              return await this.#auxiliaryDialog(bound, action, args);
             case 'cancel':
               cancelled = true;
               append(this.#logs, String(args[0] ?? ''));
@@ -3577,9 +3692,19 @@ export class BorrowedXf000Execution {
         }
       });
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
-      const headerDetail =
-        fn.type === 'XF390' ? headerDetailReportDefinition(document, fn) : undefined;
-      const definition = headerDetail?.definition ?? reportDefinition(document, fn);
+      let headerDetail: ReturnType<typeof headerDetailReportDefinition> | undefined;
+      let definition: ReturnType<typeof reportDefinition>;
+      try {
+        headerDetail = fn.type === 'XF390' ? headerDetailReportDefinition(document, fn) : undefined;
+        definition = headerDetail?.definition ?? reportDefinition(document, fn);
+      } catch (error) {
+        if (isTerminalHostError(error)) throw error;
+        // Definition/render-plan errors can precede the first generated read.
+        // Initialize the registered Map before signalling its owner close.
+        snapshot();
+        signal(error instanceof Error ? error : new Error(String(error)), false);
+        return snapshot();
+      }
       const scope: RecordValues = {};
       const record = await readReportRecord(
         db,
@@ -3594,7 +3719,7 @@ export class BorrowedXf000Execution {
       if (!record) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (cancelled || !record) {
         const maps = snapshot();
-        if (!maps.normalErrorReturn)
+        if (!maps.normalErrorReturn && !this.#evaluatorChildDepth)
           await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
         return maps;
       }
@@ -3690,6 +3815,7 @@ export class BorrowedXf000Execution {
       )
         throw webLimitRefusal('一連のPDF出力の上限(20件/32MB)を超えています。');
       if (fn.type === 'XF290') rules.setReportFileName(name);
+      if (this.#evaluatorReportPreviewDepth) return snapshot();
       const maps = snapshot({ name, id });
       const output: ReportOutput = {
         id,
@@ -3788,6 +3914,18 @@ export class BorrowedXf000Execution {
           throw new StorageError('Stale XF300 tree node.', 409);
         if (input.action === 'headerQuery' && input.query)
           header!.validateOfferedQuery(input.query);
+        if (input.action === 'headerCheck') {
+          if (dialog.kind !== 'header' || !input.selection)
+            throw new StorageError('選択行を確認してください。', 422);
+          const selected = input.selection;
+          if (
+            !dialog.page?.records.some(
+              ({ key, revision }) =>
+                revision === selected.revision && isDeepStrictEqual(key, selected.key),
+            )
+          )
+            throw new StorageError('提示された行を選び直してください。', 409);
+        }
         if (dialog.kind === 'headerRead') return validateHeaderReadReply(dialog, input);
         if (!keys || dialog.kind !== 'input' || input.cancel) return input;
         if (
@@ -4244,6 +4382,9 @@ export class BorrowedXf000Execution {
             return null;
           case 'dialog':
             return await this.#scriptDialog(frame, args[0]);
+          case 'checklist':
+          case 'workspaceFile':
+            return await this.#auxiliaryDialog(frame, action, args);
           case 'cancel':
             if (rules.inBatchEditing) {
               if (!batch?.presentMain) throw unportedBorrow('SubList cancel dialog');
@@ -5113,6 +5254,7 @@ export class BorrowedXf000Execution {
           undefined,
           undefined,
           statementTurn,
+          this.#options.dialog !== undefined,
         );
     const nativeEvaluator =
       evaluators &&
@@ -5294,15 +5436,20 @@ export class BorrowedXf000Execution {
         }),
       );
       using control = vm.newAsyncifiedFunction('__control', (kind, request) => {
-        const input = host((): BorrowedControl => {
+        const input = host((): BorrowedControl & { blockedCheckpoint?: boolean } => {
           const action = primitiveGuestString(vm, kind);
           const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
-          if (evaluators?.inOperation && (action === 'commit' || action === 'rollback'))
-            throw unportedBorrow('explicit checkpoint inside an Evaluator write');
-          if (action === 'commit') snapshot(); // fallible Map preflight before requesting a receipt
-          return { action, args };
+          const blockedCheckpoint =
+            (action === 'commit' || action === 'rollback') &&
+            (evaluators?.inOperation || this.#evaluatorChildDepth > 0);
+          if (action === 'commit' && !blockedCheckpoint) snapshot(); // fallible Map preflight before requesting a receipt
+          return { action, args, blockedCheckpoint };
         });
+        if (input.blockedCheckpoint)
+          return Promise.resolve({
+            error: vm.newError('TableEvaluatorの更新ルール内では取引の確定・取消はできません。'),
+          });
         const began = Date.now();
         hostPending = true;
         return (async () => {
@@ -5313,12 +5460,28 @@ export class BorrowedXf000Execution {
               case 'sessionCall':
                 if (modalReturned && this.#options.bindDetachedTimer && !borrowedUnder)
                   throw unportedBorrow('detached timer child dispatch');
-                result = await this.#invoke(
-                  String(input.args[0]),
-                  () => readCallWireParameters(input.args[1]),
-                  frame,
-                  input.args[2] as MapTransfer,
-                );
+                {
+                  const atomic = this.#options.dialog && evaluators?.inOperation;
+                  const checking = atomic && evaluators!.checking;
+                  if (atomic) this.#evaluatorChildDepth++;
+                  if (checking) this.#evaluatorReportPreviewDepth++;
+                  try {
+                    result = await this.#invoke(
+                      String(input.args[0]),
+                      () => readCallWireParameters(input.args[1]),
+                      frame,
+                      input.args[2] as MapTransfer,
+                    );
+                  } finally {
+                    if (checking) this.#evaluatorReportPreviewDepth--;
+                    if (atomic) this.#evaluatorChildDepth--;
+                  }
+                }
+                break;
+              case 'checklist':
+              case 'workspaceFile':
+                if (modalReturned) throw unportedBorrow('detached timer dialog');
+                result = await this.#auxiliaryDialog(frame, input.action, input.args);
                 break;
               case 'dialog':
                 if (modalReturned) throw unportedBorrow('detached timer dialog');

@@ -2915,7 +2915,6 @@ export class RecordInvocation {
     const source = input.source ?? '';
     if (this.retained && action === 'reference')
       fail('この単票の参照選択は同期候補の版確認に未対応です。');
-    if (this.retained && action === 'recordZip') fail('この単票では住所検索は未対応です。');
     if (action === 'call' || action === 'recordButton') this.callTarget(source);
     else if (action === 'recordTab') this.validateTab(source);
     else if (action === 'recordList')
@@ -9010,10 +9009,9 @@ export class AggregateFrame {
     input: AggregateWrite,
     deferRecovery: (recover: () => void) => void,
     removal?: RetainedRemovalCheck,
-    stagedRemoval?: true,
   ) {
     if (!this.db.isTransaction) throw new Error('対話一括編集には共有取引が必要です。');
-    if (!stagedRemoval && !removal && input.rows.some((row) => row.operation === 'delete'))
+    if (!removal && input.rows.some((row) => row.operation === 'delete'))
       throw terminalHostError(new Error('Unported retained CHECK removal.'));
     const accepted = removal?.accepted ?? structuredClone(this.accepted);
     deferRecovery(() => this.retainWriteOffer(accepted, true, false));
@@ -10347,7 +10345,6 @@ type RetainedAggregateWriteTurn = Readonly<{
   onReferenceFault: (error: unknown) => void;
   onStatementRejected: (error: Error) => void;
   beforePersistence: () => void;
-  stagedRemoval?: true;
 }>;
 
 /** The client supplies values/revisions, never the order of approved removals. */
@@ -10920,7 +10917,7 @@ function* aggregateWritePass(
     const queued = row.operation === 'delete' ? frame.removedRows.get(removalKey) : undefined;
     const reuseRemoval = queued?.signature === signature;
     // Admission of a fresh or changed removal is the separate 11a–11b turn.
-    if (nativeWrite && !nativeWrite.stagedRemoval && row.operation === 'delete' && !reuseRemoval)
+    if (nativeWrite && row.operation === 'delete' && !reuseRemoval)
       fail('明細削除には現在の行の承認が必要です。');
     const errorsBeforeRemoval = diagnostics.length;
     const beforeRemoval =
@@ -11357,8 +11354,7 @@ function* aggregateDeleteSteps(
       prepared.push(entry);
       continue;
     }
-    if (nativeWrite && !nativeWrite.stagedRemoval)
-      throw new StorageError('明細削除には現在の行の承認が必要です。', 422);
+    if (nativeWrite) throw new StorageError('明細削除には現在の行の承認が必要です。', 422);
     const scope = { ...previous.values, ...nonlocalValues(document, table, headerScope) };
     // Offers are serialized clones, not VM owners. Keep the snapshot row's field identity
     // so recovery/refresh publishes these edited values rather than the original read cells.

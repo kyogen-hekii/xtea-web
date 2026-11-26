@@ -4,6 +4,7 @@ import { applicationFromLegacy, importLegacyFiles } from '../../packages/legacy-
 import { headerRule } from '../fixtures/header-execution';
 import { newFunction } from '@xtea/model';
 import { reloadSettled, settled } from './support/settle';
+import { recordSeedHeaders } from './support/record-seed';
 
 async function seed(
   page: Page,
@@ -87,6 +88,7 @@ async function seed(
     expect(
       (
         await page.request.post(base + '/execute/' + m.edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             values: { TENANT: '2026', CODE: code, TITLE: code + ' parent' },
@@ -98,6 +100,7 @@ async function seed(
       expect(
         (
           await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/records', {
+            headers: recordSeedHeaders(),
             data: {
               definitionRevision: 1,
               values: {
