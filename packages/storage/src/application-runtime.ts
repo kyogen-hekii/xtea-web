@@ -164,7 +164,12 @@ import { closeDatabase, endTransaction, onTransactionRollback, transaction } fro
 import { sqlitePath } from './sqlite-path';
 import { bindSqlNativeFunctions } from './sql-native-functions';
 import { bindCredentialSqlPolicy, credentialSqlRules } from './connection-sql-policy';
-import { compileQuery, validateOfferedFilterValue, type RuntimeQuery } from './application-query';
+import {
+  compileQuery,
+  referenceKeyFields,
+  validateOfferedFilterValue,
+  type RuntimeQuery,
+} from './application-query';
 import {
   LIST_READ_SCAN_LIMIT,
   LIST_READ_SCAN_BUDGET_MS,
@@ -172,7 +177,7 @@ import {
   listReadRows,
 } from './application-list-read-snapshot';
 import { listReadScanClock } from './application-list-scan-clock';
-import { selectEvaluated } from './application-evaluated-query';
+import { selectEvaluated, selectEvaluatedSteps } from './application-evaluated-query';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { compileReferencePredicate } from './application-reference-predicate';
 import { automaticNumbers } from './application-numbering';
@@ -727,7 +732,7 @@ function* referenceSteps(
     if (!target) fail('参照先が見つかりません: ' + reference.target);
     const referenceFields = view((db) => referenceScopeFields(db, document, table, reference));
     const predicate = db && compileReferencePredicate(db, target, reference, document);
-    const keys = reference.targetFields.length ? reference.targetFields : primaryKey(target);
+    const keys = referenceKeyFields(reference, target);
     if (keys.length !== reference.fields.length || !keys.length)
       fail('結合キーの対応を確認してください。');
     yield* run('BR(' + (reference.alias || reference.target) + ')');
@@ -1931,23 +1936,16 @@ function* listRecordSteps(
         ];
     for (const field of table.fields.filter((field) => field.virtual))
       item.values[field.id] = prepared[field.id] ?? null;
-    const selectRow = (scope: RecordValues, aliases?: string[], lateVirtuals: string[] = []) => {
-      let selected = true;
-      // Native filters run in definition order, including setters even after a
-      // group rejects the row. Never reevaluate a comparison against a later overlay.
-      for (const step of selectionAt(aliases, lateVirtuals)) {
-        if ('reflection' in step) {
-          if (preview) Object.assign(scope, step.reflection);
-          else rules.applyFilterReflection(scope, step.reflection);
-        } else if (
-          selectEvaluated([{ ...item, values: { ...item.values, ...scope } }], step, 0, 1).total ===
-          0
-        ) {
-          selected = false;
-        }
-      }
-      return selected;
-    };
+    const selectRow = (scope: RecordValues, aliases?: string[], lateVirtuals: string[] = []) =>
+      selectEvaluatedSteps(
+        item,
+        selectionAt(aliases, lateVirtuals),
+        scope,
+        (values, reflection) => {
+          if (preview) Object.assign(values, reflection);
+          else rules.applyFilterReflection(values, reflection);
+        },
+      );
     let values: RecordValues;
     let seededOnFault: RecordValues | undefined;
     if (nativeHeaderRead && !evaluated?.where && !Object.keys(reflections).length)
@@ -8293,6 +8291,7 @@ export class AggregateFrame {
   readonly accepted: AppAggregate;
   membership: string | undefined;
   private retainedCheckDetailKeysBefore?: RecordValues[];
+  private retainedCheckSelectionBefore?: string[];
   private pendingRowPreview?: {
     row: NonNullable<ExecutionReply['row']>;
     initial: boolean;
@@ -8437,7 +8436,11 @@ export class AggregateFrame {
     this.pendingRowPreview = undefined;
   }
   rebaseCheckOwnerState() {
-    if (this.membership === undefined || this.retainedCheckDetailKeysBefore === undefined)
+    if (
+      this.membership === undefined ||
+      this.retainedCheckDetailKeysBefore === undefined ||
+      this.retainedCheckSelectionBefore === undefined
+    )
       return false;
     const { document, fn, table, headerTable, detail } = aggregateContext(this.db, this.functionId);
     let currentHeader: AppRecord;
@@ -8471,6 +8474,17 @@ export class AggregateFrame {
       snapshotKeys.some((key) => !currentByKey.has(key))
     )
       return false;
+    const currentSelection = aggregateSelectedDetailKeys(
+      this.db,
+      this.functionId,
+      currentRows,
+      headerValues,
+    );
+    if (
+      currentSelection === undefined ||
+      JSON.stringify(currentSelection) !== JSON.stringify(this.retainedCheckSelectionBefore)
+    )
+      return false;
     const headerRevision = currentHeader.revision;
     const rowRevisions = this.snapshot.rows.map(
       (row) => currentByKey.get(identity(row.key))!.revision,
@@ -8492,15 +8506,18 @@ export class AggregateFrame {
         aggregate.rows[index]!.revision = rowRevisions[index]!;
       aggregate.revision = revision;
     }
-    this.membership = aggregateMembership(this.db, this.functionId, this.snapshot.header.values);
+    this.membership = aggregateMembership(this.db, this.functionId, headerValues);
     return true;
   }
   captureRetainedCheckDetailKeys() {
-    this.retainedCheckDetailKeysBefore = aggregateDetailRecords(
+    const rows = aggregateDetailRecords(this.db, this.functionId, this.snapshot.header.values);
+    this.retainedCheckDetailKeysBefore = rows.map((row) => row.key);
+    this.retainedCheckSelectionBefore = aggregateSelectedDetailKeys(
       this.db,
       this.functionId,
+      rows,
       this.snapshot.header.values,
-    ).map((row) => row.key);
+    );
   }
   refreshOffer() {
     this.rules.projectOffer(() => this.refreshProjectedFields());
@@ -9124,6 +9141,7 @@ export class AggregateFrame {
       if (aggregateSqlChanges(this.db) !== writesBefore) this.rebaseCheckOwnerState();
     } finally {
       this.retainedCheckDetailKeysBefore = undefined;
+      this.retainedCheckSelectionBefore = undefined;
     }
   }
 
@@ -9511,6 +9529,124 @@ function aggregateDetailRecords(
   );
   statement.setReadBigInts(true);
   return statement.all(...query.params).map((row) => record(db, document, table, row));
+}
+
+function aggregateSelectedDetailKeys(
+  db: DatabaseSync,
+  functionId: string,
+  candidates: AppRecord[],
+  header: RecordValues,
+): string[] | undefined {
+  const { document, fn, table, headerTable, detail } = aggregateContext(db, functionId);
+  const hasReadRules = (scripts: typeof fn.scripts) =>
+    scripts.some((script) => hasRuleEvent(script, 'AR') || hasRuleEvent(script, 'BR'));
+  if (
+    hasReadRules(table.scripts) ||
+    hasReadRules(detail.scripts) ||
+    hasReadRules(fn.scripts) ||
+    hasReadRules(headerTable.scripts)
+  )
+    return;
+  const query = compileQuery(
+    db,
+    document,
+    table,
+    detailFunction(fn, detail),
+    {},
+    detailCondition(headerTable, table, detail, header),
+  );
+  const keys = primaryKey(table);
+  if (!keys.length) return;
+  const keyIdentity = (key: RecordValues) =>
+    JSON.stringify(keys.map((id) => comparableSqlValue(boundValue(table, id, key[id] ?? null))));
+  const physical = db.prepare(
+    'SELECT ' +
+      keys.map((id) => quote(FIXED_WHERE_ALIAS) + '.' + quote(id)).join(', ') +
+      ' FROM ' +
+      query.from +
+      query.where,
+  );
+  physical.setReadBigInts(true);
+  const selectedKeys = new Set(
+    physical
+      .all(...query.params)
+      .map((row) => JSON.stringify(keys.map((id) => comparableSqlValue(row[id] as SQLInputValue)))),
+  );
+  const references = new Map<
+    string,
+    {
+      reference: NonNullable<NonNullable<ReturnType<typeof sourceField>>['reference']>;
+      target: ModelTable;
+      fields: Set<string>;
+    }
+  >();
+  for (const column of query.evaluated?.columns ?? query.retainedOrder.columns) {
+    if (column.source.split('.').length > 2) return;
+    const resolved = sourceField(document, table, column.source);
+    if (!resolved || resolved.field.virtual) return;
+    const reference = resolved.reference;
+    if (!reference) continue;
+    const target = resolved.table;
+    const keys = referenceKeyFields(reference, target);
+    if (
+      keys.length !== reference.fields.length ||
+      !keys.length ||
+      reference.fields.some((id) => table.fields.find((field) => field.id === id)?.virtual) ||
+      keys.some((id) => target.fields.find((field) => field.id === id)?.virtual)
+    )
+      return;
+    const alias = reference.alias || reference.target;
+    const entry = references.get(alias) ?? { reference, target, fields: new Set<string>() };
+    entry.fields.add(resolved.field.id);
+    references.set(alias, entry);
+  }
+  const resolvedRows = candidates
+    .filter((candidate) => selectedKeys.has(keyIdentity(candidate.key)))
+    .map((candidate) => {
+      const scope: RecordValues = Object.fromEntries(
+        table.fields.map((field) => [
+          table.id + '.' + field.id,
+          candidate.values[field.id] ?? null,
+        ]),
+      );
+      for (const [alias, { reference, target, fields }] of references) {
+        const keys = referenceKeyFields(reference, target);
+        const predicate = compileReferencePredicate(db, target, reference, document);
+        const statement = db.prepare(
+          'SELECT ' +
+            runtimeReadProjection(db, document, target, fields) +
+            ' FROM ' +
+            referenceTable(db, document, target) +
+            ' AS ' +
+            quote(FIXED_WHERE_ALIAS) +
+            ' WHERE ' +
+            keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+            (predicate.sql ? ' AND ' + predicate.sql : ''),
+        );
+        statement.setReadBigInts(true);
+        const values = reference.fields.map((id) => {
+          const source = id.includes('.') ? id : table.id + '.' + id;
+          return candidate.values[source] ?? candidate.values[id] ?? null;
+        });
+        const params = keys.map((id, index) =>
+          values[index] == null ? null : boundValue(target, id, values[index]),
+        );
+        const row = statement.get(...params, ...predicate.params);
+        for (const id of fields) {
+          const field = target.fields.find((item) => item.id === id)!;
+          scope[alias + '.' + id] = row ? wire(row[id], field.type === 'CHAR') : null;
+        }
+      }
+      return { candidate, scope };
+    });
+  const steps = query.selectionAt();
+  return resolvedRows
+    .filter(({ candidate, scope }) =>
+      selectEvaluatedSteps(candidate, steps, scope, (values, reflection) =>
+        Object.assign(values, reflection),
+      ),
+    )
+    .map(({ candidate }) => keyIdentity(candidate.key));
 }
 
 function aggregateMembership(db: DatabaseSync, functionId: string, header: RecordValues) {
