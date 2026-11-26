@@ -340,7 +340,8 @@ export const fieldEnvironment = `
   const __insertKeyPublicValue=(cell,text)=> {
     if(!cell.detailNumeric())return text;
     if(!__arrayIncludes(['INTEGER','SMALLINT','BIGINT'],cell.definition.type)) {
-      try { return __javaNumeric.parseDouble(text); } catch(error) { if(!(error instanceof SyntaxError))throw error;return 0; }
+      const number=__javaNumeric.textFieldNumber(text,cell.getTypeOptionList().includes('ZIPNO'));
+      try { return __javaNumeric.parseDouble(number); } catch(error) { if(!(error instanceof SyntaxError))throw error;return 0; }
     }
     const digits=__javaDigits(text), exact=/^[-+]?\\d+$/.test(digits) ? BigInt(digits) : 0n;
     if(exact<-9223372036854775808n || exact>9223372036854775807n)return 0;
@@ -484,16 +485,15 @@ export const fieldEnvironment = `
       } else if(scale<0 || scale>9) this.valueListBackingText='';
       else {
         let input;
-        try { input=__javaNumeric.parseDouble(String(this.raw)); }
+        const number=__javaNumeric.getStringNumber(this.raw);
+        try { input=number ? __javaNumeric.parseDouble(number) : 0; }
         catch(error) {
           if(!(error instanceof SyntaxError)) throw error;
-          const number=__javaNumeric.getStringNumber(String(this.raw));
-          try { input=number ? __javaNumeric.parseDouble(number) : 0; }
-          catch(fallbackError) { if(!(fallbackError instanceof SyntaxError)) throw fallbackError;input=0; }
+          input=0;
         }
         if(!Number.isFinite(input)) this.valueListBackingText=null;
         else {
-          const text=__reportNumericText(input,scale,true);
+          const text=__reportNumericText(Object.is(input,-0)?'-0.0':input,scale,true);
           this.valueListBackingText=this.getTypeOptionList().includes('ZIPNO') ? __javaNumeric.textFieldNumber(text,true) : text;
         }
       }
@@ -526,18 +526,7 @@ export const fieldEnvironment = `
     // but permits the current INTEGER auto-number marker. Physical loads never call it.
     editableAssignment(value) {
       if(value==='*AUTO' && __arrayIncludes(['INTEGER','SMALLINT','BIGINT'],this.definition.type)) return value;
-      let assigned;
-      if(this.kind==='screen' && this.valueList!==null && this.getBasicType()==='FLOAT' && value!=null && value!=='') {
-        let number;
-        try { number=__javaNumeric.parseDouble(String(value)); }
-        catch(error) {
-          if(!(error instanceof SyntaxError)) throw error;
-          const text=__javaNumeric.getStringNumber(String(value));
-          try { number=text ? __javaNumeric.parseDouble(text) : 0; }
-          catch(fallbackError) { if(!(fallbackError instanceof SyntaxError)) throw fallbackError;throw error; }
-        }
-        assigned=this.detailAssignment(number);
-      } else assigned=this.detailAssignment(value);
+      const assigned=this.detailAssignment(value);
       const options=this.getTypeOptionList();
       const integerMask=options.includes('NO_EDIT') ? 'NO_EDIT'
         : options.includes('ZERO_SUPPRESS') ? 'ZERO_SUPPRESS'

@@ -2760,47 +2760,107 @@ else {if(T_FLOAT_AMOUNT.getValue()!==2.35)throw Error('pre-save dynamic FLOAT ge
 );
 
 test.each([false, true])(
-  'U7 row 7 follow-up: public FLOAT setter uses Double conversion and ZIPNO text formatting (imported=%s; XFUtility.java:302–355,5067–5084,5144–5194)',
+  'U7 row 7 follow-up: public FLOAT setter conversion preserves DECIMAL/NUMERIC storage and negative zero (imported=%s; XFUtility.java:179–209,302–355,5067–5084,5144–5194)',
   async (imported) => {
     const h = createHarness('U7FloatComponentFormatting' + imported, imported, (doc) => {
       const table = newTable('T', 'Record');
       const exponent = makeField('FLOAT_EXPONENT', 'Float exponent', 'DOUBLE', 18, true, 2);
       exponent.virtual = true;
       exponent.attributes.TypeOptions = 'VIRTUAL';
+      const upperExponent = makeField(
+        'FLOAT_UPPER_EXPONENT',
+        'Float upper exponent',
+        'DOUBLE',
+        18,
+        true,
+        2,
+      );
+      upperExponent.virtual = true;
+      upperExponent.attributes.TypeOptions = 'VIRTUAL';
       const zipno = makeField('FLOAT_ZIPNO', 'Float ZIPNO', 'DOUBLE', 18, true, 2);
       zipno.virtual = true;
       zipno.attributes.TypeOptions = 'VIRTUAL,ZIPNO';
-      table.fields = [makeField('ID', 'Id', 'INTEGER', 9, false), exponent, zipno];
+      const decimal = makeField('FLOAT_DECIMAL', 'Float decimal', 'DECIMAL', 31, true, 2);
+      const numeric = makeField('FLOAT_NUMERIC', 'Float numeric', 'NUMERIC', 31, true, 2);
+      const negativeZero = makeField(
+        'FLOAT_NEGATIVE_ZERO',
+        'Float negative zero',
+        'DOUBLE',
+        18,
+        true,
+        2,
+      );
+      negativeZero.virtual = true;
+      negativeZero.attributes.TypeOptions = 'VIRTUAL';
+      table.fields = [
+        makeField('ID', 'Id', 'INTEGER', 9, false),
+        exponent,
+        upperExponent,
+        zipno,
+        decimal,
+        numeric,
+        negativeZero,
+      ];
       table.keys = [{ id: 'PK', type: 'PK', fields: ['ID'] }];
       table.scripts = [
         script(
           'bc',
           'BC',
           `T_FLOAT_EXPONENT.setValueList(['1e3','0']);T_FLOAT_EXPONENT.setValue('1e3');
+T_FLOAT_UPPER_EXPONENT.setValueList(['1E3','0']);T_FLOAT_UPPER_EXPONENT.setValue('1E3');
 T_FLOAT_ZIPNO.setValueList(['1234567','0']);T_FLOAT_ZIPNO.setValue('1234567');
-if(T_FLOAT_EXPONENT.getValue()!==1000)throw Error('FLOAT exponent getter mismatch: '+T_FLOAT_EXPONENT.getValue());
-if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FLOAT_ZIPNO.getValue());`,
+T_FLOAT_DECIMAL.setValueList(['9007199254740993.25','0']);T_FLOAT_DECIMAL.setValue('9007199254740993.25');
+T_FLOAT_NUMERIC.setValueList(['9007199254740993.25','0']);T_FLOAT_NUMERIC.setValue('9007199254740993.25');
+T_FLOAT_NEGATIVE_ZERO.setValueList(['-0.0','0.0']);T_FLOAT_NEGATIVE_ZERO.setValue(-0);
+var rejected=false;try{T_FLOAT_EXPONENT.setValue('1e-4');}catch(e){rejected=true;}
+if(!rejected)throw Error('FLOAT public setter accepted lowercase exponent after getStringNumber');
+if(T_FLOAT_EXPONENT.getValue()!==13)throw Error('lowercase FLOAT exponent getter mismatch: '+T_FLOAT_EXPONENT.getValue());
+if(T_FLOAT_UPPER_EXPONENT.getValue()!==1000)throw Error('uppercase FLOAT exponent getter mismatch: '+T_FLOAT_UPPER_EXPONENT.getValue());
+if(T_FLOAT_ZIPNO.getValue()!==0)throw Error('FLOAT ZIPNO getter mismatch: '+T_FLOAT_ZIPNO.getValue());
+if(!Object.is(T_FLOAT_NEGATIVE_ZERO.getValue(),-0))throw Error('numeric negative-zero setter lost its sign');`,
         ),
         script(
           'ac',
           'AC',
-          `instance.returnMap.put('AC_FLOAT_EXPONENT',T_FLOAT_EXPONENT.getValue());instance.returnMap.put('AC_FLOAT_ZIPNO',T_FLOAT_ZIPNO.getValue());`,
+          `instance.returnMap.put('AC_FLOAT_EXPONENT',T_FLOAT_EXPONENT.getValue());
+instance.returnMap.put('AC_FLOAT_UPPER_EXPONENT',T_FLOAT_UPPER_EXPONENT.getValue());
+instance.returnMap.put('AC_FLOAT_ZIPNO',T_FLOAT_ZIPNO.getValue());
+instance.returnMap.put('AC_FLOAT_DECIMAL',T_FLOAT_DECIMAL.getValue());
+instance.returnMap.put('AC_FLOAT_NUMERIC',T_FLOAT_NUMERIC.getValue());
+instance.returnMap.put('AC_FLOAT_NEGATIVE_ZERO',Object.is(T_FLOAT_NEGATIVE_ZERO.getValue(),-0));`,
         ),
       ];
       const form = newFunction('FORM', table, 'XF200');
-      form.attributes.KeyFields = 'ID;FLOAT_EXPONENT;FLOAT_ZIPNO';
+      form.attributes.KeyFields =
+        'ID;FLOAT_EXPONENT;FLOAT_UPPER_EXPONENT;FLOAT_ZIPNO;FLOAT_DECIMAL;FLOAT_NUMERIC;FLOAT_NEGATIVE_ZERO';
       doc.tables.push(table);
       doc.functions.push(form);
     });
     try {
-      const done = await h.reply(await h.start('FORM'), {
+      const initial = await h.start('FORM');
+      const done = await h.reply(initial, {
         action: 'save',
-        values: { 'T.ID': '1' },
+        values: { ...keyComboDialog(initial).values, 'T.ID': '1' },
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({ FLOAT_EXPONENT: 1000, AC_FLOAT_EXPONENT: 1000 });
+      const exactDecimal = '9007199254740993.25';
+      expect(done.result).toMatchObject({
+        FLOAT_EXPONENT: 13,
+        AC_FLOAT_EXPONENT: 13,
+        FLOAT_UPPER_EXPONENT: 1000,
+        AC_FLOAT_UPPER_EXPONENT: 1000,
+        FLOAT_DECIMAL: Number(exactDecimal),
+        AC_FLOAT_DECIMAL: Number(exactDecimal),
+        FLOAT_NUMERIC: Number(exactDecimal),
+        AC_FLOAT_NUMERIC: Number(exactDecimal),
+        AC_FLOAT_NEGATIVE_ZERO: true,
+      });
       expect(done.result?.FLOAT_ZIPNO).toBe(done.result?.AC_FLOAT_ZIPNO);
       expect(done.result?.FLOAT_ZIPNO).toBe(0);
+      expect(h.rows('T')[0]).toMatchObject({
+        FLOAT_DECIMAL: exactDecimal,
+        FLOAT_NUMERIC: exactDecimal,
+      });
     } finally {
       await h.close();
     }
@@ -3696,13 +3756,13 @@ test.each([
         script(
           'loaded BYTEA companion',
           'BU',
-          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('BYTEA_INITIAL_TYPE',file==null?null:file.getType());}
-else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='pdf'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='pdf'||ATTACHMENTS_EXT.getValue()!=='png'||(file!=null&&file.getType()!=='png'))throw Error('hidden BYTEA companion priority/load mismatch');}`,
+          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();if(file==null||file.length!==4||file[0]!==65||file[1]!==81||file[2]!==61||file[3]!==61)throw Error('initial BYTEA native bytes mismatch');var type=ATTACHMENTS_EXT.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',type);instance.returnMap.put('BYTEA_INITIAL_TYPE',type);}
+else {var file=ATTACHMENTS_FILE.getValue();var expectedType=file==null?'':'png';if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='pdf'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='pdf'||ATTACHMENTS_EXT.getValue()!==expectedType||(file!=null&&(file.length!==2||file[0]!==66||file[1]!==66)))throw Error('hidden BYTEA companion priority/load mismatch');}`,
         ),
         script(
           'after update',
-          'AC',
-          `instance.returnMap.put('AC_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AC_R_EXT',R_EXT.getValue());instance.returnMap.put('AC_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AC_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
+          'AU',
+          `instance.returnMap.put('AU_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AU_R_EXT',R_EXT.getValue());instance.returnMap.put('AU_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AU_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
         ),
       ];
       const form = newFunction('ATTACH', table, 'XF200');
@@ -3727,12 +3787,19 @@ else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INIT
         INSTANCE_MODE: 'EDIT',
         ...(priority === 'KeyFields' ? { ID: '1', EXT: 'pdf' } : { 'ATTACHMENTS.ID': '1' }),
       });
-      expect(
-        state.pending?.dialog.kind,
-        state.error ??
-          state.pending?.dialog.message ??
-          `Missing record dialog: status=${state.status} return=${String(state.result?.RETURN_CODE)}`,
-      ).toBe('record');
+      const startDetails = JSON.stringify(
+        {
+          status: state.status,
+          result: state.result,
+          returnMessage: state.result?.RETURN_MESSAGE,
+          logs: state.logs,
+          error: state.error,
+          pending: state.pending,
+        },
+        null,
+        2,
+      );
+      expect(state.pending?.dialog.kind, startDetails).toBe('record');
       expect(keyComboDialog(state).values).toMatchObject({
         'ATTACHMENTS.FILE': 'QVE9PQ==',
         'ATTACHMENTS.EXT': 'pdf',
@@ -3762,24 +3829,47 @@ else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INIT
         },
         binaryInputs: ['ATTACHMENTS.FILE'],
       });
+      const hiddenClearDetails = JSON.stringify(
+        {
+          status: cleared.status,
+          result: cleared.result,
+          returnMessage: cleared.result?.RETURN_MESSAGE,
+          logs: cleared.logs,
+          error: cleared.error,
+          pending: cleared.pending,
+        },
+        null,
+        2,
+      );
+      expect(cleared.pending?.dialog.kind, hiddenClearDetails).toBe('record');
       expect(cleared.error).toBeUndefined();
       expect(keyComboDialog(cleared).values).toMatchObject({
         'ATTACHMENTS.FILE': null,
-        'ATTACHMENTS.EXT': 'png',
+        'ATTACHMENTS.EXT': '',
         'R.EXT': 'reference-extension',
       });
       const done = await h.reply(cleared, {
         action: 'save',
         values: keyComboDialog(cleared).values,
       });
-      expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
-      expect(done.result).toMatchObject({
-        AC_T_EXT: 'png',
-        AC_R_EXT: 'reference-extension',
-        AC_INITIAL_EXT: 'pdf',
-        AC_INITIAL_TYPE: 'pdf',
-      });
-      expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: 'png' }]);
+      if (priority === 'KeyFields') {
+        expect(done.status).toBe('waiting');
+        expect(done.pending?.dialog.message).toBe(
+          'ルールで登録済みの主キーを変更することはできません。',
+        );
+        expect(h.rows('ATTACHMENTS')).toMatchObject([
+          { ID: 1n, FILE: new Uint8Array([65, 81, 61, 61]), EXT: 'pdf' },
+        ]);
+      } else {
+        expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
+        expect(done.result).toMatchObject({
+          AU_T_EXT: '',
+          AU_R_EXT: 'reference-extension',
+          AU_INITIAL_EXT: 'pdf',
+          AU_INITIAL_TYPE: 'pdf',
+        });
+        expect(h.rows('ATTACHMENTS')).toMatchObject([{ ID: 1n, FILE: null, EXT: '' }]);
+      }
       expect(h.rows('FILE_TYPES')).toMatchObject([{ ID: 1n, EXT: 'reference-extension' }]);
     } finally {
       await h.close();
@@ -3823,13 +3913,13 @@ test.each([false, true])(
         script(
           'before update',
           'BU',
-          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('BYTEA_INITIAL_TYPE',file==null?null:file.getType());instance.returnMap.put('BYTEA_INITIAL_REF',R_EXT.getValue());}
-else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='table'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='reference'||instance.returnMap.get('BYTEA_INITIAL_REF')!=='reference'||ATTACHMENTS_EXT.getValue()!=='table'||R_EXT.getValue()!=='reference'||file==null||file.getType()!=='reference')throw Error('declared R.EXT was not the loaded BYTEA type source');}`,
+          `if(instance.returnMap.get('BYTEA_INITIAL_CAPTURED')==null){var file=ATTACHMENTS_FILE.getValue();if(file==null||file.length!==4||file[0]!==65||file[1]!==81||file[2]!==61||file[3]!==61)throw Error('declared BYTEA native bytes mismatch');var type=R_EXT.getValue();instance.returnMap.put('BYTEA_INITIAL_CAPTURED',true);instance.returnMap.put('BYTEA_INITIAL_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('BYTEA_INITIAL_TYPE',type);instance.returnMap.put('BYTEA_INITIAL_REF',type);}
+else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INITIAL_EXT')!=='table'||instance.returnMap.get('BYTEA_INITIAL_TYPE')!=='reference'||instance.returnMap.get('BYTEA_INITIAL_REF')!=='reference'||ATTACHMENTS_EXT.getValue()!=='table'||R_EXT.getValue()!=='reference'||file==null||file.length!==2||file[0]!==66||file[1]!==66)throw Error('declared R.EXT was not the loaded BYTEA type source');}`,
         ),
         script(
           'after update',
-          'AC',
-          `instance.returnMap.put('AC_R_EXT',R_EXT.getValue());instance.returnMap.put('AC_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AC_FILE_TYPE',ATTACHMENTS_FILE.getValue().getType());instance.returnMap.put('AC_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AC_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
+          'AU',
+          `instance.returnMap.put('AU_R_EXT',R_EXT.getValue());instance.returnMap.put('AU_T_EXT',ATTACHMENTS_EXT.getValue());instance.returnMap.put('AU_FILE_TYPE',R_EXT.getValue());instance.returnMap.put('AU_INITIAL_EXT',instance.returnMap.get('BYTEA_INITIAL_EXT'));instance.returnMap.put('AU_INITIAL_TYPE',instance.returnMap.get('BYTEA_INITIAL_TYPE'));`,
         ),
       ];
       const form = newFunction('ATTACH', table, 'XF200');
@@ -3886,13 +3976,13 @@ else {var file=ATTACHMENTS_FILE.getValue();if(instance.returnMap.get('BYTEA_INIT
       });
       expect(done.status, done.error ?? done.pending?.dialog.message).toBe('completed');
       expect(done.result).toMatchObject({
-        ID: 1,
-        EXT: 'table',
-        AC_T_EXT: 'table',
-        AC_R_EXT: 'reference',
-        AC_FILE_TYPE: 'reference',
-        AC_INITIAL_EXT: 'table',
-        AC_INITIAL_TYPE: 'reference',
+        'ATTACHMENTS.ID': '1',
+        'ATTACHMENTS.EXT': 'table',
+        AU_T_EXT: 'table',
+        AU_R_EXT: 'reference',
+        AU_FILE_TYPE: 'reference',
+        AU_INITIAL_EXT: 'table',
+        AU_INITIAL_TYPE: 'reference',
       });
       expect(h.rows('ATTACHMENTS')).toMatchObject([
         { ID: 1n, EXT: 'table', FILE: new Uint8Array([66, 66]) },
