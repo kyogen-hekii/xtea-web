@@ -509,7 +509,7 @@ The fetched flip tip `8b166350` was a separate concurrent documentation commit, 
 | 3 — direct consumers, OFF | Not run; blocked by dependency integrity. |
 | 4 — build and Playwright cases | Not run; blocked before Vitest and no clean build was attempted. No temporary host override was added. |
 | Guard recorder for this attempt | No tests started and no recorder events; this is not zero-ordinary-path evidence. Existing row 754–756 evidence remains three ordinary-path hits. |
-| `npm run check` | `Found 0 errors and 17 warnings in 1566 files (288ms, 8 threads)`; exit 0. |
+| `npm run check` | `Found 0 errors and 17 warnings in 1566 files (299ms, 8 threads)`; exit 0. |
 | `git diff --check` | Exit 0; no output. |
 | PR #4 CI status | `git_pr_checks` returned `0 passed, 0 failed, 0 pending, 0 skipped`; no check status was reported. |
 
