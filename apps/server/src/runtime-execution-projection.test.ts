@@ -432,6 +432,35 @@ test('selection pages and nested child snapshots strip unknown protocol metadata
   expect(runtimeExecutionPresentation(noisy, document, secrets)).toEqual(aggregate);
 });
 
+test('runtime selection response preserves the workspace continuation policy and rejects invalid values', () => {
+  const selectionDialog = structuredClone(dialogs.find((dialog) => dialog.kind === 'selection'));
+  const input = state(selectionDialog);
+  if (input.pending!.dialog.kind !== 'selection') throw new Error('fixture');
+  input.pending!.dialog.continuationUsesSubmittedFilters = true;
+  const projected = JSON.parse(
+    JSON.stringify(runtimeExecutionPresentation(input, document, secrets)),
+  );
+  expect(projected.pending.dialog.continuationUsesSubmittedFilters).toBe(true);
+
+  const legacy = JSON.parse(
+    JSON.stringify(
+      runtimeExecutionPresentation(
+        state(structuredClone(dialogs.find((dialog) => dialog.kind === 'selection'))),
+        document,
+        secrets,
+      ),
+    ),
+  );
+  expect(legacy.pending.dialog).not.toHaveProperty('continuationUsesSubmittedFilters');
+
+  const invalid = structuredClone(input);
+  if (invalid.pending!.dialog.kind !== 'selection') throw new Error('fixture');
+  Reflect.set(invalid.pending!.dialog, 'continuationUsesSubmittedFilters', 'true');
+  expect(() => runtimeExecutionPresentation(invalid, document, secrets)).toThrow(
+    '実行状態を安全に表示できません',
+  );
+});
+
 test('runtime aggregate offers preserve the post-DELETE-veto flag without adding it to ordinary offers', () => {
   const input = state(dialogs.find((dialog) => dialog.kind === 'aggregate'));
   const dialog = input.pending!.dialog;

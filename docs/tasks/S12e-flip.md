@@ -417,3 +417,15 @@ The installed dependency tree initially failed the build provenance check with `
 The 81-row ledger remains 38 closed, 25 reassigned to B, 14 to A, and 4 C-open (`754–756`, U2 `760`); the 55-row discovery subset remains 22 closed, 23 B, 7 A, and 3 C-open (`754–756`). The focused and containing-file runs reproduced the recorded first failures and did not change row ownership. After removing the local hook, final `npm run check` passed: `pass: All 1632 files are correctly formatted`; `Found 0 errors and 16 warnings in 1566 files`; exit 0.
 
 Saved-record continuation follow-up final `npm run check`: all 1632 files formatted; 0 errors and 16 warnings in 1566 files; exit 0. `git diff --check` passed.
+
+### Runtime continuation response projection follow-up
+
+| Boundary | Trace and effect |
+| --- | --- |
+| Workspace selection state | `BorrowedXf000Execution` sets `continuationUsesSubmittedFilters: true`; the web `ScriptLauncher` forwards the selection field to `FunctionPrompt`, which uses `initialQuery.filters` for both continuation controls when enabled. |
+| Runtime response | `RuntimePresentationService.snapshot` includes the active execution using `runtimeExecutionPresentation`; `runtimePresentationRoutes` exposes that snapshot at `GET /api/projects/:id/execute/presentation`. The retained execution path also uses `runtimeExecutionPresentation` or `borrowedRemovalPresentation`, both of which share this same selection projection schema. |
+| Failure and fix | The selection Zod object omitted the opt-in, so unknown-key stripping removed it before JSON reached the runtime browser and left `FunctionPrompt` on the unsent draft-filter fallback. Add the optional boolean to that public selection schema. The regression JSON-round-trips the projection and checks `true` survives, legacy `undefined` stays absent on the wire, and a non-boolean fails with the existing safe-presentation error. |
+
+The new projection regression failed before the schema change with `AssertionError: expected undefined to be true`. The focused `runtime-execution-projection.test.ts` now passes 29/29; `runtime-presentation-endpoints.test.ts` passed in the scoped endpoint/projection run. These tests exercise the response schema/JSON boundary and its endpoint consumer; no full suite or gate was run.
+
+Runtime response follow-up final `npm run check` passed: all 1632 files formatted; 0 errors and 16 warnings in 1566 files; exit 0. `git diff --check` passed.
