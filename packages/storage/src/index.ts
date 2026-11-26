@@ -187,7 +187,6 @@ import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './l
 import { applicationFromV1 } from './application-v1';
 import {
   bindSession,
-  bindWorkspaceNumbering,
   newRuntimeSession,
   runtimeApplication,
   runtimeSession,
@@ -2460,18 +2459,22 @@ export class ProjectStore {
         )
           throw new StorageError('実行定義が変更されています。', 409);
       };
+      const workspaceNumbers = {
+        getNextNumber: (numberId: unknown) =>
+          registration.getNextNumber(numberId, authorizeWorkspace),
+        setNextNumber: (numberId: unknown, value: unknown) =>
+          registration.setNextNumber(numberId, value, authorizeWorkspace),
+      };
       const execution = new WorkspaceExecution(
         {
-          ...{
-            independentOperators: registration.independent,
-            assertAggregateOffer: (rows: Parameters<typeof registration.assertOffer>[0]) => {
-              if (!registration.assertOffer(rows))
-                throw new StorageError('明細の版が変更されています。', 409);
-            },
-            nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
-              registration.login.lifecycle,
-            ),
+          independentOperators: registration.independent,
+          assertAggregateOffer: (rows: Parameters<typeof registration.assertOffer>[0]) => {
+            if (!registration.assertOffer(rows))
+              throw new StorageError('明細の版が変更されています。', 409);
           },
+          nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
+            registration.login.lifecycle,
+          ),
           document: active.document,
           coordinator,
           reserveRecordNumbers: (functionId) =>
@@ -2480,6 +2483,7 @@ export class ProjectStore {
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
           setSystemVariant: (id, value) =>
             registration.setSystemVariant(id, value, authorizeWorkspace),
+          sessionNumbers: workspaceNumbers,
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           publicRaw: true,
@@ -2490,10 +2494,7 @@ export class ProjectStore {
           bindDetachedTimer: (view) => {
             authorizeWorkspace();
             checkpointSession = this.sessions.get(sessionKey)!;
-            bindSession(view, checkpointSession, active.document, preparation);
-            bindWorkspaceNumbering(view, (numberId) =>
-              registration.getNextNumber(numberId, authorizeWorkspace),
-            );
+            bindSession(view, checkpointSession, active.document, preparation, workspaceNumbers);
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -2509,16 +2510,17 @@ export class ProjectStore {
             if (
               phase === 'retry' &&
               (!conflict ||
-                this.#authorizeWorkspaceRetry?.({ project: id, client, functionId, conflict }) !==
-                  true)
+                this.#authorizeWorkspaceRetry?.({
+                  project: id,
+                  client,
+                  functionId,
+                  conflict,
+                }) !== true)
             )
               throw new StorageError('確定の再試行は許可されていません。', 401);
           },
           bindRoot: (view) => {
-            bindSession(view, session, active.document, preparation);
-            bindWorkspaceNumbering(view, (numberId) =>
-              registration.getNextNumber(numberId, authorizeWorkspace),
-            );
+            bindSession(view, session, active.document, preparation, workspaceNumbers);
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -3417,6 +3419,11 @@ export class ProjectStore {
         )
           throw new StorageError('認証セッションが終了しました。', 401);
       };
+      const workspaceNumbers = {
+        getNextNumber: (numberId: unknown) => registration.getNextNumber(numberId, authorize),
+        setNextNumber: (numberId: unknown, value: unknown) =>
+          registration.setNextNumber(numberId, value, authorize),
+      };
       // Retry admission is synchronous, before the reader yields its delivery.
       // Export only trusted conflict provenance and the reply, not the old VM.
       let admittedConflict: WorkspaceMergeConflict | undefined;
@@ -3429,10 +3436,7 @@ export class ProjectStore {
         {
           bindView: (view) => {
             authorize();
-            bindSession(view, this.sessions.get(key)!, document, preparation);
-            bindWorkspaceNumbering(view, (numberId) =>
-              this.sessionWorkspaces.lookup(session.id)!.getNextNumber(numberId, authorize),
-            );
+            bindSession(view, this.sessions.get(key)!, document, preparation, workspaceNumbers);
             bindTransactionGuard(view, authorize);
             this.bindWorkspaceHostFeedback(view, project, client);
           },
@@ -3866,7 +3870,12 @@ export class ProjectStore {
             onNativeClose: (returnCode) =>
               registration.login?.lifecycle.observeFunctionClose({ functionId, returnCode }),
             bind: (view) => {
-              bindSession(view, session, document, preparation);
+              bindSession(view, session, document, preparation, {
+                getNextNumber: (numberId: unknown) =>
+                  registration.getNextNumber(numberId, authorize),
+                setNextNumber: (numberId: unknown, value: unknown) =>
+                  registration.setNextNumber(numberId, value, authorize),
+              });
               bindTransactionGuard(view, authorize);
               this.bindWorkspaceHostFeedback(view, project, client);
             },
@@ -3948,9 +3957,15 @@ export class ProjectStore {
           if (!detached && !heldTimer && this.workspaceAggregates.get(key)?.frameId !== frameId)
             throw new StorageError('一括編集の取引が終了しています。', 409);
         };
+        const workspaceNumbers = {
+          getNextNumber: (numberId: unknown) =>
+            registration.getNextNumber(numberId, () => authorizeChild(true)),
+          setNextNumber: (numberId: unknown, value: unknown) =>
+            registration.setNextNumber(numberId, value, () => authorizeChild(true)),
+        };
         const execution = new WorkspaceExecution(
           {
-            ...{ independentOperators: registration.independent },
+            independentOperators: registration.independent,
             document,
             coordinator: registration.coordinator,
             parent,
@@ -3963,7 +3978,7 @@ export class ProjectStore {
             classifyOperator: classifyTableOperatorConstruction,
             bindDetachedTimer: (view) => {
               authorizeChild(true);
-              bindSession(view, session, document, preparation);
+              bindSession(view, session, document, preparation, workspaceNumbers);
               bindTransactionGuard(view, () => authorizeChild(true));
               this.bindWorkspaceHostFeedback(view, project, client);
             },
@@ -3972,8 +3987,12 @@ export class ProjectStore {
               if (
                 phase === 'retry' &&
                 (!conflict ||
-                  this.#authorizeWorkspaceRetry?.({ project, client, functionId: fn, conflict }) !==
-                    true)
+                  this.#authorizeWorkspaceRetry?.({
+                    project,
+                    client,
+                    functionId: fn,
+                    conflict,
+                  }) !== true)
               )
                 throw new StorageError('確定の再試行は許可されていません。', 401);
             },
@@ -4593,6 +4612,12 @@ export class ProjectStore {
           throw new StorageError('認証セッションが終了しました。', 401);
         authorizeFunction();
       };
+      const workspaceNumbers = {
+        getNextNumber: (numberId: unknown) =>
+          this.sessionWorkspaces.lookup(session.id)!.getNextNumber(numberId, authorize),
+        setNextNumber: (numberId: unknown, value: unknown) =>
+          this.sessionWorkspaces.lookup(session.id)!.setNextNumber(numberId, value, authorize),
+      };
       const owner = openSyncRecordOwner(
         {
           coordinator,
@@ -4612,10 +4637,7 @@ export class ProjectStore {
           },
           bindView: (view) => {
             authorize();
-            bindSession(view, this.sessions.get(key)!, document, preparation);
-            bindWorkspaceNumbering(view, (numberId) =>
-              this.sessionWorkspaces.lookup(session.id)!.getNextNumber(numberId, authorize),
-            );
+            bindSession(view, this.sessions.get(key)!, document, preparation, workspaceNumbers);
             bindTransactionGuard(view, authorize);
             this.bindWorkspaceHostFeedback(view, project, client);
             return () => bindTransactionGuard(view, undefined);

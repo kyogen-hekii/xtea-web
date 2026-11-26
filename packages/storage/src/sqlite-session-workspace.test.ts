@@ -14,7 +14,7 @@ import {
   createIndependentOperators,
   IndependentReceiptDeliveryError,
 } from './application-independent-operators';
-import { bindSession, newRuntimeSession } from './application-session';
+import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
 import { executeWorkspaceOperator, type WorkspaceOperator } from './sqlite-workspace-image';
@@ -468,6 +468,52 @@ test.each(['value', 'version', 'position', 'none'] as const)(
     expect(events()).toEqual(journalBefore);
   },
 );
+
+test('Session number changes reserve independently and mirror into the workspace', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-session-numbers-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const f = numberingFixture('WorkspaceSessionNumbers');
+  const projectId = store.create({ name: 'Workspace Session numbering' }).id;
+  store.saveApplication(projectId, 0, f.definition);
+  store.applyApplication(projectId, 1, f.document.id);
+  const path = join(root, projectId, 'data.sqlite3');
+  using db = openDatabase(path);
+  const physical = q(physicalTable(db, f.document.id, f.numbers.id));
+  const numberKey = 'PLAIN'.padEnd(16);
+  db.prepare(
+    `INSERT INTO ${physical} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,7,2,'P','F')`,
+  ).run(numberKey);
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const runtimeSession = newRuntimeSession(db, f.document, 1);
+  const session = {
+    sessionId: runtimeSession.id,
+    projectId,
+    definitionId: f.document.id,
+    definitionRevision: 1,
+  };
+  port.register(session, false);
+  const use = kind(port.borrow({ session, ownerId: 'create' }), 'borrowed').borrow;
+  bindSession(use.view, runtimeSession, f.document, undefined, {
+    getNextNumber: (numberId) => port.getNextNumber(use, numberId, () => {}),
+    setNextNumber: (numberId, value) => port.setNextNumber(use, numberId, value, () => {}),
+  });
+  expect(sessionApi(use.view, f.document).getNextNumber!('PLAIN')).toBe('P07');
+  expect(sessionApi(use.view, f.document).setNextNumber!('PLAIN', 12)).toBeNull();
+  const query = `SELECT NRCURRENT FROM ${physical} WHERE IDNUMBER=?`;
+  const committedNumber = db.prepare(query).get(numberKey);
+  expect(committedNumber).toMatchObject({ NRCURRENT: 12 });
+  expect(use.view.prepare(query).get(numberKey)).toEqual(committedNumber);
+  using journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+  expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toHaveLength(2);
+  const committed = kind(
+    port.commit({ ...checkpoint(session, 'create', 'session-numbering'), use }),
+    'committed',
+  );
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(db.prepare(query).get(numberKey)).toEqual(committedNumber);
+});
 
 test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
   'F10 tracked manual facade: %s dependency',

@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync, constants } from 'node:sqlite';
 import { sqlitePath } from './sqlite-path';
 import {
+  automaticNumberTarget,
   automaticNumbers,
   automaticNumberTargets,
-  getNextNumber as sessionNextNumber,
-  numberingTarget,
+  getNextNumber as reserveSessionNumber,
+  setNextNumber as setSessionNumber,
 } from './application-numbering';
 import { bindTransactionGuard } from './connection-authorization';
 import {
@@ -378,15 +379,22 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
   }
 
   /** Use the same independent numbering boundary for XF200 and the defined XF110 group target. */
-  reserveRecordNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
-    return this.#reserveNumbers(use, functionId, authorize, 'XF200');
-  }
-
-  reserveBatchNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
-    return this.#reserveNumbers(use, functionId, authorize, 'XF110');
-  }
-
   getNextNumber(use: WorkspaceUse, numberId: unknown, authorize: () => void) {
+    return this.#sessionNumber(use, numberId, authorize, reserveSessionNumber);
+  }
+
+  setNextNumber(use: WorkspaceUse, numberId: unknown, value: unknown, authorize: () => void) {
+    return this.#sessionNumber(use, numberId, authorize, (db, document, id) =>
+      setSessionNumber(db, document, id, value),
+    );
+  }
+
+  #sessionNumber<T>(
+    use: WorkspaceUse,
+    numberId: unknown,
+    authorize: () => void,
+    operation: (db: DatabaseSync, document: ModelDocument, numberId: unknown) => T,
+  ): T {
     const state = this.#owned(use);
     if (!state) throw new Error('Numbering requires a current workspace use-right.');
     const image = state.image!;
@@ -397,12 +405,21 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       recoverNumbering(db);
       const document = applicationFor(db, state.identity);
       bindCredentialSqlPolicy(db, document, state.runtime);
-      const target = numberingTarget(db, document, numberId);
+      const target = automaticNumberTarget(db, document, numberId);
+      image.assertReservationTarget(db, document.attributes.NumberingTable ?? '');
       const before = preflightWorkspaceReservation(db, [image.base, image.local], [target]);
-      const value = sessionNextNumber(db, document, numberId);
+      const result = operation(db, document, numberId);
       image.mirrorReservation((copies) => mirrorWorkspaceReservation(db, copies, before));
-      return value;
+      return result;
     });
+  }
+
+  reserveRecordNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
+    return this.#reserveNumbers(use, functionId, authorize, 'XF200');
+  }
+
+  reserveBatchNumbers(use: WorkspaceUse, functionId: string, authorize: () => void) {
+    return this.#reserveNumbers(use, functionId, authorize, 'XF110');
   }
 
   #reserveNumbers(

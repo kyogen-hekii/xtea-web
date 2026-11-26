@@ -119,6 +119,7 @@ import {
   sessionApi,
   restoreRuntimeSession,
   type RuntimeSession,
+  type SessionNumberOperations,
 } from './application-session';
 import {
   FieldValidationError,
@@ -923,6 +924,7 @@ export type BorrowedXf000Options = Readonly<{
   reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   setSystemVariant?: (id: unknown, value: unknown) => null;
+  sessionNumbers?: SessionNumberOperations;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -2842,7 +2844,11 @@ export class BorrowedXf000Execution {
     // within the VM's transfer budget before requesting the checkpoint.
     if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
       throw webLimitRefusal(`${screen}の戻り値が転送上限を超えました。`);
-    const result = JSON.parse(text) as BorrowedReturn;
+    const snapshot = JSON.parse(text) as BorrowedReturn;
+    const result = {
+      ...snapshot,
+      returnMap: hostReturnMap(snapshot.returnMap, snapshot.graph?.returned),
+    };
     validateReturnMap(result.returnMap, functionId);
     this.#preparedWriteReturns.set(result, text);
     return result;
@@ -3529,6 +3535,7 @@ export class BorrowedXf000Execution {
             {
               withView,
               classify: (view, request) => classifyOperator(view, document, request),
+              sessionNumbers: this.#options.sessionNumbers,
               independent: this.#independentFor(frame),
               takeDispatchError: () => {
                 const error = dispatchError;
@@ -3552,7 +3559,8 @@ export class BorrowedXf000Execution {
       const maps = () => {
         const result = rules.snapshotMaps(true);
         validateReturnMap(result.returnMap, fn.id);
-        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+        const returnMap = hostReturnMap(result.returnMap, result.graph.returned);
+        return { ...result, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
       };
       const finish = (routed = false) =>
         project(() => {
@@ -5757,6 +5765,10 @@ export class BorrowedXf000Execution {
           try {
             const result = this.#manual(frame, (view) => {
               authorizeConnection(view);
+              if (name === 'getNextNumber' && this.#options.sessionNumbers)
+                return this.#options.sessionNumbers.getNextNumber(args[0]);
+              if (name === 'setNextNumber' && this.#options.sessionNumbers)
+                return this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
               return sessionApi(view, document)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;

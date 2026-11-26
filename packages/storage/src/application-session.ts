@@ -34,23 +34,26 @@ export type RuntimeSession = {
   offDates: string[];
   calendarConfigured: boolean;
 };
+export type SessionNumberOperations = Readonly<{
+  getNextNumber: (numberId: unknown) => string;
+  setNextNumber: (numberId: unknown, value: unknown) => null;
+}>;
 const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
 const documents = new WeakMap<DatabaseSync, ModelDocument>();
 const preparations = new WeakMap<DatabaseSync, FunctionPreparation>();
-const workspaceNumbering = new WeakMap<DatabaseSync, (id: unknown) => string>();
+const independentSessionNumbers = new WeakMap<DatabaseSync, SessionNumberOperations>();
 export function bindSession(
   db: DatabaseSync,
   session: RuntimeSession,
   document: ModelDocument,
   preparation?: FunctionPreparation,
+  numberOperations?: SessionNumberOperations,
 ) {
   assertSessionPreparation(document, preparation);
   bindCredentialSqlPolicy(db, document, session.principalRole === 'runtime');
   setSessionMetadata(db, session, document, preparation);
-}
-
-export function bindWorkspaceNumbering(db: DatabaseSync, getNextNumber: (id: unknown) => string) {
-  workspaceNumbering.set(db, getNextNumber);
+  if (numberOperations) independentSessionNumbers.set(db, numberOperations);
+  else independentSessionNumbers.delete(db);
 }
 
 /** Bind a revocable view's metadata without replacing the real port's SQL policy. */
@@ -252,6 +255,7 @@ export function sessionApi(
   _onWrite: () => void = () => {},
 ) {
   const state = runtimeSession(db);
+  const numberOperations = independentSessionNumbers.get(db);
   const userAttribute = (name: keyof RuntimeUser) => {
     if (!state.user)
       throw new StorageError('この操作には利用者の選択・認証が必要です（S12未接続）。', 422);
@@ -559,8 +563,12 @@ export function sessionApi(
           ),
       ]),
     ),
-    getNextNumber: (id) => workspaceNumbering.get(db)?.(id) ?? getNextNumber(db, document, id),
-    setNextNumber: (id, value) => setNextNumber(db, document, id, value),
+    getNextNumber: (id) =>
+      numberOperations ? numberOperations.getNextNumber(id) : getNextNumber(db, document, id),
+    setNextNumber: (id, value) =>
+      numberOperations
+        ? numberOperations.setNextNumber(id, value)
+        : setNextNumber(db, document, id, value),
     getSessionID: () => state.id,
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),
