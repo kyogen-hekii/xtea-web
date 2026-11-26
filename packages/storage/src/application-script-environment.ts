@@ -242,9 +242,11 @@ const borrowedOperatorBinding = (workspaceReplay: boolean) => `
 const borrowedXf000Routing = `
     const __borrowedMaps=(adopting=false)=>{
       const own=__wireDescriptor, parm=own(instance,'parmMap'), ret=own(instance,'returnMap');
-      if(!parm || !__wireHasOwn(parm,'value') || !__isScriptMap(parm.value) ||
-         !ret || !__wireHasOwn(ret,'value') || !__isScriptMap(ret.value) || adopting && !ret.writable)
-        __transportRefusal('XF000 requires registered parameter and return Map slots');
+      if(!parm || !__wireHasOwn(parm,'value') || !__isScriptMap(parm.value))
+        __transportRefusal('parmMap must be a Map in an owned data slot');
+      if(!ret || !__wireHasOwn(ret,'value') || !__isScriptMap(ret.value))
+        __transportRefusal('returnMap must be a Map in an owned data slot');
+      if(adopting && !ret.writable) __transportRefusal('returnMap slot is not writable');
       return {parmMap:parm.value,returnMap:ret.value};
     };
     const __routeBorrowedReturn=()=>{

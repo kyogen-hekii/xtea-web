@@ -35,6 +35,20 @@ import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
 
+const switchedReportContracts = process.env.XTEA_S12_FORCE_HOST === '1';
+
+function reportDiagnostics(state: Pick<ExecutionState, 'logs' | 'errorDiagnostics'>) {
+  return (switchedReportContracts ? (state.errorDiagnostics ?? []) : state.logs).join('\n');
+}
+
+async function reportOutputText(page: Page, base: string, state: ExecutionState, id: unknown) {
+  expect(id).toEqual(expect.any(String));
+  expect(state.outputs).toContainEqual(expect.objectContaining({ id, mime: 'application/pdf' }));
+  const output = await page.request.get(`${base}/execute/runs/${state.id}/outputs/${id}`);
+  expect(output.status()).toBe(200);
+  return (await inspectPdf(await output.body())).text;
+}
+
 for (const mode of [
   'owner-conflict',
   'runtime-conflict',
@@ -315,12 +329,19 @@ for (const kind of transactionReportKinds) {
               EMPTY: '',
               OBJECT: { value: 3 },
             });
-            expect(returned).not.toHaveProperty('OUTPUT_ID');
-            expect(state.logs.join('\n')).toMatch(
+            if (switchedReportContracts && outcome === 'error') {
+              expect(state.outputs).toHaveLength(1);
+              const text = await reportOutputText(page, base, state, returned.OUTPUT_ID);
+              expect(text).toContain('Map report bytes');
+              if (placement === 'detail') expect(text).not.toContain('Map detail bytes');
+            } else {
+              expect(returned).not.toHaveProperty('OUTPUT_ID');
+              expect(state.outputs ?? []).toEqual([]);
+            }
+            expect(reportDiagnostics(state)).toMatch(
               outcome === 'error' ? /report Map failure/ : /font|Font|フォント/,
             );
             expect(state.commits).toBe(0);
-            expect(state.outputs ?? []).toEqual([]);
           } else if (success) {
             expect(state.pending?.dialog.title, state.error).toBe('Parent after report Maps');
             await reloadSettled(page);
@@ -363,7 +384,7 @@ for (const kind of transactionReportKinds) {
             else expect(result.NULL_VALUE).toBeNull();
             if (outcome === 'cancel' && placement === 'header') {
               expect(result).not.toHaveProperty('FILE_NAME');
-              expect(state.outputs).toEqual([]);
+              expect(switchedReportContracts ? (state.outputs ?? []) : state.outputs).toEqual([]);
               expect(state.logs).toContain('report cancelled');
             } else {
               const losesName =
@@ -382,7 +403,7 @@ for (const kind of transactionReportKinds) {
               else if (losesName) expect(result).not.toHaveProperty('FILE_NAME');
               else expect(result.FILE_NAME).toMatch(/^report-.*\.pdf$/);
               expect(result.OUTPUT_ID).toEqual(expect.any(String));
-              if (outcome !== 'string99' || invocation === 'session') {
+              if (switchedReportContracts || outcome !== 'string99' || invocation === 'session') {
                 expect(state.outputs).toHaveLength(1);
                 expect(state.outputs[0]).toMatchObject({
                   id: result.OUTPUT_ID,
@@ -503,11 +524,7 @@ for (const kind of transactionReportKinds) {
         NIL: null,
         OBJECT: { value: 2 },
       });
-      if (
-        kind === 'XF390-modern' &&
-        invocation === 'instance' &&
-        process.env.XTEA_S12_FORCE_HOST === '1'
-      ) {
+      if (switchedReportContracts) {
         // XF390.java:1179–1186 catches the BR failure without setting isClosing;
         // execute :179–186 still browses its PDF and :594–599 puts FILE_NAME.
         const { FILE_NAME, OUTPUT_ID } = state.result.FAILED_REPORT;
@@ -693,8 +710,17 @@ for (const invocation of ['instance', 'session'] as const)
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('RETURN_MESSAGE');
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('NIL');
         }
-        expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
-        expect(state.logs.join('\n')).toContain('nested valid function failure');
+        if (switchedReportContracts)
+          expect(
+            await reportOutputText(
+              page,
+              f.base,
+              state,
+              (state.result!.FAILED_REPORT as { OUTPUT_ID: unknown }).OUTPUT_ID,
+            ),
+          ).toContain('RV01 report bytes');
+        else expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+        expect(reportDiagnostics(state)).toContain('nested valid function failure');
         expect(state.commits).toBe(checkpoint === 'parent' ? 3 : checkpoint === 'leaf' ? 2 : 1);
         const after = f.observe();
         expect(after.tables[0]).toEqual(f.before.tables[0]);
@@ -713,7 +739,9 @@ for (const invocation of ['instance', 'session'] as const)
           leafPending: 'discard',
           afterFailure: 'kept',
         });
-        expect(state.outputs).toHaveLength(checkpoint === 'leaf' ? 2 : 1);
+        expect(state.outputs).toHaveLength(
+          (checkpoint === 'leaf' ? 2 : 1) + Number(switchedReportContracts),
+        );
         for (const output of state.outputs!) {
           const pdf = await page.request.get(
             f.base + '/execute/runs/' + state.id + '/outputs/' + output.id,
@@ -741,6 +769,13 @@ for (const invocation of ['instance', 'session'] as const)
         sessionKept = (await (await page.request.get(f.base + '/execute')).json()).session
           .attributes;
       expect(kept.tables[1]).toMatchObject([{ CODE: 'CHECKPOINT' }]);
+      // The registered run publishes its Session attributes at retirement, not
+      // with its SQL receipt while the modal is still held. Check both views.
+      if (switchedReportContracts && outcome !== 'priorTerminal')
+        expect(sessionKept).not.toHaveProperty('checkpoint');
+      const retiredSession = switchedReportContracts
+        ? { ...sessionKept, checkpoint: 'parent' }
+        : sessionKept;
       await page.goto('/#/projects/' + f.project.id + '/run');
       let state = f.state;
       if (outcome !== 'priorTerminal') {
@@ -752,9 +787,9 @@ for (const invocation of ['instance', 'session'] as const)
         expect(state.status, state.error).toBe('completed');
         expect(state.result!.RETURN_CODE).toBe('00');
         expect(state.result).not.toHaveProperty('PRIOR_FAILURE_CAUGHT');
-        expect(state.logs.join('\n')).toContain('prior unrecovered function failure');
+        expect(reportDiagnostics(state)).toContain('prior unrecovered function failure');
         expect(state.commits).toBe(3);
-        expect(state.outputs).toHaveLength(1);
+        expect(state.outputs).toHaveLength(switchedReportContracts ? 2 : 1);
         const after = f.observe();
         expect(after.tables[0]).toEqual(kept.tables[0]);
         expect(after.tables.slice(2)).toEqual(kept.tables.slice(2));
@@ -766,26 +801,31 @@ for (const invocation of ['instance', 'session'] as const)
         expect(
           (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
         ).toEqual({
-          ...sessionKept,
+          ...retiredSession,
           parentPending: 'discard',
           childPending: 'discard',
           leafPending: 'discard',
           afterFailure: 'kept',
         });
-        const url = await page
-          .getByRole('link', { name: 'PDFをダウンロード', exact: true })
-          .getAttribute('href');
-        expect((await inspectPdf(await (await page.request.get(url!)).body())).text).toContain(
-          'RV01 report bytes',
-        );
+        if (switchedReportContracts) {
+          for (const { id } of state.outputs!)
+            expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
+        } else {
+          const url = await page
+            .getByRole('link', { name: 'PDFをダウンロード', exact: true })
+            .getAttribute('href');
+          expect((await inspectPdf(await (await page.request.get(url!)).body())).text).toContain(
+            'RV01 report bytes',
+          );
+        }
         await reloadSettled(page);
         expect(f.observe()).toEqual(after);
         return;
       }
       if (outcome === 'parentError') {
-        expect(state.status).toBe('failed');
+        expect(state.status).toBe(switchedReportContracts ? 'completed' : 'failed');
         expect(state.result!.RETURN_CODE).toBe('99');
-        expect(state.logs.join('\n')).toContain('parent unrecovered failure');
+        expect(reportDiagnostics(state)).toContain('parent unrecovered failure');
       } else {
         expect(state.status).toBe('failed');
         expect(state.error).toMatch(
@@ -793,15 +833,19 @@ for (const invocation of ['instance', 'session'] as const)
         );
       }
       expect(state.commits).toBe(1);
-      expect(state.outputs ?? []).toEqual([]);
+      if (switchedReportContracts && outcome === 'parentError') {
+        expect(state.outputs).toHaveLength(2);
+        for (const { id } of state.outputs!)
+          expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
+      } else expect(state.outputs ?? []).toEqual([]);
       expect(f.observe()).toEqual(kept);
       expect(
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
       ).toEqual(
         outcome === 'priorTerminal'
-          ? sessionKept
+          ? retiredSession
           : {
-              ...sessionKept,
+              ...retiredSession,
               parentPending: 'discard',
               childPending: 'discard',
               leafPending: 'discard',
