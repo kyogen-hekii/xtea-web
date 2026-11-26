@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { dataFixture, definitionInput, encodeData } from '../fixtures/legacy/data';
+import { recordSeedHeaders } from './support/record-seed';
 import { startAndSettle } from './support/settle';
 
 for (const width of [1440, 390])
@@ -73,6 +74,7 @@ for (const width of [1440, 390])
     expect(
       (
         await page.request.put(base + '/execute/AF012/records', {
+          headers: recordSeedHeaders(),
           data: {
             definitionRevision: 1,
             key: before.key,
