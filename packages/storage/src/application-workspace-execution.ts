@@ -112,6 +112,7 @@ export class WorkspaceExecution {
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
+  #initialReadFaultStep?: string;
   #queries = new Map<
     string,
     { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
@@ -300,8 +301,10 @@ export class WorkspaceExecution {
               };
             }),
         },
+        retainInitialSelectionFault: true,
         selection: ({
           stepId,
+          phase,
           functionId: id,
           metadata,
           page,
@@ -310,6 +313,7 @@ export class WorkspaceExecution {
           selectable,
           autoSelection,
         }) => {
+          this.#initialReadFaultStep = phase === 'read-failure' ? stepId : undefined;
           const fn = options.document.functions.find((fn) => fn.id === id)!;
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
@@ -749,6 +753,7 @@ export class WorkspaceExecution {
     }
     if (this.#queries.size >= 128) throw new StorageError('検索回数が上限を超えました。', 422);
     let delivery;
+    const initialReadFault = this.#initialReadFaultStep === stepId;
     this.#queryDispatch = true;
     try {
       delivery = this.reply({ stepId, action: 'selectionQuery', query, cancel: false, values: {} });
@@ -761,7 +766,11 @@ export class WorkspaceExecution {
       this.#authorize('replay', functionId);
       if (current.checkpointConflict)
         return { kind: 'checkpoint-conflict', ...current.checkpointConflict };
-      if (current.status === 'failed' || (!page && current.pending?.dialog.kind === 'selection'))
+      if (
+        initialReadFault ||
+        current.status === 'failed' ||
+        (!page && current.pending?.dialog.kind === 'selection')
+      )
         throw new StorageError('一覧を読み取れませんでした。', 422);
       return page || { kind: 'closed' };
     });

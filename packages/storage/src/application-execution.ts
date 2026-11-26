@@ -695,7 +695,7 @@ type BorrowedBatchRegistration = Readonly<{
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
-  phase: 'initial-read-more' | 'main';
+  phase: 'initial-read-more' | 'main' | 'read-failure';
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
   message?: string;
@@ -843,6 +843,8 @@ export type BorrowedXf000Options = Readonly<{
   ) => TableOperatorConstruction;
   /** Explicit host registration for XF100/XF110 main. No production dialog or /query caller. */
   selection?: (turn: BorrowedSelectionTurn) => Promise<BorrowedSelectionReply>;
+  /** The retained HTTP list delivers an initial read failure on the first query/reply. */
+  retainInitialSelectionFault?: true;
   /** Host-only report owner admission; never selected by ScriptExecution. */
   reports?: true;
   dialog?: (turn: {
@@ -3368,6 +3370,8 @@ export class BorrowedXf000Execution {
             case 'rollback':
               this.#rewind(bound);
               return null;
+            case 'dialog':
+              return await this.#scriptDialog(bound, args[0]);
             case 'cancel':
               cancelled = true;
               append(this.#logs, String(args[0] ?? ''));
@@ -3979,6 +3983,7 @@ export class BorrowedXf000Execution {
     let nextOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
+    let initialReadFault = false;
     const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
     const mode = xf100 ? xf100SelectionMode(fn) : 'none';
     const clearOffers = () => {
@@ -4194,6 +4199,10 @@ export class BorrowedXf000Execution {
             withView(assertTransactionCheckpointAllowed);
             this.#rewind(frame);
             rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
+            if (xf100 && !shown && this.#options.retainInitialSelectionFault) {
+              initialReadFault = true;
+              append(this.#logs, error.message);
+            }
             clearOffers();
             page = lastQuery = undefined;
           } else if (error instanceof StorageError && error.status === 422 && !hidden) {
@@ -4216,7 +4225,7 @@ export class BorrowedXf000Execution {
         offers.clear();
         if (!firstReadMore) {
           const maps = snapshot();
-          if (!canPresent(maps)) return maps;
+          if (!initialReadFault && !canPresent(maps)) return maps;
           for (const row of page?.records ?? [])
             if (liveOffer(row)) offers.set(rowKey(row.key), row);
           if (
@@ -4229,7 +4238,7 @@ export class BorrowedXf000Execution {
             if (row && !deferAuto) return await close(row);
             if (row) autoSelection = { key: row.key, revision: row.revision };
           }
-          if (!shown) {
+          if (!shown && !initialReadFault) {
             hidden = false;
             shown = true;
           }
@@ -4244,7 +4253,11 @@ export class BorrowedXf000Execution {
             structuredClone({
               functionId: fn.id,
               stepId,
-              phase: firstReadMore ? 'initial-read-more' : 'main',
+              phase: initialReadFault
+                ? 'read-failure'
+                : firstReadMore
+                  ? 'initial-read-more'
+                  : 'main',
               metadata,
               page,
               message,
@@ -4268,7 +4281,7 @@ export class BorrowedXf000Execution {
         }
         const resumed = coordinator.resume(frame.owner, waiting);
         if (resumed.kind !== 'resumed') throw this.#outcomeError('list resume', resumed);
-        if (reply.action === 'close') return await close();
+        if (initialReadFault || reply.action === 'close') return await close();
         if (reply.action === 'search') {
           const { operationId } = reply;
           if (typeof operationId !== 'string' || !operationId || operationId.length > 256)
