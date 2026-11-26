@@ -1011,7 +1011,6 @@ export class RuleExecution {
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
-        (this.syncRead && ownerType === 'XF200') ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
