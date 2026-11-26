@@ -17,39 +17,41 @@ The S12c CSV has 766 data rows, including 517 `Flip`, 10 `U2`, and one `W7` row 
 
 The working Area C set is the 73 Flip candidates above plus the eight explicitly assigned U2 rechecks `449, 716, 719, 720, 721, 759, 760, 761` (**81 rows**). These U2 rows remain assigned even where earlier targeted evidence exists because the handoff requires current rechecks. Row 12 remains W7-owned and is not included in Area C closure counts. Row 232's recorded first failure is missing `X-Xtea-Record-Attempt` on fixture writes; migrate setup and preserve downstream assertions.
 
-| Explicit U2 row | Prior disposition / required evidence |
+| Explicit U2 row | Prior disposition / current rerun |
 | ---: | --- |
-| 449 | Stale cursor returns 409 after cancel; rerun the post-composition cancel/list journey. |
-| 716 | Browser recertification after SQL context refresh; earlier failure was missing SQL dependency preflight. |
-| 719 | Read-only CONTROL outcome; earlier managed directory lookup failed. |
-| 720 | Applied snapshot outcome; earlier visible-result journey failed and requires recertification. |
-| 721 | Read-only history outcome; earlier managed directory lookup failed. |
-| 759 | Public construction exception; earlier behavior returned native null. |
-| 760 | Source decision below; committed seed and mode-aware fixture are in place. ON's source-specific assertions pass, but the case still fails at the downstream audit-fault control; OFF passes. |
-| 761 | Browser retest; earlier run missed the written row. |
+| 449 | Stale cursor 409 after cancel; ON rerun passed. |
+| 716 | Browser recertification after SQL context refresh; ON rerun passed. |
+| 719 | Read-only CONTROL outcome; ON rerun fails because `Remote controls read-only` status is missing after start/settle. Area C owns the SQL/sub-DB route. |
+| 720 | Applied snapshot outcome; ON rerun passed. |
+| 721 | Read-only history outcome; ON rerun passed. |
+| 759 | Public construction exception; the selected raw/generated TableOperator browser case passed ON. |
+| 760 | Source decision below; committed seed and mode-aware fixture remain. ON still fails at the downstream audit-fault assertion; OFF passed in the prior containing-file run. |
+| 761 | Browser retest; ON rerun passed. |
 
 ### Current per-row disposition
 
 | Disposition | Rows | Count |
 | --- | --- | ---: |
-| Closed in this handoff | None | 0 |
-| Still failing; Area C owns the switch-specific browser failure | U2 760: `hostFault` expected `audit unavailable` but received `not authorized` after the row's primary-key/replay/reply assertions; final physical-data assertions are not reached in ON mode. The same failure occurred with the earlier direct-read fixture variant; root cause is unverified. | 1 |
-| Pending current rerun | Flip 6, 151, 152, 155, 218, 219, 232, 238, 282, 283, 405–419, 553–555, 562, 367–374, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715, 752–756; U2 449, 716, 719, 720, 721, 759, 761 | 80 |
+| Closed in this handoff | U2 449, 716, 720, 721, 759, 761 | 6 |
+| Still failing; Area C owns the switch-specific browser failures | U2 719: expected read-only CONTROL status `Remote controls read-only` is absent after start/settle. U2 760: `hostFault` expected `audit unavailable` but received `not authorized` after the primary-key/replay/reply assertions; final physical-data assertions are not reached in ON mode. | 2 |
+| Pending current rerun | Flip 6, 151, 152, 155, 218, 219, 232, 238, 282, 283, 405–419, 553–555, 562, 367–374, 668–671, 675–690, 693–695, 697–699, 702, 709–711, 715, 752–756 | 73 |
 | Outside Area C (W7-owned) | 12 (not part of this area's 81-row set) | 0 |
 
-Row 232 remains pending; its previously recorded first fixture failure was missing `X-Xtea-Record-Attempt` on fixture writes. No row besides 760 was rerun in this handoff.
+Row 232 remains pending; its previously recorded first fixture failure was missing `X-Xtea-Record-Attempt` on fixture writes. The current selected ON rerun covered the eight explicit U2 rows, but not the fixture row 232 or the remaining Flip candidates.
 
 ## Row 760 source decision
 
 The pinned original Driver source settles the oracle: Session SQL uses a separate auto-commit connection and must not rely on the owner's uncommitted row. In `Session.java`, lines 695–704 describe/create the manual-commit and separate auto-commit connections; lines 3759–3772 pass `true` in both Session `createTableOperator` overloads. In `XFTableOperator.java`, lines 669–696 select the auto-commit Session connection for the main database and execute SQL on that selected connection. JavaDB's default isolation is documented as `TRANSACTION_READ_COMMITTED` at `Session.java:695–697`.
 
-Pinned source: [Session.java](https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Session.java) and [XFTableOperator.java](https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFTableOperator.java). This is not an open source question. Row 760 now seeds ID 1 through a separate committed XF000 run before the scenario, so its Session SQL duplicate rejection no longer depends on seeing an owner's uncommitted row. In ON mode, the independent Session write follows the owner commit to preserve its receipt without invalidating the waiting owner's checkpoint; OFF mode preserves the legacy write-before-commit order.
+Pinned source: [Session.java](https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/Session.java) and [XFTableOperator.java](https://github.com/xead/XeadDriver/blob/6c077773b74c6d7dbcc253835cf8d347e4ffb1ef/src/xeadDriver/XFTableOperator.java). This is not an open source question. Row 760 seeds ID 1 through a separate committed XF000 run before the scenario, so its Session SQL duplicate rejection no longer depends on seeing an owner's uncommitted row.
+
+The remaining mode-dependent order for the separate ID 3 Session write is explained by the workspace's snapshot contract, not by different Session routing: the root's duplicate/replay rejections set `WorkspaceImage.#full` when `execute` returns `-1` (`sqlite-workspace-image.ts:446–479`); in that mode `validate` scans `xtea_app_history` (`:512–524`), while `executeTableOperator` writes an audit row (`application-table-operator.ts:1312–1321`). A Session-lane write before the owner checkpoint therefore changes a full-scan dependency and the owner receives the observed 409 `Not committed; pending work retained`; `SqliteSessionWorkspacePort.commit` validates before applying the changeset and maps `DependencyConflict` to `merge-conflict` (`sqlite-session-workspace.ts:423–466`). This is an expected conflict in this fixture, not evidence that independent Session SQL was routed through the owner. The current environment-dependent order is still in the test. Next, remove that branch by placing the ID 3 Session write in a separate XF000 run after the owner root commits, and assert its independent receipt in ON mode while preserving the final data/history/version assertions. That setup change is not yet implemented.
 
 ## Change → consumer → test
 
 | Change | Consumer / invariant | Test |
 | --- | --- | --- |
-| Row 760: seed ID 1 in a separate committed XF000 run before the reply scenario; in ON mode commit owner work before the independent Session write, while OFF keeps its original order | `ApplicationSessionWorkspaces.register` supplies `createIndependentOperators`; the Session lane reads committed state and publishes its own receipt without relying on visibility of an owner's uncommitted row | `tests/e2e/table-operator-reads.spec.ts`, `public TableOperator continues after raw and replay rejections across start and reply`; existing W4 coverage in `packages/storage/src/application-table-operator.test.ts` |
+| Row 760: seed ID 1 in a separate committed XF000 run; current fixture still has a mode-dependent ID 3 Session-write order, pending replacement with a separate post-commit Session run | `ApplicationSessionWorkspaces.register` supplies `createIndependentOperators`; Session SQL must use committed visibility, and an independent receipt must not be conflated with the owner's pending snapshot | `tests/e2e/table-operator-reads.spec.ts`; existing W4 coverage in `packages/storage/src/application-table-operator.test.ts` |
 
 ## Staged evidence
 
@@ -59,12 +61,17 @@ Pinned source: [Session.java](https://github.com/xead/XeadDriver/blob/6c077773b7
 | 2 | Containing test file, ON and OFF | Final committed-seed ON: 3/4 passed; the row 760 case reaches the later `hostFault` failure (`audit unavailable` expected, `not authorized` received), 0 guard events. Final OFF: 4/4 passed, 0 guard events. The test fixture preserves the legacy Session-write-before-commit order with the override absent. |
 | 3 | Directly affected consumers, OFF | `npx vitest run packages/storage/src/application-table-operator.test.ts packages/storage/src/sqlite-session-workspace.test.ts`: 2 files / 65 tests passed; 0 guard events. |
 | 4 | `npm run build`, then selected Playwright cases with `--workers=1` | `npm run build` passed before test-only edits; build inputs did not change afterward. The containing Playwright file (workers=1) is the selected browser case: ON 3/4 with the row 760 `hostFault` failure, OFF 4/4; 0 guard events in both. These runs were reused from Step 2 because no effective browser/build input changed afterward. |
+| Supplemental | Assigned U2 browser cases, ON, `--workers=1` | 8 selected cases: 6 passed / 2 failed in 37.1s. Passed 449, 716, 720, 721, 759, 761. Row 719 first failed at `subdb-apply.spec.ts:99`: expected `Remote controls read-only`, but the status element was absent. Row 760 first failed at `table-operator-reads.spec.ts:474`: expected `audit unavailable`, received `not authorized`. Guard recorder produced no file; it appends only on a guard event, so 0 ordinary guard hits. |
 | Final | `npm run check` | Passed, exit 0: `Found 0 errors and 17 warnings in 1566 files (306ms, 8 threads)`. |
 
-Ordinary-path guard hits: 0 across all runs. Per-row dispositions above distinguish the one still-failing row from the 80 pending rows; no row is closed from aggregate totals alone.
+Ordinary-path guard hits: 0 across all runs. Current Area C counts are 6 closed, 2 still failing, and 73 Flip candidates pending; no row is closed from aggregate totals alone.
 
 Initial baseline run after the user restored the lockfile-aligned dependency tree: `npm run build` passed on Node `v24.22.2`. The first focused ON Playwright attempt could not launch because Chromium was absent; after installing the Playwright Chromium browser, the original row 760 case reached the switched host and failed at `waiting.logs`: expected `primary-key`, received `[]`. A committed-seed attempt with the independent Session write before owner commit returned 409 `Not committed; pending work retained`; the final fixture puts that write after the owner commit only in ON mode and preserves the original write-before-commit ordering in OFF mode. The direct-read and committed-seed variants both reached the downstream host-fault control in ON mode but returned `not authorized` instead of the expected `audit unavailable`; that failure's cause is not established. The Playwright recorder showed no guard events.
 
-## First group status
+## Current checkpoint status
 
-The committed-seed fixture's ON-mode primary-key/replay, result, and reply assertions pass, but the case then fails at the later audit-fault control with `not authorized` before reaching its final physical-data assertions. The full containing file passes 4/4 with the switch OFF, including final data and audit-fault checks. Direct consumers pass 65/65 OFF. `npm run check` passes with 0 errors and 17 warnings. The temporary mode-aware test ordering preserves OFF behavior. This checkpoint preserves the row as open for follow-up diagnosis.
+The committed-seed fixture's ON-mode primary-key/replay, result, and reply assertions pass, but the case then fails at the later audit-fault control with `not authorized` before reaching final physical-data assertions. The prior containing-file run passed 4/4 OFF, direct consumers passed 65/65 OFF, and `npm run check` passed with 0 errors / 17 warnings. The new selected U2 ON run passed 6/8; row 719 lacks the read-only status and row 760 retains the audit-fault mismatch. No other inventory chunks or fixture row 232 were rerun in this checkpoint.
+
+### Row 760 diagnostic status
+
+The error is not yet diagnosed. A candidate that the workspace image contains the `broken_audit` trigger is not established: `ApplicationStore.withRuntime` reuses a `RuntimeSession` for a client/project when its definition and identity are unchanged (`packages/storage/src/index.ts:1735–1753`), and `SqliteSessionWorkspacePort.#issue` reuses `state.image` after its first borrow (`sqlite-session-workspace.ts:162–169`). The test creates the trigger only after the root and D16 calls. The trigger-path denial is therefore not reachable if those calls retained the same runtime client/image; I have not yet captured the client/session identity or the image replacement path for this exact test. Do not treat the `checkMergeTable`/`#writePolicy` trigger hypothesis as confirmed. The observed evidence is only the ON `not authorized` result and the OFF `audit unavailable` result.
