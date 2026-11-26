@@ -14,20 +14,20 @@ I recomputed it by expanding assigned T4/T1 ranges, deduplicating row IDs, and
 counting each row's current ledger status. This is the sole current total in
 this record; ledger numbers in older checkpoint sections are historical.
 
-Rows 280–281 are closed on their unchanged assertions. The focused forced-ON
-cases pass 2/2 after the liveness guard; the containing spec passes 4/5 ON
-(only the separate 52-row all-reads case fails at line 249: expected one
-retained query, received zero) and 5/5 OFF. Three affected storage consumer
-files pass 159/159 with the public host switch default OFF; one added roots-ON
-test checks that a row deleted during the initial read is not auto-selected.
+Rows 280–281 are closed on their unchanged assertions. On the merged tree,
+focused ON passes 2/2; the containing spec passes 4/5 ON (only the separate
+52-row all-reads case fails at line 249: expected one retained query, received
+zero) and 5/5 OFF. Nine affected storage consumer suites pass 610/610 without
+the host override; roots-enabled cases are explicitly enabled by their tests.
+The merged storage run covers the added deleted-row guard, CHECK preview
+isolation, BYTEA companion admission, and mapped filter-prompt invalidation.
 Logs:
-`.orchestration/s12e-retained/continuation-guard-focused-on.log`,
-`continuation-guard-containing-on.log`,
-`continuation-guard-containing-off.log`,
-`continuation-storage-final.log`, and
-`continuation-deleted-row-test.log`.
+`.orchestration/s12e-retained/continuation-merged-focused-on.log`,
+`continuation-merged-containing-on.log`,
+`continuation-merged-containing-off.log`, and
+`continuation-merged-storage.log`.
 
-The temporary current-source trace records row 280's one-row initial page,
+The scoped trace from the pre-merge source records row 280's one-row initial page,
 the retained query handoff, suppression of its duplicate read, auto-selection
 dispatch, and completion with `child 1`; the existing test asserts one query
 and no extra query after reload. Row 281's trace records automatic child return
@@ -40,16 +40,19 @@ same normalized query already read to seed the initial offer is suppressed;
 changed queries still search normally. After a route-less post-write child, the
 page is cleared and the new refresh token permits one relist while preventing
 the same child from recurring. The trace predates the additional single-mode
-liveness guard; both target fixtures set `DetailFunction`, so they do not enter
-that guarded branch, and the focused ON rerun passed afterward. Temporary trace
-instrumentation and the ON override were removed before final build/check. Log:
+liveness guard; both target fixtures set `DetailFunction`, so they do not
+enter that guarded branch. It also predates merging the remote CHECK/BYTEA/
+filter-prompt follow-ups; those changes do not modify the traced selection/
+relist dispatch. Focused ON reran after both changes and passed. Temporary
+trace instrumentation and the ON override were removed before final build/check.
+Log:
 `.orchestration/s12e-retained/continuation-trace-on.log`.
 
-Override-free build: `✔ Build complete in 1820ms`, 302 files,
-`extractionVerified: true`. Final `npm run check`: `Found 0 errors and 18
-warnings in 1566 files (304ms, 8 threads)`, exit 0. Logs:
-`.orchestration/s12e-retained/continuation-final-build-override-free4.log`
-and `.orchestration/s12e-retained/continuation-final-check5.log`.
+Override-free merged-tree build: `✔ Build complete in 1949ms`, 302 files,
+`extractionVerified: true`. Final `npm run check`: `Found 0 errors and 19
+warnings in 1566 files (293ms, 8 threads)`, exit 0. Logs:
+`.orchestration/s12e-retained/continuation-merged-final-build-override-free.log`
+and `.orchestration/s12e-retained/continuation-merged-final-check.log`.
 
 | Change | Consumer / invariant | Current evidence |
 | --- | --- | --- |
@@ -921,10 +924,11 @@ effects stay out of it. No oracle or existing assertion changed.
   `application-table-evaluator.test.ts` 87/87,
   `application-table-operator.test.ts` 34/34, and
   `application-table-operator-write.test.ts` 108/108.
-- No assigned ledger row was closed by this group: the 162-row assignment
-  remains 74 closed / 88 open; rows 700–701 remain open. No browser or visual
-  check was needed for these storage-only changes. The temporary host override
-  remains absent.
+- At the remote CHECK/BYTEA follow-up checkpoint (historical), no assigned row
+  was closed by that group and its ledger was 74 closed / 88 open; rows 700–701
+  remained open. The current ledger is in the authoritative summary above. No
+  browser or visual check was needed for these storage-only changes. The
+  temporary host override remains absent.
 - The first post-implementation `npm run check` reported formatting issues in
   `application-execution.ts` and `application-workspace-execution.ts`; targeted
   `vp check --fix` formatted only those changed files. The post-format check
@@ -954,7 +958,9 @@ changed and no original Driver source was needed for this parity fix.
   `application-prompt-exchange.test.ts` **7/7**,
   `application-retained-prompt.test.ts` **22/22**, and
   `application-report-prompt.test.ts` **119/119**.
-- No assigned row is attributed to this fix or newly closed; the ledger remains
-  **74 closed / 88 open**. No browser guard recorder was used for these storage
-  unit tests, so guard hits were not measured. No browser or visual check was
-  required for this storage-only change.
+- At the remote mapped-filter checkpoint (historical), no row was attributed to
+  this fix or newly closed and the checkpoint ledger was 74 closed / 88 open.
+  The current ledger is in the authoritative summary above. No browser guard
+  recorder was used for these storage unit tests, so guard hits were not
+  measured. No browser or visual check was required for this storage-only
+  change.
