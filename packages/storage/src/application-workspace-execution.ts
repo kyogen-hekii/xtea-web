@@ -381,8 +381,8 @@ export class WorkspaceExecution {
                   !dialog.operations?.remove ||
                   (reply.source !== undefined &&
                     !dialog.buttons?.some(
-                    ({ id, action, enabled }) =>
-                      id === reply.source && action === 'REMOVE_ROW' && enabled,
+                      ({ id, action, enabled }) =>
+                        id === reply.source && action === 'REMOVE_ROW' && enabled,
                     ))
                 )
                   return unavailable();
@@ -437,9 +437,7 @@ export class WorkspaceExecution {
                 'selectionPrompt',
                 'call',
                 'recordButton',
-              ].includes(
-                action,
-              ) &&
+              ].includes(action) &&
               !dialog.actions.some((offered) => offered === action)
             )
               return unavailable();
@@ -461,17 +459,9 @@ export class WorkspaceExecution {
                 return admit(reply);
               if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
                 return admit(reply);
-              if (
-                dialog.kind === 'header' &&
-                reply.action === 'headerRow' &&
-                reply.selection
-              )
+              if (dialog.kind === 'header' && reply.action === 'headerRow' && reply.selection)
                 return admit(reply);
-              if (
-                dialog.kind === 'header' &&
-                reply.action === 'headerPrompt' &&
-                reply.source
-              )
+              if (dialog.kind === 'header' && reply.action === 'headerPrompt' && reply.source)
                 return admit(reply);
               if (
                 dialog.kind === 'header' &&

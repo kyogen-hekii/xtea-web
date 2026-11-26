@@ -2314,7 +2314,7 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
-              draft = makeDraft(operation.draft);
+              if ('draft' in operation) draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
                 switch (operation.action) {
@@ -5068,13 +5068,10 @@ export class BorrowedXf000Execution {
           try {
             const target = recordPromptFunction(document, call);
             const sent = {
-              ...promptParameters(
-                call,
-                (source) => {
-                  const index = fn.filters.findIndex((filter) => filter.source === source);
-                  return index < 0 ? undefined : filters[String(index)];
-                },
-              ),
+              ...promptParameters(call, (source) => {
+                const index = fn.filters.findIndex((filter) => filter.source === source);
+                return index < 0 ? undefined : filters[String(index)];
+              }),
               RETURN_TO: fn.id,
             };
             const diagnosticsBefore = this.#diagnostics.length;
@@ -5083,11 +5080,7 @@ export class BorrowedXf000Execution {
               throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
-            const routed = xf100ReturnTo(
-              fn.id,
-              snapshot().returnMap,
-              child.returnMap.RETURN_TO,
-            );
+            const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
             rules.routeReturnTo(child.returnMap.RETURN_TO);
             if (routed.close) return await close();
             const mapped = promptResult(call, child.returnMap, document, target, 'non99');

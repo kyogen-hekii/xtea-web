@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { runtimeTableFields } from './application-reference-table';
 import {
   callToAdd,
+  PromptValidationError,
   externalAdditionRows,
   rowAdditionProblems,
   sourceField,
@@ -30,7 +31,7 @@ import {
   validateAggregateAdditionDraft,
 } from './application-runtime';
 import { runtimeApplication, runtimeSession } from './application-session';
-import { isTerminalHostError, StorageError } from './errors';
+import { FieldValidationError, isTerminalHostError, StorageError } from './errors';
 import type { ScriptExecution } from './application-execution';
 import type { WorkspaceExecution } from './application-workspace-execution';
 type AdditionChild = ScriptExecution | WorkspaceExecution;
@@ -372,7 +373,11 @@ export class AggregateRowAddition {
         this.reflectPromptOffers = true;
         return this.stateWithoutChild();
       } catch (error) {
-        if (isTerminalHostError(error)) throw error;
+        if (
+          isTerminalHostError(error) ||
+          !(error instanceof PromptValidationError || error instanceof FieldValidationError)
+        )
+          throw error;
         this.frame.rules.clearErrors(
           scope,
           row ? header.fields.map((field) => header.id + '.' + field.id) : [],
