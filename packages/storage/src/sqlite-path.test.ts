@@ -4,7 +4,7 @@ import { join, resolve, win32 } from 'node:path';
 import { expect, test } from 'vitest';
 import { transformSync } from 'esbuild';
 import { parse } from 'acorn';
-import { sqlitePath, sqlitePathSource } from './sqlite-path';
+import { sqliteMemoryUri, sqlitePath, sqlitePathSource } from './sqlite-path';
 
 const require = createRequire(import.meta.url);
 for (const path of [
@@ -34,6 +34,12 @@ function adapter(platform: string) {
     { platform },
   ) as typeof sqlitePath;
 }
+
+test('named in-memory URIs are shared-cache memory databases and refuse unsafe names', () => {
+  expect(sqliteMemoryUri('xtea-workspace-1')).toBe('file:xtea-workspace-1?mode=memory&cache=shared');
+  for (const name of ['', "a'b", 'a/b', 'a?mode=rwc', 'C:\\data', 'x'.repeat(129)])
+    expect(() => sqliteMemoryUri(name)).toThrow('SQLite in-memory database name is invalid.');
+});
 
 test('unambiguous ordinary short Windows paths keep their exact spelling without extension', () => {
   const embedded = adapter('win32');
@@ -188,6 +194,7 @@ test('storage/server filesystem SQLite opens, online-backup destinations and VAC
       syntax(node) &&
       node.type === 'CallExpression' &&
       (name(node.callee) === 'sqlitePath' ||
+        name(node.callee) === 'sqliteMemoryUri' ||
         (file.endsWith('sql-console-process.ts') && name(node.callee) === 'pathForSQLite'));
     const report = (node: Node) =>
       violations.push(`${file}${embedded ? ' (embedded)' : ''}: ${name(node).slice(0, 180)}`);
@@ -245,6 +252,10 @@ test('storage/server filesystem SQLite opens, online-backup destinations and VAC
     backup(db, sqlitePath(file)); db.prepare('VACUUM INTO ?').run(sqlitePath(file));`,
   );
   expect(violations).toEqual([]);
+  // A shared-cache memory URI goes through the shared helper; a raw spelling does not.
+  inspect('probe.ts', `new DatabaseSync(sqliteMemoryUri(name)); new DatabaseSync(uri);`);
+  expect(violations).toHaveLength(1);
+  violations.length = 0;
   counts.opens = counts.backups = counts.vacuums = 0;
   for (const file of [
     ...files(resolve('packages/storage/src')),

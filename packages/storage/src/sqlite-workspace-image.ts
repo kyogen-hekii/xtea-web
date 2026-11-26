@@ -20,6 +20,7 @@ import { inheritQueryFunctions, registerQueryFunctions } from './application-sql
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
 import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
+import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory } from './subdb';
 
 export type WorkspaceOperator = Readonly<{
@@ -227,11 +228,11 @@ export class WorkspaceImage {
     this.base = clone(main);
     // A regular in-memory pager serializes uncommitted pages for the bounded operator reader.
     // sqlite3_serialize on a deserialized pager can return the unmodified backing buffer.
-    const uri = 'file:xtea-workspace-' + randomUUID() + '?mode=memory&cache=shared';
-    this.local = new DatabaseSync(uri);
+    const name = 'xtea-workspace-' + randomUUID();
+    this.local = new DatabaseSync(sqliteMemoryUri(name));
     try {
       this.document = applicationFor(this.base, identity);
-      this.base.exec("VACUUM INTO '" + uri + "'");
+      this.base.exec("VACUUM INTO '" + sqliteMemoryUri(name) + "'");
       bindSubDbImageDirectory(this.local, dirname(main.location()!));
       registerQueryFunctions(this.local);
       this.#business = new Set(

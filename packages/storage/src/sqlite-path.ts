@@ -45,6 +45,15 @@ export function sqlitePath(path: string): string {
   }
 }
 
+/** A named, process-private shared-cache in-memory database. It never names a
+ * filesystem path, so the path decision above does not apply; the restricted
+ * name keeps the URI safe to embed in a quoted `VACUUM INTO` literal. */
+export function sqliteMemoryUri(name: string): string {
+  if (!/^[A-Za-z0-9-]{1,128}$/.test(name))
+    throw new SQLitePathError('SQLite in-memory database name is invalid.');
+  return 'file:' + name + '?mode=memory&cache=shared';
+}
+
 /** CommonJS helper source; no runtime dependency on a source/compiled file. */
 export function sqlitePathSource(): string {
   return `const sqlitePath = path => (${sqlitePathWith.toString()})(path, process.platform === 'win32', require('node:path'));`;
