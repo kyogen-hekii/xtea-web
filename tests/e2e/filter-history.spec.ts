@@ -61,21 +61,23 @@ test('normal filter defaults stay typed and tab-local; held invocation overrides
   await expect(page.getByLabel('検索条件 確認', { exact: true })).toHaveValue('v:1'); // the select encodes false code N by index
   const second = await context.newPage();
   await second.goto('/#/projects/' + project.id + '/run');
-  // A distinct tab cannot adopt the first tab's retained list or writer.
-  await expect(second.getByRole('alert')).toContainText('処理の実行・入力待ち');
+  // Each tab owns its own Session workspace. The second must not adopt the first list,
+  // but can run an independent list while the first one is still retained.
+  await expect(second.getByRole('button', { name: new RegExp(f.list.id) })).toBeVisible();
+  await expect(second.getByRole('dialog', { name: f.list.name })).toHaveCount(0);
   await page.getByLabel('検索条件 メモ', { exact: true }).fill('B');
   await page.getByRole('button', { name: '検索', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'yes', exact: true })).toHaveCount(0);
+  await startAndSettle(second.getByRole('button', { name: new RegExp(f.list.id) }));
+  await expect(second.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
+  await expect(page.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('B');
+  await expect(page.getByRole('cell', { name: 'b', exact: true })).toBeVisible();
   await page
     .getByRole('dialog', { name: f.list.name })
     .getByRole('button', { name: '閉じて戻る', exact: true })
     .click();
   await expect(page.getByRole('dialog', { name: f.list.name })).toHaveCount(0);
-  // After the first writer exits, this independent session keeps its own A default.
-  await second.getByRole('button', { name: '起動を再試行', exact: true }).click();
-  await startAndSettle(second.getByRole('button', { name: new RegExp(f.list.id) }));
-  await expect(second.getByLabel('検索条件 メモ', { exact: true })).toHaveValue('A');
   await second
     .getByRole('dialog', { name: f.list.name })
     .getByRole('button', { name: '閉じて戻る', exact: true })

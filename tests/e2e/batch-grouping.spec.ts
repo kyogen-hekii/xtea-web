@@ -95,12 +95,14 @@ for (const route of ['authored', 'imported'] as const)
     await dialog.getByRole('button', { name: '検索', exact: true }).click();
     await dialog.getByRole('checkbox', { name: '表示中の全行を選択' }).check();
     await dialog.getByRole('button', { name: '選択した対象を編集' }).click();
-    await expect(dialog.getByRole('status')).toContainText('有効桁数が15桁を超え');
-    await expect(dialog.getByRole('status')).toContainText(
+    // The switched Main dialog exposes a positioned validation refusal as an alert.
+    const refusal = dialog.getByRole('alert');
+    await expect(refusal).toContainText('有効桁数が15桁を超え');
+    await expect(refusal).toContainText(
       f.batch.id + ' BatchWithKeyFields[2] ' + f.table.id + '.GROUP',
     );
-    await expect(dialog.getByRole('status')).toContainText('第1行');
-    await expect(dialog.getByRole('status')).toContainText('D16(a)仕様差');
+    await expect(refusal).toContainText('第1行');
+    await expect(refusal).toContainText('D16(a)仕様差');
     await expect(dialog.getByRole('checkbox', { name: '表示中の全行を選択' })).toBeVisible();
     await dialog.getByRole('button', { name: '閉じて戻る' }).click();
     await expect(dialog).toHaveCount(0);

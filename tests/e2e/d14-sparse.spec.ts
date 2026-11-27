@@ -2,7 +2,10 @@ import { expect, test } from './support/runtime-test';
 import { settled, startAndSettle } from './support/settle';
 import { newField } from '@xtea/model';
 import { capacityDefinition } from '../../tools/capacity-workload';
-import { addSeedSteps, runSeedSteps } from './support/seed-steps';
+import { join } from 'node:path';
+import { openDatabase } from '../../packages/storage/src/sqlite';
+import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
+import { e2eDataRoot } from './support/data-root';
 
 for (const type of ['XF100', 'XF110', 'XF300'])
   test(`D14 ${type} sparse evaluated filter shows partial rows, scanned count and continuation`, async ({
@@ -46,19 +49,6 @@ for (const type of ['XF100', 'XF110', 'XF300'])
         text: "ITEMS_TITLE.value='summary complete';",
       });
     }
-    const seedIds = addSeedSteps(
-      doc.functions,
-      items,
-      1,
-      1203,
-      (from, to) =>
-        type === 'XF300'
-          ? `for(var i=${from};i<=${to};i++){var op=instance.createTableOperator('INSERT','LINES');op.addValue('OWNER',1);op.addValue('SEQ',i);op.addValue('LABEL','row '+i);op.execute();}`
-          : `for(var i=${from};i<=${to};i++){var op=instance.createTableOperator('INSERT','ITEMS');op.addValue('ID',i);op.addValue('TITLE','row '+i);op.addValue('AMOUNT','1.00');op.execute();}`,
-      type === 'XF300'
-        ? "var p=instance.createTableOperator('INSERT','ITEMS');p.addValue('ID',1);p.addValue('TITLE','parent');p.addValue('AMOUNT','1.00');p.execute();"
-        : '',
-    );
     const { project } = await (
       await page.request.post('/api/projects', { data: { name: 'D14 sparse ' + type } })
     ).json();
@@ -73,7 +63,28 @@ for (const type of ['XF100', 'XF110', 'XF300'])
         })
       ).ok(),
     ).toBe(true);
-    await runSeedSteps(page.request, base, seedIds);
+    // D14 measures evaluated reads, not guest write throughput. Arrange the exact
+    // committed fixture before opening any Session workspace or read cursor.
+    {
+      using db = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
+      const table = (id: string) => quoteIdentifier(physicalTable(db, doc.id, id));
+      db.exec('BEGIN');
+      if (type === 'XF300') {
+        db.prepare(
+          `INSERT INTO ${table(items.id)} (ID,TITLE,AMOUNT) VALUES (1,'parent','1.00')`,
+        ).run();
+        const insert = db.prepare(
+          `INSERT INTO ${table(lines.id)} (OWNER,SEQ,LABEL) VALUES (1,?,?)`,
+        );
+        for (let i = 1; i <= 1203; i++) insert.run(i, 'row ' + i);
+      } else {
+        const insert = db.prepare(
+          `INSERT INTO ${table(items.id)} (ID,TITLE,AMOUNT) VALUES (?,?,'1.00')`,
+        );
+        for (let i = 1; i <= 1203; i++) insert.run(i, 'row ' + i);
+      }
+      db.exec('COMMIT');
+    }
     await page.goto('/#/projects/' + project.id + '/run');
     if (type === 'XF100')
       await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));

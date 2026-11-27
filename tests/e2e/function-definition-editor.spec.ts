@@ -467,14 +467,21 @@ for (const mode of ['new', 'imported'] as const) {
     const report = await page.request.post(base + '/execute/F390/start', {
       data: { requestId: crypto.randomUUID(), definitionRevision: 3, parameters: {} },
     });
-    // XF390 now reaches its owning engine. This design-editing fixture still lacks
-    // processing keys/executable report dependencies; it must not produce a PDF.
-    expect(report.ok()).toBe(true);
-    const invalidReport = await report.json();
-    expect(invalidReport.status).toBe('failed');
-    expect(invalidReport.error).toBeTruthy();
-    expect(invalidReport.error).not.toContain('この経路で起動できる機能がありません');
-    expect(invalidReport.outputs).toBeUndefined();
+    // This editor fixture has deliberately malformed phrases. S12f-reports
+    // projects a definition/render catch as native Map99 plus a diagnostic,
+    // not a transport failure (XF390.java:179–199,520–531).
+    expect(report.ok(), await report.text()).toBe(true);
+    const rejected = await report.json();
+    expect(rejected).toMatchObject({
+      status: 'completed',
+      commits: 0,
+      result: { RETURN_CODE: '99' },
+    });
+    expect(rejected.errorDiagnostics).toEqual([
+      '句は &Text(...) 等のキーワードで指定してください。',
+    ]);
+    expect(rejected.error).toBeUndefined();
+    expect(rejected.outputs ?? []).toEqual([]);
     expect(errors).toEqual([]);
   });
 }
