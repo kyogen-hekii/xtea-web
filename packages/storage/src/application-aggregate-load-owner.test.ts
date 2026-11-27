@@ -17,6 +17,7 @@ import {
   automaticOwnerModel,
 } from '../../../tests/fixtures/o09-automatic-owner-endings';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { reviewContent, s03ClobReply, s03ReviewFixture } from '../../../tests/fixtures/s03-review';
 import { loadBorrowedAggregateInvocation } from './application-execution';
 import { AggregateFrame } from './application-runtime';
 import { OwnerClose } from './application-owner-close';
@@ -60,6 +61,51 @@ const missingHeader = jdbc.binary.jdbcReadEndings.find(
   (row) => row.case === 'XF310-primary-pending',
 )!;
 const explicit = { kind: 'explicit', permitted: true } as const;
+
+for (const imported of [false, true])
+  test(`XF310 successful load retains the CLOB row binding through repeated CHECK, imported=${imported}`, async () => {
+    const { document, definition } = s03ReviewFixture('XF310', imported);
+    const root = mkdtempSync(join(tmpdir(), 'xtea-clob-check-'));
+    const store = new ProjectStore(root);
+    store.enableSessionWorkspaceRoots();
+    try {
+      const id = store.create({ name: 'Review' }).id;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, document.id);
+      const start = (fn: string) =>
+        store.startExecution(
+          id,
+          fn,
+          { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+          'owner',
+        );
+      expect(await start('Seed')).toMatchObject({ status: 'completed', commits: 1 });
+      let state = await start('Launch');
+      for (const [value, mode] of [
+        [reviewContent, 'same'],
+        [reviewContent, 'same'],
+        [null, 'null'],
+        ['', 'empty'],
+      ] as const) {
+        expect(state.pending?.dialog.kind, state.error).toBe('aggregate');
+        const sent = s03ClobReply(state, value, mode);
+        state = await store.replyExecution(id, state.id, sent, 'owner');
+        expect(state.pending?.dialog).toMatchObject({
+          kind: 'aggregate',
+          message: expect.stringContaining('まだ保存'),
+        });
+        expect(await store.replyExecution(id, state.id, sent, 'owner')).toEqual(state);
+      }
+      using db = new DatabaseSync(join(root, id, 'data.sqlite3'), { readOnly: true });
+      const rows = quote(physicalTable(db, document.id, 'Rows'));
+      expect(db.prepare(`SELECT CONTENT,MODE,PROTECTED FROM ${rows}`).all()).toEqual([
+        { CONTENT: reviewContent, MODE: 'seed', PROTECTED: 'locked' },
+      ]);
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 const auditProbe = 'instance.createTableOperator("INSERT INTO AE_AUDIT (ID) VALUES(2)").execute();';
 const key = { ID: 'head' };
 const script = (id: string, event: string, phase: string, text: string): ModelScript => ({

@@ -1877,6 +1877,7 @@ function* listRecordSteps(
   let readCount = 0;
   let lastReadRecord: AppRecord | undefined;
   let lastLiveScope: RecordValues | undefined;
+  let closedAggregateReadScope: RecordValues | undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
   for (const row of sourceRows) {
     readCount++;
@@ -1909,7 +1910,7 @@ function* listRecordSteps(
     const empty = Object.fromEntries(table.fields.map((field) => [field.id, null]));
     // BR sees initialized fields, never the row fetched by the SQL cursor.
     const readScope: RecordValues = nativeAggregateRead
-      ? { ...nativeAggregateRead.scope }
+      ? (closedAggregateReadScope ?? { ...nativeAggregateRead.scope })
       : (nativeHeaderRead?.scope ?? {});
     for (const key of Object.keys(readScope)) delete readScope[key];
     Object.assign(readScope, ambient);
@@ -2004,6 +2005,10 @@ function* listRecordSteps(
       // columns to the row Map. Keep the last seeded values there, and retain
       // the actual live cells separately for summary (including partial edits).
       nativeAggregateRead.onReferenceFault(error);
+      // XF310:1504–1514,1519–1534,1579: once the local catch closes the
+      // owner, the remaining cursor rows and AS still use the live columns
+      // of the failed row. There will be no edit offer to own new row scopes.
+      closedAggregateReadScope = readScope;
       seededOnFault = { ...readScope };
       rules.collectAfterScriptError(table, {}, readScope);
       rules.setupByteaTypes(readScope);
@@ -2016,9 +2021,10 @@ function* listRecordSteps(
     const displayValues = preview ? {} : rules.binaryDisplayValues(readScope);
     const readRecord: AppRecord = {
       ...item,
-      // Native XF300 and the private XF310 load reuse the live column objects.
-      // The next BR must never clear or overwrite an earlier row's stored values.
-      values: seededOnFault ?? (nativeHeaderRead ? { ...values } : values),
+      // A reused live read scope is not a stored row. A continuing XF310
+      // offer, by contrast, retains its own scope for CHECK/edit state.
+      values:
+        seededOnFault ?? (nativeHeaderRead || closedAggregateReadScope ? { ...values } : values),
       ...(Object.keys(displayValues).length ? { displayValues } : {}),
       ...(!preview ? { fieldStates: offeredStates(rules, readScope) } : {}),
       ...(!preview && ['XF100', 'XF110'].includes(fn.type)

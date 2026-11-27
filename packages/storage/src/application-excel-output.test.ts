@@ -25,12 +25,12 @@ import { inspectO09Xlsx } from '../../../tests/fixtures/o09-output-inspection';
 import { ProjectStore } from './index';
 import { excelWorkbook } from './excel-workbook';
 import { applicationExcelOutput } from './application-excel-output';
-const stores: { store: ProjectStore; path: string; id?: string; execution?: string }[] = [];
+const stores: { store: ProjectStore; path: string }[] = [];
 afterEach(async () => {
-  for (const entry of stores.splice(0)) {
-    if (entry.id && entry.execution)
-      await entry.store.cancelExecution(entry.id, entry.execution, 'owner');
-    rmSync(entry.path, { recursive: true, force: true });
+  for (const { store, path } of stores.splice(0)) {
+    // Canceling one run does not dispose its Session's workspace connection.
+    await store.closeExecutions();
+    rmSync(path, { recursive: true, force: true });
   }
 });
 type OutputFixture = Omit<ReturnType<typeof excelOutputFixture>, 'definition'> & {
@@ -48,8 +48,7 @@ async function setup(
   configure?.(m);
   const store = new ProjectStore(path);
   if (workspaceRoots) store.enableSessionWorkspaceRoots();
-  const cleanup = { store, path, id: '', execution: '' };
-  stores.push(cleanup);
+  stores.push({ store, path });
   const id = store.create({ name: prefix }).id;
   store.saveApplication(id, 0, m.definition);
   store.applyApplication(id, 1, m.document.id);
@@ -64,8 +63,6 @@ async function setup(
     { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
     'owner',
   );
-  cleanup.id = id;
-  cleanup.execution = state.id;
   if (type === 'XF100') store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
   const output = (input = {}) =>
     store.outputExecutionExcel(
@@ -182,8 +179,7 @@ test.each(['XF100', 'XF200', 'XF300', 'XF310', 'XF110'])(
 test('RV-KUBUN-03 XLSX record output resolves NBSP-wrapped KUBUN codes and saves the selected value', async () => {
   const path = mkdtempSync(join(tmpdir(), 'xtea-excel-'));
   const store = new ProjectStore(path);
-  const cleanup = { store, path, id: '', execution: '' };
-  stores.push(cleanup);
+  stores.push({ store, path });
   const model: OutputFixture = excelOutputFixture('KubunNbsp', 'XF200');
   const codes = newTable('KubunNbsp_Codes', '区分');
   codes.fields = [
@@ -214,7 +210,6 @@ test('RV-KUBUN-03 XLSX record output resolves NBSP-wrapped KUBUN codes and saves
   const id = store.create({ name: 'KubunNbsp' }).id;
   store.saveApplication(id, 0, model.definition);
   store.applyApplication(id, 1, model.document.id);
-  cleanup.id = id;
   // Seed the candidates before the business records. The original reads them
   // through getValueOf + String.trim (XF100:3263): Java trim keeps the NBSPs, so
   // the two codes stay distinct; under the old JavaScript trim they collapsed
@@ -235,7 +230,6 @@ test('RV-KUBUN-03 XLSX record output resolves NBSP-wrapped KUBUN codes and saves
     { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
     'owner',
   );
-  cleanup.execution = state.id;
   const output = (input = {}) =>
     store.outputExecutionExcel(
       id,
@@ -744,8 +738,7 @@ test.each([false, true])(
     const path = mkdtempSync(join(tmpdir(), 'xtea-excel-native-')),
       store = new ProjectStore(path),
       id = store.create({ name: 'native' }).id;
-    const cleanup = { path, store, id, execution: '' };
-    stores.push(cleanup);
+    stores.push({ path, store });
     store.saveApplication(id, 0, definition);
     store.applyApplication(id, 1, definition.documents[0]!.id);
     for (const CODE of ['0001', '0002'])
@@ -759,7 +752,6 @@ test.each([false, true])(
       { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
       'owner',
     );
-    cleanup.execution = state.id;
     store.queryExecution(id, state.id, state.pending!.stepId, {}, 'owner');
     const output = store.outputExecutionExcel(
       id,

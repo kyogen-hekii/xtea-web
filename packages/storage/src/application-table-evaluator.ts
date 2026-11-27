@@ -1193,11 +1193,20 @@ export class TableEvaluators {
               offset: 0,
             })
           : -1;
-      const writeKey = keyCondition(table, this.key(table, values));
-      const recordRejection = () =>
-        withWorkspaceReadDependency(this.db, table, ' WHERE ' + writeKey.sql, writeKey.params, () =>
-          this.withGeneratedStatementTurn(reject),
+      const recordRejection = () => {
+        // Like the duplicate SELECT, the dependency binds the full VARCHAR
+        // key. Re-validating it against the write width would throw instead
+        // of delivering the already classified SQL rejection.
+        const lookup = evaluatorLookupTable(table, values);
+        const writeKey = keyCondition(lookup, this.key(table, values));
+        return withWorkspaceReadDependency(
+          this.db,
+          table,
+          ' WHERE ' + writeKey.sql,
+          writeKey.params,
+          () => this.withGeneratedStatementTurn(reject),
         );
+      };
       const count =
         operation.mode === 'coordinated'
           ? withWorkspaceGeneratedWrite(
