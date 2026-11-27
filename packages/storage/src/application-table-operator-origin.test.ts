@@ -1509,7 +1509,7 @@ test('FIX-1124b 1a r4: duplicate CTE declarations keep the public unresolved dia
   }
 });
 
-test('FIX-1124b 1a: the construction classifier stays private after statement activation', () => {
+test('FIX-1124b 1a: construction classification and statement binding stay in admitted host lanes', () => {
   const f = authoredFixture();
   try {
     // Old guest entry: the public WITH still constructs and executes through
@@ -1526,7 +1526,8 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   } finally {
     f.db.close();
   }
-  // Only the explicitly registered private adapters may invoke the classifier.
+  // Stage 12 (design row 12 and §5 leakage checks) ships the registered
+  // workspace graph; it does not move classification into the legacy bridge.
   // Audit lexical regions too: the legacy ListInvocation and RuleExecution
   // bridges share these files and must not become consumers. Keep explicit
   // checkout-relative roots so a changed production module selects this scan.
@@ -1626,7 +1627,28 @@ test('FIX-1124b 1a: the construction classifier stays private after statement ac
   ] as const) {
     const source = readFileSync(fileURLToPath(new URL('./' + bridge, import.meta.url)), 'utf8');
     expect(source, bridge).toContain(entry);
-    if (bridge === 'application-rule-execution.ts') {
+    if (bridge === 'application-table-evaluator.ts') {
+      // Stage 12's direct XF200 Evaluator inherits the admitted owner's
+      // statement turn only under a coordinator use-right. Its legacy branch
+      // returns before binding and a mismatched existing policy is terminal.
+      const first = source.indexOf('  #withView<T>(');
+      const last = source.indexOf('    } catch (error) {\n      // The 1b', first);
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(last).toBeGreaterThan(first);
+      const coordinated = source.slice(first, last);
+      expect(coordinated).toMatch(
+        /if \(!binding\) return run\(\);[\s\S]*coordinator\.manual\(owner, \(db\) =>/,
+      );
+      expect(coordinated).toContain(
+        'if (this.bindStatementTurn && activeTurn && activeTurn !== this.statementTurn)',
+      );
+      expect(coordinated).toMatch(
+        /this\.bindStatementTurn && !activeTurn\s*\? bindOperatorStatementTurn\(db, this\.statementTurn!\)/,
+      );
+      expect(coordinated).toContain('unbind?.()');
+      expect(source.replace(coordinated, '')).not.toMatch(/\bbindOperatorStatementTurn\s*\(/);
+      expect(source.match(/\bbindOperatorStatementTurn\s*\(/g)).toHaveLength(1);
+    } else if (bridge === 'application-rule-execution.ts') {
       // Both registered fixed-view adapters bind the statement contract;
       // the ordinary RuleExecution and withRules paths still cannot bind it.
       const binding = /\bbindOperatorStatementTurn\s*\(/g;

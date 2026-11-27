@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -28,6 +28,7 @@ import { executeTableOperator, type OperatorRequest } from './application-table-
 import { isTerminalHostError, StorageError } from './errors';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { openDatabase } from './sqlite';
+import { putWorkspaceFile, workspaceInventory } from './workspace-files';
 
 const log = 'S7_LOG';
 const record = 'S7_PROJECT_EDIT',
@@ -909,9 +910,50 @@ for (const imported of [false, true]) {
     },
   );
 
+  test.each(['numbering', 'file'] as const)(
+    '7c admitted %s uses its policy without settling parent SQL: ' + imported,
+    async (api) => {
+      const probe =
+        api === 'numbering'
+          ? `let reason;
+           try { session.getNextNumber('N'); } catch (error) { reason=String(error.message); }
+           if (reason !== 'NumberingTableの定義を確認してください。') throw Error('wrong numbering response: ' + reason);`
+          : `const sessionFromOwner=instance.getSession();
+           if (sessionFromOwner.existsFile('admitted.txt') !== true ||
+               sessionFromOwner.existsFile('missing.txt') !== false ||
+               sessionFromOwner.existsFile('../admitted.txt') !== false) throw Error('wrong file response');`;
+      const f = fixture(imported, 'record', `${a}${probe}${b}${trace('continued')}`);
+      try {
+        const path = f.db.location()!;
+        if (api === 'file') putWorkspaceFile(path, 0, 'admitted.txt', 'eA==');
+        const files = api === 'file' ? workspaceInventory(path) : undefined;
+        const parent = f.own();
+        f.write(parent, 3, 'P');
+        f.commit(parent, 'P');
+        const durable = f.committed();
+        expect(
+          f.store.applicationReadOnOwner(f.id, f.authority(parent), f.request('record')),
+        ).toMatchObject({ kind: 'read', diagnostics: [] });
+        expect(f.session.attributes.trace).toBe('continued');
+        expect(f.pending().rows).toEqual([
+          { ID: 1, NOTE: 'A' },
+          { ID: 3, NOTE: 'P' },
+          { ID: 4, NOTE: 'B' },
+        ]);
+        expect(f.committed()).toEqual(durable);
+        expect(f.port.calls).toEqual(['commit', 'rebase']);
+        expect(f.commit(parent, 'authorized parent')).toMatchObject({ auditRows: 3 });
+        expect(f.committed()).toEqual(f.pending());
+        expect(existsSync(path + '.numbers')).toBe(false);
+        if (files) expect(workspaceInventory(path)).toEqual(files);
+        f.authority().coordinator.retire(parent);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
   test.each([
-    ['numbering', "session.getNextNumber('N')"],
-    ['file', "instance.getSession().existsFile('denied')"],
     ['Session TableOperator', `session.createTableOperator('Select','${log}')`],
     ['refer cache', "instance.getReferOperator('SELECT ID FROM S7_LOG')"],
   ])(

@@ -42,8 +42,28 @@ function open(path: string) {
 
 test('ProjectStore keeps recovery-capable project opens behind its ownership helper', () => {
   const source = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
+  const region = (start: string, end: string) => {
+    const first = source.indexOf(start);
+    const last = source.indexOf(end, first);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(last).toBeGreaterThan(first);
+    return source.slice(first, last);
+  };
+  const opener = region('  private openProjectDatabase(', '  private invalidatePersistedListings(');
+  const borrowed = region(
+    '  private bindWorkspaceHostFeedback(',
+    '  private recordStatementNotice(',
+  );
+  expect(opener).toMatch(
+    /openDatabase\(file, false, \(db\) => \{\s*bindHostProject\(db, this\.hostAccess, id\);\s*bindPersistentDataScope\(db, scope\);/,
+  );
+  expect(opener).toContain('registerPersistentDataScope(file, scope)');
+  // The switched feedback adapter binds the already borrowed view; it does not open a DB.
+  expect(borrowed).toContain('bindHostProject(view, this.hostAccess, project)');
+  expect(borrowed).not.toMatch(/\b(?:openDatabase\s*\(|new\s+DatabaseSync\s*\()/);
   expect(source.match(/\bopenDatabase\s*\(/g)).toHaveLength(1);
-  expect(source.match(/\bbindHostProject\s*\(/g)).toHaveLength(1);
+  expect(source.match(/\bbindHostProject\s*\(/g)).toHaveLength(2);
+  expect(source.replace(opener, '').replace(borrowed, '')).not.toMatch(/\bbindHostProject\s*\(/);
 });
 
 test('an older helper connection notifies every live store scope, including later registrations', () => {
