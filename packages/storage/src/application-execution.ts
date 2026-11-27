@@ -566,7 +566,7 @@ type BorrowedReturn = {
   caughtScriptError?: string;
   reportFault?: string;
   reportFaultOutputId?: string;
-  reportContinuationFault?: true;
+  reportFaultPath?: 'helper' | 'resumed-helper-without-return' | 'execute' | 'resumed-execute';
   aggregateSaved?: true;
   aggregateKey?: RecordValues;
 };
@@ -1530,7 +1530,11 @@ export class BorrowedXf000Execution {
         this.#options.parent,
       );
       this.#rootFinished = true;
-      if (result.reportContinuationFault && result.reportFault)
+      if (
+        (result.reportFaultPath === 'resumed-helper-without-return' ||
+          result.reportFaultPath === 'resumed-execute') &&
+        result.reportFault
+      )
         this.#emit({ kind: 'failed', error: new Error(result.reportFault) });
       else {
         const type = this.#options.document.functions.find(
@@ -4260,7 +4264,8 @@ export class BorrowedXf000Execution {
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let dispatchError: NativeFunctionDispatchError | undefined;
     let reportFault: string | undefined;
-    let reportContinuationFault: true | undefined;
+    let reportFaultPath: BorrowedReturn['reportFaultPath'];
+    let reportContinuationFault = false;
     const rules = new RuleExecution(
       db,
       document,
@@ -4293,15 +4298,21 @@ export class BorrowedXf000Execution {
           returnMap,
           reportFault,
           reportFaultOutputId: reportFault ? output?.id : undefined,
-          reportContinuationFault,
+          reportFaultPath,
           normalErrorReturn: returnMap.RETURN_CODE === '99',
         };
       };
       const signal = (error: Error, helper: boolean) => {
         reportFault ??= boundedConsoleText(error.message).text;
+        reportFaultPath = helper ? 'helper' : 'execute';
         if (error instanceof RuleScriptError && error.resumedRule) {
-          // End the suspended interactive collection, not the PDF assembly.
-          // The native helper caught the exception and returned to execute.
+          // XF290:138–159,665–713; XF390:179–199,1051–1056,1183–1219.
+          // A helper can finish a report with Map99 after its calling rule
+          // handled a child report return. End collection, not PDF assembly.
+          // A standalone resumed fault has no caller to handle that return.
+          if (!helper) reportFaultPath = 'resumed-execute';
+          else if (!error.receivedReportHelperReturn)
+            reportFaultPath = 'resumed-helper-without-return';
           reportContinuationFault = true;
           append(this.#logs, reportFault);
           append(this.#diagnostics, boundedConsoleText(error.message).text);
@@ -4330,12 +4341,22 @@ export class BorrowedXf000Execution {
               const insideWrite = rules.hasActiveEvaluatorWrite;
               if (insideWrite) this.#evaluatorChildDepth++;
               try {
-                return await this.#invoke(
+                const child = await this.#invoke(
                   String(args[0]),
                   () => readCallWireParameters(args[1]),
                   bound,
                   args[2] as MapTransfer,
                 );
+                // Like XF000:481–496, returning Map99 to the running caller is
+                // distinct from the call throwing. Only this rule turn can use
+                // the returned helper fault as part of its own native catch.
+                if (
+                  child.normalErrorReturn &&
+                  (child.reportFaultPath === 'helper' ||
+                    child.reportFaultPath === 'resumed-helper-without-return')
+                )
+                  rules.noteReportHelperReturn();
+                return child;
               } catch (error) {
                 if (!(error instanceof NativeFunctionDispatchError) || action !== 'call')
                   throw error;

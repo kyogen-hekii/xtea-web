@@ -39,6 +39,16 @@ Base `d4ba206b`, public switch OFF. IDs below are physical CSV lines (header at 
 
 `npm run check` and `git diff --check` passed with the force override removed. Public switch remains OFF.
 
+## RV01 parent-error follow-up
+
+| Change | Consumer | Evidence |
+| --- | --- | --- |
+| Distinguish a report helper's returned Map99 in the current rule from an escaping fault | XF290/XF390 retained report root and nested call; byte/diagnostic publication and retained Session receipts | Two RV01 `parentError` cases, full `argument-contracts`, option/checklist/report transaction controls, direct report/list/presentation consumers and the isolated frame-transaction run |
+
+A native report helper catch can return 99 with a rendered PDF (`XF290.java:138–159,665–713`; `XF390.java:179–199,1051–1056,1183–1219`). `XF000.java:481–496` distinguishes successful Map adoption from an exception escaping the call. The borrowed report dispatcher now tracks a returned helper Map99 in the current caller rule only. After a retained resume, a helper catch in that same caller can finish normally with Map99, its diagnostic and registered outputs. A standalone resumed fault, execute-level fault, or terminal host refusal does not gain this treatment. A later rule cannot inherit earlier handling. No fixture-specific selection or browser assertion change. New direct workspace-root controls cover all three report variants: a resumed fault without a returned report Map still fails, replays exactly, suppresses output and leaves only its earlier committed SQL/audit/versions.
+
+Focused browser: **2/2**. A contiguous full run hit a teardown `401` and cascaded after 127 passes. The complete default-host spec then passed **288/288** across three fresh-host shards (96 each, 288 distinct case IDs, one worker per run). Controls: **24/24** option/checklist/report transactions and **5/5** uncaught Evaluator reports. Direct unit consumers: **473/473** across five files, including `application-report-error-return` and all three new negative controls. The isolated frame-transaction retry completed: **195/195**, with four expected private guard probes. No browser or direct-consumer guard hits. Build, `npm run check`, and `git diff --check` passed. Logs: `.orchestration/s12f-reports/rv01-*`.
+
 ## Argument-contracts cutover verification
 
 | Change | Consumer | Evidence |
