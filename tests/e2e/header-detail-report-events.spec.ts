@@ -146,17 +146,38 @@ for (const reference of ['found', 'missing', 'nullable', 'late-failure'] as cons
     }
     const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     if (reference === 'late-failure') {
-      // XF390:188–201,493–532 / XF000:471–497: shared rollback and
-      // native99 return, followed by caller continuation; no report delivered.
+      // XF390.java:179–199,493–532,1051–1056: the block catch rewinds and
+      // returns 99 without closing PDF assembly. XF000:481–496 adopts that Map.
       expect(state.status).toBe('completed');
       expect(state.result.RETURN_CODE).toBe('99');
       expect(state.result.AFTER_REPORT).toBe(true);
       expect(state.logs.join('\n')).toContain('late resumed browser event');
-      expect(state.outputs ?? []).toEqual([]);
+      expect(state.outputs).toEqual([
+        expect.objectContaining({
+          id: state.result.OUTPUT_ID,
+          name: state.result.FILE_NAME,
+          mime: 'application/pdf',
+        }),
+      ]);
+      expect(state.result.FILE_NAME).toMatch(/^report-.+\.pdf$/);
       await expect(
         page.getByRole('alert').filter({ hasText: 'late resumed browser event' }),
       ).toBeVisible();
-      await expect(link).toHaveCount(0);
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute(
+        'href',
+        `${base}/execute/runs/${state.id}/outputs/${state.result.OUTPUT_ID}`,
+      );
+      const download = page.waitForEvent('download');
+      await link.click();
+      const pdf = await inspectPdf(readFileSync((await (await download).path())!));
+      for (const text of [
+        'H / Reference party / ' + f.headerAlpha,
+        'L1 / Reference party / ' + f.detailAlpha,
+        'L2 / Reference party / ' + f.detailAlpha,
+      ])
+        expect(spacedPdfText(pdf)).toContain(text);
+      expect(spacedPdfText(pdf)).not.toContain('N1 / Reference party');
       expect(raw()).toEqual(before);
     } else {
       expect(state.status, state.error).toBe('completed');

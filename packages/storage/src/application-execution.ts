@@ -1219,6 +1219,10 @@ export class BorrowedXf000Execution {
     return changed;
   }
 
+  errorDiagnostics() {
+    return this.#diagnostics.length ? [...this.#diagnostics] : undefined;
+  }
+
   processLogs(includeConsole = false) {
     const process = this.#logs;
     const console = includeConsole ? this.#archivedConsoleLines : [];
@@ -3129,7 +3133,7 @@ export class BorrowedXf000Execution {
     only00 = false,
     screen = '単票',
   ): BorrowedReturn {
-    using packet = rules.trustedExpression`((ending, preserve99, only00) => {
+    using packet = rules.retainedReturnExpression`((ending, preserve99, only00) => {
       const mapSlot = (key) => {
         const slot = __wireDescriptor(instance, key);
         if (!slot || !__wireHasOwn(slot, 'value') || !__isScriptMap(slot.value))

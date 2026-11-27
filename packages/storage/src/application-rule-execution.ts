@@ -2114,6 +2114,19 @@ export class RuleExecution {
   /** Host-only trusted expression sites, never user script text. Keep all actual
    * component evaluation, not cached state. String results are consumed by
    * stringResult, which holds the serialization boundary through extraction. */
+  /** Start a host-owned terminal Map transfer, not a new guest rule turn. */
+  retainedReturnExpression(parts: TemplateStringsArray, ...inputs: unknown[]) {
+    if (this.ruleBodyTurns || this.pendingHostControls || this.serializationTurns)
+      throw terminalHostError(new Error('Retained return transfer requires an idle rule VM.'));
+    const previous = this.deadline;
+    this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
+    try {
+      return this.trustedExpression(parts, ...inputs);
+    } finally {
+      this.deadline = previous;
+    }
+  }
+
   trustedExpression(parts: TemplateStringsArray, ...inputs: unknown[]) {
     if (!inputs.every((input) => this.literalInput(input)))
       return this.serialize(

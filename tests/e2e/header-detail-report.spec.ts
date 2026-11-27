@@ -43,14 +43,6 @@ test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference
         })
       ).ok(),
     ).toBe(true);
-    const seeded = await page.request.post(
-      base + '/execute/' + f.document.id + '_PartyEdit/records',
-      {
-        headers: recordSeedHeaders(),
-        data: { definitionRevision: 1, values: { CODE: 'P', LABEL: 'Main party' } },
-      },
-    );
-    expect(seeded.ok(), await seeded.text()).toBe(true);
     const source = join(temporary, 'source.sqlite');
     const writer = new DatabaseSync(source);
     writer.exec(`CREATE TABLE source_header(KEY TEXT NOT NULL PRIMARY KEY,TITLE TEXT,LOOKUP TEXT,PRIVATE TEXT);
@@ -123,6 +115,16 @@ test('I04 XF390 downloads a PDF with snapshot header/detail and a main reference
     } finally {
       db.close();
     }
+    // A Session workspace captures the applied definition and bindings on
+    // first use. Finish the synthetic migration before seeding through it.
+    const seeded = await page.request.post(
+      base + '/execute/' + f.document.id + '_PartyEdit/records',
+      {
+        headers: recordSeedHeaders(),
+        data: { definitionRevision: 1, values: { CODE: 'P', LABEL: 'Main party' } },
+      },
+    );
+    expect(seeded.ok(), await seeded.text()).toBe(true);
     const bytes = readFileSync(snapshot);
     await page.goto('/#/projects/' + project.id + '/run');
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();

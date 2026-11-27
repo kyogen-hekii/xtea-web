@@ -1048,6 +1048,7 @@ export class WorkspaceExecution {
         console,
         suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
         logs: this.#run.processLogs(true),
+        errorDiagnostics: this.#run.errorDiagnostics(),
       },
       !deferNotify,
     );
