@@ -29,12 +29,15 @@ test.each([
   ['scan-yield-cancel', 'owner'],
   ['scan-wait-cancel', 'owner'],
   ['script-wait-cancel', 'owner'],
+  ['prompt-wait-cancel', 'owner'],
+  ['post-commit-cancel', 'owner'],
   ['prompt', 'owner'],
   ['prompt', 'runtime'],
   ['list', 'owner'],
   ['list', 'runtime'],
   ['conflict', 'owner'],
   ['conflict', 'runtime'],
+  ['conflict-delete', 'owner'],
   ['epoch', 'owner'],
   ['epoch', 'runtime'],
   ['timer', 'owner'],
@@ -171,7 +174,9 @@ test.each([
           if(op.execute()!==1)throw Error('tick UPDATE');
           instance.commit();
         }`;
-      if (action === 'prompt')
+      const promptCancel = action === 'prompt-wait-cancel';
+      const prompt = action === 'prompt' || promptCancel;
+      if (prompt)
         f.edit.fields.find(({ source }) => source === f.header.id + '.TITLE')!.options +=
           `,PROMPT_CALL(${f.child.id}),PROMPT_CALL_TO_GET(TITLE),PROMPT_CALL_TO_GET_TO(${f.header.id}.TITLE)`;
       f.detail.scripts.push({
@@ -187,7 +192,26 @@ test.each([
       }`,
       });
       const scanCancel = action === 'scan-yield-cancel' || action === 'scan-wait-cancel';
-      const attachedCancel = scanCancel || action === 'script-wait-cancel';
+      const postCommit = action === 'post-commit-cancel';
+      const attachedCancel =
+        scanCancel || action === 'script-wait-cancel' || promptCancel || postCommit;
+      const cancelConflict = action === 'conflict-delete';
+      const conflict = action === 'conflict' || cancelConflict;
+      const probe = cancelConflict ? newFunction('READ_PENDING', f.dictionary, 'XF000') : undefined;
+      if (probe) {
+        probe.scripts = [
+          {
+            ...f.child.scripts[0]!,
+            text: `
+          const op=instance.createTableOperator('Select','${lookup}');
+          op.addKeyValue('STATE','Y');
+          if(!op.next()) throw Error('missing lookup row');
+          instance.returnMap.put('DESCRIPTION',op.getValueOf('DESCRIPTION'));
+        `,
+          },
+        ];
+        f.document.functions.push(probe);
+      }
       if (attachedCancel) {
         const write = (key: string, text: string) => `{
           const op=instance.createTableOperator('Update','${lookup}');
@@ -198,6 +222,7 @@ test.each([
           if(mode==='checkpoint'){ ${write('C', 'committed')} instance.commit(); }
           else if(mode==='parent'){ ${write('P', 'parent pending')} }
           else {
+            ${postCommit ? `${write('Y', 'child checkpoint')} instance.commit();` : ''}
             ${write('Y', 'child pending')}
             const dialog=session.getOptionDialog(); dialog.addOption('Continue'); dialog.request('child wait');
           }`;
@@ -496,18 +521,17 @@ test.each([
         expect(response.status, await response.clone().text()).toBe(200);
         intent = await response.json();
       }
-      const start =
-        action !== 'prompt'
-          ? { action: 'call', button: 0, draft }
-          : { action, source: f.header.id + '.TITLE', frameId: offer.frameId, draft };
+      const start = prompt
+        ? { action: 'prompt', source: f.header.id + '.TITLE', frameId: offer.frameId, draft }
+        : { action: 'call', button: 0, draft };
       const startAttempt = randomUUID();
-      if (action === 'conflict') db.exec(`UPDATE ${physical(lookup)} SET DESCRIPTION='peer'`);
+      if (conflict) db.exec(`UPDATE ${physical(lookup)} SET DESCRIPTION='peer'`);
       const request = await operation(
         start,
         startAttempt,
         intent && { 'x-xtea-detached-request': intent.attemptId },
       );
-      expect(request.status, await request.clone().text()).toBe(action === 'conflict' ? 409 : 200);
+      expect(request.status, await request.clone().text()).toBe(conflict ? 409 : 200);
       if (report) {
         const { child } = await request.json();
         expect(child, JSON.stringify(child)).toMatchObject({
@@ -531,11 +555,17 @@ test.each([
       }
       if (attachedCancel) {
         const { child } = await request.json();
+        const childCommits = postCommit ? 1 : 0;
         expect(child).toMatchObject({
           status: 'waiting',
-          commits: 0,
+          commits: childCommits,
           pending: { dialog: { kind: scanCancel ? 'headerRead' : 'option' } },
         });
+        expect(before).toHaveLength(1);
+        const childReceipts = receipts();
+        expect(childReceipts).toEqual(
+          postCommit ? [...before, expect.objectContaining({ id: expect.any(String) })] : before,
+        );
         const runPath = 'runs/' + child.id;
         const cancel = () => app.request(base + runPath, { method: 'DELETE', headers, body: '{}' });
         let stopped: Response;
@@ -573,19 +603,18 @@ test.each([
         expect(stopped.status, await stopped.clone().text()).toBe(200);
         expect(await stopped.json()).toMatchObject({
           status: 'cancelled',
-          commits: 0,
+          commits: childCommits,
           ...(scanCancel && { logs: expect.arrayContaining(['pending scan write ran']) }),
         });
         const lookupRows = () =>
           db.prepare(`SELECT STATE,DESCRIPTION FROM ${physical(lookup)} ORDER BY STATE`).all();
         const initial = [
           { STATE: 'C', DESCRIPTION: 'committed' },
-          { STATE: 'P', DESCRIPTION: 'old parent' },
-          { STATE: 'Y', DESCRIPTION: 'seed' },
+          { STATE: 'P', DESCRIPTION: postCommit ? 'parent pending' : 'old parent' },
+          { STATE: 'Y', DESCRIPTION: postCommit ? 'child checkpoint' : 'seed' },
         ];
         expect(lookupRows()).toEqual(initial);
-        expect(before).toHaveLength(1);
-        expect(receipts()).toEqual(before);
+        expect(receipts()).toEqual(childReceipts);
         const finished = await operation({ action: 'finish', executionId: child.id });
         expect(finished.status, await finished.clone().text()).toBe(200);
         expect(await finished.json()).toMatchObject({ draft });
@@ -598,7 +627,7 @@ test.each([
           initial[2],
         ]);
         expect(receipts()).toEqual([
-          ...before,
+          ...childReceipts,
           expect.objectContaining({ id: expect.any(String) }),
         ]);
         return;
@@ -942,7 +971,7 @@ test.each([
         expect(receipts()).toHaveLength(before.length + 1);
         return;
       }
-      if (action === 'conflict') {
+      if (conflict) {
         const blocked = await request.json();
         expect(blocked).toEqual({
           child: expect.objectContaining({
@@ -955,6 +984,45 @@ test.each([
         if (role === 'owner')
           expect(await (await operation(start, startAttempt)).json()).toEqual(blocked);
         const child = blocked.child;
+        if (cancelConflict) {
+          const sessionId = opened.headers.get('x-xtea-session-id');
+          expect(sessionId).toBeTruthy();
+          const retired = await app.request(base + 'runs/' + child.id, {
+            method: 'DELETE',
+            headers,
+            body: '{}',
+          });
+          expect(retired.status, await retired.clone().text()).toBe(200);
+          const retiredState = await retired.json();
+          expect(retiredState).toMatchObject({ status: 'cancelled', commits: 0 });
+          expect(retiredState.checkpointConflict).toBeUndefined();
+          const finished = await operation({ action: 'finish', executionId: child.id });
+          expect(finished.status, await finished.clone().text()).toBe(200);
+          expect(await finished.json()).toMatchObject({ draft });
+          expect(
+            await (
+              await send('runs/' + child.id + '/checkpoint/retry', {
+                checkpointId: child.checkpointConflict.checkpointId,
+                retryId: randomUUID(),
+              })
+            ).status,
+          ).toBe(409);
+          const observed = await send(probe!.id + '/start', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: {},
+          });
+          expect(observed.status, await observed.clone().text()).toBe(200);
+          expect(observed.headers.get('x-xtea-session-id')).toBe(sessionId);
+          expect(await observed.json()).toMatchObject({
+            status: 'completed',
+            commits: 0,
+            result: { DESCRIPTION: 'durable child' },
+          });
+          expect(rows()).toEqual([{ DESCRIPTION: 'peer' }]);
+          expect(receipts()).toEqual(before);
+          return;
+        }
         const retry = {
           checkpointId: child.checkpointConflict.checkpointId,
           retryId: randomUUID(),

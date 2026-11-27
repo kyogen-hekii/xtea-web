@@ -127,3 +127,11 @@ Audit: `ProjectStore.startChild` is the only host path that registers a distinct
 The gap predated cooperative scanning: on `fe3c6a9f`, cancelling either the XF300 additional-read offer or the XF000 option dialog retired the aggregate parent's borrow, so row-add finish returned 409. Ending the Session without finishing still published the cancelled child's write in both cases. The active Read All cancel returned the parent borrow, but also leaked the child's write at Session End. All three scenarios passed with the fix.
 
 Verification: **4/4** focused cases and **418/418** in eight direct unit files (`--maxWorkers=2`), including the owner/runtime row-add matrix and existing root XF300 cancel and releaseBusy cases. No ordinary guard events; four deliberate Session TableOperator and retained CHECK child refusals. `npm run check` and `git diff --check` passed. No Playwright or gate run.
+
+### S12M-03 — retain pending work when retiring a conflict
+
+| Review fix | Consumers / invariant | Direct tests |
+| --- | --- | --- |
+| Retire a parked checkpoint in return mode, not abandon mode. The coordinator releases every retired scope, root or attached, without rollback (RV-21). | Conflict DELETE returns the borrow without retrying, rewinding, or publishing. Ordinary abandon still rolls back the cancellable scope against its current epoch. | `workspace-aggregate-addition.test.ts`: conflict DELETE followed by a same-Session read, stale retry refusal, unchanged independent rows and receipts; ordinary `PROMPT_CALL` DELETE and post-checkpoint DELETE followed by Session End. `auth-evidence.test.ts`: root conflict retirement. |
+
+On `cc5c0bf7`, the conflict DELETE test read `seed` instead of the child's pending update from the same Session. With the fix, all **276** tests in four direct files and all **8** selected root conflict/W6 tests passed (`--maxWorkers=2`). No ordinary guard events; only the existing deliberate Session TableOperator and retained CHECK child refusals. `npm run check` and `git diff --check` passed. No Playwright or gate run.

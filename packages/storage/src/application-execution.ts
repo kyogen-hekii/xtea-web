@@ -1090,7 +1090,6 @@ export class BorrowedXf000Execution {
   readonly #consoleTasks = new Set<Promise<void>>();
   #retiringConsoles = false;
   #retiredCheckpoint?: TransactionOwner;
-  #returningCheckpoint = false;
   #consoleReplies = new Map<
     BorrowedConsoleOffer,
     { action: BorrowedTimerAction; result: Promise<BorrowedDelivery> }
@@ -2115,8 +2114,8 @@ export class BorrowedXf000Execution {
   #openCancellationScope(frame: BorrowedFrame, purpose: string) {
     const { coordinator } = this.#options;
     const timerSnapshot = this.#captureTimerWrites(frame);
-    const preserveRootWork = () =>
-      this.#parkedHeaderReads.has(frame.owner) || this.#returningCheckpoint;
+    const preserveDisplayedRoot = () =>
+      purpose === 'root_execution' && this.#parkedHeaderReads.has(frame.owner);
     let opened: ReturnType<typeof coordinator.openScope>;
     try {
       opened = coordinator.openScope(frame.owner, (view) => {
@@ -2148,9 +2147,8 @@ export class BorrowedXf000Execution {
             this.#settleTimerWriteSnapshot(timerSnapshot, true);
           },
           get abortOnRetire() {
-            // A parked checkpoint retains pre-checkpoint work for the Session
-            // (RV-21). The root savepoint is for cancelling an unfinished edit.
-            return purpose !== 'root_execution' || !preserveRootWork() ? true : undefined;
+            // Retiring a displayed root header is not a second XF300 rewind.
+            return preserveDisplayedRoot() ? undefined : true;
           },
         };
       });
@@ -2179,15 +2177,10 @@ export class BorrowedXf000Execution {
   }
 
   #retireCheckpointFrame(frame: BorrowedFrame) {
-    // Return the off-turn stack and its scopes without settling its SQL. Fence
-    // the VM even if disposal fails; QuickJS does not preserve error identity.
+    // RV-21: release all scopes being retired, without aborting pending SQL.
+    // Fence the VM even if disposal fails; QuickJS does not preserve error identity.
     this.#retiredCheckpoint = frame.owner;
-    this.#returningCheckpoint = true;
-    try {
-      this.#returnBorrow(frame, true);
-    } finally {
-      this.#returningCheckpoint = false;
-    }
+    this.#returnBorrow(frame);
   }
 
   #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
