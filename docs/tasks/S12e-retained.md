@@ -9,12 +9,12 @@ reproductions, then removed before final checks; it is absent from the worktree.
 
 ## Authoritative current status — bounded assigned-row recheck
 
-The current unique assigned-row ledger is **162 IDs: 109 closed, 53 open**.
+The current unique assigned-row ledger is **162 IDs: 111 closed, 51 open**.
 The pushed `9102ac54` checkpoint began at 84 closed / 78 open. I reran exactly
 those 78 then-open IDs from the ledger and CSV; 27 passed and 51 failed. The
-additional two rows 381–382 are open again because the local retained-notice
-marker change fails one of their ON/OFF variants. Older checkpoint totals and
-the detailed ledger below are historical, not a second current count.
+two BYTEA rows 381–382 were subsequently rechecked and closed in both switch
+modes. Older checkpoint totals and the detailed ledger below are historical,
+not a second current count.
 This run used tree `9102ac54`; it preceded the newly fetched remote commits
 `372a37a6` and `a6a94c6b`, whose retained-CHECK changes are not included in
 these results.
@@ -34,18 +34,33 @@ The 27 recheck passes are rows 165–166, 168–170, 193–201, 262, 344, 346–
 are rows 63, 105, 156, 158–159, 161–162, 261, 292–294, 305–307, 343, 359,
 362, 376–377, 385, 420–435, 437, 441, 632, 640, 643–644, 646–648, 657–658,
 661, 663, and 700–701, with exact first failures recorded in the group logs
-and the handoff report. The current open set adds rows 381–382 to that list. The ledger and
-group file both contain 78 original open IDs; neither includes row 167, so no
-closure or assignment is inferred for it.
+and the handoff report. These 51 failures are the current open set. The ledger
+and group file both contain 78 original open IDs; neither includes row 167, so
+no closure or assignment is inferred for it.
 
-Rows 381–382 currently remain open. On the local retained-only marker build,
-the Web BYTEA case passes ON but fails OFF at its success-notice assertion; the
-imported case passes OFF but fails ON at the same assertion. The direct
-`ScriptLauncher` consumer suites and source review are recorded below; this
-indicates the marker is not yet a finished checkpoint and the exact returned
-marker for the imported case was not captured. No notice assertion was changed.
-The marker implementation itself remains uncommitted WIP and is excluded from
-the recheck-record/fresh-tab checkpoint.
+Rows 381–382 are now closed. The accepted-save POST response for ON/imported
+was HTTP 200, `status: completed`, `result.RETURN_CODE: "20"`, and
+`aggregateSaved: true`; the temporary diagnostic build also carried the
+experimental `retainedAggregateSaved` marker. OFF/Web returned the same
+completed code-20 save with `aggregateSaved: true` and no retained marker. The
+`.success-notice` immediately rendered the expected
+`見出しと明細をまとめて保存しました。` text under a `.function-runtime` root;
+the owning component in this project XF310 path is `OrdinaryAggregateLauncher`,
+not the standalone `ScriptLauncher` terminal notice. A subsequent automatic
+`POST /execute/BinaryAggregate_BATCH/start` returned `completed` with
+`RETURN_CODE: "99"`; that non-save completion clears the parent's message
+before the delayed assertion. This proves the failure was a race with the
+follow-up run, not a missing accepted-save marker or wrong accepted-save text.
+The final code does not add the experimental public marker. The test now arms
+the accepted-save response and the same notice visibility check before the
+save click, then keeps the existing `toBeVisible()` and persistence assertions
+unchanged.
+
+Final unchanged BYTEA assertions: **2/2 ON, 2/2 OFF**, each with
+`--workers=1`; per-run guard recorder: **0 events, 0 invalid lines**. Trace
+logs: `.orchestration/s12e-retained/notice-followup-on-imported.log` and
+`notice-followup-off-web.log`; final runs:
+`bytea-notice-final-on.log` and `bytea-notice-final-off.log`.
 
 Rows 280–281 remain closed on their unchanged assertions at merged tip
 `d16e8346`; focused continuation ON passed 2/2, and both target cases pass in
@@ -215,39 +230,26 @@ and `b6f699e1-bee2-4024-9111-475d0e0bea44` / `113d08b6-3e51-4431-aea0-ce3d6dee03
 
 The forced-ON rejected-save oracle requires exactly four pre-save CHECK commits
 and equality after rejection; OFF still requires `commits: 0`. Both paths retain
-the no-saved-aggregate and unchanged-data assertions. The earlier imported
-failure followed a completed code-20 reply with `aggregateSaved`; `ScriptLauncher`
-rendered terminal success via `listChildMessage`, which maps code 20 to a generic
-update message. Source review showed `aggregateSaved` is **not** workspace-only:
-when the host switch is OFF, `ProjectStore.startExecution` falls through to
-`ScriptExecution` (`packages/storage/src/index.ts:2421,2581–2604`), and an
-ordinary root XF310 SAVE sets `state.aggregateSaved`
-(`packages/storage/src/application-execution.ts:10585`). Therefore the new
-notice is keyed only by `retainedAggregateSaved`, which `WorkspaceExecution`
-projects on its terminal result
-(`packages/storage/src/application-workspace-execution.ts:1032–1035`); the
-runtime DTO accepts that marker in
-`apps/server/src/runtime-execution-presentation.ts:829`. `ScriptLauncher` leaves
-ordinary `aggregateSaved` states on their existing `listChildMessage` path. Its
-focused test covers ordinary fallback versus retained marker, 21/21
-(`ScriptLauncher-runtime-scope.test.tsx`). The marker-build aggregate E2E is
-only 1/2 ON and 1/2 OFF: Web passes ON/fails OFF; imported passes OFF/fails ON.
-Both first fail at the success-notice assertion in
-`native-binary-aggregate.spec.ts:259`. These results reopen rows 381–382. The
-exact returned marker for the imported case was not captured. The earlier
-`notice-fix-bytea-on.log` and `notice-fix-bytea-off.log` are historical evidence
-from before the retained-only marker change, not current validation.
+the no-saved-aggregate and unchanged-data assertions. Source review showed
+`aggregateSaved` is not workspace-only: with the host switch OFF,
+`ProjectStore.startExecution` falls through to `ScriptExecution`
+(`packages/storage/src/index.ts:2421,2581–2604`), and ordinary root XF310 SAVE
+sets the flag (`packages/storage/src/application-execution.ts:10585`). The
+BYTEA notice is rendered by `OrdinaryAggregateLauncher`, whose `onFinished`
+handler keys the existing notice on `aggregateSaved`
+(`apps/web/src/OrdinaryAggregateLauncher.tsx:102–114`). No additional
+presentation flag was retained. The earlier local `ScriptLauncher` marker
+experiment did not affect this E2E path and was removed after the trace.
 
-The direct `ScriptLauncher` consumers are `ApplicationRunner`,
+The direct consumers of `ScriptLauncher` include `ApplicationRunner`,
 `RuntimeApplicationRunner` (three call sites), `AggregateRowAdditions`,
 `FunctionPrompt`, `OrdinaryAggregateLauncher`, `RecordForm`, and
-`OrdinaryHeaderLauncher`. Available affected OFF suites passed: the three
-direct-consumer files 77/77; the six-file runtime/list/prompt set 80/80; the
-three-file request/bound-fetch/retirement set 12/12; and
-`ScriptLauncher-runtime-scope.test.tsx` 21/21. There are no
-dedicated `ApplicationRunner`, `OrdinaryAggregateLauncher`, `RecordForm`, or
-`OrdinaryHeaderLauncher` unit suites. The marker-build aggregate E2E user-flow
-checks are not fully passing as detailed above.
+`OrdinaryHeaderLauncher`. After removing the marker experiment, the six
+available runtime/list/prompt/aggregate/launcher suites passed **95/95** with
+no host override (`notice-final-direct-consumers.log`). There are no dedicated
+`ApplicationRunner`, `OrdinaryAggregateLauncher`, `RecordForm`, or
+`OrdinaryHeaderLauncher` unit suites; the unchanged BYTEA E2E covers the
+aggregate launcher in both host modes.
 
 The guard recorder positive control passed
 `application-owner-close.test.ts` 24/24 and recorded six real events; per-run
@@ -476,7 +478,7 @@ unchanged.
 
 | Change | Consumer | Test/evidence |
 | --- | --- | --- |
-| Show the aggregate-save terminal notice only for retained workspace completions while preserving the ordinary OFF fallback. | Ordinary `ScriptExecution` can set `aggregateSaved`; `WorkspaceExecution` projects `retainedAggregateSaved`; `ScriptLauncher` uses the retained marker. Direct consumers: `ApplicationRunner`, `RuntimeApplicationRunner` (3), `AggregateRowAdditions`, `FunctionPrompt`, `OrdinaryAggregateLauncher`, `RecordForm`, and `OrdinaryHeaderLauncher`. | Marker/fallback unit coverage 21/21; available direct-consumer OFF suites 77/77, 80/80, and 12/12. BYTEA E2E is 1/2 in each mode (Web fails OFF; imported fails ON), so rows 381–382 remain open. |
+| Synchronize the accepted-save BYTEA notice assertion with the accepted reply and transient rendered notice. | `OrdinaryAggregateLauncher` owns the `.success-notice` in this XF310 flow; its completion handler automatically starts the next execution, whose code-99 completion clears the message. The E2E now arms the response and visibility wait before the unchanged assertion. | Full `native-binary-aggregate.spec.ts`: 2/2 forced ON and 2/2 OFF; guard recorder 0 events / 0 invalid lines in each run. Selected direct-consumer suites: 95/95. No product code or public presentation field changed. |
 | Superseded: the earlier raw-value fingerprint for retained CHECK selection. | The first implementation captured `aggregateCheckSelectionFingerprint`; it has been removed. Row 424 replaces it with key-set comparison because raw lookup/filter values are not selection identity. | Historical evidence remains in the logs referenced below: the earlier design fixed the hidden-row false conflict but later reproduced false conflicts for in-range value changes and a missed newly-excluded offered row. The current evidence and validation are in row 424. |
 | QueryPage review item — unconfirmed / escalated, not closed. | The first-party `ReferencePicker` path dispatches `reference`; `WorkspaceExecution.queryPage` returns its registered `reference.page(query)` before the `#queryDispatch` / `deferAuto` path. `RuntimePresentationService.workspaceQuery` permits `referenceId` only for XF200. Non-reference `FunctionPrompt` searches use `/reply` with `selectionQuery`. | The one-row browser probe reached a one-record `/query` response and a visible reference option, then observed a reply carrying `selection` before its manual-click assertion. The setup did not establish the reply's source. The incomplete regression was removed per user triage; latest review omitted this item. It remains unconfirmed/escalated, with no production change or assigned-row closure. |
 | Rebase retained XF310 freshness only when the actual offered detail-key set remains unchanged after the owner's CHECK writes. | `AggregateFrame.captureRetainedCheckDetailKeys` and `rebaseCheckOwnerState` compare SQL candidate keys with the offered set. `aggregateSelectedDetailKeys` reuses `compileQuery.where`/parameters for physical predicates and the shared `compileQuery.selectionAt`/`selectEvaluatedSteps` filter/reflection order; `referenceKeyFields`, `referenceTable` and `compileReferencePredicate` resolve references, with the same target-PK fallback used by query compilation and `referenceSteps`. No rules are replayed. The opaque guard is limited to the actual header/detail table and current function AR/BR readers; virtual fields and nested reference sources also retain the stale fence. `referenceSteps` dispatches reference-alias phases on its current reader table/function; it does not dispatch scripts on the raw target table or other functions, so those are not guarded. | Impact consumers: `application-runtime.ts` `listRecordSteps`/`aggregateSelectedDetailKeys`; `application-frame-transactions.test.ts`, existing `application-aggregate-execution.test.ts`, and browser CHECK cases in `tests/e2e/check-list.spec.ts` / `tests/e2e/option-dialog.spec.ts`. Regressions cover hidden rows unchanged, empty `targetFields`, unchanged key sets after in-range SQL/reference value changes, newly excluded/included rows, unrelated header-function AR and BR, a non-dispatched reference-target AR rule, plus retained insert/delete, child rollback, self-save and independent concurrency. Focused: 10 passed; four containing/direct storage files: 240 passed. Forced-OFF and forced-ON builds completed with `extractionVerified: true`. Browser after build: OFF check-list and option-dialog 2/2; ON option-dialog 1/1, while ON check-list failed at the `Nested evaluator choices` locator because the flow was already showing `After evaluator mutation` (Beta was checked there); this same mismatch occurred in earlier ON attempts and its cause is unresolved. The rebase runs after interactive rule steps, so this failure is not attributed to this selection change. Both browser modes preloaded `tests/fixtures/owner-close-guard-recorder.mjs` through `NODE_OPTIONS` and observed zero `xtea.owner-close.unported` events (no log file). That fixture uses `XTEA_S12_GUARD_LOG` and logs event JSON including stack; the older custom `xtea-guard-recorder.cjs` uses `XTEA_GUARD_LOG` and a ready/event format without stack. |

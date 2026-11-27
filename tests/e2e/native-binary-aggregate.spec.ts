@@ -253,10 +253,17 @@ for (const imported of [false, true])
     await expect(editor.getByLabel('見出し添付の状態', { exact: true })).toHaveText('設定済み');
     await expect(row.getByLabel('行添付の状態', { exact: true })).toHaveText('設定済み');
     await editor.getByLabel('プロジェクト名', { exact: true }).fill('accepted');
+    const acceptedSave = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+        response.request().postDataJSON().action === 'save',
+    );
+    const successNotice = page.getByRole('status').filter({ hasText: 'まとめて保存しました' });
+    const noticeVisible = successNotice.waitFor({ state: 'visible' });
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-    await expect(
-      page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
-    ).toBeVisible();
+    await Promise.all([acceptedSave, noticeVisible]);
+    await expect(successNotice).toBeVisible();
     const after = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const table of [header, detail]) {
