@@ -1503,7 +1503,17 @@ export class BorrowedXf000Execution {
       this.#rootFinished = true;
       if (result.reportContinuationFault && result.reportFault)
         this.#emit({ kind: 'failed', error: new Error(result.reportFault) });
-      else this.#emit({ kind: 'returned', result });
+      else {
+        const type = this.#options.document.functions.find(
+          ({ id }) => id === this.functionId,
+        )?.type;
+        if (result.normalErrorReturn && type !== 'XF290' && type !== 'XF390') {
+          const durable = new Set(this.#receipts.flatMap(({ outputIds }) => outputIds));
+          for (const id of this.#reportOutputs.keys())
+            if (!durable.has(id)) this.#reportOutputs.delete(id);
+        }
+        this.#emit({ kind: 'returned', result });
+      }
     } catch (error) {
       this.#rootFinished = true;
       this.#emit({ kind: 'failed', error: this.#cleanupFailure ?? this.#terminal(error) });
@@ -1788,7 +1798,7 @@ export class BorrowedXf000Execution {
     try {
       const reply = await present({
         stepId,
-        dialog: structuredClone(dialog),
+        dialog: structuredClone(this.#withReportDiagnostic(dialog)),
         chooserNavigation: (key, folder, filter) => {
           if (admitted || dialog.kind !== 'input') return;
           const config = dialog.fields.find((field) => field.key === key)?.chooser;
@@ -1842,6 +1852,20 @@ export class BorrowedXf000Execution {
     return list;
   }
   #dialogAdmissions = 0;
+  readonly #reportDialogDiagnostics = new Set<string>();
+
+  #withReportDiagnostic<T extends ScriptDialog>(dialog: T): T {
+    if (!this.#reportDialogDiagnostics.size) return dialog;
+    const messages = [...this.#reportDialogDiagnostics].filter(
+      (text) => !dialog.message.includes(text),
+    );
+    this.#reportDialogDiagnostics.clear();
+    return {
+      ...dialog,
+      message: [dialog.message, ...messages].filter(Boolean).join('\n'),
+      messageSeverity: 'error',
+    };
+  }
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
@@ -3681,12 +3705,13 @@ export class BorrowedXf000Execution {
         admit: reference.admit,
       };
       let refusal: string | undefined;
+      const offered = this.#withReportDiagnostic(dialog);
       for (;;) {
         let reply: Awaited<ReturnType<typeof present>>;
         try {
           reply = await present({
             stepId,
-            dialog: structuredClone(dialog),
+            dialog: structuredClone(offered),
             refusal,
             ...(queryReference ? { reference: queryReference } : {}),
           });
@@ -4109,6 +4134,8 @@ export class BorrowedXf000Execution {
       },
       { coordinator, owner: frame.owner },
     );
+    const settleReport = this.#openCancellationScope(bound, 'report');
+    let keepReport = false;
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     let dispatchError: NativeFunctionDispatchError | undefined;
     let reportFault: string | undefined;
@@ -4161,6 +4188,13 @@ export class BorrowedXf000Execution {
           return;
         }
         if (helper) this.#rewind(bound);
+        else if (this.#options.dialog) {
+          // Execute-level native catches show a diagnostic outside the return
+          // Map. Deliver the actual error once on the caller's next dialog.
+          const diagnostic = boundedConsoleText(error.message).text;
+          append(this.#logs, diagnostic);
+          this.#reportDialogDiagnostics.add(diagnostic);
+        }
         rules.signalOwnerClose(close, { origin: 'native-catch', error });
       };
       let cancelled = false;
@@ -4249,6 +4283,7 @@ export class BorrowedXf000Execution {
         const maps = snapshot();
         if (!maps.normalErrorReturn && !this.#evaluatorChildDepth)
           await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
+        keepReport = !maps.normalErrorReturn;
         return maps;
       }
       const id = randomUUID(),
@@ -4370,12 +4405,20 @@ export class BorrowedXf000Execution {
             this.#reportOutputs.set(id, output);
         }
       } else this.#reportOutputs.set(id, output);
+      // A helper catch has already rewound at its own source boundary.
+      // Later blocks may still leave pending work; only ordinary authored
+      // 99 without a catch discards this report's child-local writes here.
+      keepReport = !maps.normalErrorReturn || close.lastSignal !== undefined;
       return maps;
     } finally {
       try {
         projection.close();
       } finally {
-        rules.close();
+        try {
+          rules.close();
+        } finally {
+          settleReport(!keepReport);
+        }
       }
     }
   }

@@ -132,6 +132,12 @@ test('RV05: ordinary XF310 borrowed CALL_TO_ADD child publishes downloadable PDF
     await page.request.post(base + '/execute/' + aggregate.id + '/aggregate', { data: key })
   ).json();
   const started = await page.request.post(base + '/execute/' + aggregate.id + '/aggregate/add', {
+    ...(snapshot.frameId && {
+      headers: {
+        'x-xtea-aggregate-owner': snapshot.frameId,
+        'x-xtea-aggregate-attempt': randomUUID(),
+      },
+    }),
     data: {
       action: 'call',
       key,
