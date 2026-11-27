@@ -519,6 +519,7 @@ export class TableEvaluators {
           execute(db, 'release', 'RELEASE ' + savepoint);
         },
         abortOnRetire: true,
+        ...(this.discardCheckOnlyScope && start.checkOnly && { checkpointProhibited: true }),
       };
     });
     if (opened.kind === 'terminal') return this.#scopeFault(opened);

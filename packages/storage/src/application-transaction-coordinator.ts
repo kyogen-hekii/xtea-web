@@ -51,6 +51,8 @@ export type TransactionScopeBinding<View> = Readonly<{
   abort: (view: View) => void;
   /** The host may abandon this cancellable edit without dispatching the guest. */
   abortOnRetire?: true;
+  /** Trial writes must not be published, including by a descendant owner. */
+  checkpointProhibited?: true;
 }>;
 /** Binding callbacks use the view supplied at invocation, not the use-right at registration. */
 type BindScope<View> = (view: View, epoch: WorkspaceEpoch) => TransactionScopeBinding<View>;
@@ -479,6 +481,11 @@ export class ApplicationTransactionCoordinator<
     )
       return refuse('unauthorized');
     if (turn.ending && !turn.endReceipt && authority.kind !== 'explicit-end')
+      return refuse('unauthorized');
+    if (
+      (authority.kind !== 'native-automatic' || authority.decision === 'commit') &&
+      turn.scopes.some(({ binding }) => binding.checkpointProhibited)
+    )
       return refuse('unauthorized');
     const outcome = this.#run(turn, () => {
       if (authority.kind === 'native-automatic') {

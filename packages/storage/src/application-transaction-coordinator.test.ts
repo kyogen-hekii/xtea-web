@@ -128,6 +128,33 @@ function bindings(label: string, trace: string[]) {
   };
 }
 
+test('a borrowed child cannot publish a discard-only ancestor scope', () => {
+  const { tx } = fixture();
+  const { owner: root } = kind(tx.borrow('XF110'), 'owned');
+  tx.manual(root, (view) => view.run(put('BU')));
+  const bind = bindings('evaluator_trial', []);
+  const { scope } = kind(
+    tx.openScope(root, (view, epoch) => ({
+      ...bind(view, epoch),
+      checkpointProhibited: true,
+    })),
+    'opened',
+  );
+  tx.manual(root, (view) => view.run(put('trial')));
+  const { owner: child } = kind(tx.borrow('XF300', root), 'owned');
+  for (const authority of [explicit, { kind: 'native-automatic', decision: 'commit' }] as const)
+    expect(tx.checkpoint(child, 'early', authority)).toEqual({
+      kind: 'refused',
+      reason: 'unauthorized',
+    });
+  kind(tx.retire(child), 'returned');
+  kind(tx.abortScope(root, scope), 'closed');
+  expect(
+    kind(tx.checkpoint(root, 'tail', { kind: 'native-automatic', decision: 'commit' }), 'committed')
+      .receipt,
+  ).toMatchObject({ changedRows: 1, auditRows: 1 });
+});
+
 // No definitions are dispatched in 2a. These are private host/adapter oracles;
 // the authored/imported owner paths and the real production adapter are later stages.
 test('two rewinds rebase nested logical scopes LIFO; only explicit prefixes survive, and attributes stay live', () => {
