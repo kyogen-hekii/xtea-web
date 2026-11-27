@@ -35,10 +35,10 @@ import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
 
-const switchedReportContracts = process.env.XTEA_S12_FORCE_HOST === '1';
-
-function reportDiagnostics(state: Pick<ExecutionState, 'logs' | 'errorDiagnostics'>) {
-  return (switchedReportContracts ? (state.errorDiagnostics ?? []) : state.logs).join('\n');
+// This spec uses the configured workspace host. W1h explicitly selects the
+// same mode on its isolated retry-authorized fixture.
+function reportDiagnostics(state: Pick<ExecutionState, 'errorDiagnostics'>) {
+  return (state.errorDiagnostics ?? []).join('\n');
 }
 
 async function reportOutputText(page: Page, base: string, state: ExecutionState, id: unknown) {
@@ -329,7 +329,7 @@ for (const kind of transactionReportKinds) {
               EMPTY: '',
               OBJECT: { value: 3 },
             });
-            if (switchedReportContracts && outcome === 'error') {
+            if (outcome === 'error') {
               expect(state.outputs).toHaveLength(1);
               const text = await reportOutputText(page, base, state, returned.OUTPUT_ID);
               expect(text).toContain('Map report bytes');
@@ -384,7 +384,7 @@ for (const kind of transactionReportKinds) {
             else expect(result.NULL_VALUE).toBeNull();
             if (outcome === 'cancel' && placement === 'header') {
               expect(result).not.toHaveProperty('FILE_NAME');
-              expect(switchedReportContracts ? (state.outputs ?? []) : state.outputs).toEqual([]);
+              expect(state.outputs ?? []).toEqual([]);
               expect(state.logs).toContain('report cancelled');
             } else {
               const losesName =
@@ -403,20 +403,18 @@ for (const kind of transactionReportKinds) {
               else if (losesName) expect(result).not.toHaveProperty('FILE_NAME');
               else expect(result.FILE_NAME).toMatch(/^report-.*\.pdf$/);
               expect(result.OUTPUT_ID).toEqual(expect.any(String));
-              if (switchedReportContracts || outcome !== 'string99' || invocation === 'session') {
-                expect(state.outputs).toHaveLength(1);
-                expect(state.outputs[0]).toMatchObject({
-                  id: result.OUTPUT_ID,
-                  ...(losesName || customName ? {} : { name: result.FILE_NAME }),
-                });
-                const pdf = await page.request.get(
-                  base + '/execute/runs/' + state.id + '/outputs/' + result.OUTPUT_ID,
-                );
-                expect(pdf.ok()).toBe(true);
-                const inspected = await inspectPdf(await pdf.body());
-                expect(inspected.text).toContain('Map report bytes');
-                if (placement === 'detail') expect(inspected.text).toContain('Map detail bytes');
-              } else expect(state.outputs).toEqual([]);
+              expect(state.outputs).toHaveLength(1);
+              expect(state.outputs[0]).toMatchObject({
+                id: result.OUTPUT_ID,
+                ...(losesName || customName ? {} : { name: result.FILE_NAME }),
+              });
+              const pdf = await page.request.get(
+                base + '/execute/runs/' + state.id + '/outputs/' + result.OUTPUT_ID,
+              );
+              expect(pdf.ok()).toBe(true);
+              const inspected = await inspectPdf(await pdf.body());
+              expect(inspected.text).toContain('Map report bytes');
+              if (placement === 'detail') expect(inspected.text).toContain('Map detail bytes');
             }
             expect(state.commits).toBe(outcome === 'string99' ? 0 : 1);
           } else {
@@ -524,29 +522,24 @@ for (const kind of transactionReportKinds) {
         NIL: null,
         OBJECT: { value: 2 },
       });
-      if (switchedReportContracts) {
-        // XF390.java:1179–1186 catches the BR failure without setting isClosing;
-        // execute :179–186 still browses its PDF and :594–599 puts FILE_NAME.
-        const { FILE_NAME, OUTPUT_ID } = state.result.FAILED_REPORT;
-        expect(FILE_NAME).toMatch(/^report-.*\.pdf$/);
-        expect(OUTPUT_ID).toEqual(expect.any(String));
-        expect(state.outputs).toContainEqual(
-          expect.objectContaining({ id: OUTPUT_ID, name: FILE_NAME }),
-        );
-        const failedPdf = await page.request.get(
-          base + '/execute/runs/' + state.id + '/outputs/' + OUTPUT_ID,
-        );
-        expect(failedPdf.status()).toBe(200);
-        expect(
-          Buffer.from(await failedPdf.body())
-            .subarray(0, 5)
-            .toString(),
-        ).toBe('%PDF-');
-        expect(state.outputs).toHaveLength(2);
-      } else {
-        expect(state.result.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
-        expect(state.outputs).toHaveLength(1);
-      }
+      // XF390.java:1179–1186 catches the BR failure without setting isClosing;
+      // execute :179–186 still browses its PDF and :594–599 puts FILE_NAME.
+      const { FILE_NAME, OUTPUT_ID } = state.result.FAILED_REPORT;
+      expect(FILE_NAME).toMatch(/^report-.*\.pdf$/);
+      expect(OUTPUT_ID).toEqual(expect.any(String));
+      expect(state.outputs).toContainEqual(
+        expect.objectContaining({ id: OUTPUT_ID, name: FILE_NAME }),
+      );
+      const failedPdf = await page.request.get(
+        base + '/execute/runs/' + state.id + '/outputs/' + OUTPUT_ID,
+      );
+      expect(failedPdf.status()).toBe(200);
+      expect(
+        Buffer.from(await failedPdf.body())
+          .subarray(0, 5)
+          .toString(),
+      ).toBe('%PDF-');
+      expect(state.outputs).toHaveLength(2);
       expect(state.commits).toBe(1);
       await settled(page);
       expect(rows()).toEqual(before);
@@ -710,16 +703,14 @@ for (const invocation of ['instance', 'session'] as const)
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('RETURN_MESSAGE');
           expect(state.result!.FAILED_REPORT).not.toHaveProperty('NIL');
         }
-        if (switchedReportContracts)
-          expect(
-            await reportOutputText(
-              page,
-              f.base,
-              state,
-              (state.result!.FAILED_REPORT as { OUTPUT_ID: unknown }).OUTPUT_ID,
-            ),
-          ).toContain('RV01 report bytes');
-        else expect(state.result!.FAILED_REPORT).not.toHaveProperty('OUTPUT_ID');
+        expect(
+          await reportOutputText(
+            page,
+            f.base,
+            state,
+            (state.result!.FAILED_REPORT as { OUTPUT_ID: unknown }).OUTPUT_ID,
+          ),
+        ).toContain('RV01 report bytes');
         expect(reportDiagnostics(state)).toContain('nested valid function failure');
         expect(state.commits).toBe(checkpoint === 'parent' ? 3 : checkpoint === 'leaf' ? 2 : 1);
         const after = f.observe();
@@ -739,9 +730,7 @@ for (const invocation of ['instance', 'session'] as const)
           leafPending: 'discard',
           afterFailure: 'kept',
         });
-        expect(state.outputs).toHaveLength(
-          (checkpoint === 'leaf' ? 2 : 1) + Number(switchedReportContracts),
-        );
+        expect(state.outputs).toHaveLength(checkpoint === 'leaf' ? 3 : 2);
         for (const output of state.outputs!) {
           const pdf = await page.request.get(
             f.base + '/execute/runs/' + state.id + '/outputs/' + output.id,
@@ -769,13 +758,9 @@ for (const invocation of ['instance', 'session'] as const)
         sessionKept = (await (await page.request.get(f.base + '/execute')).json()).session
           .attributes;
       expect(kept.tables[1]).toMatchObject([{ CODE: 'CHECKPOINT' }]);
-      // The registered run publishes its Session attributes at retirement, not
-      // with its SQL receipt while the modal is still held. Check both views.
-      if (switchedReportContracts && outcome !== 'priorTerminal')
-        expect(sessionKept).not.toHaveProperty('checkpoint');
-      const retiredSession = switchedReportContracts
-        ? { ...sessionKept, checkpoint: 'parent' }
-        : sessionKept;
+      // Session.java:3297–3328,4289–4298: the receipt-backed observer sees
+      // the checkpoint prefix, not any attribute written by the later rules.
+      expect(sessionKept).toEqual({ checkpoint: 'parent' });
       await page.goto('/#/projects/' + f.project.id + '/run');
       let state = f.state;
       if (outcome !== 'priorTerminal') {
@@ -789,7 +774,7 @@ for (const invocation of ['instance', 'session'] as const)
         expect(state.result).not.toHaveProperty('PRIOR_FAILURE_CAUGHT');
         expect(reportDiagnostics(state)).toContain('prior unrecovered function failure');
         expect(state.commits).toBe(3);
-        expect(state.outputs).toHaveLength(switchedReportContracts ? 2 : 1);
+        expect(state.outputs).toHaveLength(2);
         const after = f.observe();
         expect(after.tables[0]).toEqual(kept.tables[0]);
         expect(after.tables.slice(2)).toEqual(kept.tables.slice(2));
@@ -801,39 +786,30 @@ for (const invocation of ['instance', 'session'] as const)
         expect(
           (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
         ).toEqual({
-          ...retiredSession,
+          ...sessionKept,
           parentPending: 'discard',
           childPending: 'discard',
           leafPending: 'discard',
           afterFailure: 'kept',
         });
-        if (switchedReportContracts) {
-          for (const [index, { id }] of state.outputs!.entries()) {
-            const link = page.getByRole('link', {
-              name: `PDFをダウンロード (${index + 1})`,
-              exact: true,
-            });
-            await expect(link).toBeVisible();
-            await expect(link).toHaveAttribute(
-              'href',
-              `${f.base}/execute/runs/${state.id}/outputs/${id}`,
-            );
-            expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
-          }
-        } else {
-          const url = await page
-            .getByRole('link', { name: 'PDFをダウンロード', exact: true })
-            .getAttribute('href');
-          expect((await inspectPdf(await (await page.request.get(url!)).body())).text).toContain(
-            'RV01 report bytes',
+        for (const [index, { id }] of state.outputs!.entries()) {
+          const link = page.getByRole('link', {
+            name: `PDFをダウンロード (${index + 1})`,
+            exact: true,
+          });
+          await expect(link).toBeVisible();
+          await expect(link).toHaveAttribute(
+            'href',
+            `${f.base}/execute/runs/${state.id}/outputs/${id}`,
           );
+          expect(await reportOutputText(page, f.base, state, id)).toContain('RV01 report bytes');
         }
         await reloadSettled(page);
         expect(f.observe()).toEqual(after);
         return;
       }
       if (outcome === 'parentError') {
-        expect(state.status).toBe(switchedReportContracts ? 'completed' : 'failed');
+        expect(state.status).toBe('completed');
         expect(state.result!.RETURN_CODE).toBe('99');
         expect(reportDiagnostics(state)).toContain('parent unrecovered failure');
       } else {
@@ -843,7 +819,7 @@ for (const invocation of ['instance', 'session'] as const)
         );
       }
       expect(state.commits).toBe(1);
-      if (switchedReportContracts && outcome === 'parentError') {
+      if (outcome === 'parentError') {
         expect(state.outputs).toHaveLength(2);
         for (const [index, { id }] of state.outputs!.entries()) {
           const link = page.getByRole('link', {
@@ -863,9 +839,9 @@ for (const invocation of ['instance', 'session'] as const)
         (await (await page.request.get(f.base + '/execute')).json()).session.attributes,
       ).toEqual(
         outcome === 'priorTerminal'
-          ? retiredSession
+          ? sessionKept
           : {
-              ...retiredSession,
+              ...sessionKept,
               parentPending: 'discard',
               childPending: 'discard',
               leafPending: 'discard',
@@ -1680,8 +1656,12 @@ test('RV17 ordinary-script synchronous XF100 query releases the wait on VM exhau
   page,
 }) => {
   const f = await install(page.request, 'QueryHeapLimit', (m) => {
-    // Exercise failure on the explicit /query, not the initial retained read.
+    // XF100.java:433–469 still lists when there is no editable filter.
+    // Supply one so exhaustion happens in the explicit /query, not at launch.
     m.list.attributes.InitialListing = 'F';
+    m.list.filters = [
+      { source: m.list.table + '.TITLE', caption: 'Title', visible: true, options: 'SCAN' },
+    ];
     m.root.scripts = [headerRule(`instance.callFunction('${m.list.id}');`, 'execute')];
     m.list.scripts = [
       headerRule(
@@ -2055,9 +2035,28 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
         response = await responsePromise;
         done = await response.json();
       }
+      if (path === 'main') {
+        // XF110.java:751–784,5857–5871: cancelWithMessage writes 01 and
+        // sets isClosing without hiding the displayed list during a requery.
+        expect(done.status, done.error).toBe('waiting');
+        expect(done.pending.dialog).toMatchObject({
+          kind: 'batch',
+          stage: 'main',
+          functionId: f.batch.id,
+        });
+        await reloadSettled(page);
+        const main = page.getByRole('dialog', { name: f.batch.name, exact: true });
+        await expect(main).toBeVisible();
+        const exit = page.waitForResponse((r) => r.url().endsWith('/reply'));
+        await main.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+        response = await exit;
+        done = await response.json();
+      }
       expect(done.status, done.error).toBe('completed');
+      // XF310.java:1744–1749 stamps 20 after AU, even if BU adopted 0.
+      const finalCode = path === 'aggregateWrite' ? '20' : contract.finalCode;
       expect(done.result).toMatchObject({
-        RETURN_CODE: contract.finalCode,
+        RETURN_CODE: finalCode,
         SEEN: contract.immediateCode,
         VIEW_SEEN: contract.immediateCode,
         SAME_MAP: true,
@@ -2065,11 +2064,13 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
         RETURN_MESSAGE: tail === 'keep' ? 'existing return' : 'child return',
       });
       expect(done.logs).toContain('timing diagnostic');
-      expect(done.commits).toBe(contract.finalCode === '99' ? 0 : 1);
+      expect(done.commits).toBe(finalCode === '99' ? 0 : 1);
       const after = await readRecords(page, rowsUrl, { settle: true });
       const afterSession = (await (await page.request.get(f.base + '/execute')).json()).session
         .attributes;
-      if (contract.finalCode === '99') {
+      // XF310.java:1086–1091,1764–1769,1155–1160: closing rewinds
+      // the shared transaction before the caller resumes and commits.
+      if (path === 'aggregateWrite' || finalCode === '99') {
         expect(after.records).toEqual(before.records);
         expect(afterSession).toEqual({ ...beforeSession, 'parent-pending': 'pending' });
       } else {

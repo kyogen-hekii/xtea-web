@@ -39,6 +39,46 @@ Base `d4ba206b`, public switch OFF. IDs below are physical CSV lines (header at 
 
 `npm run check` and `git diff --check` passed with the force override removed. Public switch remains OFF.
 
+## Argument-contracts cutover verification
+
+| Change | Consumer | Evidence |
+| --- | --- | --- |
+| Adopt the configured workspace host's report diagnostics and output contract | XF290/XF390 Map adoption, nested reports and receipts | Entire `argument-contracts` spec; option/checklist/report transactions |
+| Assert receipt-backed Session prefix and the native XF110/XF310 close timing | RV01 and RV-07 retained owners and their callers | Focused RV01/RV-07, full spec; report, frame and presentation unit consumers |
+
+Merged the default-host cutover at `0219de38`. This spec now asserts the shipped workspace behavior directly. Its W1h retry-authorized host also explicitly selects the workspace graph; there is no legacy host in this spec.
+
+- **RV01:** Assert the whole checkpoint attribute snapshot (`{ checkpoint: 'parent' }`) during the retained wait. Exact equality rejects every post-receipt attribute leak (`Session.java:3297–3328,4289–4298`). All later business and artifact assertions remain in place.
+- **RV-07 main:** Verify the same shown XF110 list is retained after the cancellation and exit it before checking the existing `01` timing, live Map/adoption and parent effects (`XF110.java:751–784,5857–5871`).
+- **RV-07 aggregateWrite:** Verify the UPDATE's final `20` stamp and rewind of the exact pre-SAVE records/versions. Preserve the independent live `21`, held entry and Map identity checks (`XF310.java:1086–1091,1744–1749,1764–1769,1155–1160`).
+
+Two previously masked RV01 `parentError` failures remain for coordinator disposition. After the approved snapshot check succeeds, the direct XF290 root returns `failed` instead of the spec's workspace expectation `completed`. The resumed helper already renders, but `BorrowedXf000Execution.#run` emits a terminal result for a root `reportContinuationFault`; the existing legacy-store unit oracle (`application-report-argument-contracts.test.ts`) also distinguishes direct-root failure from a borrowed Map99. Native XF290 returns its Map and can still browse after a helper catch (`XF290.java:138–159,315–354,670–713`), but does not specify Web run status or download publication. Neither root-failure policy nor the unapproved browser completion/PDF assertions were changed.
+
+Verification at port 4443 with one worker: **286/288** default-host `argument-contracts` (only the two RV01 cases above), **24/24** option/checklist/report-transaction controls, and **1/1** explicit legacy W1a in `header-key-input` (`switch=false`). The focused RV01/RV-07 run was **11/13**, including the two unchanged `priorTerminal` controls. All selected browser runs recorded zero guard events. Direct presentation/list/report unit consumers passed **177/177** across four files, and the six focused legacy `parentError` unit controls passed. The optional expanded frame-transaction run timed out without a verdict. Build, `npm run check`, and `git diff --check` passed. Evidence: `.orchestration/s12f-reports/cutover-{full,controls,legacy-explicit,focus}.json` and `cutover-{direct,root-oracle,build,check}.log`.
+
+## Argument-contracts follow-up (pre-cutover)
+
+| Group | Consumer | Verification |
+| --- | --- | --- |
+| W1h retained query checkpoint and replay | Owner/runtime XF100 query, automatic single and explicit multi-selection | Focused W1h; `runtime-presentation-{service,endpoints}`, `application-list-continuation`, full `argument-contracts` ON/OFF |
+| RV01 published Session and report provenance | Report caller after real checkpoint, recoverable 99 and terminal guard | Focused RV01; `application-report-error-return`, option/checklist/report transactions |
+| RV17 query exhaustion | Deferred XF100 read owner, host retirement on VM failure | Focused RV17 and full `argument-contracts` ON/OFF |
+| RV-07 Map close | XF110 main and XF310 update ending; both Map and SQL boundaries | Focused RV-07, `application-frame-transactions`, full `argument-contracts` ON/OFF |
+
+### Three-checkpoint reproduction
+
+The 17-case probe includes W1h's passing closed control; each was forced ON with a newly built host and one worker. Results: `b35ea779` 5 pass/12 fail (all W1h pass); `d4ba206b` 1 pass/16 fail; `153fd473` 1 pass/16 fail. RV01, RV17 and RV-07 predate the S12e merge. Raw results: `bisect-<sha>.json`.
+
+- **W1h (four fixed, both modes):** Devin `7d2bb177` required a current dialog even for an admitted exact list-query replay; keep that current-offer requirement for reference queries, but preserve the original retained list contract behind `queryFunction` and the existing exact query fingerprint. `b1b42351` dropped the explicit-query auto-selection handoff: for that lane only, keep the page until the HTTP query captures it, then consume the same presented row and wait for the next state. The browser initial/deferred and detail relist lanes keep their existing rules. The focused cases assert retry/replay equality, stable receipts, exact page sizes and completion/wait status.
+- **RV17 (one fixed):** XF100.java:433–469 lists even with `InitialListing=F` if there is no editable filter. The scenario expressly means to exhaust the VM during a subsequent `/query`; supply a real editable filter instead of suppressing an obligatory native initial read. Keep the exact failure, release and SQL assertions.
+- **RV01 (six pending oracle decision):** `47a333c8` asserts that `checkpoint` is absent at a running modal, even though the fixture sets it before a real report checkpoint. `35f432d7` intentionally publishes the admitted Session snapshot at a successful receipt; current report/checklist controls depend on observing that prefix but not later pending attributes. `Session.java:3297–3328,4289–4298` distinguishes SQL checkpoint from live attributes and does not specify an HTTP delay. Retain the receipt-backed snapshot policy and ask the coordinator to approve a test correction (assert exact checkpoint attribute plus absence of later pending attributes), rather than hiding a published prefix for this fixture.
+- **RV-07 main (three pending oracle decision):** The already-shown XF110 list's manual-list action calls `selectRowsAndList()` and `saveFilterValues()` (`XF110.java:5857–5871`), not `execute`'s first-display predicate (`427–453`). `cancelWithMessage` writes live 01 and sets `isClosing` but does not hide (`779–784`); the setter does hide (`751–777`). The existing contract requires completion without the current shown owner closing, opposite to this boundary. A source-aligned oracle would observe the retained owner, explicitly exit it, then inspect the live Map and parent effects.
+- **RV-07 aggregateWrite (two pending oracle decision):** XF310.java:1086–1091 writes live 21 at the API turn; 1744–1749 unconditionally stamps 20 when the generated UPDATE reaches AU, even if a child replaced the Map during BU. 1764–1769 then rewinds the shared JDBC transaction if closing (`1155–1160`, `Session.java:3297–3328`). The existing test expects the caller's pre-UPDATE write to survive that rewind and, for child-zero, expects 0 instead of the later generated stamp. Do not alter the established UPDATE tail to satisfy it. Keep the independent API-time code/identity assertions and revise only the final-close SQL/Map oracle if approved.
+
+### Verification and handoff
+
+Runtime and fixture fix: `099d7daa`. Fresh `argument-contracts.spec.ts` at port 4443 with one worker: **277/288 ON; 288/288 OFF**. The 11 remaining ON cases are exactly the six RV01 and five RV-07 oracle decisions above; the four W1h cases, RV17, and all 16 previously fixed report cases passed. The targeted ON recheck was **22/22** (W1h including the closed control, RV17, and the 16 report cases). Selected option/checklist/report-transaction controls were **24/24 in each mode**; directly affected unit consumers OFF **177/177**. No ordinary guard events recorded. `npm run check` and `git diff --check` passed; the force override was not committed. Reports in `.orchestration/s12f-reports/args-*.json` and `args-impact-off.log`.
+
 ## Fix round
 
 | Finding | Fix / consumer | Tests | Result |

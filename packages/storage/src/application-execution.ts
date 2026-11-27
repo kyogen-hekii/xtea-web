@@ -805,6 +805,8 @@ type BorrowedSelectionTurn = Readonly<{
   diagnostic?: string;
   selectable: readonly Pick<AppRecord, 'key' | 'revision'>[];
   autoSelection?: Pick<AppRecord, 'key' | 'revision'>;
+  /** The HTTP query must capture its page before consuming auto-selection. */
+  deliverQueryAuto?: boolean;
 }>;
 type BorrowedRequest =
   | { action: 'construct'; request: TableOperatorConstructionRequest }
@@ -5340,6 +5342,7 @@ export class BorrowedXf000Execution {
         }
       };
       let deferAuto = false;
+      let deliverQueryAuto = false;
       const initialListing =
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
@@ -5433,7 +5436,7 @@ export class BorrowedXf000Execution {
               }
             }
             if (row && mode === 'single' && !deferAuto) return await close(row);
-            if (row && !deferAuto) {
+            if (row && (!deferAuto || deliverQueryAuto)) {
               offers.set(rowKey(row.key), row);
               autoSelection = { key: row.key, revision: row.revision };
               if (this.#options.workspace) deferAuto = true;
@@ -5447,6 +5450,8 @@ export class BorrowedXf000Execution {
         const stepId = randomUUID();
         const wait = coordinator.wait(frame.owner, { stepId });
         if (wait.kind !== 'waiting') throw this.#outcomeError('list wait', wait);
+        const queryAuto = deliverQueryAuto && autoSelection !== undefined;
+        deliverQueryAuto = false;
         const waiting = { stepId, epoch: wait.retained.epoch };
         let reply: BorrowedSelectionReply;
         try {
@@ -5483,6 +5488,7 @@ export class BorrowedXf000Execution {
               diagnostic,
               scopedReadRefusal,
               autoSelection,
+              deliverQueryAuto: queryAuto,
               selectable:
                 (!firstReadMore || mode === 'multiple') && (mode !== 'none' || batch)
                   ? [...offers.values()].map(({ key, revision }) => ({ key, revision }))
@@ -5640,7 +5646,8 @@ export class BorrowedXf000Execution {
             throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
           searchOperations.add(operationId);
           diagnostic = undefined;
-          deferAuto = suppressAutoOnNextQuery || reply.deferAuto === true;
+          deliverQueryAuto = !suppressAutoOnNextQuery && reply.deferAuto === true;
+          deferAuto = suppressAutoOnNextQuery || deliverQueryAuto;
           suppressAutoOnNextQuery = false;
           const offset = reply.query.offset ?? 0;
           if (mode === 'multiple' && reply.selections)

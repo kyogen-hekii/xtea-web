@@ -1126,19 +1126,17 @@ export class RuntimePresentationService {
     const functions = before.document.functions.filter((fn) => fn.id === turn.functionId);
     const state = this.store.executionState(project, runId, client);
     const pending = state.pending;
-    if (
-      functions.length !== 1 ||
-      !pending ||
-      pending.stepId !== stepId ||
-      pending.dialog.kind !== 'selection' ||
-      !('functionId' in pending.dialog) ||
-      pending.dialog.functionId !== turn.functionId
-    )
-      throw missing();
-    const referenceId =
-      'referenceId' in pending.dialog && typeof pending.dialog.referenceId === 'string'
-        ? pending.dialog.referenceId
+    if (functions.length !== 1) throw missing();
+    // The store admits either this live step or an exact retained query replay.
+    // A consumed list query no longer has a pending dialog, but its saved page
+    // is still bound to the original function. References require a live offer.
+    const offered =
+      pending?.stepId === stepId &&
+      pending.dialog.kind === 'selection' &&
+      pending.dialog.functionId === turn.functionId
+        ? pending.dialog
         : undefined;
+    const referenceId = offered?.referenceId;
     let tableId = functions[0]!.table;
     if (referenceId) {
       const source = before.document.tables.filter((table) => table.id === tableId);
