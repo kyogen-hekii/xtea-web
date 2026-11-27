@@ -1385,6 +1385,7 @@ export function ScriptLauncher({
                         action: 'check',
                         aggregate,
                         values: {},
+                        ...(dialog.gridRemovalDraft && { gridDraft: true }),
                       } satisfies RetainedAggregateCheckRequest);
                     } else
                       void act('/runs/' + state!.id + '/reply', 'POST', {

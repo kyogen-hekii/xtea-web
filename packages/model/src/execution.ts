@@ -293,13 +293,17 @@ export const retainedAggregateRemovalRequestSchema = z.strictObject({
 });
 /** Embedded CURRENT intents are delete rows; NEW rows keep their create identity
  * and are selected by index in this exact submitted draft. */
-export const retainedAggregateCheckRequestSchema = z.strictObject({
-  stepId: z.uuid(),
-  action: z.literal('check'),
-  aggregate: aggregateWriteSchema,
-  values: z.strictObject({}),
-  removeNewRows: z.array(z.number().int().min(0).max(999)).max(1000).optional(),
-});
+export const retainedAggregateCheckRequestSchema = z
+  .strictObject({
+    stepId: z.uuid(),
+    action: z.literal('check'),
+    aggregate: aggregateWriteSchema,
+    values: z.strictObject({}),
+    removeNewRows: z.array(z.number().int().min(0).max(999)).max(1000).optional(),
+    // Validate a Web draft without translating its staged deletes into REMOVE_ROW.
+    gridDraft: z.literal(true).optional(),
+  })
+  .refine(({ gridDraft, removeNewRows }) => !gridDraft || removeNewRows === undefined);
 export type RetainedAggregateCheckRequest = z.infer<typeof retainedAggregateCheckRequestSchema>;
 export const retainedAggregateRemovalReplySchema = z.strictObject({
   stepId: z.uuid(),
