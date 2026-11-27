@@ -3722,6 +3722,13 @@ export class BorrowedXf000Execution {
           break;
         }
         const action = reply.action ?? 'save';
+        let settleAttempt: ((discard: boolean) => void) | undefined;
+        const settleRecordAction = (discard: boolean) => {
+          if (!settleAttempt) return;
+          const settle = settleAttempt;
+          settleAttempt = undefined;
+          settle(discard);
+        };
         let ending: ScriptParameters | null;
         try {
           checked = false;
@@ -3827,6 +3834,7 @@ export class BorrowedXf000Execution {
           }
           if (action !== 'save' && action !== 'check' && action !== 'delete')
             throw unportedBorrow('XF200 record action ' + action);
+          settleAttempt = this.#openCancellationScope(bound, 'record_action');
           ending = await invocation.write(action, async () => {
             const approval = await wait({
               kind: 'option',
@@ -3838,6 +3846,7 @@ export class BorrowedXf000Execution {
             return !approval.cancel && approval.choice === 0;
           });
         } catch (error) {
+          settleRecordAction(true);
           if (this.#failure || projection.failure || isTerminalHostError(error))
             throw this.#failure ?? projection.failure ?? error;
           if (isRuleBodyError(error)) {
@@ -3856,16 +3865,19 @@ export class BorrowedXf000Execution {
         }
         withView(() => {});
         if (invocation.isClosing) {
+          settleRecordAction(true);
           if (ending && !statementRejected) rewind(); // after-event returned; no success stamp
           break;
         }
         if (!ending) {
+          settleRecordAction(true);
           checked = action === 'check';
           message = checked
             ? '入力内容を確認しました。まだ保存していません。'
             : '削除を取り消しました。';
           continue;
         }
+        settleRecordAction(false);
         const after = action === 'save' ? invocation.afterInsert() : undefined;
         const successor = after?.functionId
           ? project(() => invocation.afterInsertParameters())

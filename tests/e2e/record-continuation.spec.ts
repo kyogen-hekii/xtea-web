@@ -324,7 +324,10 @@ for (const type of ['XF290', 'XF390'] as const)
       expect(read().log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
       expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
       expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
-      const hasPdf = outcome === 'success' || (type === 'XF390' && outcome === 'cancel');
+      const hasPdf =
+        outcome === 'success' ||
+        (type === 'XF290' && outcome === '99') ||
+        (type === 'XF390' && outcome === 'cancel');
       expect(result.outputs ?? []).toHaveLength(hasPdf ? 1 : 0);
       const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
       if (hasPdf) {

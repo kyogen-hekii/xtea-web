@@ -343,6 +343,108 @@ and `.orchestration/s12e-retained/continuation-merged-final-check.log`.
 | Relist once after a route-less post-write child without recursively auto-selecting. | Retained `RETURN_CODE=20` clears the prior page/offers and requests one new retained query; the next query suppresses auto-selection for that relist. Non-workspace borrowed callers keep their previous route-less behavior. | Row 281 observes `row1 updated`, two retained queries after the post-write relist, and no second child after reload. |
 | Keep revision fallback specific to retained Workspace selection and reject a row that is no longer live. | If an initial read row is absent from live offers, only the workspace path consults `currentApplicationRevision`; an undefined revision does not create an offer or automatic selection. Reply admission validates the exact pending step and offered row before consuming its wait. | `application-list-continuation.test.ts` passes the roots-ON deleted-row case: the stale selection is refused and the held reply remains pending. `application-list-actions.test.ts` also covers duplicate, stale, and foreign checked CALL replies preserving its wait. |
 
+## Handoff (stopped)
+
+The last pushed checkpoint before this WIP was `4909a86f` on
+`devin/s12e-retained`. This handoff records that checkpoint plus the unfinished
+record-continuation/phase-veto work below; the final handoff commit is the
+commit that adds this section. The current assigned ledger remains **162 IDs:
+111 closed, 51 open**. This stop closes no additional IDs. The closed set is
+unchanged from the authoritative ledger above; the 27 newly closed IDs from
+the 78-row recheck are listed there. The exact open IDs are:
+
+`63, 105, 156, 158–159, 161–162, 261, 292–294, 305–307, 343, 359, 362,
+376–377, 385, 420–435, 437, 441, 632, 640, 643–644, 646–648, 657–658, 661,
+663, 700–701`.
+
+IDs use the classification CSV's row numbering (with its header as row 1); the
+`File`, `Line`, and `Title` columns in
+`.orchestration/s12c/browser-classification.csv` are the exact test mapping.
+The bounded ON rerun covered 78 assigned IDs plus 20 O01 prerequisites: 27
+assigned passed and 51 failed across 98 executions / 23 groups. The first
+failures reported for each currently open ID were:
+
+| IDs | First failure in the bounded ON rerun |
+| --- | --- |
+| 63 | Missing `閉じたownerのBC` dialog at `call-lifetime.spec.ts:764`. |
+| 105 | `Beta` checkbox remained unchecked at `check-list.spec.ts:678`. |
+| 156, 158–159 | Row 156 missed `読込済み 123件（走査 123行）`; rows 158–159 missed `キーが見つからなかった1件`. |
+| 161 | Missing `row 100` cell at `d14-sparse.spec.ts:103`. |
+| 162 | Timed out clicking `前へ` at `default-all-pagination.spec.ts:110`. |
+| 261 | Missing `候補の呼出を終了しました`. |
+| 292 | Row-count assertion mismatch. |
+| 293–294, 305–307 | Prompt-value assertions failed. |
+| 343 | Missing `Instance child`. |
+| 359, 362 | Expected request count 1 / status 409; observed 0 / 200. |
+| 376–377 | Row 376 expected one parent query and received two; row 377 missed `候補の呼出を終了しました`. |
+| 385 | Timed out clicking `固定バイナリを消去` at `native-binary-blob.spec.ts:95` after page closure; the prior trace also had a unique-key error on a second start. |
+| 420–435 | Rows 420–421 and 429 retained a dialog (expected 0, got 1); rows 422/430 timed out selecting `Orders search` / `Journey search`; row 423 expected 2 selected-row checkboxes and got 0; rows 424/431 timed out on authored/native order buttons; rows 425/432 failed PDF/XLSX `toMatchObject`; rows 426/433 failed backup/restore `toMatchObject`; rows 427–428 and 434–435 hit `ENOENT` for the authored/native restore assets. |
+| 437, 441 | Timed out scrolling the control into view at `o08-accessibility.spec.ts:34`. |
+| 632, 640 | Row 632 missed `XF110 retained prompt`; row 640 timed out clicking `連絡先`. |
+| 643–644 | Row 643 missed `linked task`; row 644 missed the `Line edit` dialog. |
+| 646, 648 | Missing `登録後の処理` dialog. |
+| 647 | Expected 2 commits, received 3. |
+| 657–658 | Row 657 missed `登録しました。`; row 658 failed its saved-name field assertion. |
+| 661, 663 | Expected pending dialog kind `record`, received `undefined`. |
+| 700–701 | Timed out at `runtime.spec.ts:109` waiting for `バックアップして適用` after the dependency-conflict / busy-session sequence. |
+
+The latest focused command was broader than the assigned group filter. It ran
+7 tests and reported **6 passed / 1 failed**, guard recorder **0 valid / 0
+invalid**. Only open IDs 648 and 663 were selected: row 648 (XF310 configured
+successor error) still missed `登録後の処理`; row 663 (XF200 update/cross-phase)
+passed. The other five cases were not open assigned rows. Rows 646, 647, 657,
+658, and 661 were not selected, so they remain open; no row is closed from this
+focused run. Containing ON/OFF and direct-consumer OFF checks for this group
+were not run.
+
+Pinned-source correction: the nearby `XF290 report successor 99` case is
+physical CSV row 649, not one of the 51 open IDs. `XF290.java` hash
+`6b394c14c603c51974002d79cf8b78847ee6dca69983905bc502b5321d8a6e60` at pinned
+XeadDriver commit `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` shows lines 139–159
+browse the PDF when `isClosing` is false; lines 315–330 set code 99 / rollback
+for a closing error but do not make a normal returned Map code 99 a close latch.
+The test now expects the PDF for XF290 Map99 and retains its PDF-content and
+no-data-effect assertions. It passed in the focused run; this does not close an
+open row.
+
+Row 648 remains unresolved. Its trace shows a start response waiting on the
+`後続処理付き登録` dialog and a reply response HTTP 200 / completed with parent
+`RETURN_CODE: 10`; the parent logs contain `ルールの実行を取り消しました:
+read-failure [AR,BU/AR()]: browser successor failed`. Pinned `XF310.java`
+matches hash `1528a00fc63c40f9ed639de709149aa11fa75333b354220a93b9ad4784f5cbb4`;
+lines 1094–1100 show the child's script-error dialog and code-99 close.
+`XF200.java:1646–1653` calls the configured child, catches Java exceptions,
+then sets the parent return code to 10 without inspecting the child's Map.
+This makes normal child code 99 a plausible explanation, but the trace did not
+capture the child's `BorrowedReturn` fields or UI dispatch, so the Web notice
+root cause is not confirmed. The attempted `caughtScriptError` propagation did
+not resolve the row and was dropped. The next discriminator is a narrow trace
+of the child return Map / `normalErrorReturn` / fault fields at the parent
+after-insert dispatch, not an early wait for transient text.
+
+The retained record action now brackets `RecordInvocation.write()` with
+Workspace's existing `#openCancellationScope(bound, 'record_action')` and
+settles the scope on veto/error versus successful write. The previous phase
+trace showed a retry reaching a duplicate-key error after a veto; the current
+focused run only passed assigned row 663, not row 661. This WIP still needs the
+exact row-661 case, containing ON/OFF runs, and direct-consumer OFF coverage.
+The private `BorrowedXf000Options.record` transport is registered only by
+`WorkspaceExecution`; `ProjectStore.startExecution` constructs that executor
+under `#workspaceEnabled` (`packages/storage/src/index.ts:2434–2463`). The
+switch-OFF path remains the existing `ScriptExecution` path, although its
+direct-consumer coverage for this WIP was not run.
+
+The exact local `createApp` force hook has been removed from `apps/server/src/app.ts`;
+no `start.ts` hook remains. The ineffective `caughtScriptError` capture and
+after-insert fallback were dropped. No notice behavior or switch-OFF code was
+changed in this stop handoff. The guard recorder had 0 valid / 0 invalid lines
+across all 23 bounded-recheck groups; its positive control passed 24/24 and
+recorded six events. After removing the temporary hook and unsuccessful error
+propagation attempt, the override-free build completed in 1970ms (302 files,
+`extractionVerified: true`); `npm run check` reported 0 errors and 19 warnings
+in 1566 files (303ms, 8 threads); `git diff --check` was clean. No browser test
+was rerun after that final cleanup.
+
 ## Environment and baseline
 
 - Resolved `Stale installed package hash: node_modules/d3-color` without bypassing
