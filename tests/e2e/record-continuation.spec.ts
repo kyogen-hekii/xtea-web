@@ -206,7 +206,10 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(result.status, result.error).toBe('completed');
       expect(result.result).toMatchObject({ RETURN_CODE: '10', TENANT: 2026, CODE: 'NEW' });
       expect(result.result).not.toHaveProperty('CHILD_ONLY');
-      expect(result.commits).toBe(outcome === 'save' ? (type === 'XF110' ? 3 : 2) : 1); // insert + XF110 CHECK + save
+      // XF310.java:1764–1769 commits the successful CHECK tail too, even
+      // without generated DML. The legacy path does not count this receipt.
+      const checkReceipt = type === 'XF110' || process.env.XTEA_S12_FORCE_HOST === '1';
+      expect(result.commits).toBe(outcome === 'save' ? 2 + Number(checkReceipt) : 1);
       expect(read()).toBe(outcome === 'save' ? 'child update' : 'inserted header');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });
@@ -393,7 +396,7 @@ for (const afterInsert of [false, true]) {
       expect(
         (
           await page.request.post(base + '/execute/' + f.seed.id + '/records', {
-            headers: recordSeedHeaders(),
+            headers: recordSeedHeaders({ 'X-Xtea-Tab': crypto.randomUUID() }),
             data: {
               definitionRevision: 2,
               values: {

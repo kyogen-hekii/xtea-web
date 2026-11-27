@@ -240,7 +240,16 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     page,
   }) => {
     const prefix = 'BrowserWait_' + kind;
-    const f = inputDialogCallerFixture(kind, prefix, kind !== 'XF000');
+    // XF310.java:1646,1662–1668,1764–1769: CHECK skips generated
+    // record DML, but commits real BU script writes on a non-closing parent.
+    const commitsCheckEffect = kind === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1';
+    const f = inputDialogCallerFixture(
+      kind,
+      prefix,
+      kind !== 'XF000',
+      'insert',
+      commitsCheckEffect ? 'check' : undefined,
+    );
     const { base, id } = await prepare(page, f.definition);
     if (kind === 'XF110') {
       const seeded = await (
@@ -258,7 +267,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         expect(
           (
             await page.request.post(base + '/execute/' + functionId + '/records', {
-              headers: recordSeedHeaders(),
+              headers: recordSeedHeaders({ 'X-Xtea-Tab': crypto.randomUUID() }),
               data: { definitionRevision: 1, values },
             })
           ).ok(),
@@ -310,7 +319,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         db.close();
       }
     };
-    const before = snapshot();
+    let before = snapshot();
     await page.getByRole('button', { name: new RegExp(f.startId) }).click();
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     const editor = page.getByRole('dialog', { name: f.caller.name, exact: true });
@@ -321,7 +330,9 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       await editor.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
     }
     if (kind === 'XF310') {
-      await editor.getByLabel('プロジェクト名', { exact: true }).fill('after');
+      await editor
+        .getByLabel('プロジェクト名', { exact: true })
+        .fill(commitsCheckEffect ? 'check' : 'after');
       await editor
         .getByRole('region', { name: '明細行 1', exact: true })
         .getByLabel('作業名', { exact: true })
@@ -391,19 +402,50 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         .click();
       await waits(true);
       await expect(editor).toBeVisible();
-      expect(snapshot()).toEqual(before);
+      if (commitsCheckEffect) {
+        const checked = snapshot();
+        const effectsIndex = f.document.tables.indexOf(f.effects);
+        expect(checked.tables[effectsIndex]).toMatchObject([
+          { ID: 2, VALUE: '2.25', TEXT: 'chosen' },
+        ]);
+        expect(checked.tables.filter((_, i) => i !== effectsIndex)).toEqual(
+          before.tables.filter((_, i) => i !== effectsIndex),
+        );
+        expect(checked.history).toEqual([
+          ...before.history,
+          expect.objectContaining({
+            function_id: f.caller.id,
+            operation: 'operator-insert',
+            after_json: expect.stringContaining(`"table":"${f.effects.id}"`),
+          }),
+        ]);
+        expect(checked.versions).toEqual([
+          ...before.versions,
+          expect.objectContaining({ table_id: f.effects.id, record_key: '["2"]' }),
+        ]);
+        before = checked;
+      } else expect(snapshot()).toEqual(before);
       await reloadSettled(page);
+      if (commitsCheckEffect)
+        await editor.getByLabel('プロジェクト名', { exact: true }).fill('after');
       await editor
         .getByRole('button', { name: kind === 'XF110' ? '更新' : 'まとめて保存', exact: true })
         .click();
     }
     await waits(false);
     const rows = await effects();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].values).toMatchObject({
-      [f.effects.id + '.VALUE']: '2.25',
-      [f.effects.id + '.TEXT']: 'chosen',
-    });
+    const effect = (id: string) =>
+      expect.objectContaining({
+        values: expect.objectContaining({
+          [f.effects.id + '.ID']: id,
+          [f.effects.id + '.VALUE']: '2.25',
+          [f.effects.id + '.TEXT']: 'chosen',
+        }),
+      });
+    expect(rows).toHaveLength(commitsCheckEffect ? 2 : 1);
+    expect(rows).toEqual(
+      expect.arrayContaining(commitsCheckEffect ? [effect('1'), effect('2')] : [effect('1')]),
+    );
     if (kind === 'XF110') expect((await business())[f.batch.table.id + '.COUNT']).toBe('12');
     if (kind === 'XF310') expect((await business())[prefix + '_PROJECT.TITLE']).toBe('after');
   });

@@ -788,10 +788,16 @@ for (const type of ['XF110', 'XF310'] as const)
       await parent.getByLabel('検索入力', { exact: true }).fill(outcome);
       await parent.getByRole('button', { name: '検索入力を検索して選択', exact: true }).click();
       await settled(page);
-      await expect(child).toBeVisible();
-      await reloadSettled(page);
-      await expect(child).toBeVisible();
-      await child.getByRole('button', { name: '閉じる', exact: true }).click();
+      // XF110.java:447–452 returns an initial Map99 without ever showing Main.
+      // The parent draft and non-00 exchange checks below still apply.
+      if (type === 'XF110' && outcome === '99' && process.env.XTEA_S12_FORCE_HOST === '1') {
+        await expect(child).toHaveCount(0);
+      } else {
+        await expect(child).toBeVisible();
+        await reloadSettled(page);
+        await expect(child).toBeVisible();
+        await child.getByRole('button', { name: '閉じる', exact: true }).click();
+      }
       await expect(parent.getByRole('tab', { name: '連絡先', exact: true })).toHaveAttribute(
         'aria-selected',
         'true',
@@ -1505,14 +1511,6 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
       })
     ).ok(),
   ).toBe(true);
-  expect(
-    (
-      await page.request.post(base + '/execute/' + seed.id + '/records', {
-        headers: recordSeedHeaders(),
-        data: { definitionRevision: 2, values: { ID: 'A', TITLE: 'before', PHOTO: 'photo.png' } },
-      })
-    ).ok(),
-  ).toBe(true);
   const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
   const db = openDatabase(path);
   const control = quote(physicalTable(db, f.document.id, numbers.id));
@@ -1523,6 +1521,16 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
       control +
       ' (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,?,?,?,?)',
   ).run('PLAIN'.padEnd(16), 9, 3, 'P', 'F');
+  // The first real record turn snapshots the numbering control row too.
+  // Install the control before that turn rather than altering an admitted image.
+  expect(
+    (
+      await page.request.post(base + '/execute/' + seed.id + '/records', {
+        headers: recordSeedHeaders(),
+        data: { definitionRevision: 2, values: { ID: 'A', TITLE: 'before', PHOTO: 'photo.png' } },
+      })
+    ).ok(),
+  ).toBe(true);
   const before = db.prepare('SELECT * FROM ' + rows).all();
   try {
     await page.goto('/#/projects/' + project.id + '/run');
@@ -1533,7 +1541,13 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
     const photo = dialog.getByRole('textbox', { name: 'PHOTO', exact: true });
     await expect(preview).toBeVisible();
     await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
-    expect(() => openDatabase(path, true)).toThrow('未反映');
+    const workspace = process.env.XTEA_S12_FORCE_HOST === '1';
+    if (workspace) {
+      // Session.java:1980–2002 issues the reservation on the auto-commit
+      // connection (XFTableOperator.java:669–675). Only the control advances.
+      using observer = openDatabase(path, true);
+      expect(observer.prepare('SELECT NRCURRENT FROM ' + control).get()!.NRCURRENT).toBe(10);
+    } else expect(() => openDatabase(path, true)).toThrow('未反映');
     const journal = new DatabaseSync(path + '.numbers', { readOnly: true });
     try {
       expect(journal.prepare('SELECT COUNT(*) AS n FROM events').get()!.n).toBe(1);
@@ -1574,7 +1588,9 @@ test('RV-08/09 numbered IMAGE wait previews restored legacy-folder assets, selec
     await dialog.getByRole('button', { name: 'PHOTOの画像を再読込', exact: true }).click();
     await expect(preview).toBeVisible();
     expect(db.prepare('SELECT * FROM ' + rows).all()).toEqual(before);
-    expect(db.prepare('SELECT NRCURRENT FROM ' + control).get()!.NRCURRENT).toBe(9);
+    expect(db.prepare('SELECT NRCURRENT FROM ' + control).get()!.NRCURRENT).toBe(
+      workspace ? 10 : 9,
+    );
     expect(db.prepare('SELECT * FROM ' + log).all()).toEqual([]);
     await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
     await expect(dialog).toHaveCount(0);
