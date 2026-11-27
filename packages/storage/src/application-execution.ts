@@ -1106,21 +1106,21 @@ export class BorrowedXf000Execution {
   #logs: string[] = [];
   #receipts: WorkspaceCommitReceipt[] = [];
   #preparedWriteReturns = new WeakMap<object, string>();
-  #reportOutputs = new Map<string, ReportOutput>();
-  readonly #reportFaultOutputs = new Set<string>();
-  /** Resumed helper artifacts; the boolean records a pre-render filename. */
-  readonly #resumedReportOutputs = new Map<string, boolean>();
+  readonly #reportOutputs = new Map<
+    string,
+    {
+      output: ReportOutput;
+      settlement: 'checkpoint' | 'return-only';
+      /** Only for resumed helper faults; true if FILE_NAME predated recovery. */
+      hadFilenameAtFault?: boolean;
+    }
+  >();
   #hideReportOutputs = false;
 
   #discardUnreceiptedReports(discard: (id: string) => boolean) {
     const durable = new Set(this.#receipts.flatMap(({ outputIds }) => outputIds));
-    for (const id of this.#reportOutputs.keys()) {
-      if (discard(id) && !durable.has(id)) {
-        this.#reportOutputs.delete(id);
-        this.#reportFaultOutputs.delete(id);
-        this.#resumedReportOutputs.delete(id);
-      }
-    }
+    for (const id of this.#reportOutputs.keys())
+      if (!durable.has(id) && discard(id)) this.#reportOutputs.delete(id);
   }
   /** A prompt reports an actual child fault to the component, not the helper's
    * renderable Map99/PDF to a script caller. Authored 99 remains a normal Map. */
@@ -1135,7 +1135,7 @@ export class BorrowedXf000Execution {
 
   reportOutputMetadata(): NonNullable<ExecutionState['outputs']> {
     if (this.#hideReportOutputs) return [];
-    return [...this.#reportOutputs.values()].map(({ bytes, ...output }) => ({
+    return [...this.#reportOutputs.values()].map(({ output: { bytes, ...output } }) => ({
       ...output,
       size: bytes.length,
     }));
@@ -1144,8 +1144,8 @@ export class BorrowedXf000Execution {
   reportOutput(id: string) {
     this.#options.authorize('replay', this.functionId);
     for (const fn of this.#contentFunctions) this.#options.authorize('replay', fn);
-    const output = this.#reportOutputs.get(id);
-    return output && structuredClone(output);
+    const artifact = this.#reportOutputs.get(id);
+    return artifact && structuredClone(artifact.output);
   }
 
   constructor(
@@ -1559,7 +1559,9 @@ export class BorrowedXf000Execution {
           // An adopted helper Map can legitimately advertise its rendered PDF.
           // Do not advertise an unrelated fault PDF on an enclosing 99 return.
           this.#discardUnreceiptedReports(
-            (id) => this.#reportFaultOutputs.has(id) && result.returnMap.OUTPUT_ID !== id,
+            (id) =>
+              this.#reportOutputs.get(id)?.settlement === 'return-only' &&
+              result.returnMap.OUTPUT_ID !== id,
           );
         }
         this.#emit({ kind: 'returned', result });
@@ -1996,6 +1998,8 @@ export class BorrowedXf000Execution {
         field.promptDiagnostic = error instanceof Error ? error.message : String(error);
       }
     }
+    const callerMessage = dialog.message;
+    const callerSeverity = dialog.messageSeverity;
     const values = () => Object.fromEntries(dialog.fields.map(({ key, value }) => [key, value]));
     const indexes = () =>
       Object.fromEntries(
@@ -2065,14 +2069,20 @@ export class BorrowedXf000Execution {
         this.#authorize('dispatch', frame.functionId);
         this.#assertPromptReturned(child);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
+        dialog.message = callerMessage;
+        dialog.messageSeverity = callerSeverity;
         settleExchange(child.returnMap.RETURN_CODE === '99');
         if (child.returnMap.RETURN_TO === 'MENU')
           return { cancel: true, values: values(), inputItems: indexes(), choosers: choosers() };
       } catch (error) {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         settleExchange(true);
-        dialog.message =
-          '候補の呼出を終了しました: ' + (error instanceof Error ? error.message : String(error));
+        dialog.message = [
+          callerMessage,
+          '候補の呼出を終了しました: ' + (error instanceof Error ? error.message : String(error)),
+        ]
+          .filter(Boolean)
+          .join('\n');
         dialog.messageSeverity = 'error';
       }
     }
@@ -2162,11 +2172,11 @@ export class BorrowedXf000Execution {
     return error;
   }
 
-  #rewind(frame: BorrowedFrame, returnedHelperOutputs: readonly (string | undefined)[] = []) {
+  #rewind(frame: BorrowedFrame, returnedOutputs: readonly unknown[] = []) {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
-    this.#discardUnreceiptedReports((id) => !returnedHelperOutputs.includes(id));
+    this.#discardUnreceiptedReports((id) => !returnedOutputs.includes(id));
     this.#clearTimerWrites(frame);
     if (frame.checkView) this.#manual(frame, authorizeConnection);
   }
@@ -2211,15 +2221,11 @@ export class BorrowedXf000Execution {
     // Authored Map99 can render before an SQL checkpoint. Register its bytes
     // with the next receipt (R28-06). A caught helper fault may return a PDF
     // to its own script caller, but an unrelated commit must not publish it (RV08).
-    for (const id of this.#reportOutputs.keys()) {
-      if (durable.has(id) || this.#reportFaultOutputs.has(id)) continue;
+    for (const [id, artifact] of this.#reportOutputs) {
+      if (durable.has(id) || artifact.settlement !== 'checkpoint') continue;
       const staged = coordinator.stage(frame.owner, {
         outputId: id,
-        discard: () => {
-          this.#reportOutputs.delete(id);
-          this.#reportFaultOutputs.delete(id);
-          this.#resumedReportOutputs.delete(id);
-        },
+        discard: () => this.#reportOutputs.delete(id),
       });
       if (staged.kind !== 'staged') throw this.#outcomeError('pending report output stage', staged);
     }
@@ -4239,7 +4245,8 @@ export class BorrowedXf000Execution {
             // The post-registration error acknowledgement is not a report
             // return to the caller. Do not advertise the failed helper's PDF;
             // ordinary direct/nested report returns still own their output.
-            if (result.reportFaultOutputId) this.#reportOutputs.delete(result.reportFaultOutputId);
+            if (result.reportFaultOutputId)
+              this.#discardUnreceiptedReports((id) => id === result.reportFaultOutputId);
           } catch (error) {
             if (!(error instanceof NativeFunctionDispatchError)) throw error;
             fault = error.message;
@@ -4583,7 +4590,7 @@ export class BorrowedXf000Execution {
       if (
         this.#reportOutputs.size >= 20 ||
         [...this.#reportOutputs.values()].reduce(
-          (total, out) => total + out.bytes.length,
+          (total, { output }) => total + output.bytes.length,
           bytes.length,
         ) >
           32 * 1024 * 1024
@@ -4617,12 +4624,14 @@ export class BorrowedXf000Execution {
         } finally {
           // An acknowledged merge remains durable even if rebase failed.
           if (this.#receipts.some((receipt) => receipt.outputIds.includes(id)))
-            this.#reportOutputs.set(id, output);
+            this.#reportOutputs.set(id, { output, settlement: 'checkpoint' });
         }
       } else {
-        this.#reportOutputs.set(id, output);
-        if (close.lastSignal || reportFault) this.#reportFaultOutputs.add(id);
-        if (reportContinuationFault) this.#resumedReportOutputs.set(id, hadFilenameAtFault);
+        this.#reportOutputs.set(id, {
+          output,
+          settlement: close.lastSignal || reportFault ? 'return-only' : 'checkpoint',
+          hadFilenameAtFault: reportContinuationFault ? hadFilenameAtFault : undefined,
+        });
       }
       // Native close skips settlement for Map99. Only an actual helper
       // rewind, cancelled continuation, or trial discard ends pending work.
@@ -6554,7 +6563,10 @@ export class BorrowedXf000Execution {
         using updated = command('returnCode');
         if (!vm.eq(updated, vm.true))
           throw terminalHostError(new Error('Owner close: registered return Map update refused.'));
-        this.#rewind(frame);
+        // XF000:481–496,752–769: adopting a returned 99 can latch a SQL
+        // rewind without invalidating the PDF owned by that exact return.
+        // A thrown caller fault takes the separate native catch below.
+        this.#rewind(frame, [maps.returnMap.OUTPUT_ID]);
       }
       closeMessage(maps.returnMap);
       if (latch) this.#observeNativeClose(fn.id, '99');
@@ -7297,12 +7309,9 @@ export class BorrowedXf000Execution {
         // setter (which closes/rewinds again). No normal execute close follows.
         if (this.#options.dialog) appendLog(caughtScriptError);
         const abandonedId = adopted.returnMap.OUTPUT_ID;
-        const hadFilename =
-          typeof abandonedId === 'string' ? this.#resumedReportOutputs.get(abandonedId) : undefined;
         const abandonedReport =
-          typeof abandonedId === 'string' && hadFilename !== undefined
-            ? this.#reportOutputs.get(abandonedId)
-            : undefined;
+          typeof abandonedId === 'string' ? this.#reportOutputs.get(abandonedId) : undefined;
+        const hadFilename = abandonedReport?.hadFilenameAtFault;
         if (frame.depth === 0) {
           this.#hideReportOutputs = true;
           this.#discardUnreceiptedReports(() => true);
@@ -7313,12 +7322,12 @@ export class BorrowedXf000Execution {
           error: error instanceof Error ? error : new Error(String(error)),
         });
         const result = snapshot();
-        if (abandonedReport && frame.depth === 0) {
+        if (abandonedReport && hadFilename !== undefined && frame.depth === 0) {
           // Public root failure result cannot advertise an abandoned handle.
           // Preserve a filename already set during collection, but not one
           // introduced only while assembling the unpublished PDF.
           delete result.returnMap.OUTPUT_ID;
-          if (!hadFilename && result.returnMap.FILE_NAME === abandonedReport.name)
+          if (!hadFilename && result.returnMap.FILE_NAME === abandonedReport.output.name)
             delete result.returnMap.FILE_NAME;
         }
         return { ...result, caughtScriptError };
