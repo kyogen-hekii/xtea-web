@@ -51,13 +51,29 @@ async function confirm(page: Page) {
   return page.url().split('/').at(-1)!;
 }
 
+async function createProject(page: Page, name: string) {
+  const response = await page.request.post('/api/projects', { data: { name } });
+  expect(response.status(), await response.text()).toBe(201);
+  return (await response.json()).project.id as string;
+}
+
+async function publishedCopies(page: Page, name: string) {
+  const response = await page.request.get('/api/projects');
+  expect(response.ok(), await response.text()).toBe(true);
+  // ProjectRestores in packages/storage/src/project-backup.ts preserves the
+  // archived name and allocates a fresh ID. Other workers share the catalog.
+  return (await response.json()).projects
+    .filter((project: { name: string }) => project.name === name)
+    .map((project: { id: string }) => project.id)
+    .sort();
+}
+
 test('whole authored project UI download → validation/cancel → new-project restore preserves full DB/revisions/assets; editing and real XF390 font/image consumption after reload', async ({
   page,
 }) => {
-  const f = portableReportAssetsFixture(),
-    id = (
-      await (await page.request.post('/api/projects', { data: { name: 'Whole UI source' } })).json()
-    ).project.id;
+  const f = portableReportAssetsFixture();
+  const name = 'Whole UI source ' + randomUUID();
+  const id = await createProject(page, name);
   const base = '/api/projects/' + id;
   expect(
     (
@@ -95,18 +111,20 @@ test('whole authored project UI download → validation/cancel → new-project r
   const bytes = await download(page, id),
     bundle = JSON.parse(bytes.toString()) as ProjectBackup;
   const before = await (await page.request.get(base + '/application')).json();
-  const projectsBefore = (await (await page.request.get('/api/projects')).json()).projects.length;
+  expect(await publishedCopies(page, name)).toEqual([id]);
   await preview(page, bytes);
   await expect(page.getByRole('region', { name: '復元の検証結果' })).toContainText(
     '2 定義版 / 3 資産',
   );
+  // Reproduce the shared-catalog change without relying on a second worker's timing.
+  await createProject(page, 'Unrelated to authored restore ' + randomUUID());
+  expect(await publishedCopies(page, name)).toEqual([id]);
   await page.getByRole('button', { name: '復元を取り消す', exact: true }).click();
-  expect((await (await page.request.get('/api/projects')).json()).projects).toHaveLength(
-    projectsBefore,
-  );
+  expect(await publishedCopies(page, name)).toEqual([id]);
   await preview(page, bytes);
   const restored = await confirm(page);
   expect(restored).not.toBe(id);
+  expect(await publishedCopies(page, name)).toEqual([id, restored].sort());
   await reloadSettled(page);
   const target = '/api/projects/' + restored;
   expect(await (await page.request.get(target + '/application')).json()).toEqual(before);
@@ -206,7 +224,8 @@ for (const form of ['imported', 'design-only'])
 test('RV-O03-02 actual imported business data restores through UI with original/report intact; corrupt management JSON never previews', async ({
   page,
 }) => {
-  const imported = await page.request.post('/api/imports', { data: definitionInput });
+  const name = definitionInput.name + ' ' + randomUUID();
+  const imported = await page.request.post('/api/imports', { data: { ...definitionInput, name } });
   expect(imported.status()).toBe(201);
   const id = (await imported.json()).project.id,
     base = '/api/projects/' + id;
@@ -218,17 +237,19 @@ test('RV-O03-02 actual imported business data restores through UI with original/
   const state = await (await page.request.get(base + '/application')).json();
   const bytes = await download(page, id),
     bundle = JSON.parse(bytes.toString()) as ProjectBackup;
-  const count = (await (await page.request.get('/api/projects')).json()).projects.length;
+  expect(await publishedCopies(page, name)).toEqual([id]);
+  await createProject(page, 'Unrelated to imported restore ' + randomUUID());
   for (const sql of [
     "UPDATE legacy_data_import SET report='{'",
     "UPDATE legacy_data_import SET original=X'7b'",
   ]) {
     await rejectPreview(page, mutateBackupSqlite(bundle, 'data.sqlite3', sql), '管理用SQLite');
-    expect((await (await page.request.get('/api/projects')).json()).projects).toHaveLength(count);
+    expect(await publishedCopies(page, name)).toEqual([id]);
   }
   await preview(page, bytes);
   const restored = await confirm(page),
     target = '/api/projects/' + restored;
+  expect(await publishedCopies(page, name)).toEqual([id, restored].sort());
   await reloadSettled(page);
   expect(await (await page.request.get(target + '/legacy-data')).json()).toEqual(before);
   expect(await (await page.request.get(target + '/application')).json()).toEqual(state);
@@ -259,20 +280,8 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
 }) => {
   const f = numberingFixture('BackupNumbers');
   const name = 'Numbered backup ' + randomUUID();
-  const created = await page.request.post('/api/projects', { data: { name } });
-  expect(created.ok(), await created.text()).toBe(true);
-  const id = (await created.json()).project.id as string;
+  const id = await createProject(page, name);
   const base = '/api/projects/' + id;
-  // A restore copies the source project's name. Another worker's project
-  // creation is not evidence for or against publication of this archive.
-  const copies = async () => {
-    const response = await page.request.get('/api/projects');
-    expect(response.ok(), await response.text()).toBe(true);
-    return (await response.json()).projects
-      .filter((project: { name: string }) => project.name === name)
-      .map((project: { id: string }) => project.id)
-      .sort();
-  };
   f.launch.scripts[0]!.text =
     "instance.returnMap.put('Number',session.getNextNumber('PLAIN'));var d=session.getOptionDialog();d.addOption('Continue');d.request('Backup wait');";
   expect(
@@ -317,7 +326,7 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
   );
   const bytes = await download(page, id),
     original = JSON.parse(bytes.toString()) as ProjectBackup;
-  expect(await copies()).toEqual([id]);
+  expect(await publishedCopies(page, name)).toEqual([id]);
   for (const kind of [
     'hash',
     'staged assets',
@@ -367,11 +376,11 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
       invalid,
       kind === 'hash' ? 'ハッシュ' : kind === 'staged assets' ? '欠損' : '管理用SQLite',
     );
-    expect(await copies()).toEqual([id]);
+    expect(await publishedCopies(page, name)).toEqual([id]);
   }
   await preview(page, bytes);
   const restored = await confirm(page);
-  expect(await copies()).toEqual([id, restored].sort());
+  expect(await publishedCopies(page, name)).toEqual([id, restored].sort());
   const after = JSON.parse((await download(page, restored)).toString()) as ProjectBackup;
   expect(after.files.find((f) => f.path === 'data.sqlite3.numbers')).toEqual(
     original.files.find((f) => f.path === 'data.sqlite3.numbers'),
