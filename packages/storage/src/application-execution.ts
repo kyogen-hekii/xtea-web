@@ -975,6 +975,7 @@ export type BorrowedXf000Options = Readonly<{
     dialog: AggregateDialog;
   }) => Promise<RetainedAggregateAction>;
   assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
+  aggregateGridDrafts?: true;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
   reserveRecordNumbers?: (functionId: string) => RecordValues;
@@ -2404,17 +2405,20 @@ export class BorrowedXf000Execution {
       }
       const { snapshot } = loaded;
       let aggregate = new AggregateFrame(db, fn.id, key, { rules, snapshot, openPreviewScope });
+      let refreshedImage = false;
       const act = retained.retainAggregate(
         aggregate,
         () => closing,
         async (prior) => {
           const detail = document.tables.find(({ id }) => id === fn.details[0]?.table)!;
-          const release = rules.retainReadScopes(
-            prior.snapshot.rows.map(({ values }) => ({ table: detail, scope: values })),
-          );
+          const release = refreshedImage
+            ? undefined
+            : rules.retainReadScopes(
+                prior.snapshot.rows.map(({ values }) => ({ table: detail, scope: values })),
+              );
           try {
             settleEdit ??= this.#openCancellationScope(frame, 'aggregate_edit');
-            const loaded = await load(prior.snapshot.header.values);
+            const loaded = await load(refreshedImage ? undefined : prior.snapshot.header.values);
             if (loaded.kind === 'not-found' && !closing)
               rules.mergeReturnMap({ RETURN_CODE: '01' });
             if (loaded.kind !== 'loaded' || closing) {
@@ -2427,7 +2431,8 @@ export class BorrowedXf000Execution {
               openPreviewScope,
             }));
           } finally {
-            release();
+            release?.();
+            refreshedImage = false;
           }
         },
       );
@@ -2442,6 +2447,12 @@ export class BorrowedXf000Execution {
           ? { header: {}, details: {} }
           : this.#manual(frame, (view) => applicationFieldOptions(view, fn.id));
         const parameters = rules.parameterMap();
+        const buttons = aggregateButtons(document, fn, parameters);
+        const approvedRemovalRevisions =
+          this.#options.aggregateGridDrafts &&
+          buttons.some(({ action, enabled }) => enabled && action === 'REMOVE_ROW')
+            ? aggregate.approvedRemovalRevisions(offer)
+            : undefined;
         const stepId = randomUUID();
         const wait = coordinator.wait(frame.owner, { stepId });
         if (wait.kind !== 'waiting') throw this.#outcomeError('aggregate wait', wait);
@@ -2459,9 +2470,11 @@ export class BorrowedXf000Execution {
             previewIntent: aggregate.rowPreviewIntent,
             choices,
             operations: aggregateOperations(document, fn, parameters),
-            buttons: aggregateButtons(document, fn, parameters),
+            buttons,
             closingAfterDeleteVeto: closeOnly || undefined,
             removalApproval: true,
+            gridRemovalDraft: this.#options.aggregateGridDrafts,
+            approvedRemovalRevisions,
             ...(draft && { input: draft }),
           },
         });
@@ -2596,6 +2609,12 @@ export class BorrowedXf000Execution {
         aggregate.finishRowPreview();
         if (action.kind === 'exit' || action.kind === 'menu' || action.kind === 'reload')
           endEdit(true);
+        if (action.kind === 'reload' && this.#options.aggregateGridDrafts && frame.depth === 0) {
+          const refreshed = coordinator.refreshCleanRoot(frame.owner);
+          if (refreshed.kind !== 'rewound' && refreshed.kind !== 'skipped')
+            throw this.#outcomeError('aggregate image refresh', refreshed);
+          refreshedImage = refreshed.kind === 'rewound';
+        }
         let result: RetainedAggregateActionResult;
         if (action.kind === 'delete' && !action.confirm) {
           const submitted = action.input();
@@ -2643,7 +2662,8 @@ export class BorrowedXf000Execution {
         if (
           result.kind === 'refused' &&
           action.kind === 'save' &&
-          isAggregateCheckDiagnostic(result.error)
+          ((this.#options.aggregateGridDrafts && result.error.status === 409) ||
+            isAggregateCheckDiagnostic(result.error))
         ) {
           const submitted = action.input();
           offer = this.#manual(frame, () => aggregate.restore());
@@ -2940,10 +2960,25 @@ export class BorrowedXf000Execution {
     try {
       const input = action.input();
       authorize();
+      const fn = this.#options.document.functions.find(({ id }) => id === functionId)!;
+      if (this.#options.aggregateGridDrafts && bound.depth === 0 && action.kind === 'save') {
+        const offer = frame.snapshot;
+        const detail = fn.details.find(({ id }) => id === offer.detailId);
+        const rows = [
+          { table: fn.table, key: offer.header.key },
+          ...(detail ? offer.rows.map(({ key }) => ({ table: detail.table, key })) : []),
+        ].filter(({ table }) =>
+          this.#options.document.tables.some(
+            ({ id, attributes }) => id === table && !attributes.DB,
+          ),
+        );
+        this.#options.assertAggregateOffer?.(rows);
+      }
       ending = await frame.writeRetained(
         action.kind,
         input,
         {
+          stagedRemoval: this.#options.aggregateGridDrafts,
           beforePersistence: () => {
             reachedWrite = true;
           },
@@ -3199,7 +3234,11 @@ export class BorrowedXf000Execution {
           rowNumber,
           rowKind: prepared.rowKind,
           title: '明細行削除の確認',
-          message: `明細行 ${rowNumber} を保存前の明細から削除しますか？`,
+          message:
+            `明細行 ${rowNumber} を保存前の明細から削除しますか？` +
+            (this.#options.aggregateGridDrafts
+              ? ' 確定前に入力確認・保存で削除ルールを検査します。'
+              : ''),
           options: [],
           fields: [],
         });
@@ -3254,7 +3293,12 @@ export class BorrowedXf000Execution {
       if (action.kind === 'remove' || action.kind === 'stage-removal') {
         const { aggregate, rowIndex } = structuredClone(action.input());
         authorize();
-        const prepared = await frame.prepareRetainedRemoval(aggregate, rowIndex, fault);
+        const prepared = await frame.prepareRetainedRemoval(
+          aggregate,
+          rowIndex,
+          fault,
+          this.#options.aggregateGridDrafts,
+        );
         if (action.kind === 'stage-removal' && !prepared.diagnostic) {
           const { input } = prepared.approve(false);
           return {
@@ -3273,6 +3317,8 @@ export class BorrowedXf000Execution {
         !operations.remove
       )
         return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
+      if (this.#options.aggregateGridDrafts && !removeNewRows.length)
+        return await runCheck(aggregate, undefined, false);
       const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
       let input = batch.input;
       if (!batch.indices.length) return await runCheck(input, batch.check, false);
@@ -3397,6 +3443,7 @@ export class BorrowedXf000Execution {
             recoverAggregate = recover;
           },
           removal,
+          this.#options.aggregateGridDrafts,
         );
       },
       callXf000: async (functionId, parameters = {}, transfer) => {

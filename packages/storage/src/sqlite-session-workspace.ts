@@ -314,6 +314,13 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     return state ? this.#replace(state) : lost;
   }
 
+  isClean(use: WorkspaceUse) {
+    const state = this.#owned(use);
+    if (!state || state.ending) return false;
+    const { effects, deltas } = state.image!.prepareMerge();
+    return !effects.changedRows && !effects.auditRows && !deltas.some((delta) => delta.byteLength);
+  }
+
   /** Called only at a fresh root boundary, with no coordinator-staged outputs. */
   refreshIdleSqlContext(session: WorkspaceSession) {
     const state = this.#state(session);
