@@ -50,6 +50,7 @@ import {
   reportDefinition,
   type BatchDialog,
   type AppAggregate,
+  type AppPage,
   type AggregateWrite,
   type AggregateAdditionInput,
   type AggregateDialog,
@@ -563,6 +564,7 @@ type BorrowedReturn = {
   returnMap: ScriptParameters;
   graph: MapTransfer;
   normalErrorReturn: boolean;
+  caughtScriptError?: string;
   reportFault?: string;
   reportFaultOutputId?: string;
   reportContinuationFault?: true;
@@ -741,9 +743,24 @@ type BorrowedSelectionReply =
   | { action: 'rows'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'null' }
   | { action: 'select'; key: RecordValues; revision: string }
+  | { action: 'batchPrompt'; source: string; values: ScriptParameters }
+  | { action: 'selectionPrompt'; source: string; values: ScriptParameters }
   | { action: 'batchSelect'; delta: NonNullable<ExecutionReply['selectionDelta']> }
   | { action: 'batchSelection'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'batch'; rows: Pick<AppRecord, 'key' | 'revision'>[] }
+  | {
+      action: 'link';
+      source: string;
+      selection: NonNullable<ExecutionReply['selection']>;
+      selections?: NonNullable<ExecutionReply['selections']>;
+      values: ScriptParameters;
+    }
+  | {
+      action: 'button';
+      source: string;
+      selections?: NonNullable<ExecutionReply['selections']>;
+      values: ScriptParameters;
+    }
   | { action: 'close'; menu?: boolean };
 
 type BorrowedBatchRegistration = Readonly<{
@@ -757,10 +774,16 @@ type BorrowedBatchRegistration = Readonly<{
   mainIsClosing?: () => boolean;
 }>;
 
+export type BorrowedRecordReference = Readonly<{
+  page: (query: NonNullable<ExecutionReply['query']>) => AppPage;
+  admit: (selection: NonNullable<ExecutionReply['selection']>) => AppRecord;
+}>;
+
 type BorrowedSelectionTurn = Readonly<{
   functionId: string;
   stepId: string;
   phase: 'initial-read-more' | 'main' | 'read-failure';
+  initialQueryPending?: boolean;
   scopedReadRefusal?: string;
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
@@ -902,6 +925,7 @@ function validateBorrowedScriptReply(
 }
 
 export type BorrowedXf000Options = Readonly<{
+  workspace?: true;
   publicRaw?: true;
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
@@ -935,7 +959,12 @@ export type BorrowedXf000Options = Readonly<{
   ) => Promise<ExecutionReply & { treeNode?: string; menu?: boolean }>;
   /** 5a's private retained record transport. No ScriptExecution or route uses it. */
   record?: (
-    turn: Readonly<{ stepId: string; dialog: ScriptDialog; refusal?: string }>,
+    turn: Readonly<{
+      stepId: string;
+      dialog: ScriptDialog;
+      refusal?: string;
+      reference?: BorrowedRecordReference;
+    }>,
   ) => Promise<ExecutionReply & { menu?: boolean }>;
   aggregate?: (turn: {
     stepId: string;
@@ -1148,6 +1177,17 @@ export class BorrowedXf000Execution {
   #consoleProcessOmitted = 0;
   #archivedConsoleLines: string[] = [];
   #archivedConsoleOmitted = 0;
+
+  recordOutputWarnings(warnings: readonly string[]) {
+    let changed = false;
+    for (const warning of warnings) {
+      if (this.#logs.includes(warning)) continue;
+      this.#logs.push(warning);
+      if (this.#logs.length > 200) this.#logs.shift();
+      changed = true;
+    }
+    return changed;
+  }
 
   processLogs(includeConsole = false) {
     const process = this.#logs;
@@ -1594,13 +1634,21 @@ export class BorrowedXf000Execution {
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
     this.#contentFunctions.add(fn.id);
     const report = this.#options.reports && (fn.type === 'XF290' || fn.type === 'XF390');
-    if (parent?.checkView && fn.type !== 'XF000' && !report)
-      throw unportedBorrow('retained CHECK child');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
     const selection = (fn.type === 'XF100' || fn.type === 'XF110') && this.#options.selection;
     const header = fn.type === 'XF300' && this.#options.header;
     const record = fn.type === 'XF200' && this.#options.record;
     const aggregate = fn.type === 'XF310' && this.#options.aggregate;
+    if (
+      parent?.checkView &&
+      fn.type !== 'XF000' &&
+      !report &&
+      !selection &&
+      !header &&
+      !record &&
+      !aggregate
+    )
+      throw unportedBorrow('retained CHECK child');
     if (
       ((selection || header || record || aggregate || report) && adapter) ||
       (fn.type !== 'XF000' &&
@@ -2114,9 +2162,16 @@ export class BorrowedXf000Execution {
     let closing = false;
     const receiver = new OwnerClose(
       'XF310',
-      () => {
+      (signal) => {
         closing = true;
         this.#observeNativeClose(fn.id, '99');
+        if (signal.origin === 'native-catch') {
+          const message = boundedConsoleText(signal.error.message).text;
+          if (message && !this.#logs.includes(message)) {
+            this.#logs.push(message);
+            if (this.#logs.length > 200) this.#logs.shift();
+          }
+        }
       },
       { coordinator, owner: frame.owner },
     );
@@ -2417,6 +2472,7 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
+              if ('draft' in operation) draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
                 switch (operation.action) {
@@ -2428,12 +2484,19 @@ export class BorrowedXf000Execution {
                     return addition.cancel(operation.offerId);
                   case 'prompt': {
                     const call = await addition.preparePrompt(operation);
+                    const diagnosticsBefore = this.#diagnostics.length;
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    if (child.caughtScriptError)
+                      throw new NativeFunctionDispatchError(child.caughtScriptError);
+                    if (this.#diagnostics.length > diagnosticsBefore)
+                      throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
                     return addition.completePrompt(child.returnMap);
                   }
                   case 'call': {
                     const call = addition.prepareCall(operation.button, operation.draft);
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
+                    if (child.caughtScriptError)
+                      throw new StorageError(child.caughtScriptError, 422);
                     const route = child.returnMap.RETURN_TO;
                     if (typeof route === 'string' && route && route !== fn.id) {
                       rules.routeReturnTo(route);
@@ -2466,6 +2529,8 @@ export class BorrowedXf000Execution {
             )
               throw error;
             offer = refresh();
+            if (action.kind === 'addition' && action.input.action === 'prompt')
+              draft = makeDraft(action.input.draft);
             message = error.message;
           }
           continue;
@@ -2517,9 +2582,22 @@ export class BorrowedXf000Execution {
           offer = result.offer;
           closeOnly = result.closeOnly;
         }
+        if (
+          result.kind === 'refused' &&
+          action.kind === 'save' &&
+          isAggregateCheckDiagnostic(result.error)
+        ) {
+          const submitted = action.input();
+          offer = this.#manual(frame, () => aggregate.restore());
+          draft = this.#manual(frame, () => aggregate.restoreDraft(submitted));
+        }
       }
     } finally {
-      retained.close();
+      try {
+        endEdit(true);
+      } finally {
+        retained.close();
+      }
     }
   }
 
@@ -2769,7 +2847,8 @@ export class BorrowedXf000Execution {
     const onFault = (error: Error) => {
       rewind();
       rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
-      this.#diagnostics.push(boundedConsoleText(error.message).text);
+      const message = boundedConsoleText(error.message).text;
+      this.#diagnostics.push(message);
     };
     const close = (edits?: ScriptParameters): RetainedAggregateActionResult => {
       const maps = projectRetainedCheck(db, projection, () => {
@@ -3114,11 +3193,17 @@ export class BorrowedXf000Execution {
       if (action.kind === 'remove') {
         const { aggregate, rowIndex } = structuredClone(action.input());
         authorize();
-        return await one(
-          aggregate,
-          rowIndex,
-          await frame.prepareRetainedRemoval(aggregate, rowIndex, fault),
-        );
+        const prepared = await frame.prepareRetainedRemoval(aggregate, rowIndex, fault);
+        if (action.source === undefined && !prepared.diagnostic) {
+          const { input } = prepared.approve(false);
+          return {
+            kind: 'removal',
+            approved: false,
+            offer: frame.restore(),
+            input: frame.restoreDraft(input),
+          };
+        }
+        return await one(aggregate, rowIndex, prepared);
       }
       const { aggregate, removeNewRows = [] } = structuredClone(action.input());
       authorize();
@@ -3323,7 +3408,8 @@ export class BorrowedXf000Execution {
         this.#rewind(bound);
         authorize();
         rules.signalOwnerClose(receiver, { origin: 'native-catch', error: bodyFault });
-        this.#diagnostics.push(boundedConsoleText(bodyFault.message).text);
+        const message = boundedConsoleText(bodyFault.message).text;
+        this.#diagnostics.push(message);
         return closed();
       }
       if (!refusal && isClosing()) {
@@ -3572,17 +3658,38 @@ export class BorrowedXf000Execution {
       this.#rewind(bound);
       withView(() => {});
     };
-    const wait = async (dialog: ScriptDialog) => {
+    const wait = async (dialog: ScriptDialog, reference?: BorrowedRecordReference) => {
       withView(() => {});
       const stepId = randomUUID();
       const waiting = coordinator.wait(frame.owner, { stepId });
       if (waiting.kind !== 'waiting') throw this.#outcomeError('record wait', waiting);
       const step = { stepId, epoch: waiting.retained.epoch };
+      const queryReference = reference && {
+        page: (query: NonNullable<ExecutionReply['query']>) => {
+          const resumed = coordinator.resume(frame.owner, step);
+          if (resumed.kind !== 'resumed')
+            throw this.#outcomeError('record reference query resume', resumed);
+          try {
+            return reference.page(query);
+          } finally {
+            const suspended = coordinator.wait(frame.owner, { stepId });
+            if (suspended.kind !== 'waiting')
+              throw this.#outcomeError('record reference query wait', suspended);
+            step.epoch = suspended.retained.epoch;
+          }
+        },
+        admit: reference.admit,
+      };
       let refusal: string | undefined;
       for (;;) {
         let reply: Awaited<ReturnType<typeof present>>;
         try {
-          reply = await present({ stepId, dialog: structuredClone(dialog), refusal });
+          reply = await present({
+            stepId,
+            dialog: structuredClone(dialog),
+            refusal,
+            ...(queryReference ? { reference: queryReference } : {}),
+          });
           this.#authorize('dispatch', fn.id);
         } catch (cause) {
           if (cause === retireBorrowedWait) throw cause;
@@ -3745,6 +3852,13 @@ export class BorrowedXf000Execution {
           break;
         }
         const action = reply.action ?? 'save';
+        let settleAttempt: ((discard: boolean) => void) | undefined;
+        const settleRecordAction = (discard: boolean) => {
+          if (!settleAttempt) return;
+          const settle = settleAttempt;
+          settleAttempt = undefined;
+          settle(discard);
+        };
         let ending: ScriptParameters | null;
         try {
           checked = false;
@@ -3774,13 +3888,74 @@ export class BorrowedXf000Execution {
             message = listChildMessage(result.returnMap);
             continue;
           }
-          if (action === 'prompt') {
+          if (action === 'prompt' || action === 'selectionPrompt') {
             const source = reply.source ?? '';
-            const target = project(() => invocation.selection(action, source));
+            const target = project(() => invocation.selection('prompt', source));
+            const diagnosticsBefore = this.#diagnostics.length;
             const result = await child(target.functionId, target.parameters);
+            if (result.caughtScriptError)
+              throw new NativeFunctionDispatchError(result.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const { RETURN_TO, ...rest } = result.returnMap;
             if (RETURN_TO && invocation.promptReturnTo(String(RETURN_TO))) return finish();
-            project(() => invocation.applySelection(action, source, rest));
+            project(() => invocation.applySelection('prompt', source, rest));
+            continue;
+          }
+          if (action === 'reference') {
+            const source = reply.source ?? '';
+            const target = project(() => invocation.selection('reference', source));
+            const referenceId = target.referenceId;
+            if (!referenceId) throw new StorageError('参照定義がありません。', 422);
+            const offers = new Map<string, AppRecord>();
+            const rowKey = (key: RecordValues) => JSON.stringify(Object.entries(key).sort());
+            const reference = {
+              page: (query: NonNullable<ExecutionReply['query']>): AppPage => {
+                const result = project(() =>
+                  invocation.referencePage(
+                    referenceId,
+                    query.search ?? '',
+                    Number(query.offset ?? 0),
+                  ),
+                );
+                offers.clear();
+                for (const candidate of result.records)
+                  offers.set(rowKey(candidate.key), candidate);
+                return {
+                  records: result.records,
+                  total: result.total,
+                  offset: result.offset,
+                  limit: 50,
+                };
+              },
+              admit: (selection: NonNullable<ExecutionReply['selection']>) => {
+                const candidate = offers.get(rowKey(selection.key));
+                if (!candidate || candidate.revision !== selection.revision)
+                  throw new StorageError('参照候補を再検索して選び直してください。', 422);
+                return candidate;
+              },
+            };
+            const selected = await wait(
+              {
+                kind: 'selection',
+                ...target,
+                message: '',
+                options: [],
+                fields: [],
+              },
+              reference,
+            );
+            if (selected.cancel) {
+              if (selected.menu) {
+                settleCall(true);
+                rules.routeReturnTo('MENU');
+                break;
+              }
+              continue;
+            }
+            if (!selected.selection) throw new StorageError('参照候補を選択してください。', 422);
+            const candidate = reference.admit(selected.selection);
+            project(() => invocation.applySelection('reference', source, candidate.values));
             continue;
           }
           if (action === 'edit' || action === 'copy') {
@@ -3789,6 +3964,7 @@ export class BorrowedXf000Execution {
           }
           if (action !== 'save' && action !== 'check' && action !== 'delete')
             throw unportedBorrow('XF200 record action ' + action);
+          settleAttempt = this.#openCancellationScope(bound, 'record_action');
           ending = await invocation.write(action, async () => {
             const approval = await wait({
               kind: 'option',
@@ -3800,6 +3976,7 @@ export class BorrowedXf000Execution {
             return !approval.cancel && approval.choice === 0;
           });
         } catch (error) {
+          settleRecordAction(true);
           if (this.#failure || projection.failure || isTerminalHostError(error))
             throw this.#failure ?? projection.failure ?? error;
           if (isRuleBodyError(error)) {
@@ -3818,16 +3995,19 @@ export class BorrowedXf000Execution {
         }
         withView(() => {});
         if (invocation.isClosing) {
+          settleRecordAction(true);
           if (ending && !statementRejected) rewind(); // after-event returned; no success stamp
           break;
         }
         if (!ending) {
+          settleRecordAction(true);
           checked = action === 'check';
           message = checked
             ? '入力内容を確認しました。まだ保存していません。'
             : '削除を取り消しました。';
           continue;
         }
+        settleRecordAction(false);
         const after = action === 'save' ? invocation.afterInsert() : undefined;
         const successor = after?.functionId
           ? project(() => invocation.afterInsertParameters())
@@ -4428,6 +4608,10 @@ export class BorrowedXf000Execution {
             case 'status':
               append(this.#logs, String(args[0] ?? ''));
               return null;
+            case 'dialog':
+              return await this.#scriptDialog(bound, args[0]);
+            case 'checklist':
+              return await this.#auxiliaryDialog(bound, action, args);
             default:
               throw unportedBorrow('XF300 ' + action);
           }
@@ -4478,6 +4662,7 @@ export class BorrowedXf000Execution {
           invocation.toggleCheck(reply.selection);
         } else if (reply.action === 'headerRows' && reply.selections) {
           if (invocation.rowsReturn(reply.selections)) return await finish();
+          message = '選択行を返信しました。';
         } else {
           const activeGraph = rules.mapGraph();
           const button =
@@ -4636,6 +4821,7 @@ export class BorrowedXf000Execution {
         },
       },
     );
+    const childTransfer = () => ({ ...rules.mapGraph(), parametersMapId: undefined });
     rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
     const snapshot = (closing = true): BorrowedReturn => {
       const maps = rules.snapshotMaps(true);
@@ -4660,6 +4846,8 @@ export class BorrowedXf000Execution {
     let lastQuery: SelectionQuery | undefined;
     let filterDraft: RecordValues | undefined;
     const searchOperations = new Set<string>();
+    let deferredInitialQuery = false;
+    let suppressAutoOnNextQuery = false;
     let nextOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
@@ -4813,6 +5001,10 @@ export class BorrowedXf000Execution {
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
       const search = async (query: SelectionQuery, replaceFilterDraft = false) => {
         const requested = query;
+        if (this.#options.workspace && deferredInitialQuery) {
+          deferredInitialQuery = false;
+          if (lastQuery && isDeepStrictEqual(queryKey(query), queryKey(lastQuery))) return;
+        }
         const readAll = query.readAll === true || query.readAll === 'true';
         if (
           pagedRead &&
@@ -4945,14 +5137,47 @@ export class BorrowedXf000Execution {
           } else throw error;
         }
       };
+      let deferAuto = false;
       const initialListing =
         (xf100 ? xf100ListsOnOpen(fn) : batchListsOnOpen(fn)) && !metadata.diagnostic;
       if (initialListing) await search({ offset: 0 });
+      if (
+        this.#options.workspace &&
+        initialListing &&
+        xf100 &&
+        mode !== 'none' &&
+        fn.attributes.ProcessRowIfOnlyOne === 'T' &&
+        page?.records.length === 1 &&
+        !page.hasMore
+      )
+        deferAuto = true;
+      if (this.#options.workspace && deferAuto) deferredInitialQuery = true;
       const retainedBatchMain = batch?.presentMain === true;
-      let deferAuto = false;
       let selected: AppRecord[] = [];
       let navigation: BatchNavigation | undefined;
       let displayOffset = 0;
+      const relistAfterChild = async (child: BorrowedReturn, route: unknown) => {
+        if (!['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) return;
+        selected = [];
+        clearOffers();
+        page = undefined;
+        nextOffset = 0;
+        lastQuery = {
+          ...lastQuery,
+          offset: 0,
+          more: undefined,
+          readAll: undefined,
+          refresh: randomUUID(),
+        };
+        if (route != null) {
+          deferAuto = true;
+          await search(lastQuery);
+        } else if (this.#options.workspace) {
+          deferAuto = true;
+          page = undefined;
+          suppressAutoOnNextQuery = true;
+        }
+      };
       for (;;) {
         if (batch || mode === 'multiple') selected = selected.filter(liveOffer);
         let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
@@ -4975,7 +5200,8 @@ export class BorrowedXf000Execution {
           for (const row of page?.records ?? [])
             if (liveOffer(row)) offers.set(rowKey(row.key), row);
           if (
-            mode === 'single' &&
+            mode !== 'multiple' &&
+            mode !== 'none' &&
             fn.attributes.ProcessRowIfOnlyOne === 'T' &&
             page?.records.length === 1 &&
             !page.hasMore
@@ -4983,11 +5209,33 @@ export class BorrowedXf000Execution {
             const readRow = page.records[0]!;
             // Native automatic selection consumes the row produced by this read
             // before accepting any browser input. AR may have updated its version.
-            if (!deferAuto && this.#options.retainInitialSelectionFault)
+            if (
+              mode === 'single' &&
+              !deferAuto &&
+              this.#options.retainInitialSelectionFault &&
+              !this.#options.workspace
+            )
               return await close(readRow);
-            const row = offers.get(rowKey(readRow.key));
-            if (row && !deferAuto) return await close(row);
-            if (row) autoSelection = { key: row.key, revision: row.revision };
+            let row = offers.get(rowKey(readRow.key));
+            if (!row && this.#options.workspace) {
+              const revision = withView((db) => currentApplicationRevision(db, fn.id, readRow.key));
+              if (revision !== undefined) {
+                row = { ...readRow, revision };
+                if (revision !== readRow.revision && page)
+                  page = {
+                    ...page,
+                    records: page.records.map((record) =>
+                      rowKey(record.key) === rowKey(readRow.key) ? { ...record, revision } : record,
+                    ),
+                  };
+              }
+            }
+            if (row && mode === 'single' && !deferAuto) return await close(row);
+            if (row && !deferAuto) {
+              offers.set(rowKey(row.key), row);
+              autoSelection = { key: row.key, revision: row.revision };
+              if (this.#options.workspace) deferAuto = true;
+            }
           }
           if (!shown && !initialReadFault) {
             hidden = false;
@@ -5009,6 +5257,7 @@ export class BorrowedXf000Execution {
                 : firstReadMore
                   ? 'initial-read-more'
                   : 'main',
+              initialQueryPending: deferredInitialQuery,
               metadata,
               page:
                 retainedBatchMain && page?.pagedRead
@@ -5130,6 +5379,23 @@ export class BorrowedXf000Execution {
           }
           continue;
         }
+        if (
+          (reply.action === 'button' || reply.action === 'link') &&
+          fn.filters.some((_, index) => Object.hasOwn(reply.values, String(index)))
+        ) {
+          const filters = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+          } as Record<string, string>;
+          for (const index of fn.filters.keys())
+            if (Object.hasOwn(reply.values, String(index)))
+              filters[String(index)] = String(reply.values[String(index)] ?? '');
+          lastQuery = {
+            ...lastQuery,
+            offset: lastQuery?.offset ?? 0,
+            filters: JSON.stringify(filters),
+          };
+        }
         if (reply.action === 'rows' || reply.action === 'null') {
           const table = document.tables.find((table) => table.id === fn.table)!;
           if (reply.action === 'null') {
@@ -5166,7 +5432,8 @@ export class BorrowedXf000Execution {
             throw webLimitRefusal('一覧の検索操作数が上限を超えました。');
           searchOperations.add(operationId);
           diagnostic = undefined;
-          deferAuto = reply.deferAuto === true;
+          deferAuto = suppressAutoOnNextQuery || reply.deferAuto === true;
+          suppressAutoOnNextQuery = false;
           const offset = reply.query.offset ?? 0;
           if (mode === 'multiple' && reply.selections)
             selected = [...offers.values()].filter(
@@ -5204,6 +5471,208 @@ export class BorrowedXf000Execution {
                   ? Math.min(offset, Math.max(0, page.records.length - 1))
                   : 0;
           }
+        } else if (
+          (reply.action === 'batchPrompt' && retainedBatchMain && !firstReadMore) ||
+          (reply.action === 'selectionPrompt' && xf100)
+        ) {
+          const field = fn.filters.find(({ source }) => source === reply.source);
+          const call = field && promptCall(field.options);
+          if (!field || !call)
+            throw new StorageError('この項目から候補を選択できません: ' + reply.source, 422);
+          const filters = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+          } as Record<string, string>;
+          for (const index of fn.filters.keys())
+            if (Object.hasOwn(reply.values, String(index)))
+              filters[String(index)] = String(reply.values[String(index)] ?? '');
+          lastQuery = {
+            ...lastQuery,
+            offset: lastQuery?.offset ?? 0,
+            filters: JSON.stringify(filters),
+          };
+          diagnostic = undefined;
+          message = '';
+          try {
+            const target = recordPromptFunction(document, call);
+            const sent = {
+              ...promptParameters(call, (source) => {
+                const index = fn.filters.findIndex((filter) => filter.source === source);
+                return index < 0 ? undefined : filters[String(index)];
+              }),
+              RETURN_TO: fn.id,
+            };
+            const diagnosticsBefore = this.#diagnostics.length;
+            const child = await this.#invoke(target.id, () => sent, frame, childTransfer());
+            rules.applyGraph(child.graph);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+            const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
+            rules.routeReturnTo(child.returnMap.RETURN_TO);
+            if (routed.close) return await close();
+            const mapped = promptResult(call, child.returnMap, document, target, 'non99');
+            let exchanged = false;
+            for (const [index, filter] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, filter.source) &&
+                !optionTokens(filter.options).some((token) =>
+                  ['HIDDEN', 'NON_EDITABLE', 'NO_EDIT'].includes(token),
+                )
+              ) {
+                filters[String(index)] = String(mapped[filter.source] ?? '');
+                exchanged = true;
+              }
+            if (exchanged && reply.action === 'selectionPrompt') {
+              selected = [];
+              clearOffers();
+              page = undefined;
+              nextOffset = 0;
+              lastQuery = {
+                ...lastQuery,
+                filters: JSON.stringify(filters),
+                offset: 0,
+                more: undefined,
+                refresh: randomUUID(),
+              };
+            } else lastQuery = { ...lastQuery, filters: JSON.stringify(filters) };
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+          } catch (error) {
+            if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
+            if (
+              !(error instanceof NativeFunctionDispatchError) &&
+              (!(error instanceof StorageError) || ![409, 422].includes(error.status))
+            )
+              throw error;
+            diagnostic =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            message = undefined;
+          }
+        } else if (reply.action === 'link' && xf100) {
+          const column = fn.columns.find(({ source }) => source === reply.source);
+          const link = column && listLinkedCall(column.options);
+          if (!column || !link) throw new StorageError('この列ではリンクを利用できません。', 422);
+          const row = offers.get(rowKey(reply.selection.key));
+          if (!row || row.revision !== reply.selection.revision || !liveOffer(reply.selection)) {
+            diagnostic = '候補を再検索して行を選び直してください。';
+            continue;
+          }
+          if (mode === 'multiple' && reply.selections !== undefined) {
+            const keys = new Set<string>();
+            const checked = reply.selections.map((item) => {
+              const selectedRow = offers.get(rowKey(item.key));
+              const key = rowKey(item.key);
+              if (
+                !selectedRow ||
+                selectedRow.revision !== item.revision ||
+                !liveOffer(item) ||
+                keys.has(key)
+              )
+                return undefined;
+              keys.add(key);
+              return selectedRow;
+            });
+            if (checked.some((item) => !item)) {
+              diagnostic = '候補を再検索して行を選び直してください。';
+              continue;
+            }
+            selected = checked as AppRecord[];
+          }
+          diagnostic = undefined;
+          const table = document.tables.find(({ id }) => id === fn.table)!;
+          const values = row.replyValues ?? row.values;
+          const missing = link.put.filter(({ from }) => values[from] == null);
+          if (missing.length)
+            diagnostic = '送信できない列: ' + missing.map(({ from }) => from).join(', ');
+          const target = listLinkedParameters(document, table, column.options, row);
+          const diagnosticsBefore = this.#diagnostics.length;
+          let child: BorrowedReturn;
+          try {
+            child = await this.#invoke(link.functionId, () => target, frame, childTransfer());
+            this.#authorize('dispatch', fn.id);
+            rules.applyGraph(child.graph);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+          } catch (cause) {
+            if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+            if (
+              !(cause instanceof NativeFunctionDispatchError) &&
+              (!(cause instanceof StorageError) || ![409, 422].includes(cause.status))
+            )
+              throw cause;
+            const reason = cause instanceof Error ? cause.message : String(cause);
+            const failure = '子の処理を終了しました: ' + reason;
+            diagnostic = failure;
+            if (!this.#logs.some((entry) => entry.includes(reason))) append(this.#logs, reason);
+            continue;
+          }
+          const route = child.returnMap.RETURN_TO;
+          if (route != null) {
+            rules.routeReturnTo(String(route));
+            if (route && route !== fn.id) return await close();
+          }
+        } else if (reply.action === 'button' && xf100) {
+          const button = listButtons(document, fn).find(
+            ({ id, enabled, action }) =>
+              id === reply.source && enabled && (action === 'ADD' || action.startsWith('CALL(')),
+          );
+          if (!button) throw unportedBorrow('disabled XF100 ADD/CALL button');
+          if (mode === 'multiple' && reply.selections) {
+            const keys = new Set<string>();
+            const checked = reply.selections.map((item) => {
+              const key = rowKey(item.key);
+              const row = offers.get(key);
+              if (!row || row.revision !== item.revision || !liveOffer(item) || keys.has(key))
+                return undefined;
+              keys.add(key);
+              return row;
+            });
+            if (reply.selections.length > 200 || checked.some((row) => !row)) {
+              diagnostic = '候補を再検索して行を選び直してください。';
+              continue;
+            }
+            selected = checked as AppRecord[];
+          }
+          const target =
+            button.action === 'ADD'
+              ? { functionId: fn.attributes.DetailFunction!, parameters: {} }
+              : listCallTarget(button.action);
+          diagnostic = undefined;
+          const diagnosticsBefore = this.#diagnostics.length;
+          let child: BorrowedReturn;
+          try {
+            child = await this.#invoke(
+              target.functionId,
+              () => target.parameters,
+              frame,
+              childTransfer(),
+            );
+            this.#authorize('dispatch', fn.id);
+            rules.applyGraph(child.graph);
+            if (child.caughtScriptError)
+              throw new NativeFunctionDispatchError(child.caughtScriptError);
+            if (this.#diagnostics.length > diagnosticsBefore)
+              throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
+          } catch (cause) {
+            if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
+            if (button.action === 'ADD' || !(cause instanceof NativeFunctionDispatchError))
+              throw cause;
+            diagnostic = '子の処理を終了しました: ' + cause.message;
+            if (!this.#logs.some((entry) => entry.includes(cause.message)))
+              append(this.#logs, cause.message);
+            continue;
+          }
+          const route = child.returnMap.RETURN_TO;
+          await relistAfterChild(child, route);
+          message = listChildMessage(child.returnMap);
+          if (route != null) {
+            rules.routeReturnTo(String(route));
+            if (route && route !== fn.id) return await close();
+          }
         } else if (reply.action === 'batchSelection' && retainedBatchMain && !firstReadMore) {
           const rows = [...offers.values()].filter(
             (row) =>
@@ -5226,11 +5695,7 @@ export class BorrowedXf000Execution {
             );
             if (reply.delta.select)
               next.push(...changed.map((row) => offers.get(rowKey(row.key))!));
-            if (
-              next.length <= 200 &&
-              new Set(next.map((row) => rowKey(row.key))).size === next.length
-            )
-              selected = next;
+            if (new Set(next.map((row) => rowKey(row.key))).size === next.length) selected = next;
           }
         } else if (reply.action === 'batch' && !firstReadMore && batch && sublist) {
           if (
@@ -5239,7 +5704,7 @@ export class BorrowedXf000Execution {
             )
           )
             throw unportedBorrow('disabled XF110 NEXT');
-          if (!reply.rows.length || reply.rows.length > 200) {
+          if (!reply.rows.length) {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
           }
@@ -5306,24 +5771,18 @@ export class BorrowedXf000Execution {
           if (mode === 'single') return await close(chosen);
           const table = document.tables.find((table) => table.id === fn.table)!;
           const target = fn.attributes.DetailFunction!;
-          const input = selectionDetailParameters(
-            fn,
-            table,
-            chosen,
-            snapshot().parameters,
-            document,
-          );
-          const child = await this.#invoke(target, () => input, frame);
+          const input = selectionDetailParameters(fn, table, chosen, parameters, document);
+          const child = await this.#invoke(target, () => input, frame, childTransfer());
           this.#authorize('dispatch', fn.id);
-          message = listChildMessage(child.returnMap);
+          rules.applyGraph(child.graph);
           const route = child.returnMap.RETURN_TO;
+          await relistAfterChild(child, route);
+          message = listChildMessage(child.returnMap);
           if (route != null) {
             rules.mergeReturnMap(child.returnMap, child.graph.returned);
             rules.routeReturnTo(String(route));
             if (route && route !== fn.id) return await close();
           }
-          if (['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE)))
-            await search({ ...lastQuery, offset: 0, more: undefined, readAll: undefined });
         } else throw unportedBorrow('list action');
       }
     } finally {
@@ -5373,6 +5832,7 @@ export class BorrowedXf000Execution {
     const table = document.tables.find(({ id }) => id === fn.table)!;
     const used = new Set<string>();
     let message = '';
+    let messageSeverity: 'error' | undefined;
     rules.setBatchEditing(true);
     try {
       withView((view) => assertMainWrite(view, document.id, table, 'XF110'));
@@ -5400,6 +5860,7 @@ export class BorrowedXf000Execution {
           stage: 'edit',
           title: fn.name,
           message,
+          ...(messageSeverity ? { messageSeverity } : {}),
           options: [],
           fields: [],
           parameters: {},
@@ -5443,6 +5904,7 @@ export class BorrowedXf000Execution {
           used.has(reply.operationId)
         ) {
           message = '一括編集の操作は既に終了しています。';
+          messageSeverity = 'error';
           continue;
         }
         const checking = reply.action === 'batchCheck';
@@ -5486,6 +5948,7 @@ export class BorrowedXf000Execution {
         } catch (cause) {
           if (isTerminalHostError(cause) || !(cause instanceof StorageError)) throw cause;
           message = cause.message;
+          messageSeverity = 'error';
           continue;
         }
         if (used.size >= 10_000) throw webLimitRefusal('一括編集の操作数が上限を超えました。');
@@ -5507,6 +5970,7 @@ export class BorrowedXf000Execution {
         }
         if (!checking && !updating) {
           message = '';
+          messageSeverity = undefined;
           try {
             const source = reply.source ?? '';
             if (reply.action === 'batchFieldList') {
@@ -5552,12 +6016,14 @@ export class BorrowedXf000Execution {
                 source,
                 ...Object.keys(candidate.key),
               ]);
-            }
+            } else if (reply.action === 'batchEdit')
+              message = '編集値を実行中の画面に保持しました。業務データは未保存です。';
           } catch (cause) {
             if (this.#failure || isTerminalHostError(cause)) throw this.#failure ?? cause;
             if (!(cause instanceof StorageError) && !(cause instanceof NativeFunctionDispatchError))
               throw cause;
             message = cause.message;
+            messageSeverity = 'error';
           }
           continue;
         }
@@ -5594,6 +6060,7 @@ export class BorrowedXf000Execution {
           message =
             validation.errors.join('\n') ||
             '全行の更新検査が完了しました。業務データは未保存です。';
+          messageSeverity = undefined;
           continue;
         }
         const inserted = await applicationUpdateBorrowedBatch(
@@ -6517,16 +6984,17 @@ export class BorrowedXf000Execution {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         guard();
         snapshot();
+        const caughtScriptError = error instanceof Error ? error.message : String(error);
         // XF000:579–601: the outer native helper rolls back, then invokes the
         // setter (which closes/rewinds again). No normal execute close follows.
-        if (this.#options.dialog) appendLog(error instanceof Error ? error.message : String(error));
+        if (this.#options.dialog) appendLog(caughtScriptError);
         if (frame.depth === 0) this.#reportOutputs.clear();
         this.#rewind(frame);
         boot.close!.signal(receiver, {
           origin: 'native-catch',
           error: error instanceof Error ? error : new Error(String(error)),
         });
-        return snapshot();
+        return { ...snapshot(), caughtScriptError };
       }
       guard();
       const maps = snapshot();

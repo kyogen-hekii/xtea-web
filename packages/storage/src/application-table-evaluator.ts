@@ -672,7 +672,11 @@ export class TableEvaluators {
     if (depth >= 16) throw webLimitRefusal('TableEvaluatorの呼出が深すぎます。');
     if (['T', 'true'].includes(table.attributes.NoUpdate ?? ''))
       throw new Error('このテーブルは更新禁止です。');
-    return { id: input.id!, checkOnly, kind: kind as WriteKind | undefined };
+    return {
+      id: input.id!,
+      checkOnly,
+      kind: kind as WriteKind | undefined,
+    };
   }
 
   private requestOnView(input: EvaluatorRequest): unknown {

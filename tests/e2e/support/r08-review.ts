@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { newFunction } from '@xtea/model';
-import { headerDetailFixture } from './header-detail';
+import { headerDetailFixture } from '../../fixtures/header-detail';
+import { recordSeedHeaders } from './record-seed';
 
 /** Synthetic definitions only: duplicate positions/numbers and checkbox-mode child calls. */
 export async function r08ReviewFixture(page: Page, keys: 'none' | 'position' | 'number' = 'none') {
@@ -82,6 +83,7 @@ export async function r08ReviewFixture(page: Page, keys: 'none' | 'position' | '
     expect(
       (
         await page.request.post(base + '/execute/' + edit.id + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values: { TENANT: '2026', CODE: code, TITLE: code } },
         })
       ).ok(),

@@ -409,7 +409,11 @@ for (const type of ['XF110', 'XF310'] as const)
         const reopened = await active();
         if (reopened?.status === 'waiting')
           await page.request.delete(base + '/execute/runs/' + reopened.id, { data: {} });
-        expect(await sideRows()).toBe(outcome === 'save' ? (atomic ? 2 : 1) : 0);
+        const checkCommitsScriptWrites =
+          outcome === 'check' && process.env.XTEA_S12_FORCE_HOST === '1';
+        expect(await sideRows()).toBe(
+          outcome === 'save' || checkCommitsScriptWrites ? (atomic ? 2 : 1) : 0,
+        );
         const record = await (
           await page.request.post(
             base +

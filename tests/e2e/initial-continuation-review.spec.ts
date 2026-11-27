@@ -167,6 +167,93 @@ test('normal one-row CALL returns to its existing page without an automatic requ
     .toBe('1');
 });
 
+test('read-rule-updated row stays selectable after the row-280 automatic detail return', async ({
+  page,
+}) => {
+  const f = initialListingFixture('BrowserReadUpdateAuto', 1);
+  f.selection.buttons = [];
+  f.selection.attributes.InitialListing = 'T';
+  f.selection.attributes.ProcessRowIfOnlyOne = 'T';
+  f.root.scripts[0]!.text = f.root.scripts[0]!.text.replace(
+    "instance.parmMap.put('RETURN_TO',instance.getFunctionID());",
+    '',
+  );
+  f.selection.scripts[0]!.text = f.selection.scripts[0]!.text.replace(
+    'op.execute();',
+    "op.execute(); session.setAttribute('ReadRuleUpdated','yes');",
+  );
+  const child = newFunction('BrowserReadUpdateAuto_Child', f.table, 'XF000');
+  child.table = '';
+  child.scripts = [
+    {
+      id: 'return',
+      name: 'return',
+      event: 'execute',
+      phase: '',
+      attributes: {},
+      text: `var calls=Number(session.getAttribute('ChildCalls')||0)+1;
+      session.setAttribute('ChildCalls',String(calls));
+      instance.returnMap.put('RETURN_MESSAGE','child ' + calls);`,
+    },
+  ];
+  f.document.functions.push(child);
+  f.selection.attributes.DetailFunction = child.id;
+  const { project, base } = await create(page, f);
+  let queries = 0;
+  page.on('request', (request) => {
+    if (isRetainedQuery(request)) queries++;
+  });
+
+  await page.goto('/#/projects/' + project.id + '/run');
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const listing = page.getByRole('dialog', { name: f.selection.name });
+  await expect(listing.getByText('child 1')).toBeVisible();
+  await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  expect(queries).toBe(1);
+
+  const responsePromise = page.waitForResponse((response) => {
+    if (response.request().method() !== 'POST' || !response.url().endsWith('/reply')) return false;
+    try {
+      const body = response.request().postDataJSON();
+      return !!body && typeof body === 'object' && 'selection' in body;
+    } catch {
+      return false;
+    }
+  });
+  await listing
+    .getByRole('row')
+    .filter({ hasText: 'row1' })
+    .getByRole('button', { name: 'この行を選択', exact: true })
+    .click();
+  const selectionResponse = await responsePromise;
+  const responseBody = await selectionResponse.text();
+  const child2Visible = await listing
+    .getByText('child 2')
+    .isVisible()
+    .catch(() => false);
+  await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
+  expect(queries).toBe(1);
+  await listing.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  const after = (await (await page.request.get(base + '/execute')).json()) as {
+    session: { attributes: Record<string, unknown> };
+  };
+  if (
+    after.session.attributes.ReadRuleUpdated !== 'yes' ||
+    after.session.attributes.ChildCalls !== '2' ||
+    !child2Visible
+  )
+    throw new Error(
+      JSON.stringify({
+        status: selectionResponse.status(),
+        responseBody,
+        child2Visible,
+        selection: selectionResponse.request().postDataJSON(),
+        attributes: after.session.attributes,
+      }),
+    );
+  expect(selectionResponse.status()).toBe(200);
+});
+
 test('post-write auto-CALL relists once with retained deferred filters and does not recurse', async ({
   page,
 }) => {

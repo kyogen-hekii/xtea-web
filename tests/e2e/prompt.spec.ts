@@ -1,8 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { recordSeedHeaders } from './support/record-seed';
-import { expect, test } from './support/runtime-test';
+import { expect, test, type Page } from './support/runtime-test';
 import { promptFixture } from '../fixtures/prompt';
 import { newDocument, newField, newFunction, newTable, restoreExecutionResult } from '@xtea/model';
 import { settled } from './support/settle';
+
+const recordObserverTabs = new WeakMap<Page, string>();
+const recordObserverTab = (page: Page) => {
+  const existing = recordObserverTabs.get(page);
+  if (existing) return existing;
+  const created = randomUUID();
+  recordObserverTabs.set(page, created);
+  return created;
+};
 
 test('legacy field prompt runs detail and NULL through the retained selection reply', async ({
   page,
@@ -354,7 +364,12 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     page.getByRole('status').filter({ hasText: '見出しと明細をまとめて保存しました' }),
   ).toBeVisible();
   expect((await (await restarted).json()).status).toBe('waiting');
-  const records = await page.request.get(base + '/execute/WEB_TASK_EDIT/records');
+  const headers =
+    process.env.XTEA_S12_FORCE_HOST === '1' ? { 'x-xtea-tab': recordObserverTab(page) } : undefined;
+  const records = await page.request.get(
+    base + '/execute/WEB_TASK_EDIT/records',
+    headers ? { headers } : undefined,
+  );
   expect(records.ok(), await records.text()).toBe(true);
   const result = await records.json();
   expect(result.total).toBe(1);

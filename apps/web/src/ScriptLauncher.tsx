@@ -629,7 +629,11 @@ export function ScriptLauncher({
     }
   }
   async function act(path: string, method: string, body: unknown) {
-    if (busy || current.current?.checkpointConflict) return;
+    const cancellingConflict =
+      current.current?.checkpointConflict &&
+      method === 'DELETE' &&
+      path === '/runs/' + current.current.id;
+    if (busy || (current.current?.checkpointConflict && !cancellingConflict)) return;
     const reply = body as Partial<ExecutionReply> | undefined;
     const dialog = current.current?.pending?.dialog;
     const binaryReads =
@@ -1145,6 +1149,14 @@ export function ScriptLauncher({
           onClick={() => void retryRunCheckpoint()}
         >
           保存の再試行を要求
+        </button>
+        <button
+          className="button secondary"
+          type="button"
+          disabled={busy}
+          onClick={() => void act('/runs/' + state.id, 'DELETE', {})}
+        >
+          処理を中止
         </button>
       </div>
     );

@@ -239,6 +239,60 @@ test('post-write CALL relists with stored filters once even when initial listing
   expect(store.activeApplication(id, 'owner').session.attributes.ChildCalls).toBe('1');
 });
 
+test('workspace single-row auto-selection does not close a row deleted by its initial read', async () => {
+  const { f, store, id, persist, start } = setup('DeletedAutoSelection', 1);
+  store.enableSessionWorkspaceRoots();
+  f.selection.attributes.InitialListing = 'T';
+  f.selection.attributes.ProcessRowIfOnlyOne = 'T';
+  delete f.selection.attributes.DetailFunction;
+  f.selection.buttons = [];
+  f.selection.scripts[0]!.text =
+    "var remove = instance.createTableOperator('Delete', '" +
+    f.table.id +
+    "'); remove.addKeyValue('ID', 1); remove.execute();";
+  const revision = persist();
+  const state = await start(f.root.id, revision);
+  if (state.pending?.dialog.kind !== 'selection') throw new Error(JSON.stringify(state));
+  const waiting = await store.replyExecution(
+    id,
+    state.id,
+    {
+      stepId: state.pending.stepId,
+      action: 'selectionQuery',
+      query: { search: '', offset: 0, direction: 'asc' },
+      cancel: false,
+      values: {},
+    },
+    'owner',
+  );
+  expect(waiting.status).toBe('waiting');
+  const pending = waiting.pending;
+  if (pending?.dialog.kind !== 'selection') throw new Error(JSON.stringify(waiting));
+  const page = pending.dialog.page;
+  if (!page) throw new Error(JSON.stringify(waiting));
+  expect(page.records).toHaveLength(1);
+  expect(() =>
+    store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId: pending.stepId,
+        cancel: false,
+        values: {},
+        selection: { key: page.records[0]!.key, revision: page.records[0]!.revision },
+      },
+      'owner',
+    ),
+  ).toThrow();
+  expect(store.executionState(id, state.id, 'owner')).toEqual(waiting);
+  await store.replyExecution(
+    id,
+    state.id,
+    { stepId: pending.stepId, cancel: true, values: {} },
+    'owner',
+  );
+});
+
 test('auto-CALL with a nested XF100 prompt restores the outer listing page and offers', async () => {
   const { f, store, id, persist, start } = setup('NestedListing', 1);
   f.selection.buttons = [];

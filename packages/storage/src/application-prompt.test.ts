@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   applyFormPrompt,
+  PromptValidationError,
   promptCall,
   promptParameters,
   promptResult,
@@ -419,6 +420,13 @@ test('invalid or unsupported prompt definitions fail visibly, and changing an ex
       ['YEAR', 'OWNER', 'SEQ'],
     ),
   ).toThrow('キー項目');
+  expect(() =>
+    applyFormPrompt(document, document.tables[1]!, values, { 'LOOKUP_TASK.OWNER': 'B' }, [
+      'YEAR',
+      'OWNER',
+      'SEQ',
+    ]),
+  ).toThrow(PromptValidationError);
   expect(values).toEqual({ YEAR: '2026', OWNER: 'A', SEQ: '1', LABEL: '未保存' });
   const fn = document.functions.find((fn) => fn.id === 'LOOKUP_SELECT')!;
   fn.attributes.ParmType = 'KEYS';

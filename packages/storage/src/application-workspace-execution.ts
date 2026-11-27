@@ -7,6 +7,9 @@ import {
   optionTokens,
   promptCall,
   recordPromptFunction,
+  listLinkedCall,
+  nativeXf200ByteaCompanionSource,
+  sourceField,
   xf100SelectionMode,
   type AppPage,
   type ExecutionReply,
@@ -16,6 +19,7 @@ import {
 import {
   BorrowedXf000Execution,
   retireBorrowedWait,
+  type BorrowedRecordReference,
   type RetainedAggregateAction,
   type BorrowedConsoleOffer,
   type BorrowedXf000Options,
@@ -25,6 +29,8 @@ import {
 } from './application-execution';
 import { isTerminalHostError, StorageError, terminalHostError } from './errors';
 import { publicExecutionResult } from './application-map-transfer';
+import { applicationExcelOutput } from './application-excel-output';
+import type { OutputAssetResolver } from './runtime-output-assets';
 import type { WorkspaceCommitReceipt } from './application-workspace-port';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 
@@ -47,6 +53,69 @@ export type WorkspaceReply =
   | import('@xtea/model').RetainedAggregateRemovalReply
   | import('@xtea/model').RetainedAggregateRemovalRequest
   | import('@xtea/model').RetainedAggregateCheckRequest;
+
+function validateWorkspaceControlEdits(
+  dialog: Pending['dialog'],
+  input: WorkspaceReply,
+  document: BorrowedXf000Options['document'],
+) {
+  if (!('cancel' in input) || input.cancel || !('values' in input)) return;
+  if (dialog.kind === 'record') {
+    const byteaCompanions = new Set<string>();
+    const fn = document.functions.find(
+      (candidate) => candidate.id === dialog.functionId && candidate.type === 'XF200',
+    );
+    const table = fn && document.tables.find((candidate) => candidate.id === fn.table);
+    if (fn && table) {
+      const binaryInputs = 'binaryInputs' in input ? (input.binaryInputs ?? []) : [];
+      const choiceItems = 'recordChoiceItems' in input ? (input.recordChoiceItems ?? {}) : {};
+      for (const [source, control] of Object.entries(dialog.controls)) {
+        const field = sourceField(document, table, source)?.field;
+        if (
+          field?.type !== 'BYTEA' ||
+          !control.enabled ||
+          !control.editable ||
+          !Object.hasOwn(input.values, source) ||
+          !Object.hasOwn(dialog.values, source) ||
+          (!binaryInputs.includes(source) &&
+            isDeepStrictEqual(dialog.values[source], input.values[source]))
+        )
+          continue;
+        const id = field.attributes.ByteaTypeField;
+        const companion = id && nativeXf200ByteaCompanionSource(document, fn, table, id);
+        if (
+          companion &&
+          companion !== source &&
+          Object.hasOwn(input.values, companion) &&
+          !Object.hasOwn(choiceItems, companion)
+        )
+          byteaCompanions.add(companion);
+      }
+    }
+    for (const [source, value] of Object.entries(input.values)) {
+      const control = dialog.controls[source];
+      if (
+        control &&
+        (!control.enabled || !control.editable) &&
+        !byteaCompanions.has(source) &&
+        !isDeepStrictEqual(dialog.values[source], value)
+      )
+        throw new StorageError('この入力項目は変更できません。', 422, source);
+    }
+  } else if (dialog.kind === 'batch' && dialog.stage === 'edit' && 'edits' in input) {
+    for (const edit of input.edits ?? []) {
+      const index = dialog.rows.findIndex((row) => isDeepStrictEqual(row.key, edit.key));
+      if (index < 0) continue;
+      for (const [source, value] of Object.entries(edit.values))
+        if (
+          dialog.editable[index]?.[source] === false &&
+          !isDeepStrictEqual(dialog.rows[index]?.values[source], value)
+        )
+          throw new StorageError('この入力項目は変更できません。', 422, source);
+    }
+  }
+}
+
 type QueryPageInput = NonNullable<ExecutionReply['query']>;
 export type WorkspaceQueryResult =
   | AppPage
@@ -69,7 +138,33 @@ export class WorkspaceExecution {
   get disposalFailure() {
     return this.#deliveryFailure ?? this.#run.disposalFailure;
   }
-  readonly outputExcel = unavailable;
+  outputExcel(
+    input: Parameters<typeof applicationExcelOutput>[2],
+    resolveImage: OutputAssetResolver,
+  ) {
+    this.assertPresentation();
+    const pending = this.state.pending;
+    if (
+      this.#historyExpired ||
+      this.state.status !== 'waiting' ||
+      !pending ||
+      pending.stepId !== input.stepId
+    )
+      throw new StorageError('この出力要求は終了しています。', 409);
+    if (!('functionId' in pending.dialog))
+      throw new StorageError('この画面ではExcel出力を利用できません。', 422);
+    this.#authorize('dispatch', pending.dialog.functionId);
+    const output = applicationExcelOutput(
+      this.#document,
+      pending.dialog,
+      input,
+      pending.dialog.kind === 'selection' ? pending.dialog.page : undefined,
+      resolveImage,
+    );
+    if (this.#run.recordOutputWarnings(output.warnings))
+      this.#set({ logs: this.#run.processLogs(true) }, false);
+    return output;
+  }
   output(id: string) {
     if (
       this.#historyExpired ||
@@ -83,6 +178,14 @@ export class WorkspaceExecution {
   }
   readonly query = unavailable; // the legacy in-process synchronous API cannot suspend on conflict
   readonly #hostChoices = new Map<string, { step: string; path: string; validate: () => void }>();
+  readonly #referenceQueries = new Map<
+    string,
+    {
+      functionId: string;
+      referenceId: string;
+      reference: BorrowedRecordReference;
+    }
+  >();
 
   hostChooserField(stepId: string, key: string) {
     this.assertPresentation();
@@ -132,6 +235,7 @@ export class WorkspaceExecution {
   observer?: ExecutionFrameObserver;
   readonly #frames: ExecutionFrame[] = [];
   readonly #run: BorrowedXf000Execution;
+  readonly #document: BorrowedXf000Options['document'];
   readonly #authorize: BorrowedXf000Options['authorize'];
   #next = response<ExecutionState>();
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
@@ -156,6 +260,7 @@ export class WorkspaceExecution {
     options: Pick<
       BorrowedXf000Options,
       | 'document'
+      | 'workspace'
       | 'coordinator'
       | 'independentOperators'
       | 'bindRoot'
@@ -184,6 +289,7 @@ export class WorkspaceExecution {
   ) {
     this.hostActor = options.hostActor ?? '';
     this.#clock = options.consoleClock;
+    this.#document = options.document;
     this.#authorize = options.authorize;
     this.state = {
       id: randomUUID(),
@@ -196,6 +302,7 @@ export class WorkspaceExecution {
     this.#run = new BorrowedXf000Execution(
       {
         ...options,
+        workspace: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -240,6 +347,7 @@ export class WorkspaceExecution {
                   ['aggregateRowPrepare', 'ADD_ROW'],
                   ['aggregateRowDiscard', 'ADD_ROW'],
                   ['prompt', 'PROMPT_CALL'],
+                  ['batchPrompt', 'PROMPT_CALL'],
                 ]);
                 const operation = operations.get(reply.action ?? '');
                 return operation ? { kind: 'after-veto', operation } : unavailable();
@@ -332,7 +440,7 @@ export class WorkspaceExecution {
               }
               if (
                 'values' in reply &&
-                reply.action === 'prompt' &&
+                (reply.action === 'prompt' || reply.action === 'batchPrompt') &&
                 reply.aggregate &&
                 reply.source
               ) {
@@ -360,12 +468,11 @@ export class WorkspaceExecution {
               ) {
                 if (
                   !dialog.operations?.remove ||
-                  !dialog.buttons?.some(
-                    ({ id, action, enabled }) =>
-                      (reply.source === undefined || id === reply.source) &&
-                      action === 'REMOVE_ROW' &&
-                      enabled,
-                  )
+                  (reply.source !== undefined &&
+                    !dialog.buttons?.some(
+                      ({ id, action, enabled }) =>
+                        id === reply.source && action === 'REMOVE_ROW' && enabled,
+                    ))
                 )
                   return unavailable();
                 return { kind: 'remove', source: reply.source, input: () => reply };
@@ -388,8 +495,16 @@ export class WorkspaceExecution {
                 if (chooser) chooserNavigation?.(key, chooser.currentFolder, chooser.filter);
             return admit(reply);
           }),
-        record: ({ stepId, dialog }) =>
-          this.#present(stepId, dialog, (reply) => {
+        record: ({ stepId, dialog, reference }) => {
+          if (dialog.kind === 'selection' && dialog.referenceId) {
+            if (!reference) return unavailable();
+            this.#referenceQueries.set(stepId, {
+              functionId: dialog.functionId,
+              referenceId: dialog.referenceId,
+              reference,
+            });
+          }
+          return this.#present(stepId, dialog, (reply) => {
             if (reply.cancel) return { ...reply, menu: reply.source === 'MENU' };
             if (
               dialog.kind === 'option' &&
@@ -400,6 +515,21 @@ export class WorkspaceExecution {
               !Object.keys(reply.values).length
             )
               return reply;
+            if (dialog.kind === 'selection' && dialog.referenceId) {
+              if (
+                !reference ||
+                !reply.selection ||
+                reply.action ||
+                reply.source ||
+                reply.query ||
+                reply.selections ||
+                reply.selectionDelta ||
+                Object.keys(reply.values).length
+              )
+                return unavailable();
+              reference.admit(reply.selection);
+              return reply;
+            }
             if (dialog.kind !== 'record') return unavailable();
             const action = reply.action ?? 'save';
             if (
@@ -411,14 +541,24 @@ export class WorkspaceExecution {
             )
               return unavailable();
             if (
-              !['recordTab', 'recordList', 'recordZip', 'prompt', 'call', 'recordButton'].includes(
-                action,
-              ) &&
+              ![
+                'recordTab',
+                'recordList',
+                'recordZip',
+                'prompt',
+                'reference',
+                'selectionPrompt',
+                'call',
+                'recordButton',
+              ].includes(action) &&
               !dialog.actions.some((offered) => offered === action)
             )
               return unavailable();
             return reply;
-          }),
+          }).finally(() => {
+            this.#referenceQueries.delete(stepId);
+          });
+        },
         header: ({ stepId, dialog, admit }) =>
           this.#present(stepId, headerPresentation(dialog), (reply) => {
             if (
@@ -434,6 +574,10 @@ export class WorkspaceExecution {
               )
                 return admit(reply);
               if (reply.action === 'headerQuery' && reply.query && dialog.kind === 'header')
+                return admit(reply);
+              if (dialog.kind === 'header' && reply.action === 'headerRow' && reply.selection)
+                return admit(reply);
+              if (dialog.kind === 'header' && reply.action === 'headerPrompt' && reply.source)
                 return admit(reply);
               if (
                 dialog.kind === 'header' &&
@@ -514,6 +658,7 @@ export class WorkspaceExecution {
           message,
           selectable,
           autoSelection,
+          initialQueryPending,
           scopedReadRefusal,
         }) => {
           this.#initialReadFault =
@@ -526,6 +671,7 @@ export class WorkspaceExecution {
           const allowed = (action: string) =>
             list.some((item) => item.action === action && item.enabled);
           const offered = (row: unknown) => selectable.some((item) => isDeepStrictEqual(item, row));
+          const autoWaiter = this.#next;
           const waiting = this.#present(
             stepId,
             batch && batchMain
@@ -534,9 +680,9 @@ export class WorkspaceExecution {
                   stage: 'main',
                   functionId: id,
                   title: fn.name,
-                  message: diagnostic ?? message ?? '',
-                  metadata,
-                  page,
+                  message: message ?? '',
+                  metadata: diagnostic ? { ...metadata, diagnostic } : metadata,
+                  page: autoSelection && query?.refresh === undefined ? undefined : page,
                   fields: [],
                   options: [],
                   parameters: {},
@@ -560,7 +706,10 @@ export class WorkspaceExecution {
                   title: fn.name,
                   message: diagnostic ?? message ?? '',
                   metadata,
-                  page,
+                  page:
+                    initialQueryPending || (autoSelection && query?.refresh === undefined)
+                      ? undefined
+                      : page,
                   lastQuery: query,
                   continuationUsesSubmittedFilters: true,
                   filterDraft,
@@ -579,8 +728,12 @@ export class WorkspaceExecution {
                 reply.action === 'batchButton' &&
                 buttons.find(({ id, enabled }) => id === reply.source && enabled);
               const listButton =
-                reply.action === 'selectionButton' &&
-                list.find(({ id, enabled }) => id === reply.source && enabled);
+                reply.action === 'selectionButton'
+                  ? list.find(
+                      (button): button is Exclude<(typeof list)[number], false> =>
+                        !!button && button.id === reply.source && button.enabled,
+                    )
+                  : undefined;
               if (
                 reply.cancel ||
                 (button && button.action === 'EXIT') ||
@@ -607,12 +760,71 @@ export class WorkspaceExecution {
                 return { action: 'rows', rows: reply.selections } as const;
               }
               if (
+                !batch &&
+                reply.action === 'selectionButton' &&
+                reply.source &&
+                (listButton?.action === 'ADD' || listButton?.action.startsWith('CALL('))
+              ) {
+                if (reply.selections !== undefined) {
+                  const keys = new Set<string>();
+                  if (
+                    reply.selections.length > 200 ||
+                    !reply.selections.every((selection) => {
+                      if (!offered(selection)) return false;
+                      const key = JSON.stringify(
+                        Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
+                      );
+                      if (keys.has(key)) return false;
+                      keys.add(key);
+                      return true;
+                    })
+                  )
+                    throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                }
+                return {
+                  action: 'button',
+                  source: reply.source,
+                  ...(reply.selections && { selections: reply.selections }),
+                  values: reply.values,
+                } as const;
+              }
+              if (!batch && reply.action === 'selectionLink' && reply.source && reply.selection) {
+                const column = fn.columns.find(({ source }) => source === reply.source);
+                if (!column || !listLinkedCall(column.options))
+                  throw new StorageError('この列ではリンクを利用できません。', 422);
+                if (!offered(reply.selection))
+                  throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                if (reply.selections !== undefined) {
+                  const keys = new Set<string>();
+                  if (
+                    reply.selections.length > 200 ||
+                    !reply.selections.every((selection) => {
+                      if (!offered(selection)) return false;
+                      const key = JSON.stringify(
+                        Object.entries(selection.key).sort(([a], [b]) => a.localeCompare(b)),
+                      );
+                      if (keys.has(key)) return false;
+                      keys.add(key);
+                      return true;
+                    })
+                  )
+                    throw new StorageError('候補を再検索して行を選び直してください。', 409);
+                }
+                return {
+                  action: 'link',
+                  source: reply.source,
+                  selection: reply.selection,
+                  ...(reply.selections !== undefined && { selections: reply.selections }),
+                  values: reply.values,
+                } as const;
+              }
+              if (
                 batch &&
                 reply.action === 'batchSelect' &&
                 !reply.selectionDelta &&
                 reply.selections
               ) {
-                if (reply.selections.length > 200 || !reply.selections.every(offered))
+                if (!reply.selections.every(offered))
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
                 return { action: 'batchSelection', rows: reply.selections } as const;
               }
@@ -629,7 +841,6 @@ export class WorkspaceExecution {
               const selected = reply.selections ?? batchMain?.selected;
               if (button && button.action === 'NEXT' && selected?.length) {
                 if (
-                  selected.length > 200 ||
                   !selected.every((selection) =>
                     [...selectable, ...(batchMain?.selected ?? [])].some((row) =>
                       isDeepStrictEqual(row, selection),
@@ -696,6 +907,18 @@ export class WorkspaceExecution {
                     reply.selections.length <= 200 &&
                     reply.selections.every(offered) && { selections: reply.selections }),
                 } as const;
+              if (!batch && reply.action === 'selectionPrompt' && reply.source)
+                return {
+                  action: 'selectionPrompt',
+                  source: reply.source,
+                  values: reply.values,
+                } as const;
+              if (batch && reply.action === 'batchPrompt' && reply.source)
+                return {
+                  action: 'batchPrompt',
+                  source: reply.source,
+                  values: reply.values,
+                } as const;
               if (
                 !batch &&
                 (rowMode === 'single' || rowMode === 'detail') &&
@@ -706,6 +929,8 @@ export class WorkspaceExecution {
                 return { action: 'select', ...reply.selection } as const;
               return unavailable();
             },
+            false,
+            Boolean(autoSelection),
           );
           if (autoSelection) {
             const result = Promise.resolve().then(() =>
@@ -713,7 +938,13 @@ export class WorkspaceExecution {
             );
             // Cancellation or revoked authorization can race delivery. The HTTP
             // waiter observes the failure, but must not leave an unhandled job.
-            void result.catch(() => {});
+            void result.then(
+              (state) => autoWaiter.resolve(state),
+              (error: unknown) => {
+                this.#fail(error);
+                autoWaiter.resolve(this.snapshot());
+              },
+            );
             this.#autoSelection = { stepId, result };
           }
           return waiting;
@@ -750,18 +981,22 @@ export class WorkspaceExecution {
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: ExecutionReply) => T,
+    aggregate?: false,
+    deferNotify?: boolean,
   ): Promise<T>;
   #present<T>(
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: WorkspaceReply) => T,
     aggregate: true,
+    deferNotify?: boolean,
   ): Promise<T>;
   #present<T>(
     stepId: string,
     dialog: Pending['dialog'],
     validate: (reply: never) => T,
     aggregate = false,
+    deferNotify = false,
   ) {
     const pending = response<T>();
     this.#reply = {
@@ -769,6 +1004,7 @@ export class WorkspaceExecution {
       send: (input) => {
         try {
           if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
+          validateWorkspaceControlEdits(dialog, input, this.#document);
           pending.resolve(validate(input as never));
         } catch (error) {
           if (error instanceof StorageError && !isTerminalHostError(error)) throw error;
@@ -782,13 +1018,16 @@ export class WorkspaceExecution {
       },
     };
     const { console, suspendedTimers } = this.#run.consolePresentation();
-    this.#set({
-      status: 'waiting',
-      pending: { stepId, dialog },
-      console,
-      suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
-      logs: this.#run.processLogs(true),
-    });
+    this.#set(
+      {
+        status: 'waiting',
+        pending: { stepId, dialog },
+        console,
+        suspendedTimers: suspendedTimers.length ? suspendedTimers : undefined,
+        logs: this.#run.processLogs(true),
+      },
+      !deferNotify,
+    );
     return pending.promise;
   }
 
@@ -1105,6 +1344,22 @@ export class WorkspaceExecution {
   queryPage(stepId: string, query: QueryPageInput) {
     const functionId = this.queryFunction(stepId);
     this.#authorize('replay', functionId);
+    const reference = this.#referenceQueries.get(stepId);
+    if (reference) {
+      const pending = this.state.pending;
+      if (
+        pending?.stepId !== stepId ||
+        pending.dialog.kind !== 'selection' ||
+        pending.dialog.functionId !== reference.functionId ||
+        pending.dialog.referenceId !== reference.referenceId
+      )
+        throw new StorageError('この検索要求は終了しています。', 409);
+      const page = reference.reference.page(query);
+      if (this.state.pending?.stepId !== stepId)
+        throw new StorageError('この検索要求は終了しています。', 409);
+      this.#authorize('replay', functionId);
+      return page;
+    }
     const prior = this.#queries.get(stepId);
     if (prior) {
       if (!isDeepStrictEqual(prior.query, query))

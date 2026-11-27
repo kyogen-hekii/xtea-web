@@ -327,8 +327,14 @@ test('NULL remains an invocation error, while input cancellation returns normall
   await expect(keys).toBeVisible();
   await keys.getByRole('button', { name: 'キャンセル', exact: true }).click();
   await expect(keys).toHaveCount(0);
-  await expect(header).toHaveCount(0);
-  await expect(page.getByRole('alert')).toContainText('NULL');
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    await expect(header).toHaveCount(1);
+    await expect(header.getByRole('tab')).toHaveCount(0);
+    await expect(header.getByRole('alert')).toContainText('NULL');
+  } else {
+    await expect(header).toHaveCount(0);
+    await expect(page.getByRole('alert')).toContainText('NULL');
+  }
 });
 
 test('child return rechecks a rule-changed numeric-zero key, then keeps corrected string zero on the next return', async ({

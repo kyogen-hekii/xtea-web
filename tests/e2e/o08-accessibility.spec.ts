@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { recordSeedHeaders } from './support/record-seed';
 import { expect, test } from './support/runtime-test';
 import { newDocument, newTable, newFunction, type ApplicationDefinition } from '@xtea/model';
@@ -612,8 +613,11 @@ for (const inline of [true, false])
     await expect(last.getByLabel('作業名', { exact: true })).toHaveValue('Retained detail draft');
     await operate(editor.getByRole('button', { name: 'まとめて保存', exact: true }));
     await settled(page);
+    const readHeaders =
+      process.env.XTEA_S12_FORCE_HOST === '1' ? { 'X-Xtea-Tab': randomUUID() } : undefined;
     const saved = await (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/record', {
+        headers: readHeaders,
         data: { TENANT: '2026', CODE: 'A' },
       })
     ).json();

@@ -13,6 +13,7 @@ import {
   functionFixedWhere,
   promptCall,
   type ModelDocument,
+  type ModelReference,
   type ModelTable,
   type ModelField,
   type ModelFunction,
@@ -70,6 +71,9 @@ export type EvaluatedQuery = {
 export type FilterSelectionStep =
   | { reflection: RecordValues }
   | Pick<EvaluatedQuery, 'columns' | 'where' | 'params' | 'ordering'>;
+export function referenceKeyFields(reference: ModelReference, target: ModelTable) {
+  return reference.targetFields.length ? reference.targetFields : primaryKey(target);
+}
 function fail(message: string): never {
   throw new StorageError(message, 422);
 }
@@ -128,7 +132,7 @@ export function compileQuery(
     const { reference: ref, table: target, field } = resolved;
     assertRuntimeReadFields(db, document, target, [field.id]);
     if (ref) {
-      const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
+      const keys = referenceKeyFields(ref, target);
       if (
         !keys.length ||
         keys.length !== ref.fields.length ||

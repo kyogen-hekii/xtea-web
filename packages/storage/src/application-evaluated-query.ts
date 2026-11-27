@@ -1,8 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { AppRecord } from '@xtea/model';
+import type { AppRecord, RecordValues } from '@xtea/model';
 import { bindQueryValue, registerQueryFunctions } from './application-sql';
 import { quoteIdentifier as quote } from './application-store';
-import type { EvaluatedQuery } from './application-query';
+import type { EvaluatedQuery, FilterSelectionStep } from './application-query';
 import { virtualFloatingField } from './application-virtual-floating';
 
 /** Isolated transient values, using the same typed SQLite comparisons as physical queries. */
@@ -67,4 +67,22 @@ export function selectEvaluated(
   } finally {
     db.close();
   }
+}
+
+export function selectEvaluatedSteps(
+  record: AppRecord,
+  steps: FilterSelectionStep[],
+  scope: RecordValues,
+  reflect: (scope: RecordValues, values: RecordValues) => void,
+) {
+  let selected = true;
+  for (const step of steps) {
+    if ('reflection' in step) reflect(scope, step.reflection);
+    else if (
+      selectEvaluated([{ ...record, values: { ...record.values, ...scope } }], step, 0, 1).total ===
+      0
+    )
+      selected = false;
+  }
+  return selected;
 }

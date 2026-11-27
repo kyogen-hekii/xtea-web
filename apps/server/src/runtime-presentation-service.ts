@@ -1121,7 +1121,35 @@ export class RuntimePresentationService {
     const before = this.retainedScope(principal, project, client, runId);
     const turn = this.store.workspaceExecutionQuery(project, runId, stepId, client);
     const functions = before.document.functions.filter((fn) => fn.id === turn.functionId);
-    if (functions.length !== 1 || !['XF100', 'XF110'].includes(functions[0]!.type)) throw missing();
+    const state = this.store.executionState(project, runId, client);
+    const pending = state.pending;
+    if (
+      functions.length !== 1 ||
+      !pending ||
+      pending.stepId !== stepId ||
+      pending.dialog.kind !== 'selection' ||
+      !('functionId' in pending.dialog) ||
+      pending.dialog.functionId !== turn.functionId
+    )
+      throw missing();
+    const referenceId =
+      'referenceId' in pending.dialog && typeof pending.dialog.referenceId === 'string'
+        ? pending.dialog.referenceId
+        : undefined;
+    let tableId = functions[0]!.table;
+    if (referenceId) {
+      const source = before.document.tables.filter((table) => table.id === tableId);
+      const references =
+        source.length === 1
+          ? source[0]!.references.filter((reference) => reference.id === referenceId)
+          : [];
+      const target =
+        references.length === 1
+          ? before.document.tables.filter((table) => table.id === references[0]!.target)
+          : [];
+      if (functions[0]!.type !== 'XF200' || target.length !== 1) throw missing();
+      tableId = target[0]!.id;
+    } else if (!['XF100', 'XF110'].includes(functions[0]!.type)) throw missing();
     if (
       before.run.pendingStep === stepId &&
       this.authority.presentationFrames(principal, project, client, runId)?.at(-1) !==
@@ -1135,9 +1163,9 @@ export class RuntimePresentationService {
     return runtimeExecutionPagePresentation(
       result,
       before.document,
-      functions[0]!.table,
+      tableId,
       definitionSecrets(before.document),
-      true,
+      !referenceId,
     );
   }
 

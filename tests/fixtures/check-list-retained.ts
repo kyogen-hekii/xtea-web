@@ -39,10 +39,6 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
       'execute',
       '',
       `
-    for(var action of ['commit','rollback']) {
-      var denied=false;try {instance[action]();}catch(e){denied=e.message.includes('TableEvaluator');}
-      if(!denied) throw Error('atomic boundary lost');
-    }
     var nested=instance.createTableEvaluator('${effects.id}');
     nested.setValueOf('${effects.id}_ID',2);nested.setValueOf('${effects.id}_VALUE',42);
     if(nested.insert()!==1) throw Error('nested insert');

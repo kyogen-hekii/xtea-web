@@ -7,7 +7,7 @@ import {
   inputNumericText,
 } from './input-prompt';
 import { dialogFieldSchema } from './execution';
-import { promptParameters, promptReturnValues } from './prompt';
+import { PromptValidationError, promptParameters, promptReturnValues } from './prompt';
 
 const field = (
   key: string,
@@ -239,6 +239,7 @@ test('RV-S23-02: only typed LISTBOX candidates opt into validated JSON PUT/GET; 
   // General record/filter transfer remains scalar, even when keys resemble dialog parm IDs.
   expect(() => promptParameters(call, () => first)).toThrow('送信する項目');
   expect(() => promptReturnValues(call, returned)).toThrow('受け取る項目');
+  expect(() => promptReturnValues(call, returned)).toThrow(PromptValidationError);
   expect(() => applyInputPrompt(call, [field('choice')], returned)).toThrow('受け取る項目');
   for (const value of [
     Infinity,

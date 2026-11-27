@@ -14,7 +14,10 @@ import {
 import { promptFixture } from '../../../tests/fixtures/prompt';
 import { ProjectStore } from './index';
 
-function setup(configure: (definition: ApplicationDefinition) => void = () => {}) {
+function setup(
+  configure: (definition: ApplicationDefinition) => void = () => {},
+  workspaceRoots = false,
+) {
   const definition = promptFixture('Review');
   const doc = definition.documents[0]!;
   const list = doc.functions[0]!;
@@ -52,6 +55,7 @@ function setup(configure: (definition: ApplicationDefinition) => void = () => {}
   doc.functions.push(wrapper);
   configure(definition);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-filter-review-')));
+  if (workspaceRoots) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: 'XF100 review regressions' }).id;
   store.saveApplication(id, 0, definition);
   store.applyApplication(id, 1, doc.id);
@@ -153,6 +157,59 @@ test.each(['root', 'nested'] as const)(
     expect(done.result?.RETURN_CODE).toBe('00'); // Child code10 never replaces the filter caller's code.
   },
 );
+
+test('retained XF100 filter prompt clears old rows and checked rows before the next search', async () => {
+  const f = setup((definition) => {
+    const doc = definition.documents[0]!;
+    doc.tables[0]!.fields.find((field) => field.id === 'CODE')!.size = 64;
+    delete doc.functions[0]!.attributes.DetailFunction;
+    doc.functions[0]!.buttons.push({ action: 'RETURN_ROWS', caption: 'Return rows' });
+    doc.functions
+      .find((fn) => fn.id === 'Review_SELECT')!
+      .buttons.push({
+        action: 'RETURN_ROWS',
+        caption: 'Return rows',
+      });
+  }, true);
+  const filters = '{"0":"2026","1":""}';
+  let state = await f.start(f.list.id);
+  state = await f.reply(state, {
+    action: 'selectionQuery',
+    query: { search: '', offset: 0, direction: 'asc', filters },
+  });
+  if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+  const offered = state.pending.dialog.page!;
+  const checked = [{ key: offered.records[0]!.key, revision: offered.records[0]!.revision }];
+  state = await f.reply(state, {
+    action: 'selectionQuery',
+    query: { search: '', offset: 0, direction: 'asc', filters, refresh: 'checked-before-prompt' },
+    selections: checked,
+  });
+  if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+  expect(state.pending.dialog.selected).toEqual(checked);
+  state = await f.prompt(state);
+  state = await f.reply(state, {
+    action: 'selectionQuery',
+    query: { search: '', offset: 0, direction: 'asc', filters: '{}' },
+  });
+  if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+  const choices = state.pending.dialog.page!;
+  const selections = choices.records.slice(0, 2).map((row) => ({
+    key: row.key,
+    revision: row.revision,
+  }));
+  state = await f.reply(state, { action: 'returnRows', selections });
+  if (state.pending?.dialog.kind !== 'selection') throw new Error(state.error);
+  expect(JSON.parse(state.pending.dialog.lastQuery!.filters!)).toEqual({
+    '0': '2026',
+    '1': 'A<ListSeparator>B',
+  });
+  expect({ page: state.pending.dialog.page, selected: state.pending.dialog.selected }).toEqual({
+    page: undefined,
+    selected: [],
+  });
+  await f.store.cancelExecution(f.id, state.id, 'owner');
+});
 
 // returnTo mutates the *parent* map; a non-self ancestor closes without copying its target.
 test.each(['00', '99'])(

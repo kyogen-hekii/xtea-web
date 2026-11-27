@@ -356,6 +356,8 @@ export function promptResult(
 }
 
 /** Raw exchange for typed dialog fields. Text screen adapters convert only at their boundary. */
+export class PromptValidationError extends Error {}
+
 export function promptReturnValues(
   call: PromptCall,
   returned: ScriptParameters,
@@ -372,7 +374,7 @@ export function promptReturnValues(
       .map(({ from, to }) => {
         const value = returned[from];
         if (!promptTransferValue(value, structuredDestinations?.has(to) ?? false))
-          throw new Error('受け取る項目の値を確認してください: ' + from);
+          throw new PromptValidationError('受け取る項目の値を確認してください: ' + from);
         return [to, value];
       }),
   );
@@ -392,7 +394,7 @@ export function applyFormPrompt(
     if (!resolved) throw new Error('受け取る項目がありません: ' + source);
     const key = resolved.reference ? source : resolved.field.id;
     if (!resolved.reference && locked.includes(key) && values[key] !== value)
-      throw new Error('変更できないキー項目です: ' + source);
+      throw new PromptValidationError('変更できないキー項目です: ' + source);
     result[key] = value;
   }
   return result;

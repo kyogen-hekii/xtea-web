@@ -213,10 +213,12 @@ export function AggregateEditor({
     : {};
   const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
-  // Keep approved CURRENT rows in the write draft, but not in the native grid
-  // or available as the selection for another REMOVE_ROW.
+  // Keep component-staged deletes visible; approved native removals stay off the grid.
+  const nativeRemoval = !!retained?.dialog.buttons?.some(
+    ({ action, enabled }) => action === 'REMOVE_ROW' && enabled,
+  );
   const gridRows = rows.flatMap((row, index) =>
-    (retained?.remove || row.approvedRemoval) && row.operation === 'delete' ? [] : [{ row, index }],
+    (nativeRemoval || row.approvedRemoval) && row.operation === 'delete' ? [] : [{ row, index }],
   );
   const selectedRow = gridRows.find(({ row }) => rowSelectionKey(row) === activeRow)?.row;
   useLayoutEffect(() => {
@@ -828,7 +830,7 @@ export function AggregateEditor({
               rows: input(drafts).rows,
             },
           },
-          { headers: aggregateFrameHeaders(snapshot.frameId) },
+          { headers: aggregateFrameHeaders(switched ? snapshot.frameId : undefined) },
         ),
       );
       if (!current()) return;
@@ -872,8 +874,8 @@ export function AggregateEditor({
       retained.removeAfterVeto();
       return;
     }
-    if (retained?.remove) {
-      if (row.operation !== 'delete') retained.remove(input(), index);
+    if (retained?.remove && row.operation !== 'create' && row.operation !== 'delete') {
+      retained.remove(input(), index);
       return;
     }
     previewGeneration.current++;
