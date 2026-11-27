@@ -121,6 +121,54 @@ test('XF100 reads and filters the sub-DB primary, references main and revalidate
   }
 });
 
+test('switched XF100 validates a legacy bound primary key and offers only snapshot rows', async () => {
+  const f = setup();
+  try {
+    const snapshot = readFileSync(f.snapshot);
+    f.store.enableSessionWorkspaceRoots();
+    const state = await f.store.startExecution(
+      f.id,
+      f.start.id,
+      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+      'owner',
+    );
+    if (state.pending?.dialog.kind !== 'selection')
+      throw Error(state.error ?? JSON.stringify(state));
+    expect(
+      state.pending.dialog.metadata?.filterPromptLists?.['0']?.items.map(({ label }) => label),
+    ).toEqual(['Snapshot one', 'Snapshot two']);
+    const queried = await f.store.replyExecution(
+      f.id,
+      state.id,
+      {
+        stepId: state.pending.stepId,
+        cancel: false,
+        values: {},
+        action: 'selectionQuery',
+        query: {
+          search: '',
+          direction: 'asc',
+          filters: '{"2":"beta"}',
+          offset: 0,
+          refresh: randomUUID(),
+        },
+      },
+      'owner',
+    );
+    const dialog = queried.pending?.dialog;
+    if (dialog?.kind !== 'selection' || !dialog.page) throw Error(JSON.stringify(queried));
+    const page = dialog.page;
+    expect(page.records.map(({ key }) => key)).toEqual([{ ID: '1' }]);
+    expect(page.records[0]!.values['names.TITLE']).toBe('Main reference');
+    expect(page.records[0]!.values).not.toHaveProperty('PRIVATE');
+    expect(f.db.prepare('SELECT TERM FROM ' + f.localRows).get()!.TERM).toBe('Local shadow');
+    expect(readFileSync(f.snapshot)).toEqual(snapshot);
+  } finally {
+    await f.store.closeExecutions();
+    f.db.close();
+  }
+});
+
 test('XF200 reads a remote primary and picker in read-only mode; attempted editing is denied before write rules', async () => {
   const f = setup();
   try {

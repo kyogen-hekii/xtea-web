@@ -11,7 +11,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { newField, newFunction, type ApplicationDefinition } from '@xtea/model';
 import { randomUUID } from 'node:crypto';
 
-async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed = true) {
+async function install(
+  page: Page,
+  f: ReturnType<typeof promptListFixture>,
+  seed = true,
+  seedTab?: string,
+) {
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '検索候補の検証' } })
   ).json();
@@ -27,7 +32,7 @@ async function install(page: Page, f: ReturnType<typeof promptListFixture>, seed
   if (seed) {
     const create = async (fn: string, values: Record<string, string | null>) => {
       const response = await page.request.post(base + '/execute/' + fn + '/records', {
-        headers: recordSeedHeaders(),
+        headers: recordSeedHeaders(seedTab ? { 'X-Xtea-Tab': seedTab } : undefined),
         data: { definitionRevision: 1, values },
       });
       expect(response.ok(), await response.text()).toBe(true);
@@ -245,7 +250,9 @@ test('I04 XF100 primary reads and selects bound snapshot rows rather than the re
     const f = promptListFixture('RemotePrimaryList');
     f.list.attributes.DetailFunction = f.document.id + '_Edit';
     f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
-    const { base, project } = await install(page, f);
+    // The out-of-band fixture installs a binding after seeding. Leave the UI tab's
+    // Session unallocated so its first image includes those installed bytes.
+    const { base, project } = await install(page, f, true, randomUUID());
     const source = join(temporary, 'source.sqlite');
     const writer = new DatabaseSync(source);
     writer.exec(
@@ -340,6 +347,8 @@ test('I04 XF100 primary reads and selects bound snapshot rows rather than the re
     await expect(dialog).toHaveCount(0);
     await settled(page);
     const denied = await page.request.post(base + '/execute/' + f.document.id + '_Edit/records', {
+      // Use a valid attempt so this request tests the sub-DB write refusal, not wire admission.
+      headers: recordAttemptHeaders(),
       data: {
         definitionRevision: 1,
         values: { ID: '3', OWNER: 'H', TERM: 'forbidden', STATE: 'A', CHANNEL: 'beta', REF: '11' },
@@ -377,7 +386,7 @@ test('I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, 
     f.document.editorSystem!.subDBs = [{ id: 'REMOTE', attributes: { ID: 'REMOTE' } }];
     f.list.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
     f.detail.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
-    const { project } = await install(page, f);
+    const { project } = await install(page, f, true, randomUUID());
     execFileSync(
       process.execPath,
       [
@@ -424,6 +433,7 @@ test('I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, 
         '/references/' +
         f.rows.references[0]!.id +
         '?search=Remote%20B&offset=0',
+      { headers: { 'X-Xtea-Tab': randomUUID() } },
     );
     expect(referenceResponse.ok(), await referenceResponse.text()).toBe(true);
     const reference = await referenceResponse.json();

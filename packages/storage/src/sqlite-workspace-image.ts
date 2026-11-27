@@ -514,6 +514,7 @@ export class WorkspaceImage {
                   'table_xinfo',
                   'index_list',
                   'index_info',
+                  'index_xinfo', // Verified sub-DB key/collation validation, metadata only.
                   'database_list',
                   'function_list', // fixed TableOperator construction metadata probe
                   'page_count',

@@ -206,6 +206,7 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
     imported = false,
     configure?: (f: ReturnType<typeof reportPromptFixture>) => void,
     detailPrompt = false,
+    workspace = false,
   ) {
     const f = detailPrompt
       ? detailReportPromptFixture('Exchange')
@@ -282,6 +283,10 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
         definitionRevision: 1,
         values: { OWNER: 'A', SEQ: '1', TEXT: 'Independent report detail' },
       });
+    if (workspace) {
+      store.endApplicationSession(id);
+      store.enableSessionWorkspaceRoots();
+    }
     const fn = {
       record: f.record,
       list: f.filter,
@@ -565,6 +570,64 @@ describe.each(['XF290', 'XF390'] as const)('%s retained prompt target', (type) =
               .text,
           ).toContain('Actual report bytes');
       });
+
+  test.each([false, true])(
+    'switched RV-R28-06: recovered prompt fault preserves only the checkpointed PDF prefix (%s)',
+    async (checkpoint) => {
+      const rootId = 'WorkspaceReportBoundary';
+      const f = setup(
+        'record',
+        false,
+        (fixture) => {
+          const root = newFunction(rootId, fixture.header, 'XF000');
+          root.table = '';
+          root.scripts = [
+            {
+              id: 'root',
+              name: '',
+              event: 'execute',
+              phase: '',
+              attributes: {},
+              text: `instance.callFunction('${fixture.record.id}');instance.returnMap.put('RETURN_CODE','00');`,
+            },
+          ];
+          fixture.doc.functions.push(root);
+        },
+        false,
+        true,
+      );
+      try {
+        let state = await f.start(rootId);
+        for (const scenario of checkpoint ? ['code99', 'normal', 'code99'] : ['code99']) {
+          state = await f.prompt(state, scenario);
+          state = await f.reply(state, { values: { '0': 'returned' } });
+          expect(f.value(state)).toBe(scenario === 'normal' ? 'returned' : scenario);
+          expect(state.outputs).toBeUndefined();
+        }
+        state = await f.prompt(state, 'explode');
+        expect(state.pending?.dialog).toMatchObject({
+          kind: 'record',
+          message: expect.stringContaining('recoverable report prompt'),
+        });
+        expect(f.value(state)).toBe('explode');
+        expect(state.outputs).toBeUndefined();
+        const done = await f.reply(state, { cancel: true });
+        expect(done).toMatchObject({
+          status: 'completed',
+          commits: checkpoint ? 1 : 0,
+          result: { RETURN_CODE: '00' },
+        });
+        expect(done.outputs).toHaveLength(checkpoint ? 2 : 0);
+        for (const output of done.outputs!)
+          expect(
+            (await inspectPdf(f.store.executionOutput(f.id, done.id, output.id, 'owner').bytes))
+              .text,
+          ).toContain('Actual report bytes');
+      } finally {
+        await f.store.closeExecutions();
+      }
+    },
+  );
 
   for (const end of ['cancel', 'error'])
     test(`RV-R28-05: staged normal99 bytes cannot escape parent ${end}`, async () => {
