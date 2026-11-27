@@ -39,7 +39,24 @@ Base `d4ba206b`, public switch OFF. IDs below are physical CSV lines (header at 
 
 `npm run check` and `git diff --check` passed with the force override removed. Public switch remains OFF.
 
-## Argument-contracts follow-up
+## Argument-contracts cutover verification
+
+| Change | Consumer | Evidence |
+| --- | --- | --- |
+| Adopt the configured workspace host's report diagnostics and output contract | XF290/XF390 Map adoption, nested reports and receipts | Entire `argument-contracts` spec; option/checklist/report transactions |
+| Assert receipt-backed Session prefix and the native XF110/XF310 close timing | RV01 and RV-07 retained owners and their callers | Focused RV01/RV-07, full spec; report, frame and presentation unit consumers |
+
+Merged the default-host cutover at `0219de38`. This spec now asserts the shipped workspace behavior directly. Its W1h retry-authorized host also explicitly selects the workspace graph; there is no legacy host in this spec.
+
+- **RV01:** Assert the whole checkpoint attribute snapshot (`{ checkpoint: 'parent' }`) during the retained wait. Exact equality rejects every post-receipt attribute leak (`Session.java:3297–3328,4289–4298`). All later business and artifact assertions remain in place.
+- **RV-07 main:** Verify the same shown XF110 list is retained after the cancellation and exit it before checking the existing `01` timing, live Map/adoption and parent effects (`XF110.java:751–784,5857–5871`).
+- **RV-07 aggregateWrite:** Verify the UPDATE's final `20` stamp and rewind of the exact pre-SAVE records/versions. Preserve the independent live `21`, held entry and Map identity checks (`XF310.java:1086–1091,1744–1749,1764–1769,1155–1160`).
+
+Two previously masked RV01 `parentError` failures remain for coordinator disposition. After the approved snapshot check succeeds, the direct XF290 root returns `failed` instead of the spec's workspace expectation `completed`. The resumed helper already renders, but `BorrowedXf000Execution.#run` emits a terminal result for a root `reportContinuationFault`; the existing legacy-store unit oracle (`application-report-argument-contracts.test.ts`) also distinguishes direct-root failure from a borrowed Map99. Native XF290 returns its Map and can still browse after a helper catch (`XF290.java:138–159,315–354,670–713`), but does not specify Web run status or download publication. Neither root-failure policy nor the unapproved browser completion/PDF assertions were changed.
+
+Verification at port 4443 with one worker: **286/288** default-host `argument-contracts` (only the two RV01 cases above), **24/24** option/checklist/report-transaction controls, and **1/1** explicit legacy W1a in `header-key-input` (`switch=false`). The focused RV01/RV-07 run was **11/13**, including the two unchanged `priorTerminal` controls. All selected browser runs recorded zero guard events. Direct presentation/list/report unit consumers passed **177/177** across four files, and the six focused legacy `parentError` unit controls passed. The optional expanded frame-transaction run timed out without a verdict. Build, `npm run check`, and `git diff --check` passed. Evidence: `.orchestration/s12f-reports/cutover-{full,controls,legacy-explicit,focus}.json` and `cutover-{direct,root-oracle,build,check}.log`.
+
+## Argument-contracts follow-up (pre-cutover)
 
 | Group | Consumer | Verification |
 | --- | --- | --- |
