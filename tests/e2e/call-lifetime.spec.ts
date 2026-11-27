@@ -264,7 +264,20 @@ test('R29 ordinary XF000 caller cancellation after recovered report close preser
   expect(active.session.attributes.callerBefore).toBe('pending');
   expect(active.session.attributes.reportTail).toBe('pending');
   expect(active.session.attributes.callerTail).toBe('discard');
-  await expect(page.getByRole('link', { name: 'PDFをダウンロード', exact: true })).toHaveCount(0);
+  // The completed report's own receipt survives the enclosing XF000's 99.
+  // Only the caller's uncommitted SQL/outputs can be discarded (S12f-reports).
+  expect(done.outputs).toHaveLength(1);
+  expect(done.outputs[0]).toMatchObject({
+    mime: 'application/pdf',
+    reportFunction: { id: t.f.report.id },
+  });
+  const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
+  await expect(link).toHaveCount(1);
+  await expect(link).toBeVisible();
+  expect(await link.getAttribute('href')).toContain(done.outputs[0].id);
+  const pdf = await page.request.get((await link.getAttribute('href'))!);
+  expect(pdf.ok()).toBe(true);
+  expect((await inspectPdf(await pdf.body())).text).toContain('retained draft');
 });
 
 for (const ending of ['cancel', 'committed-error'] as const)

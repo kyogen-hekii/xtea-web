@@ -294,6 +294,8 @@ test('S04-RV-02: XF310 [] restores header and detail scalar inputs and permits s
     ['2', 'free new'],
   ]) {
     const response = await page.request.post(base + '/execute/' + prefix + '_TASK_EDIT/record', {
+      // The newly opened aggregate owns the original Session; observe only committed state.
+      headers: { 'X-Xtea-Tab': crypto.randomUUID() },
       data: { YEAR: '2026', OWNER: 'A', SEQ: seq },
     });
     expect(response.ok(), await response.text()).toBe(true);
@@ -414,11 +416,15 @@ test('batch header and row rule controls disable real inputs and guard forged ag
       data: { TENANT: '2026', CODE: 'A' },
     })
   ).json();
-  const forged = await page.request.put(base + '/execute/' + batch.id + '/aggregate', {
+  const aggregate = base + '/execute/' + batch.id + '/aggregate';
+  const owner = { 'X-Xtea-Aggregate-Owner': offer.frameId };
+  const forged = await page.request.put(aggregate, {
+    headers: { ...owner, 'X-Xtea-Aggregate-Attempt': crypto.randomUUID() },
     data: {
       definitionRevision: 1,
       key: offer.header.key,
       revision: offer.revision,
+      offerRevision: offer.offerRevision,
       header: {},
       rows: [
         {
@@ -430,7 +436,9 @@ test('batch header and row rule controls disable real inputs and guard forged ag
       ],
     },
   });
-  expect(forged.status()).toBe(422);
+  expect(forged.status(), await forged.text()).toBe(422);
+  const closed = await page.request.post(aggregate + '/close', { headers: owner, data: {} });
+  expect(closed.ok(), await closed.text()).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(batch.id) }).click();
   const started = page.waitForResponse((response) =>

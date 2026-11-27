@@ -282,9 +282,16 @@ for (const imported of [false, true]) {
       await expect(page.getByTestId('launch-identity')).toBeVisible();
       return runner(page);
     };
-    const read = async (page: Page, base: string, fn: string, key: object) => {
+    const read = async (
+      page: Page,
+      base: string,
+      fn: string,
+      key: object,
+      headers?: Record<string, string>,
+    ) => {
       const response = await page.request.post(base + '/execute/' + fn + '/record', {
         data: key,
+        headers,
       });
       expect(response.ok(), await response.text()).toBe(true);
       return (await response.json()).values;
@@ -410,10 +417,14 @@ for (const imported of [false, true]) {
       await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('5');
       await batch.getByRole('button', { name: '更新', exact: true }).click();
       await settled(page);
+      // XF110_SubList.java:1398–1410,1449–1459 rolls back and closes on
+      // a failed UPDATE, unlike a recoverable BU rejection on the same offer.
       await expect(
-        batch.getByRole('status').filter({ hasText: '子の処理でレコードが変更されています' }),
+        page.getByRole('alert').filter({ hasText: '子の処理でレコードが変更されています' }),
       ).toBeVisible();
+      await expect(batch).toHaveCount(0);
       expect(snapshot()).toEqual(batchBaseline);
+      await enterBatch(true);
       await batch.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
       await batch.getByRole('button', { name: '更新検査（CHECK）', exact: true }).click();
       await settled(page);
@@ -523,11 +534,16 @@ for (const imported of [false, true]) {
         page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
       ).toBeVisible();
       await settled(page);
-      expect(
-        (await read(page, base, f.prefix + '_TASK_EDIT', { YEAR: '2026', OWNER: 'P9', SEQ: '1' }))[
-          f.prefix + '_TASK.LABEL'
-        ],
-      ).toBe('Journey saved line');
+      // SAVE reopens the aggregate in the original Session. Verify the durable
+      // write from another Session without changing the runner used for output.
+      const saved = await read(
+        page,
+        base,
+        f.prefix + '_TASK_EDIT',
+        { YEAR: '2026', OWNER: 'P9', SEQ: '1' },
+        { 'X-Xtea-Tab': randomUUID() },
+      );
+      expect(saved[f.prefix + '_TASK.LABEL']).toBe('Journey saved line');
       // Start the next function on this very runner, from the saved screen.
       const committed = snapshot();
       await output(page);

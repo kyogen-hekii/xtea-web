@@ -68,10 +68,27 @@ test('editable XF100 waits for explicit search, keeps the loaded page on reload 
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
   await page.goto('/#/projects/' + project.id + '/run');
+  const started = page.waitForResponse(
+    (r) => r.url().endsWith('/execute/' + f.root.id + '/start') && r.request().method() === 'POST',
+  );
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   dialog = page.getByRole('dialog', { name: f.selection.name });
   await expect(dialog.getByRole('cell', { name: 'read' })).toBeVisible();
-  expect(queries).toBe(3); // first listing, direct observer, then post-edit listing
+  // XF100.java:433–469 reads before display; the switched start carries the page.
+  const state = await (await started).json();
+  expect(state).toMatchObject({
+    pending: {
+      dialog: {
+        kind: 'selection',
+        functionId: f.selection.id,
+        page: { offset: 0, loadedCount: 3, readCount: 3, hasMore: false },
+      },
+    },
+  });
+  expect(
+    state.pending.dialog.page.records.map((row: { key: { ID: string } }) => row.key.ID),
+  ).toEqual(['1', '2', '3']);
+  expect(queries).toBe(2); // the first explicit search and the direct observer, no repeated read
 });
 
 test('direct and held deferred XF100 prepare session defaults and KUBUN/BOOLEAN choices without listing', async ({

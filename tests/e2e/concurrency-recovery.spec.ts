@@ -84,7 +84,7 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
     window.open(url, '_blank');
   }, url);
   const copied = await popupEvent;
-  await expect(copied.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+  await expect(copied.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
   expect(await copied.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).not.toBe(owner);
   await expect(copied.getByRole('dialog', { name: 'Recovery wait', exact: true })).toHaveCount(0);
   expect((await tabRequest(copied, base + '/execute/runs/' + live.id)).status).toBe(404);
@@ -93,7 +93,8 @@ test('same-cookie and copied tabs cannot adopt another live owner; reload recove
   );
   const other = await context.newPage();
   await other.goto(url);
-  await expect(other.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+  await expect(other.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
+  await expect(other.getByRole('dialog', { name: 'Recovery wait', exact: true })).toHaveCount(0);
   expect(
     (
       await tabRequest(other, base + '/execute/runs/' + live.id + '/reply', 'POST', {
@@ -148,7 +149,8 @@ test('RV-O05-01: an Editor reload reserves its original tab before a copied tab 
   }, url);
   const copied = await popup;
   try {
-    await expect(copied.getByText(/^このプロジェクトは処理の実行・入力待ちです。/)).toBeVisible();
+    await expect(copied.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
+    await expect(copied.getByRole('dialog', { name: 'Recovery wait', exact: true })).toHaveCount(0);
     expect(await copied.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'))).not.toBe(owner);
     expect((await tabRequest(copied, base + '/execute/runs/' + live.id)).status).toBe(404);
     expect((await tabRequest(copied, base + '/execute/runs/' + live.id, 'DELETE', {})).status).toBe(

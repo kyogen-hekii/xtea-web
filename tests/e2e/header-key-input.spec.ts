@@ -445,6 +445,7 @@ for (const invocation of ['instance', 'session', 'session-separate'] as const) {
     await keys.getByLabel('年度', { exact: true }).fill('9');
     await keys.getByLabel('コード', { exact: true }).fill('absent');
     await keys.getByRole('button', { name: '確定', exact: true }).click();
+    await settled(page);
     await expect(keys).toContainText('存在しません');
     await reloadSettled(page);
     await expect(keys.getByLabel('年度', { exact: true })).toHaveValue('9');
