@@ -39,6 +39,29 @@ Base `d4ba206b`, public switch OFF. IDs below are physical CSV lines (header at 
 
 `npm run check` and `git diff --check` passed with the force override removed. Public switch remains OFF.
 
+## Argument-contracts follow-up
+
+| Group | Consumer | Verification |
+| --- | --- | --- |
+| W1h retained query checkpoint and replay | Owner/runtime XF100 query, automatic single and explicit multi-selection | Focused W1h; `runtime-presentation-{service,endpoints}`, `application-list-continuation`, full `argument-contracts` ON/OFF |
+| RV01 published Session and report provenance | Report caller after real checkpoint, recoverable 99 and terminal guard | Focused RV01; `application-report-error-return`, option/checklist/report transactions |
+| RV17 query exhaustion | Deferred XF100 read owner, host retirement on VM failure | Focused RV17 and full `argument-contracts` ON/OFF |
+| RV-07 Map close | XF110 main and XF310 update ending; both Map and SQL boundaries | Focused RV-07, `application-frame-transactions`, full `argument-contracts` ON/OFF |
+
+### Three-checkpoint reproduction
+
+The 17-case probe includes W1h's passing closed control; each was forced ON with a newly built host and one worker. Results: `b35ea779` 5 pass/12 fail (all W1h pass); `d4ba206b` 1 pass/16 fail; `153fd473` 1 pass/16 fail. RV01, RV17 and RV-07 predate the S12e merge. Raw results: `bisect-<sha>.json`.
+
+- **W1h (four fixed, both modes):** Devin `7d2bb177` required a current dialog even for an admitted exact list-query replay; keep that current-offer requirement for reference queries, but preserve the original retained list contract behind `queryFunction` and the existing exact query fingerprint. `b1b42351` dropped the explicit-query auto-selection handoff: for that lane only, keep the page until the HTTP query captures it, then consume the same presented row and wait for the next state. The browser initial/deferred and detail relist lanes keep their existing rules. The focused cases assert retry/replay equality, stable receipts, exact page sizes and completion/wait status.
+- **RV17 (one fixed):** XF100.java:433–469 lists even with `InitialListing=F` if there is no editable filter. The scenario expressly means to exhaust the VM during a subsequent `/query`; supply a real editable filter instead of suppressing an obligatory native initial read. Keep the exact failure, release and SQL assertions.
+- **RV01 (six pending oracle decision):** `47a333c8` asserts that `checkpoint` is absent at a running modal, even though the fixture sets it before a real report checkpoint. `35f432d7` intentionally publishes the admitted Session snapshot at a successful receipt; current report/checklist controls depend on observing that prefix but not later pending attributes. `Session.java:3297–3328,4289–4298` distinguishes SQL checkpoint from live attributes and does not specify an HTTP delay. Retain the receipt-backed snapshot policy and ask the coordinator to approve a test correction (assert exact checkpoint attribute plus absence of later pending attributes), rather than hiding a published prefix for this fixture.
+- **RV-07 main (three pending oracle decision):** The already-shown XF110 list's manual-list action calls `selectRowsAndList()` and `saveFilterValues()` (`XF110.java:5857–5871`), not `execute`'s first-display predicate (`427–453`). `cancelWithMessage` writes live 01 and sets `isClosing` but does not hide (`779–784`); the setter does hide (`751–777`). The existing contract requires completion without the current shown owner closing, opposite to this boundary. A source-aligned oracle would observe the retained owner, explicitly exit it, then inspect the live Map and parent effects.
+- **RV-07 aggregateWrite (two pending oracle decision):** XF310.java:1086–1091 writes live 21 at the API turn; 1744–1749 unconditionally stamps 20 when the generated UPDATE reaches AU, even if a child replaced the Map during BU. 1764–1769 then rewinds the shared JDBC transaction if closing (`1155–1160`, `Session.java:3297–3328`). The existing test expects the caller's pre-UPDATE write to survive that rewind and, for child-zero, expects 0 instead of the later generated stamp. Do not alter the established UPDATE tail to satisfy it. Keep the independent API-time code/identity assertions and revise only the final-close SQL/Map oracle if approved.
+
+### Verification and handoff
+
+Runtime and fixture fix: `099d7daa`. Fresh `argument-contracts.spec.ts` at port 4443 with one worker: **277/288 ON; 288/288 OFF**. The 11 remaining ON cases are exactly the six RV01 and five RV-07 oracle decisions above; the four W1h cases, RV17, and all 16 previously fixed report cases passed. The targeted ON recheck was **22/22** (W1h including the closed control, RV17, and the 16 report cases). Selected option/checklist/report-transaction controls were **24/24 in each mode**; directly affected unit consumers OFF **177/177**. No ordinary guard events recorded. `npm run check` and `git diff --check` passed; the force override was not committed. Reports in `.orchestration/s12f-reports/args-*.json` and `args-impact-off.log`.
+
 ## Fix round
 
 | Finding | Fix / consumer | Tests | Result |
