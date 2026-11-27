@@ -7882,6 +7882,11 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Preserve observable local INSERT order when publishing a SQLite session changeset."
     },
+    "packages/storage/src/sqlite-workspace-triggers.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Capture supported SQLite trigger effects on the private Session image and publish the recorded rows without re-executing trigger programs."
+    },
     "packages/storage/src/sqlite-workspace-image.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
