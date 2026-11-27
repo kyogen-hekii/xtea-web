@@ -1344,3 +1344,60 @@ the superseded implementation and is not the current behavior.
   CHECK-script-semantics checkpoint (historical), no assigned row was closed
   and that checkpoint ledger was 74 closed / 88 open. The current ledger is in
   the authoritative summary above.
+
+## Handoff (stopped)
+
+- Last implementation commit before this stop: `4909a86f49180b1db09feff77ee0459eab9aa358`.
+  The useful WIP from this stop is in `ca7ac00938eca0ef2c4313dd1d8d80b25395fd98`;
+  this section is recorded in the following documentation commit.
+- The assigned-row ledger remains **162 total: 111 closed / 51 open**. No Area B
+  row was closed and no new group was started during this handoff.
+- Closed row IDs: 29–31, 33–34, 66, 91, 146–147, 157, 160, 165–166, 168–172,
+  174–190, 193–201, 203, 205–206, 209, 233–234, 236–237, 249, 262, 266,
+  280–281, 303–304, 344, 346–347, 358, 360–361, 381–384, 390–393, 397,
+  399–400, 444, 447–448, 451–453, 455–459, 521–523, 528, 559, 561, 615–623,
+  629, 633–639, and 696. Their closure evidence remains in the row-specific
+  entries above.
+- Open row IDs and their retained first-failure summaries:
+  - 63, 261, 632, 644: the existing row entries say the prior first failures
+    remain; the referenced raw group logs are absent from this checkout, so
+    their exact assertions could not be recovered here.
+  - 105: `toBeChecked`; 156, 158–159, 161, 343, 646, 648:
+    `toBeVisible`; 162: click against a closed page/context/browser.
+  - 292: length mismatch; 293–294, 305–307, 344, 643, 658:
+    `toHaveValue`; 359: expected 1, received 0.
+  - 362: `page.waitForEvent` after the target page/context/browser closed;
+    376: expected HTTP 200, received 422; 377, 385, 640: click against a closed
+    page/context/browser.
+  - 420–421 and 429: visible dialog remained; 422: timeout selecting
+    `Orders search`; 423: expected two selected checkboxes, received zero;
+    424: authored order button timeout; 425: PDF/XLSX `toMatchObject`; 426:
+    backup/restore `toMatchObject`; 427–428: missing
+    `o01-model-authored-restore.bin`; 430: timeout selecting `Journey search`;
+    431: native order button timeout; 432–433: PDF/backup
+    `toMatchObject`; 434–435: missing `o01-model-native-restore.bin`.
+  - 437, 441: `scrollIntoViewIfNeeded` after the target page/context/browser
+    closed; 647: expected 2, received 3; 657: `toContainText`; 661, 663:
+    expected `record`, received `undefined`; 700–701: at
+    `runtime.spec.ts:109`, the normal XF100 close hits
+    `Workspace dependency changed in xtea_definition_versions` while waiting
+    for `バックアップして適用`.
+- Work in progress at stop: the roots-OFF CHECK self-insert compatibility test
+  passed and confirms the current membership fingerprint still rejects the
+  stale offer without a production restoration of the removed raw-key check.
+  For the checklist, pinned Driver source SHA
+  `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` shows XF000 commit/rollback
+  delegate to Session, while the Web host refuses settlement asynchronously
+  during TableEvaluator operations. The false synchronous `atomic boundary lost`
+  probe was removed. Forced-ON XF110 passes, but XF310 still fails in
+  `tests/e2e/check-list.spec.ts:689`: its answer helper compares against the
+  pre-CHECK baseline after the root CHECK has committed the two real Effects
+  inserts (IDs 1/2, values 7/42). The post-CHECK expectation was updated to
+  those source-backed side effects, but the earlier answer-helper assertion
+  remains to be reconciled. Switch-OFF checklist cases pass. The current
+  recorder saw zero owner-close events in both modes.
+- The temporary `apps/server/src/app.ts` force override was removed and is
+  not in either commit. All useful source WIP was committed; nothing was
+  dropped. Browser logs remain outside Git under `/home/ubuntu/.devin-files`.
+  No override-free build, full `npm run check`, CI run, or Area B group was
+  completed after this WIP checkpoint.
