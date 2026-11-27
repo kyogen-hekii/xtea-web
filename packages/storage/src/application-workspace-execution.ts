@@ -667,7 +667,7 @@ export class WorkspaceExecution {
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
           const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
           const rowMode = xf100SelectionMode(fn);
-          const list = fn.type === 'XF100' ? listButtons(options.document, fn) : [];
+          const list = fn.type === 'XF100' ? listButtons(options.document, fn) : buttons;
           const allowed = (action: string) =>
             list.some((item) => item.action === action && item.enabled);
           const offered = (row: unknown) => selectable.some((item) => isDeepStrictEqual(item, row));
@@ -717,7 +717,7 @@ export class WorkspaceExecution {
                   rowMode,
                   multiple: rowMode === 'multiple',
                   allowNull: allowed('NULL'),
-                  ...(fn.type === 'XF100' && { buttons: list }),
+                  buttons: list,
                   fields: [],
                   options: [],
                   parameters: {},

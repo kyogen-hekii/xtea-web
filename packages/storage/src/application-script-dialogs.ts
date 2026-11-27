@@ -109,7 +109,7 @@ class InputDialog {
   request(title) {
     this.visible=true;
     try {
-      const payload=__adapterWire(()=>({kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:__arrayMap(this.fields,f=>f.state)}));
+      const payload=__adapterWire(()=>({kind:'input',title:String(title),message:this.message,width:this.width,messageHeight:this.messageHeight,options:[],fields:__arrayMap(this.fields,f=>typeof __borrowedFunctionId==='undefined'?f.state:__hostMapValues(f.state))}));
       const reply=__xteaControl('dialog',payload);
       return __adapterWire(()=>{
         // Replies are validated drafts or trusted prompt setValue results. Do not format a

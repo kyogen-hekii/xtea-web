@@ -20,6 +20,7 @@ export function inputDialogCallerFixture(
   prefix: string,
   commonChild = false,
   mutation: InputMutation = 'insert',
+  aggregateCheckTitle?: string,
 ) {
   const batch = batchFixture(prefix);
   const definition =
@@ -115,10 +116,14 @@ export function inputDialogCallerFixture(
       wait('After'),
     ),
   ];
+  const aggregateCheck =
+    aggregateCheckTitle !== undefined && kind === 'XF310'
+      ? `${prefix}_PROJECT_TITLE.value===${JSON.stringify(aggregateCheckTitle)}`
+      : 'false';
   const insert = `
     var original=${kind === 'XF110' ? batch.table.id + '_COUNT' : kind === 'XF310' ? prefix + '_PROJECT_TITLE' : 'null'};
     var ev=instance.createTableEvaluator('${effects.id}');
-    ${mutation === 'insert' ? `ev.setValueOf('${effects.id}_ID',1);` : "ev.addKeyValue('ID',1);if(!ev.next())throw Error('missing mutation row');"}
+    ${mutation === 'insert' ? `ev.setValueOf('${effects.id}_ID',${aggregateCheck}?2:1);` : "ev.addKeyValue('ID',1);if(!ev.next())throw Error('missing mutation row');"}
     ev.setValueOf('${effects.id}_VALUE',7);ev.setValueOf('${effects.id}_TEXT','initial');
     var count=ev.${mutation}(${kind === 'XF000' ? "instance.parmMap.get('MODE')==='preview'" : 'false'});
     instance.returnMap.put('COUNT',count);
@@ -145,7 +150,7 @@ export function inputDialogCallerFixture(
         'BU',
         'AR()',
         `
-    if(${kind === 'XF110' ? batch.table.id + '_COUNT.value===12' : prefix + "_PROJECT_TITLE.value==='after'"}) { ${insert} }
+    if(${kind === 'XF110' ? batch.table.id + '_COUNT.value===12' : prefix + "_PROJECT_TITLE.value==='after'||" + aggregateCheck}) { ${insert} }
   `,
       ),
     ];

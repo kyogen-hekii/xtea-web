@@ -597,6 +597,7 @@ type BorrowedFrame = Readonly<{
   /** XF000 admission pins the view's statement policy, including its absence. */
   statements?: Readonly<{ turn?: OperatorStatementTurn }>;
   rootCancellationScope?: true;
+  inputExchange?: true;
 }>;
 type RetainedCheckControls = Readonly<{
   validateAggregate: (frame: AggregateFrame, input: AggregateWrite) => Promise<void>;
@@ -1633,6 +1634,7 @@ export class BorrowedXf000Execution {
     parent?: BorrowedFrame,
     transfer?: MapTransfer,
     detachedParent?: TransactionOwner,
+    inputExchange?: true,
   ): Promise<BorrowedReturn> {
     this.#authorize('dispatch', functionId);
     const { coordinator, document } = this.#options;
@@ -1709,6 +1711,7 @@ export class BorrowedXf000Execution {
         depth,
         timerWrites,
         checkView: parent?.checkView,
+        inputExchange,
       });
       if (!parent && !detachedParent && this.#options.bindRoot)
         coordinator.manual(frame.owner, this.#options.bindRoot);
@@ -1869,6 +1872,7 @@ export class BorrowedXf000Execution {
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
+  #sublistCheckDepth = 0;
 
   async #auxiliaryDialog(
     frame: BorrowedFrame,
@@ -1993,14 +1997,18 @@ export class BorrowedXf000Execution {
             call.functionId,
             () => inputPromptParameters(call, dialog.fields),
             frame,
+            undefined,
+            undefined,
+            true,
           );
         } finally {
           if (evaluator?.checking) this.#evaluatorReportPreviewDepth--;
           if (evaluator) this.#evaluatorChildDepth--;
         }
         this.#authorize('dispatch', frame.functionId);
+        if (child.caughtScriptError) throw new NativeFunctionDispatchError(child.caughtScriptError);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
-        settleExchange(false);
+        settleExchange(child.returnMap.RETURN_CODE === '99');
         if (child.returnMap.RETURN_TO === 'MENU')
           return { cancel: true, values: values(), inputItems: indexes(), choosers: choosers() };
       } catch (error) {
@@ -2207,10 +2215,11 @@ export class BorrowedXf000Execution {
       settleEdit?.(discard);
       settleEdit = undefined;
     };
+    let caughtScriptError: string | undefined;
     const readResult = () => {
       const maps = rules.snapshotMaps(true);
       validateReturnMap(maps.returnMap, fn.id);
-      return { ...maps, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
+      return { ...maps, caughtScriptError, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
     };
     try {
       await rules.enableAsync(
@@ -2234,7 +2243,11 @@ export class BorrowedXf000Execution {
               this.#rewind(frame);
               return null;
             case 'dialog':
-              return await this.#scriptDialog(frame, args[0]);
+              return await this.#scriptDialog(
+                frame,
+                args[0],
+                rules.hasActiveEvaluatorWrite ? { checking: false } : undefined,
+              );
             case 'checklist':
             case 'workspaceFile':
               return await this.#auxiliaryDialog(frame, action, args);
@@ -2268,7 +2281,8 @@ export class BorrowedXf000Execution {
             isClosing: () => closing,
             onFault: (error) => {
               this.#rewind(frame);
-              this.#diagnostics.push(boundedConsoleText(error.message).text);
+              caughtScriptError = boundedConsoleText(error.message).text;
+              this.#diagnostics.push(caughtScriptError);
               rules.signalOwnerClose(receiver, { origin: 'native-catch', error });
             },
           },
@@ -2424,6 +2438,7 @@ export class BorrowedXf000Execution {
         const choices = closeOnly
           ? { header: {}, details: {} }
           : this.#manual(frame, (view) => applicationFieldOptions(view, fn.id));
+        const parameters = rules.parameterMap();
         const stepId = randomUUID();
         const wait = coordinator.wait(frame.owner, { stepId });
         if (wait.kind !== 'waiting') throw this.#outcomeError('aggregate wait', wait);
@@ -2440,8 +2455,8 @@ export class BorrowedXf000Execution {
             previews: offer.previews ?? {},
             previewIntent: aggregate.rowPreviewIntent,
             choices,
-            operations: aggregateOperations(document, fn, input),
-            buttons: aggregateButtons(document, fn, input),
+            operations: aggregateOperations(document, fn, parameters),
+            buttons: aggregateButtons(document, fn, parameters),
             closingAfterDeleteVeto: closeOnly || undefined,
             removalApproval: true,
             ...(draft && { input: draft }),
@@ -4017,13 +4032,16 @@ export class BorrowedXf000Execution {
             return !approval.cancel && approval.choice === 0;
           });
         } catch (error) {
-          settleRecordAction(true);
           if (this.#failure || projection.failure || isTerminalHostError(error))
             throw this.#failure ?? projection.failure ?? error;
           if (isRuleBodyError(error)) {
+            // A native fault takes the shared rollback, with the complete failed
+            // phase still present. A recoverable validation veto is scope-local.
             onFault(error);
+            settleRecordAction(false);
             break;
           }
+          settleRecordAction(true);
           if (error instanceof NativeFunctionDispatchError) {
             message = error.message;
             continue;
@@ -4036,8 +4054,11 @@ export class BorrowedXf000Execution {
         }
         withView(() => {});
         if (invocation.isClosing) {
-          settleRecordAction(true);
-          if (ending && !statementRejected) rewind(); // after-event returned; no success stamp
+          // AC/AU/AD ran before native close. Do not truncate the generated
+          // statement and its effects before the enclosing rollback sees them.
+          const nativeTail = !!ending && !statementRejected;
+          settleRecordAction(!nativeTail);
+          if (nativeTail) rewind();
           break;
         }
         if (!ending) {
@@ -4065,7 +4086,7 @@ export class BorrowedXf000Execution {
           let fault: string | undefined;
           try {
             const result = await child(after.functionId, successor);
-            fault = result.reportFault;
+            fault = result.reportFault ?? result.caughtScriptError;
             // The post-registration error acknowledgement is not a report
             // return to the caller. Do not advertise the failed helper's PDF;
             // ordinary direct/nested report returns still own their output.
@@ -4752,20 +4773,35 @@ export class BorrowedXf000Execution {
           if (!target) throw new StorageError('Invalid XF300 header reply.', 422);
           if (prompt) invocation.retainFilterInput(prompt);
           const shared = button?.action === 'ADD';
-          const returned = await child(target.functionId, target.parameters, {
-            ...activeGraph,
-            parametersMapId: shared ? activeGraph.parametersMapId : undefined,
-          });
-          if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
-            rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
-          else rules.applyGraph(returned.graph);
-          const shouldClose = row
-            ? await invocation.afterRowChild(returned.returnMap, returned.graph)
-            : linked
-              ? invocation.afterLinkedChild(returned.returnMap)
-              : prompt
-                ? invocation.applyFilterPrompt(prompt, returned.returnMap)
-                : await invocation.afterChild(button!.action, returned.returnMap);
+          const settlePrompt = prompt && this.#openCancellationScope(bound, 'header_prompt');
+          let returned: BorrowedReturn;
+          let shouldClose: boolean;
+          try {
+            returned = await child(target.functionId, target.parameters, {
+              ...activeGraph,
+              parametersMapId: shared ? activeGraph.parametersMapId : undefined,
+            });
+            if (prompt && returned.caughtScriptError)
+              throw new NativeFunctionDispatchError(returned.caughtScriptError);
+            if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
+              rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
+            else rules.applyGraph(returned.graph);
+            shouldClose = row
+              ? await invocation.afterRowChild(returned.returnMap, returned.graph)
+              : linked
+                ? invocation.afterLinkedChild(returned.returnMap)
+                : prompt
+                  ? invocation.applyFilterPrompt(prompt, returned.returnMap)
+                  : await invocation.afterChild(button!.action, returned.returnMap);
+          } catch (error) {
+            if (!settlePrompt || this.#failure || isTerminalHostError(error)) throw error;
+            settlePrompt(true);
+            message =
+              '候補の呼出を終了しました: ' +
+              (error instanceof Error ? error.message : String(error));
+            continue;
+          }
+          settlePrompt?.(false);
           if (shouldClose) return await finish();
           if (closeSignals !== lastShownSignals) return snapshot();
           if (!linked) message = listChildMessage(returned.returnMap);
@@ -4890,6 +4926,7 @@ export class BorrowedXf000Execution {
         parameters: readCallWireParameters(maps.parameters),
         returnMap,
         graph: maps.graph,
+        caughtScriptError,
         normalErrorReturn: returnMap.RETURN_CODE === '99',
       };
     };
@@ -4918,6 +4955,7 @@ export class BorrowedXf000Execution {
     let diagnostic: string | undefined;
     let message: string | undefined;
     let initialReadFault = false;
+    let caughtScriptError: string | undefined;
     let scopedReadRefusal: string | undefined;
     const pagedRead = Number(fn.attributes.InitialReadCount ?? 0) === 0;
     const mode = xf100 ? xf100SelectionMode(fn) : 'none';
@@ -4991,7 +5029,11 @@ export class BorrowedXf000Execution {
             this.#rewind(frame);
             return null;
           case 'dialog':
-            return await this.#scriptDialog(frame, args[0]);
+            return await this.#scriptDialog(
+              frame,
+              args[0],
+              rules.hasActiveEvaluatorWrite ? { checking: false } : undefined,
+            );
           case 'checklist':
           case 'workspaceFile':
             return await this.#auxiliaryDialog(frame, action, args);
@@ -5184,6 +5226,7 @@ export class BorrowedXf000Execution {
           if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;
           if (isRuleBodyError(error) || error instanceof ListReferReadError) {
+            caughtScriptError = boundedConsoleText(error.message).text;
             // Native list helpers rewind BEFORE calling the setter. XF100's
             // setter then rewinds again; XF110's setter has no checkpoint.
             withView(assertTransactionCheckpointAllowed);
@@ -5395,6 +5438,11 @@ export class BorrowedXf000Execution {
           try {
             const child = await this.#invoke(target.id, () => sent, frame);
             this.#authorize('dispatch', fn.id);
+            if (child.caughtScriptError) {
+              finishExchange(true);
+              message = '候補の呼出を終了しました: ' + child.caughtScriptError;
+              continue;
+            }
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
             const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
             rules.routeReturnTo(child.returnMap.RETURN_TO);
@@ -5415,7 +5463,6 @@ export class BorrowedXf000Execution {
               continue;
             }
             finishExchange(false);
-            filterDraft = undefined;
             const exchangedFilters = { ...current };
             let exchanged = false;
             for (const [index, filter] of fn.filters.entries())
@@ -5429,6 +5476,7 @@ export class BorrowedXf000Execution {
                 exchanged = true;
               }
             if (exchanged) {
+              filterDraft = undefined;
               selected = [];
               await search({
                 ...(lastQuery ?? { offset: 0 }),
@@ -6103,6 +6151,7 @@ export class BorrowedXf000Execution {
         }
         const endCheck = checking ? this.#openCancellationScope(frame, 'batch_check') : undefined;
         const validation = await (async () => {
+          if (endCheck) this.#sublistCheckDepth++;
           try {
             const result = await applicationValidateBatchRows(
               db,
@@ -6123,7 +6172,10 @@ export class BorrowedXf000Execution {
             }
             return result;
           } finally {
-            endCheck?.(true);
+            if (endCheck) {
+              this.#sublistCheckDepth--;
+              endCheck(true);
+            }
           }
         })();
         if (sublistCancelled()) return finish();
@@ -6719,15 +6771,22 @@ export class BorrowedXf000Execution {
           const action = primitiveGuestString(vm, kind);
           const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
+          const checkpoint = action === 'commit' || action === 'rollback';
           const blockedCheckpoint =
-            (action === 'commit' || action === 'rollback') &&
-            (evaluators?.inOperation || this.#evaluatorChildDepth > 0);
+            checkpoint &&
+            (evaluators?.inOperation ||
+              this.#evaluatorChildDepth > 0 ||
+              this.#sublistCheckDepth > 0);
           if (action === 'commit' && !blockedCheckpoint) snapshot(); // fallible Map preflight before requesting a receipt
           return { action, args, blockedCheckpoint };
         });
         if (input.blockedCheckpoint)
           return Promise.resolve({
-            error: vm.newError('TableEvaluatorの更新ルール内では取引の確定・取消はできません。'),
+            error: vm.newError(
+              evaluators?.inOperation || this.#evaluatorChildDepth > 0
+                ? 'TableEvaluatorの更新ルール内では取引の確定・取消はできません。'
+                : '入力確認中は共有取引を確定・取消できません。',
+            ),
           });
         const began = Date.now();
         hostPending = true;
@@ -7074,7 +7133,11 @@ export class BorrowedXf000Execution {
       const maps = snapshot();
       // XF000.runScript:752–769 latches a 99 left by the successful body,
       // independently of any earlier setter or instance-child return.
-      if (source !== undefined && maps.returnMap.RETURN_CODE === '99') latch = true;
+      // The InputDialog exchange owns a real cancellation scope around this
+      // child. A plain returned 99 cancels that exchange, not its caller's SQL
+      // (in particular, not the evaluator row already inserted before AC).
+      if (source !== undefined && maps.returnMap.RETURN_CODE === '99' && !frame.inputExchange)
+        latch = true;
       nativeClose(maps);
       return latch ? snapshot() : maps;
     } catch (cause) {

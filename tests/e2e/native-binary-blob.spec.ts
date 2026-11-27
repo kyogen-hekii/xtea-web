@@ -21,7 +21,16 @@ test('BINARY and BLOB file controls store exact bytes and distinguish empty from
     { source: f.table.id + '.FIXED', caption: '固定バイナリ', visible: true, options: '' },
     { source: f.table.id + '.BLOBVALUE', caption: '大きいバイナリ', visible: true, options: '' },
   );
-  f.root.scripts[0]!.text = `instance.parmMap.put('ID','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('${f.form.id}');`;
+  // Each independent invocation needs its own log keys. Retain the fixture's
+  // replay and old-value checks, but never mutate its log behind the Session.
+  for (const script of f.table.scripts)
+    script.text = script.text.replace(
+      /addValue\('ID','(READ|AFTER)'\)/g,
+      "addValue('ID','$1-'+instance.parmMap.get('BLOB_RUN'))",
+    );
+  f.root.scripts[0]!.text = `var serial=Number(session.getAttribute('blobRun')||0)+1;
+    session.setAttribute('blobRun',serial);instance.parmMap.put('BLOB_RUN',serial);
+    instance.parmMap.put('ID','A');instance.parmMap.put('INSTANCE_MODE','EDIT');instance.callFunction('${f.form.id}');`;
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Blob browser' } })
   ).json();
@@ -84,9 +93,6 @@ test('BINARY and BLOB file controls store exact bytes and distinguish empty from
     expect(row.FIXED).toEqual(new Uint8Array([0, 255, 128]));
     expect(row.BLOBVALUE).toEqual(new Uint8Array());
     expect(row.KIND).toBe('blob');
-    // The shared fixture uses fixed READ/AFTER trace keys for one invocation.
-    // Reset only its test log before exercising a second independent invocation.
-    db.prepare('DELETE FROM ' + quoteIdentifier(physicalTable(db, f.document.id, f.log.id))).run();
   } finally {
     db.close();
   }

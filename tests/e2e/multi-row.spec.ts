@@ -202,6 +202,11 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
   await expect(row.getByLabel('作業名', { exact: true })).toHaveValue('draft');
   const saved = await readRecords(page, base + '/execute/LegacyRows_TASK_EDIT/records', {
     settle: true,
+    // This observes the durable row while the editor is still waiting, without
+    // ending or borrowing the editor's Session.
+    ...(process.env.XTEA_S12_FORCE_HOST === '1' && {
+      headers: { 'X-Xtea-Tab': crypto.randomUUID() },
+    }),
   });
   expect(saved.records[0].values['LegacyRows_TASK.LABEL']).toBe('draft');
 });
@@ -280,9 +285,11 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   await root.getByRole('button', { name: '検索', exact: true }).click();
   await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
   let parentQueries = 0;
+  const childSteps = new Set<string>();
   page.on('request', (request) => {
-    if (isRetainedQuery(request) && request.postDataJSON()?.query.parameters === '{}')
-      parentQueries++;
+    if (!isRetainedQuery(request)) return;
+    const body = request.postDataJSON();
+    if (body?.query.parameters === '{}' && !childSteps.has(body.stepId)) parentQueries++;
   });
   await page.clock.pauseAt(new Date('2026-10-06T00:00:00Z'));
   const input = root.getByLabel('検索条件 選択コード');
@@ -300,7 +307,17 @@ test('root XF100 unsearched drafts survive prompt cancel, reload and mapping err
   await expect(input).toHaveValue('unsent before cancel');
   await expect(root.getByRole('cell', { name: 'read 1', exact: true })).toBeVisible();
   await input.fill('unsent before error');
+  const opening = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/reply') &&
+      response.request().postDataJSON().action === 'selectionPrompt',
+  );
   await root.getByRole('button', { name: '選択コードを検索して選択' }).click();
+  const childOffer = await (await opening).json();
+  expect(childOffer.pending.dialog.functionId).toBe(lookup.id);
+  // Switched selection owns the child's query parameters on the host. Use the
+  // offered step, not the client's empty parameter envelope, to classify it.
+  childSteps.add(childOffer.pending.stepId);
   await page.clock.resume();
   await prompt.getByRole('button', { name: '検索', exact: true }).click();
   await expect(prompt.getByRole('checkbox', { name: /行を選択/ })).toHaveCount(0);
