@@ -629,7 +629,11 @@ type RetainedAggregateEdit =
 export type RetainedAggregateAction =
   | RetainedAggregateEdit
   | { kind: 'save'; input: () => AggregateWrite }
-  | { kind: 'check'; input: () => { aggregate: AggregateWrite; removeNewRows?: number[] } }
+  | {
+      kind: 'check';
+      gridDraft?: true;
+      input: () => { aggregate: AggregateWrite; removeNewRows?: number[] };
+    }
   | { kind: 'delete'; input: () => AggregateWrite; confirm?: () => Promise<boolean> }
   | { kind: 'reload' }
   | {
@@ -3317,8 +3321,14 @@ export class BorrowedXf000Execution {
         !operations.remove
       )
         return { kind: 'refused', error: new StorageError('REMOVE_ROW は無効です。', 422) };
-      if (this.#options.aggregateGridDrafts && !removeNewRows.length)
+      if (action.gridDraft) {
+        if (!this.#options.aggregateGridDrafts || removeNewRows.length)
+          return {
+            kind: 'refused',
+            error: new StorageError('この入力確認は利用できません。', 422),
+          };
         return await runCheck(aggregate, undefined, false);
+      }
       const batch = frame.prepareRetainedRemovalBatch(aggregate, removeNewRows);
       let input = batch.input;
       if (!batch.indices.length) return await runCheck(input, batch.check, false);

@@ -482,11 +482,18 @@ export class WorkspaceExecution {
                   ? { kind: 'remove', source: reply.source, input: () => reply }
                   : { kind: 'stage-removal', input: () => reply };
               }
-              if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
+              if (reply.action === 'check' && reply.aggregate && dialog.operations?.check) {
+                const gridDraft = 'gridDraft' in reply ? reply.gridDraft : undefined;
+                if (gridDraft && !dialog.gridRemovalDraft) return unavailable();
                 return {
                   kind: 'check',
-                  input: () => ({ aggregate: reply.aggregate! }),
+                  gridDraft,
+                  input: () => ({
+                    aggregate: reply.aggregate!,
+                    ...('removeNewRows' in reply && { removeNewRows: reply.removeNewRows }),
+                  }),
                 };
+              }
               if (reply.action === 'save' && reply.aggregate && dialog.operations?.save)
                 return { kind: 'save', input: () => reply.aggregate! };
               return unavailable();
