@@ -364,12 +364,8 @@ test('definition-driven prompts exchange filter, form and aggregate values; canc
     page.getByRole('status').filter({ hasText: '見出しと明細をまとめて保存しました' }),
   ).toBeVisible();
   expect((await (await restarted).json()).status).toBe('waiting');
-  const headers =
-    process.env.XTEA_S12_FORCE_HOST === '1' ? { 'x-xtea-tab': recordObserverTab(page) } : undefined;
-  const records = await page.request.get(
-    base + '/execute/WEB_TASK_EDIT/records',
-    headers ? { headers } : undefined,
-  );
+  const headers = { 'x-xtea-tab': recordObserverTab(page) };
+  const records = await page.request.get(base + '/execute/WEB_TASK_EDIT/records', { headers });
   expect(records.ok(), await records.text()).toBe(true);
   const result = await records.json();
   expect(result.total).toBe(1);

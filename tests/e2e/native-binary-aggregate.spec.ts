@@ -168,11 +168,10 @@ for (const imported of [false, true])
     } finally {
       db.close();
     }
-    if (process.env.XTEA_S12_FORCE_HOST === '1')
-      await page.addInitScript(
-        (tab) => sessionStorage.setItem('xtea-runtime-tab', tab),
-        randomUUID(),
-      );
+    await page.addInitScript(
+      (tab) => sessionStorage.setItem('xtea-runtime-tab', tab),
+      randomUUID(),
+    );
     await page.goto('/#/projects/' + project.id + '/run');
     await page
       .getByRole('button', { name: /プロジェクトと作業を一括編集.*BinaryAggregate_BATCH/ })
@@ -195,17 +194,14 @@ for (const imported of [false, true])
     }
     await chooseBoth();
     async function check() {
-      const retainedReply =
-        process.env.XTEA_S12_FORCE_HOST === '1'
-          ? page.waitForResponse(
-              (response) =>
-                response.request().method() === 'POST' &&
-                /\/runs\/[^/]+\/reply$/.test(response.url()) &&
-                response.request().postDataJSON().action === 'check',
-            )
-          : undefined;
+      const retainedReply = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          /\/runs\/[^/]+\/reply$/.test(response.url()) &&
+          response.request().postDataJSON().action === 'check',
+      );
       await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
-      const state = retainedReply ? await (await retainedReply).json() : undefined;
+      const state = await (await retainedReply).json();
       await settled(page);
       await expect(
         editor.getByRole('alert').filter({ hasText: 'まだ保存していません' }),
@@ -230,12 +226,9 @@ for (const imported of [false, true])
     expect(rejected).toMatchObject({
       status: 'completed',
       result: { RETURN_CODE: '99' },
-      ...(process.env.XTEA_S12_FORCE_HOST === '1' ? {} : { commits: 0 }),
     });
-    if (process.env.XTEA_S12_FORCE_HOST === '1') {
-      expect(beforeRejectedSave?.commits).toBe(4);
-      expect(rejected.commits).toBe(beforeRejectedSave?.commits);
-    }
+    expect(beforeRejectedSave.commits).toBe(4);
+    expect(rejected.commits).toBe(beforeRejectedSave.commits);
     expect(rejected.errorDiagnostics.join('\n')).toContain('late binary rollback');
     expect(rejected.aggregateSaved).toBeUndefined();
     await expect(editor).toHaveCount(0);

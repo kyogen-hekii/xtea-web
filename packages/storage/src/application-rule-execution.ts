@@ -1357,13 +1357,11 @@ export class RuleExecution {
             ),
           );
         const began = Date.now();
-        const result = borrowed.withView((view) => {
-          if (input.name === 'getNextNumber' && borrowed.sessionNumbers)
-            return borrowed.sessionNumbers.getNextNumber(input.args[0]);
-          if (input.name === 'setNextNumber' && borrowed.sessionNumbers)
-            return borrowed.sessionNumbers.setNextNumber(input.args[0], input.args[1]);
-          return sessionApi(view, this.document)[input.name]!(...input.args);
-        });
+        const result = borrowed.withView((view) =>
+          sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
+            input.name
+          ]!(...input.args),
+        );
         if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
         return result;
       }

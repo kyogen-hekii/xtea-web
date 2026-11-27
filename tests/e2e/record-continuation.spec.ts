@@ -208,8 +208,7 @@ for (const type of ['XF110', 'XF310'] as const)
       expect(result.result).not.toHaveProperty('CHILD_ONLY');
       // XF310.java:1764–1769 commits the successful CHECK tail too, even
       // without generated DML. The legacy path does not count this receipt.
-      const checkReceipt = type === 'XF110' || process.env.XTEA_S12_FORCE_HOST === '1';
-      expect(result.commits).toBe(outcome === 'save' ? 2 + Number(checkReceipt) : 1);
+      expect(result.commits).toBe(outcome === 'save' ? 3 : 1);
       expect(read()).toBe(outcome === 'save' ? 'child update' : 'inserted header');
       await expect(page.getByRole('dialog')).toHaveCount(0);
     });
@@ -327,10 +326,10 @@ for (const type of ['XF290', 'XF390'] as const)
       expect(read().log.map((row) => row.ID)).toEqual(childCommitted ? ['REPORT'] : []);
       expect(read().header).toMatchObject([{ TITLE: 'inserted header' }]);
       expect(read().detail).toMatchObject([{ LABEL: 'inserted detail' }]);
+      // XF390.java:181–199,499–509: authored Map99 is not an exception and
+      // does not skip an otherwise valid render; it only skips the close commit.
       const hasPdf =
-        outcome === 'success' ||
-        (type === 'XF290' && outcome === '99') ||
-        (type === 'XF390' && outcome === 'cancel');
+        outcome === 'success' || outcome === '99' || (type === 'XF390' && outcome === 'cancel');
       expect(result.outputs ?? []).toHaveLength(hasPdf ? 1 : 0);
       const link = page.getByRole('link', { name: 'PDFをダウンロード', exact: true });
       if (hasPdf) {

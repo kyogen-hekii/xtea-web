@@ -1,5 +1,6 @@
 import { e2eDataRoot } from './data-root';
 import { expect, type Page } from './runtime-test';
+import { recordSeedHeaders } from './record-seed';
 import { join } from 'node:path';
 import {
   inputDialogHeaderDetailReportFixture,
@@ -48,6 +49,7 @@ export async function prepareHeaderDetailInput(
     expect(
       (
         await page.request.post(base + '/execute/' + functionId + '/records', {
+          headers: recordSeedHeaders(),
           data: { definitionRevision: 1, values },
         })
       ).ok(),

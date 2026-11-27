@@ -325,32 +325,57 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
     if (Number(${f.table.id}_ID.value) === 52) session.setAttribute('LastVisited','row52');`;
   const { project, base } = await create(page, f);
   let queries = 0;
-  const workspaceInitialListing = process.env.XTEA_S12_FORCE_HOST === '1';
+  let starts = 0;
+  const rootPath = base + '/execute/' + f.root.id + '/start';
+  const isRootStart = (request: import('@playwright/test').Request) =>
+    request.method() === 'POST' && new URL(request.url()).pathname === rootPath;
   page.on('request', (request) => {
-    const path = new URL(request.url()).pathname;
-    const initialListingStart =
-      workspaceInitialListing && request.method() === 'POST' && path.endsWith('/start');
-    if (isRetainedQuery(request) || initialListingStart) queries++;
+    if (isRetainedQuery(request)) queries++;
+    if (isRootStart(request)) starts++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
+  const initial = page.waitForResponse((response) => isRootStart(response.request()));
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const response = await initial;
+  expect(response.ok(), await response.text()).toBe(true);
+  const started = (await response.json()) as import('@xtea/model').ExecutionState;
+  expect(started).toMatchObject({
+    status: 'waiting',
+    pending: { dialog: { kind: 'selection', functionId: f.selection.id } },
+  });
+  const dialog = started.pending!.dialog;
+  if (dialog.kind !== 'selection') throw new Error('Expected the exact initial selection');
+  // XF100.java:433–469 reads before display. Credit the start only when
+  // it actually delivered the exact inline page; otherwise require /query.
+  const inlineRead = dialog.page !== undefined;
+  if (inlineRead) {
+    expect(dialog.page).toMatchObject({ offset: 0, loadedCount: 50, readCount: 50, hasMore: true });
+    expect(dialog.page!.records.map(({ key }) => key.ID)).toEqual(
+      Array.from({ length: 50 }, (_, index) => String(index + 1)),
+    );
+  }
+  const reads = () => queries + Number(inlineRead);
   let listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row1', exact: true })).toBeVisible();
   await expect(listing.getByRole('cell', { name: 'row52' })).toHaveCount(0);
-  expect(queries).toBe(1);
+  expect(reads()).toBe(1);
+  expect(starts).toBe(1);
   await listing.getByRole('button', { name: '次へ', exact: true }).click();
   await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
-  expect(queries).toBe(2);
+  expect(reads()).toBe(2);
+  const queriesBeforeReload = queries;
   await reloadSettled(page);
   listing = page.getByRole('dialog', { name: f.selection.name });
   await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
-  expect(queries).toBe(2);
+  expect(starts).toBe(1);
+  expect(queries).toBe(queriesBeforeReload);
+  expect(reads()).toBe(2);
   await listing.getByRole('button', { name: '再検索' }).click();
   await expect(listing.getByRole('cell', { name: 'read' })).toBeVisible();
-  expect(queries).toBe(3);
+  expect(reads()).toBe(3);
   await listing.getByRole('button', { name: '次へ', exact: true }).click();
   await expect(listing.getByRole('cell', { name: 'row52' })).toBeVisible();
-  expect(queries).toBe(4);
+  expect(reads()).toBe(4);
   await listing.getByRole('button', { name: '閉じて戻る', exact: true }).click();
   const session = (await (await page.request.get(base + '/execute')).json()).session.attributes;
   expect(session.ListReads).toBe('2');

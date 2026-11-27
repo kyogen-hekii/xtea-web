@@ -116,6 +116,44 @@ function setup(
   const receipts = () => count('xtea_workspace_receipts');
   return { a, b, db, path, port, borrow, data, receipts, physical, count, projectId, store };
 }
+test('retained editor refresh sees a peer commit only when no pending SQL or output can be lost', () => {
+  const f = setup();
+  const tx = new ApplicationTransactionCoordinator(f.port, f.a);
+  const { owner } = kind(tx.borrow('editor'), 'owned');
+  const value = () =>
+    tx.manual(
+      owner,
+      (view) => view.prepare('SELECT VALUE FROM ' + f.physical + ' WHERE ID=1').get()!.VALUE,
+    );
+  expect(value()).toBe('one');
+  const peer = f.borrow(f.b);
+  expect(peer.view.execute(op('update', 1, 'peer'))).toBe(1);
+  kind(f.port.commit({ ...checkpoint(f.b, 'root', 'peer-edit'), use: peer }), 'committed');
+  const receipts = f.receipts();
+  expect(value()).toBe('one');
+  kind(tx.refreshCleanRoot(owner), 'rewound');
+  expect(value()).toBe('peer');
+  expect(f.receipts()).toBe(receipts);
+  expect(tx.manual(owner, (view) => view.execute(op('update', 1, 'pending')))).toBe(1);
+  kind(tx.refreshCleanRoot(owner), 'skipped');
+  expect(value()).toBe('pending');
+  expect(f.data()[0]!.VALUE).toBe('peer');
+  kind(tx.rewind(owner), 'rewound');
+  let discarded = false;
+  kind(
+    tx.stage(owner, {
+      outputId: 'pending-output',
+      discard: () => {
+        discarded = true;
+      },
+    }),
+    'staged',
+  );
+  kind(tx.refreshCleanRoot(owner), 'skipped');
+  expect(discarded).toBe(false);
+  expect(f.receipts()).toBe(receipts);
+});
+
 test.each([false, true])(
   'S12f draft-only saves do not conflict; changed applied content does (%s)',
   (changed) => {

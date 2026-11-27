@@ -233,12 +233,15 @@ async function application(request: APIRequestContext, name: string, waiting = f
   ).toBe(true);
   return { ...f, base };
 }
-const fakeResponse = (url: string, status: number, body: unknown = {}) =>
+const fakeResponse = (url: string, status: number, body: unknown = {}, sessionId?: string) =>
   ({
     url: () => url,
     status: () => status,
     ok: () => status >= 200 && status < 300,
-    headers: () => ({ 'content-type': 'application/json' }),
+    headers: () => ({
+      'content-type': 'application/json',
+      ...(sessionId && { 'x-xtea-session-id': sessionId }),
+    }),
     json: async () => body,
     text: async () => JSON.stringify(body),
   }) as unknown as APIResponse;
@@ -257,6 +260,18 @@ const realContext = (baseURL: string, tab?: string) => ({
   storageState: ownerStatePath(baseURL),
   extraHTTPHeaders: { Origin: new URL(baseURL).origin, ...(tab ? { 'X-Xtea-Tab': tab } : {}) },
 });
+const discardObserved = async (
+  observer: APIRequestContext,
+  base: string,
+  headers?: Record<string, string>,
+  sessionId?: string,
+) => {
+  if (headers && sessionId)
+    await observer.delete(base + '/execute/session', {
+      headers: { ...headers, 'X-Xtea-Session-Id': sessionId },
+      data: { discard: true },
+    });
+};
 
 test('test-owned API and browser sessions deliberately outlive the body, with an uncommitted waiting invocation', async ({
   page,
@@ -266,11 +281,9 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
 }) => {
   const f = executionFixture('CleanupBoundary');
   const pdf = reportFixture('CleanupOutput');
-  if (process.env.XTEA_S12_FORCE_HOST === '1') {
-    f.document.editorSystem = pdf.document.editorSystem;
-    f.document.tables.push(...pdf.document.tables);
-    f.document.functions.push(...pdf.document.functions);
-  }
+  f.document.editorSystem = pdf.document.editorSystem;
+  f.document.tables.push(...pdf.document.tables);
+  f.document.functions.push(...pdf.document.functions);
   f.root.scripts[0]!.text = `
     var op=instance.createTableOperator('Insert','${f.table.id}');op.setValueOf('ID',1);op.setValueOf('COUNT',2);op.execute();
     var dialog=session.getOptionDialog();dialog.addOption('Finish');dialog.request('Cleanup pending');
@@ -334,17 +347,15 @@ test('test-owned API and browser sessions deliberately outlive the body, with an
     ],
   };
   expect(new Set(previous.owners.map((owner) => owner.session)).size).toBe(3);
-  if (process.env.XTEA_S12_FORCE_HOST === '1') {
-    const report = await (
-      await page.request.post(base + '/execute/' + pdf.root.id + '/start', {
-        data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      })
-    ).json();
-    expect(report.status, report.error).toBe('completed');
-    expect(report.outputs).toHaveLength(1);
-    previous.output = `${base}/execute/runs/${report.id}/outputs/${report.outputs[0].id}`;
-    expect((await page.request.get(previous.output!)).ok()).toBe(true);
-  }
+  const report = await (
+    await page.request.post(base + '/execute/' + pdf.root.id + '/start', {
+      data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+    })
+  ).json();
+  expect(report.status, report.error).toBe('completed');
+  expect(report.outputs).toHaveLength(1);
+  previous.output = `${base}/execute/runs/${report.id}/outputs/${report.outputs[0].id}`;
+  expect((await page.request.get(previous.output!)).ok()).toBe(true);
   const started = await (
     await page.request.post(base + '/execute/' + f.root.id + '/start', {
       data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
@@ -371,29 +382,27 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
     })
   ).json();
   expect(run.status, run.error).toBe('cancelled');
-  if (process.env.XTEA_S12_FORCE_HOST === '1') {
-    const url = previous.base + '/execute/runs/' + previous.run;
-    const original = headers(previous.owners[0]!);
-    expect(run).toEqual({
-      id: previous.run,
-      functionId: expect.any(String),
-      status: 'cancelled',
-      commits: 0,
-      logs: [],
-    });
-    expect(
-      (await request.get(url, { headers: { ...original, 'X-Xtea-Tab': randomUUID() } })).status(),
-    ).toBe(404);
-    expect(
-      (
-        await request.post(url + '/reply', {
-          headers: original,
-          data: previous.reply!,
-        })
-      ).status(),
-    ).toBe(404);
-    expect((await request.get(previous.output!, { headers: original })).status()).toBe(404);
-  }
+  const url = previous.base + '/execute/runs/' + previous.run;
+  const original = headers(previous.owners[0]!);
+  expect(run).toEqual({
+    id: previous.run,
+    functionId: expect.any(String),
+    status: 'cancelled',
+    commits: 0,
+    logs: [],
+  });
+  expect(
+    (await request.get(url, { headers: { ...original, 'X-Xtea-Tab': randomUUID() } })).status(),
+  ).toBe(404);
+  expect(
+    (
+      await request.post(url + '/reply', {
+        headers: original,
+        data: previous.reply!,
+      })
+    ).status(),
+  ).toBe(404);
+  expect((await request.get(previous.output!, { headers: original })).status()).toBe(404);
   for (const owner of previous.owners) {
     const response = await request.get(previous.base + '/execute', { headers: headers(owner) });
     expect(response.ok()).toBe(true);
@@ -424,6 +433,7 @@ for (const transport of ['API', 'browser'] as const)
     const stop = transport === 'API' ? cleanup.watchAPI(api) : await cleanup.watchBrowser(context);
     const observer = await playwright.request.newContext(realContext(baseURL!));
     let headers: Record<string, string> | undefined;
+    let sessionId: string | undefined;
     try {
       const data = { requestId: randomUUID(), definitionRevision: 2, parameters: {} };
       if (transport === 'API') {
@@ -455,15 +465,17 @@ for (const transport of ['API', 'browser'] as const)
       // This independent probe is deliberately not watched: it sees the session
       // runtimeState published before /start rejected the stale revision.
       const before = await (await observer.get(f.base + '/execute', { headers })).json();
+      sessionId = before.session.id;
       stop();
       await context.close();
       await cleanup.finish(playwright);
       const after = await (await observer.get(f.base + '/execute', { headers })).json();
+      sessionId = after.session.id;
       expect(after.session.id).not.toBe(before.session.id);
     } finally {
       stop();
       await context.close();
-      if (headers) await observer.delete(f.base + '/execute/session', { headers, data: {} });
+      await discardObserved(observer, f.base, headers, sessionId);
       await observer.dispose();
       await api.dispose();
     }
@@ -487,6 +499,8 @@ for (const preacquired of [false, true])
     let run: string | undefined;
     const foreignTab = randomUUID();
     let foreignHeaders: Record<string, string> | undefined;
+    let sessionId: string | undefined;
+    let foreignId: string | undefined;
     try {
       const page = await context.newPage();
       await page.goto('/');
@@ -496,6 +510,7 @@ for (const preacquired of [false, true])
       const foreign = await (
         await observer.get(f.base + '/execute', { headers: foreignHeaders })
       ).json();
+      foreignId = foreign.session.id;
       await page.route('**/execute/' + f.root.id + '/start', async (route) => {
         // route.fetch uses Playwright's internal API transport, not public api.fetch.
         // The server has a waiting VM, but no browser response event ever arrives.
@@ -527,6 +542,7 @@ for (const preacquired of [false, true])
       const retained = await (await observer.get(f.base + '/execute', { headers })).json();
       expect(retained.execution.status).toBe('waiting');
       run = retained.execution.id;
+      sessionId = retained.session.id;
       await cleanup.drain();
       await context.close();
       await cleanup.drain();
@@ -537,6 +553,7 @@ for (const preacquired of [false, true])
         (await (await observer.get(f.base + '/execute/runs/' + run, { headers })).json()).status,
       ).toBe('cancelled');
       const after = await (await observer.get(f.base + '/execute', { headers })).json();
+      sessionId = after.session.id;
       expect(after.session.id).not.toBe(retained.session.id);
       expect(
         (await (await observer.get(f.base + '/execute', { headers: foreignHeaders })).json())
@@ -550,12 +567,10 @@ for (const preacquired of [false, true])
       stopBrowser();
       stopAPI();
       await context.close();
-      if (headers) {
-        if (run) await observer.delete(f.base + '/execute/runs/' + run, { headers, data: {} });
-        await observer.delete(f.base + '/execute/session', { headers, data: {} });
-      }
-      if (foreignHeaders)
-        await observer.delete(f.base + '/execute/session', { headers: foreignHeaders, data: {} });
+      if (headers && run)
+        await observer.delete(f.base + '/execute/runs/' + run, { headers, data: {} });
+      await discardObserved(observer, f.base, headers, sessionId);
+      await discardObserved(observer, f.base, foreignHeaders, foreignId);
       await observer.dispose();
     }
   });
@@ -595,6 +610,7 @@ for (const close of ['page', 'context'] as const)
     const stop = await cleanup.watchBrowser(context);
     const observer = await playwright.request.newContext(realContext(baseURL!));
     let headers: Record<string, string> | undefined;
+    let sessionId: string | undefined;
     let run: string | undefined;
     try {
       const page = await context.newPage();
@@ -628,6 +644,7 @@ for (const close of ['page', 'context'] as const)
       const before = await (await observer.get(f.base + '/execute', { headers })).json();
       expect(before.execution.status).toBe('waiting');
       run = before.execution.id;
+      sessionId = before.session.id;
       if (close === 'page') await page.close();
       else await context.close();
       releaseHeaders();
@@ -640,6 +657,7 @@ for (const close of ['page', 'context'] as const)
         (await (await observer.get(f.base + '/execute/runs/' + run, { headers })).json()).status,
       ).toBe('cancelled');
       const after = await (await observer.get(f.base + '/execute', { headers })).json();
+      sessionId = after.session.id;
       expect(after.session.id).not.toBe(before.session.id);
       const list = f.document.functions.find((fn) => fn.type === 'XF100')!.id;
       expect(
@@ -649,10 +667,9 @@ for (const close of ['page', 'context'] as const)
       releaseHeaders();
       stop();
       await context.close();
-      if (headers) {
-        if (run) await observer.delete(f.base + '/execute/runs/' + run, { headers, data: {} });
-        await observer.delete(f.base + '/execute/session', { headers, data: {} });
-      }
+      if (headers && run)
+        await observer.delete(f.base + '/execute/runs/' + run, { headers, data: {} });
+      await discardObserved(observer, f.base, headers, sessionId);
       await observer.dispose();
     }
   });
@@ -665,6 +682,7 @@ for (const valid of [false, true])
     const auth = randomBytes(32).toString('base64url');
     const tab = randomUUID();
     const run = randomUUID();
+    const sessionId = randomUUID();
     let dispatched: Record<string, string> | undefined;
     const api = {
       storageState: async () => ({
@@ -679,7 +697,7 @@ for (const valid of [false, true])
       ) => {
         dispatched = options.headers;
         expect(options.maxRedirects).toBe(0);
-        return fakeResponse(base, 200, { id: run, status: 'waiting' });
+        return fakeResponse(base, 200, { id: run, status: 'waiting' }, sessionId);
       },
     } as unknown as APIRequestContext;
     const cleanup = new RuntimeSessionCleanup(origin, tab, true);
@@ -701,7 +719,9 @@ for (const valid of [false, true])
           Cookie: 'xtea-runtime=' + runtime + '; xtea-auth=' + auth,
           Origin: origin,
           'X-Xtea-Tab': tab,
+          ...(url.endsWith('/session') && { 'X-Xtea-Session-Id': sessionId }),
         });
+        expect(options!.data).toEqual(url.endsWith('/session') ? { discard: true } : {});
         return fakeResponse(url, 404);
       },
       dispose: async () => {
@@ -749,20 +769,20 @@ test('authenticated cleanup fails before dispatch when the owner cookie is absen
   }
 });
 
-test('teardown reports cancellation/Session End errors without retrying, still releases other exact owners and disposes', async () => {
+test('teardown reports cancellation/discard errors without retrying, still releases other exact owners and disposes', async () => {
   const origin = 'http://127.0.0.1:43219';
   const project = randomUUID();
   const base = origin + '/api/projects/' + project + '/execute';
   const cookie = randomUUID();
   const tabs: string[] = [randomUUID(), randomUUID()];
   const runs = [randomUUID(), randomUUID()];
+  const sessions = [randomUUID(), randomUUID()];
   const cleanup = new RuntimeSessionCleanup(origin, tabs[0]!);
   const api = {
-    fetch: async (_url: string, options: { headers: Record<string, string> }) =>
-      fakeResponse(base, 200, {
-        id: runs[tabs.indexOf((options.headers['x-xtea-tab'] ?? options.headers['X-Xtea-Tab'])!)],
-        status: 'waiting',
-      }),
+    fetch: async (_url: string, options: { headers: Record<string, string> }) => {
+      const index = tabs.indexOf(options.headers['x-xtea-tab']!);
+      return fakeResponse(base, 200, { id: runs[index], status: 'waiting' }, sessions[index]);
+    },
   } as unknown as APIRequestContext;
   const original = api.fetch;
   const stop = cleanup.watchAPI(api);
@@ -796,9 +816,10 @@ test('teardown reports cancellation/Session End errors without retrying, still r
     base + '/session',
   ]);
   expect(calls.map((call) => call.headers)).toEqual(
-    [tabs[0], tabs[1], tabs[0], tabs[1]].map((tab) => ({
+    [tabs[0], tabs[1], tabs[0], tabs[1]].map((tab, index) => ({
       Cookie: 'xtea-runtime=' + cookie,
       'X-Xtea-Tab': tab,
+      ...(index >= 2 && { 'X-Xtea-Session-Id': sessions[index - 2] }),
     })),
   );
 });
@@ -851,7 +872,7 @@ test('failed body observation and failed test/close still unwatch; retained reco
       get: async (url, options) => {
         calls.push(url);
         expect(options!.headers).toEqual({ Cookie: 'xtea-runtime=' + cookie, 'X-Xtea-Tab': tab });
-        return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } });
+        return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } }, randomUUID());
       },
       delete: async (url) => {
         calls.push(url);
@@ -943,17 +964,22 @@ for (const scenario of [
       );
     stop();
     expect(context.clearCookies).toBe(clearCookies);
+    const sessionId = randomUUID();
     const calls: string[] = [];
     await cleanup.finish(
       cleanupTransport({
         get: async (url, options) => {
           calls.push(url);
           expect(options!.headers).toEqual({ Cookie: 'xtea-runtime=' + cookie, 'X-Xtea-Tab': tab });
-          return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } });
+          return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } }, sessionId);
         },
         delete: async (url, options) => {
           calls.push(url);
-          expect(options!.headers).toEqual({ Cookie: 'xtea-runtime=' + cookie, 'X-Xtea-Tab': tab });
+          expect(options!.headers).toEqual({
+            Cookie: 'xtea-runtime=' + cookie,
+            'X-Xtea-Tab': tab,
+            ...(url.endsWith('/session') && { 'X-Xtea-Session-Id': sessionId }),
+          });
           return fakeResponse(url, 200);
         },
         dispose: async () => {
@@ -1006,16 +1032,19 @@ for (const scenario of ['stable-cookie', 'changed-cookie'] as const)
     stop();
     const calls: string[] = [];
     const headers = { Cookie: 'xtea-runtime=' + cookie, 'X-Xtea-Tab': tab };
+    const sessionId = randomUUID();
     await cleanup.finish(
       cleanupTransport({
         get: async (url, options) => {
           calls.push(url);
           expect(options!.headers).toEqual(headers);
-          return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } });
+          return fakeResponse(url, 200, { execution: { id: run, status: 'waiting' } }, sessionId);
         },
         delete: async (url, options) => {
           calls.push(url);
-          expect(options!.headers).toEqual(headers);
+          expect(options!.headers).toEqual(
+            url.endsWith('/session') ? { ...headers, 'X-Xtea-Session-Id': sessionId } : headers,
+          );
           return fakeResponse(url, 200);
         },
         dispose: async () => {
@@ -1028,7 +1057,7 @@ for (const scenario of ['stable-cookie', 'changed-cookie'] as const)
   });
 
 for (const status of [404, 409])
-  test(`retained recovery ${status} stays visible, with Session End and disposal attempted`, async () => {
+  test(`retained recovery ${status} stays visible; discard requires an observed Session`, async () => {
     const origin = 'http://127.0.0.1:43219';
     const base = origin + '/api/projects/' + randomUUID() + '/execute';
     const tab = randomUUID();
@@ -1050,9 +1079,8 @@ for (const status of [404, 409])
           calls.push(url);
           return fakeResponse(url, status);
         },
-        delete: async (url) => {
-          calls.push(url);
-          return fakeResponse(url, status);
+        delete: async () => {
+          throw Error('Teardown cannot End or discard an unobserved Session.');
         },
         dispose: async () => {
           calls.push('dispose');
@@ -1060,9 +1088,6 @@ for (const status of [404, 409])
       }),
     );
     if (status === 404) await finish;
-    else
-      await expect(finish).rejects.toThrow(
-        /retained execution recovery failed: 409[\s\S]*session cleanup failed: 409/,
-      );
-    expect(calls).toEqual([base, base + '/session', 'dispose']);
+    else await expect(finish).rejects.toThrow(/retained execution recovery failed: 409/);
+    expect(calls).toEqual([base, 'dispose']);
   });

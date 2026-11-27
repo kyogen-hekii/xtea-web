@@ -154,11 +154,15 @@ export class WorkspaceExecution {
     if (!('functionId' in pending.dialog))
       throw new StorageError('この画面ではExcel出力を利用できません。', 422);
     this.#authorize('dispatch', pending.dialog.functionId);
+    const { dialog } = pending;
+    const loaded = this.#loadedList?.stepId === pending.stepId ? this.#loadedList.page : undefined;
     const output = applicationExcelOutput(
       this.#document,
-      pending.dialog,
+      dialog.kind === 'batch' && dialog.stage === 'main' && dialog.page && loaded
+        ? { ...dialog, page: loaded }
+        : dialog,
       input,
-      pending.dialog.kind === 'selection' ? pending.dialog.page : undefined,
+      dialog.kind === 'selection' && dialog.page ? (loaded ?? dialog.page) : undefined,
       resolveImage,
     );
     if (this.#run.recordOutputWarnings(output.warnings))
@@ -242,6 +246,7 @@ export class WorkspaceExecution {
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
   #initialReadFault?: { stepId: string; scopedRefusal?: string };
+  #loadedList?: { stepId: string; page: AppPage };
   #queries = new Map<
     string,
     { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
@@ -303,6 +308,7 @@ export class WorkspaceExecution {
       {
         ...options,
         workspace: true,
+        aggregateGridDrafts: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -466,22 +472,33 @@ export class WorkspaceExecution {
                 'aggregate' in reply &&
                 reply.action === 'aggregateRemove'
               ) {
+                const commands = dialog.buttons?.filter(
+                  ({ action, enabled }) => action === 'REMOVE_ROW' && enabled,
+                );
                 if (
                   !dialog.operations?.remove ||
-                  (reply.source !== undefined &&
-                    !dialog.buttons?.some(
-                      ({ id, action, enabled }) =>
-                        id === reply.source && action === 'REMOVE_ROW' && enabled,
-                    ))
+                  (reply.source !== undefined && !commands?.some(({ id }) => id === reply.source))
                 )
                   return unavailable();
-                return { kind: 'remove', source: reply.source, input: () => reply };
+                // XF310.java:2161–2203,2265–2267: native REMOVE_ROW asks for
+                // approval. Without that offered action, this Web affordance
+                // merely stages an undoable draft, never a native gesture.
+                return commands?.length
+                  ? { kind: 'remove', source: reply.source, input: () => reply }
+                  : { kind: 'stage-removal', input: () => reply };
               }
-              if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
+              if (reply.action === 'check' && reply.aggregate && dialog.operations?.check) {
+                const gridDraft = 'gridDraft' in reply ? reply.gridDraft : undefined;
+                if (gridDraft && !dialog.gridRemovalDraft) return unavailable();
                 return {
                   kind: 'check',
-                  input: () => ({ aggregate: reply.aggregate! }),
+                  gridDraft,
+                  input: () => ({
+                    aggregate: reply.aggregate!,
+                    ...('removeNewRows' in reply && { removeNewRows: reply.removeNewRows }),
+                  }),
                 };
+              }
               if (reply.action === 'save' && reply.aggregate && dialog.operations?.save)
                 return { kind: 'save', input: () => reply.aggregate! };
               return unavailable();
@@ -650,6 +667,7 @@ export class WorkspaceExecution {
           functionId: id,
           metadata,
           page,
+          loadedPage,
           query,
           filterDraft,
           selected: listSelection,
@@ -934,6 +952,7 @@ export class WorkspaceExecution {
             false,
             Boolean(autoSelection && !deliverQueryAuto),
           );
+          if (loadedPage) this.#loadedList = { stepId, page: loadedPage };
           if (autoSelection) {
             const result = Promise.resolve().then(() =>
               this.reply({ stepId, selection: autoSelection, cancel: false, values: {} }),
@@ -976,6 +995,8 @@ export class WorkspaceExecution {
 
   #set(state: Partial<ExecutionState>, notify = true) {
     this.state = { ...this.state, ...state, sequence: this.state.sequence! + 1 };
+    if (this.#loadedList && this.state.pending?.stepId !== this.#loadedList.stepId)
+      this.#loadedList = undefined;
     if (notify) this.#next.resolve(this.snapshot());
   }
 

@@ -48,8 +48,8 @@ export function startServer(
     throw new Error('画面のビルドがありません。先に npm run build を実行してください。');
   const store = new ProjectStore(root);
   const runtimeSessions = new RuntimeSessions(store);
-  void runtimeSessions.prepareRecoveryAtStartup();
   const app = createApp(store, origins, { devSkipLogin, runtimeSessions });
+  void runtimeSessions.prepareRecoveryAtStartup();
   if (!options.development) {
     app.get('/assets/*', serveStatic({ root: webRoot }));
     app.get('/favicon.svg', serveStatic({ path: join(webRoot, 'favicon.svg') }));

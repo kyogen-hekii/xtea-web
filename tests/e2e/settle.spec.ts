@@ -62,39 +62,24 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  const workspaceHost = process.env.XTEA_S12_FORCE_HOST === '1';
-  let sawStart!: () => void, releaseStart!: () => void;
-  let sawQuery!: () => void, releaseQuery!: () => void;
-  const startObserved = new Promise<void>((resolve) => (sawStart = resolve));
+  // The public host delivers the child's first read on the parent start turn.
+  const startPath = `${base}/execute/${f.root.id}/start`;
+  let sawStart!: (response: import('@playwright/test').APIResponse) => void;
+  let releaseStart!: () => void;
+  const startObserved = new Promise<import('@playwright/test').APIResponse>(
+    (resolve) => (sawStart = resolve),
+  );
   const startHeld = new Promise<void>((resolve) => (releaseStart = resolve));
-  const queryObserved = new Promise<void>((resolve) => (sawQuery = resolve));
-  const queryHeld = new Promise<void>((resolve) => (releaseQuery = resolve));
   await page.route(
-    '**/execute/*/start',
+    (url) => url.pathname === startPath,
     async (route) => {
       const response = await route.fetch();
-      sawStart();
+      sawStart(response);
       await startHeld;
-      if (workspaceHost) {
-        sawQuery();
-        await queryHeld;
-      }
       await route.fulfill({ response });
     },
     { times: 1 },
   );
-  if (!workspaceHost)
-    await page.route(
-      '**/execute/runs/*/reply',
-      async (route) => {
-        if (route.request().postDataJSON().action !== 'selectionQuery') return route.fallback();
-        const response = await route.fetch();
-        sawQuery();
-        await queryHeld;
-        await route.fulfill({ response });
-      },
-      { times: 1 },
-    );
   let finished = false;
   const launched = startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   void launched.then(
@@ -102,7 +87,24 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
     () => (finished = true),
   );
   try {
-    await startObserved;
+    const response = await startObserved;
+    expect(response.ok(), await response.text()).toBe(true);
+    expect(await response.json()).toMatchObject({
+      status: 'waiting',
+      pending: {
+        dialog: {
+          kind: 'selection',
+          functionId: f.selection.id,
+          page: {
+            offset: 0,
+            loadedCount: 2,
+            readCount: 2,
+            hasMore: false,
+            records: [{ key: { ID: '1' } }, { key: { ID: '2' } }],
+          },
+        },
+      },
+    });
     expect(finished).toBe(false);
     expect(await page.getByRole('checkbox', { name: '行を選択 1', exact: true }).isVisible()).toBe(
       false,
@@ -112,9 +114,6 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
     await delay(5_200);
     expect(finished).toBe(false);
     releaseStart();
-    await queryObserved;
-    expect(finished).toBe(false);
-    releaseQuery();
     await launched;
     // This non-retrying probe proves the child really rendered, not just that the
     // start response arrived before its debounce and retained query began.
@@ -123,7 +122,6 @@ test('startAndSettle waits for both a delayed parent start and its child list qu
     );
   } finally {
     releaseStart();
-    releaseQuery();
     await page.unrouteAll({ behavior: 'wait' });
   }
 });

@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectStore } from '@xtea/storage';
-import { createApp } from '../../apps/server/src/app';
 import { syncRecordFixture } from '../fixtures/sync-record-owner';
 import { r12CrudFixture } from '../fixtures/r12-record-crud';
 import { reloadSettled } from './support/settle';
@@ -13,7 +12,7 @@ import { timerServer } from './support/timer-server';
 import { workspaceRecordBrowser } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
 import { browserJson } from './support/browser-json';
-import { withoutForcedWorkspaceHost } from './support/without-forced-workspace-host';
+import { createLegacyRecordTestApp } from './support/without-forced-workspace-host';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 
@@ -104,13 +103,11 @@ for (const [method, mode] of [
     const store = new ProjectStore(dir);
     const f = syncRecordFixture(store, method !== 'POST', mode);
     const origin = new URL(baseURL!).origin;
-    const app = withoutForcedWorkspaceHost(() =>
-      createApp(store, [origin], {
-        devSkipLogin: true,
-        directRecord: (project, client, fn, authorize) =>
-          project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
-      }),
-    );
+    const app = createLegacyRecordTestApp(store, [origin], {
+      devSkipLogin: true,
+      directRecord: (project, client, fn, authorize) =>
+        project === f.project && fn === f.fn ? f.resolve(client, authorize) : undefined,
+    });
     expect(store.sessionWorkspaceRootsEnabled).toBe(false);
     const path = `/api/projects/${f.project}/execute/${f.fn}/records`;
     const attempt = randomUUID();

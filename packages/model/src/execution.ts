@@ -275,6 +275,9 @@ export type AggregateDialog = ExecutionMessagePresentation & {
   previewIntent?: { rowId: string; version: number };
   /** Only the host-injected borrowed removal presentation may expose this. */
   removalApproval?: true;
+  /** The Web grid stages undoable deletes; authored REMOVE_ROW still requests approval. */
+  gridRemovalDraft?: true;
+  approvedRemovalRevisions?: string[];
   /** A confirmed DELETE veto left the native closing mark on this owner. */
   closingAfterDeleteVeto?: boolean;
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };
@@ -290,13 +293,17 @@ export const retainedAggregateRemovalRequestSchema = z.strictObject({
 });
 /** Embedded CURRENT intents are delete rows; NEW rows keep their create identity
  * and are selected by index in this exact submitted draft. */
-export const retainedAggregateCheckRequestSchema = z.strictObject({
-  stepId: z.uuid(),
-  action: z.literal('check'),
-  aggregate: aggregateWriteSchema,
-  values: z.strictObject({}),
-  removeNewRows: z.array(z.number().int().min(0).max(999)).max(1000).optional(),
-});
+export const retainedAggregateCheckRequestSchema = z
+  .strictObject({
+    stepId: z.uuid(),
+    action: z.literal('check'),
+    aggregate: aggregateWriteSchema,
+    values: z.strictObject({}),
+    removeNewRows: z.array(z.number().int().min(0).max(999)).max(1000).optional(),
+    // Validate a Web draft without translating its staged deletes into REMOVE_ROW.
+    gridDraft: z.literal(true).optional(),
+  })
+  .refine(({ gridDraft, removeNewRows }) => !gridDraft || removeNewRows === undefined);
 export type RetainedAggregateCheckRequest = z.infer<typeof retainedAggregateCheckRequestSchema>;
 export const retainedAggregateRemovalReplySchema = z.strictObject({
   stepId: z.uuid(),

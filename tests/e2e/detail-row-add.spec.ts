@@ -171,10 +171,7 @@ async function records(page: Page, base: string, fn: string) {
   // Ordinary SAVE opens a fresh retained editor; wait for its clean idle boundary, not a race with start.
   await expect
     .poll(async () => {
-      const headers =
-        process.env.XTEA_S12_FORCE_HOST === '1'
-          ? { 'x-xtea-tab': recordObserverTab(page) }
-          : undefined;
+      const headers = { 'x-xtea-tab': recordObserverTab(page) };
       const response = await page.request.get(
         base + '/execute/' + fn + '/records',
         headers ? { headers } : undefined,

@@ -204,9 +204,7 @@ test('XF100 filter exchanges code 10 immediately; aggregate field prompt preserv
     settle: true,
     // This observes the durable row while the editor is still waiting, without
     // ending or borrowing the editor's Session.
-    ...(process.env.XTEA_S12_FORCE_HOST === '1' && {
-      headers: { 'X-Xtea-Tab': crypto.randomUUID() },
-    }),
+    headers: { 'X-Xtea-Tab': crypto.randomUUID() },
   });
   expect(saved.records[0].values['LegacyRows_TASK.LABEL']).toBe('draft');
 });

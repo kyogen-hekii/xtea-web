@@ -428,6 +428,19 @@ export class ApplicationTransactionCoordinator<
     );
   }
 
+  /** Refresh a clean standalone editor after explicit reload. No receipt, no
+   * owner retirement, and never a rewind of pending caller SQL or outputs. */
+  refreshCleanRoot(owner: TransactionOwner) {
+    const current = this.#current(owner);
+    if (!current || current.turn.frames.length !== 1 || this.#parked.size || this.#effects.length)
+      return { kind: 'skipped' } as const;
+    return this.#run(current.turn, () =>
+      this.port.isClean?.(current.use)
+        ? this.#rewind(current.turn)
+        : ({ kind: 'skipped' } as const),
+    );
+  }
+
   /** Primitive for a source-backed native rewind or a separately authorized explicit rollback. */
   rewind(owner: TransactionOwner) {
     const current = this.#current(owner);

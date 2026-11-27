@@ -181,6 +181,9 @@ export interface SessionWorkspacePort<View, Command = never, Result = never, Tri
     request: WorkspaceIndependentRequest<Command>,
   ): WorkspaceIndependentOutcome<Result>;
 
+  /** Probe the current borrow before an explicit editor refresh. No state is settled. */
+  isClean?(use: WorkspaceUse): boolean;
+
   /** §4 Explicit end vs forced discard. Acquire an exclusive ending turn for an existing
    * Session, without starting one or settling an active ordinary turn. Block new ordinary
    * turns. Commit with explicit-end reason; conflict keeps this turn eligible for an authorized

@@ -261,7 +261,7 @@ for (const child of [false, true]) {
       };
       const editorTab = await page.evaluate(() => sessionStorage.getItem('xtea-runtime-tab'));
       expect(editorTab).toBeTruthy();
-      if (!child && process.env.XTEA_S12_FORCE_HOST === '1') {
+      if (!child) {
         // SAVE reopened a new retained editor; release its wait before asking
         // the same Session to perform the independent read.
         await expect(editor).toBeVisible();

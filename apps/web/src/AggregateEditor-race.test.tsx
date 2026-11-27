@@ -176,9 +176,16 @@ test('lost switched removal approval can only resend the same answer', async () 
   );
 });
 
-test('undo restores a staged retained delete without another removal request', async () => {
+test.each([
+  'legacy',
+  'restored legacy draft',
+  'approval unavailable',
+  'approved',
+  'staged without action',
+] as const)('retained REMOVE_ROW %s: only approved removals disappear', async (mode) => {
   const f = runtimeRestoredPromptFixture();
-  f.edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove' });
+  const staged = mode === 'staged without action';
+  if (!staged) f.edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove' });
   const key = { ...f.key, SKU: 'A', EDITION: '1' };
   const row = {
     key,
@@ -202,12 +209,25 @@ test('undo restores a staged retained delete without another removal request', a
     options: [],
     fields: [],
     snapshot,
+    buttons: staged
+      ? []
+      : [{ id: 'remove', action: 'REMOVE_ROW', caption: 'Remove', enabled: true }],
+    removalApproval:
+      staged || mode === 'approval unavailable' || mode === 'approved' ? true : undefined,
     input: {
       definitionRevision: 1,
       key: f.key,
       revision: snapshot.revision,
       header: { TITLE: 'before' },
-      rows: [{ operation: 'delete', values: { LABEL: 'staged row' }, key, revision: 'row' }],
+      rows: [
+        {
+          operation:
+            staged || mode === 'approved' || mode === 'restored legacy draft' ? 'delete' : 'update',
+          values: { LABEL: 'staged row' },
+          key,
+          revision: 'row',
+        },
+      ],
     } satisfies AggregateWrite,
     previews: {},
     choices: { header: {}, details: {} },
@@ -218,7 +238,7 @@ test('undo restores a staged retained delete without another removal request', a
     busy: false,
     submit: vi.fn(),
     delete: vi.fn(),
-    remove,
+    remove: staged || mode === 'approved' || mode === 'restored legacy draft' ? remove : undefined,
     removeAfterVeto: vi.fn(),
     reload: vi.fn(),
     close: vi.fn(),
@@ -235,8 +255,23 @@ test('undo restores a staged retained delete without another removal request', a
       retained={retained}
     />,
   );
-  fireEvent.click(await view.findByRole('button', { name: '削除を取り消す' }));
-  await view.findByRole('button', { name: '行を削除' });
+  if (mode === 'approved') {
+    expect(view.queryByRole('region', { name: '明細行 1' })).toBeNull();
+  } else {
+    if (!staged && mode !== 'restored legacy draft')
+      fireEvent.click(await view.findByRole('button', { name: '行を削除' }));
+    expect(view.getByRole('region', { name: '明細行 1' }).textContent).toContain('削除予定');
+    fireEvent.click(view.getByRole('button', { name: '削除を取り消す' }));
+    await view.findByRole('button', { name: '行を削除' });
+    fireEvent.click(view.getByRole('button', { name: /^まとめて保存$/ }));
+    expect(retained.submit).toHaveBeenCalledOnce();
+    expect(retained.submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rows: [expect.objectContaining({ operation: 'update', key })],
+      }),
+      false,
+    );
+  }
   expect(remove).not.toHaveBeenCalled();
 });
 

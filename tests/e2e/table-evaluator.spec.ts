@@ -589,15 +589,8 @@ test('direct XF200 Evaluator AUTO_NUMBER survives a business rollback without ke
       },
     );
     const rollbackResult = await rolledBack.json();
-    if (process.env.XTEA_S12_FORCE_HOST === '1') {
-      expect(rolledBack.status(), JSON.stringify(rollbackResult)).toBe(409);
-      expect(rollbackResult).toMatchObject({ kind: 'closed', returnCode: '99' });
-    } else {
-      expect(rolledBack.status(), JSON.stringify(rollbackResult)).toBe(422);
-      expect(rollbackResult).toMatchObject({
-        error: expect.stringContaining('rollback after generated Evaluator write'),
-      });
-    }
+    expect(rolledBack.status(), JSON.stringify(rollbackResult)).toBe(409);
+    expect(rollbackResult).toMatchObject({ kind: 'closed', returnCode: '99' });
     expect(db.prepare(`SELECT ID,LABEL FROM ${targetTable}`).all()).toEqual([]);
     expect(
       db.prepare(`SELECT NRCURRENT FROM ${controlTable} WHERE rtrim(IDNUMBER)='PLAIN'`).get(),

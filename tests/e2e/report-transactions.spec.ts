@@ -21,9 +21,8 @@ for (const kind of transactionReportKinds)
     }) => {
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      // A native authored Map99 only skips the report checkpoint; the old
-      // Web caller wrapper discards its child-local SQL (OFF compatibility).
-      const keepsReportTail = mode === 'handled-99' && process.env.XTEA_S12_FORCE_HOST === '1';
+      // A native authored Map99 skips the report checkpoint but does not discard its SQL.
+      const keepsReportTail = mode === 'handled-99';
       const f = reportTransactionFixture(
         mode === 'child-checkpoint-close'
           ? 'BrowserReportTx'
