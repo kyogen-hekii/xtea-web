@@ -301,3 +301,22 @@ These 44 focused cases ran one worker with the temporary local `createApp` force
 ## Full containing-spec forced-ON verification
 
 With a fresh build containing the temporary local `createApp` override, the entire `tests/e2e/r02-console.spec.ts` ran on the forced-ON configured host with `XTEA_S12_FORCE_HOST=1`, `--workers=1`, and the guard recorder: `Running 27 tests using 1 worker`; `27 passed (41.4s)`. The recorder log was absent (zero events). The three explicit timer-host tests also ran with their per-test `workspaceRoots: true` fixture. The temporary override was removed from `apps/server/src/app.ts` afterward; no force behavior is committed and the public default remains OFF. Build log: `/home/ubuntu/s12e-r02-full-on-build.log`; browser log: `/home/ubuntu/s12e-r02-full-on.log`; recorder path: `/home/ubuntu/s12e-r02-full-on.guard`.
+
+## Follow-up: rows reassigned from Area C
+
+### Handoff (stopped)
+
+The follow-up was stopped by the coordinator before any of the 14 newly assigned browser rows could be reproduced at the merged tip.
+
+| Rows | Status at handoff | First failure evidence |
+| --- | --- | --- |
+| 367–373 | Open; not reproduced at merged tip. | The S12c CSV's pre-merge first failure for each was HTTP 422, `単票の操作IDを確認してください。`, while directly seeding the fixture without `X-Xtea-Record-Attempt`. In the merged checkout `malformed-report.spec.ts` seeds with `recordSeedHeaders()`; the first switched failure after that setup is unknown because the browser tests did not run. |
+| 675 | Open; not reproduced at merged tip. | The S12c CSV's pre-merge first failure was the same HTTP 422 at the direct fixture write. The merged `report-pdf.spec.ts` uses `recordSeedHeaders()` for that seed; no current switched failure was observed. |
+| 678, 681, 684 | Open; not reproduced at merged tip. | The S12c CSV's pre-merge first failure was the same HTTP 422 at the direct fixture write. The merged `report-transactions.spec.ts` uses `recordSeedHeaders()` for its seed writes; no current switched failure was observed. |
+| 686, 688, 690 | Open; not reproduced at merged tip. | The S12c CSV's pre-merge first failure was the same HTTP 422 at the direct fixture write. The merged `report-transactions.spec.ts` uses `recordSeedHeaders()` for its seed writes; no current switched failure was observed. |
+
+**Counts / guard:** 0/14 rows closed; 14/14 open and not reproduced on the merged tip. Step 1 ran 0 tests; containing-file ON/OFF, directly affected-consumer OFF, final browser verification and `npm run check` were not run. No guard recorder was preloaded, so the ordinary-path guard-hit count is unverified, not zero.
+
+**In progress / blocker:** The baseline forced-ON build was attempted after adding the mandated local-only `createApp` override. `npm run build` exited 1 before Playwright could start with `Error: Stale installed package hash: node_modules/d3-color`. The installed package is version 3.1.1 while `package-lock.json` specifies 3.1.0. The override was removed immediately; no production/test fix was made. Original `XF290.java` and `XF390.java` were not present in the checked repository or the searched local repository paths, so no source-derived report behavior decision was made.
+
+**Branch / commits:** `origin/devin/s12e-flip` merged into `devin/s12e-reports` without conflicts as `6497409a`; that commit was pushed to `origin/devin/s12e-reports`. At the stop check, the remote branch still pointed to `6497409a`; no remote merge was needed. No uncommitted implementation was dropped: the only uncommitted code was the temporary host override, which was removed. The failing build log remains at `.orchestration/s12e-reports/baseline-build.log`.
