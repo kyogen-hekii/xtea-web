@@ -658,6 +658,7 @@ export class WorkspaceExecution {
           message,
           selectable,
           autoSelection,
+          deliverQueryAuto,
           initialQueryPending,
           scopedReadRefusal,
         }) => {
@@ -707,7 +708,8 @@ export class WorkspaceExecution {
                   message: diagnostic ?? message ?? '',
                   metadata,
                   page:
-                    initialQueryPending || (autoSelection && query?.refresh === undefined)
+                    initialQueryPending ||
+                    (autoSelection && !deliverQueryAuto && query?.refresh === undefined)
                       ? undefined
                       : page,
                   lastQuery: query,
@@ -930,7 +932,7 @@ export class WorkspaceExecution {
               return unavailable();
             },
             false,
-            Boolean(autoSelection),
+            Boolean(autoSelection && !deliverQueryAuto),
           );
           if (autoSelection) {
             const result = Promise.resolve().then(() =>

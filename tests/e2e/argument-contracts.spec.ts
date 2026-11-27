@@ -1680,8 +1680,12 @@ test('RV17 ordinary-script synchronous XF100 query releases the wait on VM exhau
   page,
 }) => {
   const f = await install(page.request, 'QueryHeapLimit', (m) => {
-    // Exercise failure on the explicit /query, not the initial retained read.
+    // XF100.java:433–469 still lists when there is no editable filter.
+    // Supply one so exhaustion happens in the explicit /query, not at launch.
     m.list.attributes.InitialListing = 'F';
+    m.list.filters = [
+      { source: m.list.table + '.TITLE', caption: 'Title', visible: true, options: 'SCAN' },
+    ];
     m.root.scripts = [headerRule(`instance.callFunction('${m.list.id}');`, 'execute')];
     m.list.scripts = [
       headerRule(
