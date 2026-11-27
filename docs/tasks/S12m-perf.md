@@ -36,3 +36,35 @@ Light select-all replies fell from 240–768 ms locally to 38–84 ms, and page 
 - Initial four-worker browser consumer sweep: **923/926** in 52 grep-selected specs. Three `prompt-list` assertions failed because the initial policy hold was too broad: the verified sub-DB resolver correctly refused to attach under a read policy. No policy or managed-attachment rule was relaxed. Moving the hold inside the generated MAIN point check restored the original sub-DB path and also avoided policy activation on unrelated list reads.
 - Final four-worker rerun: **44/44** across `batch-list`, `batch-update`, `batch-grouping`, `prompt-list` (all three original failures), `single-selection`, `initial-read-count`, `subdb-controls` and `subdb-apply`. The 251-target case passed in 27.7 s. The other browser consumers were not rerun on the final revision.
 - `npm run check` and `git diff --check` passed. No unported-scope guard hits in the final runs. No full suite or gate.
+
+## Round 2 — Heavy replies
+
+Built `8d5e2efa` in a temporary detached worktree with its own `@xtea/*` links and the same installed external dependencies, then removed it with `tools/worktree-remove.mjs`. Port 4452, Edge, one worker, existing test and assertions. A local Inspector preload captured each reply from HTTP request to response, rather than fixed wall-clock sampling windows. Compare the same second and 14th replies. Inclusive sample times in ms overlap; the profiled ON run exceeded the unchanged browser limit, but the server wrote the completed reply profile.
+
+| Reply / samples | Local OFF `8d5e2efa` | ON `5bac32b0` | Round 2 ON |
+| --- | ---: | ---: | ---: |
+| Read All, profiled server wall | 2,351 | 4,976 | 3,995 |
+| Read All, `runRuleStepsAsync` / `projectOffer` inclusive | 2,097 / 1,992 | 4,566 / 3,848 | 3,608 / 3,160 |
+| Read All, `authorizeWorkspace` / credential `storeStamp` inclusive | — | 1,533 / 950 | 494 / 285 |
+| Enter Edit, profiled server wall | 2,710 | 5,416 | 4,656 |
+| Enter Edit, `runRuleStepsAsync` / `projectOffer` inclusive | 2,289 / 2,272 | 4,693 / 4,166 | 3,913 / 3,779 |
+| Enter Edit, `authorizeWorkspace` / credential `storeStamp` inclusive | — | 1,410 / 860 | 536 / 329 |
+
+The remaining ON-only hot path after round 1 was repeated authoritative identity checking per generated row phase. `withView` reached the same root identity guard twice (execution dispatch and connection), and field-state binding/collection made repeated guarded serializer trips. Credential store/path checks are real filesystem operations. SQLite policy toggles were no longer dominant in the exact ON heavy samples (27/122 ms inclusive in `withSqlPolicy`); cloning was 9/16 ms. The actual BR/AR/BU guest execution and field-state serialization remain on both hosts.
+
+| Change | Consumer / boundary | Verification |
+| --- | --- | --- |
+| Share one successful identity check per exact guard within a synchronous generated host read phase. The root registers the same guard already used for dispatch; additional connection guards retain their own checks. | Borrowed XF100/XF110 row traversal and field bind/collect. No caching across a guest body or await, and the borrow/epoch/transaction and mixed-scope checks still run. | 52-spec four-worker consumer selection from round 1; borrowed batch/main-list, cached list and continuation units. |
+| Generated offer projection uses the lexical read proof, not a shared scratch snapshot. | Each serializer still creates/disposes its own scratch when needed. Getter TableOperator use, commit preflight, dispatch and persistence keep fresh checks. | Port regression: same guard once on the synchronous read stack; a fresh effect and the next microtask both reject a revoked guard. SQL-policy and D15 units; credential and continuation browser consumers. |
+
+Reply traces (same 14 entries as above; ms):
+
+- Local OFF (profiled): `791 2573 84 286 79 285 80 282 85 287 88 284 73 2715`
+- Local ON `5bac32b0` (profiled): `1133 5198 117 326 155 339 169 336 162 348 189 367 141 [browser timed out; server 5416]`
+- Round 2 ON repeat 1 (trace only): `932 3402 49 237 57 246 55 235 56 250 78 263 47 3196`
+- Round 2 ON repeat 2 (trace only): `595 3049 43 241 51 250 55 236 53 232 70 255 41 3566`
+- Round 2 ON repeat 3 (trace only): `854 3035 40 244 47 244 59 251 62 256 64 247 42 3674`
+
+Without the profiler the three round-2 repeats passed. Read All median **3.05 s** (1.19× the local profiled OFF trace); Enter Edit median **3.57 s** (1.31× local OFF; target not fully met). Use the profiled-to-profiled numbers to attribute the saved work, not the mixed-mode ratios as a strict throughput benchmark. No timeout/assertion, persistence, authorizer or resume/recovery changes.
+
+Final verification: build and `npm run check` passed; **3/3** traced single-worker repeats, **316/316** direct tests in ten unit files, and **926/926** in the 52-spec four-worker sweep (24.6 minutes). The 251-target case passed in 24.1 s under four-worker load. No guard events in the final runs. No full gate run.

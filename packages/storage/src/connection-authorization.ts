@@ -21,3 +21,27 @@ export function extendTransactionGuard(db: DatabaseSync, guard: () => void) {
 export function authorizeConnection(db: DatabaseSync) {
   guards.get(db)?.();
 }
+
+// Trusted generated read/serialization only. A scope ends before the engine
+// calls or awaits a rule body. Dispatch, effects and publication keep the
+// ordinary fresh authorizeConnection path even inside one of these scopes.
+let generatedReadChecks: Set<() => void> | undefined;
+export function withGeneratedReadAuthorization<T>(work: () => T): T {
+  if (generatedReadChecks) return work();
+  generatedReadChecks = new Set();
+  try {
+    return work();
+  } finally {
+    generatedReadChecks = undefined;
+  }
+}
+export function authorizeGeneratedRead(guard: () => void) {
+  const checks = generatedReadChecks;
+  if (checks?.has(guard)) return;
+  guard();
+  checks?.add(guard);
+}
+export function authorizeGeneratedConnectionRead(db: DatabaseSync) {
+  const guard = guards.get(db);
+  if (guard) authorizeGeneratedRead(guard);
+}

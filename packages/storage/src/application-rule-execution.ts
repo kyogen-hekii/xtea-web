@@ -60,7 +60,7 @@ import {
   sessionApi,
   type SessionNumberOperations,
 } from './application-session';
-import { authorizeConnection } from './connection-authorization';
+import { authorizeConnection, withGeneratedReadAuthorization } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
 import {
@@ -224,6 +224,7 @@ export type BorrowedInvocationBinding = BorrowedRuleBinding &
   Readonly<{
     takeDispatchError: () => Error | undefined;
     sublist?: true;
+    withGeneratedReadView?: BorrowedRuleBinding['withView'];
     notice?: (text: string) => void;
     independent?: ReturnType<IndependentOperators>;
     execute?: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
@@ -462,11 +463,17 @@ export class RuleExecution {
       !this.closed &&
       !this.terminalHostFailure
     )
-      return this.borrowedList.withView(read);
+      return (this.borrowedList.withGeneratedReadView ?? this.borrowedList.withView)(read);
     throw (
       this.terminalHostFailure ??
       terminalHostError(new Error('Mixed or retired list read binding.'))
     );
+  }
+
+  /** Only host portions of a borrowed list read use this scope; the driver
+   * exits it before every guest body or await. */
+  generatedReadPhase<T>(work: () => T): T {
+    return this.borrowedList?.withGeneratedReadView ? withGeneratedReadAuthorization(work) : work();
   }
 
   resetListReferOperators() {
@@ -3853,7 +3860,7 @@ export class RuleExecution {
   ): Promise<RecordValues> {
     if (!this.asyncVm) throw new Error('対話実行が設定されていません。');
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
-    this.bind(table, values, scope, previous);
+    this.generatedReadPhase(() => this.bind(table, values, scope, previous));
     const scripts = this.scripts(table, fn, event, phase, readScope, nativeWildcard);
     const bodyFinished = scripts.length ? observeRuleBody?.() : undefined;
     for (const source of this.sources(scripts, event + '/' + phase)) {
@@ -3878,7 +3885,9 @@ export class RuleExecution {
       }
     }
     bodyFinished?.();
-    return this.collect(table, values, scope, scopeWrites, checkErrors);
+    return this.generatedReadPhase(() =>
+      this.collect(table, values, scope, scopeWrites, checkErrors),
+    );
   }
 
   private scripts(

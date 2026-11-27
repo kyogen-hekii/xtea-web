@@ -283,6 +283,7 @@ export class WorkspaceExecution {
       | 'setSystemVariant'
       | 'sessionNumbers'
       | 'nativeFunctionCloseObserver'
+      | 'generatedListReadGuard'
     > & { hostActor?: string },
 
     functionId: string,

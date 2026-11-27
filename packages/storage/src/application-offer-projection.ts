@@ -6,7 +6,7 @@ import { constants, DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { ModelDocument } from '@xtea/model';
 import { isTerminalHostError, terminalHostError } from './errors';
-import { authorizeConnection } from './connection-authorization';
+import { authorizeConnection, authorizeGeneratedConnectionRead } from './connection-authorization';
 import {
   bindCredentialSqlPolicy,
   credentialSqlRules,
@@ -174,7 +174,7 @@ export class RegisteredOfferProjection {
   }
 
   run<T>(work: () => T): T {
-    this.authorize();
+    this.#manual(() => {}, !this.#preparation);
     const outer = !this.#segment;
     const segment = (this.#segment ??= {});
     let outcome: { result: T } | { error: unknown };
@@ -261,13 +261,14 @@ export class RegisteredOfferProjection {
       throw this.poison(new Error('Projection has no active owner use-right.'));
   }
 
-  #manual<T>(work: (view: DatabaseSync) => T): T {
+  #manual<T>(work: (view: DatabaseSync) => T, generated = false): T {
     this.#assertTurn();
     try {
       const inspect = (view: DatabaseSync) => {
         if (!view.isOpen || !view.isTransaction)
           throw new Error('Projection lost its manual transaction.');
-        authorizeConnection(view);
+        if (generated) authorizeGeneratedConnectionRead(view);
+        else authorizeConnection(view);
         return work(view);
       };
       return this.#preparation

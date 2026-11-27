@@ -2524,6 +2524,7 @@ export class ProjectStore {
               logicalWriteIds: true,
               publicRaw: true,
             }),
+          generatedListReadGuard: authorizeWorkspace,
           authorize: (phase, functionId, conflict) => {
             if (phase === 'timer') authorizeTimer();
             else authorizeWorkspace();

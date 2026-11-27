@@ -85,7 +85,11 @@ import type {
   WorkspaceMergeConflict,
   WorkspaceEpoch,
 } from './application-workspace-port';
-import { authorizeConnection } from './connection-authorization';
+import {
+  authorizeConnection,
+  authorizeGeneratedConnectionRead,
+  authorizeGeneratedRead,
+} from './connection-authorization';
 import { operatorInputLimit } from './application-operator-input';
 import { xf000TimerProgram } from './application-script-syntax';
 import {
@@ -1005,6 +1009,8 @@ export type BorrowedXf000Options = Readonly<{
   receiptAccepted?: (receipt: WorkspaceCommitReceipt) => void;
   frameObserver?: ExecutionFrameObserver;
   nativeFunctionCloseObserver?: NativeFunctionCloseObserver;
+  /** Same dispatch check when it is solely the host's bound root identity guard. */
+  generatedListReadGuard?: () => void;
   /** Trusted admission/revocation check. Retry also requires resolution authority for this conflict. */
   authorize: (
     phase: 'dispatch' | 'commit' | 'retry' | 'replay' | 'timer' | 'approval',
@@ -5024,14 +5030,18 @@ export class BorrowedXf000Execution {
     const registration = this.#options.batch;
     const batch = !xf100 && registration?.supports?.(fn) !== false ? registration : undefined;
     let batchView: DatabaseSync | undefined;
-    const withView = <T>(read: (db: DatabaseSync) => T) => {
-      this.#authorize('dispatch', frame.functionId);
+    const withView = <T>(read: (db: DatabaseSync) => T, generated = false) => {
+      if (this.#failure) throw this.#failure;
+      const readGuard = generated && this.#options.generatedListReadGuard;
+      if (!readGuard) this.#authorize('dispatch', frame.functionId);
       if (!coordinator.activeEpoch(frame.owner))
         throw this.#terminal(new Error('Borrowed list has no active use-right.'));
       return coordinator.manual(frame.owner, (db) => {
         try {
           this.#assertWorkspaceView(db);
-          authorizeConnection(db);
+          if (readGuard) authorizeGeneratedRead(readGuard);
+          if (generated) authorizeGeneratedConnectionRead(db);
+          else authorizeConnection(db);
           if (
             !db.isOpen ||
             !db.isTransaction ||
@@ -5100,6 +5110,7 @@ export class BorrowedXf000Execution {
       projection,
       {
         withView,
+        withGeneratedReadView: (read) => withView(read, true),
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
         sessionNumbers: this.#options.sessionNumbers,

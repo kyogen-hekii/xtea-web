@@ -28,7 +28,7 @@ export async function runRuleStepsAsync<T>(
   steps: RuleSteps<T>,
   onRuleError?: (error: unknown, step: Parameters<RuleExecution['evaluate']>) => void,
 ): Promise<T> {
-  let current = steps.next();
+  let current = rules.generatedReadPhase(() => steps.next());
   try {
     while (!current.done) {
       let result: RecordValues;
@@ -36,10 +36,10 @@ export async function runRuleStepsAsync<T>(
         result = await rules.evaluateAsync(...current.value);
       } catch (error) {
         onRuleError?.(error, current.value);
-        current = steps.throw(error);
+        current = rules.generatedReadPhase(() => steps.throw(error));
         continue;
       }
-      current = steps.next(result);
+      current = rules.generatedReadPhase(() => steps.next(result));
     }
     return current.value;
   } finally {

@@ -27,6 +27,12 @@ import {
 } from './sqlite-workspace-image';
 import { withWorkspaceHistoryAppend, withWorkspaceSqlTurn } from './sqlite-workspace-view';
 import { withSqlPolicy } from './connection-sql-policy';
+import {
+  authorizeConnection,
+  authorizeGeneratedConnectionRead,
+  bindTransactionGuard,
+  withGeneratedReadAuthorization,
+} from './connection-authorization';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -1887,6 +1893,29 @@ test.each([
   );
   expect(receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
   expect(f.data()).toHaveLength(2);
+});
+
+test('S12m generated read authorization is lexical and does not authorize effects', async () => {
+  const { view } = setup().borrow();
+  let checks = 0;
+  let revoked = false;
+  const guard = () => {
+    checks++;
+    if (revoked) throw new Error('revoked');
+  };
+  bindTransactionGuard(view, guard);
+  let afterAwait!: Promise<void>;
+  withGeneratedReadAuthorization(() => {
+    authorizeGeneratedConnectionRead(view);
+    withGeneratedReadAuthorization(() => authorizeGeneratedConnectionRead(view));
+    expect(checks).toBe(1);
+    revoked = true;
+    // An effect cannot use the generated read authorization, even on this stack.
+    expect(() => authorizeConnection(view)).toThrow('revoked');
+    afterAwait = Promise.resolve().then(() => authorizeGeneratedConnectionRead(view));
+  });
+  await expect(afterAwait).rejects.toThrow('revoked');
+  expect(checks).toBe(3);
 });
 
 test('S12m grouped offer reads check each live row/version and become unavailable on wait', () => {
