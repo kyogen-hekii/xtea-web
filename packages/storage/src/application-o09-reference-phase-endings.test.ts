@@ -10,6 +10,7 @@ import {
   automaticOwnerModel,
   automaticDataKeys,
 } from '../../../tests/fixtures/o09-automatic-owner-endings';
+import { o09PublicHost } from '../../../tests/fixtures/o09-public-host';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier as q } from './application-store';
@@ -66,7 +67,8 @@ test('W02 actual reference and entry AS phase product and both originals qualify
   );
 });
 
-async function observe(imported: boolean, item: Case) {
+async function observe(imported: boolean, item: Case, lane: 'legacy' | 'public') {
+  let host: ReturnType<typeof o09PublicHost> | undefined;
   const f = automaticOwnerModel(imported, item),
     path = mkdtempSync(join(tmpdir(), 'o09-reference-phase-')),
     store = new ProjectStore(path),
@@ -105,6 +107,11 @@ async function observe(imported: boolean, item: Case) {
       }
     };
     const before = snapshot();
+    if (lane === 'public') {
+      host = o09PublicHost(store, id);
+      const state = await host.start('AE_ROOT', item.parameters);
+      return { state, before, after: snapshot(), queryError: undefined };
+    }
     let state = await store.startExecution(
       id,
       'AE_ROOT',
@@ -130,8 +137,12 @@ async function observe(imported: boolean, item: Case) {
     const after = snapshot();
     return { state, before, after, queryError };
   } finally {
-    await store.closeExecutions();
-    rmSync(path, { recursive: true, force: true });
+    try {
+      await store.closeExecutions();
+    } finally {
+      host?.closeRecovery();
+      rmSync(path, { recursive: true, force: true });
+    }
   }
 }
 
@@ -152,7 +163,7 @@ function closesBeforeDetail(item: Case) {
 const observed = new Map<string, ReturnType<typeof observe>>();
 function result(imported: boolean, item: Case) {
   const id = JSON.stringify([item.case, imported, item.definitionXml]);
-  if (!observed.has(id)) observed.set(id, observe(imported, item));
+  if (!observed.has(id)) observed.set(id, observe(imported, item, 'legacy'));
   return observed.get(id)!;
 }
 test('W02 detail reference phase product qualifies in both originals', () => {
@@ -198,8 +209,8 @@ for (const item of detail.binary.detailReferenceEndings) {
       expect(before).toEqual(sourceData(item.before));
       expect(after).toEqual(sourceData(item.durable));
       expect(state.status, state.error).toBe('completed');
-      // XF310 detail failure returns normally now, but its full Map still has
-      // a recorded mismatch (the expected-failure reader below).
+      // Legacy XF310 recovers the common rows/diagnostic, but the full Map
+      // counterpart belongs to the configured-host reader below.
       if (!fatal(item) || item.owner !== 'XF310') expect(state.result).toEqual(item.callerReturn);
       if (fatal(item)) {
         expect(state.logs.join('\n')).toContain(`/${item.phase}]`);
@@ -218,9 +229,24 @@ for (const item of detail.binary.detailReferenceEndings) {
       assertDetailCatch,
     );
   if (fatal(item) && item.owner === 'XF310')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 XF310 detail reference catch returns to caller ${item.case} imported=%s`,
-      assertDetailCatch,
+      async (imported) => {
+        const { state, before, after } = await observe(imported, item, 'public');
+        const sourceData = (data: Case['before'] | Case['durable']) =>
+          Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'rows'));
+        expect(before).toEqual(sourceData(item.before));
+        expect(after).toEqual(sourceData(item.durable));
+        expect(state.status, JSON.stringify(state)).toBe('completed');
+        expect(state.pending).toBeUndefined();
+        expect(state.error).toBeUndefined();
+        expect(state.commits).toBe(item.case.endsWith('-prefix') ? 1 : 0);
+        expect(state.errorDiagnostics).toEqual([
+          expect.stringContaining('reference phase read failure'),
+        ]);
+        // Includes return99, full ordered TRACE, BODY_BEFORE and caller-inside pending/audit.
+        expect(state.result).toEqual(item.callerReturn);
+      },
     );
   if (callerDetailAudit)
     test.each([false, true])(

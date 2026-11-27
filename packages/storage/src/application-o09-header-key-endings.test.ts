@@ -14,6 +14,7 @@ import reference from '../../../docs/inventory/driver-header-key-endings-1118-re
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { ProjectStore } from './index';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
+import { o09PublicHost } from '../../../tests/fixtures/o09-public-host';
 import { BorrowedXf000Execution } from './application-execution';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -96,7 +97,8 @@ test('W12 actual header key dialog and automatic ending captures qualify includi
     }
   }
 });
-async function observe(imported: boolean, item: Case) {
+async function observe(imported: boolean, item: Case, lane: 'legacy' | 'public') {
+  let host: ReturnType<typeof o09PublicHost> | undefined;
   const f = model(imported, item),
     path = mkdtempSync(join(tmpdir(), 'o09-header-key-')),
     store = new ProjectStore(path),
@@ -134,6 +136,39 @@ async function observe(imported: boolean, item: Case) {
       }
     };
     const before = snapshot();
+    if (lane === 'public') {
+      host = o09PublicHost(store, id);
+      const waiting = await host.start('KH_ROOT', item.parameters);
+      expect(waiting.status, JSON.stringify(waiting)).toBe('waiting');
+      const dialog = waiting.pending?.dialog;
+      if (dialog?.kind !== 'unloaded-after-catch') throw new Error('Expected native NULL catch');
+      expect(dialog).not.toHaveProperty('header');
+      // The DTO still carries configured tab metadata, but no loaded header or detail page.
+      const view = f.document.functions.find(({ id }) => id === 'KH_VIEW')!;
+      expect(dialog.tabs.map(({ id }) => id)).toEqual(view.details.map(({ id }) => id));
+      expect(dialog).not.toHaveProperty('page');
+      expect(dialog).not.toHaveProperty('parameters');
+      expect(dialog.diagnostic).toContain('見出しキーにNULL');
+      expect(snapshot()).toEqual({ header: before.header, pending: item.durablePending });
+      const exit = dialog.buttons.find(({ action, enabled }) => action === 'EXIT' && enabled);
+      if (!exit) throw new Error('Expected offered EXIT on unloaded header');
+      const state = await host.reply(waiting, {
+        cancel: false,
+        action: 'headerButton',
+        source: exit.id,
+        values: {},
+      });
+      const after = snapshot();
+      expect(after).toEqual({ header: before.header, pending: item.durablePending });
+      expect(state.status, JSON.stringify(state)).toBe('completed');
+      expect(state.pending).toBeUndefined();
+      expect(state.error).toBeUndefined();
+      expect(state.commits).toBe(item.checkpoint ? 1 : 0);
+      expect(state.errorDiagnostics).toEqual([expect.stringContaining('見出しキーにNULL')]);
+      // The native capture finishes at fetch return; actual window EXIT adds RETURN_TO.
+      expect(state.result).toEqual({ ...item.callerReturn, RETURN_TO: '' });
+      return { state, offers: [dialog], after };
+    }
     let state = await store.startExecution(
       id,
       'KH_ROOT',
@@ -183,8 +218,12 @@ async function observe(imported: boolean, item: Case) {
     }
     return { state, offers, after };
   } finally {
-    await store.closeExecutions();
-    rmSync(path, { recursive: true, force: true });
+    try {
+      await store.closeExecutions();
+    } finally {
+      host?.closeRecovery();
+      rmSync(path, { recursive: true, force: true });
+    }
   }
 }
 async function privateNull(imported: boolean, item: Case) {
@@ -259,7 +298,7 @@ async function privateNull(imported: boolean, item: Case) {
 const observations = new Map<string, ReturnType<typeof observe>>();
 function observed(imported: boolean, item: Case) {
   const key = imported + item.case;
-  if (!observations.has(key)) observations.set(key, observe(imported, item));
+  if (!observations.has(key)) observations.set(key, observe(imported, item, 'legacy'));
   return observations.get(key)!;
 }
 for (const item of reference.binary.headerKeyEndings) {
@@ -292,12 +331,10 @@ for (const item of reference.binary.headerKeyEndings) {
       (imported) => privateNull(imported, item),
     );
   if (item.kind === 'explicit-null')
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-27 actual header NULL catch returns99 to continuing caller ${item.case} imported=%s`,
       async (imported) => {
-        const result = await observed(imported, item);
-        expect(result.state.status).toBe('completed');
-        expect(result.state.result).toEqual(item.callerReturn);
+        await observe(imported, item, 'public');
       },
     );
 }
