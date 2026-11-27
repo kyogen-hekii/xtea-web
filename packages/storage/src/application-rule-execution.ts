@@ -455,7 +455,7 @@ export class RuleExecution {
   listReadView<T>(legacy: DatabaseSync | undefined, read: (db: DatabaseSync) => T): T {
     const fixed = this.syncRead ?? this.borrowedHeader;
     if (fixed && legacy === this.db && !this.closed && !this.terminalHostFailure)
-      return fixed.withView(read);
+      return (this.borrowedHeader?.withGeneratedReadView ?? fixed.withView)(read);
     if (legacy && !this.borrowedRules) return read(legacy);
     if (
       this.borrowedList &&
@@ -473,7 +473,9 @@ export class RuleExecution {
   /** Only host portions reuse the proof. Rule bodies run outside the scope;
    * RegisteredOfferProjection invalidates it before synchronous guest entry. */
   generatedReadPhase<T>(work: () => T): T {
-    return this.borrowedList?.withGeneratedReadView ? withGeneratedReadAuthorization(work) : work();
+    return this.borrowedList?.withGeneratedReadView || this.borrowedHeader?.withGeneratedReadView
+      ? withGeneratedReadAuthorization(work)
+      : work();
   }
 
   resetListReferOperators() {
@@ -2169,8 +2171,10 @@ export class RuleExecution {
     const owner = this.document.functions.find((fn) => fn.id === this.functionId);
     if (
       !owner ||
-      !['XF100', 'XF110'].includes(owner.type) ||
-      owner.table !== table.id ||
+      (!['XF100', 'XF110'].includes(owner.type) && owner.type !== 'XF300') ||
+      (owner.type === 'XF300'
+        ? !owner.details.some((detail) => detail.table === table.id)
+        : owner.table !== table.id) ||
       this.batchEditing ||
       this.batchFieldScopes.has(scope) ||
       this.retainedReadScopes ||
@@ -2860,13 +2864,14 @@ export class RuleExecution {
     this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
     this.operations = 0;
     this.bind(table, Object.fromEntries(table.fields.map((field) => [field.id, null])), scope);
-    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+    this
+      .trustedExpression`(()=>{for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
       if (cell.kind === 'column') {
         cell.raw=null; cell.columnOrigin='initialize'; cell.ruleAssigned=false; cell.floatRead=false;
         if(cell.isClob())cell.clobCurrent=null;
         if(cell.isBytea() || cell.isBlobType()) cell.binaryValue=null;
       }
-    }`).dispose();
+    }})()`.dispose();
   }
 
   /** Reset current cells to their typed null sentinel, preserving old values and controls. */

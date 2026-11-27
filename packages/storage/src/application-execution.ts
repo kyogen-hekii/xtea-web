@@ -4667,11 +4667,15 @@ export class BorrowedXf000Execution {
     const { coordinator, document, classifyOperator } = this.#options;
     const db = this.#manual(frame, (view) => view);
     const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
-    const withView = <T>(read: (view: DatabaseSync) => T) => {
-      this.#authorize('dispatch', fn.id);
+    const withView = <T>(read: (view: DatabaseSync) => T, generated = false) => {
+      if (this.#failure) throw this.#failure;
+      const guard = generated && this.#options.generatedListReadGuard;
+      if (!guard) this.#authorize('dispatch', fn.id);
       return this.#manual(bound, (view) => {
         try {
-          authorizeConnection(view);
+          if (guard) authorizeGeneratedRead(guard);
+          if (generated) authorizeGeneratedConnectionRead(view);
+          else authorizeConnection(view);
         } catch (error) {
           throw this.#terminal(error);
         }
@@ -4821,6 +4825,7 @@ export class BorrowedXf000Execution {
               undefined,
               {
                 withView,
+                withGeneratedReadView: (read) => withView(read, true),
                 classify: (view, request) => classifyOperator(view, document, request),
                 independent: this.#independentFor(frame),
                 takeDispatchError: () => {
@@ -4830,6 +4835,10 @@ export class BorrowedXf000Execution {
                 },
               },
             ),
+          // Never yield with a legacy file-backed transaction or during a private fixture.
+          resumeScan: this.#options.workspace
+            ? () => withView((view) => this.#assertCommitView(view))
+            : undefined,
           onFault: (error) => {
             this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind
             header!.rules.signalOwnerClose(close, { origin: 'native-catch', error });

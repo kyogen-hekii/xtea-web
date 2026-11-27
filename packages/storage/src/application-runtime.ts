@@ -153,7 +153,12 @@ import {
   type SyncOwnedActionResult,
   type SyncOwnedLease,
 } from './application-rule-execution';
-import { runRuleSteps, runRuleStepsAsync, type RuleSteps } from './application-rule-steps';
+import {
+  runRuleSteps,
+  runRuleStepsAsync,
+  scanSlice,
+  type RuleSteps,
+} from './application-rule-steps';
 import { aggregateRowAddition, type AggregateRowAddition } from './application-row-addition';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import {
@@ -1702,6 +1707,7 @@ function* listRecordSteps(
     scope: RecordValues;
     image?: BorrowedListCursor;
     freeze?: boolean;
+    cooperative?: true;
   },
   nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
@@ -1924,8 +1930,15 @@ function* listRecordSteps(
   let lastReadRecord: AppRecord | undefined;
   let lastLiveScope: RecordValues | undefined;
   let closedAggregateReadScope: RecordValues | undefined;
+  // Only the private workspace XF300 lane opts in: its source has been detached
+  // from the SQLite iterator and its active borrow owns the unpublished image.
+  let sliceStarted = nativeHeaderRead?.cooperative ? performance.now() : undefined;
   // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
   for (const row of sourceRows) {
+    if (sliceStarted !== undefined && performance.now() - sliceStarted >= 40) {
+      yield scanSlice;
+      sliceStarted = performance.now();
+    }
     readCount++;
     if (
       evaluated &&
@@ -4615,6 +4628,7 @@ export class HeaderInvocation {
     private readonly native?: Readonly<{
       rules: () => RuleExecution;
       onFault: (error: RuleScriptError | NullHeaderKey) => void;
+      resumeScan?: () => void;
     }>,
   ) {
     this.ctx = context(db, functionId);
@@ -5533,8 +5547,11 @@ export class HeaderInvocation {
             scope,
             freeze: !!this.native,
             image: this.native && pagedRead ? image : undefined,
+            cooperative: this.native?.resumeScan && true,
           },
         ),
+        undefined,
+        this.native?.resumeScan,
       );
       records.push(...block.records);
       page = {

@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { executionReplySchema, newField } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
+import { headerRule, headerTabsManyFixture } from '../../../tests/fixtures/header-tabs';
+import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
+import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
+import { createApp } from './app';
+import { setupOwner } from './owner-credentials';
 import { batchFixture } from '../../../tests/fixtures/batch-list';
 import { checkListFixture } from '../../../tests/fixtures/check-list';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -55,6 +62,113 @@ test('real XF300 header and XF310 aggregate snapshots retain their complete wire
       expect(wire(runtimeExecutionPresentation(state, document))).toEqual(wire(state));
       await store.cancelExecution(id, state.id, 'owner');
     }
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
+test('S12m a long XF300 row scan services a second login without releasing its Session borrow', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  const f = headerTabsManyFixture('Cooperative', 1);
+  const detail = f.details[0]!;
+  detail.attributes.InitialReadCount = '0';
+  detail.scripts.push(
+    {
+      ...headerRule(
+        "instance.returnMap.put('ROW_BR',Number(instance.returnMap.get('ROW_BR')||0)+1);",
+        'BR',
+      ),
+      id: 'ordered-br',
+      attributes: { ReadScope: 'ROW' },
+    },
+    headerRule(
+      `if(Number(instance.returnMap.get('ROW_BR'))!==Number(${detail.table}_KEYB.value))throw Error('BR/AR order');`,
+      'AR',
+      'BR()',
+    ),
+  );
+  const id = store.create({ name: 'Cooperative scan' }).id;
+  const origin = 'http://localhost';
+  try {
+    await setupOwner(root, 'owner', 'owner password');
+    const app = createApp(store, [origin]);
+    const login = async () => {
+      const response = await app.request(origin + '/api/auth/login', {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'owner', password: 'owner password' }),
+      });
+      expect(response.status).toBe(200);
+      return response.headers.get('set-cookie')!.split(';')[0]!;
+    };
+    const cookie = await login(),
+      unrelated = await login();
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.writeApplicationRecord(id, f.projectEditId, 'create', {
+      definitionRevision: 1,
+      values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' },
+    });
+    using db = new DatabaseSync(join(root, id, 'data.sqlite3'));
+    const physical = quoteIdentifier(physicalTable(db, f.document.id, detail.table));
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+      INSERT INTO ${physical}(KEYA,KEYB,LABEL) SELECT 'A       ',i,'row' FROM n`);
+    const start = `/api/projects/${id}/execute/${f.headerId}/start`;
+    const headers = {
+      origin,
+      cookie,
+      'content-type': 'application/json',
+      'x-xtea-tab': randomUUID(),
+    };
+    const boot = await app.request(origin + `/api/projects/${id}/execute`, { headers });
+    expect(boot.status).toBe(200);
+    headers.cookie += '; ' + boot.headers.get('set-cookie')!.split(';')[0]!;
+    const launch = () =>
+      app.request(origin + start, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: { TENANT: '2026', CODE: 'A' },
+        }),
+      });
+    let peer: Promise<{ remaining: boolean; auth: number; competing: number }> | undefined;
+    let finished = false;
+    const original = RuleExecution.prototype.evaluateAsync;
+    const evaluate = vi
+      .spyOn(RuleExecution.prototype, 'evaluateAsync')
+      .mockImplementation(function (this: RuleExecution, ...args) {
+        if (!peer && args[0].id === detail.table && args[3] === 'BR' && args[9] === 'ROW') {
+          peer = setImmediate().then(async () => {
+            const auth = await app.request(origin + '/api/auth/session', {
+              headers: { origin, cookie: unrelated },
+            });
+            const remaining = !finished;
+            const competing = await launch();
+            return { remaining, auth: auth.status, competing: competing.status };
+          });
+        }
+        return original.apply(this, args);
+      });
+    let response: Response;
+    try {
+      response = await launch();
+      finished = true;
+      expect(peer).toBeDefined();
+      expect(await peer).toEqual({ remaining: true, auth: 200, competing: 409 });
+    } finally {
+      evaluate.mockRestore();
+    }
+    const state = await response.json();
+    expect(state.status, state.error).toBe('waiting');
+    expect(state.commits).toBe(0);
+    expect(state.pending.dialog.page).toMatchObject({ readCount: 50, total: 200, hasMore: true });
+    expect(
+      state.pending.dialog.page.records.map((row: { key: { KEYB: string } }) => row.key.KEYB),
+    ).toEqual(Array.from({ length: 50 }, (_, i) => String(i + 1)));
   } finally {
     await store.closeExecutions();
     rmSync(root, { recursive: true, force: true });

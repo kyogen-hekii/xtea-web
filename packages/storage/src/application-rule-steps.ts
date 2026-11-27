@@ -1,13 +1,20 @@
+import { setImmediate } from 'node:timers/promises';
 import type { RecordValues } from '@xtea/model';
 import type { RuleExecution } from './application-rule-execution';
 
 /** One event sequence, driven synchronously for queries or asynchronously for retained screens. */
-export type RuleSteps<T> = Generator<Parameters<RuleExecution['evaluate']>, T, RecordValues>;
+export const scanSlice = Symbol('cooperative row scan boundary');
+export type RuleSteps<T> = Generator<
+  Parameters<RuleExecution['evaluate']> | typeof scanSlice,
+  T,
+  RecordValues
+>;
 
 export function runRuleSteps<T>(rules: RuleExecution, steps: RuleSteps<T>): T {
   let current = steps.next();
   try {
     while (!current.done) {
+      if (current.value === scanSlice) throw new Error('Unexpected cooperative synchronous scan.');
       let result: RecordValues;
       try {
         result = rules.evaluate(...current.value);
@@ -27,10 +34,18 @@ export async function runRuleStepsAsync<T>(
   rules: RuleExecution,
   steps: RuleSteps<T>,
   onRuleError?: (error: unknown, step: Parameters<RuleExecution['evaluate']>) => void,
+  resumeScan?: () => void,
 ): Promise<T> {
   let current = rules.generatedReadPhase(() => steps.next());
   try {
     while (!current.done) {
+      if (current.value === scanSlice) {
+        if (!resumeScan) throw new Error('Unregistered cooperative scan.');
+        await setImmediate();
+        resumeScan();
+        current = rules.generatedReadPhase(() => steps.next({}));
+        continue;
+      }
       let result: RecordValues;
       try {
         result = await rules.evaluateAsync(...current.value);
