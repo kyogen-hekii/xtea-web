@@ -36,6 +36,12 @@ import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
 import { workspaceNumberingCheckpointTable } from './numbering-journal';
+import {
+  externalTriggerTableId,
+  hasRollbackConflict,
+  WorkspaceTriggerEffects,
+  type TriggerRelation,
+} from './sqlite-workspace-triggers';
 
 export type WorkspaceOperator = Readonly<{
   input: OperatorRequest;
@@ -64,6 +70,22 @@ export type WorkspaceOperatorResult = Exclude<
 >;
 const trackedOperator = Symbol('workspace tracked TableOperator');
 const generatedWrite = Symbol('workspace generated write');
+const generatedRecordWrite = Symbol('workspace generated record write');
+type GeneratedRecord = {
+  physical: string;
+  functionId: string;
+  key: string;
+  operation: 'INSERT' | 'UPDATE' | 'DELETE';
+};
+
+export function withWorkspaceGeneratedRecord<T>(
+  db: DatabaseSync,
+  record: GeneratedRecord,
+  run: (db: DatabaseSync) => T,
+): T {
+  const write = (db as Partial<SqliteWorkspaceView>)[generatedRecordWrite];
+  return write ? write(record, run) : run(db);
+}
 const versionRead = Symbol('workspace version read');
 const columnExists = Symbol('workspace column exists');
 
@@ -83,6 +105,7 @@ export type SqliteWorkspaceView = DatabaseSync &
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [generatedWrite]: <T>(target: string, run: () => T) => T;
+    [generatedRecordWrite]: <T>(record: GeneratedRecord, run: (db: DatabaseSync) => T) => T;
     [workspaceReadDependency]: <T>(
       table: ModelTable,
       where: string,
@@ -262,7 +285,12 @@ function schema(db: DatabaseSync) {
   );
 }
 
-function checkMergeTable(db: DatabaseSync, physical: string) {
+function checkMergeTable(
+  db: DatabaseSync,
+  physical: string,
+  allowTriggers = false,
+  allowRowid = false,
+) {
   const columns = rows(db, 'PRAGMA main.table_xinfo(' + q(physical) + ')');
   const keys = columns.filter((c) => c.pk !== 0n);
   // The session extension silently skips tables without declared keys and rows with NULL keys.
@@ -271,19 +299,24 @@ function checkMergeTable(db: DatabaseSync, physical: string) {
     db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(physical)?.sql,
   );
   if (
-    !keys.length ||
-    keys.some(
-      (c) =>
-        !c.notnull &&
-        !(
-          keys.length === 1 &&
-          c.type === 'INTEGER' &&
-          !rows(db, 'PRAGMA index_list(' + q(physical) + ')').some((index) => index.origin === 'pk')
-        ),
-    ) ||
+    (!allowRowid && !keys.length) ||
+    (!allowRowid &&
+      keys.some(
+        (c) =>
+          !c.notnull &&
+          !(
+            keys.length === 1 &&
+            c.type === 'INTEGER' &&
+            !rows(db, 'PRAGMA index_list(' + q(physical) + ')').some(
+              (index) => index.origin === 'pk',
+            )
+          ),
+      )) ||
     columns.some((c) => c.hidden !== 0n) ||
     /\bAUTOINCREMENT\b/i.test(ddl) ||
-    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").get(physical)
+    (allowTriggers && hasRollbackConflict(ddl)) ||
+    (!allowTriggers &&
+      db.prepare("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name=?").get(physical))
   )
     throw new Error('Unsupported workspace merge schema for ' + physical);
   return keys.sort((a, b) => Number(a.pk) - Number(b.pk)).map((column) => String(column.name));
@@ -302,6 +335,7 @@ export class WorkspaceImage {
   readonly #scopes: {
     segments: number;
     changeset: Uint8Array;
+    triggerDependency: boolean;
     versionReads: Map<string, WorkspaceVersionDependency>;
     restorers: (() => void)[];
   }[] = [];
@@ -316,6 +350,9 @@ export class WorkspaceImage {
   #triggers = new Set<string>();
   #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
+  readonly #triggerTargets: Set<string>;
+  #triggerEffects?: WorkspaceTriggerEffects;
+  #triggerDependency = false;
 
   constructor(
     main: DatabaseSync,
@@ -339,6 +376,11 @@ export class WorkspaceImage {
         rows(this.base, 'SELECT physical FROM xtea_table_bindings WHERE document=?', [
           identity.definitionId,
         ]).map((row) => String(row.physical)),
+      );
+      this.#triggerTargets = new Set(
+        rows(this.base, "SELECT tbl_name FROM sqlite_schema WHERE type='trigger'").map((row) =>
+          String(row.tbl_name),
+        ),
       );
       bindCredentialSqlPolicy(this.local, this.document, runtime);
       this.local.exec(
@@ -370,12 +412,17 @@ export class WorkspaceImage {
           actionTargets.add(String(fk.table).toLowerCase());
       }
     }
+    const relations: TriggerRelation[] = [];
+    const tableList = rows(this.base, 'PRAGMA main.table_list');
+    const hasBusinessTriggers = tableList.some(
+      ({ name }) => this.#business.has(String(name)) && this.#triggerTargets.has(String(name)),
+    );
     for (const name of ['xtea_app_history', 'xtea_app_versions', ...this.#business]) {
       const foreign = foreignTables.has(name.toLowerCase());
       if (foreign && (!this.#business.has(name) || actionTargets.has(name.toLowerCase()))) continue;
       let keys: string[];
       try {
-        keys = checkMergeTable(this.base, name);
+        keys = checkMergeTable(this.base, name, this.#business.has(name) && !foreign);
       } catch {
         continue;
       }
@@ -390,6 +437,24 @@ export class WorkspaceImage {
         const char = keys.map(
           (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
         );
+        if (
+          hasBusinessTriggers &&
+          !foreign &&
+          tableList.some((row) => row.name === name && row.type === 'table')
+        ) {
+          const columns = rows(this.base, 'PRAGMA main.table_xinfo(' + q(name) + ')').map((row) =>
+            String(row.name),
+          );
+          relations.push({
+            name,
+            columns,
+            business: {
+              id: model.id,
+              key: (row) =>
+                JSON.stringify(keys.map((key, i) => wire(row[columns.indexOf(key)], char[i]))),
+            },
+          });
+        }
         db.function(keyFunction, { varargs: true, useBigIntArguments: true }, (...args) =>
           JSON.stringify(args.map((v, i) => wire(v, char[i]))),
         );
@@ -424,6 +489,39 @@ export class WorkspaceImage {
       }
       (foreign ? this.#restrictedForeignTargets : this.#checked).add(name);
     }
+    if (!relations.some(({ name }) => this.#triggerTargets.has(name))) return;
+    const bound = new Set(
+      rows(this.base, 'SELECT physical FROM xtea_table_bindings').map((row) =>
+        String(row.physical).toLowerCase(),
+      ),
+    );
+    for (const table of tableList) {
+      const name = String(table.name);
+      const lower = name.toLowerCase();
+      if (
+        table.schema !== 'main' ||
+        table.type !== 'table' ||
+        table.wr !== 0n ||
+        /^(xtea_|sqlite_|legacy_)/.test(lower) ||
+        bound.has(lower) ||
+        foreignTables.has(lower) ||
+        this.document.tables.some(({ id }) => id === externalTriggerTableId(name))
+      )
+        continue;
+      try {
+        checkMergeTable(this.base, name, true, true);
+      } catch {
+        continue;
+      }
+      const columns = rows(this.base, 'PRAGMA main.table_xinfo(' + q(name) + ')').map((row) =>
+        String(row.name),
+      );
+      const rowid = ['rowid', '_rowid_', 'oid'].find((alias) =>
+        columns.every((column) => column.toLowerCase() !== alias),
+      );
+      if (rowid) relations.push({ name, columns, rowid });
+    }
+    this.#triggerEffects = new WorkspaceTriggerEffects(this.base, db, relations);
   }
 
   #writePolicy(
@@ -459,6 +557,7 @@ export class WorkspaceImage {
     return !source &&
       schema === 'main' &&
       table &&
+      !this.#triggerTargets.has(table) &&
       (this.#checked.has(table) || (table === target && this.#restrictedForeignTargets.has(table)))
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
@@ -581,6 +680,30 @@ export class WorkspaceImage {
           } finally {
             target = undefined;
           }
+        },
+        [generatedRecordWrite]: <T>(
+          { physical, functionId, key, operation }: GeneratedRecord,
+          run: (db: DatabaseSync) => T,
+        ) => {
+          check();
+          if (!this.#triggerTargets.has(physical)) return run(view);
+          if (
+            !this.#triggerEffects ||
+            !this.#checked.has(physical) ||
+            !this.#checked.has('xtea_app_history') ||
+            !this.#checked.has('xtea_app_versions')
+          )
+            throw new Error('Unsupported workspace trigger schema for ' + physical);
+          this.#triggerDependency = this.#full = true;
+          return this.#triggerEffects.run(
+            physical,
+            this.identity.definitionId,
+            functionId,
+            key,
+            operation,
+            run,
+            (source) => this.#triggers.has(source),
+          );
         },
         [workspaceHistoryAppend]: <T>(operation: () => T) => {
           check();
@@ -791,6 +914,11 @@ export class WorkspaceImage {
 
   validate(main: DatabaseSync) {
     same(schema(this.base), schema(main), 'Project schema changed.');
+    if (this.#triggerDependency) {
+      const conflict = this.#triggerEffects?.validate(main);
+      if (conflict)
+        throw new DependencyConflict('Workspace trigger dependency changed: ' + conflict);
+    }
     const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
     for (const { name } of metadata) {
       const table = String(name);
@@ -872,7 +1000,8 @@ export class WorkspaceImage {
     const physical = physicalTable(this.base, this.identity.definitionId, table);
     if (
       physicalTable(main, this.identity.definitionId, table) !== physical ||
-      !this.#checked.has(physical)
+      !this.#checked.has(physical) ||
+      this.#triggerTargets.has(physical)
     )
       throw new Error('Unsupported workspace numbering schema for ' + physical);
   }
@@ -883,6 +1012,7 @@ export class WorkspaceImage {
     const scope = {
       segments: this.#segments.length,
       changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      triggerDependency: this.#triggerDependency,
       predicates: this.#predicates.length,
       full: this.#full,
       fullTables: new Set(this.#fullTables),
@@ -899,6 +1029,7 @@ export class WorkspaceImage {
       if (!abort) return;
       this.#predicates.length = scope.predicates;
       this.#full = scope.full;
+      this.#triggerDependency = scope.triggerDependency;
       this.#fullTables = new Set(scope.fullTables);
       this.#versionReads = new Map(scope.versionReads);
       if (!scope.restorers.length) return;
@@ -994,9 +1125,24 @@ export class WorkspaceImage {
     if (auditRows && !this.#checked.has('xtea_app_history'))
       throw new Error('Unsupported workspace merge schema for xtea_app_history');
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
+    const triggers = this.#triggerEffects?.prepare();
+    for (const { relation, before: oldRow, after: newRow } of triggers?.external ?? []) {
+      for (const row of [oldRow, newRow]) {
+        if (!row) continue;
+        const key = [
+          this.identity.definitionId,
+          externalTriggerTableId(relation.name),
+          JSON.stringify([String(row[0])]),
+        ];
+        if (!after.get(...key) || before.get(...key)?.token === after.get(...key)?.token)
+          throw new Error('Workspace trigger write is missing its key version.');
+      }
+    }
     return {
       deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],
-      effects: { changedRows, auditRows },
+      effects: { changedRows: changedRows + (triggers?.external.length ?? 0), auditRows },
+      applyTriggers: triggers?.apply,
+      triggerExternalTables: triggers?.externalTables,
     };
   }
 

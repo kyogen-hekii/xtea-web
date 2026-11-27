@@ -120,7 +120,11 @@ import {
 } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
 import { withWorkspaceReadDependency } from './sqlite-workspace-view';
-import { readWorkspaceVersion, workspaceColumnExists } from './sqlite-workspace-image';
+import {
+  readWorkspaceVersion,
+  workspaceColumnExists,
+  withWorkspaceGeneratedRecord,
+} from './sqlite-workspace-image';
 import {
   boundRuntimePreparation,
   runtimeApplication,
@@ -6661,7 +6665,7 @@ function generatedWriteTarget(db: DatabaseSync, document: ModelDocument, table: 
   const physical = quote(physicalName);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
   const counterExists = counter !== '*NONE' && workspaceColumnExists(db, physicalName, counter);
-  return { physical, counter, counterExists };
+  return { physical, physicalName, counter, counterExists };
 }
 
 class GeneratedUpdateCounterError extends StorageError {
@@ -6678,30 +6682,39 @@ function dispatchGeneratedWrite(
   { table, operation, before }: Pick<PreparedWrite, 'table' | 'operation' | 'before'>,
   values: RecordValues,
   fields: readonly ModelField[],
-  { physical, counter, counterExists }: ReturnType<typeof generatedWriteTarget>,
+  { physical, physicalName, counter, counterExists }: ReturnType<typeof generatedWriteTarget>,
+  audit?: { functionId: string; key: string },
 ) {
+  const execute = (op: 'INSERT' | 'UPDATE' | 'DELETE', sql: string, params: SQLInputValue[]) => {
+    const run = (connection: DatabaseSync) => connection.prepare(sql).run(...params).changes;
+    return audit
+      ? withWorkspaceGeneratedRecord(db, { physical: physicalName, operation: op, ...audit }, run)
+      : run(db);
+  };
   if (operation === 'create') {
     const extra = counterExists && !fields.some((field) => field.id === counter) ? [counter] : [];
-    return db
-      .prepare(
-        'INSERT INTO ' +
-          physical +
-          ' (' +
-          [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
-          ') VALUES (' +
-          [...fields, ...extra].map(() => '?').join(', ') +
-          ')',
-      )
-      .run(
+    return execute(
+      'INSERT',
+      'INSERT INTO ' +
+        physical +
+        ' (' +
+        [...fields.map((field) => field.id), ...extra].map(quote).join(', ') +
+        ') VALUES (' +
+        [...fields, ...extra].map(() => '?').join(', ') +
+        ')',
+      [
         ...fields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
         ...extra.map(() => 0),
-      ).changes;
+      ],
+    );
   }
   const condition = keyCondition(table, before!.key);
   if (operation === 'delete')
-    return db
-      .prepare('DELETE FROM ' + physical + ' WHERE ' + condition.sql)
-      .run(...condition.params).changes;
+    return execute(
+      'DELETE',
+      'DELETE FROM ' + physical + ' WHERE ' + condition.sql,
+      condition.params,
+    );
   if (counterExists) {
     const raw = rawRecord(db, document, table, before!.key);
     if (raw[counter] == null || BigInt(raw[counter] as bigint) >= 2147483647n)
@@ -6713,12 +6726,14 @@ function dispatchGeneratedWrite(
   const assignments = updateFields.map((field) => quote(field.id) + ' = ?');
   if (counterExists) assignments.push(quote(counter) + ' = ' + quote(counter) + ' + 1');
   if (assignments.length)
-    return db
-      .prepare('UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql)
-      .run(
+    return execute(
+      'UPDATE',
+      'UPDATE ' + physical + ' SET ' + assignments.join(', ') + ' WHERE ' + condition.sql,
+      [
         ...updateFields.map((field) => boundNativeValue(table, field.id, values[field.id]!)),
         ...condition.params,
-      ).changes;
+      ],
+    );
   return 0;
 }
 
@@ -6816,6 +6831,15 @@ function* persistWriteSteps(
     for (const [id, value] of Object.entries(generated)) scope[table.id + '.' + id] = value;
   }
   const key = Object.fromEntries(primaryKey(table).map((id) => [id, values[id]!])) as RecordValues;
+  const keyText = JSON.stringify(
+    primaryKey(table).map((id) =>
+      table.fields.find((field) => field.id === id)?.type === 'CHAR'
+        ? values[id] == null
+          ? null
+          : unpadChar(values[id])
+        : (values[id] ?? null),
+    ),
+  );
   const target = generatedWriteTarget(db, document, table);
   if (operation === 'create') insertEvents?.publish(values);
   let changes: number | bigint;
@@ -6827,7 +6851,10 @@ function* persistWriteSteps(
       ' WHERE ' + writeDependency.sql,
       writeDependency.params,
       () =>
-        dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target),
+        dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target, {
+          functionId: fn.id,
+          key: keyText,
+        }),
     );
   } catch (error) {
     // Match SQLite's constraint result class, not guest/trigger message text.
@@ -6860,15 +6887,6 @@ function* persistWriteSteps(
     onRetainedRejection(new Error('処理された件数が1件ではありません。'));
     return null;
   }
-  const keyText = JSON.stringify(
-    primaryKey(table).map((id) =>
-      table.fields.find((field) => field.id === id)?.type === 'CHAR'
-        ? values[id] == null
-          ? null
-          : unpadChar(values[id])
-        : (values[id] ?? null),
-    ),
-  );
   db.prepare(
     'INSERT INTO xtea_app_versions VALUES (?, ?, ?, ?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
   ).run(document.id, table.id, keyText, randomUUID());

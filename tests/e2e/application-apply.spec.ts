@@ -691,6 +691,7 @@ test('review: invalid first publication stays inactive; additive and metadata-on
   expect(
     (
       await page.request.put(base + '/execute/ENTRY_EDIT/records', {
+        headers: recordSeedHeaders(),
         data: {
           definitionRevision: 4,
           key: wideRecord.key,

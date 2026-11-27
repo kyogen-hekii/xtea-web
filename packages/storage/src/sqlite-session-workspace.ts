@@ -544,7 +544,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       return lost;
     try {
       const image = state.image!;
-      const { deltas, effects } = image.prepareMerge();
+      const { deltas, effects, applyTriggers, triggerExternalTables } = image.prepareMerge();
       const dataVersion = () => this.#main.prepare('PRAGMA data_version').get()!.data_version;
       // Validate one committed snapshot without a writer lease. No concurrent writer can
       // slip between validation and application: SQLite checks the generation again
@@ -557,14 +557,23 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       const receipt = transaction(this.#main, true, () => {
         if (validated !== dataVersion())
           throw new DependencyConflict('Committed data changed during validation.');
-        for (const delta of deltas)
-          if (
-            delta.length &&
-            !this.#main.applyChangeset(delta, {
-              onConflict: () => constants.SQLITE_CHANGESET_ABORT,
-            })
-          )
-            throw new DependencyConflict('SQLite row or constraint conflict.');
+        const applyChangesets = () => {
+          for (const delta of deltas)
+            if (
+              delta.length &&
+              !this.#main.applyChangeset(delta, {
+                // External rows replay with their explicit physical identity, even if the
+                // SQLite session also recorded them using a declared key.
+                ...(triggerExternalTables?.size && {
+                  filter: (table: string) => !triggerExternalTables.has(table),
+                }),
+                onConflict: () => constants.SQLITE_CHANGESET_ABORT,
+              })
+            )
+              throw new DependencyConflict('SQLite row or constraint conflict.');
+        };
+        if (applyTriggers) applyTriggers(this.#main, applyChangesets);
+        else applyChangesets();
         const id = randomUUID();
         const receipt = Object.freeze({
           ...checkpoint,

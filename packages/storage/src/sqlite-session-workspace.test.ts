@@ -21,6 +21,7 @@ import { activeApplication } from './application-store';
 import {
   executeWorkspaceOperator,
   readWorkspaceVersion,
+  withWorkspaceGeneratedRecord,
   type SqliteWorkspaceView,
   type WorkspaceOperator,
 } from './sqlite-workspace-image';
@@ -58,6 +59,7 @@ function setup(
     [1, 'one'],
     [2, 'two'],
   ],
+  triggerPeer = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-sqlite-workspace-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -71,6 +73,7 @@ function setup(
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
+  if (triggerPeer) document.tables.push({ ...structuredClone(table), id: 'PEER' });
   if (remote) {
     document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
     document.tables.push({
@@ -1650,6 +1653,238 @@ test('native host SQL reads its pending image, fences prepared statements and me
     kind: 'failed',
   });
   expect(data()).toHaveLength(2);
+});
+
+function generatedTriggerWrite(
+  f: ReturnType<typeof setup>,
+  view: SqliteWorkspaceView,
+  operation: 'INSERT' | 'UPDATE' | 'DELETE',
+  id: number,
+  value = 'new',
+) {
+  const key = JSON.stringify([String(id)]);
+  const target = physicalTable(f.db, f.a.definitionId, 'ENTRY');
+  const sql =
+    operation === 'INSERT'
+      ? `INSERT INTO ${f.physical}(VALUE,ID) VALUES (?,?)`
+      : operation === 'UPDATE'
+        ? `UPDATE ${f.physical} SET VALUE=? WHERE ID=?`
+        : `DELETE FROM ${f.physical} WHERE ID=?`;
+  const count = withWorkspaceGeneratedRecord(
+    view,
+    { physical: target, functionId: 'form', operation, key },
+    (db) => db.prepare(sql).run(...(operation === 'DELETE' ? [id] : [value, id])).changes,
+  );
+  view
+    .prepare(
+      'INSERT INTO xtea_app_versions VALUES (?,?,?,?) ON CONFLICT(document,table_id,record_key) DO UPDATE SET token=excluded.token',
+    )
+    .run(f.a.definitionId, 'ENTRY', key, randomUUID());
+  view
+    .prepare('INSERT INTO xtea_app_history VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(randomUUID(), f.a.definitionId, 'form', operation.toLowerCase(), 'now', null, null);
+  return count;
+}
+
+function triggerFixture() {
+  const f = setup(false, undefined, undefined, true);
+  const peer = q(physicalTable(f.db, f.a.definitionId, 'PEER'));
+  f.db.exec(`CREATE TABLE audit(v TEXT, n BLOB);
+    CREATE TRIGGER add_peer AFTER INSERT ON ${f.physical} BEGIN INSERT INTO ${peer}(ID,VALUE) VALUES(new.ID,new.VALUE); END;
+    CREATE TRIGGER peer_audit AFTER INSERT ON ${peer} BEGIN INSERT INTO audit VALUES(new.VALUE,randomblob(16)); END;
+    CREATE TRIGGER edit_peer AFTER UPDATE ON ${f.physical} BEGIN UPDATE ${peer} SET VALUE=new.VALUE WHERE ID=old.ID; UPDATE audit SET v=new.VALUE WHERE v=old.VALUE; END;
+    CREATE TRIGGER del_peer AFTER DELETE ON ${f.physical} BEGIN DELETE FROM ${peer} WHERE ID=old.ID; DELETE FROM audit WHERE v=old.VALUE; END;`);
+  return { ...f, peer };
+}
+
+test('S12j generated INSERT, UPDATE and DELETE settle model and unmanaged trigger effects exactly once', () => {
+  const f = triggerFixture();
+  const schema = () =>
+    f.db.prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY name").all();
+  const original = schema();
+  const audit = (db: DatabaseSync) => db.prepare('SELECT rowid,v,hex(n) AS n FROM audit').all();
+  let use = f.borrow();
+  let priorTokens: unknown[] = [];
+  for (const [operation, value] of [
+    ['INSERT', 'inserted'],
+    ['UPDATE', 'updated'],
+    ['DELETE', 'unused'],
+  ] as const) {
+    const before = audit(f.db);
+    expect(generatedTriggerWrite(f, use.view, operation, 3, value)).toBe(1);
+    const pending = audit(use.view);
+    expect(pending).toEqual(
+      operation === 'DELETE'
+        ? []
+        : [{ rowid: 1, v: value, n: expect.stringMatching(/^[0-9A-F]{32}$/) }],
+    );
+    expect(audit(f.db)).toEqual(before);
+    const { receipt } = kind(
+      f.port.commit({ ...checkpoint(f.a, 'root', operation), use }),
+      'committed',
+    );
+    expect(receipt).toMatchObject({ changedRows: 3, auditRows: 3 });
+    expect(audit(f.db)).toEqual(pending); // includes exact bytes from randomblob, not a second evaluation
+    expect(schema()).toEqual(original);
+    const tokens = f.db
+      .prepare('SELECT table_id,record_key,token FROM xtea_app_versions ORDER BY table_id')
+      .all();
+    expect(tokens.map(({ table_id, record_key }) => [table_id, record_key])).toEqual([
+      ['@sqlite:audit', '["1"]'],
+      ['ENTRY', '["3"]'],
+      ['PEER', '["3"]'],
+    ]);
+    for (const token of tokens) expect(priorTokens).not.toContain(token.token);
+    priorTokens = tokens.map(({ token }) => token);
+    expect(f.db.prepare(`SELECT VALUE FROM ${f.peer} WHERE ID=3`).get()?.VALUE).toBe(
+      operation === 'DELETE' ? undefined : value,
+    );
+    use = kind(f.port.rebase({ use, receipt }), 'borrowed').borrow;
+  }
+  expect(
+    f.db
+      .prepare(
+        'SELECT operation,count(*) AS n FROM xtea_app_history GROUP BY operation ORDER BY operation',
+      )
+      .all(),
+  ).toEqual([
+    { operation: 'delete', n: 1 },
+    { operation: 'insert', n: 1 },
+    { operation: 'trigger-delete', n: 2 },
+    { operation: 'trigger-insert', n: 2 },
+    { operation: 'trigger-update', n: 2 },
+    { operation: 'update', n: 1 },
+  ]);
+});
+
+test.each(['business', 'rowid'] as const)(
+  'S12j a concurrent edit to the trigger target blocks publication (%s)',
+  (peer) => {
+    const f = triggerFixture();
+    f.db.prepare(`INSERT INTO ${f.physical}(ID,VALUE) VALUES (3,'seed')`).run();
+    const use = f.borrow();
+    expect(generatedTriggerWrite(f, use.view, 'UPDATE', 3, 'private')).toBe(1);
+    if (peer === 'business') f.db.exec(`UPDATE ${f.peer} SET VALUE='concurrent' WHERE ID=3`);
+    else f.db.exec('UPDATE audit SET rowid=50'); // identical columns; different touched physical key
+    expect(f.port.commit({ ...checkpoint(f.a, 'root', 'conflict'), use })).toMatchObject({
+      kind: 'merge-conflict',
+    });
+    expect(f.data().at(-1)?.VALUE).toBe('seed');
+    expect(f.count('xtea_app_history')).toBe(0);
+    expect(f.count('xtea_app_versions')).toBe(0);
+    expect(f.receipts()).toBe(0);
+  },
+);
+
+test('S12j records net-zero trigger operations and rolls trigger restoration back with a failed receipt', () => {
+  const f = setup();
+  f.db.exec(`CREATE TABLE keyed(id INTEGER PRIMARY KEY, v TEXT);
+    CREATE TRIGGER history_one AFTER INSERT ON ${f.physical} BEGIN INSERT INTO keyed VALUES(new.ID,new.VALUE); END;
+    CREATE TRIGGER undo AFTER INSERT ON keyed WHEN new.v='temporary' BEGIN DELETE FROM keyed WHERE id=new.id; END;
+    CREATE TRIGGER fail_publish BEFORE INSERT ON xtea_workspace_receipts BEGIN SELECT RAISE(ABORT,'receipt refused'); END;`);
+  const schema = () =>
+    f.db
+      .prepare("SELECT name,tbl_name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY name")
+      .all();
+  const original = schema();
+  const use = f.borrow();
+  expect(generatedTriggerWrite(f, use.view, 'INSERT', 3, 'temporary')).toBe(1);
+  expect(use.view.prepare('SELECT * FROM keyed').all()).toEqual([]);
+  const failed = f.port.commit({ ...checkpoint(f.a, 'root', 'failed-receipt'), use });
+  expect(failed).toMatchObject({
+    kind: 'failed',
+    cause: expect.objectContaining({ message: 'receipt refused' }),
+  });
+  expect(schema()).toEqual(original);
+  expect(f.count('keyed')).toBe(0);
+  expect(f.count('xtea_app_history')).toBe(0);
+  expect(f.count('xtea_app_versions')).toBe(0);
+  expect(f.data()).toHaveLength(2);
+  kind(f.port.forceDiscard(f.a, { kind: 'fault', use }), 'discarded');
+  f.db.exec('DROP TRIGGER fail_publish');
+  const fresh = f.borrow();
+  expect(generatedTriggerWrite(f, fresh.view, 'INSERT', 3, 'temporary')).toBe(1);
+  expect(generatedTriggerWrite(f, fresh.view, 'INSERT', 4, 'durable')).toBe(1);
+  const { receipt } = kind(
+    f.port.commit({ ...checkpoint(f.a, 'root', 'keyed-effects'), use: fresh }),
+    'committed',
+  );
+  expect(receipt).toMatchObject({ changedRows: 5, auditRows: 5 });
+  expect(f.db.prepare('SELECT * FROM keyed').all()).toEqual([{ id: 4, v: 'durable' }]);
+  expect(
+    f.db
+      .prepare(
+        "SELECT record_key FROM xtea_app_versions WHERE table_id='@sqlite:keyed' ORDER BY record_key",
+      )
+      .all(),
+  ).toEqual([{ record_key: '["3"]' }, { record_key: '["4"]' }]);
+});
+
+test('S12j statement failure, scope rollback and forced discard remove private effects and metadata', () => {
+  const f = triggerFixture();
+  f.db.exec(`CREATE TRIGGER bad_insert AFTER INSERT ON ${f.physical} WHEN new.VALUE='blocked'
+      BEGIN INSERT INTO audit VALUES('transient',null); SELECT RAISE(FAIL,'blocked'); END;`);
+  const use = f.borrow();
+  expect(() => generatedTriggerWrite(f, use.view, 'INSERT', 3, 'blocked')).toThrow(/blocked/);
+  expect(use.view.prepare('SELECT * FROM audit').all()).toEqual([]);
+  expect(use.view.prepare(`SELECT * FROM ${f.physical} WHERE ID=3`).all()).toEqual([]);
+  use.view.scope('savepoint', 'generated');
+  expect(generatedTriggerWrite(f, use.view, 'INSERT', 3)).toBe(1);
+  expect(use.view.prepare('SELECT * FROM audit').all()).toHaveLength(1);
+  use.view.scope('rollback-to', 'generated');
+  use.view.scope('release', 'generated');
+  expect(use.view.prepare('SELECT * FROM audit').all()).toEqual([]);
+  const { receipt } = kind(
+    f.port.commit({ ...checkpoint(f.a, 'root', 'scope-cancel'), use }),
+    'committed',
+  );
+  expect(receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  const fresh = kind(f.port.rebase({ use, receipt }), 'borrowed').borrow;
+  expect(generatedTriggerWrite(f, fresh.view, 'INSERT', 3)).toBe(1);
+  kind(f.port.forceDiscard(f.a, { kind: 'fault', use: fresh }), 'discarded');
+  expect(f.count('audit')).toBe(0);
+  expect(f.count('xtea_app_versions')).toBe(0);
+  expect(f.count('xtea_app_history')).toBe(0);
+  expect(f.receipts()).toBe(1);
+});
+
+test.each([
+  [
+    'CREATE TABLE unsafe(v TEXT GENERATED ALWAYS AS (1), k TEXT)',
+    "INSERT INTO unsafe(k) VALUES('x')",
+    /write to unsafe/,
+  ],
+  [
+    'CREATE TABLE unsafe(id INTEGER PRIMARY KEY AUTOINCREMENT)',
+    'INSERT INTO unsafe VALUES(NULL)',
+    /write to unsafe/,
+  ],
+  [
+    'CREATE TABLE unsafe(id INTEGER REFERENCES parent(id))',
+    'INSERT INTO unsafe VALUES(NULL)',
+    /write to unsafe/,
+  ],
+  [
+    'CREATE VIEW unsafe AS SELECT 1 AS id',
+    'INSERT INTO unsafe VALUES(1)',
+    /modify unsafe because it is a view|write to unsafe/,
+  ],
+  [null, "SELECT RAISE(ROLLBACK,'no')", /Unsupported workspace trigger/],
+  [null, 'DELETE FROM xtea_app_versions', /write to xtea_app_versions/],
+])('S12j refuses unsupported trigger actions atomically (%s, %s)', (ddl, sql, reason) => {
+  const f = setup();
+  f.db.exec('CREATE TABLE parent(id INTEGER PRIMARY KEY)');
+  if (ddl) f.db.exec(ddl);
+  f.db.exec(`CREATE TRIGGER rejected AFTER INSERT ON ${f.physical} BEGIN ${sql}; END`);
+  const use = f.borrow();
+  expect(() => generatedTriggerWrite(f, use.view, 'INSERT', 3)).toThrow(reason);
+  expect(use.view.isTransaction).toBe(true);
+  const { receipt } = kind(
+    f.port.commit({ ...checkpoint(f.a, 'root', 'refused'), use }),
+    'committed',
+  );
+  expect(receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(f.data()).toHaveLength(2);
 });
 
 test('trigger-bearing audit append can run locally but cannot publish an unsupported merge schema', () => {
