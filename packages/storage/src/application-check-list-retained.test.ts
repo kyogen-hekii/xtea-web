@@ -30,9 +30,14 @@ async function harness(
   }
   if (acThrow) {
     f.effects.scripts[1]!.text = `if (${f.effects.id}_ID.value===1) {${acThrow}}`;
-    f.owner.scripts[0]!.text = f.owner.scripts[0]!.text.replace(
-      'if(ev.insert()!==1)',
-      "var count=ev.insert();instance.returnMap.put('EVALUATOR_COUNT',count);if(count!==1)",
+    // The shared fixture now has a duplicate-key branch for a real CHECK
+    // followed by SAVE. Capture the actual insert result before either branch.
+    const bu = f.owner.scripts[0]!;
+    const insert = 'var inserted=ev.insert();';
+    expect(bu.text).toContain(insert);
+    bu.text = bu.text.replace(
+      insert,
+      insert + "instance.returnMap.put('EVALUATOR_COUNT',inserted);",
     );
   }
   if (atomic)
