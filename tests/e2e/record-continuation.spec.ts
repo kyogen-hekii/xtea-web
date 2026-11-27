@@ -43,11 +43,17 @@ test('Editor persists composite detail numbering and browser copy/repeat leaves 
   await expect(page.getByLabel('明細行番号を自動採番する', { exact: true })).toBeChecked();
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
-  await expect(page.getByRole('button', { name: new RegExp(f.form.id) })).toBeVisible();
+  await expect(
+    page
+      .getByRole('status')
+      .filter({ hasText: 'バックアップを作成して、保存した定義を実行に適用しました。' }),
+  ).toBeVisible();
+  // Definition activation can bootstrap the browser tab concurrently with setup.
+  // Seed through a separate Session, then navigate only after that write settles.
   expect(
     (
       await page.request.post(base + '/execute/' + f.seed.id + '/records', {
-        headers: recordSeedHeaders(),
+        headers: recordSeedHeaders({ 'X-Xtea-Tab': crypto.randomUUID() }),
         data: { definitionRevision: 2, values: { ORG: 'O', GROUP: 'G', LABEL: '原本' } },
       })
     ).ok(),

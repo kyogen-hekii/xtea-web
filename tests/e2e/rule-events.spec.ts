@@ -256,10 +256,13 @@ test('S02 review-2 XF310: computed display order preserves initial AS read tail;
   await first.getByRole('button', { name: '行を削除', exact: true }).click();
   await page.getByRole('button', { name: '入力を確認', exact: true }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'まだ保存していません' })).toBeVisible();
+  // The aggregate retains its own Session until SAVE; observe durable rows in a peer tab.
+  const observer = { 'X-Xtea-Tab': crypto.randomUUID() };
   const storedRows = async () =>
     (
       await readRecords(page, base + '/execute/EventOrderBrowser_TASK_EDIT/records', {
         settle: true,
+        headers: observer,
       })
     ).records;
   await settled(page);
@@ -359,9 +362,14 @@ test('S02-B34-RV02 XF310: BU and previewed BC initialize optional references bef
       })
     ).ok(),
   ).toBe(true);
+  const observer = { 'X-Xtea-Tab': crypto.randomUUID() };
   const storedRows = async (settle = false) =>
-    (await readRecords(page, base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records', { settle }))
-      .records;
+    (
+      await readRecords(page, base + '/execute/ReferenceCheckBrowser_TASK_EDIT/records', {
+        settle,
+        headers: observer,
+      })
+    ).records;
   const baseline = await storedRows();
   await page.goto('/#/projects/' + project.id + '/run');
   await page.getByRole('button', { name: new RegExp(fn.id) }).click();

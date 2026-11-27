@@ -1121,6 +1121,15 @@ export class BorrowedXf000Execution {
       }
     }
   }
+  /** A prompt reports an actual child fault to the component, not the helper's
+   * renderable Map99/PDF to a script caller. Authored 99 remains a normal Map. */
+  #assertPromptReturned(child: BorrowedReturn) {
+    if (child.reportFaultOutputId)
+      this.#discardUnreceiptedReports((id) => id === child.reportFaultOutputId);
+    const fault = child.reportFault ?? child.caughtScriptError;
+    if (fault) throw new NativeFunctionDispatchError(fault);
+  }
+
   readonly #parameters: ScriptParameters;
 
   reportOutputMetadata(): NonNullable<ExecutionState['outputs']> {
@@ -2046,7 +2055,7 @@ export class BorrowedXf000Execution {
           if (evaluator) this.#evaluatorChildDepth--;
         }
         this.#authorize('dispatch', frame.functionId);
-        if (child.caughtScriptError) throw new NativeFunctionDispatchError(child.caughtScriptError);
+        this.#assertPromptReturned(child);
         dialog.fields = applyInputPrompt(call, dialog.fields, child.returnMap);
         settleExchange(child.returnMap.RETURN_CODE === '99');
         if (child.returnMap.RETURN_TO === 'MENU')
@@ -2149,6 +2158,7 @@ export class BorrowedXf000Execution {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
+    this.#discardUnreceiptedReports(() => true);
     this.#clearTimerWrites(frame);
     if (frame.checkView) this.#manual(frame, authorizeConnection);
   }
@@ -2188,7 +2198,23 @@ export class BorrowedXf000Execution {
   ) {
     this.#authorize('commit', frame.functionId);
     this.#manual(frame, (view) => this.#assertCommitView(view));
-    const outcome = this.#options.coordinator.checkpoint(frame.owner, randomUUID(), authority);
+    const coordinator = this.#options.coordinator;
+    const durable = new Set(this.#receipts.flatMap(({ outputIds }) => outputIds));
+    // Ordinary Map99 can render before an SQL checkpoint. Register those exact
+    // already-rendered bytes with the next real receipt (R28-06), not a later rollback.
+    for (const id of this.#reportOutputs.keys()) {
+      if (durable.has(id)) continue;
+      const staged = coordinator.stage(frame.owner, {
+        outputId: id,
+        discard: () => {
+          this.#reportOutputs.delete(id);
+          this.#reportFaultOutputs.delete(id);
+          this.#resumedReportOutputs.delete(id);
+        },
+      });
+      if (staged.kind !== 'staged') throw this.#outcomeError('pending report output stage', staged);
+    }
+    const outcome = coordinator.checkpoint(frame.owner, randomUUID(), authority);
     if (outcome.kind !== 'merge-conflict') {
       if (outcome.kind === 'committed') this.#clearTimerWrites(frame);
       this.#committed(outcome);
@@ -2589,8 +2615,7 @@ export class BorrowedXf000Execution {
                     const call = await addition.preparePrompt(operation);
                     const diagnosticsBefore = this.#diagnostics.length;
                     const child = await this.#invoke(call.functionId, () => call.parameters, frame);
-                    if (child.caughtScriptError)
-                      throw new NativeFunctionDispatchError(child.caughtScriptError);
+                    this.#assertPromptReturned(child);
                     if (this.#diagnostics.length > diagnosticsBefore)
                       throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
                     return addition.completePrompt(child.returnMap);
@@ -4060,8 +4085,7 @@ export class BorrowedXf000Execution {
             const target = project(() => invocation.selection('prompt', source));
             const diagnosticsBefore = this.#diagnostics.length;
             const result = await child(target.functionId, target.parameters);
-            if (result.caughtScriptError)
-              throw new NativeFunctionDispatchError(result.caughtScriptError);
+            this.#assertPromptReturned(result);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const { RETURN_TO, ...rest } = result.returnMap;
@@ -4925,8 +4949,7 @@ export class BorrowedXf000Execution {
               ...activeGraph,
               parametersMapId: shared ? activeGraph.parametersMapId : undefined,
             });
-            if (prompt && returned.caughtScriptError)
-              throw new NativeFunctionDispatchError(returned.caughtScriptError);
+            if (prompt) this.#assertPromptReturned(returned);
             if (shared && returned.graph.parametersMapId === activeGraph.parametersMapId)
               rules.reconcileChildParameters(returned.parameters, returned.graph, activeGraph);
             else rules.applyGraph(returned.graph);
@@ -5587,9 +5610,12 @@ export class BorrowedXf000Execution {
           try {
             const child = await this.#invoke(target.id, () => sent, frame);
             this.#authorize('dispatch', fn.id);
-            if (child.caughtScriptError) {
+            try {
+              this.#assertPromptReturned(child);
+            } catch (error) {
+              if (!(error instanceof NativeFunctionDispatchError)) throw error;
               finishExchange(true);
-              message = '候補の呼出を終了しました: ' + child.caughtScriptError;
+              message = '候補の呼出を終了しました: ' + error.message;
               continue;
             }
             message = String(child.returnMap.RETURN_MESSAGE ?? '');
@@ -5776,9 +5802,8 @@ export class BorrowedXf000Execution {
             };
             const diagnosticsBefore = this.#diagnostics.length;
             const child = await this.#invoke(target.id, () => sent, frame, childTransfer());
+            this.#assertPromptReturned(child);
             rules.applyGraph(child.graph);
-            if (child.caughtScriptError)
-              throw new NativeFunctionDispatchError(child.caughtScriptError);
             if (this.#diagnostics.length > diagnosticsBefore)
               throw new NativeFunctionDispatchError(this.#diagnostics.at(-1)!);
             const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
@@ -6269,6 +6294,7 @@ export class BorrowedXf000Execution {
                 frame,
               );
               withView(() => {});
+              this.#assertPromptReturned(child);
               const route = child.returnMap.RETURN_TO;
               rules.routeReturnTo(route);
               if (xf100ReturnTo(fn.id, snapshot().returnMap, route).close) return finish();
