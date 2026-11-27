@@ -67,4 +67,17 @@ Reply traces (same 14 entries as above; ms):
 
 Without the profiler the three round-2 repeats passed. Read All median **3.05 s** (1.19× the local profiled OFF trace); Enter Edit median **3.57 s** (1.31× local OFF; target not fully met). Use the profiled-to-profiled numbers to attribute the saved work, not the mixed-mode ratios as a strict throughput benchmark. No timeout/assertion, persistence, authorizer or resume/recovery changes.
 
-Final verification: build and `npm run check` passed; **3/3** traced single-worker repeats, **316/316** direct tests in ten unit files, and **926/926** in the 52-spec four-worker sweep (24.6 minutes). The 251-target case passed in 24.1 s under four-worker load. No guard events in the final runs. No full gate run.
+Final round-2 verification (before review fix): build and `npm run check` passed; **3/3** traced single-worker repeats, **316/316** direct tests in ten unit files, and **926/926** in the 52-spec four-worker sweep (24.6 minutes). The 251-target case passed in 24.1 s under four-worker load. No guard events in those runs. No full gate run.
+
+## Review fix — S12M-01
+
+One `steps.next()` can serialize row 1's offer and then fetch row 2. The `warning` getter in the offer serializer can run authored code, so authorization from before it must not authorize the next row. On `5eae5132`, the real XF110 Main → SubList regression observed generated SQL stepping with key `2` after the row 1 getter triggered revocation. The fixed run refuses the read, emits no edit offer or receipt, and leaves committed data untouched.
+
+| Change | Consumer / boundary | Verification |
+| --- | --- | --- |
+| Suspend and clear the generated-read proof at `RegisteredOfferProjection.run`'s guest entry; restore an empty proof on return or throw. | Registered serializers, including nested field/Map serialization and getters; the ordinary generator rule body already runs outside the cache. Getter SQL and checkpoint/persistence checks still require fresh authorization; scratch creation/disposal is unchanged. | `application-borrowed-batch.test.ts` S12M-01, borrowed Main and other registered projection consumers. |
+| Exercise nested denial on a warmed generated point statement, in addition to a retained statement. | Workspace statement cache; the narrower policy must win even on a cache hit. | `sqlite-session-workspace.test.ts`: denied under nesting, usable again after scope exit, no settlement. |
+
+Expected performance impact, not a new browser measurement: the round-2 profiles saved about 1.04 s (Read All) and 0.87 s (Enter Edit) of inclusive `authorizeWorkspace` work. The fence can give back part of that saving, up to roughly those amounts in comparable profiles; pure host checks still coalesce, and the round-1 SQLite policy/statement improvements are unchanged. Browser timing is deferred to the coordinator while the gate holds both slots.
+
+Verification: the focused regressions passed **3/3**, and **706/706** tests passed in 13 direct unit files (`--maxWorkers=2`). The recorder saw no ordinary guard events; two deliberate unported retained CHECK child controls still refused. `npm run check` and `git diff --check` passed. No build, browser, or gate run for this fix.

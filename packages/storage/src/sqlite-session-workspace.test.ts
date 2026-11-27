@@ -25,7 +25,7 @@ import {
   type SqliteWorkspaceView,
   type WorkspaceOperator,
 } from './sqlite-workspace-image';
-import { withWorkspaceHistoryAppend, withWorkspaceSqlTurn } from './sqlite-workspace-view';
+import { readOne, withWorkspaceHistoryAppend, withWorkspaceSqlTurn } from './sqlite-workspace-view';
 import { withSqlPolicy } from './connection-sql-policy';
 import {
   authorizeConnection,
@@ -1938,19 +1938,22 @@ test('S12m grouped offer reads check each live row/version and become unavailabl
       expect(read(key)).not.toBe(original);
       expect(read(key)).toBe(currentApplicationRevision(view, 'List', key));
     });
-    retained = view.prepare(`SELECT VALUE FROM ${f.physical} WHERE ID=1`);
+    const sql = `SELECT VALUE FROM ${f.physical} WHERE ID=1`;
+    retained = view.prepare(sql);
     expect(retained.get()?.VALUE).toBe('one');
-    expect(() =>
-      withSqlPolicy(
-        view,
-        (code, table) =>
-          code === constants.SQLITE_READ && table === f.physical.slice(1, -1)
-            ? constants.SQLITE_DENY
-            : constants.SQLITE_OK,
-        () => retained.get(),
-      ),
-    ).toThrow(/prohibited|authorized/);
+    expect(readOne(view, sql)?.VALUE).toBe('one'); // warm the generated statement cache
+    const denyReads = (code: number, table: string | null) =>
+      code === constants.SQLITE_READ && table === f.physical.slice(1, -1)
+        ? constants.SQLITE_DENY
+        : constants.SQLITE_OK;
+    expect(() => withSqlPolicy(view, denyReads, () => retained.get())).toThrow(
+      /prohibited|authorized/,
+    );
+    expect(() => withSqlPolicy(view, denyReads, () => readOne(view, sql))).toThrow(
+      /prohibited|authorized/,
+    );
     expect(retained.get()?.VALUE).toBe('one');
+    expect(readOne(view, sql)?.VALUE).toBe('one');
     expect(() => view.exec('COMMIT')).toThrow(/authorized/);
   });
   kind(f.port.wait(use, { stepId: 'wait' }), 'waiting');

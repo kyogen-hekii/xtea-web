@@ -470,8 +470,8 @@ export class RuleExecution {
     );
   }
 
-  /** Only host portions of a borrowed list read use this scope; the driver
-   * exits it before every guest body or await. */
+  /** Only host portions reuse the proof. Rule bodies run outside the scope;
+   * RegisteredOfferProjection invalidates it before synchronous guest entry. */
   generatedReadPhase<T>(work: () => T): T {
     return this.borrowedList?.withGeneratedReadView ? withGeneratedReadAuthorization(work) : work();
   }

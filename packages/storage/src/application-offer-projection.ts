@@ -6,7 +6,11 @@ import { constants, DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { ModelDocument } from '@xtea/model';
 import { isTerminalHostError, terminalHostError } from './errors';
-import { authorizeConnection, authorizeGeneratedConnectionRead } from './connection-authorization';
+import {
+  authorizeConnection,
+  authorizeGeneratedConnectionRead,
+  withoutGeneratedReadAuthorization,
+} from './connection-authorization';
 import {
   bindCredentialSqlPolicy,
   credentialSqlRules,
@@ -179,7 +183,8 @@ export class RegisteredOfferProjection {
     const segment = (this.#segment ??= {});
     let outcome: { result: T } | { error: unknown };
     try {
-      const result = work();
+      // The registered serializer is a guest entry, not a host-only read phase.
+      const result = withoutGeneratedReadAuthorization(work);
       if (result instanceof Promise)
         throw terminalHostError(new Error('Asynchronous offer projection.'));
       this.#assertTurn();

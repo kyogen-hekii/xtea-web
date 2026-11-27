@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { newDocument, newField, newFunction, newTable, type ModelScript } from '@xtea/model';
 import {
   applicationFromLegacy,
@@ -11,7 +11,9 @@ import {
 } from '@xtea/legacy-import';
 import { testApplicationWorkspacePort } from '../../../tests/fixtures/application-workspace-test-port';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { bindTransactionGuard, openDatabase } from './sqlite';
+import { FIXED_WHERE_ALIAS } from './application-fixed-where';
+import { StorageError } from './errors';
 import { bindSession, newRuntimeSession } from './application-session';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
@@ -46,7 +48,7 @@ const b = write("INSERT INTO EFFECTS (ID,NOTE) VALUES (4,'B')");
 const c = write("INSERT INTO EFFECTS (ID,NOTE) VALUES (6,'C')");
 const sample = (phase: string) =>
   `session.setAttribute('sample','${phase}');instance.setStatusMessage('${phase}');`;
-function fixture(imported: boolean, mode: Mode) {
+function fixture(imported: boolean, mode: Mode, observeScratch?: () => void) {
   const doc = newDocument('runtime', 'SIXB', 'Batch owner');
   const table = newTable('DETAILS', 'Details');
   const idField = { ...newField('ID', 'ID'), type: 'INTEGER' as const, size: 8, nullable: false };
@@ -194,7 +196,7 @@ function fixture(imported: boolean, mode: Mode) {
     definitionId: document.id,
     definitionRevision: 1,
   };
-  const port = testApplicationWorkspacePort(db, identity);
+  const port = testApplicationWorkspacePort(db, identity, observeScratch);
   const capture = () => ({ pending: pending(), durable: durable(), receipts: [...port.receipts] });
   const samples = new Map<string, ReturnType<typeof capture>>();
   const discards: ReturnType<typeof capture>[] = [];
@@ -216,6 +218,8 @@ function fixture(imported: boolean, mode: Mode) {
     identity,
   );
   return {
+    db,
+    physical,
     document,
     fn,
     coordinator,
@@ -263,6 +267,92 @@ const update = (
     revision,
     values: { 'DETAILS.NOTE': value },
   })),
+});
+
+test('S12M-01 revocation in the first SubList offer getter prevents the next row read', async () => {
+  const denied = new StorageError('owner revoked during serialization', 401);
+  let revoked = false;
+  const f = fixture(false, 'exit', () => {
+    // Projection SQL asks for its scratch image only after authorizing the getter.
+    expect(revoked).toBe(false);
+    revoked = true;
+  });
+  const guard = () => {
+    if (revoked) throw denied;
+  };
+  bindTransactionGuard(f.db, guard);
+  f.fn.scripts = [
+    script(
+      'warning',
+      'BU',
+      'AR()',
+      `
+      const cell=DETAILS_NOTE;
+      const rows=instance.createTableOperator('Select','DETAILS');
+      let reads=0;
+      Object.defineProperty(cell,'warning',{
+        get(){
+          // The first read is the rule's collect(). The second is row 1's offeredStates().
+          if(Number(DETAILS_ID.value)===1 && ++reads===2){
+            if(!rows.next())throw Error('missing first row in getter projection');
+          }
+          return '';
+        },set(_value){}
+      });
+    `,
+    ),
+  ];
+  const pointReadsAfterRevocation: unknown[] = [];
+  const prepare = f.db.prepare.bind(f.db);
+  const detailRead = `FROM ${f.physical('DETAILS')} AS "${FIXED_WHERE_ALIAS}"`;
+  // Observe execution (not merely preparation) of the generated keyed reread
+  // on the writable workspace, not the getter's disposable scratch database.
+  const instrument = vi.spyOn(f.db, 'prepare').mockImplementation((sql) => {
+    const statement = prepare(sql);
+    if (sql.includes(detailRead)) {
+      const get = statement.get.bind(statement);
+      vi.spyOn(statement, 'get').mockImplementation((...params) => {
+        if (revoked) pointReadsAfterRevocation.push(params);
+        return get(...params);
+      });
+    }
+    return statement;
+  });
+  const presented = vi.fn();
+  try {
+    const execution = new BorrowedXf000Execution(
+      {
+        document: f.document,
+        coordinator: f.coordinator,
+        classifyOperator,
+        authorize: guard,
+        generatedListReadGuard: guard,
+        selection: async (turn) => {
+          expect(turn.selectable.map(({ key }) => key.ID)).toEqual(['1', '2']);
+          return { action: 'batch', rows: [...turn.selectable] };
+        },
+        batch: {
+          present: async ({ stepId, dialog }) => {
+            presented();
+            return update(stepId, dialog);
+          },
+        },
+      },
+      f.fn.id,
+    );
+    const [delivery] = await Promise.allSettled([execution.start()]);
+    const result = await execution.whenFinished();
+    expect(revoked, result.kind === 'failed' ? result.error.message : result.kind).toBe(true);
+    expect(pointReadsAfterRevocation).toEqual([]);
+    expect(result).toMatchObject({ kind: 'failed', error: { message: denied.message } });
+    expect(delivery).toMatchObject({ status: 'rejected', reason: denied });
+    expect(presented).not.toHaveBeenCalled();
+    expect(f.port.receipts).toEqual([]);
+    expect(f.durable()).toEqual(f.p);
+  } finally {
+    instrument.mockRestore();
+    await f.close();
+  }
 });
 
 for (const imported of [false, true]) {

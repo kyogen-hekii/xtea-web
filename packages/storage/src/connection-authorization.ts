@@ -22,9 +22,9 @@ export function authorizeConnection(db: DatabaseSync) {
   guards.get(db)?.();
 }
 
-// Trusted generated read/serialization only. A scope ends before the engine
-// calls or awaits a rule body. Dispatch, effects and publication keep the
-// ordinary fresh authorizeConnection path even inside one of these scopes.
+// Trusted generated read only. Ordinary rule bodies run outside this scope;
+// synchronous serializers suspend it before entering guest code. Dispatch,
+// effects and publication always keep the fresh authorizeConnection path.
 let generatedReadChecks: Set<() => void> | undefined;
 export function withGeneratedReadAuthorization<T>(work: () => T): T {
   if (generatedReadChecks) return work();
@@ -35,6 +35,20 @@ export function withGeneratedReadAuthorization<T>(work: () => T): T {
     generatedReadChecks = undefined;
   }
 }
+/** A serializer can execute definition-side getters. Neither it nor host work
+ * after it can inherit proof from before the guest entry, even on one stack. */
+export function withoutGeneratedReadAuthorization<T>(work: () => T): T {
+  const checks = generatedReadChecks;
+  if (!checks) return work();
+  checks.clear();
+  generatedReadChecks = undefined;
+  try {
+    return work();
+  } finally {
+    generatedReadChecks = checks;
+  }
+}
+
 export function authorizeGeneratedRead(guard: () => void) {
   const checks = generatedReadChecks;
   if (checks?.has(guard)) return;
