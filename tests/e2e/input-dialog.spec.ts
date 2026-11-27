@@ -240,15 +240,15 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     page,
   }) => {
     const prefix = 'BrowserWait_' + kind;
-    // XF310.java:1646,1662–1668,1764–1769: CHECK skips generated
-    // record DML, but commits real BU script writes on a non-closing parent.
-    const commitsCheckEffect = kind === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1';
+    // XF110_SubList.java:1320–1360,1449–1452; XF310.java:1662–1668,1764–1769:
+    // CHECK skips generated DML, but its non-closing tail commits authored BU writes.
+    const commitsCheckEffect = kind !== 'XF000' && process.env.XTEA_S12_FORCE_HOST === '1';
     const f = inputDialogCallerFixture(
       kind,
       prefix,
       kind !== 'XF000',
       'insert',
-      commitsCheckEffect ? 'check' : undefined,
+      commitsCheckEffect ? (kind === 'XF110' ? 11 : 'check') : undefined,
     );
     const { base, id } = await prepare(page, f.definition);
     if (kind === 'XF110') {
@@ -327,7 +327,9 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
       await editor.getByRole('button', { name: '検索', exact: true }).click();
       await editor.getByRole('checkbox', { name: '3行を選択', exact: true }).check();
       await editor.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
-      await editor.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+      await editor
+        .getByRole('textbox', { name: '1行 数量', exact: true })
+        .fill(commitsCheckEffect ? '11' : '12');
     }
     if (kind === 'XF310') {
       await editor
@@ -426,8 +428,11 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
         before = checked;
       } else expect(snapshot()).toEqual(before);
       await reloadSettled(page);
-      if (commitsCheckEffect)
-        await editor.getByLabel('プロジェクト名', { exact: true }).fill('after');
+      if (commitsCheckEffect) {
+        if (kind === 'XF110')
+          await editor.getByRole('textbox', { name: '1行 数量', exact: true }).fill('12');
+        else await editor.getByLabel('プロジェクト名', { exact: true }).fill('after');
+      }
       await editor
         .getByRole('button', { name: kind === 'XF110' ? '更新' : 'まとめて保存', exact: true })
         .click();

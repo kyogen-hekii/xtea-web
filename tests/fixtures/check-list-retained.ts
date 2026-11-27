@@ -52,7 +52,7 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
       `
     var nested=instance.createTableEvaluator('${effects.id}');
     nested.setValueOf('${effects.id}_ID',2);nested.setValueOf('${effects.id}_VALUE',42);
-    ${type === 'XF310' ? insertEffect('nested', 2, 42) : "if(nested.insert()!==1) throw Error('nested insert');"}
+    ${insertEffect('nested', 2, 42)}
     session.setAttribute('CheckListEffect','pending');
     ${choices('Nested evaluator choices')}
   `,
@@ -92,7 +92,7 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
         ${choices('Before owner mutation')}
         var ev=instance.createTableEvaluator('${effects.id}');
         ev.setValueOf('${effects.id}_ID',1);ev.setValueOf('${effects.id}_VALUE',7);
-        ${type === 'XF310' ? insertEffect('ev', 1, 7, choices('After duplicate evaluator attempt')) : "if(ev.insert()!==1) throw Error('outer insert');"}
+        ${insertEffect('ev', 1, 7, choices('After duplicate evaluator attempt'))}
         if(callerField!==${field} || marker!==instance.getVariant('checkMarker')) throw Error('caller VM lost');
         instance.returnMap.put('CHECK_KEYS',d.getListSelected());
       }`,

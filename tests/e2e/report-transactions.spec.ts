@@ -21,6 +21,9 @@ for (const kind of transactionReportKinds)
     }) => {
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
+      // A native authored Map99 only skips the report checkpoint; the old
+      // Web caller wrapper discards its child-local SQL (OFF compatibility).
+      const keepsReportTail = mode === 'handled-99' && process.env.XTEA_S12_FORCE_HOST === '1';
       const f = reportTransactionFixture(
         mode === 'child-checkpoint-close'
           ? 'BrowserReportTx'
@@ -64,6 +67,7 @@ for (const kind of transactionReportKinds)
             `if(${f.prefix}Parent_PROJECT_TITLE.value==='handled'){
         ${f.note('PARENT_BEFORE')}session.setAttribute('beforeReport','retained');${f.call}
         if(instance.returnMap.get('RETURN_CODE')!=='99')throw Error('expected report 99');
+        ${keepsReportTail ? `var pending=instance.createTableOperator('Select','${f.lookup.id}');pending.addKeyValue('CODE','REPORT_ONLY');if(!pending.next())throw Error('report tail was discarded');` : ''}
         instance.returnMap.put('RETURN_CODE','00');session.setAttribute('report','kept');${assertLiveMemory}${f.wait('Handled report 99')}${assertLiveMemory}
       }`,
           ),
@@ -223,18 +227,39 @@ for (const kind of transactionReportKinds)
           ? [{ CODE: 'CHILD' }, { CODE: 'PARENT' }, { CODE: 'REPORT' }]
           : mode === 'missing-01'
             ? [{ CODE: 'BR' }, { CODE: 'PARENT' }]
-            : [{ CODE: 'PARENT' }, { CODE: 'PARENT_BEFORE' }],
+            : [
+                { CODE: 'PARENT' },
+                { CODE: 'PARENT_BEFORE' },
+                ...(keepsReportTail
+                  ? [{ CODE: 'REPORT_ONLY', LABEL: 'REPORT_ONLY', UPDCOUNTER: 0 }]
+                  : []),
+              ],
       );
       expect(checkpoint.history.length).toBe(
         before.history.length +
-          (mode === 'child-checkpoint-close' ? 3 : mode === 'handled-99' ? 4 : 2),
+          (mode === 'child-checkpoint-close' ? 3 : mode === 'handled-99' ? 4 : 2) +
+          Number(keepsReportTail),
       );
       expect(checkpoint.versions.length).toBe(
-        before.versions.length + (mode === 'child-checkpoint-close' ? 3 : 2),
+        before.versions.length +
+          (mode === 'child-checkpoint-close' ? 3 : 2) +
+          Number(keepsReportTail),
       );
       expect((await attributes()).pending).toBeUndefined();
       expect((await attributes()).reportOnly).toBe(mode === 'handled-99' ? 'discard' : undefined);
       if (mode === 'handled-99') {
+        if (keepsReportTail) {
+          const writes = checkpoint.history.slice(before.history.length);
+          expect(writes.filter((entry) => entry.function_id === f.report.id)).toMatchObject([
+            {
+              operation: 'operator-insert',
+              after_json: expect.stringContaining('"CODE":"REPORT_ONLY"'),
+            },
+          ]);
+          expect(
+            checkpoint.versions.filter((entry) => entry.record_key === '["REPORT_ONLY"]'),
+          ).toMatchObject([{ table_id: f.lookup.id, token: expect.any(String) }]);
+        }
         expect(checkpoint.tables[2]![0]!.TITLE).toBe('handled');
         expect(await attributes()).toMatchObject({ beforeReport: 'retained' });
       }

@@ -705,9 +705,9 @@ for (const type of ['XF110', 'XF310'] as const) {
       await expect(owner.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('12');
     } else await expect(owner.getByLabel('プロジェクト名', { exact: true })).toHaveValue('after');
     const checkedData = observe();
-    // XF310.java:1622,1661–1669,1764–1769: CHECK runs BU and commits
-    // authored writes, but skips generated header/detail updates.
-    const checkedEffects = type === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1';
+    // XF110_SubList.java:1320–1360,1449–1452; XF310.java:1622,1661–1669,1764–1769:
+    // CHECK runs BU and commits authored writes, but skips generated updates.
+    const checkedEffects = process.env.XTEA_S12_FORCE_HOST === '1';
     if (checkedEffects) {
       const effectsIndex = f.document.tables.findIndex((table) => table.id === f.effects.id);
       expect(checkedData.tables.filter((_, index) => index !== effectsIndex)).toEqual(
