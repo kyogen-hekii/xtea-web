@@ -2452,7 +2452,7 @@ export class ProjectStore {
       if (this.workspaceLists.get(sessionKey)?.reader.needsReturn)
         this.evictWorkspaceList(id, client);
       if (coordinator.idleSnapshot) registration.port.refreshIdleSqlContext(coordinator.session);
-      let checkpointSession = session;
+      let detachedTimerBound = false;
       const appliedGeneration = this.hostFeedbackGenerations.get(id);
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
@@ -2512,8 +2512,9 @@ export class ProjectStore {
           },
           bindDetachedTimer: (view) => {
             authorizeWorkspace();
-            checkpointSession = this.sessions.get(sessionKey)!;
-            bindSession(view, checkpointSession, active.document, preparation, workspaceNumbers);
+            const current = this.sessions.get(sessionKey)!;
+            bindSession(view, current, active.document, preparation, workspaceNumbers);
+            detachedTimerBound = true;
             bindTransactionGuard(view, authorizeWorkspace);
             this.bindWorkspaceHostFeedback(view, id, client);
           },
@@ -2554,10 +2555,15 @@ export class ProjectStore {
         },
         (receipt) => {
           if (receipt.changedRows) this.invalidateListingCache(id);
-          // Publish the admitted Session snapshot only at a real receipt, not
-          // on a wait or on a retry that has not settled the current epoch.
-          if (this.sessions.get(sessionKey)?.id === checkpointSession.id && !this.shuttingDown)
-            this.sessions.set(sessionKey, structuredClone(checkpointSession));
+          // Publish a foreground snapshot only at a real receipt. A detached
+          // timer already borrows the live Session: replacing it here would
+          // orphan attributes written by the guest after commit returns.
+          if (
+            !detachedTimerBound &&
+            this.sessions.get(sessionKey)?.id === session.id &&
+            !this.shuttingDown
+          )
+            this.sessions.set(sessionKey, structuredClone(session));
         },
         () => {
           authorizeWorkspace();
