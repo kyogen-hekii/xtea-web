@@ -2162,11 +2162,11 @@ export class BorrowedXf000Execution {
     return error;
   }
 
-  #rewind(frame: BorrowedFrame) {
+  #rewind(frame: BorrowedFrame, returnedHelperOutputs: readonly (string | undefined)[] = []) {
     if (frame.checkView) this.#manual(frame, (view) => this.#assertCommitView(view));
     const outcome = this.#options.coordinator.rewind(frame.owner);
     if (outcome.kind !== 'rewound') throw this.#outcomeError('rewind', outcome);
-    this.#discardUnreceiptedReports(() => true);
+    this.#discardUnreceiptedReports((id) => !returnedHelperOutputs.includes(id));
     this.#clearTimerWrites(frame);
     if (frame.checkView) this.#manual(frame, authorizeConnection);
   }
@@ -2208,10 +2208,11 @@ export class BorrowedXf000Execution {
     this.#manual(frame, (view) => this.#assertCommitView(view));
     const coordinator = this.#options.coordinator;
     const durable = new Set(this.#receipts.flatMap(({ outputIds }) => outputIds));
-    // Ordinary Map99 can render before an SQL checkpoint. Register those exact
-    // already-rendered bytes with the next real receipt (R28-06), not a later rollback.
+    // Authored Map99 can render before an SQL checkpoint. Register its bytes
+    // with the next receipt (R28-06). A caught helper fault may return a PDF
+    // to its own script caller, but an unrelated commit must not publish it (RV08).
     for (const id of this.#reportOutputs.keys()) {
-      if (durable.has(id)) continue;
+      if (durable.has(id) || this.#reportFaultOutputs.has(id)) continue;
       const staged = coordinator.stage(frame.owner, {
         outputId: id,
         discard: () => {
@@ -4371,12 +4372,16 @@ export class BorrowedXf000Execution {
           // handled a child report return. End collection, not PDF assembly.
           // A standalone resumed fault has no caller to handle that return.
           if (!helper) reportFaultPath = 'resumed-execute';
-          else if (!error.receivedReportHelperReturn)
+          else if (!error.reportHelperReturns.length)
             reportFaultPath = 'resumed-helper-without-return';
           reportContinuationFault = true;
           append(this.#logs, reportFault);
           append(this.#diagnostics, boundedConsoleText(error.message).text);
-          if (!this.#evaluatorChildDepth) this.#rewind(bound);
+          // This helper finishes its native return after the caught exception.
+          // Preserve only PDFs actually returned to this report's current rule;
+          // the SQL tail and unrelated pending artifacts still rewind.
+          if (!this.#evaluatorChildDepth)
+            this.#rewind(bound, helper ? error.reportHelperReturns : []);
           rules.mergeReturnMap({ RETURN_CODE: '99' });
           return;
         }
@@ -4415,7 +4420,7 @@ export class BorrowedXf000Execution {
                   (child.reportFaultPath === 'helper' ||
                     child.reportFaultPath === 'resumed-helper-without-return')
                 )
-                  rules.noteReportHelperReturn();
+                  rules.noteReportHelperReturn(child.reportFaultOutputId);
                 return child;
               } catch (error) {
                 if (!(error instanceof NativeFunctionDispatchError) || action !== 'call')
@@ -7004,7 +7009,6 @@ export class BorrowedXf000Execution {
                 break;
               case 'rollback':
                 this.#rewind(frame);
-                this.#discardUnreceiptedReports((id) => this.#resumedReportOutputs.has(id));
                 break;
               case 'cancel':
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)

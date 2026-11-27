@@ -11,7 +11,7 @@ import { readRecords } from './support/read-records';
 import { timerServer } from './support/timer-server';
 import { workspaceRecordBrowser } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
-import { browserJson } from './support/browser-json';
+import { browserJson, openBrowserJsonOrigin } from './support/browser-json';
 import { createLegacyRecordTestApp } from './support/without-forced-workspace-host';
 import { DatabaseSync } from 'node:sqlite';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
@@ -55,7 +55,7 @@ for (const runtime of [false, true])
           page.request.fetch(records, { method, headers: { ...attempt, ...extra }, data: input });
         db.exec(`UPDATE ${physical} SET NOTE='peer' WHERE ID=3`);
         const committed = rows();
-        await page.goto(server.origin + '/api/health');
+        await openBrowserJsonOrigin(page, server.origin);
         const first = await browserJson(page, records, method, attempt, input);
         const wire = await first.request().allHeaders();
         expect(wire['x-xtea-record-attempt']).toBe(attempt['x-xtea-record-attempt']);
