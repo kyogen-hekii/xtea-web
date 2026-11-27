@@ -1,0 +1,341 @@
+{
+  "format": "xtea-g082-w20-phase1-overlay-v1",
+  "sourceTip": "b127d907",
+  "historicalAudit": "docs/inventory/o09-frozen-projection-audit-1118.json",
+  "liveCatalog": "docs/inventory/o09-comparisons.json",
+  "qualification": "Unchanged. These are structural links and expectations, not fresh verdicts. Inherit all owners and historical verdicts from the audit; rows omitted from deltas are unchanged in this overlay. Match expectation means an ordinary reader is linked, not that it ran or uses the public host.",
+  "summary": {
+    "comparisons": 120,
+    "rawPointers": 3633,
+    "currentCatalogComparisons": 1212,
+    "changedFrozenComparisons": 16,
+    "changedPointers": 188,
+    "newlyLinked": 108,
+    "noLongerLinked": 40,
+    "changedBasis": 168,
+    "currentBasis": {
+      "ordinary-match-expectation": 2814,
+      "recorded-difference": 154,
+      "unread": 665,
+      "stale-pin": 0
+    }
+  },
+  "frozenComparisonDelta": {
+    "numbering": {
+      "ownerGroup": "group-1",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "number-edges": {
+      "ownerGroup": "group-1",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "negative-number-diff": {
+      "ownerGroup": "group-1",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "auto-number": {
+      "ownerGroup": "group-1",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "evaluator": {
+      "ownerGroup": "group-2",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "evaluator-delete-diff": {
+      "ownerGroup": "group-2",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-difference",
+      "after": "ordinary-difference"
+    },
+    "choices": {
+      "ownerGroup": "group-3",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "field-source": {
+      "ownerGroup": "group-3",
+      "changes": ["reader-pin-since-1118","projection","capture-link"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "evaluator-field": {
+      "ownerGroup": "group-2",
+      "changes": ["reader-pin-since-1118","projection","capture-link"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "record-save": {
+      "ownerGroup": "group-4",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "post-insert-code": {
+      "ownerGroup": "group-4",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "record-call": {
+      "ownerGroup": "group-4",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "checklist": {
+      "ownerGroup": "group-5",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "header-controls": {
+      "ownerGroup": "group-7",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "header-mutation": {
+      "ownerGroup": "group-7",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    },
+    "header-row-mode": {
+      "ownerGroup": "group-7",
+      "changes": ["reader-pin-since-1118"],
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation"
+    }
+  },
+  "removed1118ReaderIds": ["1113a-api-fields-pinned","1113a-legacy-api-driver-button-reference-pinned-fields","1113a-legacy-api-driver-checklist-reference-pinned-fields","1113a-legacy-api-driver-column-value-reference-pinned-fields","1113a-legacy-api-driver-field-reference-pinned-fields","1113a-legacy-api-driver-header-execution-reference-pinned-fields","1113a-legacy-api-driver-header-reference-pinned-fields","1113a-legacy-api-driver-multi-row-reference-pinned-fields","1113a-legacy-api-driver-record-reference-pinned-fields","1113a-legacy-api-driver-return-routing-reference-pinned-fields","1113a-legacy-api-driver-selection-exit-reference-pinned-fields"],
+  "staleReaderPins": {
+    "1113b-w19-existing-import": {
+      "file": "packages/storage/src/application-timer-lifetime.test.ts",
+      "action": "rerun exact selector then re-pin SHA-256 from file bytes"
+    },
+    "1118-batch-date-existing-null-detail": {
+      "file": "packages/storage/src/application-excel-output.test.ts",
+      "action": "rerun exact selector then re-pin SHA-256 from file bytes"
+    }
+  },
+  "publicMatchProposals": {
+    "1118d-detail-27": {
+      "item": "U1",
+      "before": "legacy diff / inverted",
+      "proposedPublic": "match",
+      "status": "pending-public-reader",
+      "owner": "W02/W03 (S02/R20/R29/O09)",
+      "targetTest": "packages/storage/src/application-o09-reference-phase-endings.test.ts",
+      "selector": "^O09-1113B-27 XF310 detail reference catch returns to caller (XF310-BR-script-error-pending|XF310-BR-script-error-prefix|XF310-BR-DR-script-error-pending|XF310-BR-DR-script-error-prefix|XF310-AR-DR-script-error-pending|XF310-AR-DR-script-error-prefix|XF310-AR-script-error-pending|XF310-AR-script-error-prefix) imported=(false|true)$",
+      "count": 16,
+      "pointers": ["/binary/detailReferenceEndings/42","/binary/detailReferenceEndings/43","/binary/detailReferenceEndings/52","/binary/detailReferenceEndings/53","/binary/detailReferenceEndings/62","/binary/detailReferenceEndings/63","/binary/detailReferenceEndings/72","/binary/detailReferenceEndings/73","/pinned/detailReferenceEndings/42","/pinned/detailReferenceEndings/43","/pinned/detailReferenceEndings/52","/pinned/detailReferenceEndings/53","/pinned/detailReferenceEndings/62","/pinned/detailReferenceEndings/63","/pinned/detailReferenceEndings/72","/pinned/detailReferenceEndings/73"],
+      "patchAfterVerification": {
+        "expectedFailure": false,
+        "difference": null,
+        "readerSha256": "TODO phase 2 after final reader edits"
+      }
+    },
+    "1118c-w12-keys-27-explicit-null-pending": {
+      "item": "U2",
+      "before": "legacy diff / inverted",
+      "proposedPublic": "match",
+      "status": "pending-public-reader",
+      "owner": "W03/W14 (R17/R20/R29/O09)",
+      "targetTest": "packages/storage/src/application-o09-header-key-endings.test.ts",
+      "selector": "^O09-1113B-27 actual header NULL catch returns99 to continuing caller explicit-null-pending imported=(false|true)$",
+      "count": 2,
+      "pointers": ["/binary/headerKeyEndings/6","/pinned/headerKeyEndings/6"],
+      "patchAfterVerification": {
+        "expectedFailure": false,
+        "difference": null,
+        "readerSha256": "TODO phase 2 after final reader edits"
+      }
+    },
+    "1118c-w12-keys-27-explicit-null-prefix": {
+      "item": "U2",
+      "before": "legacy diff / inverted",
+      "proposedPublic": "match",
+      "status": "pending-public-reader",
+      "owner": "W03/W14 (R17/R20/R29/O09)",
+      "targetTest": "packages/storage/src/application-o09-header-key-endings.test.ts",
+      "selector": "^O09-1113B-27 actual header NULL catch returns99 to continuing caller explicit-null-prefix imported=(false|true)$",
+      "count": 2,
+      "pointers": ["/binary/headerKeyEndings/7","/pinned/headerKeyEndings/7"],
+      "patchAfterVerification": {
+        "expectedFailure": false,
+        "difference": null,
+        "readerSha256": "TODO phase 2 after final reader edits"
+      }
+    },
+    "1118d-removal-35-error": {
+      "item": "U3",
+      "before": "legacy diff / inverted",
+      "proposedPublic": "match",
+      "status": "pending-public-reader",
+      "owner": "W02/W03 (S02/R20/R22/O09)",
+      "targetTest": "packages/storage/src/application-o09-mixed-write-endings.test.ts",
+      "selector": "^O09-1113B-35 original removal BD AS continues CHECK after exception (script-error-pending|script-error-prefix) imported=(false|true)$",
+      "count": 4,
+      "pointers": ["/binary/removalEndings/2","/binary/removalEndings/3","/pinned/removalEndings/2","/pinned/removalEndings/3"],
+      "patchAfterVerification": {
+        "expectedFailure": false,
+        "difference": null,
+        "readerSha256": "TODO phase 2 after final reader edits"
+      }
+    }
+  },
+  "pointerChangeKinds": {
+    "P1": {
+      "owner": "W12",
+      "before": "recorded-difference",
+      "after": "ordinary-match-expectation",
+      "addedReaders": ["1113a-api-fields-distribution","1113a-legacy-api-driver-button-reference-distribution-fields","1113a-legacy-api-driver-checklist-reference-distribution-fields","1113a-legacy-api-driver-column-value-reference-distribution-fields","1113a-legacy-api-driver-field-reference-distribution-fields","1113a-legacy-api-driver-header-execution-reference-distribution-fields","1113a-legacy-api-driver-header-reference-distribution-fields","1113a-legacy-api-driver-multi-row-reference-distribution-fields","1113a-legacy-api-driver-record-reference-distribution-fields","1113a-legacy-api-driver-return-routing-reference-distribution-fields","1113a-legacy-api-driver-selection-exit-reference-distribution-fields","field-source"],
+      "changedReaders": ["1113a-api-fields-installed-oldValue","1113a-api-fields-installed-valueList","1113a-legacy-api-driver-button-reference-installed-oldValue","1113a-legacy-api-driver-button-reference-installed-valueList","1113a-legacy-api-driver-checklist-reference-installed-oldValue","1113a-legacy-api-driver-checklist-reference-installed-valueList","1113a-legacy-api-driver-column-value-reference-installed-oldValue","1113a-legacy-api-driver-column-value-reference-installed-valueList","1113a-legacy-api-driver-field-reference-installed-oldValue","1113a-legacy-api-driver-field-reference-installed-valueList","1113a-legacy-api-driver-header-execution-reference-installed-oldValue","1113a-legacy-api-driver-header-execution-reference-installed-valueList","1113a-legacy-api-driver-header-reference-installed-oldValue","1113a-legacy-api-driver-header-reference-installed-valueList","1113a-legacy-api-driver-multi-row-reference-installed-oldValue","1113a-legacy-api-driver-multi-row-reference-installed-valueList","1113a-legacy-api-driver-record-reference-installed-oldValue","1113a-legacy-api-driver-record-reference-installed-valueList","1113a-legacy-api-driver-return-routing-reference-installed-oldValue","1113a-legacy-api-driver-return-routing-reference-installed-valueList","1113a-legacy-api-driver-selection-exit-reference-installed-oldValue","1113a-legacy-api-driver-selection-exit-reference-installed-valueList","field-source"]
+    },
+    "P2": {
+      "owner": "W12",
+      "before": "recorded-difference",
+      "after": "ordinary-match-expectation",
+      "addedReaders": ["1113a-api-fields-distribution","1113a-legacy-api-driver-button-reference-distribution-fields","1113a-legacy-api-driver-checklist-reference-distribution-fields","1113a-legacy-api-driver-column-value-reference-distribution-fields","1113a-legacy-api-driver-field-reference-distribution-fields","1113a-legacy-api-driver-header-execution-reference-distribution-fields","1113a-legacy-api-driver-header-reference-distribution-fields","1113a-legacy-api-driver-multi-row-reference-distribution-fields","1113a-legacy-api-driver-record-reference-distribution-fields","1113a-legacy-api-driver-return-routing-reference-distribution-fields","1113a-legacy-api-driver-selection-exit-reference-distribution-fields","field-source"],
+      "changedReaders": ["1113a-api-fields-installed-null","1113a-legacy-api-driver-button-reference-installed-null","1113a-legacy-api-driver-checklist-reference-installed-null","1113a-legacy-api-driver-column-value-reference-installed-null","1113a-legacy-api-driver-field-reference-installed-null","1113a-legacy-api-driver-header-execution-reference-installed-null","1113a-legacy-api-driver-header-reference-installed-null","1113a-legacy-api-driver-multi-row-reference-installed-null","1113a-legacy-api-driver-record-reference-installed-null","1113a-legacy-api-driver-return-routing-reference-installed-null","1113a-legacy-api-driver-selection-exit-reference-installed-null","field-source"]
+    },
+    "P3": {
+      "owner": "W12",
+      "before": "ordinary-match-expectation",
+      "after": "ordinary-match-expectation",
+      "changedReaders": ["evaluator-field"]
+    },
+    "P4": {
+      "owner": "W12",
+      "before": "ordinary-match-expectation",
+      "after": "unread",
+      "removedReaders": ["evaluator-field"]
+    },
+    "P5": {
+      "owner": "W12/W14",
+      "before": "unread",
+      "after": "ordinary-match-expectation",
+      "addedReaders": ["1118-w12-legacy-physical-driver-button-reference","1118-w12-legacy-physical-driver-column-value-reference","1118-w12-legacy-physical-driver-header-execution-reference","1118-w12-legacy-physical-driver-header-reference","1118-w12-legacy-physical-driver-return-routing-reference","1118-w12-legacy-physical-driver-selection-exit-reference"]
+    },
+    "P6": {
+      "owner": "W12",
+      "before": "ordinary-match-expectation",
+      "after": "unread",
+      "removedReaders": ["1113a-api-fields-pinned","1113a-legacy-api-driver-button-reference-pinned-fields","1113a-legacy-api-driver-checklist-reference-pinned-fields","1113a-legacy-api-driver-column-value-reference-pinned-fields","1113a-legacy-api-driver-field-reference-pinned-fields","1113a-legacy-api-driver-header-execution-reference-pinned-fields","1113a-legacy-api-driver-header-reference-pinned-fields","1113a-legacy-api-driver-multi-row-reference-pinned-fields","1113a-legacy-api-driver-record-reference-pinned-fields","1113a-legacy-api-driver-return-routing-reference-pinned-fields","1113a-legacy-api-driver-selection-exit-reference-pinned-fields","field-source"]
+    },
+    "P7": {
+      "owner": "W12",
+      "before": "ordinary-match-expectation",
+      "after": "unread",
+      "removedReaders": ["1113a-api-fields-pinned","1113a-legacy-api-driver-button-reference-pinned-fields","1113a-legacy-api-driver-checklist-reference-pinned-fields","1113a-legacy-api-driver-column-value-reference-pinned-fields","1113a-legacy-api-driver-field-reference-pinned-fields","1113a-legacy-api-driver-header-execution-reference-pinned-fields","1113a-legacy-api-driver-header-reference-pinned-fields","1113a-legacy-api-driver-multi-row-reference-pinned-fields","1113a-legacy-api-driver-record-reference-pinned-fields","1113a-legacy-api-driver-return-routing-reference-pinned-fields","1113a-legacy-api-driver-selection-exit-reference-pinned-fields"]
+    },
+    "P8": {
+      "owner": "W20/W05/W12",
+      "before": "unread",
+      "after": "ordinary-match-expectation",
+      "addedReaders": ["1118-w12-legacy-numeric-boundaries"]
+    }
+  },
+  "pointerDelta": {
+    "docs/inventory/driver-button-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-checklist-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-column-value-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-field-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-header-execution-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-header-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-multi-row-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-record-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-return-routing-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/driver-selection-exit-reference.json": {
+      "P1": ["/binary/fieldControls/field"],
+      "P2": ["/binary/fieldControls/cleared"],
+      "P3": ["/binary/evaluatorFieldControls/field","/pinned/evaluatorFieldControls/field"],
+      "P4": ["/binary/evaluatorFieldControls/cleared","/pinned/evaluatorFieldControls/cleared"],
+      "P5": ["/binary/xf100ColumnValues/34","/binary/xf100ColumnValues/35","/binary/xf100ColumnValues/36","/binary/xf100ColumnValues/37","/binary/xf100ColumnValues/38","/binary/xf100ColumnValues/39","/binary/xf100ColumnValues/40","/binary/xf100ColumnValues/41","/pinned/xf100ColumnValues/34","/pinned/xf100ColumnValues/35","/pinned/xf100ColumnValues/36","/pinned/xf100ColumnValues/37","/pinned/xf100ColumnValues/38","/pinned/xf100ColumnValues/39","/pinned/xf100ColumnValues/40","/pinned/xf100ColumnValues/41"],
+      "P6": ["/pinned/fieldControls/field"],
+      "P7": ["/pinned/fieldControls/cleared"]
+    },
+    "docs/inventory/number-provenance-reference.json": {
+      "P8": ["/native/cases/0","/native/cases/1","/native/cases/2","/native/cases/3","/native/cases/5","/native/cases/6","/native/cases/7","/native/cases/8","/native/cases/9","/native/cases/10","/native/cases/11","/native/cases/12"]
+    }
+  }
+}
