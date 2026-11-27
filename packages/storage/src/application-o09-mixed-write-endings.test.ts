@@ -24,6 +24,7 @@ import removal from '../../../docs/inventory/driver-removal-endings-1118-referen
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { borrowedRemovalFixture } from '../../../tests/fixtures/borrowed-aggregate-removal';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
+import { o09PublicHost } from '../../../tests/fixtures/o09-public-host';
 import { ProjectStore } from './index';
 import { BorrowedXf000Execution, ScriptExecution } from './application-execution';
 import { bindSession, newRuntimeSession } from './application-session';
@@ -74,7 +75,11 @@ function parse(xml: string) {
     Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
   ).documents[0]!;
 }
-function model(imported: boolean, item: Pick<Case, 'definitionXml' | 'rootScript'>) {
+function model(
+  imported: boolean,
+  item: Pick<Case, 'definitionXml' | 'rootScript'>,
+  offerNativeRemoval = false,
+) {
   let document = Object.assign(
     newDocument('runtime', 'MixedWrites', 'Mixed writes'),
     clean(parse(item.definitionXml)),
@@ -94,6 +99,12 @@ function model(imported: boolean, item: Pick<Case, 'definitionXml' | 'rootScript
       text: item.rootScript,
     },
   ];
+  if (offerNativeRemoval) {
+    // The original probe invokes REMOVE_ROW directly instead of pressing a definition button.
+    // Give only the HTTP fixture that action; leave the captured rules and caller intact.
+    const edit = document.functions.find(({ type }) => type === 'XF310')!;
+    edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove row' });
+  }
   document.functions.push(root);
   document.menus = [{ id: 'MAIN', name: 'Main', functions: document.functions.map((f) => f.id) }];
   if (imported) document = parse(exportRuntimeFunctionsXml(document));
@@ -152,11 +163,16 @@ async function observe(
   checkOnly = false,
   rewind: boolean | 'commit' | 'external' = false,
   numbered = false,
+  lane: 'legacy' | 'public-removal' = 'legacy',
 ) {
+  const publicRemoval = lane === 'public-removal';
+  let host: ReturnType<typeof o09PublicHost> | undefined;
   const competing = typeof rewind === 'string';
   let execution: ScriptExecution | undefined;
   let relockWrites = 0;
   const removing = !('phase' in item);
+  if (publicRemoval && (!removing || item.action !== 'script-error' || rewind || numbered))
+    throw new Error('The public lane is the captured BD/AS exception comparison');
   const f = model(
       imported,
       rewind || numbered
@@ -178,6 +194,7 @@ async function observe(
             ),
           }
         : item,
+      publicRemoval,
     ),
     path = mkdtempSync(join(tmpdir(), 'o09-mixed-write-')),
     store = new ProjectStore(path),
@@ -345,14 +362,17 @@ async function observe(
         },
       );
     }
-    let state = execution
-      ? await execution.start()
-      : await store.startExecution(
-          id,
-          'MW_ROOT',
-          { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
-          'owner',
-        );
+    if (publicRemoval) host = o09PublicHost(store, id);
+    let state = host
+      ? await host.start('MW_ROOT', item.parameters)
+      : execution
+        ? await execution.start()
+        : await store.startExecution(
+            id,
+            'MW_ROOT',
+            { requestId: randomUUID(), definitionRevision: 1, parameters: item.parameters },
+            'owner',
+          );
     expect(state, JSON.stringify(state)).toMatchObject({
       status: 'waiting',
       pending: { dialog: { kind: 'aggregate' } },
@@ -374,7 +394,7 @@ async function observe(
       revision: dialog.snapshot.revision,
       header: removing ? {} : { LABEL: 'edited-header' },
       rows: dialog.snapshot.rows.map<AggregateWrite['rows'][number]>((row, index) => ({
-        operation: removing && index === 0 ? 'delete' : 'update',
+        operation: removing && !publicRemoval && index === 0 ? 'delete' : 'update',
         key: row.key,
         revision: row.revision,
         values: competing
@@ -406,7 +426,38 @@ async function observe(
         'owner',
       );
     }
-    if (
+    if (host) {
+      const button = dialog.buttons?.find(
+        ({ action, enabled }) => action === 'REMOVE_ROW' && enabled,
+      );
+      if (!button) throw new Error('Expected offered native REMOVE_ROW');
+      const removal = await host.reply(state, {
+        action: 'aggregateRemove',
+        source: button.id,
+        rowIndex: 0,
+        aggregate: { ...request, offerRevision: dialog.snapshot.offerRevision },
+      });
+      expect(removal.id).toBe(state.id);
+      expect(removal.status, JSON.stringify(removal)).toBe('waiting');
+      const approval = removal.pending?.dialog;
+      if (approval?.kind !== 'aggregateRemovalApproval')
+        throw new Error('Expected native REMOVE_ROW approval');
+      expect(approval).toMatchObject({ rowNumber: 1, rowKind: 'current' });
+      expect(removal.commits).toBe(item.checkpoint ? 1 : 0);
+      expect(snapshot()).toEqual(item.durable);
+      expect(metadata()).toEqual(committedPrefix);
+      const input = {
+        approvalId: approval.approvalId,
+        revision: approval.revision,
+        approve: true,
+      };
+      state = await host.reply(removal, input);
+      expect(state.status, JSON.stringify(state)).toBe('completed');
+      expect(state.pending).toBeUndefined();
+      expect(state.error).toBeUndefined();
+      expect(state.errorDiagnostics).toEqual([expect.stringContaining('removal BD AS failure')]);
+      expect(await host.reply(removal, input)).toEqual(state);
+    } else if (
       state.status === 'waiting' &&
       !(!removing && item.phase === 'detail-BC' && item.action === 'script-error')
     ) {
@@ -452,9 +503,13 @@ async function observe(
       metadataAfter: metadata(),
     };
   } finally {
-    if (execution?.state.status === 'waiting') await execution.cancel('test cleanup');
-    await store.closeExecutions();
-    rmSync(path, { recursive: true, force: true });
+    try {
+      if (execution?.state.status === 'waiting') await execution.cancel('test cleanup');
+      await store.closeExecutions();
+    } finally {
+      host?.closeRecovery();
+      rmSync(path, { recursive: true, force: true });
+    }
   }
 }
 type Observation = Awaited<ReturnType<typeof observe>>;
@@ -1436,7 +1491,7 @@ test.each([true, false])(
 );
 
 const removals = new Map<string, ReturnType<typeof observe>>();
-function removed(imported: boolean, item: Removal) {
+function removedInLegacyLane(imported: boolean, item: Removal) {
   const key = item.case + imported;
   if (!removals.has(key)) removals.set(key, observe(imported, item, true));
   return removals.get(key)!;
@@ -1447,7 +1502,7 @@ for (const item of removal.binary.removalEndings) {
   test.each([false, true])(
     `W03 removal BD AS common controls ${item.case} imported=%s`,
     async (imported) => {
-      const r = await removed(imported, item);
+      const r = await removedInLegacyLane(imported, item);
       const expected = item.callerReturn;
       const [before, tail] = expected.TRACE.split('D/BD/BR()|');
       expect(tail).toBeDefined();
@@ -1484,24 +1539,32 @@ for (const item of removal.binary.removalEndings) {
     },
   );
   if (fatal)
-    test.fails.each([false, true])(
+    test.each([false, true])(
       `O09-1113B-35 original removal BD AS continues CHECK after exception ${item.case} imported=%s`,
       async (imported) => {
-        expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
+        const r = await observe(imported, item, true, false, false, 'public-removal');
+        // The full Map includes exact event order, the caller's live audit count and Map99.
+        expect(r.final.result).toEqual(item.callerReturn);
+        expect(r.beforeCleanup).toEqual(item.durable);
+        expect(r.after).toEqual(item.durable);
+        expect(r.final.commits).toBe(item.checkpoint ? 1 : 0);
+        expectCheckMetadata(item, r, false);
       },
     );
   else
     test.each([false, true])(
       `O09-1113B-35 original removal BD AS precedes follow-up CHECK ${item.case} imported=%s`,
       async (imported) => {
-        expect((await removed(imported, item)).final.result!.TRACE).toBe(item.callerReturn.TRACE);
+        expect((await removedInLegacyLane(imported, item)).final.result!.TRACE).toBe(
+          item.callerReturn.TRACE,
+        );
       },
     );
   if (publishes)
     test.each([false, true])(
       `O09-1113B-57 original removal follow-up CHECK publishes audit ${item.case} imported=%s`,
       async (imported) => {
-        const r = await removed(imported, item);
+        const r = await removedInLegacyLane(imported, item);
         expect({ data: r.beforeCleanup, count: r.final.result!.AUDIT_COUNT }).toEqual({
           data: item.durable,
           count: item.callerReturn.AUDIT_COUNT,
@@ -1512,7 +1575,7 @@ for (const item of removal.binary.removalEndings) {
     test.each([false, true])(
       `O09-1113B-51 original removal BD AS error returns to caller ${item.case} imported=%s`,
       async (imported) => {
-        const r = await removed(imported, item);
+        const r = await removedInLegacyLane(imported, item);
         expect(r.state.status).toBe('completed');
         expect(r.state.result!.RETURN_CODE).toBe(item.callerReturn.RETURN_CODE);
       },
