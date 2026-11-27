@@ -303,13 +303,11 @@ export class RuntimePresentationService {
     retry: { id: string; checkpointId: string } | undefined,
     authorizeOwner: () => void,
   ) {
-    const before =
-      principal.role === 'runtime'
-        ? this.directScope(principal, project, client, functionId)
-        : undefined;
+    const runtime = principal.role === 'runtime' ? principal : undefined;
+    const before = runtime ? this.directScope(runtime, project, client, functionId) : undefined;
     const authorize = () => {
-      if (!before) authorizeOwner();
-      else if (!this.sameDirect(before, this.directScope(principal, project, client, functionId)))
+      if (!runtime || !before) authorizeOwner();
+      else if (!this.authority.recheckDirectScope(runtime, project, client, functionId, before))
         throw missing();
     };
     const result = await this.store.applicationWorkspaceList(
@@ -322,6 +320,11 @@ export class RuntimePresentationService {
       authorize,
     );
     if (!result) return;
+    if (
+      runtime &&
+      !this.sameDirect(before!, this.directScope(runtime, project, client, functionId))
+    )
+      throw missing();
     if (result.kind === 'checkpoint-conflict')
       return {
         ...result,
@@ -1123,19 +1126,17 @@ export class RuntimePresentationService {
     const functions = before.document.functions.filter((fn) => fn.id === turn.functionId);
     const state = this.store.executionState(project, runId, client);
     const pending = state.pending;
-    if (
-      functions.length !== 1 ||
-      !pending ||
-      pending.stepId !== stepId ||
-      pending.dialog.kind !== 'selection' ||
-      !('functionId' in pending.dialog) ||
-      pending.dialog.functionId !== turn.functionId
-    )
-      throw missing();
-    const referenceId =
-      'referenceId' in pending.dialog && typeof pending.dialog.referenceId === 'string'
-        ? pending.dialog.referenceId
+    if (functions.length !== 1) throw missing();
+    // The store admits either this live step or an exact retained query replay.
+    // A consumed list query no longer has a pending dialog, but its saved page
+    // is still bound to the original function. References require a live offer.
+    const offered =
+      pending?.stepId === stepId &&
+      pending.dialog.kind === 'selection' &&
+      pending.dialog.functionId === turn.functionId
+        ? pending.dialog
         : undefined;
+    const referenceId = offered?.referenceId;
     let tableId = functions[0]!.table;
     if (referenceId) {
       const source = before.document.tables.filter((table) => table.id === tableId);

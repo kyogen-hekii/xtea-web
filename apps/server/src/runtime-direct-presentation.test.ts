@@ -224,14 +224,22 @@ test('W1b numbered CREATE binds retries to each checkpoint and reserves only onc
       definitionRevision: 1,
       values: { LABEL: 'seed' },
     });
-    f.rows.scripts.push({
-      id: 'BC',
-      name: 'BC',
-      event: 'BC',
-      phase: '',
-      attributes: {},
-      text: 'instance.commit();',
-    });
+    // Each checkpoint must have actually observed the row the peer changes.
+    // AC runs after the BC checkpoint rebase, so it needs its own read.
+    const readSeed = `
+      var seed = instance.createTableOperator('Select', '${f.rows.id}');
+      seed.addKeyValue('ID', 'N001');
+      if (!seed.next() || seed.getValueOf('LABEL') !== 'seed') throw Error('missing seed');
+    `;
+    for (const event of ['BC', 'AC'])
+      f.rows.scripts.push({
+        id: event,
+        name: event,
+        event,
+        phase: '',
+        attributes: {},
+        text: readSeed + (event === 'BC' ? 'instance.commit();' : ''),
+      });
     store.saveApplication(id, 1, f.definition);
     store.applyApplication(id, 2, f.document.id);
     const origin = 'http://localhost';

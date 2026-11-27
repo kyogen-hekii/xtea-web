@@ -280,17 +280,27 @@ test('a live delegation fails closed on grant, account, applied revision or prep
   const root = authority.openRoot(principal, 'project', client, 'server-run')!;
   const child = authority.child(root, f.child.id)!;
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(true);
+  const directScope = authority.presentationScope(principal, 'project', client)!;
+  const recheck = (owner = client, fn = f.root.id) =>
+    authority.recheckDirectScope(principal, 'project', owner, fn, directScope);
+  expect(recheck()).toBe(true);
+  expect(recheck(clientOf('other-key'))).toBe(false);
+  expect(recheck(client, f.child.id)).toBe(false);
   account.menuGrant = 'Private';
+  expect(recheck()).toBe(false);
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(false); // root grant was lost
   account.menuGrant = 'Granted';
   account.principal.revision = 2;
+  expect(recheck()).toBe(false);
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(false);
   account.principal.revision = 1;
   revision = 2;
+  expect(recheck()).toBe(false);
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(false);
   revision = 1;
   document = structuredClone(f.document);
   document.functions[0]!.name = 'Restored different content under same revision';
+  expect(recheck()).toBe(false);
   expect(authority.authorize(principal, 'project', f.child.id, client, child.token)).toBe(false);
   expect(authority.preparation(principal, 'project', client)).toBeUndefined();
   document = f.document;
