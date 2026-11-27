@@ -40,8 +40,8 @@ const direct = new Set([
   'POST aggregate/add',
   'POST aggregate/check',
 ]);
-// Admission here routes these requests through the function authorizer. The
-// direct record cancel handler still requires an owner principal.
+// Admission here is not a grant. Direct record cancel still requires the
+// current function grant and the caller's exact parked Session turn.
 const switchedDirect = new Set([
   'POST aggregate/check/approval',
   'POST aggregate/close',

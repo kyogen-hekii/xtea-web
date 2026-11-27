@@ -381,7 +381,8 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
       expect(spy).toHaveBeenCalledTimes(count + 1);
     }
     expect(spy).toHaveBeenCalledTimes(direct.length);
-    // Passing the menu grant is not sufficient: cancellation remains owner-only.
+    expect(cancel).not.toHaveBeenCalled();
+    // A valid grant reaches storage, but identifiers alone cannot open a Session.
     const granted = await app.request(
       origin + recordCancelPath.replace(':id', project).replace(':functionId', f.root.id),
       {
@@ -396,9 +397,15 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
       },
     );
     expect(granted.status).toBe(404);
-    expect(spy).toHaveBeenCalledTimes(direct.length + 1);
+    expect(spy).toHaveBeenCalledTimes(direct.length + 2);
     expect(spy.mock.calls.at(-1)?.[2]).toBe(f.root.id);
-    expect(cancel).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(
+      project,
+      expect.any(String),
+      f.root.id,
+      expect.any(String),
+      expect.any(String),
+    );
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(readFileSync(join(root, project, 'data.sqlite3'))).toEqual(before);
   } finally {

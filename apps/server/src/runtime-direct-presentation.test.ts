@@ -1167,6 +1167,120 @@ test.each(
   30000,
 );
 
+test.each(['PUT', 'DELETE'])(
+  'granted runtime can cancel its parked direct record %s and continue',
+  async (method) => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    try {
+      store.enableSessionWorkspaceRoots();
+      const f = workspaceRootFixture(false);
+      f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.edit, f.read] }];
+      const project = store.create({ name: 'Direct record cancellation' }).id;
+      store.saveApplication(project, 0, f.definition);
+      store.applyApplication(project, 1, f.document.id);
+      store.writeApplicationRecord(project, f.edit, 'create', {
+        definitionRevision: 1,
+        values: { ...f.key, TITLE: 'seed' },
+      });
+      await setupOwner(root, 'owner', 'fixture secret password');
+      new ProjectUsers(root).create(
+        project,
+        profile('alice'),
+        await createStrongCredential('fixture password'),
+      );
+      const app = createApp(store, ['http://localhost']);
+      const send = (url: string, body: object, headers = {}, verb = 'POST') =>
+        app.request('http://localhost' + url, {
+          method: verb,
+          headers: { origin: 'http://localhost', 'content-type': 'application/json', ...headers },
+          body: JSON.stringify(body),
+        });
+      const login = await send('/api/auth/runtime/login', {
+        project,
+        id: 'alice',
+        password: 'fixture password',
+      });
+      expect(login.status).toBe(200);
+      const lifetime = (await login.json()).runtimeLifetime;
+      const caller = {
+        cookie: login.headers.get('set-cookie')!.split(';')[0] + '; xtea-runtime=' + randomUUID(),
+        'x-xtea-tab': randomUUID(),
+        'x-xtea-runtime-lifetime': lifetime,
+      };
+      const peer = { ...caller, 'x-xtea-tab': randomUUID() };
+      const base = `/api/projects/${project}/execute/`;
+      const record = base + f.edit;
+      const read = async (headers: typeof caller) => {
+        const response = await send(record + '/record', f.key, headers);
+        expect(response.status, await response.clone().text()).toBe(200);
+        return response.json();
+      };
+      const stale = await read(caller);
+      const before = await read(peer);
+      const write = (
+        verb: string,
+        revision: string,
+        title: string,
+        attempt: string,
+        headers = caller,
+      ) =>
+        send(
+          record + '/records',
+          { definitionRevision: 1, key: f.key, revision, values: { TITLE: title } },
+          { ...headers, 'x-xtea-record-attempt': attempt },
+          verb,
+        );
+      const winner = await write('PUT', before.revision, 'winner', randomUUID(), peer);
+      expect(winner.status, await winner.clone().text()).toBe(200);
+      using db = openDatabase(join(root, project, 'data.sqlite3'), true);
+      const receipts = () =>
+        db.prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid').all();
+      const checkpointReceipts = receipts();
+      expect(checkpointReceipts).toHaveLength(1);
+      const attemptId = randomUUID();
+      const original = () => write(method, stale.revision, 'discard me', attemptId);
+      const response = await original();
+      expect(response.status, await response.clone().text()).toBe(409);
+      const conflict = await response.json();
+      expect(conflict).toMatchObject({
+        kind: 'checkpoint-conflict',
+        checkpointId: expect.any(String),
+      });
+      const cancel = (headers: typeof caller, checkpointId = conflict.checkpointId) =>
+        send(record + '/record/cancel', { attemptId, checkpointId }, headers);
+      expect((await cancel(peer)).status).toBe(404);
+      expect((await cancel(caller, randomUUID())).status).toBe(404);
+      expect(await (await original()).json()).toEqual(conflict);
+      const launch = () =>
+        send(
+          base + f.read + '/start',
+          {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: {},
+          },
+          caller,
+        );
+      expect((await launch()).status).toBe(409);
+      for (let delivery = 0; delivery < 2; delivery++) {
+        const cancelled = await cancel(caller);
+        expect(cancelled.status, await cancelled.clone().text()).toBe(200);
+        expect(await cancelled.json()).toEqual({ cancelled: true });
+      }
+      expect(await (await original()).json()).toEqual(conflict);
+      const resumed = await launch();
+      expect(resumed.status, await resumed.clone().text()).toBe(200);
+      expect(await resumed.json()).toMatchObject({ status: 'completed', commits: 0 });
+      expect((await read(peer)).values[f.header.table + '.TITLE']).toBe('winner');
+      expect(receipts()).toEqual(checkpointReceipts);
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test.each([
   ['explicit', false, false],
   ['explicit', true, false],

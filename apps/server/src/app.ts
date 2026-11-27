@@ -474,12 +474,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     );
     return ownedAggregateWritePresentation(result, registered.document, registered.fn);
   };
-  const ownedRecord = async (
-    c: Context<ApplicationEnvironment>,
-    operation: 'create' | 'update' | 'delete',
-    input: RecordWrite,
-  ) => {
-    if (!options.directRecord && !store.sessionWorkspaceRootsEnabled) return; // Public handlers ignore private headers.
+  const directRecordAuthority = (c: Context<ApplicationEnvironment>) => {
     const project = c.req.param('id')!;
     const functionId = c.req.param('functionId')!;
     const client = c.get('runtimeClient');
@@ -490,6 +485,15 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       if (!functions.authorize(principal, project, functionId, client))
         throw new StorageError('この機能の実行は許可されていません。', 401);
     };
+    return { project, functionId, client, principal, authorize };
+  };
+  const ownedRecord = async (
+    c: Context<ApplicationEnvironment>,
+    operation: 'create' | 'update' | 'delete',
+    input: RecordWrite,
+  ) => {
+    if (!options.directRecord && !store.sessionWorkspaceRootsEnabled) return; // Public handlers ignore private headers.
+    const { project, functionId, client, principal, authorize } = directRecordAuthority(c);
     const attempt = c.req.header('x-xtea-record-attempt');
     const retry = c.req.header('x-xtea-record-retry');
     const checkpoint = c.req.header('x-xtea-record-checkpoint');
@@ -1160,13 +1164,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     '/api/projects/:id/execute/:functionId/record/cancel',
     jsonBody(z.object({ attemptId: z.uuid(), checkpointId: z.uuid() }).strict()),
     async (c) => {
-      if (c.get('principal').role !== 'owner') return c.notFound();
+      const { project, functionId, client, authorize } = directRecordAuthority(c);
+      authorize();
       const { attemptId, checkpointId } = c.req.valid('json');
       return c.json(
         await store.cancelWorkspaceDirectRecord(
-          c.req.param('id'),
-          c.get('runtimeClient'),
-          c.req.param('functionId'),
+          project,
+          client,
+          functionId,
           attemptId,
           checkpointId,
         ),
