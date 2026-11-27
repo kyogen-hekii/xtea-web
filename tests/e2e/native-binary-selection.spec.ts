@@ -102,11 +102,10 @@ for (const imported of [false, true])
     } finally {
       db.close();
     }
-    if (process.env.XTEA_S12_FORCE_HOST === '1')
-      await page.addInitScript(
-        (tab) => sessionStorage.setItem('xtea-runtime-tab', tab),
-        randomUUID(),
-      );
+    await page.addInitScript(
+      (tab) => sessionStorage.setItem('xtea-runtime-tab', tab),
+      randomUUID(),
+    );
     await page.goto('/#/projects/' + project.id + '/run');
     await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
     const dialog = page.getByRole('dialog', { name: 'Binary picker', exact: true });

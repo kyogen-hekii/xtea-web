@@ -707,38 +707,35 @@ for (const type of ['XF110', 'XF310'] as const) {
     const checkedData = observe();
     // XF110_SubList.java:1320–1360,1449–1452; XF310.java:1622,1661–1669,1764–1769:
     // CHECK runs BU and commits authored writes, but skips generated updates.
-    const checkedEffects = process.env.XTEA_S12_FORCE_HOST === '1';
-    if (checkedEffects) {
-      const effectsIndex = f.document.tables.findIndex((table) => table.id === f.effects.id);
-      expect(checkedData.tables.filter((_, index) => index !== effectsIndex)).toEqual(
-        baseline.tables.filter((_, index) => index !== effectsIndex),
-      );
-      expect(checkedData.tables[effectsIndex]).toEqual([
-        { ID: 1, VALUE: 7, UPDCOUNTER: 0 },
-        { ID: 2, VALUE: 42, UPDCOUNTER: 0 },
-      ]);
-      expect(checkedData.history.slice(0, baseline.history.length)).toEqual(baseline.history);
-      expect(
-        checkedData.history.slice(baseline.history.length).map(({ operation, after_json }) => ({
-          operation,
-          after: JSON.parse(String(after_json)),
-        })),
-      ).toEqual([
-        {
-          operation: 'operator-insert',
-          after: { table: f.effects.id, rows: [{ ID: '2', VALUE: '42', UPDCOUNTER: '0' }] },
-        },
-        {
-          operation: 'operator-insert',
-          after: { table: f.effects.id, rows: [{ ID: '1', VALUE: '7', UPDCOUNTER: '0' }] },
-        },
-      ]);
-      expect(checkedData.versions.slice(0, baseline.versions.length)).toEqual(baseline.versions);
-      expect(checkedData.versions.slice(baseline.versions.length)).toMatchObject([
-        { table_id: f.effects.id, record_key: '["2"]' },
-        { table_id: f.effects.id, record_key: '["1"]' },
-      ]);
-    } else expect(checkedData).toEqual(baseline);
+    const effectsIndex = f.document.tables.findIndex((table) => table.id === f.effects.id);
+    expect(checkedData.tables.filter((_, index) => index !== effectsIndex)).toEqual(
+      baseline.tables.filter((_, index) => index !== effectsIndex),
+    );
+    expect(checkedData.tables[effectsIndex]).toEqual([
+      { ID: 1, VALUE: 7, UPDCOUNTER: 0 },
+      { ID: 2, VALUE: 42, UPDCOUNTER: 0 },
+    ]);
+    expect(checkedData.history.slice(0, baseline.history.length)).toEqual(baseline.history);
+    expect(
+      checkedData.history.slice(baseline.history.length).map(({ operation, after_json }) => ({
+        operation,
+        after: JSON.parse(String(after_json)),
+      })),
+    ).toEqual([
+      {
+        operation: 'operator-insert',
+        after: { table: f.effects.id, rows: [{ ID: '2', VALUE: '42', UPDCOUNTER: '0' }] },
+      },
+      {
+        operation: 'operator-insert',
+        after: { table: f.effects.id, rows: [{ ID: '1', VALUE: '7', UPDCOUNTER: '0' }] },
+      },
+    ]);
+    expect(checkedData.versions.slice(0, baseline.versions.length)).toEqual(baseline.versions);
+    expect(checkedData.versions.slice(baseline.versions.length)).toMatchObject([
+      { table_id: f.effects.id, record_key: '["2"]' },
+      { table_id: f.effects.id, record_key: '["1"]' },
+    ]);
     await reloadSettled(page);
     await page
       .getByRole('dialog', { name: f.owner.name, exact: true })
@@ -746,7 +743,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       .click();
     for (const title of [
       ...titles.slice(0, -1),
-      checkedEffects ? 'After duplicate evaluator attempt' : titles.at(-1)!,
+      'After duplicate evaluator attempt',
       ...(type === 'XF310' ? ['After detail mutation'] : []),
       'After owner mutation',
     ])

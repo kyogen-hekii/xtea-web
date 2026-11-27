@@ -296,41 +296,56 @@ type SyncAggregateRegistration = Extract<
   ReturnType<ProjectStore['openApplicationAggregateOnOwner']>,
   { kind: 'read' }
 >['value'];
-export function createApp(
+type AppOptions = {
+  devSkipLogin?: boolean;
+  runtimeSessions?: RuntimeSessions;
+  /** Trusted resolver for an exact owner tab/function/search. No shipped registration. */
+  directListBypass?: (
+    project: string,
+    client: string,
+    functionId: string,
+    searchId: string,
+  ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
+  /** Host injection only. No shipped resolver or client header grants an owner. */
+  directRecord?: (
+    project: string,
+    client: string,
+    functionId: string,
+    authorize: () => void,
+  ) => ReturnType<ProjectStore['openApplicationRecordOnOwner']> | undefined;
+  /** Private host registration keyed by exact project, authenticated client (including tab),
+   * and function. No shipped server installs a resolver. */
+  directAggregate?: (
+    project: string,
+    client: string,
+    functionId: string,
+  ) =>
+    | {
+        owner: SyncAggregateRegistration;
+        document: ModelDocument;
+        fn: ModelFunction;
+      }
+    | undefined;
+};
+
+/** The public graph is selected before any route or runtime Session exists. */
+export function createApp(store: ProjectStore, allowedOrigins: string[], options: AppOptions = {}) {
+  if (!store.sessionWorkspaceRootsEnabled) store.enableSessionWorkspaceRoots();
+  return buildApp(store, allowedOrigins, options);
+}
+
+/** Explicit legacy control for adapter/compatibility tests; never called by startup. */
+export function createLegacyTestApp(
   store: ProjectStore,
   allowedOrigins: string[],
-  options: {
-    devSkipLogin?: boolean;
-    runtimeSessions?: RuntimeSessions;
-    /** Trusted resolver for an exact owner tab/function/search. No shipped registration. */
-    directListBypass?: (
-      project: string,
-      client: string,
-      functionId: string,
-      searchId: string,
-    ) => ReturnType<ProjectStore['openApplicationListBypassOnOwner']> | undefined;
-    /** Host injection only. No shipped resolver or client header grants an owner. */
-    directRecord?: (
-      project: string,
-      client: string,
-      functionId: string,
-      authorize: () => void,
-    ) => ReturnType<ProjectStore['openApplicationRecordOnOwner']> | undefined;
-    /** Private host registration keyed by exact project, authenticated client (including tab),
-     * and function. No shipped server installs a resolver. */
-    directAggregate?: (
-      project: string,
-      client: string,
-      functionId: string,
-    ) =>
-      | {
-          owner: SyncAggregateRegistration;
-          document: ModelDocument;
-          fn: ModelFunction;
-        }
-      | undefined;
-  } = {},
+  options: AppOptions = {},
 ) {
+  if (store.sessionWorkspaceRootsEnabled) throw new Error('Expected an unswitched fixture host.');
+  return buildApp(store, allowedOrigins, options);
+}
+
+function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOptions) {
+  store.bindRuntimeHost();
   const app = new Hono<ApplicationEnvironment>();
   const revokers: ((owner: string) => void)[] = [];
   const ownerSessions = new OwnerSessions(store.root, {

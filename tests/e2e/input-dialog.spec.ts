@@ -23,7 +23,11 @@ import {
 } from '../../packages/storage/src/application-store';
 import { pressKey, reloadHeld, reloadSettled, settled, startAndSettle } from './support/settle';
 
-async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixture>) {
+async function prepare(
+  page: Page,
+  definition: ReturnType<typeof inputPromptFixture>,
+  openRun = true,
+) {
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Input fields' } })
   ).json();
@@ -38,7 +42,7 @@ async function prepare(page: Page, definition: ReturnType<typeof inputPromptFixt
       })
     ).ok(),
   ).toBe(true);
-  await page.goto('/#/projects/' + project.id + '/run');
+  if (openRun) await page.goto('/#/projects/' + project.id + '/run');
   return { base, id: project.id };
 }
 
@@ -242,7 +246,7 @@ for (const kind of ['XF000', 'XF110', 'XF310'] as const)
     const prefix = 'BrowserWait_' + kind;
     // XF110_SubList.java:1320–1360,1449–1452; XF310.java:1662–1668,1764–1769:
     // CHECK skips generated DML, but its non-closing tail commits authored BU writes.
-    const commitsCheckEffect = kind !== 'XF000' && process.env.XTEA_S12_FORCE_HOST === '1';
+    const commitsCheckEffect = kind !== 'XF000';
     const f = inputDialogCallerFixture(
       kind,
       prefix,
@@ -877,7 +881,8 @@ test('RV-S23-02: Object LISTBOX PUT/GET survives prompt cancel, browser restore 
 
 async function prepareReportInput(page: Page, alternate = false, preview = false) {
   const f = inputDialogReportFixture(alternate, preview);
-  const { base, id } = await prepare(page, f.definition);
+  const { base, id } = await prepare(page, f.definition, false);
+  const seedTab = { 'X-Xtea-Tab': crypto.randomUUID() };
   for (const [functionId, values] of [
     [f.edit.id, { ...f.key, TITLE: 'Report input record', LOOKUP: 'P' }],
     [f.partyEdit, { CODE: 'P', LABEL: 'Reference party' }],
@@ -885,7 +890,7 @@ async function prepareReportInput(page: Page, alternate = false, preview = false
     expect(
       (
         await page.request.post(base + '/execute/' + functionId + '/records', {
-          headers: recordSeedHeaders(),
+          headers: recordSeedHeaders(seedTab),
           data: { definitionRevision: 1, values },
         })
       ).ok(),
@@ -911,6 +916,7 @@ async function prepareReportInput(page: Page, alternate = false, preview = false
     }
   };
   const before = snapshot();
+  await page.goto('/#/projects/' + id + '/run');
   const response = page.waitForResponse((res) => res.url().endsWith('/' + f.root.id + '/start'));
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const started = await (await response).json();

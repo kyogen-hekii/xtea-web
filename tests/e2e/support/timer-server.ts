@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { ProjectStore } from '@xtea/storage';
 import { createApp } from '../../../apps/server/src/app';
+import { createLegacyApp } from '../../fixtures/legacy-host';
 import { RuntimeSessions } from '../../../apps/server/src/runtime-auth';
 import { localOwner } from './owner-auth';
 
@@ -12,7 +13,8 @@ const owners = new Map<string, { id: string; password: string }>();
 /** The isolated owner of a running timer server, so a test can log in through the real API. */
 export const timerOwner = (origin: string) => owners.get(origin);
 
-/** Isolated production HTTP/UI with an injectable server clock; port 0 avoids gate/server collisions. */
+/** Isolated clock fixture. Without workspaceRoots it deliberately keeps the legacy timer oracle;
+ * the configured browser server always uses the shipped workspace graph. */
 export async function timerServer(
   options: {
     workspaceRoots?: boolean;
@@ -39,7 +41,9 @@ export async function timerServer(
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Timer test server has no TCP port');
   const origin = `http://127.0.0.1:${address.port}`;
-  app = createApp(store, [origin], { runtimeSessions });
+  app = (options.workspaceRoots ? createApp : createLegacyApp)(store, [origin], {
+    runtimeSessions,
+  });
   owners.set(origin, owner);
   const web = resolve('dist/web');
   app.get('/assets/*', serveStatic({ root: web }));

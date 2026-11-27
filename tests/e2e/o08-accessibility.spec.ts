@@ -613,8 +613,7 @@ for (const inline of [true, false])
     await expect(last.getByLabel('作業名', { exact: true })).toHaveValue('Retained detail draft');
     await operate(editor.getByRole('button', { name: 'まとめて保存', exact: true }));
     await settled(page);
-    const readHeaders =
-      process.env.XTEA_S12_FORCE_HOST === '1' ? { 'X-Xtea-Tab': randomUUID() } : undefined;
+    const readHeaders = { 'X-Xtea-Tab': randomUUID() };
     const saved = await (
       await page.request.post(base + '/execute/' + prefix + '_PROJECT_EDIT/record', {
         headers: readHeaders,

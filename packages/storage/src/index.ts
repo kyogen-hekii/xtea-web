@@ -889,12 +889,26 @@ export class ProjectStore {
   get sessionWorkspaceRootsEnabled() {
     return this.#workspaceEnabled;
   }
-  /** Trusted host opt-in, before opening any execution Session. No request can enable it. */
+  #runtimeHostBound = false;
+
+  /** Select the graph before mounting routes or admitting any execution. A
+   * deploy starts with a fresh store; it cannot reinterpret live legacy state. */
   enableSessionWorkspaceRoots(authorizeRetry?: WorkspaceRetryAuthority) {
-    if (this.sessions.size || this.runningProjects.size)
+    if (
+      this.#runtimeHostBound ||
+      this.sessions.size ||
+      this.runningProjects.size ||
+      this.executions.size ||
+      this.listingCache.size ||
+      this.aggregateFrames.size
+    )
       throw new Error('Enable workspace roots before serving runtime requests.');
     this.#workspaceEnabled = true;
     this.#authorizeWorkspaceRetry = authorizeRetry;
+  }
+
+  bindRuntimeHost() {
+    this.#runtimeHostBound = true;
   }
   private workspaceProjectBusy(project: string) {
     return (

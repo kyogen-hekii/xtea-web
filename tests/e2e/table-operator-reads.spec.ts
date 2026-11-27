@@ -391,7 +391,6 @@ test('public TableOperator continues after raw and replay rejections across star
   sessionWriter.fields = [];
   sessionWriter.columns = [];
   sessionWriter.filters = [];
-  const sessionWriterCommit = process.env.XTEA_S12_FORCE_HOST === '1' ? '' : 'instance.commit();';
   sessionWriter.scripts = [
     {
       id: 'session-write',
@@ -402,7 +401,6 @@ test('public TableOperator continues after raw and replay rejections across star
       text: `
         const result=session.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT") VALUES (3,30)').execute();
         instance.returnMap.put('SESSION_RESULT',result);
-        ${sessionWriterCommit}
       `,
     },
   ];
@@ -475,15 +473,13 @@ test('public TableOperator continues after raw and replay rejections across star
   expect(new Set(done.logs).size).toBe(3);
   expect(await reply()).toEqual(done);
   let receiptsBeforeSessionWrite: number | undefined;
-  if (process.env.XTEA_S12_FORCE_HOST === '1') {
-    const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
-    try {
-      receiptsBeforeSessionWrite = Number(
-        receiptsDb.prepare('SELECT COUNT(*) AS n FROM xtea_workspace_receipts').get()!.n,
-      );
-    } finally {
-      receiptsDb.close();
-    }
+  const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    receiptsBeforeSessionWrite = Number(
+      receiptsDb.prepare('SELECT COUNT(*) AS n FROM xtea_workspace_receipts').get()!.n,
+    );
+  } finally {
+    receiptsDb.close();
   }
   const sessionWriteDone = await start(sessionWriter.id);
   expect(sessionWriteDone).toMatchObject({
@@ -519,10 +515,7 @@ test('public TableOperator continues after raw and replay rejections across star
         business: db.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
         history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
         versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
-        receipts:
-          process.env.XTEA_S12_FORCE_HOST === '1'
-            ? db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all()
-            : [],
+        receipts: db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all(),
       };
     } finally {
       db.close();
@@ -577,43 +570,41 @@ test('public TableOperator continues after raw and replay rejections across star
   } finally {
     db.close();
   }
-  if (process.env.XTEA_S12_FORCE_HOST === '1') {
-    const triggerDb = new DatabaseSync(dbPath);
-    try {
-      triggerDb.exec('DROP TRIGGER broken_audit');
-      triggerDb.exec(`CREATE TRIGGER trigger_originated_write AFTER INSERT ON xtea_app_history
-        BEGIN UPDATE ${physical} SET "COUNT"=999 WHERE ID=1; END`);
-    } finally {
-      triggerDb.close();
-    }
-    const beforeTriggerWrite = workspaceEffects();
-    const triggerWrite = await start(f.child.id, {}, randomUUID());
-    expect(triggerWrite).toMatchObject({
-      status: 'failed',
-      commits: 0,
-      error: expect.stringContaining('not authorized'),
-    });
-    expect(workspaceEffects()).toEqual(beforeTriggerWrite);
-
-    const successDb = new DatabaseSync(dbPath);
-    try {
-      successDb.exec('DROP TRIGGER trigger_originated_write');
-      successDb.exec(
-        'CREATE TRIGGER successful_audit AFTER INSERT ON xtea_app_history BEGIN SELECT 1; END',
-      );
-    } finally {
-      successDb.close();
-    }
-    const beforeSuccessfulAppend = workspaceEffects();
-    const successfulAppend = await start(f.child.id, {}, randomUUID());
-    const afterSuccessfulAppend = workspaceEffects();
-    expect(successfulAppend).toMatchObject({
-      status: 'failed',
-      commits: 0,
-      error: expect.stringContaining('Unsupported workspace merge schema for xtea_app_history'),
-    });
-    expect(afterSuccessfulAppend).toEqual(beforeSuccessfulAppend);
+  const triggerDb = new DatabaseSync(dbPath);
+  try {
+    triggerDb.exec('DROP TRIGGER broken_audit');
+    triggerDb.exec(`CREATE TRIGGER trigger_originated_write AFTER INSERT ON xtea_app_history
+      BEGIN UPDATE ${physical} SET "COUNT"=999 WHERE ID=1; END`);
+  } finally {
+    triggerDb.close();
   }
+  const beforeTriggerWrite = workspaceEffects();
+  const triggerWrite = await start(f.child.id, {}, randomUUID());
+  expect(triggerWrite).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('not authorized'),
+  });
+  expect(workspaceEffects()).toEqual(beforeTriggerWrite);
+
+  const successDb = new DatabaseSync(dbPath);
+  try {
+    successDb.exec('DROP TRIGGER trigger_originated_write');
+    successDb.exec(
+      'CREATE TRIGGER successful_audit AFTER INSERT ON xtea_app_history BEGIN SELECT 1; END',
+    );
+  } finally {
+    successDb.close();
+  }
+  const beforeSuccessfulAppend = workspaceEffects();
+  const successfulAppend = await start(f.child.id, {}, randomUUID());
+  const afterSuccessfulAppend = workspaceEffects();
+  expect(successfulAppend).toMatchObject({
+    status: 'failed',
+    commits: 0,
+    error: expect.stringContaining('Unsupported workspace merge schema for xtea_app_history'),
+  });
+  expect(afterSuccessfulAppend).toEqual(beforeSuccessfulAppend);
 });
 
 test('definition-driven SQL TableOperator read gates browser workflow for differently named applications', async ({
