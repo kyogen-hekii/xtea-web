@@ -1180,11 +1180,7 @@ export function ScriptLauncher({
           )}
           {state?.status === 'completed' && (
             <p className="success-notice" role="status">
-              {state.aggregateSaved
-                ? '見出しと明細をまとめて保存しました。'
-                : state.result
-                  ? listChildMessage(state.result)
-                  : '処理が完了しました。'}
+              {state.result ? listChildMessage(state.result) : '処理が完了しました。'}
             </p>
           )}
           {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}

@@ -38,34 +38,52 @@ and the handoff report. These 51 failures are the current open set. The ledger
 and group file both contain 78 original open IDs; neither includes row 167, so
 no closure or assignment is inferred for it.
 
-Rows 381–382 are now closed. The accepted-save POST response for ON/imported
-was HTTP 200, `status: completed`, `result.RETURN_CODE: "20"`, and
-`aggregateSaved: true`; the temporary diagnostic build also carried the
-experimental `retainedAggregateSaved` marker. OFF/Web returned the same
-completed code-20 save with `aggregateSaved: true` and no retained marker. The
-`.success-notice` immediately rendered the expected
-`見出しと明細をまとめて保存しました。` text under a `.function-runtime` root;
-the owning component in this project XF310 path is `OrdinaryAggregateLauncher`,
-not the standalone `ScriptLauncher` terminal notice. A subsequent automatic
-`POST /execute/BinaryAggregate_BATCH/start` returned `completed` with
-`RETURN_CODE: "99"`; that non-save completion clears the parent's message
-before the delayed assertion. This proves the failure was a race with the
-follow-up run, not a missing accepted-save marker or wrong accepted-save text.
-The final code does not add the experimental public marker. The test now arms
-the accepted-save response and the same notice visibility check before the
-save click, then keeps the existing `toBeVisible()` and persistence assertions
-unchanged. After merging remote commit `a4eada30` (retained CHECK self-write
-handling), the full BYTEA file still passes 2/2 ON and 2/2 OFF, with 0 guard
-events and 0 invalid lines in either mode. The affected
-`application-frame-transactions.test.ts` passes 192/192. The override-free
-post-merge build reports 302 files and `extractionVerified: true`; the final
-post-merge check reports 0 errors and 19 warnings.
+Rows 381–382 are closed after a stable full flow in both modes. `ScriptLauncher`
+has been restored to the pre-`70f5cd20` completed-state fallback
+(`listChildMessage` or the generic completion text); the unconditional
+`aggregateSaved` notice there was unnecessary and changed OFF behavior.
+`aggregateSaved` is not workspace-only. This XF310 notice is owned by the
+parent `OrdinaryAggregateLauncher` (`.function-runtime`), whose successful
+`onFinished` branch increments `generation`, keeps `aggregateKey` selected,
+and sets the success message. The child key includes `generation`, so this
+remounts the `ScriptLauncher`; its `autoStart` effect then posts a new
+`/execute/BinaryAggregate_BATCH/start` with the same key parameters and a new
+request ID. This is intentional, not a duplicate React effect: the same
+retained invocation/reopen flow exists in the original R20 implementation and
+is expected by `field-state.spec.ts:684–691` and
+`aggregate-review.spec.ts:236`.
 
-Final unchanged BYTEA assertions: **2/2 ON, 2/2 OFF**, each with
-`--workers=1`; per-run guard recorder: **0 events, 0 invalid lines**. Trace
-logs: `.orchestration/s12e-retained/notice-followup-on-imported.log` and
-`notice-followup-off-web.log`; final runs:
-`bytea-notice-final-on.log` and `bytea-notice-final-off.log`.
+The capture proves that request sequence for ON/imported and OFF/Web. The
+accepted-save reply is HTTP 200, `status: completed`, `RETURN_CODE: "20"`,
+`aggregateSaved: true`, `commits: 1`. The subsequent `/start` has the same
+`TENANT`/`CODE` parameters and a new request ID; it returns HTTP 200 with
+`status: waiting` and a pending aggregate whose header is `accepted` and whose
+BYTEA payloads are present. After that request is processed and `settled(page)`
+returns, the editor is visible and the parent success notice remains visible.
+The earlier code-99 restart was a test-fixture error, not a product lifecycle
+failure: the new `ScriptExecution` had no `headerInitial` variant, but the
+`header-bytes` BR rule assumed byte 1 from the prior invocation and rejected
+the saved byte-75 payload (`header current/old cast: 75/true/true/undefined`),
+which cleared the parent's message. The test now seeds the binary baseline
+once per invocation for both header and detail rules while preserving the
+old/current, chooser-object identity, exact-four checkpoint, rejected-save
+equality, and no-data-effect assertions. It keeps the original immediate
+notice assertion ordering, then additionally asserts the notice after the
+newly opened editor settles. No public marker or product lifecycle change was
+added.
+
+Final `native-binary-aggregate.spec.ts`: **2/2 ON, 2/2 OFF** with
+`--workers=1`; guard recorder **0 events, 0 invalid lines** in each mode.
+`ScriptLauncher-runtime-scope.test.tsx` OFF: **19/19**. The exact forced-ON
+`createApp` hook was removed before final build/commit; no `start.ts` override
+exists. The compatible remote advance `ec6e494c` was merged; its affected
+`application-frame-transactions.test.ts` passes **193/193**. Override-free
+build: complete in 1826ms, 302 files, extractionVerified true. `npm run check`:
+all 1632 files correctly formatted; 0 errors and 19 warnings in 1566 files.
+`git diff --check` passes. Diagnostic traces are under
+`.orchestration/s12e-retained/notice-cause-final-on.log` and
+`notice-cause-final-off.log`; final full cases are in
+`notice-final-full-on.log` and `notice-final-full-off.log`.
 
 Rows 280–281 remain closed on their unchanged assertions at merged tip
 `d16e8346`; focused continuation ON passed 2/2, and both target cases pass in
@@ -483,7 +501,7 @@ unchanged.
 
 | Change | Consumer | Test/evidence |
 | --- | --- | --- |
-| Synchronize the accepted-save BYTEA notice assertion with the accepted reply and transient rendered notice. | `OrdinaryAggregateLauncher` owns the `.success-notice` in this XF310 flow; its completion handler automatically starts the next execution, whose code-99 completion clears the message. The E2E now arms the response and visibility wait before the unchanged assertion. | Full `native-binary-aggregate.spec.ts`: 2/2 forced ON and 2/2 OFF after remote retained-CHECK merge; guard recorder 0 events / 0 invalid lines in each run. Selected direct-consumer suites: 95/95. `application-frame-transactions.test.ts`: 192/192; override-free post-merge build/check pass. No product code or public presentation field changed. |
+| Restore the pre-70f5 completed-state fallback in `ScriptLauncher`; keep the XF310 aggregate notice stable through its intended retained restart. | Standalone `ScriptLauncher` no longer branches unconditionally on `aggregateSaved` (which also exists in OFF mode). In the XF310 E2E, `OrdinaryAggregateLauncher.onFinished` retains the key and increments the generation; the keyed child remounts and `autoStart` posts the next invocation. | `native-binary-aggregate.spec.ts` preserves the original immediate notice assertion, then checks the notice after the reopened editor settles: 2/2 ON and 2/2 OFF, guard 0/0 each. `ScriptLauncher-runtime-scope.test.tsx`: 19/19 OFF. `application-frame-transactions.test.ts`: 193/193 after remote `ec6e494c`. No public notice field or product lifecycle change. |
 | Superseded: raw-value fingerprint and offered-key re-evaluation designs for retained CHECK. | The current correction follows pinned Driver behavior: after CHECK owner writes, preserve the server-held offered rows and drafts; refresh only live revision tokens and the aggregate membership baseline. No selection simulation or read-rule replay is used. | The previous evaluator was removed after verifying XF310 CHECK→SAVE retains the existing table rows. See the current source-backed record below. |
 | QueryPage review item — unconfirmed / escalated, not closed. | The first-party `ReferencePicker` path dispatches `reference`; `WorkspaceExecution.queryPage` returns its registered `reference.page(query)` before the `#queryDispatch` / `deferAuto` path. `RuntimePresentationService.workspaceQuery` permits `referenceId` only for XF200. Non-reference `FunctionPrompt` searches use `/reply` with `selectionQuery`. | The one-row browser probe reached a one-record `/query` response and a visible reference option, then observed a reply carrying `selection` before its manual-click assertion. The setup did not establish the reply's source. The incomplete regression was removed per user triage; latest review omitted this item. It remains unconfirmed/escalated, with no production change or assigned-row closure. |
 | Follow pinned Driver XF310 CHECK→SAVE behavior for owner self-writes, preserving the already offered rows and draft. | AggregateFrame.rebaseCheckOwnerState refreshes the live header and original offered-row revision tokens without replacing aggregate values, then updates only the existing membership baseline using the original header context. assertAggregateFresh remains before guest rules. The duplicate selected-key evaluator and raw candidate-key equality check are removed; there is no filter, reference-chain, REFLECT, or read-rule replay. Limitation: aggregateMembership hashes SQL candidates and referenced-table rows, not virtual or side-effecting AR/BR/BU outcomes. | Pinned XeadDriver source SHA 6c077773b74c6d7dbcc253835cf8d347e4ffb1ef: XF310.java:102–107 dispatches CHECK to checkErrorsToUpdate(true,true); 470–476 performs the initial detail selection; 1479–1597 populates the current table rows (this selection routine has no CHECK/SAVE call site); 1598–1668 validates the current table rows and reports CHECK success; 1681–1723 processes only explicit removals and rows still in jTableMain; 8768–8827 puts key and update-counter predicates in generated UPDATE. The self-membership matrix preserves hidden rows, original offers and drafts across owner filter/reference writes. External writers before CHECK are rejected by pre-rule assertAggregateFresh; writers before CHECK and during a suspended child are rejected by workspace checkpoint conflicts. Focused 47 passed; containing 192 passed; seven direct storage consumers 311 passed. ON/OFF builds reported extractionVerified=true. Browser ON option-dialog 2/2 passed; the ON check-list case still fails in its nested TableEvaluator boundary assertion (`atomic boundary lost` at tests/fixtures/check-list-retained.ts:44) before the expected nested checklist. This fixture/runtime path is unchanged by the selection correction and needs separate diagnosis; OFF check-list plus option-dialog 3/3 passed. The specified recorder preload observed zero owner-close events in both modes. |

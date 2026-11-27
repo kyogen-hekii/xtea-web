@@ -53,12 +53,20 @@ for (const imported of [false, true])
       attributes: {},
       text: `
     const value=${header.id}_PAYLOAD.getValue();
-    if(value[0]===1) instance.setVariant('headerInitial',value);
-    else {
+    const headerInitialByte=instance.getVariant('headerInitialByte');
+    const headerSeen=instance.getVariant('headerSeen');
+    if(!headerSeen) {
+      instance.setVariant('headerInitial',value);
+      instance.setVariant('headerInitialByte',value[0]);
+      instance.setVariant('headerSeen',true);
+      instance.setVariant('hc',0);
+    } else if(value[0]===Number(headerInitialByte)) {
+      instance.setVariant('headerInitial',value);
+    } else {
       let oldFailed=false,changeFailed=false;
       try { ${header.id}_PAYLOAD.getOldValue(); } catch(e) { oldFailed=true; }
       try { ${header.id}_PAYLOAD.isValueChanged(); } catch(e) { changeFailed=true; }
-      if(value[0]!==75 || !oldFailed || !changeFailed || instance.getVariant('headerInitial')[0]!==1)throw Error('header current/old cast: '+value[0]+'/'+oldFailed+'/'+changeFailed+'/'+instance.getVariant('headerInitial')[0]);
+      if(value[0]!==75 || !oldFailed || !changeFailed || Number(instance.getVariant('headerInitial')[0])!==Number(headerInitialByte))throw Error('header current/old cast: '+value[0]+'/'+oldFailed+'/'+changeFailed+'/'+instance.getVariant('headerInitial')[0]);
       const n=Number(instance.getVariant('hc')||0)+1, last=instance.getVariant('hv');
       if((n===2 || n===4) && value!==last)throw Error('header replaced without a chooser');
       if(n===3 && value===last)throw Error('header chooser did not replace object');
@@ -74,8 +82,14 @@ for (const imported of [false, true])
       attributes: {},
       text: `
     const field=${detail.id}_PAYLOAD, value=field.getValue(), old=field.getOldValue();
-    if(value.getInternalValue()[0]!==2) {
-      if(old.getInternalValue()[0]!==2 || value.getInternalValue()[0]!==75 || !field.isValueChanged())throw Error('detail current/old');
+    const detailInitialByte=instance.getVariant('detailInitialByte');
+    const detailSeen=instance.getVariant('detailSeen');
+    if(!detailSeen) {
+      instance.setVariant('detailInitialByte',value.getInternalValue()[0]);
+      instance.setVariant('detailSeen',true);
+      instance.setVariant('dc',0);
+    } else if(value.getInternalValue()[0]!==Number(detailInitialByte)) {
+      if(old.getInternalValue()[0]!==Number(detailInitialByte) || value.getInternalValue()[0]!==75 || !field.isValueChanged())throw Error('detail current/old');
       if(value.getType()!=='bin')throw Error('detail companion');
       const n=Number(instance.getVariant('dc')||0)+1, last=instance.getVariant('dv');
       if((n===2 || n===4) && value!==last)throw Error('detail replaced without a chooser');
@@ -253,17 +267,15 @@ for (const imported of [false, true])
     await expect(editor.getByLabel('見出し添付の状態', { exact: true })).toHaveText('設定済み');
     await expect(row.getByLabel('行添付の状態', { exact: true })).toHaveText('設定済み');
     await editor.getByLabel('プロジェクト名', { exact: true }).fill('accepted');
-    const acceptedSave = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        /\/runs\/[^/]+\/reply$/.test(response.url()) &&
-        response.request().postDataJSON().action === 'save',
-    );
-    const successNotice = page.getByRole('status').filter({ hasText: 'まとめて保存しました' });
-    const noticeVisible = successNotice.waitFor({ state: 'visible' });
     await editor.getByRole('button', { name: 'まとめて保存', exact: true }).click();
-    await Promise.all([acceptedSave, noticeVisible]);
-    await expect(successNotice).toBeVisible();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
+    ).toBeVisible();
+    await settled(page);
+    await expect(editor).toBeVisible();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'まとめて保存しました' }),
+    ).toBeVisible();
     const after = openDatabase(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {
       for (const table of [header, detail]) {
