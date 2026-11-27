@@ -637,6 +637,10 @@ export type RetainedAggregateAction =
       source?: string;
       input: () => { aggregate: AggregateWrite; rowIndex: number };
     }
+  | {
+      kind: 'stage-removal';
+      input: () => { aggregate: AggregateWrite; rowIndex: number };
+    }
   | { kind: 'exit' }
   | { kind: 'menu' }
   | { kind: 'after-veto'; operation: string };
@@ -2809,7 +2813,7 @@ export class BorrowedXf000Execution {
                 ? 'UPDATE'
                 : action.kind === 'check'
                   ? 'CHECK'
-                  : action.kind === 'remove'
+                  : action.kind === 'remove' || action.kind === 'stage-removal'
                     ? 'REMOVE_ROW'
                     : action.kind === 'reload'
                       ? 'RELOAD'
@@ -2830,7 +2834,7 @@ export class BorrowedXf000Execution {
               return { kind: 'reloaded', offer: aggregate.restore() };
             }
             const result =
-              action.kind === 'remove' || action.kind === 'check'
+              action.kind === 'remove' || action.kind === 'stage-removal' || action.kind === 'check'
                 ? await this.#retainedRemove(
                     bound,
                     fn,
@@ -2881,7 +2885,8 @@ export class BorrowedXf000Execution {
     isClosing: () => boolean,
     action: Exclude<
       RetainedAggregateAction,
-      RetainedAggregateEdit | { kind: 'remove' | 'check' | 'reload' | 'after-veto' }
+      | RetainedAggregateEdit
+      | { kind: 'remove' | 'stage-removal' | 'check' | 'reload' | 'after-veto' }
     >,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
@@ -3107,7 +3112,7 @@ export class BorrowedXf000Execution {
     projection: RegisteredOfferProjection,
     receiver: OwnerClose,
     isClosing: () => boolean,
-    action: Extract<RetainedAggregateAction, { kind: 'remove' | 'check' }>,
+    action: Extract<RetainedAggregateAction, { kind: 'remove' | 'stage-removal' | 'check' }>,
   ): Promise<RetainedAggregateActionResult> {
     const { db, rules, functionId } = frame;
     const authorize = () => {
@@ -3132,16 +3137,18 @@ export class BorrowedXf000Execution {
     const { parameters } = maps();
     const { document, coordinator } = this.#options;
     const operations = aggregateOperations(document, fn, parameters);
+    const removalButtons = aggregateButtons(document, fn, parameters).filter(
+      (button) => button.action === 'REMOVE_ROW' && button.enabled,
+    );
     if (action.kind === 'check' && !operations.check)
       return { kind: 'refused', error: new StorageError('CHECK は無効です。', 422) };
     if (
-      action.kind === 'remove' &&
+      (action.kind === 'remove' || action.kind === 'stage-removal') &&
       (!operations.remove ||
-        (action.source !== undefined &&
-          !aggregateButtons(document, fn, parameters).some(
-            (button) =>
-              button.id === action.source && button.action === 'REMOVE_ROW' && button.enabled,
-          )))
+        (action.kind === 'stage-removal'
+          ? removalButtons.length > 0
+          : action.source !== undefined &&
+            !removalButtons.some((button) => button.id === action.source)))
     )
       return {
         kind: 'refused',
@@ -3244,11 +3251,11 @@ export class BorrowedXf000Execution {
       };
     };
     try {
-      if (action.kind === 'remove') {
+      if (action.kind === 'remove' || action.kind === 'stage-removal') {
         const { aggregate, rowIndex } = structuredClone(action.input());
         authorize();
         const prepared = await frame.prepareRetainedRemoval(aggregate, rowIndex, fault);
-        if (action.source === undefined && !prepared.diagnostic) {
+        if (action.kind === 'stage-removal' && !prepared.diagnostic) {
           const { input } = prepared.approve(false);
           return {
             kind: 'removal',
