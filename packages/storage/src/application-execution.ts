@@ -165,8 +165,7 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
-import { getNextNumber, setNextNumber } from './application-numbering';
-import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
+import { numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
   isTransactionCheckpointProhibited,
@@ -6566,28 +6565,17 @@ export class BorrowedXf000Execution {
               throw error;
             }
           }
-          if (name === 'getNextNumber' && this.#options.getNextNumber) {
-            return wire(
-              this.#manual(frame, (view) => {
-                authorizeConnection(view);
-                return hasNumberingPreview(view)
-                  ? getNextNumber(view, document, args[0])
-                  : this.#options.getNextNumber!(args[0]);
-              }),
-            );
-          }
           if (!sessionMethods.includes(name)) throw unportedBorrow(name);
           const began = Date.now();
           try {
             const result = this.#manual(frame, (view) => {
               authorizeConnection(view);
-              if (name === 'getNextNumber' && this.#options.sessionNumbers)
-                return this.#options.sessionNumbers.getNextNumber(args[0]);
-              if (name === 'setNextNumber' && this.#options.sessionNumbers)
-                return hasNumberingPreview(view)
-                  ? setNextNumber(view, document, args[0], args[1])
-                  : this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
-              return sessionApi(view, document)[name]!(...args);
+              const numbers = {
+                ...this.#options.sessionNumbers,
+                getNextNumber:
+                  this.#options.getNextNumber ?? this.#options.sessionNumbers?.getNextNumber,
+              };
+              return sessionApi(view, document, undefined, undefined, numbers)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
             return wire(result);

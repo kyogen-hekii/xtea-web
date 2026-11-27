@@ -1443,53 +1443,107 @@ test('native numbers are visible before BC, parent/composite scoped, hidden, ret
   }
 });
 
-test('retained CHECK child may reset its active numbering preview', async () => {
-  const f = setup(false, 2, true);
-  const numbers = numberingFixture('ChildPreview').numbers;
-  f.document.tables.push(numbers);
-  f.document.attributes.NumberingTable = numbers.id;
-  f.document.functions.push(newFunction('ChildPreviewControl', numbers, 'XF200'));
-  const child = newFunction('ChildPreviewNumber', f.header, 'XF000');
-  child.table = '';
-  child.scripts = [
-    script(
-      'number',
-      'execute',
-      '',
-      "var next=session.getNextNumber('PLAIN');if(next!=='N001')throw Error('number preview mismatch: '+next);session.setNextNumber('PLAIN',42);var reset=session.getNextNumber('PLAIN');if(reset!=='N042')throw Error('number reset preview mismatch: '+reset);",
-    ),
-  ];
-  f.document.functions.push(child);
-  f.header.scripts.push(
-    script(
-      'preview-number',
-      'BU',
-      'AS()',
-      `if (${f.header.id}_TITLE.value==='checked') instance.callFunction('${child.id}');`,
-    ),
-  );
-  const revision = f.apply();
-  f.store.writeApplicationRecord(f.id, 'ChildPreviewControl', 'create', {
-    definitionRevision: revision,
-    values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
-  });
-  const journal = new DatabaseSync(join(f.store.root, f.id, 'data.sqlite3.numbers'), {
-    readOnly: true,
-  });
-  const journalEvents = () => Number(journal.prepare('SELECT count(*) AS n FROM events').get()!.n);
-  try {
-    const before = journalEvents();
-    const initial = await f.start();
-    const request = input(initial);
-    request.header = { TITLE: 'checked' };
-    const checked = await f.reply(initial, { action: 'check', aggregate: request });
-    expect(checked.status, checked.error).toBe('waiting');
-    expect(dialog(checked).message).toContain('まだ保存');
-    expect(journalEvents()).toBe(before);
-  } finally {
-    journal.close();
-  }
-});
+test.each(['direct', 'child'] as const)(
+  'RV-05 %s rule previews get/set only during retained CHECK',
+  async (caller) => {
+    const f = setup(false, 2, true);
+    const numbers = numberingFixture('ChildPreview').numbers;
+    f.document.tables.push(numbers);
+    f.document.attributes.NumberingTable = numbers.id;
+    f.document.functions.push(newFunction('ChildPreviewControl', numbers, 'XF200'));
+    const child = newFunction('ChildPreviewNumber', f.header, 'XF000');
+    child.table = '';
+    const numbering =
+      "var next=session.getNextNumber('PLAIN');if(next!=='N001')throw Error('number preview mismatch: '+next);session.setNextNumber('PLAIN',42);var reset=session.getNextNumber('PLAIN');if(reset!=='N042')throw Error('number reset preview mismatch: '+reset);";
+    child.scripts = [script('number', 'execute', '', numbering)];
+    f.document.functions.push(child);
+    f.header.scripts.push(
+      script(
+        'preview-number',
+        'BU',
+        'AS()',
+        `if (${f.header.id}_TITLE.value==='checked') { ${caller === 'direct' ? numbering : `instance.callFunction('${child.id}');if(instance.returnMap.get('RETURN_CODE')!=='00')throw Error('number child did not complete');`} }`,
+      ),
+    );
+    const revision = f.apply();
+    f.store.writeApplicationRecord(f.id, 'ChildPreviewControl', 'create', {
+      definitionRevision: revision,
+      values: { IDNUMBER: 'PLAIN', NRCURRENT: '1', NRNUMDIGIT: '3', TXPREFIX: 'N', FGWITHCD: 'F' },
+    });
+    const journal = new DatabaseSync(join(f.store.root, f.id, 'data.sqlite3.numbers'), {
+      readOnly: true,
+    });
+    const events = () => journal.prepare('SELECT * FROM events ORDER BY sequence').all();
+    const counter = () => {
+      using db = openDatabase(join(f.store.root, f.id, 'data.sqlite3'), true);
+      return db
+        .prepare(
+          'SELECT NRCURRENT, UPDCOUNTER FROM ' +
+            quote(physicalTable(db, f.document.id, numbers.id)),
+        )
+        .get();
+    };
+    try {
+      const before = events();
+      const original = counter();
+      const business = f.raw();
+      expect(original).toEqual({ NRCURRENT: 1, UPDCOUNTER: 0 });
+      const check = async () => {
+        const initial = await f.start();
+        const request = input(initial);
+        request.header = { TITLE: 'checked' };
+        const checked = await f.reply(initial, { action: 'check', aggregate: request });
+        expect(dialog(checked).message).toContain('まだ保存');
+        expect(counter()).toEqual(original);
+        expect(events()).toEqual(before);
+        expect(f.raw()).toEqual(business);
+        return checked;
+      };
+      const closed = await f.reply(await check(), { cancel: true });
+      expect(closed.status, closed.error).toBe('completed');
+      expect(counter()).toEqual(original);
+      expect(events()).toEqual(before);
+      expect(f.raw()).toEqual(business);
+      const checked = await check();
+      const draft = dialog(checked).input ?? input(checked);
+      const saved = await f.reply(checked, {
+        action: 'save',
+        aggregate: { ...draft, header: { TITLE: 'checked' } },
+      });
+      expect(saved.status, saved.error).toBe('completed');
+      expect(saved.result?.RETURN_CODE).toBe('20');
+      expect(counter()).toEqual({ NRCURRENT: 43, UPDCOUNTER: 3 });
+      const entries = events();
+      expect(entries.slice(0, before.length)).toEqual(before);
+      expect(
+        entries.slice(before.length).map(({ before_state, after_state }) =>
+          [before_state, after_state].map((state) => {
+            const parsed = JSON.parse(String(state));
+            return [parsed.NRCURRENT, parsed.UPDCOUNTER];
+          }),
+        ),
+      ).toEqual([
+        [
+          ['1', '0'],
+          ['2', '1'],
+        ],
+        [
+          ['2', '1'],
+          ['42', '2'],
+        ],
+        [
+          ['42', '2'],
+          ['43', '3'],
+        ],
+      ]);
+      expect(f.raw().header).toEqual(
+        expect.arrayContaining([expect.objectContaining({ TITLE: 'checked' })]),
+      );
+    } finally {
+      journal.close();
+    }
+  },
+);
 
 test('retained CHECK child XF000 previews numbering locally; the actual save consumes it once', async () => {
   const f = setup(false, 2, true);

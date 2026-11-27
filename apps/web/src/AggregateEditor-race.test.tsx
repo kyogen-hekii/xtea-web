@@ -176,69 +176,97 @@ test('lost switched removal approval can only resend the same answer', async () 
   );
 });
 
-test('undo restores a staged retained delete without another removal request', async () => {
-  const f = runtimeRestoredPromptFixture();
-  f.edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove' });
-  const key = { ...f.key, SKU: 'A', EDITION: '1' };
-  const row = {
-    key,
-    revision: 'row',
-    values: { [f.detail.id + '.LABEL']: 'staged row' },
-  };
-  const snapshot: AppAggregate = {
-    header: { key: f.key, revision: 'header', values: { [f.header.id + '.TITLE']: 'before' } },
-    detailId: f.edit.details[0]!.id,
-    rows: [row],
-    revision: 'a'.repeat(64),
-    definitionRevision: 1,
-    frameId: 'frame',
-    directWrite: true,
-  };
-  const dialog = {
-    kind: 'aggregate',
-    functionId: f.edit.id,
-    title: f.edit.name,
-    message: '',
-    options: [],
-    fields: [],
-    snapshot,
-    input: {
+test.each(['legacy', 'restored legacy draft', 'approval unavailable', 'approved'] as const)(
+  'retained REMOVE_ROW %s: only approved removals disappear',
+  async (mode) => {
+    const f = runtimeRestoredPromptFixture();
+    f.edit.buttons.push({ action: 'REMOVE_ROW', caption: 'Remove' });
+    const key = { ...f.key, SKU: 'A', EDITION: '1' };
+    const row = {
+      key,
+      revision: 'row',
+      values: { [f.detail.id + '.LABEL']: 'staged row' },
+    };
+    const snapshot: AppAggregate = {
+      header: { key: f.key, revision: 'header', values: { [f.header.id + '.TITLE']: 'before' } },
+      detailId: f.edit.details[0]!.id,
+      rows: [row],
+      revision: 'a'.repeat(64),
       definitionRevision: 1,
-      key: f.key,
-      revision: snapshot.revision,
-      header: { TITLE: 'before' },
-      rows: [{ operation: 'delete', values: { LABEL: 'staged row' }, key, revision: 'row' }],
-    } satisfies AggregateWrite,
-    previews: {},
-    choices: { header: {}, details: {} },
-  } satisfies AggregateDialog;
-  const remove = vi.fn();
-  const retained = {
-    dialog,
-    busy: false,
-    submit: vi.fn(),
-    delete: vi.fn(),
-    remove,
-    removeAfterVeto: vi.fn(),
-    reload: vi.fn(),
-    close: vi.fn(),
-    addition: vi.fn(async () => undefined),
-    prompt: vi.fn(),
-    preview: vi.fn(async () => undefined),
-  };
-  const view = render(
-    <AggregateEditor
-      id="project"
-      document={f.document}
-      fn={f.edit}
-      headerKey={f.key}
-      retained={retained}
-    />,
-  );
-  fireEvent.click(await view.findByRole('button', { name: '削除を取り消す' }));
-  await view.findByRole('button', { name: '行を削除' });
-  expect(remove).not.toHaveBeenCalled();
-});
+      frameId: 'frame',
+      directWrite: true,
+    };
+    const dialog = {
+      kind: 'aggregate',
+      functionId: f.edit.id,
+      title: f.edit.name,
+      message: '',
+      options: [],
+      fields: [],
+      snapshot,
+      buttons: [{ id: 'remove', action: 'REMOVE_ROW', caption: 'Remove', enabled: true }],
+      removalApproval: mode === 'approval unavailable' || mode === 'approved' ? true : undefined,
+      input: {
+        definitionRevision: 1,
+        key: f.key,
+        revision: snapshot.revision,
+        header: { TITLE: 'before' },
+        rows: [
+          {
+            operation:
+              mode === 'approved' || mode === 'restored legacy draft' ? 'delete' : 'update',
+            values: { LABEL: 'staged row' },
+            key,
+            revision: 'row',
+          },
+        ],
+      } satisfies AggregateWrite,
+      previews: {},
+      choices: { header: {}, details: {} },
+    } satisfies AggregateDialog;
+    const remove = vi.fn();
+    const retained = {
+      dialog,
+      busy: false,
+      submit: vi.fn(),
+      delete: vi.fn(),
+      remove: mode === 'approved' || mode === 'restored legacy draft' ? remove : undefined,
+      removeAfterVeto: vi.fn(),
+      reload: vi.fn(),
+      close: vi.fn(),
+      addition: vi.fn(async () => undefined),
+      prompt: vi.fn(),
+      preview: vi.fn(async () => undefined),
+    };
+    const view = render(
+      <AggregateEditor
+        id="project"
+        document={f.document}
+        fn={f.edit}
+        headerKey={f.key}
+        retained={retained}
+      />,
+    );
+    if (mode === 'approved') {
+      expect(view.queryByRole('region', { name: '明細行 1' })).toBeNull();
+    } else {
+      if (mode !== 'restored legacy draft')
+        fireEvent.click(await view.findByRole('button', { name: '行を削除' }));
+      expect(view.getByRole('region', { name: '明細行 1' }).textContent).toContain('削除予定');
+      fireEvent.click(view.getByRole('button', { name: '削除を取り消す' }));
+      await view.findByRole('button', { name: '行を削除' });
+      fireEvent.click(view.getByRole('button', { name: /^まとめて保存$/ }));
+      expect(retained.submit).toHaveBeenCalledOnce();
+      expect(retained.submit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rows: [expect.objectContaining({ operation: 'update', key })],
+        }),
+        false,
+      );
+    }
+    expect(remove).not.toHaveBeenCalled();
+  },
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;

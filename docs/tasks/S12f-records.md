@@ -58,3 +58,14 @@ Read the gate marker before testing. Local logs and exact selector results are u
 | `npm run check` after override removal | Passed (0 errors, 19 warnings) | — |
 
 Zero ordinary-path hits. Each containing run's four hits are two intentional `retained CHECK child` refusals and two Session TableOperator projection probes in `application-frame-transactions.test.ts`. The consumer hits are four Session TableOperator projection probes in `application-aggregate-review.test.ts`.
+
+## Fix round (base `153fd473`)
+
+| Finding | Fix and direct consumer | Tests | Result |
+| --- | --- | --- | --- |
+| RV-01 | Gate retained row hiding on an actual approval path, not an authored button. Keep component staging/undo and directly approved removal distinct. Consumers: ScriptLauncher retained XF310 and direct aggregate editors. | `AggregateEditor-race.test.tsx`: staging and restored draft → undo → SAVE with an offered `REMOVE_ROW`, also actual approval vs missing callback. `workspace-requests.test.tsx`; `aggregate-review.spec.ts`: child draft undo and borrowed approval. | Fixed. Unit cases and OFF retained child browser undo passed. Borrowed definition-button No/closing No passed both modes; pre-existing row-action fixture mismatch below. |
+| RV-05 | Decide in `sessionApi` for both methods. The current view's preview outranks explicit or view-bound independent callbacks. Consumers: XF000 bridge, borrowed RuleExecution, aggregate CHECK and independent numbering. | `application-aggregate-numbering-delete.test.ts`: direct BU and XF000 child perform get → set → get; verify the public counter and full journal at CHECK/cancel and the exact three transitions after SAVE. Consumer numbering, borrowed list and SQLite workspace units; existing numbered IMAGE browser case. | Fixed. Unit cases and numbered IMAGE browser passed ON/OFF. Outside preview, independent numbering still follows `Session.java:1980–2025`. |
+
+Verification: 24 focused ON; final containing evidence 197 ON and 197 OFF (184 storage and 13 Web each; the Web file was rerun after extending the restored-draft case); 149 direct consumers OFF. Build and `npm run check` passed (19 warnings, 0 errors). Browser: 3/5 ON, 4/6 OFF. No guard recorder hits in any stage.
+
+Browser blocker outside RV-01: the injected `11a borrowed REMOVE_ROW: Yes` / `Escape` cases time out in both modes waiting for `submitted`, before row hiding is evaluated. The trace confirms the source-less row request reached the fixture. `153fd473` already returns a staged removal directly for `action.source === undefined && !prepared.diagnostic` instead of emitting approval; the fixture awaits an approval before signaling `submitted`. This branch and the browser assertions were left unchanged. Logs: `.scratch/s12f-records/fix-*`.
