@@ -282,6 +282,25 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
     definitionRevision: 1,
   };
   const workspace = testApplicationWorkspacePort(db, identity);
+  // These peer-write probes use a single-pager test port, unlike the real
+  // workspace. When the fixture replaces its clean pager while parked,
+  // recreate the cancellation savepoints that still belong to that turn.
+  const pagerScopes: string[] = [];
+  if (external || externalSecond) {
+    Object.assign(db, {
+      scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
+        if (operation !== 'savepoint' && pagerScopes.at(-1) !== name)
+          throw new Error('Fixture scope order changed');
+        db.exec(
+          (operation === 'rollback-to' ? 'ROLLBACK TO' : operation.toUpperCase()) +
+            ' ' +
+            quote(name),
+        );
+        if (operation === 'savepoint') pagerScopes.push(name);
+        if (operation === 'release') pagerScopes.pop();
+      },
+    });
+  }
   const rewinds: { before: ReturnType<typeof read>; after: ReturnType<typeof read> }[] = [];
   const tx = new ApplicationTransactionCoordinator(
     {
@@ -289,7 +308,13 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
       rewind: (use) => {
         const before = read(db);
         const result = workspace.port.rewind(use);
+        if (result.kind === 'borrowed') pagerScopes.length = 0;
         rewinds.push({ before, after: read(db) });
+        return result;
+      },
+      rebase: (request) => {
+        const result = workspace.port.rebase(request);
+        if (result.kind === 'borrowed') pagerScopes.length = 0;
         return result;
       },
     },
@@ -584,6 +609,7 @@ export function borrowedRemovalFixture(scenario: RemovalScenario, imported = fal
         }
       } finally {
         db.exec('BEGIN IMMEDIATE');
+        for (const name of pagerScopes) db.exec('SAVEPOINT ' + quote(name));
       }
     },
     async dispose() {

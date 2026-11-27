@@ -440,6 +440,7 @@ test('11a RV-03 an external detail write during approval still refuses Yes', asy
     expect(changed.rows[1]!.LABEL).toBe('external SQL');
     expect(changed.versions).toContainEqual(expect.objectContaining({ token: 'external-token' }));
     const end = await f.run.replyRemovalApproval(reply);
+    if (end.kind === 'failed') throw end.error;
     expect(end.kind).toBe('returned');
     expect(f.rowResult()).toMatchObject({
       queued: 0,

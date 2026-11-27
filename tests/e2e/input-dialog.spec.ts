@@ -205,10 +205,11 @@ test('nested prompt cancellation/restoration uses retained parent fields and tru
   page,
 }) => {
   const f = await prepare(page, inputPromptFixture('AnotherPrompt'));
-  await page.request.post(f.base + '/execute/AnotherPrompt_EDIT/records', {
-    headers: recordSeedHeaders(),
+  const seed = await page.request.post(f.base + '/execute/AnotherPrompt_EDIT/records', {
+    headers: recordSeedHeaders({ 'X-Xtea-Tab': crypto.randomUUID() }),
     data: { definitionRevision: 1, values: { ID: '1', TITLE: 'Chosen' } },
   });
+  expect(seed.ok(), await seed.text()).toBe(true);
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const parent = page.getByRole('dialog', { name: 'Parent input', exact: true });
   await parent.getByLabel('Code', { exact: true }).fill('parent draft');

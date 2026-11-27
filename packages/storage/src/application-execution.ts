@@ -1900,6 +1900,8 @@ export class BorrowedXf000Execution {
   readonly #aggregatePreviewOwners = new Set<TransactionOwner>();
   #evaluatorChildDepth = 0;
   #evaluatorReportPreviewDepth = 0;
+  #sublistValidationDepth = 0;
+  readonly #parkedHeaderReads = new WeakSet<TransactionOwner>();
 
   async #auxiliaryDialog(
     frame: BorrowedFrame,
@@ -2043,6 +2045,7 @@ export class BorrowedXf000Execution {
         settleExchange(true);
         dialog.message =
           '候補の呼出を終了しました: ' + (error instanceof Error ? error.message : String(error));
+        dialog.messageSeverity = 'error';
       }
     }
   }
@@ -2050,6 +2053,7 @@ export class BorrowedXf000Execution {
   #openCancellationScope(frame: BorrowedFrame, purpose: string) {
     const { coordinator } = this.#options;
     const timerSnapshot = this.#captureTimerWrites(frame);
+    const preserveHeaderRead = () => this.#parkedHeaderReads.has(frame.owner);
     let opened: ReturnType<typeof coordinator.openScope>;
     try {
       opened = coordinator.openScope(frame.owner, (view) => {
@@ -2080,7 +2084,9 @@ export class BorrowedXf000Execution {
             } else view.exec('ROLLBACK TO ' + name + '; RELEASE ' + name);
             this.#settleTimerWriteSnapshot(timerSnapshot, true);
           },
-          abortOnRetire: true,
+          get abortOnRetire() {
+            return purpose !== 'root_execution' || !preserveHeaderRead() ? true : undefined;
+          },
         };
       });
     } catch (error) {
@@ -2943,6 +2949,10 @@ export class BorrowedXf000Execution {
       authorize();
     };
     const commit = async () => {
+      // A retained DELETE reached from an atomic Evaluator write belongs to
+      // that operation. The outer scope either discards the CHECK or publishes
+      // the complete write; this child cannot publish only its own prefix.
+      if (action.kind === 'delete' && this.#evaluatorChildDepth) return;
       await this.#commit(bound, { kind: 'native-automatic', decision: 'commit' });
       authorize();
     };
@@ -4130,7 +4140,7 @@ export class BorrowedXf000Execution {
           }
           if (!(error instanceof StorageError) || error.status !== 422) throw error;
           if (invocation.isClosing) break; // No AC/AU/AD tail reached.
-          project(() => invocation.revealError(error.field));
+          if (action === 'save') project(() => invocation.revealError(error.field));
           message = error.message;
           continue;
         }
@@ -4604,6 +4614,10 @@ export class BorrowedXf000Execution {
       const stepId = randomUUID();
       const waiting = coordinator.wait(frame.owner, { stepId });
       if (waiting.kind !== 'waiting') throw this.#outcomeError('header wait', waiting);
+      // Retiring the read/display wait is not a second XF300 rewind. In
+      // particular, the initial-null helper has already rewound before BR.
+      if (frame.rootCancellationScope && dialog.kind !== 'input')
+        this.#parkedHeaderReads.add(frame.owner);
       const step = { stepId, epoch: waiting.retained.epoch };
       let reply: Awaited<ReturnType<typeof present>>;
       const tree =
@@ -4683,6 +4697,7 @@ export class BorrowedXf000Execution {
         }
         throw error;
       }
+      this.#parkedHeaderReads.delete(frame.owner);
       withView(() => {});
       return reply;
     };
@@ -6245,6 +6260,7 @@ export class BorrowedXf000Execution {
         }
         // XF110_SubList:1320–1360,1449–1452 runs the actual BU rules even
         // during CHECK. Only generated persistence is skipped below.
+        if (checking) this.#sublistValidationDepth++;
         const validation = await applicationValidateBatchRows(
           db,
           fn.id,
@@ -6252,7 +6268,9 @@ export class BorrowedXf000Execution {
           rules,
           grouping.configuration?.links.map(({ source }) => source),
           error,
-        );
+        ).finally(() => {
+          if (checking) this.#sublistValidationDepth--;
+        });
         if (!sublistCancelled()) {
           try {
             await grouping.check(rules, nav.rows);
@@ -6845,13 +6863,20 @@ export class BorrowedXf000Execution {
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
           const checkpoint = action === 'commit' || action === 'rollback';
           const blockedCheckpoint =
-            checkpoint && (evaluators?.inOperation || this.#evaluatorChildDepth > 0);
+            checkpoint &&
+            (evaluators?.inOperation ||
+              this.#evaluatorChildDepth > 0 ||
+              this.#sublistValidationDepth > 0);
           if (action === 'commit' && !blockedCheckpoint) snapshot(); // fallible Map preflight before requesting a receipt
           return { action, args, blockedCheckpoint };
         });
         if (input.blockedCheckpoint)
           return Promise.resolve({
-            error: vm.newError('TableEvaluatorの更新ルール内では取引の確定・取消はできません。'),
+            error: vm.newError(
+              evaluators?.inOperation || this.#evaluatorChildDepth > 0
+                ? 'TableEvaluatorの更新ルール内では取引の確定・取消はできません。'
+                : '入力確認中は共有取引を確定・取消できません。',
+            ),
           });
         const began = Date.now();
         hostPending = true;
