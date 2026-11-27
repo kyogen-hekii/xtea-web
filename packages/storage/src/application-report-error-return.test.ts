@@ -32,6 +32,7 @@ function setup(
   ending = 'commit',
   refusal = '',
   configure?: (f: ReturnType<typeof reportTransactionFixture>) => void,
+  workspaceRoots = false,
 ) {
   const f = reportTransactionFixture('CaughtMap' + kind.replaceAll('-', ''), false, kind);
   const child = newFunction('ChecklistChild', f.lookup, 'XF000');
@@ -95,6 +96,7 @@ function setup(
   ];
   configure?.(f);
   const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'rtf-report99-')));
+  if (workspaceRoots) store.enableSessionWorkspaceRoots();
   const id = store.create({ name: kind }).id;
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
@@ -236,6 +238,30 @@ for (const kind of transactionReportKinds) {
     expect(done.commits).toBe(0);
     expect(done.outputs ?? []).toEqual([]);
     expect(f.raw()).toEqual(before);
+  });
+
+  test(`RV01 ${kind}: a direct resumed helper with no returned report fault still fails the workspace root`, async () => {
+    const f = setup(kind, 'instance', 'report', 'commit', '', undefined, true);
+    try {
+      const child = await f.start(f.report.id);
+      expect(child.pending?.dialog.title, child.error).toBe('Decline child');
+      expect(child.commits).toBe(1);
+      const kept = f.raw();
+      expect(kept.tables[1]!.map((row) => row.CODE)).toEqual(['REPORT_KEEP']);
+      const done = await f.reply(child, true);
+      expect(await f.reply(child, true)).toEqual(done);
+      expect(done.status).toBe('failed');
+      expect(done.error).toContain('parent selection empty');
+      expect(done.errorDiagnostics).toContainEqual(
+        expect.stringContaining('parent selection empty'),
+      );
+      expect(done.commits).toBe(1);
+      expect(done.outputs ?? []).toEqual([]);
+      expect(f.raw()).toEqual(kept);
+    } finally {
+      await f.store.closeExecutions();
+      rmSync(f.store.root, { recursive: true, force: true });
+    }
   });
 
   for (const refusal of ['invalidMap', 'vm'])

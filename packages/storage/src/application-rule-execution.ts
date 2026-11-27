@@ -124,6 +124,7 @@ import {
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {
   resumedRule = false;
+  receivedReportHelperReturn = false;
 }
 /** Authored code can catch the denial, but cannot manufacture its host diagnostic. */
 export class RuleFieldReadRefusal extends RuleScriptError {}
@@ -677,8 +678,12 @@ export class RuleExecution {
     return Boolean(this.evaluators?.inOperation);
   }
   #ruleResumeCount = 0;
+  #reportHelperReturnCount = 0;
   noteRetainedRuleResume() {
     this.#ruleResumeCount++;
+  }
+  noteReportHelperReturn() {
+    this.#reportHelperReturnCount++;
   }
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
@@ -3841,6 +3846,7 @@ export class RuleExecution {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.ruleBodyTurns++;
       const resumedBefore = this.#ruleResumeCount;
+      const helperReturnsBefore = this.#reportHelperReturnCount;
       try {
         this.unwrap(
           await callGuestAsync(this.asyncVm, this.ownerCommand!, [source.text]),
@@ -3848,8 +3854,10 @@ export class RuleExecution {
         ).dispose();
         this.evaluators?.assertActive();
       } catch (error) {
-        if (error instanceof RuleScriptError && resumedBefore !== this.#ruleResumeCount)
-          error.resumedRule = true;
+        if (error instanceof RuleScriptError) {
+          error.resumedRule = resumedBefore !== this.#ruleResumeCount;
+          error.receivedReportHelperReturn = helperReturnsBefore !== this.#reportHelperReturnCount;
+        }
         markRuleBodyError(error);
       } finally {
         this.ruleBodyTurns--;
