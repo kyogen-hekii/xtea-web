@@ -114,8 +114,34 @@ function setup(
   const data = () => db.prepare('SELECT ID,VALUE FROM ' + physical + ' ORDER BY ID').all();
   const count = (name: string) => db.prepare('SELECT COUNT(*) AS n FROM ' + q(name)).get()!.n;
   const receipts = () => count('xtea_workspace_receipts');
-  return { a, b, db, path, port, borrow, data, receipts, physical, count, projectId };
+  return { a, b, db, path, port, borrow, data, receipts, physical, count, projectId, store };
 }
+test.each([false, true])(
+  'S12f draft-only saves do not conflict; changed applied content does (%s)',
+  (changed) => {
+    const f = setup();
+    const use = f.borrow();
+    expect(use.view.execute(op('update', 1, 'workspace edit'))).toBe(1);
+    const next = f.store.application(f.projectId).definition;
+    next.documents[0]!.name = 'Edited draft';
+    f.store.saveApplication(f.projectId, 1, next);
+    if (changed) f.db.exec('UPDATE xtea_application SET active=draft WHERE id=1');
+    const outcome = f.port.commit({ ...checkpoint(f.a, 'root', 'editor-save'), use });
+    if (changed) {
+      expect(outcome).toMatchObject({
+        kind: 'merge-conflict',
+        reason: 'Workspace applied definition changed.',
+      });
+      expect(f.data()[0]).toMatchObject({ VALUE: 'one' });
+      expect(f.receipts()).toBe(0);
+    } else {
+      expect(outcome).toMatchObject({ kind: 'committed', receipt: { changedRows: 1 } });
+      expect(f.data()[0]).toMatchObject({ VALUE: 'workspace edit' });
+      expect(f.receipts()).toBe(1);
+    }
+  },
+);
+
 test('S12d workspace reads preserve the pinned SQL context on the physical reader', () => {
   const f = setup();
   using db = openDatabase(f.path);

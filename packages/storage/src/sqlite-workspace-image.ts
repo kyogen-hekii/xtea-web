@@ -794,6 +794,18 @@ export class WorkspaceImage {
     for (const { name } of metadata) {
       const table = String(name);
       if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
+      // Editor saves append draft versions and move the draft pointer. A
+      // runtime graph is bound only to the applied revision and document.
+      if (table === 'xtea_application' || table === 'xtea_definition_versions') {
+        const applied = (db: DatabaseSync) =>
+          table === 'xtea_application'
+            ? db.prepare('SELECT id,active,document FROM xtea_application ORDER BY id').all()
+            : db
+                .prepare('SELECT * FROM xtea_definition_versions WHERE revision=?')
+                .all(this.identity.definitionRevision);
+        same(applied(this.base), applied(main), 'Workspace applied definition changed.');
+        continue;
+      }
       const logicalTable = this.document.tables.find(
         ({ id, attributes }) =>
           !attributes.DB && physicalTable(this.base, this.identity.definitionId, id) === table,
