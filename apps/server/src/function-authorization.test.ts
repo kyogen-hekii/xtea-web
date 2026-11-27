@@ -15,6 +15,7 @@ import { RuntimeSessions } from './runtime-auth';
 
 const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
+const recordCancelPath = '/api/projects/:id/execute/:functionId/record/cancel';
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
   return mkdtempSync(join(resolve('.scratch'), 's12-cp2b-auth-'));
@@ -348,7 +349,11 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
     const direct = [
       ...new Map(routes.map((route) => [`${route.method} ${route.path}`, route])).values(),
     ];
-    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 18 : 15);
+    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 19 : 15);
+    expect(
+      direct.filter(({ path }) => path === recordCancelPath).map(({ method }) => method),
+    ).toEqual(store.sessionWorkspaceRootsEnabled ? ['POST'] : []);
+    const cancel = vi.spyOn(store, 'cancelWorkspaceDirectRecord');
     for (const route of direct) {
       const path = route.path
         .replace(':id', project)
@@ -376,6 +381,24 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
       expect(spy).toHaveBeenCalledTimes(count + 1);
     }
     expect(spy).toHaveBeenCalledTimes(direct.length);
+    // Passing the menu grant is not sufficient: cancellation remains owner-only.
+    const granted = await app.request(
+      origin + recordCancelPath.replace(':id', project).replace(':functionId', f.root.id),
+      {
+        method: 'POST',
+        headers: {
+          origin,
+          cookie,
+          'content-type': 'application/json',
+          'x-xtea-runtime-lifetime': lifetime,
+        },
+        body: JSON.stringify({ attemptId: randomUUID(), checkpointId: randomUUID() }),
+      },
+    );
+    expect(granted.status).toBe(404);
+    expect(spy).toHaveBeenCalledTimes(direct.length + 1);
+    expect(spy.mock.calls.at(-1)?.[2]).toBe(f.root.id);
+    expect(cancel).not.toHaveBeenCalled();
     expect((Reflect.get(store, 'sessions') as Map<unknown, unknown>).size).toBe(0);
     expect(readFileSync(join(root, project, 'data.sqlite3'))).toEqual(before);
   } finally {
@@ -404,7 +427,7 @@ test('every registered direct function route reaches the one authorizer before p
         .filter((route) => route.method === 'ALL' && route.path.includes('/:functionId/'))
         .map((route) => route.path),
     );
-    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 18 : 15);
+    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 19 : 15);
     expect(new Set(direct.map((route) => route.path))).toEqual(guarded);
     for (const route of direct) {
       const path = route.path

@@ -22,6 +22,7 @@ const project = randomUUID(),
   run = randomUUID(),
   output = randomUUID();
 const base = `/api/projects/${project}/execute`;
+const recordCancelRoute = '/api/projects/:id/execute/:functionId/record/cancel';
 
 function paths(switched = false) {
   return [
@@ -84,90 +85,122 @@ test('direct aggregate DELETE alias is private, including a function named runs'
   }
 });
 
-test('classifies every actual direct function method, and every proposed safe/retained operation', () => {
-  mkdirSync(resolve('.scratch'), { recursive: true });
-  const root = mkdtempSync(join(resolve('.scratch'), 's12-route-policy-'));
-  try {
-    const store = new ProjectStore(root);
-    const app = createApp(store, ['http://localhost']);
-    const switched = store.sessionWorkspaceRootsEnabled;
-    const routes = [
-      ...new Map(
-        app.routes
-          .filter((route) => route.method !== 'ALL')
-          .map((route) => [`${route.method} ${route.path}`, route]),
-      ).values(),
-    ];
-    const direct = routes.filter((route) => route.path.includes('/:functionId/'));
-    expect(direct).toHaveLength(switched ? 18 : 15);
-    for (const route of direct) {
-      const concrete = route.path
-        .replace(':id', project)
-        .replace(':functionId', 'actual%20function')
-        .replace(':detailId', 'detail')
-        .replace(':referenceId', 'reference');
+test('direct record cancel is a switched-only exact POST, not a retained run or record write', () => {
+  for (const fn of ['actual%20function', 'runs']) {
+    const path = `${base}/${fn}/record/cancel`;
+    expect(classifyRuntimeProjectRoute('POST', path, project, true, false)).toBeUndefined();
+    expect(classifyRuntimeProjectRoute('POST', path, project, false, true)).toEqual({
+      kind: 'function',
+      functionId: decodeURIComponent(fn),
+      operation: 'record/cancel',
+    });
+    expect(classifyRuntimeProjectRoute('POST', path, other, false, true)).toBeUndefined();
+    for (const method of ['GET', 'HEAD', 'OPTIONS', 'PUT', 'PATCH', 'DELETE'])
+      expect(classifyRuntimeProjectRoute(method, path, project, false, true)).toBeUndefined();
+    for (const suffix of ['/record/%63ancel', '/%72ecord/cancel', '/record/cancel/extra'])
       expect(
-        classifyRuntimeProjectRoute(route.method, concrete, project, false, switched),
-        `${route.method} ${concrete}`,
-      ).toMatchObject({ kind: 'function', functionId: 'actual function' });
-      expect(classifyRuntimeProjectRoute(route.method, concrete, other)).toBeUndefined();
-    }
-    const actual = new Set(
-      routes.map(
-        (route) =>
-          `${route.method} ${route.path
-            .replace(':id', project)
-            .replace(':executionId', run)
-            .replace(':outputId', output)
-            .replace(':token', output)}`,
-      ),
-    );
-    for (const [method, path] of paths(switched)) {
-      expect(actual.has(`${method} ${path}`), `${method} ${path}`).toBe(true);
-      expect(
-        classifyRuntimeProjectRoute(method, path, project, false, switched),
-        `${method} ${path}`,
-      ).toBeDefined();
-      expect(classifyRuntimeProjectRoute(method, path, other)).toBeUndefined();
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+        classifyRuntimeProjectRoute('POST', `${base}/${fn}${suffix}`, project, false, true),
+      ).toBeUndefined();
   }
+  expect(
+    classifyRuntimeProjectRoute('POST', `${base}/runs/${run}/record/cancel`, project, false, true),
+  ).toBeUndefined();
 });
 
-test('the policy denies every other registered API method and every method confusion', () => {
-  mkdirSync(resolve('.scratch'), { recursive: true });
-  const root = mkdtempSync(join(resolve('.scratch'), 's12-route-matrix-'));
-  try {
-    const store = new ProjectStore(root);
-    const app = createApp(store, ['http://localhost']);
-    const switched = store.sessionWorkspaceRootsEnabled;
-    const routes = app.routes.filter(
-      (route) => route.method !== 'ALL' && route.path.startsWith('/api/'),
-    );
-    const values: Record<string, string> = {
-      id: project,
-      functionId: 'actual%20function',
-      executionId: run,
-      outputId: output,
-      token: output,
-    };
-    const concrete = (path: string) =>
-      path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) => values[key] ?? 'selector');
-    const expected = new Set(paths(switched).map(([method, path]) => `${method} ${path}`));
-    for (const route of routes)
-      if (route.path.includes('/:functionId/'))
-        expected.add(`${route.method} ${concrete(route.path)}`);
-    for (const path of new Set(routes.map((route) => concrete(route.path))))
-      for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
+test.each([true, false])(
+  'classifies every actual direct function method and proposed safe/retained operation (switched=%s)',
+  (switched) => {
+    mkdirSync(resolve('.scratch'), { recursive: true });
+    const root = mkdtempSync(join(resolve('.scratch'), 's12-route-policy-'));
+    try {
+      const store = new ProjectStore(root);
+      const app = (switched ? createApp : createLegacyApp)(store, ['http://localhost']);
+      expect(store.sessionWorkspaceRootsEnabled).toBe(switched);
+      const routes = [
+        ...new Map(
+          app.routes
+            .filter((route) => route.method !== 'ALL')
+            .map((route) => [`${route.method} ${route.path}`, route]),
+        ).values(),
+      ];
+      const direct = routes.filter((route) => route.path.includes('/:functionId/'));
+      expect(direct).toHaveLength(switched ? 19 : 15);
+      expect(
+        direct.filter(({ path }) => path === recordCancelRoute).map(({ method }) => method),
+      ).toEqual(switched ? ['POST'] : []);
+      for (const route of direct) {
+        const concrete = route.path
+          .replace(':id', project)
+          .replace(':functionId', 'actual%20function')
+          .replace(':detailId', 'detail')
+          .replace(':referenceId', 'reference');
         expect(
-          !!classifyRuntimeProjectRoute(method, path, project, false, switched),
+          classifyRuntimeProjectRoute(route.method, concrete, project, false, switched),
+          `${route.method} ${concrete}`,
+        ).toMatchObject({ kind: 'function', functionId: 'actual function' });
+        expect(classifyRuntimeProjectRoute(route.method, concrete, other)).toBeUndefined();
+      }
+      const actual = new Set(
+        routes.map(
+          (route) =>
+            `${route.method} ${route.path
+              .replace(':id', project)
+              .replace(':executionId', run)
+              .replace(':outputId', output)
+              .replace(':token', output)}`,
+        ),
+      );
+      for (const [method, path] of paths(switched)) {
+        expect(actual.has(`${method} ${path}`), `${method} ${path}`).toBe(true);
+        expect(
+          classifyRuntimeProjectRoute(method, path, project, false, switched),
           `${method} ${path}`,
-        ).toBe(expected.has(`${method} ${path}`));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+        ).toBeDefined();
+        expect(classifyRuntimeProjectRoute(method, path, other)).toBeUndefined();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([true, false])(
+  'the policy denies every other registered API method and every method confusion (switched=%s)',
+  (switched) => {
+    mkdirSync(resolve('.scratch'), { recursive: true });
+    const root = mkdtempSync(join(resolve('.scratch'), 's12-route-matrix-'));
+    try {
+      const store = new ProjectStore(root);
+      const app = (switched ? createApp : createLegacyApp)(store, ['http://localhost']);
+      const routes = app.routes.filter(
+        (route) => route.method !== 'ALL' && route.path.startsWith('/api/'),
+      );
+      const values: Record<string, string> = {
+        id: project,
+        functionId: 'actual%20function',
+        executionId: run,
+        outputId: output,
+        token: output,
+      };
+      const concrete = (path: string) =>
+        path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) => values[key] ?? 'selector');
+      const expected = new Set(paths(switched).map(([method, path]) => `${method} ${path}`));
+      const cancel = concrete(recordCancelRoute);
+      if (switched) expected.add(`POST ${cancel}`);
+      for (const route of routes)
+        if (route.path.includes('/:functionId/') && route.path !== recordCancelRoute)
+          expected.add(`${route.method} ${concrete(route.path)}`);
+      for (const path of new Set([...routes.map((route) => concrete(route.path)), cancel]))
+        for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
+          expect(
+            !!classifyRuntimeProjectRoute(method, path, project, false, switched),
+            `${method} ${path}`,
+          ).toBe(expected.has(`${method} ${path}`));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('all registered direct and retained Hono route overlaps are explicitly accounted for', async () => {
   mkdirSync(resolve('.scratch'), { recursive: true });

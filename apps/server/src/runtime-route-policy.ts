@@ -40,6 +40,14 @@ const direct = new Set([
   'POST aggregate/add',
   'POST aggregate/check',
 ]);
+// Admission here routes these requests through the function authorizer. The
+// direct record cancel handler still requires an owner principal.
+const switchedDirect = new Set([
+  'POST aggregate/check/approval',
+  'POST aggregate/close',
+  'POST aggregate/delete',
+  'POST record/cancel',
+]);
 const retained = new Set([
   'GET ',
   'DELETE ',
@@ -130,9 +138,7 @@ export function classifyRuntimeProjectRoute(
   if (
     direct.has(method + ' ' + operation) ||
     (privateRecordPatch && method === 'PATCH' && operation === 'records') ||
-    (privateCheckpointRetry &&
-      method === 'POST' &&
-      ['aggregate/check/approval', 'aggregate/close', 'aggregate/delete'].includes(operation))
+    (privateCheckpointRetry && switchedDirect.has(method + ' ' + operation))
   )
     return { kind: 'function', functionId, operation };
   if (
