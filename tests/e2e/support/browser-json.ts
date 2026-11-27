@@ -1,4 +1,11 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+
+/** Use the fixture host, not the configured Playwright host, as the browser origin. */
+export async function openBrowserJsonOrigin(page: Page, origin: string) {
+  await page.setExtraHTTPHeaders({ Origin: origin });
+  const response = await page.goto(origin + '/api/health');
+  expect(response?.ok()).toBe(true);
+}
 
 /** Make a real same-origin browser request and retain the wire request for assertions. */
 export async function browserJson(

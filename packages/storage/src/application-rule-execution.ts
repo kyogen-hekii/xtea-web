@@ -124,7 +124,7 @@ import {
 /** Distinguishes VM exceptions from actionable data/field validation failures. */
 export class RuleScriptError extends StorageError {
   resumedRule = false;
-  receivedReportHelperReturn = false;
+  reportHelperReturns: readonly (string | undefined)[] = [];
 }
 /** Authored code can catch the denial, but cannot manufacture its host diagnostic. */
 export class RuleFieldReadRefusal extends RuleScriptError {}
@@ -678,12 +678,12 @@ export class RuleExecution {
     return Boolean(this.evaluators?.inOperation);
   }
   #ruleResumeCount = 0;
-  #reportHelperReturnCount = 0;
+  readonly #reportHelperReturns: (string | undefined)[] = [];
   noteRetainedRuleResume() {
     this.#ruleResumeCount++;
   }
-  noteReportHelperReturn() {
-    this.#reportHelperReturnCount++;
+  noteReportHelperReturn(outputId?: string) {
+    this.#reportHelperReturns.push(outputId);
   }
   private trustedExpressions = new Map<TemplateStringsArray, QuickJSHandle>();
   private listBindingTemplates = new Map<string, QuickJSHandle>();
@@ -3859,7 +3859,7 @@ export class RuleExecution {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
       this.ruleBodyTurns++;
       const resumedBefore = this.#ruleResumeCount;
-      const helperReturnsBefore = this.#reportHelperReturnCount;
+      const helperReturnsBefore = this.#reportHelperReturns.length;
       try {
         this.unwrap(
           await callGuestAsync(this.asyncVm, this.ownerCommand!, [source.text]),
@@ -3869,7 +3869,7 @@ export class RuleExecution {
       } catch (error) {
         if (error instanceof RuleScriptError) {
           error.resumedRule = resumedBefore !== this.#ruleResumeCount;
-          error.receivedReportHelperReturn = helperReturnsBefore !== this.#reportHelperReturnCount;
+          error.reportHelperReturns = this.#reportHelperReturns.slice(helperReturnsBefore);
         }
         markRuleBodyError(error);
       } finally {

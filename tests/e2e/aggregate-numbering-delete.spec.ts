@@ -36,7 +36,7 @@ import { timerOwner, timerServer } from './support/timer-server';
 import { loginOwner } from './support/owner-auth';
 import { loginWorkspaceRuntime } from './support/workspace-record';
 import { recordSeedHeaders } from './support/record-seed';
-import { browserJson } from './support/browser-json';
+import { browserJson, openBrowserJsonOrigin } from './support/browser-json';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
 
 for (const operation of ['select', 'approval'] as const)
@@ -261,7 +261,7 @@ for (const transport of ['direct', 'retained'] as const)
         ],
       };
       const reply = 'runs/' + state.id + '/reply';
-      if (transport === 'direct') await page.goto(server.origin + '/api/health');
+      if (transport === 'direct') await openBrowserJsonOrigin(page, server.origin);
       const checked = await (transport === 'direct'
         ? browserJson(
             page,
