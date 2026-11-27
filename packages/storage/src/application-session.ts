@@ -15,6 +15,7 @@ import { assertMainWrite, controlKeyEquals, physicalTable } from './application-
 import { referenceTable, runtimeReadProjection } from './application-reference-table';
 import { StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
+import { hasNumberingPreview } from './numbering-journal';
 import { userVariantDescription } from './application-field-options';
 import { formatCivilDate } from './application-date-format';
 import { systemVariant, setSystemVariant, webProjectRoot } from './application-system-variants';
@@ -253,9 +254,15 @@ export function sessionApi(
   document: ModelDocument,
   now: () => Date = () => new Date(),
   _onWrite: () => void = () => {},
+  numberOperations?: Partial<SessionNumberOperations>,
 ) {
   const state = runtimeSession(db);
-  const numberOperations = independentSessionNumbers.get(db);
+  // Even an admitted independent-number callback must use the preview on the
+  // currently borrowed view. Check on every call: a rule VM can straddle CHECK.
+  const independentNumber = <K extends keyof SessionNumberOperations>(method: K) =>
+    hasNumberingPreview(db)
+      ? undefined
+      : (numberOperations?.[method] ?? independentSessionNumbers.get(db)?.[method]);
   const userAttribute = (name: keyof RuntimeUser) => {
     if (!state.user)
       throw new StorageError('この操作には利用者の選択・認証が必要です（S12未接続）。', 422);
@@ -564,11 +571,12 @@ export function sessionApi(
       ]),
     ),
     getNextNumber: (id) =>
-      numberOperations ? numberOperations.getNextNumber(id) : getNextNumber(db, document, id),
+      (independentNumber('getNextNumber') ?? ((id) => getNextNumber(db, document, id)))(id),
     setNextNumber: (id, value) =>
-      numberOperations
-        ? numberOperations.setNextNumber(id, value)
-        : setNextNumber(db, document, id, value),
+      (
+        independentNumber('setNextNumber') ??
+        ((id, value) => setNextNumber(db, document, id, value))
+      )(id, value),
     getSessionID: () => state.id,
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),

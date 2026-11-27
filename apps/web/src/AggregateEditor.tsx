@@ -214,9 +214,10 @@ export function AggregateEditor({
   const rememberFocus = useRuntimeScreenFocus(root, fn.id, controlBusy, snapshot?.offerRevision);
   const table = document.tables.find((item) => item.id === detail?.table);
   // Keep component-staged deletes visible; approved native removals stay off the grid.
-  const nativeRemoval = !!retained?.dialog.buttons?.some(
-    ({ action, enabled }) => action === 'REMOVE_ROW' && enabled,
-  );
+  const nativeRemoval =
+    !!retained?.dialog.removalApproval &&
+    !!retained.remove &&
+    !!retained.dialog.buttons?.some(({ action, enabled }) => action === 'REMOVE_ROW' && enabled);
   const gridRows = rows.flatMap((row, index) =>
     (nativeRemoval || row.approvedRemoval) && row.operation === 'delete' ? [] : [{ row, index }],
   );

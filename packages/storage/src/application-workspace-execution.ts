@@ -471,16 +471,20 @@ export class WorkspaceExecution {
                 'aggregate' in reply &&
                 reply.action === 'aggregateRemove'
               ) {
+                const commands = dialog.buttons?.filter(
+                  ({ action, enabled }) => action === 'REMOVE_ROW' && enabled,
+                );
                 if (
                   !dialog.operations?.remove ||
-                  (reply.source !== undefined &&
-                    !dialog.buttons?.some(
-                      ({ id, action, enabled }) =>
-                        id === reply.source && action === 'REMOVE_ROW' && enabled,
-                    ))
+                  (reply.source !== undefined && !commands?.some(({ id }) => id === reply.source))
                 )
                   return unavailable();
-                return { kind: 'remove', source: reply.source, input: () => reply };
+                // XF310.java:2161–2203,2265–2267: native REMOVE_ROW asks for
+                // approval. Without that offered action, this Web affordance
+                // merely stages an undoable draft, never a native gesture.
+                return commands?.length
+                  ? { kind: 'remove', source: reply.source, input: () => reply }
+                  : { kind: 'stage-removal', input: () => reply };
               }
               if (reply.action === 'check' && reply.aggregate && dialog.operations?.check)
                 return {
