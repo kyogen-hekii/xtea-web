@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { reloadSettled, settled } from './support/settle';
 
 test('creates a model, designs screens, applies it and edits real data through the shared runtime @gate-preflight', async ({

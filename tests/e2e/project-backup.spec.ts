@@ -257,11 +257,22 @@ test('RV-O03-02 actual imported business data restores through UI with original/
 test('busy input-wait refuses backup, corrupt/staged failures publish nothing, and restored independent numbering never reuses the reserved number', async ({
   page,
 }) => {
-  const f = numberingFixture('BackupNumbers'),
-    id = (
-      await (await page.request.post('/api/projects', { data: { name: 'Numbered backup' } })).json()
-    ).project.id,
-    base = '/api/projects/' + id;
+  const f = numberingFixture('BackupNumbers');
+  const name = 'Numbered backup ' + randomUUID();
+  const created = await page.request.post('/api/projects', { data: { name } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const id = (await created.json()).project.id as string;
+  const base = '/api/projects/' + id;
+  // A restore copies the source project's name. Another worker's project
+  // creation is not evidence for or against publication of this archive.
+  const copies = async () => {
+    const response = await page.request.get('/api/projects');
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).projects
+      .filter((project: { name: string }) => project.name === name)
+      .map((project: { id: string }) => project.id)
+      .sort();
+  };
   f.launch.scripts[0]!.text =
     "instance.returnMap.put('Number',session.getNextNumber('PLAIN'));var d=session.getOptionDialog();d.addOption('Continue');d.request('Backup wait');";
   expect(
@@ -306,7 +317,7 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
   );
   const bytes = await download(page, id),
     original = JSON.parse(bytes.toString()) as ProjectBackup;
-  const count = (await (await page.request.get('/api/projects')).json()).projects.length;
+  expect(await copies()).toEqual([id]);
   for (const kind of [
     'hash',
     'staged assets',
@@ -356,10 +367,11 @@ test('busy input-wait refuses backup, corrupt/staged failures publish nothing, a
       invalid,
       kind === 'hash' ? 'ハッシュ' : kind === 'staged assets' ? '欠損' : '管理用SQLite',
     );
-    expect((await (await page.request.get('/api/projects')).json()).projects).toHaveLength(count);
+    expect(await copies()).toEqual([id]);
   }
   await preview(page, bytes);
   const restored = await confirm(page);
+  expect(await copies()).toEqual([id, restored].sort());
   const after = JSON.parse((await download(page, restored)).toString()) as ProjectBackup;
   expect(after.files.find((f) => f.path === 'data.sqlite3.numbers')).toEqual(
     original.files.find((f) => f.path === 'data.sqlite3.numbers'),

@@ -1,4 +1,4 @@
-import { test as base } from '@playwright/test';
+import { test as base } from './owner-test';
 import { randomUUID } from 'node:crypto';
 import { RuntimeSessionCleanup } from './runtime-session-cleanup';
 

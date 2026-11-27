@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { reloadSettled } from './support/settle';
 import { recordSeedHeaders } from './support/record-seed';
 

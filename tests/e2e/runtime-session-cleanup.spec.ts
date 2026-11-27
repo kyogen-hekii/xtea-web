@@ -208,6 +208,43 @@ type Previous = {
 };
 let previous: Previous;
 
+test('owner fixture logout is isolated from the suite bootstrap login', async ({
+  page,
+  request,
+  baseURL,
+  playwright,
+}) => {
+  const origin = new URL(baseURL!).origin;
+  const peer = await playwright.request.newContext({
+    baseURL,
+    storageState: ownerStatePath(baseURL!),
+    extraHTTPHeaders: { Origin: origin },
+  });
+  try {
+    const current = await (await request.get('/api/auth/session')).json();
+    const pageSession = await (await page.request.get('/api/auth/session')).json();
+    const peerSession = await (await peer.get('/api/auth/session')).json();
+    expect(current).toMatchObject({ authenticated: true, ownerLogoutLifetime: expect.any(String) });
+    expect(peerSession).toMatchObject({
+      authenticated: true,
+      ownerLogoutLifetime: expect.any(String),
+    });
+    expect(pageSession.ownerLogoutLifetime).toBe(current.ownerLogoutLifetime);
+    expect(peerSession.ownerLogoutLifetime).not.toBe(current.ownerLogoutLifetime);
+    expect(await authOf(request)).not.toBe(await authOf(peer));
+    const result = await page.request.post('/api/auth/logout', {
+      headers: { 'X-Xtea-Owner-Logout-Lifetime': current.ownerLogoutLifetime },
+      data: {},
+    });
+    expect(result.ok(), await result.text()).toBe(true);
+    expect((await request.get('/api/projects')).status()).toBe(401); // same test's old login
+    expect((await peer.get('/api/projects')).status()).toBe(200);
+    expect(await (await peer.get('/api/auth/session')).json()).toEqual(peerSession);
+  } finally {
+    await peer.dispose();
+  }
+});
+
 async function application(request: APIRequestContext, name: string, waiting = false) {
   const f = executionFixture(name);
   if (waiting)
@@ -255,9 +292,13 @@ const authOf = async (request: APIRequestContext) =>
   (await request.storageState()).cookies.find((cookie) => cookie.name === 'xtea-auth')!.value;
 const ownerCookie = async (request: APIRequestContext) =>
   'xtea-runtime=' + (await cookieOf(request)) + '; xtea-auth=' + (await authOf(request));
-const realContext = (baseURL: string, tab?: string) => ({
+const realContext = (
+  baseURL: string,
+  storageState: Awaited<ReturnType<APIRequestContext['storageState']>> | string | undefined,
+  tab?: string,
+) => ({
   baseURL,
-  storageState: ownerStatePath(baseURL),
+  storageState,
   extraHTTPHeaders: { Origin: new URL(baseURL).origin, ...(tab ? { 'X-Xtea-Tab': tab } : {}) },
 });
 const discardObserved = async (
@@ -424,14 +465,15 @@ for (const transport of ['API', 'browser'] as const)
     browser,
     request,
     baseURL,
+    storageState,
   }) => {
     const f = await application(request, 'Stale' + transport);
     const tab = randomUUID();
     const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab, true);
-    const context = await browser.newContext(realContext(baseURL!, tab));
-    const api = await playwright.request.newContext(realContext(baseURL!, tab));
+    const context = await browser.newContext(realContext(baseURL!, storageState, tab));
+    const api = await playwright.request.newContext(realContext(baseURL!, storageState, tab));
     const stop = transport === 'API' ? cleanup.watchAPI(api) : await cleanup.watchBrowser(context);
-    const observer = await playwright.request.newContext(realContext(baseURL!));
+    const observer = await playwright.request.newContext(realContext(baseURL!, storageState));
     let headers: Record<string, string> | undefined;
     let sessionId: string | undefined;
     try {
@@ -487,14 +529,15 @@ for (const preacquired of [false, true])
     playwright,
     request,
     baseURL,
+    storageState,
   }) => {
     const f = await application(request, 'LostReply', true);
     const tab = randomUUID();
     const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, tab, true);
-    const context = await browser.newContext(realContext(baseURL!, tab));
+    const context = await browser.newContext(realContext(baseURL!, storageState, tab));
     const stopBrowser = await cleanup.watchBrowser(context);
     const stopAPI = cleanup.watchAPI(context.request);
-    const observer = await playwright.request.newContext(realContext(baseURL!));
+    const observer = await playwright.request.newContext(realContext(baseURL!, storageState));
     let headers: Record<string, string> | undefined;
     let run: string | undefined;
     const foreignTab = randomUUID();
@@ -581,12 +624,13 @@ for (const close of ['page', 'context'] as const)
     playwright,
     request,
     baseURL,
+    storageState,
   }) => {
     const f = await application(request, 'ClosedObservation', true);
     const tab = randomUUID();
     // The real dispatch tab must win over the API fixture's default identity.
     const cleanup = new RuntimeSessionCleanup(new URL(baseURL!).origin, randomUUID(), true);
-    const context = await browser.newContext(realContext(baseURL!, tab));
+    const context = await browser.newContext(realContext(baseURL!, storageState, tab));
     let releaseHeaders!: () => void;
     const closed = new Promise<void>((resolve) => {
       releaseHeaders = resolve;
@@ -608,7 +652,7 @@ for (const close of ['page', 'context'] as const)
       };
     });
     const stop = await cleanup.watchBrowser(context);
-    const observer = await playwright.request.newContext(realContext(baseURL!));
+    const observer = await playwright.request.newContext(realContext(baseURL!, storageState));
     let headers: Record<string, string> | undefined;
     let sessionId: string | undefined;
     let run: string | undefined;

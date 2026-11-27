@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './support/owner-test';
 import { newFunction, type ApplicationDefinition, type ModelDocument } from '@xtea/model';
 import { executionFixture } from '../fixtures/execution';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';

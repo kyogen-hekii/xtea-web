@@ -277,6 +277,11 @@ test('returning to a stale runtime blocks old controls; explicit reload shows th
   await expect(page.locator('.runner-layout')).toHaveAttribute('inert', '');
   await page.getByRole('button', { name: '実行を読み直す', exact: true }).click();
   await expect(page.getByTestId('launch-identity')).toContainText('New active name / 有効版 2');
+  // Apply retired the old Session. The reload can replace it inside a turn;
+  // observe the successor before replacing bootstrap with the failure stub.
+  const current = await page.request.get(base + '/execute');
+  expect(current.ok(), await current.text()).toBe(true);
+  expect(current.headers()['x-xtea-session-id']).toBe((await current.json()).session.id);
   await page.route('**/api/projects/*/execute', (route) =>
     route.fulfill({ status: 422, json: { error: 'Launch unavailable' } }),
   );

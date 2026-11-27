@@ -248,9 +248,19 @@ for (const role of ['owner', 'runtime'] as const) {
         pending: { stepId: stopped.pending!.stepId },
         console: stopped.console,
       });
-      expect(
-        await json(await page.request.delete(server.origin + run, { headers, data: {} })),
-      ).toMatchObject({ status: 'cancelled', commits: 0, logs: [] });
+      // W3 disposal fences the wake; it is not auth revocation or another
+      // console action. Keep current-generation Stop output, with no new tick.
+      const stoppedLines = stopped.console!.lines;
+      expect(stoppedLines.at(-1)).toMatch(/^> タイマーを停止しました。/);
+      const cancelled = await json(
+        await page.request.delete(server.origin + run, { headers, data: {} }),
+      );
+      expect(cancelled).toMatchObject({
+        status: 'cancelled',
+        commits: 0,
+        logs: [...stopped.logs, ...stoppedLines],
+      });
+      expect(cancelled.pending).toBeUndefined();
     } finally {
       await server.close();
     }
