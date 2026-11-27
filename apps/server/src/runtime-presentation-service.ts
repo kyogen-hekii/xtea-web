@@ -303,13 +303,11 @@ export class RuntimePresentationService {
     retry: { id: string; checkpointId: string } | undefined,
     authorizeOwner: () => void,
   ) {
-    const before =
-      principal.role === 'runtime'
-        ? this.directScope(principal, project, client, functionId)
-        : undefined;
+    const runtime = principal.role === 'runtime' ? principal : undefined;
+    const before = runtime ? this.directScope(runtime, project, client, functionId) : undefined;
     const authorize = () => {
-      if (!before) authorizeOwner();
-      else if (!this.sameDirect(before, this.directScope(principal, project, client, functionId)))
+      if (!runtime || !before) authorizeOwner();
+      else if (!this.authority.recheckDirectScope(runtime, project, client, functionId, before))
         throw missing();
     };
     const result = await this.store.applicationWorkspaceList(
@@ -322,6 +320,11 @@ export class RuntimePresentationService {
       authorize,
     );
     if (!result) return;
+    if (
+      runtime &&
+      !this.sameDirect(before!, this.directScope(runtime, project, client, functionId))
+    )
+      throw missing();
     if (result.kind === 'checkpoint-conflict')
       return {
         ...result,

@@ -186,6 +186,30 @@ export class FunctionAuthority {
     return !!token && this.authorize(principal, project, functionId, client, token);
   }
 
+  /** Recheck an already admitted direct turn without rebuilding or cloning its
+   * presentation. Read the current identity, grant and applied definition on
+   * every check; the prior scope is only an equality fence, not a credential. */
+  recheckDirectScope(
+    principal: RuntimePrincipal,
+    project: string,
+    client: string,
+    functionId: string,
+    expected: { revision: number; definitionTag: string; menuGrant: string },
+  ) {
+    try {
+      const current = this.scope({ principal, project, client });
+      return (
+        !!current &&
+        current.direct.has(functionId) &&
+        current.revision === expected.revision &&
+        current.definitionTag === expected.definitionTag &&
+        current.grant === expected.menuGrant
+      );
+    } catch {
+      return false;
+    }
+  }
+
   /** Host-only; returns a summary only for a freshly validated principal, and
    * refuses a concurrent application revision change. Never grants execution. */
   preparation(principal: RuntimePrincipal, project: string, client: string) {
