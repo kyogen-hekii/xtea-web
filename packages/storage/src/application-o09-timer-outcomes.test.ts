@@ -167,8 +167,11 @@ for (const imported of [false, true]) {
           ),
         ).rejects.toThrow();
         now += 1_800_000;
-        await expect.poll(() => state().commits, { timeout: 5000 }).toBe(1);
-        expect(attributes()).toMatchObject({ HIDDEN: 'B', RECEIPT: 'yes', TICKS: '2' });
+        // The receipt is published before the suspended guest resumes. Wait
+        // for its post-commit acknowledgement, not just the durable count.
+        await expect
+          .poll(() => ({ commits: state().commits, attributes: attributes() }), { timeout: 5000 })
+          .toMatchObject({ commits: 1, attributes: { HIDDEN: 'B', RECEIPT: 'yes', TICKS: '2' } });
         expect(snapshot().rows[0]).toMatchObject({ NOTE: 'Repeat' });
         const committed = snapshot();
         await store.cancelExecution(project, modal.id, client);

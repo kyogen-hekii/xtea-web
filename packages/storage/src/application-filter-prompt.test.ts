@@ -158,7 +158,7 @@ test.each(['root', 'nested'] as const)(
   },
 );
 
-test('retained XF100 filter prompt clears old rows and checked rows before the next search', async () => {
+test('retained XF100 filter prompt replaces the page and clears checked rows on immediate relist', async () => {
   const f = setup((definition) => {
     const doc = definition.documents[0]!;
     doc.tables[0]!.fields.find((field) => field.id === 'CODE')!.size = 64;
@@ -204,10 +204,14 @@ test('retained XF100 filter prompt clears old rows and checked rows before the n
     '0': '2026',
     '1': 'A<ListSeparator>B',
   });
-  expect({ page: state.pending.dialog.page, selected: state.pending.dialog.selected }).toEqual({
-    page: undefined,
-    selected: [],
-  });
+  // S12e-flip.md, row 562: the workspace prompt relists with the exchanged
+  // filters in the same reply. An empty result is a page, not an unlisted state.
+  expect(state.pending.dialog.page).toMatchObject({ offset: 0, records: [], total: 0 });
+  expect(state.pending.dialog.selected).toEqual([]);
+  expect(() => f.reply(state, { action: 'returnRows', selections: checked })).toThrow(
+    '候補を再検索して行を選び直してください。',
+  );
+  expect(await f.store.awaitExecutionState(f.id, state.id, 'owner')).toEqual(state);
   await f.store.cancelExecution(f.id, state.id, 'owner');
 });
 
