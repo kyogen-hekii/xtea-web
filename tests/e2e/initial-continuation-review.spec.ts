@@ -238,8 +238,12 @@ test('zero/all reads past the old page limit; explicit same-filter refresh rerun
     if (Number(${f.table.id}_ID.value) === 52) session.setAttribute('LastVisited','row52');`;
   const { project, base } = await create(page, f);
   let queries = 0;
+  const workspaceInitialListing = process.env.XTEA_S12_FORCE_HOST === '1';
   page.on('request', (request) => {
-    if (isRetainedQuery(request)) queries++;
+    const path = new URL(request.url()).pathname;
+    const initialListingStart =
+      workspaceInitialListing && request.method() === 'POST' && path.endsWith('/start');
+    if (isRetainedQuery(request) || initialListingStart) queries++;
   });
   await page.goto('/#/projects/' + project.id + '/run');
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));

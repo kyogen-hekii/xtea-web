@@ -2,7 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
   batchButtons,
+  filterInitialValue,
   listButtons,
+  optionTokens,
+  promptCall,
+  recordPromptFunction,
   xf100SelectionMode,
   type AppPage,
   type ExecutionReply,
@@ -153,6 +157,7 @@ export class WorkspaceExecution {
       BorrowedXf000Options,
       | 'document'
       | 'coordinator'
+      | 'independentOperators'
       | 'bindRoot'
       | 'classifyOperator'
       | 'publicRaw'
@@ -162,10 +167,12 @@ export class WorkspaceExecution {
       | 'parent'
       | 'reports'
       | 'assertAggregateOffer'
-      | 'independentOperators'
+      | 'reserveRecordNumbers'
       | 'reserveBatchNumbers'
       | 'getNextNumber'
       | 'setSystemVariant'
+      | 'sessionNumbers'
+      | 'nativeFunctionCloseObserver'
     > & { hostActor?: string },
 
     functionId: string,
@@ -451,6 +458,13 @@ export class WorkspaceExecution {
                 )
               )
                 return admit(reply);
+              if (
+                dialog.kind === 'header' &&
+                ((reply.action === 'headerRow' && reply.selection) ||
+                  (reply.action === 'headerLink' && reply.source && reply.selection) ||
+                  (reply.action === 'headerPrompt' && reply.source !== undefined))
+              )
+                return admit(reply);
             }
             return unavailable(); // Unloaded supports only EXIT or cancel.
           }),
@@ -493,6 +507,7 @@ export class WorkspaceExecution {
           metadata,
           page,
           query,
+          filterDraft,
           selected: listSelection,
           batchMain,
           diagnostic,
@@ -547,6 +562,8 @@ export class WorkspaceExecution {
                   metadata,
                   page,
                   lastQuery: query,
+                  continuationUsesSubmittedFilters: true,
+                  filterDraft,
                   selected: listSelection,
                   rowMode,
                   multiple: rowMode === 'multiple',
@@ -621,6 +638,49 @@ export class WorkspaceExecution {
                 )
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
                 return { action: 'batch', rows: selected } as const;
+              }
+              if (fn.type === 'XF100' && reply.action === 'selectionPrompt') {
+                const field = fn.filters.find((item) => item.source === reply.source);
+                const call = field && promptCall(field.options);
+                if (
+                  !field ||
+                  !call ||
+                  optionTokens(field.options).some((item) =>
+                    ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(item),
+                  )
+                )
+                  throw new StorageError('この一覧の検索条件から候補を呼び出せません。', 422);
+                try {
+                  recordPromptFunction(options.document, call);
+                  for (const pair of call.put)
+                    if (!fn.filters.some((filter) => filter.source === pair.from))
+                      throw new Error('送信する検索項目がありません: ' + pair.from);
+                } catch (error) {
+                  throw new StorageError(
+                    error instanceof Error ? error.message : String(error),
+                    422,
+                  );
+                }
+                for (const [index, value] of Object.entries(reply.values)) {
+                  const filter = fn.filters[Number(index)];
+                  if (
+                    !/^\d+$/.test(index) ||
+                    !filter ||
+                    (value !== null && typeof value !== 'string')
+                  )
+                    throw new StorageError('検索条件への引数が不正です。', 422);
+                  if (
+                    optionTokens(filter.options).some((item) =>
+                      ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(item),
+                    )
+                  ) {
+                    const fixed =
+                      metadata.filterDefaults?.[index] ?? filterInitialValue(filter.options);
+                    if (value !== (fixed ?? ''))
+                      throw new StorageError('変更できない検索条件です: ' + filter.source, 422);
+                  }
+                }
+                return { action: 'prompt', source: reply.source!, values: reply.values } as const;
               }
               if (
                 (reply.action === 'selectionQuery' || (batch && reply.action === 'batchQuery')) &&

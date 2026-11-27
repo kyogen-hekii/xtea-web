@@ -54,7 +54,12 @@ import {
   type OwnerCloseReceivers,
   type OwnerCloseSignal,
 } from './application-owner-close';
-import { runtimeApplication, runtimeSession, sessionApi } from './application-session';
+import {
+  runtimeApplication,
+  runtimeSession,
+  sessionApi,
+  type SessionNumberOperations,
+} from './application-session';
 import { authorizeConnection } from './connection-authorization';
 import type { TransactionOwner } from './application-transaction-coordinator';
 import { validateReturnMap } from './application-argument-contracts';
@@ -211,6 +216,7 @@ type BorrowedRuleBinding = Readonly<{
     view: DatabaseSync,
     request: TableOperatorConstructionRequest,
   ) => TableOperatorConstruction;
+  sessionNumbers?: SessionNumberOperations;
 }>;
 export type BorrowedInvocationBinding = BorrowedRuleBinding &
   Readonly<{
@@ -224,8 +230,10 @@ type SyncReadBinding = BorrowedRuleBinding &
   Readonly<{
     control: (input: { action: string; args: unknown[] }) => unknown;
     suspendRecordCommit?: true;
+    directRecordStatements?: OperatorStatementTurn;
     notice?: (text: string) => void;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
+    reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
   }>;
 
 // The real synchronous owner has no dialog/child driver. Empty cancellation is
@@ -266,6 +274,8 @@ export const borrowedRuleSessionMethods = [
   'setAttribute',
   'getSessionID',
   'getFunctionName',
+  'getNextNumber',
+  'setNextNumber',
   ...regulatedSessionMethods,
   'getUserID',
   'getUserName',
@@ -1001,10 +1011,14 @@ export class RuleExecution {
     const evaluatorBinding = this.ownerClose?.main?.transaction;
     const evaluatorCoordinator = evaluatorBinding?.coordinator;
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
+    const directEvaluatorTurn =
+      ownerType === 'XF200' ? this.syncRead?.directRecordStatements : undefined;
     // A report has a registered, pinned owner view just like the SubList.
     const coordinatedEvaluator =
       (!borrowed ||
         borrowedList?.sublist ||
+        directEvaluatorTurn ||
+        (ownerType === 'XF200' && this.syncRead?.suspendRecordCommit) ||
         (this.borrowedHeader &&
           (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
       !!db &&
@@ -1029,8 +1043,11 @@ export class RuleExecution {
               !this.terminalHostFailure &&
               !this.vmFailure &&
               !!this.recoverBatchEvaluatorInsert?.(message),
-            this.statementTurn,
+            directEvaluatorTurn ?? this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
+            !!directEvaluatorTurn,
+            this.syncRead?.notice,
+            this.syncRead?.reserveEvaluatorNumbers,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
@@ -1340,9 +1357,13 @@ export class RuleExecution {
             ),
           );
         const began = Date.now();
-        const result = borrowed.withView((view) =>
-          sessionApi(view, this.document)[input.name]!(...input.args),
-        );
+        const result = borrowed.withView((view) => {
+          if (input.name === 'getNextNumber' && borrowed.sessionNumbers)
+            return borrowed.sessionNumbers.getNextNumber(input.args[0]);
+          if (input.name === 'setNextNumber' && borrowed.sessionNumbers)
+            return borrowed.sessionNumbers.setNextNumber(input.args[0], input.args[1]);
+          return sessionApi(view, this.document)[input.name]!(...input.args);
+        });
         if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
         return result;
       }
@@ -3999,6 +4020,7 @@ export function directRecordRules(
   projection: RegisteredOfferProjection,
   withView: BorrowedRuleBinding['withView'],
   log: (message: string) => void,
+  reserveEvaluatorNumbers?: (tableId: string) => RecordValues,
 ) {
   let attempt = 0;
   const turn: OperatorStatementTurn = {
@@ -4027,19 +4049,40 @@ export function directRecordRules(
     undefined,
     {
       suspendRecordCommit: true,
+      directRecordStatements: turn,
+      notice: log,
       withView,
-      classify: (view, request) => classifyTableOperatorConstruction(view, document, request),
+      classify: (view, request) =>
+        classifyTableOperatorConstruction(view, document, request, {
+          logicalReadIds: true,
+          logicalWriteIds: true,
+        }),
       execute: (request) =>
         withView((view) => {
-          const release = bindOperatorStatementTurn(view, turn);
+          const release =
+            operatorStatementTurn(view) === turn
+              ? undefined
+              : bindOperatorStatementTurn(view, turn);
           try {
-            return dispatchTableOperator(view, document, request, functionId, () => {}, turn);
+            const tracked = executeWorkspaceOperator(view, {
+              input: request,
+              functionId,
+              statement: { notice: log },
+            });
+            return (
+              tracked ?? dispatchTableOperator(view, document, request, functionId, () => {}, turn)
+            );
           } finally {
-            release();
+            release?.();
           }
         }),
       control: () => {
         throw terminalHostError(new Error('Direct XF200 requires its checkpoint continuation.'));
+      },
+      reserveEvaluatorNumbers: (tableId) => {
+        if (!reserveEvaluatorNumbers)
+          throw new Error('Direct Evaluator AUTO_NUMBER requires workspace reservation.');
+        return reserveEvaluatorNumbers(tableId);
       },
     },
   );

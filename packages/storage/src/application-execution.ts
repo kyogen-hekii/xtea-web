@@ -119,6 +119,7 @@ import {
   sessionApi,
   restoreRuntimeSession,
   type RuntimeSession,
+  type SessionNumberOperations,
 } from './application-session';
 import {
   FieldValidationError,
@@ -163,6 +164,7 @@ import {
   aggregateSqlChanges,
 } from './application-runtime';
 import { bindTransactionGuard, closeDatabase, endTransaction } from './sqlite';
+import { getNextNumber, setNextNumber } from './application-numbering';
 import { hasNumberingPreview, numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
@@ -735,6 +737,7 @@ type BorrowedSelectionReply =
       deferAuto?: boolean;
       selections?: NonNullable<ExecutionReply['selections']>;
     }
+  | { action: 'prompt'; source: string; values: ScriptParameters }
   | { action: 'rows'; rows: NonNullable<ExecutionReply['selections']> }
   | { action: 'null' }
   | { action: 'select'; key: RecordValues; revision: string }
@@ -762,6 +765,7 @@ type BorrowedSelectionTurn = Readonly<{
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
   query?: SelectionQuery;
+  filterDraft?: RecordValues;
   selected?: NonNullable<ExecutionReply['selections']>;
   batchMain?: { query?: SelectionQuery; selected: NonNullable<ExecutionReply['selections']> };
   message?: string;
@@ -940,9 +944,11 @@ export type BorrowedXf000Options = Readonly<{
   assertAggregateOffer?: (rows: readonly { table: string; key: RecordValues }[]) => void;
   /** 6b's private retained edit transport, registered independently of main reads. */
   batch?: BorrowedBatchRegistration;
+  reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   getNextNumber?: (numberId: unknown) => string;
   setSystemVariant?: (id: unknown, value: unknown) => null;
+  sessionNumbers?: SessionNumberOperations;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
     Partial<Record<Exclude<ModelFunction['type'], 'XF000'>, BorrowedChildAdapter>>
@@ -1634,6 +1640,7 @@ export class BorrowedXf000Execution {
     // cannot fault-discard the Session's pending image.
     this.#options.frameObserver?.enter(observed);
     let frame: BorrowedFrame | undefined;
+    let consoleOwnsTimerWrites = false;
     try {
       const admission = coordinator.borrow(id, parent?.owner ?? detachedParent);
       if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
@@ -1664,13 +1671,9 @@ export class BorrowedXf000Execution {
       }
       const input = parameters();
       if (timer && timer.kind !== 'none') {
-        const { result, backgroundScheduled } = await this.#openConsole(
-          frame,
-          fn,
-          timer.kind,
-          input,
-          transfer,
-        );
+        const consoleResult = this.#openConsole(frame, fn, timer.kind, input, transfer);
+        consoleOwnsTimerWrites = true;
+        const { result, backgroundScheduled } = await consoleResult;
         if (!backgroundScheduled && frame.timerWrites?.dirty && frame.timerWrites.parent)
           frame.timerWrites.parent.dirty = true;
         return result;
@@ -1706,7 +1709,8 @@ export class BorrowedXf000Execution {
       } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
-      if (parent && frame?.timerWrites) frame.timerWrites.state.markers.delete(frame.timerWrites);
+      if (parent && frame?.timerWrites && !consoleOwnsTimerWrites)
+        frame.timerWrites.state.markers.delete(frame.timerWrites);
       this.#options.frameObserver?.leave(observed);
     }
   }
@@ -2951,7 +2955,11 @@ export class BorrowedXf000Execution {
     // within the VM's transfer budget before requesting the checkpoint.
     if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024)
       throw webLimitRefusal(`${screen}の戻り値が転送上限を超えました。`);
-    const result = JSON.parse(text) as BorrowedReturn;
+    const snapshot = JSON.parse(text) as BorrowedReturn;
+    const result = {
+      ...snapshot,
+      returnMap: hostReturnMap(snapshot.returnMap, snapshot.graph?.returned),
+    };
     validateReturnMap(result.returnMap, functionId);
     this.#preparedWriteReturns.set(result, text);
     return result;
@@ -3410,7 +3418,11 @@ export class BorrowedXf000Execution {
     this.#visibleConsoles.set(frame.id, { fn, console });
     const task = this.#frame(frame, fn, parameters, transfer, console)
       .then(() => {}, modal.reject)
-      .finally(() => this.#visibleConsoles.delete(frame.id));
+      .finally(() => {
+        this.#visibleConsoles.delete(frame.id);
+        const marker = frame.timerWrites;
+        if (marker) marker.state.markers.delete(marker);
+      });
     this.#consoleTasks.add(task);
     void task.then(() => this.#consoleTasks.delete(task));
     return modal.promise.then((result) => ({
@@ -3536,7 +3548,7 @@ export class BorrowedXf000Execution {
     transfer: MapTransfer | undefined,
     present: NonNullable<BorrowedXf000Options['record']>,
   ): Promise<BorrowedReturn> {
-    const { coordinator, document, classifyOperator } = this.#options;
+    const { coordinator, document, classifyOperator, reserveRecordNumbers } = this.#options;
     const db = this.#manual(frame, (view) => view);
     const bound = Object.freeze({ ...frame, checkView: db, statements: { turn: undefined } });
     const withView = <T>(work: (view: DatabaseSync) => T) => {
@@ -3641,6 +3653,7 @@ export class BorrowedXf000Execution {
             {
               withView,
               classify: (view, request) => classifyOperator(view, document, request),
+              sessionNumbers: this.#options.sessionNumbers,
               independent: this.#independentFor(frame),
               takeDispatchError: () => {
                 const error = dispatchError;
@@ -3655,13 +3668,17 @@ export class BorrowedXf000Execution {
           closeWithFault(error);
         },
         project,
+        reserveNumbers: this.#options.reserveRecordNumbers
+          ? () => this.#options.reserveRecordNumbers!(fn.id)
+          : undefined,
       }));
       const { rules } = invocation;
       rules.onGeneratedReadFailure = (message) => append(this.#logs, message);
       const maps = () => {
         const result = rules.snapshotMaps(true);
         validateReturnMap(result.returnMap, fn.id);
-        return { ...result, normalErrorReturn: result.returnMap.RETURN_CODE === '99' };
+        const returnMap = hostReturnMap(result.returnMap, result.graph.returned);
+        return { ...result, returnMap, normalErrorReturn: returnMap.RETURN_CODE === '99' };
       };
       const finish = (routed = false) =>
         project(() => {
@@ -4610,6 +4627,7 @@ export class BorrowedXf000Execution {
         withView,
         ...(batch ? { sublist: true } : {}),
         classify: (db, request) => classifyOperator(db, document, request),
+        sessionNumbers: this.#options.sessionNumbers,
         independent: this.#independentFor(frame),
         takeDispatchError: () => {
           const error = dispatchError;
@@ -4640,6 +4658,7 @@ export class BorrowedXf000Execution {
     type Page = ReturnType<typeof applicationList>;
     let page: Page | undefined;
     let lastQuery: SelectionQuery | undefined;
+    let filterDraft: RecordValues | undefined;
     const searchOperations = new Set<string>();
     let nextOffset = 0;
     let diagnostic: string | undefined;
@@ -4792,7 +4811,7 @@ export class BorrowedXf000Execution {
       };
       const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
         withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
-      const search = async (query: SelectionQuery) => {
+      const search = async (query: SelectionQuery, replaceFilterDraft = false) => {
         const requested = query;
         const readAll = query.readAll === true || query.readAll === 'true';
         if (
@@ -4902,6 +4921,7 @@ export class BorrowedXf000Execution {
               : {}),
           };
           lastQuery = requested;
+          if (replaceFilterDraft && requested.more === undefined) filterDraft = undefined;
         } catch (error) {
           if (error instanceof ReadOnlySubDbWrite) throw this.#terminal(error);
           if (isTerminalHostError(error)) throw error;
@@ -5005,6 +5025,7 @@ export class BorrowedXf000Execution {
                 },
               }),
               query: lastQuery,
+              filterDraft,
               selected: selected.map(({ key, revision }) => ({ key, revision })),
               message,
               diagnostic,
@@ -5031,6 +5052,83 @@ export class BorrowedXf000Execution {
         if (initialReadFault || reply.action === 'close') {
           if (reply.action === 'close' && reply.menu) rules.routeReturnTo('MENU');
           return await close();
+        }
+        if (reply.action === 'prompt') {
+          const field = fn.filters.find((item) => item.source === reply.source)!;
+          const call = promptCall(field.options)!;
+          const target = recordPromptFunction(document, call);
+          const current: RecordValues = {
+            ...metadata.filterDefaults,
+            ...JSON.parse(lastQuery?.filters ?? '{}'),
+            ...(reply.values as RecordValues),
+          };
+          filterDraft = current;
+          const sent = {
+            ...promptParameters(call, (source) => {
+              const index = fn.filters.findIndex((filter) => filter.source === source);
+              return index < 0 ? undefined : (current[String(index)] as string | null | undefined);
+            }),
+            RETURN_TO: fn.id,
+          };
+          const settleExchange = this.#openCancellationScope(frame, 'selection_prompt');
+          let exchangeSettled = false;
+          const finishExchange = (discard: boolean) => {
+            if (exchangeSettled) return;
+            exchangeSettled = true;
+            settleExchange(discard);
+          };
+          try {
+            const child = await this.#invoke(target.id, () => sent, frame);
+            this.#authorize('dispatch', fn.id);
+            message = String(child.returnMap.RETURN_MESSAGE ?? '');
+            const routed = xf100ReturnTo(fn.id, snapshot().returnMap, child.returnMap.RETURN_TO);
+            rules.routeReturnTo(child.returnMap.RETURN_TO);
+            if (routed.close) {
+              finishExchange(false);
+              return await close();
+            }
+            let mapped: RecordValues;
+            try {
+              mapped = promptResult(call, child.returnMap, document, target, 'non99');
+            } catch (error) {
+              finishExchange(true);
+              filterDraft = current;
+              message =
+                '候補の呼出を終了しました: ' +
+                (error instanceof Error ? error.message : String(error));
+              append(this.#logs, message);
+              continue;
+            }
+            finishExchange(false);
+            filterDraft = undefined;
+            const exchangedFilters = { ...current };
+            let exchanged = false;
+            for (const [index, filter] of fn.filters.entries())
+              if (
+                Object.hasOwn(mapped, filter.source) &&
+                !optionTokens(filter.options).some((option) =>
+                  ['NON_EDITABLE', 'NO_EDIT', 'HIDDEN'].includes(option),
+                )
+              ) {
+                exchangedFilters[String(index)] = mapped[filter.source]!;
+                exchanged = true;
+              }
+            if (exchanged) {
+              selected = [];
+              await search({
+                ...(lastQuery ?? { offset: 0 }),
+                filters: JSON.stringify(exchangedFilters),
+                offset: 0,
+                more: undefined,
+                readAll: undefined,
+                refresh: randomUUID(),
+              });
+            }
+          } catch (error) {
+            finishExchange(true);
+            throw error;
+          }
+          continue;
         }
         if (reply.action === 'rows' || reply.action === 'null') {
           const table = document.tables.find((table) => table.id === fn.table)!;
@@ -5099,7 +5197,7 @@ export class BorrowedXf000Execution {
             displayOffset = offset;
           } else {
             const previous = page;
-            await search(reply.query);
+            await search(reply.query, true);
             if (retainedBatchMain && page !== previous)
               displayOffset =
                 reply.query.more && !reply.query.readAll && page
@@ -5811,6 +5909,8 @@ export class BorrowedXf000Execution {
           undefined,
           statementTurn,
           this.#options.dialog !== undefined,
+          false,
+          appendLog,
         );
     const nativeEvaluator =
       evaluators &&
@@ -5861,14 +5961,24 @@ export class BorrowedXf000Execution {
               coordinator.activeScopeDepth(frame.owner) !== expectedScopeDepth
             )
               throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
-            return wire(this.#options.setSystemVariant(args[0], args[1]));
+            try {
+              return wire(this.#options.setSystemVariant(args[0], args[1]));
+            } catch (error) {
+              if (
+                remoteControls.has(name) &&
+                !isTerminalHostError(error) &&
+                error instanceof ReadOnlySubDbWrite
+              )
+                return { error: vm.newError(error.message) };
+              throw error;
+            }
           }
           if (name === 'getNextNumber' && this.#options.getNextNumber) {
             return wire(
               this.#manual(frame, (view) => {
                 authorizeConnection(view);
                 return hasNumberingPreview(view)
-                  ? sessionApi(view, document).getNextNumber!(args[0])
+                  ? getNextNumber(view, document, args[0])
                   : this.#options.getNextNumber!(args[0]);
               }),
             );
@@ -5878,6 +5988,12 @@ export class BorrowedXf000Execution {
           try {
             const result = this.#manual(frame, (view) => {
               authorizeConnection(view);
+              if (name === 'getNextNumber' && this.#options.sessionNumbers)
+                return this.#options.sessionNumbers.getNextNumber(args[0]);
+              if (name === 'setNextNumber' && this.#options.sessionNumbers)
+                return hasNumberingPreview(view)
+                  ? setNextNumber(view, document, args[0], args[1])
+                  : this.#options.sessionNumbers.setNextNumber(args[0], args[1]);
               return sessionApi(view, document)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
@@ -5906,8 +6022,10 @@ export class BorrowedXf000Execution {
               try {
                 return wire(nativeEvaluator.request(input));
               } catch (error) {
-                if (isTerminalHostError(error) || !(error instanceof ProtectedFieldReadError))
-                  throw error;
+                const terminal = Boolean(isTerminalHostError(error));
+                if (error instanceof ReadOnlySubDbWrite && !terminal)
+                  return { error: vm.newError(error.message) };
+                if (terminal || !(error instanceof ProtectedFieldReadError)) throw error;
                 const exception = vm.newError(error.message);
                 try {
                   using message = vm.newString(error.message);

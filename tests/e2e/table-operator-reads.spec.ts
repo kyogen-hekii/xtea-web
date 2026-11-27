@@ -3,7 +3,13 @@ import { test, expect } from './support/runtime-test';
 import { multiRowFixture } from '../fixtures/multi-row';
 import { executionFixture } from '../fixtures/execution';
 import { settled, startAndSettle } from './support/settle';
-import { newField, newTable, type ApplicationDefinition, type ExecutionState } from '@xtea/model';
+import {
+  newField,
+  newFunction,
+  newTable,
+  type ApplicationDefinition,
+  type ExecutionState,
+} from '@xtea/model';
 import { borrowedIds, borrowedXf000Fixture, updateBorrowed } from '../fixtures/owner-close-xf000';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -324,7 +330,6 @@ test('public TableOperator continues after raw and replay rejections across star
   f.document.tables.push(other);
   f.root.scripts[0]!.text = `
     const t='${f.table.id}';
-    instance.createTableOperator('INSERT INTO '+t+' (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
     const partial=session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (2,20),(1,21)');
     const first=partial.execute();
     const dialog=session.getOptionDialog(); dialog.addOption('Commit'); dialog.request('Continue after rejection');
@@ -341,7 +346,7 @@ test('public TableOperator continues after raw and replay rejections across star
     replacement.addKeyValue('MISSING',99);
     replacement.setSqlText('DELETE FROM '+t+' WHERE ID=9');
     instance.returnMap.put('DELETED',replacement.execute());
-    session.createTableOperator('INSERT INTO '+t+' (ID,"COUNT") VALUES (3,30)').execute(); instance.commit();
+    instance.commit();
   `;
   f.table.scripts.push({
     id: 'statementNotice',
@@ -360,6 +365,48 @@ test('public TableOperator continues after raw and replay rejections across star
     try { instance.createTableOperator(sql).execute(); } catch(e) {}
     try { instance.commit(); } catch(e) {}
   `;
+  const seed = newFunction('StatementReply_Seed', f.table, 'XF000');
+  seed.name = 'Seed committed statement row';
+  seed.table = '';
+  seed.fields = [];
+  seed.columns = [];
+  seed.filters = [];
+  seed.scripts = [
+    {
+      id: 'seed',
+      name: 'seed',
+      phase: '',
+      event: 'execute',
+      attributes: {},
+      text: `
+        instance.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT",AMOUNT) VALUES (1,10,16777217)').execute();
+        instance.commit();
+      `,
+    },
+  ];
+  f.document.functions.push(seed);
+  const sessionWriter = newFunction('StatementReply_SessionWrite', f.table, 'XF000');
+  sessionWriter.name = 'Independent Session write';
+  sessionWriter.table = '';
+  sessionWriter.fields = [];
+  sessionWriter.columns = [];
+  sessionWriter.filters = [];
+  const sessionWriterCommit = process.env.XTEA_S12_FORCE_HOST === '1' ? '' : 'instance.commit();';
+  sessionWriter.scripts = [
+    {
+      id: 'session-write',
+      name: 'session-write',
+      phase: '',
+      event: 'execute',
+      attributes: {},
+      text: `
+        const result=session.createTableOperator('INSERT INTO ${f.table.id} (ID,"COUNT") VALUES (3,30)').execute();
+        instance.returnMap.put('SESSION_RESULT',result);
+        ${sessionWriterCommit}
+      `,
+    },
+  ];
+  f.document.functions.push(sessionWriter);
   const created = await page.request.post('/api/projects', { data: { name: f.document.id } });
   expect(created.ok()).toBe(true);
   const { project } = await created.json();
@@ -393,13 +440,16 @@ test('public TableOperator continues after raw and replay rejections across star
   } finally {
     fixtureDb.close();
   }
-  const start = async (fn: string, parameters = {}) => {
+  const start = async (fn: string, parameters = {}, tab?: string) => {
     const response = await page.request.post(base + '/execute/' + fn + '/start', {
       data: { requestId: randomUUID(), parameters, definitionRevision: 1 },
+      ...(tab ? { headers: { 'X-Xtea-Tab': tab } } : {}),
     });
     expect(response.ok(), await response.text()).toBe(true);
     return (await response.json()) as ExecutionState;
   };
+  const seeded = await start(seed.id);
+  expect(seeded, JSON.stringify(seeded)).toMatchObject({ status: 'completed', commits: 1 });
   const waiting = await start(f.root.id);
   expect(waiting, JSON.stringify(waiting)).toMatchObject({ status: 'waiting', commits: 0 });
   expect(waiting.logs).toEqual([expect.stringContaining('primary-key')]);
@@ -424,6 +474,37 @@ test('public TableOperator continues after raw and replay rejections across star
   });
   expect(new Set(done.logs).size).toBe(3);
   expect(await reply()).toEqual(done);
+  let receiptsBeforeSessionWrite: number | undefined;
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      receiptsBeforeSessionWrite = Number(
+        receiptsDb.prepare('SELECT COUNT(*) AS n FROM xtea_workspace_receipts').get()!.n,
+      );
+    } finally {
+      receiptsDb.close();
+    }
+  }
+  const sessionWriteDone = await start(sessionWriter.id);
+  expect(sessionWriteDone).toMatchObject({
+    status: 'completed',
+    result: { SESSION_RESULT: 1 },
+  });
+  if (receiptsBeforeSessionWrite !== undefined) {
+    const receiptsDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const receipts = receiptsDb
+        .prepare('SELECT body FROM xtea_workspace_receipts ORDER BY rowid')
+        .all();
+      expect(receipts).toHaveLength(receiptsBeforeSessionWrite + 1);
+      expect(JSON.parse(String(receipts.at(-1)!.body))).toMatchObject({
+        changedRows: 1,
+        auditRows: 1,
+      });
+    } finally {
+      receiptsDb.close();
+    }
+  }
   const d16 = await start(f.child.id, { D16: true });
   expect(d16).toMatchObject({
     status: 'failed',
@@ -431,6 +512,23 @@ test('public TableOperator continues after raw and replay rejections across star
     error: expect.stringContaining('文字列の集合演算'),
   });
   expect(d16.logs).toEqual([]);
+  const workspaceEffects = () => {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      return {
+        business: db.prepare(`SELECT * FROM ${physical} ORDER BY ID`).all(),
+        history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY record_key').all(),
+        receipts:
+          process.env.XTEA_S12_FORCE_HOST === '1'
+            ? db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all()
+            : [],
+      };
+    } finally {
+      db.close();
+    }
+  };
+  const beforeHostFault = workspaceEffects();
   const auditDb = new DatabaseSync(dbPath);
   try {
     auditDb.exec(`CREATE TRIGGER broken_audit BEFORE INSERT ON xtea_app_history
@@ -445,6 +543,7 @@ test('public TableOperator continues after raw and replay rejections across star
     error: expect.stringContaining('audit unavailable'),
   });
   expect(hostFault.logs).toEqual([]);
+  expect(workspaceEffects()).toEqual(beforeHostFault);
   const url = base + '/execute';
   expect(await (await page.request.get(url + '/host-feedback')).json()).toEqual({ entries: [] });
   const record = await page.request.post(url + '/' + f.document.id + '_Edit/record', {
@@ -477,6 +576,43 @@ test('public TableOperator continues after raw and replay rejections across star
     ).toEqual([{ record_key: '["1"]' }, { record_key: '["3"]' }, { record_key: '["9"]' }]);
   } finally {
     db.close();
+  }
+  if (process.env.XTEA_S12_FORCE_HOST === '1') {
+    const triggerDb = new DatabaseSync(dbPath);
+    try {
+      triggerDb.exec('DROP TRIGGER broken_audit');
+      triggerDb.exec(`CREATE TRIGGER trigger_originated_write AFTER INSERT ON xtea_app_history
+        BEGIN UPDATE ${physical} SET "COUNT"=999 WHERE ID=1; END`);
+    } finally {
+      triggerDb.close();
+    }
+    const beforeTriggerWrite = workspaceEffects();
+    const triggerWrite = await start(f.child.id, {}, randomUUID());
+    expect(triggerWrite).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('not authorized'),
+    });
+    expect(workspaceEffects()).toEqual(beforeTriggerWrite);
+
+    const successDb = new DatabaseSync(dbPath);
+    try {
+      successDb.exec('DROP TRIGGER trigger_originated_write');
+      successDb.exec(
+        'CREATE TRIGGER successful_audit AFTER INSERT ON xtea_app_history BEGIN SELECT 1; END',
+      );
+    } finally {
+      successDb.close();
+    }
+    const beforeSuccessfulAppend = workspaceEffects();
+    const successfulAppend = await start(f.child.id, {}, randomUUID());
+    const afterSuccessfulAppend = workspaceEffects();
+    expect(successfulAppend).toMatchObject({
+      status: 'failed',
+      commits: 0,
+      error: expect.stringContaining('Unsupported workspace merge schema for xtea_app_history'),
+    });
+    expect(afterSuccessfulAppend).toEqual(beforeSuccessfulAppend);
   }
 });
 

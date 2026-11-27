@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
-import { DatabaseSync, constants, type SQLInputValue, type SQLOutputValue } from 'node:sqlite';
+import {
+  DatabaseSync,
+  constants,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync,
+} from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { primaryKey, type ModelDocument, type ModelTable, type RecordValues } from '@xtea/model';
 import { activeApplication, physicalTable, quoteIdentifier as q } from './application-store';
@@ -19,7 +25,13 @@ import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
-import { bindWorkspaceAccounting, borrowedDatabase } from './sqlite-workspace-view';
+import {
+  bindWorkspaceAccounting,
+  bindWorkspaceHistoryAppend,
+  borrowedDatabase,
+  workspaceHistoryAppend,
+  workspaceReadDependency,
+} from './sqlite-workspace-view';
 import { sqliteMemoryUri } from './sqlite-path';
 import { bindSubDbImageDirectory, inheritSubDbImage } from './subdb';
 import { orderChangesetInserts } from './sqlite-changeset-order';
@@ -37,6 +49,8 @@ export type WorkspaceOperator = Readonly<{
   authorize?: () => void;
   authorizePersistence?: () => void;
   retainResult?: boolean;
+  literalValues?: true;
+  rawRows?: true;
 }>;
 
 export class IndependentNativeException extends Error {
@@ -49,6 +63,14 @@ export type WorkspaceOperatorResult = Exclude<
   null | string
 >;
 const trackedOperator = Symbol('workspace tracked TableOperator');
+const generatedWrite = Symbol('workspace generated write');
+const versionRead = Symbol('workspace version read');
+const columnExists = Symbol('workspace column exists');
+
+export function withWorkspaceGeneratedWrite<T>(db: DatabaseSync, target: string, run: () => T) {
+  const bind = (db as Partial<SqliteWorkspaceView>)[generatedWrite];
+  return bind ? bind(target, run) : run();
+}
 
 /** Host-only manual VM adapter. Undefined means no workspace capability; SQL
  * results (including native -1) and real faults must not fall back or rerun. */
@@ -60,12 +82,31 @@ export type SqliteWorkspaceView = DatabaseSync &
   Readonly<{
     execute: (command: WorkspaceOperator) => WorkspaceOperatorResult;
     [trackedOperator]: (command: WorkspaceOperator) => WorkspaceOperatorResult;
+    [generatedWrite]: <T>(target: string, run: () => T) => T;
+    [workspaceReadDependency]: <T>(
+      table: ModelTable,
+      where: string,
+      params: SQLInputValue[],
+      operation: () => T,
+    ) => T;
+    [versionRead]: (
+      document: string,
+      tableId: string,
+      recordKey: string,
+    ) => SQLOutputValue | undefined;
+    [columnExists]: (physical: string, column: string) => boolean;
     withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
     scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
 export class DependencyConflict extends Error {}
 type Predicate = { table: ModelTable; where: string; params: SQLInputValue[] };
+type WorkspaceVersionDependency = {
+  document: string;
+  tableId: string;
+  recordKey: string;
+  token: SQLOutputValue | undefined;
+};
 type Rows = Record<string, SQLOutputValue>[];
 
 function rows(db: DatabaseSync, sql: string, params: SQLInputValue[] = []): Rows {
@@ -112,15 +153,25 @@ export function runOperator(
   command: WorkspaceOperator,
   observePredicate?: (table: ModelTable, where: string, params: SQLInputValue[]) => void,
   independentWrite?: (count: number) => void,
+  observeInsertValues?: (table: ModelTable, values: Record<string, SQLInputValue>) => void,
 ): WorkspaceOperatorResult {
   if (command.input.resolveTable || command.input.renderSql)
     throw new Error('Expected an executable workspace operator.');
   const write = isWorkspaceWrite(command);
-  const options = { throwWriteFailure: true, observePredicate, independentWrite };
+  const options = {
+    throwWriteFailure: true,
+    observePredicate,
+    independentWrite,
+    observeInsertValues,
+    literalValues: command.literalValues,
+    rawRows: command.rawRows,
+  };
   let result;
   if (command.statement) {
     const { replay, replayInputs, notice } = command.statement;
-    const release = bindRuntimeOperatorStatements(db, notice);
+    const release = operatorStatementTurn(db)
+      ? undefined
+      : bindRuntimeOperatorStatements(db, notice);
     try {
       const turn = operatorStatementTurn(db)!;
       const outcome = executeOperatorStatement(
@@ -138,7 +189,7 @@ export function runOperator(
       if (outcome.kind === 'native-exception') throw new IndependentNativeException(outcome.error);
       result = consumeOperatorStatement(outcome, turn, () => {});
     } finally {
-      release();
+      release?.();
     }
   } else result = executeTableOperator(db, document, command.input, command.functionId, options);
   if (result == null || typeof result === 'string' || (write && typeof result !== 'number'))
@@ -157,6 +208,29 @@ function scan(db: DatabaseSync, table: string) {
 }
 const versionSql =
   'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+
+export function readWorkspaceVersion(
+  db: DatabaseSync,
+  document: string,
+  tableId: string,
+  recordKey: string,
+  tokenStatement?: StatementSync,
+) {
+  const read = (db as Partial<SqliteWorkspaceView>)[versionRead];
+  return read
+    ? read(document, tableId, recordKey)
+    : (tokenStatement ?? db.prepare(versionSql)).get(document, tableId, recordKey)?.token;
+}
+
+export function workspaceColumnExists(db: DatabaseSync, physical: string, column: string) {
+  const exists = (db as Partial<SqliteWorkspaceView>)[columnExists];
+  return exists
+    ? exists(physical, column)
+    : db
+        .prepare('PRAGMA table_info(' + q(physical) + ')')
+        .all()
+        .some((field) => field.name === column);
+}
 
 function selection(db: DatabaseSync, document: string, { table, where, params }: Predicate) {
   const keys = primaryKey(table);
@@ -228,11 +302,17 @@ export class WorkspaceImage {
   readonly #scopes: {
     segments: number;
     changeset: Uint8Array;
+    versionReads: Map<string, WorkspaceVersionDependency>;
     restorers: (() => void)[];
   }[] = [];
   #predicates: Predicate[] = [];
   #full = false;
+  #fullTables = new Set<string>();
+  #versionReads = new Map<string, WorkspaceVersionDependency>();
+  #trackedReadDepth = 0;
+  #workspaceHistoryAppendDepth = 0;
   #checked = new Set<string>();
+  #restrictedForeignTargets = new Set<string>();
   #triggers = new Set<string>();
   #counterTriggers = new Map<string, { table: string; keys: string[]; keyFunction: string }>();
   readonly #business: Set<string>;
@@ -247,6 +327,9 @@ export class WorkspaceImage {
     // sqlite3_serialize on a deserialized pager can return the unmodified backing buffer.
     const name = 'xtea-workspace-' + randomUUID();
     this.local = new DatabaseSync(sqliteMemoryUri(name));
+    bindWorkspaceHistoryAppend(this.local, (operation) =>
+      this.#withWorkspaceHistoryAppend(operation),
+    );
     try {
       this.document = applicationFor(this.base, identity);
       this.base.exec("VACUUM INTO '" + sqliteMemoryUri(name) + "'");
@@ -273,15 +356,23 @@ export class WorkspaceImage {
   #installCounters() {
     const db = this.local;
     const foreignTables = new Set<string>();
+    const actionTargets = new Set<string>();
     for (const row of rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'")) {
       const table = String(row.name);
       for (const fk of rows(this.base, 'PRAGMA foreign_key_list(' + q(table) + ')')) {
         foreignTables.add(table.toLowerCase());
         foreignTables.add(String(fk.table).toLowerCase());
+        if (
+          [fk.on_update, fk.on_delete].some(
+            (action) => action !== 'NO ACTION' && action !== 'RESTRICT',
+          )
+        )
+          actionTargets.add(String(fk.table).toLowerCase());
       }
     }
     for (const name of ['xtea_app_history', 'xtea_app_versions', ...this.#business]) {
-      if (foreignTables.has(name.toLowerCase())) continue;
+      const foreign = foreignTables.has(name.toLowerCase());
+      if (foreign && (!this.#business.has(name) || actionTargets.has(name.toLowerCase()))) continue;
       let keys: string[];
       try {
         keys = checkMergeTable(this.base, name);
@@ -294,7 +385,8 @@ export class WorkspaceImage {
           .get(name)!.table_id;
         const model = this.document.tables.find((table) => table.id === logical);
         if (!model || model.attributes.DB || !isDeepStrictEqual(primaryKey(model), keys)) continue;
-        const keyFunction = 'xtea_workspace_key_' + this.#checked.size;
+        const keyFunction =
+          'xtea_workspace_key_' + (this.#checked.size + this.#restrictedForeignTargets.size);
         const char = keys.map(
           (id) => model.fields.find((field) => field.id === id)?.type === 'CHAR',
         );
@@ -330,11 +422,17 @@ export class WorkspaceImage {
           );
         }
       }
-      this.#checked.add(name);
+      (foreign ? this.#restrictedForeignTargets : this.#checked).add(name);
     }
   }
 
-  #writePolicy(code: number, table: string | null, schema: string | null, source: string | null) {
+  #writePolicy(
+    code: number,
+    table: string | null,
+    schema: string | null,
+    source: string | null,
+    target?: string,
+  ) {
     if (![constants.SQLITE_INSERT, constants.SQLITE_UPDATE, constants.SQLITE_DELETE].includes(code))
       return constants.SQLITE_OK;
     if (
@@ -350,21 +448,43 @@ export class WorkspaceImage {
       (table === 'xtea_app_versions' && code === constants.SQLITE_DELETE)
     )
       return constants.SQLITE_DENY;
-    return !source && schema === 'main' && table && this.#checked.has(table)
+    if (
+      this.#workspaceHistoryAppendDepth > 0 &&
+      code === constants.SQLITE_INSERT &&
+      table === 'xtea_app_history' &&
+      schema === 'main' &&
+      source === null
+    )
+      return constants.SQLITE_OK;
+    return !source &&
+      schema === 'main' &&
+      table &&
+      (this.#checked.has(table) || (table === target && this.#restrictedForeignTargets.has(table)))
       ? constants.SQLITE_OK
       : constants.SQLITE_DENY;
+  }
+
+  #withWorkspaceHistoryAppend<T>(operation: () => T) {
+    this.#assertTransaction();
+    this.#workspaceHistoryAppendDepth++;
+    try {
+      return operation();
+    } finally {
+      this.#workspaceHistoryAppendDepth--;
+    }
   }
 
   view(assertActive: () => void): SqliteWorkspaceView {
     this.#assertTransaction();
     let initialized = false;
+    let target: string | undefined;
     const check = () => {
       assertActive();
       this.#assertTransaction();
     };
     const execute = (command: WorkspaceOperator) => {
       check();
-      return this.execute(command);
+      return this.execute(command, target);
     };
     const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
       check();
@@ -381,7 +501,7 @@ export class WorkspaceImage {
       (policy, operation, untracked) => {
         if (initialized) {
           check();
-          if (untracked) this.#full = true;
+          if (untracked && !this.#trackedReadDepth) this.#full = true;
         }
         return withSqlPolicy(
           this.local,
@@ -428,7 +548,7 @@ export class WorkspaceImage {
               (schema === 'temp' && (!source || !this.#triggers.has(source)))
             )
               return deny;
-            if (this.#writePolicy(code, a, schema, source) !== ok) return deny;
+            if (this.#writePolicy(code, a, schema, source, target) !== ok) return deny;
             const counter = source ? this.#counterTriggers.get(source) : undefined;
             if (
               counter &&
@@ -450,6 +570,55 @@ export class WorkspaceImage {
       {
         execute,
         [trackedOperator]: execute,
+        [generatedWrite]: <T>(physical: string, run: () => T) => {
+          check();
+          if (target || !this.#scopes.length)
+            throw new Error('Workspace generated write requires an active scope.');
+          target = physical;
+          try {
+            return run();
+          } finally {
+            target = undefined;
+          }
+        },
+        [workspaceHistoryAppend]: <T>(operation: () => T) => {
+          check();
+          return this.#withWorkspaceHistoryAppend(operation);
+        },
+        [workspaceReadDependency]: <T>(
+          table: ModelTable,
+          where: string,
+          params: SQLInputValue[],
+          operation: () => T,
+        ) => {
+          check();
+          this.#predicates.push({ table, where, params: [...params] });
+          this.#trackedReadDepth++;
+          try {
+            return operation();
+          } finally {
+            this.#trackedReadDepth--;
+          }
+        },
+        [versionRead]: (document: string, tableId: string, recordKey: string) => {
+          check();
+          if (document !== this.identity.definitionId)
+            throw new Error('Workspace version read application does not match.');
+          const key = JSON.stringify([document, tableId, recordKey]);
+          const token = this.local.prepare(versionSql).get(document, tableId, recordKey)?.token;
+          const baseline = this.base.prepare(versionSql).get(document, tableId, recordKey)?.token;
+          this.#versionReads.set(key, { document, tableId, recordKey, token: baseline });
+          return token;
+        },
+        [columnExists]: (physical: string, column: string) => {
+          check();
+          if (!this.#business.has(physical))
+            throw new Error('Workspace column probe requires a business table.');
+          return this.local
+            .prepare('PRAGMA table_info(' + q(physical) + ')')
+            .all()
+            .some((field) => field.name === column);
+        },
         withUncountedWorkspaceAccounting,
         scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
           check();
@@ -475,30 +644,87 @@ export class WorkspaceImage {
       throw new Error('SQLite rolled back the private workspace transaction.');
   }
 
-  execute(command: WorkspaceOperator) {
+  #uniqueInsertDependencies(
+    table: ModelTable,
+    values: Record<string, SQLInputValue> | undefined,
+  ): Predicate[] | undefined {
+    if (!values) return;
+    const physical = physicalTable(this.local, this.identity.definitionId, table.id);
+    const dependencies: Predicate[] = [];
+    for (const index of rows(this.local, 'PRAGMA index_list(' + q(physical) + ')')) {
+      if (Number(index.unique) !== 1) continue;
+      if (Number(index.partial) !== 0 || typeof index.name !== 'string') return;
+      const columns = rows(this.local, 'PRAGMA index_xinfo(' + q(index.name) + ')')
+        .filter(({ key }) => Number(key) === 1)
+        .sort((left, right) => Number(left.seqno) - Number(right.seqno));
+      if (
+        !columns.length ||
+        columns.some(({ name, coll }) => typeof name !== 'string' || coll !== 'BINARY')
+      )
+        return;
+      const fields = columns.map(({ name }) => table.fields.find((field) => field.id === name));
+      if (fields.some((field) => !field || field.virtual || !Object.hasOwn(values, field.id)))
+        return;
+      const params = fields.map((field) => values[field!.id]!);
+      if (params.some((value) => value === null)) continue;
+      const where = columns
+        .map(({ name }) => q(String(name)) + ' COLLATE BINARY = ?')
+        .join(' AND ');
+      if (
+        this.local
+          .prepare('SELECT 1 FROM ' + q(physical) + ' WHERE ' + where + ' LIMIT 1')
+          .get(...params)
+      )
+        dependencies.push({ table, where: ' WHERE ' + where, params });
+    }
+    return dependencies.length ? dependencies : undefined;
+  }
+
+  execute(command: WorkspaceOperator, generatedTarget?: string) {
     let observed = false;
+    const observedTables = new Set<string>();
+    let insertValues: Record<string, SQLInputValue> | undefined;
     const write = isWorkspaceWrite(command);
     try {
       const execute = () =>
-        runOperator(this.local, this.document, command, (table, where, params) => {
-          observed = true;
-          // INSERT has no scan predicate. The version target and changeset still validate its key.
-          if (command.input.operation.toLowerCase() !== 'insert')
-            this.#predicates.push({ table, where, params: [...params] });
-        });
+        runOperator(
+          this.local,
+          this.document,
+          command,
+          (table, where, params) => {
+            observed = true;
+            observedTables.add(table.id);
+            // INSERT has no scan predicate. The version target and changeset still validate its key.
+            if (command.input.operation.toLowerCase() !== 'insert')
+              this.#predicates.push({ table, where, params: [...params] });
+          },
+          undefined,
+          (table, values) => {
+            if (table.id === command.input.table) insertValues = values;
+          },
+        );
       // Read compilers authorize their own sources, including managed, immutable
       // sub-DB attachments. A workspace write additionally needs a mergeable target.
       const result = write
         ? withSqlPolicy(
             this.local,
             (code, table, _column, schema, trigger) =>
-              this.#writePolicy(code, table, schema, trigger),
+              this.#writePolicy(code, table, schema, trigger, generatedTarget),
             execute,
           )
         : execute();
-      // A rejection can depend on a row outside the authored predicate (e.g.
-      // a uniqueness collision). Do not claim single-table predicate evidence.
-      if (result === -1) this.#full = true;
+      if (result === -1)
+        for (const id of observedTables) {
+          const table = this.document.tables.find(({ id: tableId }) => tableId === id);
+          const dependencies =
+            id === command.input.table &&
+            command.input.operation.toLowerCase() === 'insert' &&
+            table
+              ? this.#uniqueInsertDependencies(table, insertValues)
+              : undefined;
+          if (dependencies) this.#predicates.push(...dependencies);
+          else this.#fullTables.add(id);
+        }
       return result;
     } catch (error) {
       this.#full = true;
@@ -568,12 +794,20 @@ export class WorkspaceImage {
     for (const { name } of metadata) {
       const table = String(name);
       if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
-      if (
-        !this.#full &&
-        (this.#business.has(table) || ['xtea_app_history', 'xtea_app_versions'].includes(table))
-      )
-        continue;
-      same(scan(this.base, table), scan(main, table), 'Workspace dependency changed in ' + table);
+      const logicalTable = this.document.tables.find(
+        ({ id, attributes }) =>
+          !attributes.DB && physicalTable(this.base, this.identity.definitionId, id) === table,
+      )?.id;
+      if (!this.#full) {
+        if (
+          (this.#business.has(table) && (!logicalTable || !this.#fullTables.has(logicalTable))) ||
+          (!logicalTable && ['xtea_app_history', 'xtea_app_versions'].includes(table))
+        )
+          continue;
+      }
+      const before = scan(this.base, table);
+      const current = scan(main, table);
+      same(before, current, 'Workspace dependency changed in ' + table);
     }
     for (const predicate of this.#predicates) {
       same(
@@ -582,6 +816,13 @@ export class WorkspaceImage {
         'Workspace predicate changed in ' + predicate.table.id,
       );
     }
+    const liveReadVersion = main.prepare(versionSql);
+    for (const dependency of this.#versionReads.values())
+      same(
+        dependency.token,
+        liveReadVersion.get(dependency.document, dependency.tableId, dependency.recordKey)?.token,
+        'Workspace version dependency changed.',
+      );
 
     // Includes INSERT, DELETE, changed keys and write/delete/reinsert ABA, even when
     // the data changeset coalesced an intermediate write away.
@@ -629,6 +870,10 @@ export class WorkspaceImage {
     const scope = {
       segments: this.#segments.length,
       changeset: orderChangesetInserts(this.local, this.#changes.changeset()),
+      predicates: this.#predicates.length,
+      full: this.#full,
+      fullTables: new Set(this.#fullTables),
+      versionReads: new Map(this.#versionReads),
       restorers: [] as (() => void)[],
     };
     this.#scopes.push(scope);
@@ -638,7 +883,12 @@ export class WorkspaceImage {
       if (this.#scopes.at(-1) !== scope) throw new Error('Workspace scopes closed out of order.');
       this.#scopes.pop();
       settled = true;
-      if (!abort || !scope.restorers.length) return;
+      if (!abort) return;
+      this.#predicates.length = scope.predicates;
+      this.#full = scope.full;
+      this.#fullTables = new Set(scope.fullTables);
+      this.#versionReads = new Map(scope.versionReads);
+      if (!scope.restorers.length) return;
       this.#segments.length = scope.segments;
       if (scope.changeset.length) this.#segments.push(scope.changeset);
       for (const restore of scope.restorers) {
@@ -656,6 +906,24 @@ export class WorkspaceImage {
 
   mirrorReservation(replay: (copies: readonly DatabaseSync[]) => void, restore?: () => void) {
     this.#assertTransaction();
+    const beforeVersions = new Map<
+      string,
+      { dependency: WorkspaceVersionDependency; token: SQLOutputValue | undefined }
+    >();
+    const rememberVersions = (reads: Map<string, WorkspaceVersionDependency>) => {
+      for (const dependency of reads.values()) {
+        const key = JSON.stringify([dependency.document, dependency.tableId, dependency.recordKey]);
+        if (!beforeVersions.has(key))
+          beforeVersions.set(key, {
+            dependency,
+            token: this.base
+              .prepare(versionSql)
+              .get(dependency.document, dependency.tableId, dependency.recordKey)?.token,
+          });
+      }
+    };
+    rememberVersions(this.#versionReads);
+    for (const scope of this.#scopes) rememberVersions(scope.versionReads);
     const delta = orderChangesetInserts(this.local, this.#changes.changeset());
     this.#changes.close();
     if (delta.length) this.#segments.push(delta);
@@ -664,6 +932,22 @@ export class WorkspaceImage {
       .get()!.n!;
     try {
       replay([this.base, this.local]);
+      const advanceVersions = (reads: Map<string, WorkspaceVersionDependency>) => {
+        for (const [key, dependency] of reads) {
+          const before = beforeVersions.get(key);
+          if (!before || dependency.token !== before.token) continue;
+          const token = this.base
+            .prepare(versionSql)
+            .get(dependency.document, dependency.tableId, dependency.recordKey)?.token;
+          const localToken = this.local
+            .prepare(versionSql)
+            .get(dependency.document, dependency.tableId, dependency.recordKey)?.token;
+          if (token !== before.token && token === localToken)
+            reads.set(key, { ...dependency, token });
+        }
+      };
+      advanceVersions(this.#versionReads);
+      for (const scope of this.#scopes) advanceVersions(scope.versionReads);
       this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
       if (restore)
         for (const scope of this.#scopes) {
@@ -694,6 +978,8 @@ export class WorkspaceImage {
     const audits = (db: DatabaseSync) =>
       Number(db.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
     const auditRows = audits(this.local) - audits(this.base);
+    if (auditRows && !this.#checked.has('xtea_app_history'))
+      throw new Error('Unsupported workspace merge schema for xtea_app_history');
     if (changedRows && auditRows <= 0) throw new Error('Workspace write is missing its audit.');
     return {
       deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],

@@ -67,6 +67,7 @@ type Options = {
   autoSingle?: boolean;
   reference?: boolean;
   referenceWhere?: string;
+  sessionNumbers?: ConstructorParameters<typeof BorrowedXf000Execution>[0]['sessionNumbers'];
 };
 function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
   const document = newDocument('runtime', 'SIX', 'Borrowed main list');
@@ -269,6 +270,7 @@ function fixture(imported: boolean, kind: 'XF100' | 'XF110', options: Options) {
           constructs.push(form.kind === 'sql' ? form.text : form.operation + ':' + form.tableId);
           return classifyTableOperatorConstruction(view, doc, request);
         },
+        sessionNumbers: options.sessionNumbers,
       },
       functionId,
     );
@@ -346,6 +348,34 @@ const assertDiscardedA = (f: ReturnType<typeof fixture>) => {
   expect(listSnapshotRetention()).toEqual({ keys: 0, bytes: 0 });
 };
 const routes = [false, true];
+
+test('borrowed XF000 list rules can call Session numbering callbacks through guest scripts', async () => {
+  const calls: unknown[][] = [];
+  const f = fixture(false, 'XF100', {
+    count: 1,
+    br: "session.getNextNumber('PLAIN'); session.setNextNumber('PLAIN',42);",
+    sessionNumbers: {
+      getNextNumber: (id) => {
+        calls.push(['get', id]);
+        return 'N0001';
+      },
+      setNextNumber: (id, value) => {
+        calls.push(['set', id, value]);
+        return null;
+      },
+    },
+  });
+  try {
+    const result = await f.run(async () => ({ action: 'close' })).start();
+    expect(returned(result)).toMatchObject({ CONTINUED: true, LIST: { RETURN_CODE: '00' } });
+    expect(calls).toEqual([
+      ['get', 'PLAIN'],
+      ['set', 'PLAIN', 42],
+    ]);
+  } finally {
+    await f.close();
+  }
+});
 for (const imported of routes) {
   for (const kind of ['XF100', 'XF110'] as const) {
     test.each([false, true])(

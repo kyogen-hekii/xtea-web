@@ -119,6 +119,8 @@ import {
   referenceScopeFields,
 } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
+import { withWorkspaceReadDependency } from './sqlite-workspace-view';
+import { readWorkspaceVersion, workspaceColumnExists } from './sqlite-workspace-image';
 import {
   boundRuntimePreparation,
   runtimeApplication,
@@ -401,13 +403,7 @@ function revision(
   );
   // A list cursor prepares this once, but reads each token live. Never memoize
   // values: preceding row rules may write records/revisions during the read.
-  const token =
-    (
-      tokenStatement ??
-      db.prepare(
-        'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
-      )
-    ).get(document.id, table.id, key)?.token ?? '';
+  const token = readWorkspaceVersion(db, document.id, table.id, key, tokenStatement) ?? '';
   return createHash('sha256')
     .update(JSON.stringify([Object.entries(row).map(([key, value]) => [key, wire(value)]), token]))
     .digest('hex');
@@ -552,9 +548,14 @@ function rawRecord(
       ? statement.all(...condition.params, ...fixed.params)
       : [statement.get(...condition.params, ...fixed.params)];
   };
-  const rows = reportRead
-    ? reportStatementRead(select)
-    : generatedRelationRead(readRules, table, physical, select);
+  const read = () =>
+    reportRead
+      ? reportStatementRead(select)
+      : generatedRelationRead(readRules, table, physical, select);
+  const rows =
+    !routed && !fixed.sql
+      ? withWorkspaceReadDependency(db, table, ' WHERE ' + condition.sql, condition.params, read)
+      : read();
   if (!rows?.[0]) throw new RecordReadMiss();
   if (rows.length > 1) fail('機能のキーでレコードを一意に選択できません。');
   return rows[0];
@@ -2271,6 +2272,7 @@ export class RecordInvocation {
       onFault: (error: unknown) => void;
       onStatementRejected: (error: Error) => void;
       project: <T>(work: () => T) => T;
+      reserveNumbers?: () => RecordValues;
     }>,
   ) {
     this.ctx = context(db, functionId);
@@ -3424,6 +3426,9 @@ export class RecordInvocation {
         undefined,
         operation === 'create'
           ? {
+              reserveNumbers: table.fields.some((field) => !field.virtual && autoNumberId(field))
+                ? this.retained?.reserveNumbers
+                : undefined,
               assignGenerated: (generated) => {
                 const sources = this.choiceSources;
                 const choices = Object.entries(generated).filter(([id]) =>
@@ -5796,6 +5801,7 @@ type DirectRecordOwner = SyncReadOwner & {
   independent?: import('./application-independent-operators').IndependentOperators;
   notice?: (message: string) => void;
   reserveNumbers?: () => RecordValues;
+  reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
 };
 
 export type DirectRecordRetry = { checkpointId: string; retryId: string };
@@ -6091,6 +6097,7 @@ async function runSyncRecordWrite(
       projection,
       withView,
       ownership.notice ?? (() => {}),
+      ownership.reserveEvaluatorNumbers,
     ));
     if (ownership.independent)
       vm.bindIndependentOperators(
@@ -6642,14 +6649,10 @@ function generatedInsertValues(
 }
 
 function generatedWriteTarget(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
-  const physical = quote(physicalTable(db, document.id, table.id));
+  const physicalName = physicalTable(db, document.id, table.id);
+  const physical = quote(physicalName);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-  const counterExists =
-    counter !== '*NONE' &&
-    db
-      .prepare('PRAGMA table_info(' + physical + ')')
-      .all()
-      .some((column) => column.name === counter);
+  const counterExists = counter !== '*NONE' && workspaceColumnExists(db, physicalName, counter);
   return { physical, counter, counterExists };
 }
 
@@ -6809,13 +6812,14 @@ function* persistWriteSteps(
   if (operation === 'create') insertEvents?.publish(values);
   let changes: number | bigint;
   try {
-    changes = dispatchGeneratedWrite(
+    const writeDependency = keyCondition(table, key);
+    changes = withWorkspaceReadDependency(
       db,
-      document,
-      { table, operation, before },
-      values,
-      fields,
-      target,
+      table,
+      ' WHERE ' + writeDependency.sql,
+      writeDependency.params,
+      () =>
+        dispatchGeneratedWrite(db, document, { table, operation, before }, values, fields, target),
     );
   } catch (error) {
     // Match SQLite's constraint result class, not guest/trigger message text.

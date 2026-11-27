@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { newDocument, newTable, newField, newFunction } from '@xtea/model';
 import { randomUUID } from 'node:crypto';
 import { ProjectStore } from './index';
+import { currentApplicationRevision } from './application-runtime';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
@@ -14,10 +15,16 @@ import {
   createIndependentOperators,
   IndependentReceiptDeliveryError,
 } from './application-independent-operators';
-import { bindSession, newRuntimeSession } from './application-session';
+import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { evaluateLoginScript } from './application-rules';
 import { activeApplication } from './application-store';
-import { executeWorkspaceOperator, type WorkspaceOperator } from './sqlite-workspace-image';
+import {
+  executeWorkspaceOperator,
+  readWorkspaceVersion,
+  type SqliteWorkspaceView,
+  type WorkspaceOperator,
+} from './sqlite-workspace-image';
+import { withWorkspaceHistoryAppend } from './sqlite-workspace-view';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -44,7 +51,14 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0).reverse()) dispose();
 });
 
-function setup(remote = false) {
+function setup(
+  remote = false,
+  valueField = { ...newField('VALUE', 'Value'), size: 80 },
+  initialValues: readonly [number, string][] = [
+    [1, 'one'],
+    [2, 'two'],
+  ],
+) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-sqlite-workspace-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const store = new ProjectStore(root);
@@ -53,7 +67,7 @@ function setup(remote = false) {
   const table = newTable('ENTRY', 'Entry');
   table.fields = [
     { ...newField('ID', 'ID'), type: 'INTEGER', size: 8, nullable: false },
-    { ...newField('VALUE', 'Value'), size: 80 },
+    valueField,
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
@@ -82,7 +96,8 @@ function setup(remote = false) {
   db.exec('PRAGMA journal_mode=WAL');
   const physical = q(physicalTable(db, document.id, table.id));
   db.exec('CREATE UNIQUE INDEX value_unique ON ' + physical + '(VALUE)');
-  db.exec('INSERT INTO ' + physical + " (ID,VALUE) VALUES (1,'one'),(2,'two')");
+  const insert = db.prepare('INSERT INTO ' + physical + ' (ID,VALUE) VALUES (?,?)');
+  for (const [id, value] of initialValues) insert.run(id, value);
   const port = new SqliteSessionWorkspacePort(path, projectId);
   cleanup.push(() => port.close());
   const a: WorkspaceSession = {
@@ -357,7 +372,7 @@ test('S12d XF110 cancel during Evaluator AC returns the parked graph and aborts 
   }
 });
 
-function op(operation: string, id?: number, value?: string): WorkspaceOperator {
+function op(operation: string, id?: number, value?: string | null): WorkspaceOperator {
   return {
     functionId: 'test',
     input: {
@@ -386,6 +401,116 @@ const checkpoint = (session: WorkspaceSession, ownerId: string, checkpointId: st
   checkpointId,
   reason: 'explicit' as const,
   outputIds: [],
+});
+
+function controlReadWorkspace(prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-control-read-reservation-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const f = numberingFixture(prefix);
+  const control = newFunction(prefix + '_Control', f.numbers, 'XF200');
+  f.document.functions.push(control);
+  const projectId = store.create({ name: prefix }).id;
+  store.saveApplication(projectId, 0, f.definition);
+  store.applyApplication(projectId, 1, f.document.id);
+  store.writeApplicationRecord(projectId, control.id, 'create', {
+    definitionRevision: 1,
+    values: {
+      IDNUMBER: 'PLAIN',
+      NRCURRENT: '0',
+      NRNUMDIGIT: '3',
+      TXPREFIX: 'N',
+      FGWITHCD: 'F',
+    },
+  });
+  const path = join(root, projectId, 'data.sqlite3');
+  const db = openDatabase(path);
+  cleanup.push(() => db.close());
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const session: WorkspaceSession = {
+    sessionId: prefix + '-owner',
+    projectId,
+    definitionId: f.document.id,
+    definitionRevision: 1,
+  };
+  port.register(session, false);
+  const use = kind(port.borrow({ session, ownerId: 'owner' }), 'borrowed').borrow;
+  const runtime = newRuntimeSession(db, f.document, 1);
+  bindSession(use.view, runtime, f.document, undefined, {
+    getNextNumber: (numberId) => port.getNextNumber(use, numberId, () => {}),
+    setNextNumber: (numberId, value) => port.setNextNumber(use, numberId, value, () => {}),
+  });
+  return { f, control, db, port, session, use };
+}
+
+test('direct XF200 CONTROL read advances across owned AUTO_NUMBER rollback', () => {
+  const h = controlReadWorkspace('ControlReadRollback');
+  const versionSql =
+    'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+  const recordKey = JSON.stringify(['PLAIN']);
+  currentApplicationRevision(h.use.view, h.control.id, { IDNUMBER: 'PLAIN' });
+  const before = h.use.view
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  const numbers = q(physicalTable(h.db, h.f.document.id, h.f.numbers.id));
+  const target = q(physicalTable(h.db, h.f.document.id, h.f.rows.id));
+  h.use.view.scope('savepoint', 'outer');
+  h.use.view.scope('savepoint', 'evaluator');
+  const generated = h.port.reserveEvaluatorNumbers(h.use, h.f.rows.id, () => {});
+  expect(generated).toEqual({ ID: 'N000' });
+  h.use.view
+    .prepare(`INSERT INTO ${target} (ID,LABEL) VALUES (?,?)`)
+    .run(generated.ID!, 'rollback');
+  const reserved = h.use.view
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  expect(reserved).not.toBe(before);
+  h.use.view.scope('rollback-to', 'evaluator');
+  h.use.view.scope('release', 'evaluator');
+  h.use.view.scope('rollback-to', 'outer');
+  h.use.view.scope('release', 'outer');
+  expect(h.use.view.prepare(`SELECT ID FROM ${target}`).all()).toEqual([]);
+  expect(h.use.view.prepare(`SELECT NRCURRENT FROM ${numbers}`).get()).toMatchObject({
+    NRCURRENT: 1,
+  });
+  const committed = kind(
+    h.port.commit({ ...checkpoint(h.session, 'owner', 'control-read-rollback'), use: h.use }),
+    'committed',
+  );
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(h.db.prepare(`SELECT ID FROM ${target}`).all()).toEqual([]);
+  expect(h.db.prepare(`SELECT NRCURRENT FROM ${numbers}`).get()).toMatchObject({ NRCURRENT: 1 });
+});
+
+test('direct XF200 CONTROL read still conflicts with a separate Session reservation', () => {
+  const h = controlReadWorkspace('ControlReadExternal');
+  const versionSql =
+    'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?';
+  const recordKey = JSON.stringify(['PLAIN']);
+  currentApplicationRevision(h.use.view, h.control.id, { IDNUMBER: 'PLAIN' });
+  expect(h.port.reserveEvaluatorNumbers(h.use, h.f.rows.id, () => {})).toEqual({ ID: 'N000' });
+  const ownedToken = h.db
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  const external = { ...h.session, sessionId: 'external-control-owner' };
+  h.port.register(external, false);
+  const externalUse = kind(
+    h.port.borrow({ session: external, ownerId: 'external' }),
+    'borrowed',
+  ).borrow;
+  expect(h.port.getNextNumber(externalUse, 'PLAIN', () => {})).toBe('N001');
+  const externalToken = h.db
+    .prepare(versionSql)
+    .get(h.f.document.id, h.f.numbers.id, recordKey)?.token;
+  expect(externalToken).not.toBe(ownedToken);
+  expect(
+    kind(
+      h.port.commit({ ...checkpoint(h.session, 'owner', 'control-read-external'), use: h.use }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+  kind(h.port.returnBorrow(externalUse), 'returned');
 });
 
 test.each(['value', 'version', 'position', 'none'] as const)(
@@ -485,6 +610,52 @@ test.each(['value', 'version', 'position', 'none'] as const)(
     expect(events()).toEqual(journalBefore);
   },
 );
+
+test('Session number changes reserve independently and mirror into the workspace', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-workspace-session-numbers-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ProjectStore(root);
+  const f = numberingFixture('WorkspaceSessionNumbers');
+  const projectId = store.create({ name: 'Workspace Session numbering' }).id;
+  store.saveApplication(projectId, 0, f.definition);
+  store.applyApplication(projectId, 1, f.document.id);
+  const path = join(root, projectId, 'data.sqlite3');
+  using db = openDatabase(path);
+  const physical = q(physicalTable(db, f.document.id, f.numbers.id));
+  const numberKey = 'PLAIN'.padEnd(16);
+  db.prepare(
+    `INSERT INTO ${physical} (IDNUMBER,NRCURRENT,NRNUMDIGIT,TXPREFIX,FGWITHCD) VALUES (?,7,2,'P','F')`,
+  ).run(numberKey);
+  const port = new SqliteSessionWorkspacePort(path, projectId);
+  cleanup.push(() => port.close());
+  const runtimeSession = newRuntimeSession(db, f.document, 1);
+  const session = {
+    sessionId: runtimeSession.id,
+    projectId,
+    definitionId: f.document.id,
+    definitionRevision: 1,
+  };
+  port.register(session, false);
+  const use = kind(port.borrow({ session, ownerId: 'create' }), 'borrowed').borrow;
+  bindSession(use.view, runtimeSession, f.document, undefined, {
+    getNextNumber: (numberId) => port.getNextNumber(use, numberId, () => {}),
+    setNextNumber: (numberId, value) => port.setNextNumber(use, numberId, value, () => {}),
+  });
+  expect(sessionApi(use.view, f.document).getNextNumber!('PLAIN')).toBe('P07');
+  expect(sessionApi(use.view, f.document).setNextNumber!('PLAIN', 12)).toBeNull();
+  const query = `SELECT NRCURRENT FROM ${physical} WHERE IDNUMBER=?`;
+  const committedNumber = db.prepare(query).get(numberKey);
+  expect(committedNumber).toMatchObject({ NRCURRENT: 12 });
+  expect(use.view.prepare(query).get(numberKey)).toEqual(committedNumber);
+  using journal = new DatabaseSync(numberingJournalPath(db), { readOnly: true });
+  expect(journal.prepare('SELECT * FROM events ORDER BY sequence').all()).toHaveLength(2);
+  const committed = kind(
+    port.commit({ ...checkpoint(session, 'create', 'session-numbering'), use }),
+    'committed',
+  );
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(db.prepare(query).get(numberKey)).toEqual(committedNumber);
+});
 
 test.each([
   'unrelated',
@@ -718,7 +889,103 @@ test('F9 nested savepoint abort preserves an independent system-variant reservat
   expect(events()).toHaveLength(1);
 });
 
-test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
+test('F10 an overlapping workspace version read still rejects an independent mutation', () => {
+  const f = setup();
+  const registry = new ApplicationSessionWorkspaces();
+  cleanup.push(() => registry.close());
+  const { coordinator, independent } = registry.register(f.path, f.a, true);
+  const { owner } = kind(coordinator.borrow('root'), 'owned');
+  const recordKey = JSON.stringify(['1']);
+  expect(
+    coordinator.manual(owner, (view) =>
+      readWorkspaceVersion(view, f.a.definitionId, 'ENTRY', recordKey),
+    ),
+  ).toBeUndefined();
+
+  const runIndependent = independent(
+    () => owner,
+    () => {},
+  );
+  expect(
+    runIndependent.execute(runIndependent.issue(), op('update', 1, 'overlapping'), () => {}),
+  ).toBe(1);
+  expect(
+    f.db
+      .prepare(
+        'SELECT token FROM xtea_app_versions WHERE document=? AND table_id=? AND record_key=?',
+      )
+      .get(f.a.definitionId, 'ENTRY', recordKey),
+  ).toMatchObject({ token: expect.any(String) });
+
+  const conflict = kind(
+    coordinator.checkpoint(owner, 'overlapping-version', explicit),
+    'merge-conflict',
+  );
+  expect(conflict.reason).toBe('Workspace version dependency changed.');
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'overlapping' },
+    { ID: 2, VALUE: 'two' },
+  ]);
+  expect(f.receipts()).toBe(1);
+});
+
+test('F10 aborting an owner scope preserves an unrelated independent receipt', () => {
+  const f = setup();
+  const registry = new ApplicationSessionWorkspaces();
+  cleanup.push(() => registry.close());
+  const { coordinator, independent } = registry.register(f.path, f.a, true);
+  const { owner } = kind(coordinator.borrow('root'), 'owned');
+  const { scope } = kind(
+    coordinator.openScope(owner, (view) => {
+      const workspaceView = view as SqliteWorkspaceView;
+      return {
+        activate: () => workspaceView.scope('savepoint', 'evaluator'),
+        finish: () => workspaceView.scope('release', 'evaluator'),
+        abort: () => {
+          workspaceView.scope('rollback-to', 'evaluator');
+          workspaceView.scope('release', 'evaluator');
+        },
+      };
+    }),
+    'opened',
+  );
+  coordinator.manual(owner, (view) => {
+    expect(executeWorkspaceOperator(view, op('update', 1, 'discarded'))).toBe(1);
+  });
+
+  const runIndependent = independent(
+    () => owner,
+    () => {},
+  );
+  expect(
+    runIndependent.execute(runIndependent.issue(), op('update', 2, 'independent'), () => {}),
+  ).toBe(1);
+  const receiptIds = () =>
+    f.db
+      .prepare('SELECT id FROM xtea_workspace_receipts ORDER BY rowid')
+      .all()
+      .map((row) => row.id);
+  const independentReceiptId = receiptIds().at(-1);
+  expect(independentReceiptId).toBeDefined();
+  expect(f.receipts()).toBe(1);
+
+  kind(coordinator.abortScope(owner, scope), 'closed');
+  expect(receiptIds()).toContain(independentReceiptId);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'one' },
+    { ID: 2, VALUE: 'independent' },
+  ]);
+  const committed = kind(coordinator.checkpoint(owner, 'after-scope-abort', explicit), 'committed');
+  expect(committed.receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
+  expect(receiptIds()).toContain(independentReceiptId);
+  expect(f.receipts()).toBe(2);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: 'one' },
+    { ID: 2, VALUE: 'independent' },
+  ]);
+});
+
+test.each(['disjoint', 'same-key', 'phantom', 'untracked', 'scope-abort'] as const)(
   'F10 tracked manual facade: %s dependency',
   (scenario) => {
     const { a, db, path, data, physical, receipts } = setup();
@@ -758,6 +1025,16 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
           VALUE: 'two',
         });
       });
+    if (scenario === 'scope-abort')
+      coordinator.manual(owner, (view) => {
+        const workspaceView = view as SqliteWorkspaceView;
+        workspaceView.scope('savepoint', 'dependency');
+        expect(executeWorkspaceOperator(view, op('select', 2))).toMatchObject([
+          { ID: '2', VALUE: 'two' },
+        ]);
+        workspaceView.scope('rollback-to', 'dependency');
+        workspaceView.scope('release', 'dependency');
+      });
     if (scenario === 'phantom') expect(manual(op('count', 7))).toBe(0);
     expect(manual(op('update', 1, 'manual'))).toBe(1);
     const peer =
@@ -766,7 +1043,7 @@ test.each(['disjoint', 'same-key', 'phantom', 'untracked'] as const)(
         : op('update', scenario === 'same-key' ? 1 : 2, 'independent');
     expect(runIndependent.execute(runIndependent.issue(), peer, () => {})).toBe(1);
     const outcome = coordinator.checkpoint(owner, 'save', explicit);
-    if (scenario === 'disjoint') {
+    if (scenario === 'disjoint' || scenario === 'scope-abort') {
       expect(kind(outcome, 'committed').receipt).toMatchObject({ changedRows: 1, auditRows: 1 });
       expect(data()).toEqual([
         { ID: 1, VALUE: 'manual' },
@@ -876,6 +1153,97 @@ test('unique conflict retries only the checkpoint after resolution, and publicat
   expect(receipts()).toBe(3);
   expect(count('xtea_app_versions')).toBe(2);
   expect(data().at(-1)).toEqual({ ID: 3, VALUE: 'claimed' });
+});
+
+test('rejected insert depends on the value after quoted input is bound', () => {
+  const f = setup(false, undefined, [
+    [1, 'one'],
+    [2, 'two'],
+    [3, 'C'],
+    [4, "'C'"],
+  ]);
+  const owner = f.borrow();
+  expect(
+    owner.view.execute({
+      ...op('insert', 5, "'C'"),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
+  kind(
+    f.port.executeIndependent({
+      session: f.b,
+      origin: { kind: 'startup' },
+      statementId: 'delete-quoted-collision',
+      command: op('delete', 3),
+    }),
+    'executed',
+  );
+  expect(
+    kind(
+      f.port.commit({ ...checkpoint(f.a, 'root', 'quoted-collision'), use: owner }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+});
+
+test('rejected SQL-text insert does not use the replaced request values for dependencies', () => {
+  const f = setup(false, undefined, [
+    [1, 'one'],
+    [2, 'two'],
+    [3, 'C'],
+  ]);
+  const owner = f.borrow();
+  const command = op('insert', 5, 'one');
+  command.input.sqlText = "INSERT INTO ENTRY (ID,VALUE) VALUES (5,'C')";
+  command.input.sqlConstructor = true;
+  Object.assign(command, { statement: { notice: () => {} } });
+  expect(owner.view.execute(command)).toBe(-1);
+  kind(
+    f.port.executeIndependent({
+      session: f.b,
+      origin: { kind: 'startup' },
+      statementId: 'delete-replaced-collision',
+      command: op('delete', 3),
+    }),
+    'executed',
+  );
+  expect(
+    kind(
+      f.port.commit({ ...checkpoint(f.a, 'root', 'replaced-collision'), use: owner }),
+      'merge-conflict',
+    ),
+  ).toBeDefined();
+});
+
+test('rejected decimal insert uses its already-bound value', () => {
+  const f = setup(
+    false,
+    { ...newField('VALUE', 'Value'), type: 'DECIMAL', size: 8, scale: 2, nullable: false },
+    [
+      [1, '1.00'],
+      [2, '2.00'],
+    ],
+  );
+  expect(
+    f.borrow().view.execute({
+      ...op('insert', 3, '1'),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
+  expect(f.data()).toEqual([
+    { ID: 1, VALUE: '1.00' },
+    { ID: 2, VALUE: '2.00' },
+  ]);
+});
+
+test('rejected insert with a null indexed value keeps its original result', () => {
+  const f = setup();
+  expect(
+    f.borrow().view.execute({
+      ...op('insert', 1, null),
+      statement: { notice: () => {} },
+    }),
+  ).toBe(-1);
 });
 
 test('independent lease sees committed rows during think time and validates read dependencies including phantoms', () => {
@@ -1218,6 +1586,49 @@ test('native host SQL reads its pending image, fences prepared statements and me
     kind: 'failed',
   });
   expect(data()).toHaveLength(2);
+});
+
+test('trigger-bearing audit append can run locally but cannot publish an unsupported merge schema', () => {
+  const { a, db, port, borrow, count, receipts } = setup();
+  db.exec(`CREATE TRIGGER unchecked_audit BEFORE INSERT ON xtea_app_history
+    BEGIN SELECT 1; END`);
+  const x = borrow();
+  const append = withWorkspaceHistoryAppend(x.view, () =>
+    x.view
+      .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
+      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}'),
+  );
+  expect(append.changes).toBe(1);
+  expect(() => x.view.exec("UPDATE xtea_app_history SET operation='delete'")).toThrow(
+    /not authorized/i,
+  );
+  expect(() => x.view.exec('DELETE FROM xtea_app_history')).toThrow(/not authorized/i);
+
+  const result = port.commit({ ...checkpoint(a, 'root', 'audit'), use: x });
+  expect(result.kind).toBe('failed');
+  if (result.kind === 'failed')
+    expect(String(result.cause)).toContain(
+      'Unsupported workspace merge schema for xtea_app_history',
+    );
+  expect(count('xtea_app_history')).toBe(0);
+  expect(receipts()).toBe(0);
+});
+
+test('trigger writes remain denied when a top-level history insert is admitted', () => {
+  const { a, db, borrow, count, receipts } = setup();
+  db.exec(`CREATE TRIGGER audit_side_effect AFTER INSERT ON xtea_app_history
+    BEGIN INSERT INTO xtea_app_versions VALUES ('audit', 'ENTRY', '["1"]', 'token'); END`);
+  const x = borrow();
+
+  const insert = () =>
+    x.view
+      .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
+      .run('audit', a.definitionId, 'form', 'update', 'now', '{}', '{}');
+  expect(insert).toThrow(/not authorized/i);
+  expect(() => withWorkspaceHistoryAppend(x.view, insert)).toThrow(/not authorized/i);
+  expect(count('xtea_app_history')).toBe(0);
+  expect(count('xtea_app_versions')).toBe(0);
+  expect(receipts()).toBe(0);
 });
 
 test('SQL constructor writes merge disjoint predicates and a post-commit rebase fault preserves its receipt', () => {
