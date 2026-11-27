@@ -2375,6 +2375,62 @@ test.each(['insert', 'delete'] as const)(
   },
 );
 
+// Pinned XeadDriver 6c077773b74c6d7dbcc253835cf8d347e4ffb1ef, XF310.java:1894–1935,
+// 2161–2195, 2269–2271: header DELETE consumes only explicitly removed rows before deleting the header.
+test('retained XF310 CHECK self-insert follows header DELETE queue semantics without an enforced reference', async () => {
+  const prefix = 'CheckDeleteAfterSelfInsert';
+  const f = aggregateSetup(
+    prefix,
+    (definition) => {
+      definition.documents[0]!.tables.find(
+        (table) => table.id === prefix + '_TASK',
+      )!.references[0]!.enforce = false;
+      const edit = definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!;
+      edit.buttons.push({ caption: '削除', action: 'DELETE' });
+      edit.scripts.push(
+        script(
+          `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkInsertForDelete')!=='done'){
+              session.setAttribute('checkInsertForDelete','done');
+              var op=instance.createTableOperator('Insert','${prefix}_TASK');
+              op.setValueOf('YEAR','2026'); op.setValueOf('OWNER','A'); op.setValueOf('SEQ','2');
+              op.setValueOf('LABEL','CHECK inserted detail');
+              if(op.execute()!==1) throw Error('CHECK detail insert failed');
+            }`,
+          'BU',
+          'AR()',
+        ),
+      );
+    },
+    '',
+    true,
+  );
+  try {
+    const state = await f.start();
+    const checkInput = f.input(state, 'child');
+    checkInput.offerRevision = f.dialog(state).snapshot.offerRevision;
+    const checked = await f.reply(state, { action: 'check', aggregate: checkInput });
+    const checkedDialog = f.dialog(checked);
+    expect(checkedDialog.snapshot.rows).toHaveLength(1);
+    expect(f.raw().tables[1]).toHaveLength(2);
+
+    const deletion = f.input(checked, 'delete');
+    const confirmation = await f.reply(checked, { action: 'delete', aggregate: deletion });
+    expect(confirmation.pending!.dialog.title).toBe('見出し削除の確認');
+    const deleted = await f.reply(confirmation, { choice: 0 });
+    expect(deleted.status, deleted.error).toBe('completed');
+    expect(f.raw().tables[0]).toHaveLength(0);
+    expect(f.raw().tables[1]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ SEQ: 1, LABEL: 'before' }),
+        expect.objectContaining({ SEQ: 2, LABEL: 'CHECK inserted detail' }),
+      ]),
+    );
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
 test.each(['insert', 'delete'] as const)(
   'retained XF310 CHECK %s rolled back by a child keeps the original aggregate usable',
   async (operation) => {
