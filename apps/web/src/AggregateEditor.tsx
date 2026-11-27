@@ -166,6 +166,9 @@ export function AggregateEditor({
   const [activeRow, setActiveRow] = useState<string>();
   const [removal, setRemoval] = useState<{ rowId: string; index: number; button: string }>();
   const removalFocus = useRef<number | undefined>(undefined);
+  const retainedRemovalFocus = useRef<{ target: HTMLElement | null; index: number } | undefined>(
+    undefined,
+  );
   const requestedChoices = useFieldChoices(id, fn.id, refresh, !retained && !adding);
   const choices = retained ? { value: retained.dialog.choices, error: '' } : requestedChoices;
   const root = useRef<HTMLDivElement>(null);
@@ -228,7 +231,24 @@ export function AggregateEditor({
   );
   const selectedRow = gridRows.find(({ row }) => rowSelectionKey(row) === activeRow)?.row;
   useLayoutEffect(() => {
-    if (removal || controlBusy || removalFocus.current === undefined || !root.current) return;
+    if (removal || controlBusy || !root.current) return;
+    const requested = retainedRemovalFocus.current;
+    if (requested) {
+      // The reply initially renders with the previous grid. Restore only once
+      // the new snapshot and its row membership have been installed.
+      if (retained && snapshot !== retained.dialog.snapshot) return;
+      retainedRemovalFocus.current = undefined;
+      if (
+        requested.target &&
+        root.current.contains(requested.target) &&
+        !requested.target.matches(':disabled')
+      ) {
+        requested.target.focus({ preventScroll: true });
+        return;
+      }
+      removalFocus.current = requested.index;
+    }
+    if (removalFocus.current === undefined) return;
     const sections = [...root.current.querySelectorAll<HTMLElement>('[data-aggregate-row]')];
     const section = sections[Math.min(removalFocus.current, sections.length - 1)];
     removalFocus.current = undefined;
@@ -237,7 +257,7 @@ export function AggregateEditor({
       section ??
       root.current
     ).focus({ preventScroll: true });
-  }, [rows, removal, controlBusy]);
+  }, [rows, removal, controlBusy, retained?.dialog.snapshot, snapshot]);
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
   const previewRoute = route.row;
   const param = { id, functionId: fn.id };
@@ -886,6 +906,7 @@ export function AggregateEditor({
       row.operation !== 'create' &&
       row.operation !== 'delete'
     ) {
+      retainedRemovalFocus.current = { target: documentActiveElement(), index };
       retained.remove(input(), index);
       return;
     }
@@ -918,8 +939,14 @@ export function AggregateEditor({
       return;
     }
     const index = rows.indexOf(selectedRow);
-    if (retained?.remove) retained.remove(input(), index, button);
-    else setRemoval({ rowId: selectedRow.id, index, button });
+    if (retained?.remove) {
+      retainedRemovalFocus.current = { target: documentActiveElement(), index };
+      retained.remove(input(), index, button);
+    } else setRemoval({ rowId: selectedRow.id, index, button });
+  }
+  function documentActiveElement() {
+    const active = root.current?.ownerDocument.activeElement;
+    return active instanceof HTMLElement ? active : null;
   }
   function cancelRemoval() {
     setRemoval(undefined);
@@ -1397,7 +1424,7 @@ export function AggregateEditor({
             <div className="aggregate-rows">
               {gridRows.map(({ row, index }, visibleIndex) => (
                 <section
-                  key={row.id}
+                  key={retained ? rowSelectionKey(row) : row.id}
                   aria-label={'明細行 ' + (visibleIndex + 1)}
                   data-aggregate-row
                   tabIndex={0}

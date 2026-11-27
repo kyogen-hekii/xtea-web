@@ -901,9 +901,14 @@ for (const nested of [false, true])
         );
     });
     await expect(confirmation).toHaveCount(0);
+    // XF310.java:2161–2198 validates BD before asking. Use the unprotected
+    // row for cancellation; exercise the protected row independently below.
+    const safeValue = first.getByLabel('明細名', { exact: true });
+    await focusOn(safeValue);
     if (nested) await title.fill('unsent header before Editor');
-    await pressKey(value, 'F5'); // Earlier Number aliases the final REMOVE_ROW Position.
-    await expect(confirmation).toContainText('明細行 2');
+    await pressKey(safeValue, 'F5'); // Earlier Number aliases the final REMOVE_ROW Position.
+    await expect(confirmation).toContainText('明細行 1');
+    const approval = await (await page.request.get(base + '/execute/runs/' + state.id)).json();
     if (nested) {
       // RV-E22-04: restoring child-first layout effects must not promote the
       // aggregate over its still-mounted REMOVE_ROW confirmation.
@@ -949,7 +954,7 @@ for (const nested of [false, true])
         id: state.id,
         status: 'waiting',
         commits: 0,
-        pending: { stepId: state.pending.stepId },
+        pending: { stepId: approval.pending.stepId },
       });
       expect(raw()).toEqual(initial);
       expect(mutations).toEqual([]);
@@ -957,7 +962,7 @@ for (const nested of [false, true])
     }
     await pressFocused(page, 'Escape');
     await expect(confirmation).toHaveCount(0);
-    await expect(value).toBeFocused();
+    await expect(safeValue).toBeFocused();
     await expect(value).toHaveValue('protected');
     if (nested) {
       await expect(title).toHaveValue('unsent header before Editor');
@@ -967,11 +972,13 @@ for (const nested of [false, true])
         id: state.id,
         status: 'waiting',
         commits: 0,
-        pending: { stepId: state.pending.stepId },
       });
+      expect(retained.pending.dialog.kind).toBe('aggregate');
+      expect(retained.pending.stepId).not.toBe(approval.pending.stepId);
     }
     expect(raw()).toEqual(initial);
     await remove.click(); // Top control retains the last row, not whichever button has focus.
+    await expect(confirmation).toContainText('明細行 1');
     await confirmation.getByRole('button', { name: '削除しない', exact: true }).click();
     await expect(remove).toBeFocused();
     expect(raw()).toEqual(initial);
@@ -1052,21 +1059,12 @@ for (const nested of [false, true])
     await focusOn(value);
     await expect(remove).toBeEnabled();
     await pressKey(value, 'F6');
-    await expect(confirmation).toContainText('明細行 2');
-    await pressFocused(page, 'F4');
-    await pressFocused(page, 'F7'); // Confirmation owns the screen, no background add/save.
-    await expect(editor.getByRole('region')).toHaveCount(2);
-    await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
-    const undo = second.getByRole('button', { name: '削除を取り消す', exact: true });
-    await expect(undo).toBeFocused();
-    await expect(first.getByLabel('明細名', { exact: true })).toHaveValue('first');
-    expect(raw()).toEqual(afterCheck); // Staging is not a write engine.
-    await editor.getByRole('button', { name: '入力を確認', exact: true }).click();
-    await expect(editor.locator('.notice[role="alert"]')).toContainText('削除禁止の明細');
-    await expect(undo).toBeFocused();
-    expect(raw()).toEqual(afterCheck); // Existing detail BD veto protects rows, audit and versions.
-    await undo.click();
+    await expect(editor.locator('.notice[role="alert"]')).toHaveText('削除禁止の明細');
+    await expect(second.getByRole('alert')).toHaveText('削除禁止の明細');
+    await expect(confirmation).toHaveCount(0);
+    await expect(value).toBeFocused();
     await expect(value).toHaveValue('protected');
+    expect(raw()).toEqual(afterCheck); // BD veto leaves rows, audit and versions intact.
     await value.fill('allowed detail');
     // A newly previewed row uses the same confirmation but is dropped, not queued for DB deletion.
     await pressKey(title, 'F4');
@@ -1083,9 +1081,14 @@ for (const nested of [false, true])
     await focusOn(value);
     await remove.click();
     await expect(confirmation).toContainText('明細行 2');
+    await pressFocused(page, 'F4');
+    await pressFocused(page, 'F7'); // Approval owns the screen, no background add/save.
+    await expect(editor.getByRole('region')).toHaveCount(2);
     await confirmation.getByRole('button', { name: '行を削除する', exact: true }).click();
-    await expect(undo).toBeFocused();
-    await pressFocused(page, 'F7');
+    await expect(second).toHaveCount(0);
+    await expect(safeValue).toHaveValue('first');
+    expect(raw()).toEqual(afterCheck); // Native approval CHECK has no generated DML.
+    await pressKey(title, 'F7');
     if (nested) await expect(editor).toHaveCount(0); // Native child SAVE returns 20 to the caller.
     else await expect(editor.getByRole('region')).toHaveCount(1);
     await settled(page);

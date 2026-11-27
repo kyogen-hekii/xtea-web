@@ -106,6 +106,7 @@ import {
   assertTransactionCheckpointAllowed,
   beginCheckpointProhibition,
   isTransactionCheckpointProhibited,
+  isProvisionalRowAdmission,
 } from './application-transaction-preview';
 import {
   readCallWireParameters,
@@ -1071,7 +1072,7 @@ export class RuleExecution {
       coordinatedEvaluator!.coordinator.manual(coordinatedEvaluator!.owner, (view) => {
         if (view !== db || operatorStatementTurn(view) !== this.statementTurn)
           throw new Error('TableEvaluator: owner view or statement policy changed.');
-        assertTransactionCheckpointAllowed(view);
+        if (!isProvisionalRowAdmission(view)) assertTransactionCheckpointAllowed(view);
       });
     };
     const nativeEvaluator =

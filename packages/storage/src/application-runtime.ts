@@ -5837,7 +5837,8 @@ export function openSyncRecordOwner(
     input: RecordWrite;
     delivery: ReturnType<typeof recordDelivery<DirectRecordOutcome>>;
     parked?: () => void;
-    cancel?: () => void;
+    cancel?: (discard: boolean) => void;
+    cancelledCheckpoint?: string;
     closing?: boolean;
     finished?: Promise<void>;
     conflict?: WorkspaceMergeConflict;
@@ -5860,6 +5861,8 @@ export function openSyncRecordOwner(
       if (typeof retry === 'object') {
         const retries = (prior.retries ??= new Map());
         const repeated = retries.get(retry.retryId);
+        if (prior.cancelledCheckpoint)
+          throw new StorageError('単票の確定要求が見つかりません。', 409);
         if (repeated?.checkpointId === retry.checkpointId) return repeated.result;
         if (
           repeated ||
@@ -5908,7 +5911,7 @@ export function openSyncRecordOwner(
       operation,
       request,
       onCommit,
-      (conflict, retryCheckpoint) => {
+      (conflict, retryCheckpoint, discardScope) => {
         if (turn.closing) return Promise.reject(retireDirectRecord);
         turn.conflict = conflict;
         if (ownership.reserve) turn.original ??= turn.delivery.promise;
@@ -5922,7 +5925,8 @@ export function openSyncRecordOwner(
           turn.delivery = recordDelivery<DirectRecordOutcome>();
           continuation.resolve(outcome);
         };
-        turn.cancel = () => {
+        turn.cancel = (discard) => {
+          if (discard) discardScope();
           turn.cancel = turn.parked = undefined;
           continuation.reject(retireDirectRecord);
         };
@@ -5941,8 +5945,26 @@ export function openSyncRecordOwner(
       const running = active;
       if (!running) return;
       running.closing = true;
-      running.cancel?.();
+      running.cancel?.(false);
       await running.finished;
+    },
+    async cancelCheckpoint(attemptId: string, checkpointId: string) {
+      ownership.authorize(functionId);
+      const turn = turns.get(attemptId);
+      if (turn?.cancelledCheckpoint === checkpointId) {
+        await turn.finished;
+        return;
+      }
+      if (
+        !turn ||
+        active !== turn ||
+        !turn.cancel ||
+        turn.conflict?.checkpoint.checkpointId !== checkpointId
+      )
+        throw new StorageError('単票の確定要求が見つかりません。', 404);
+      turn.cancel(true);
+      turn.cancelledCheckpoint = checkpointId;
+      await turn.finished;
     },
     async run(
       operation: SyncRecordOperation,
@@ -5980,6 +6002,7 @@ async function runSyncRecordWrite(
   park: (
     conflict: WorkspaceMergeConflict,
     retry: () => TransactionCheckpointOutcome,
+    discardScope: () => void,
   ) => Promise<TransactionCheckpointOutcome>,
 ): Promise<DirectRecordOutcome> {
   const { coordinator } = ownership;
@@ -6043,12 +6066,19 @@ async function runSyncRecordWrite(
     );
     while (outcome.kind === 'merge-conflict') {
       const conflict = outcome;
-      outcome = await park(conflict, () =>
-        coordinator.retryCheckpoint(owner, randomUUID(), conflict, (view) => {
-          check(view);
-          assertTransactionCheckpointAllowed(view);
-          return true;
-        }),
+      outcome = await park(
+        conflict,
+        () =>
+          coordinator.retryCheckpoint(owner, randomUUID(), conflict, (view) => {
+            check(view);
+            assertTransactionCheckpointAllowed(view);
+            return true;
+          }),
+        () => {
+          const returned = coordinator.retire(owner, true);
+          if (returned.kind !== 'returned')
+            throw new StorageError('単票の確定を取り消せません。', 409);
+        },
       );
     }
     if (outcome.kind === 'terminal' && outcome.receipt) onCommit();
@@ -6084,6 +6114,25 @@ async function runSyncRecordWrite(
         headerReadKeys(ctx.fn, ctx.table, input.key!);
       return { db: view, ctx };
     });
+    if (ownership.reserve) {
+      const name = 'direct_record_' + randomUUID().replaceAll('-', '');
+      const scope = coordinator.openScope(owner, (view) => {
+        const workspace = view as DatabaseSync & {
+          scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string): void;
+        };
+        return {
+          activate: () => workspace.scope('savepoint', name),
+          finish: () => workspace.scope('release', name),
+          abort: () => {
+            workspace.scope('rollback-to', name);
+            workspace.scope('release', name);
+          },
+          abortOnRetire: true,
+        };
+      });
+      if (scope.kind !== 'opened')
+        throw terminalHostError(new Error('Direct record scope refused.'));
+    }
     const receiver = new OwnerClose(
       ctx.fn.type,
       () => {
@@ -8770,7 +8819,10 @@ export class AggregateFrame {
     );
     const name = 'aggregate_preview_' + randomUUID().replaceAll('-', '');
     const settleScope = this.#openPreviewScope?.();
-    const endPreview = beginTransactionPreview(this.db, retainSql ? 'reversible' : 'mirror');
+    const endPreview = beginTransactionPreview(
+      this.db,
+      retainSql ? (settleScope ? 'row-admission' : 'reversible') : 'mirror',
+    );
     if (!settleScope) this.db.exec('SAVEPOINT ' + name);
     let completed = false;
     let terminal: Error | undefined;

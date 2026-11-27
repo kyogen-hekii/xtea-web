@@ -11,6 +11,13 @@ import type {
 /** Shared by every VM borrowing this connection, including synchronous guest
  * getters evaluated while an async frame is reconciling failed work. */
 const previews = new WeakMap<DatabaseSync, number>();
+const provisionalRowAdmissions = new WeakSet<DatabaseSync>();
+
+/** The initial retained BC is a real rule turn, not serialization or a trial.
+ * It can mutate its own SQL scope but cannot settle the shared transaction. */
+export function isProvisionalRowAdmission(db: DatabaseSync) {
+  return provisionalRowAdmissions.has(db) && previews.get(db) === 1;
+}
 const rejectedWriteTails = new WeakSet<DatabaseSync>();
 
 export function isTransactionCheckpointProhibited(db: DatabaseSync) {
@@ -55,10 +62,15 @@ export function beginRejectedWriteTail(db: DatabaseSync) {
  * prohibition. The disposer must enclose serialization as well as rule execution. */
 export function beginTransactionPreview(
   db: DatabaseSync,
-  numbering: 'mirror' | 'reversible' = 'mirror',
+  numbering: 'mirror' | 'reversible' | 'row-admission' = 'mirror',
 ) {
-  const endNumbering = beginNumberingPreview(db, numbering);
+  const endNumbering = beginNumberingPreview(
+    db,
+    numbering === 'row-admission' ? 'reversible' : numbering,
+  );
   const endCheckpoints = beginCheckpointProhibition(db);
+  const admission = numbering === 'row-admission' && previews.get(db) === 1;
+  if (admission) provisionalRowAdmissions.add(db);
   let active = true;
   return (restore?: boolean) => {
     if (!active) return;
@@ -66,6 +78,7 @@ export function beginTransactionPreview(
     try {
       endNumbering(restore);
     } finally {
+      if (admission) provisionalRowAdmissions.delete(db);
       endCheckpoints();
     }
   };

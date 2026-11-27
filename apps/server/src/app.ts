@@ -702,7 +702,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     ...(options.directAggregate || store.sessionWorkspaceRootsEnabled
       ? ['aggregate/check/approval']
       : []),
-    ...(store.sessionWorkspaceRootsEnabled ? ['aggregate/delete', 'aggregate/close'] : []),
+    ...(store.sessionWorkspaceRootsEnabled
+      ? ['aggregate/delete', 'aggregate/close', 'record/cancel']
+      : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
       const principal = c.get('principal');
@@ -1154,6 +1156,23 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.json({ closed: true as const });
     },
   );
+  const recordCancelRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/record/cancel',
+    jsonBody(z.object({ attemptId: z.uuid(), checkpointId: z.uuid() }).strict()),
+    async (c) => {
+      if (c.get('principal').role !== 'owner') return c.notFound();
+      const { attemptId, checkpointId } = c.req.valid('json');
+      return c.json(
+        await store.cancelWorkspaceDirectRecord(
+          c.req.param('id'),
+          c.get('runtimeClient'),
+          c.req.param('functionId'),
+          attemptId,
+          checkpointId,
+        ),
+      );
+    },
+  );
   const recordPatchRoutes = new Hono<ApplicationEnvironment>().patch(
     '/api/projects/:id/execute/:functionId/records',
     jsonBody(recordWriteSchema),
@@ -1167,6 +1186,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : new Hono<ApplicationEnvironment>(),
     )
     .route('/', options.directRecord ? recordPatchRoutes : new Hono<ApplicationEnvironment>())
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled ? recordCancelRoutes : new Hono<ApplicationEnvironment>(),
+    )
     .route(
       '/',
       store.sessionWorkspaceRootsEnabled

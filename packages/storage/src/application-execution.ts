@@ -169,6 +169,7 @@ import { numberingChanges, recoverNumbering } from './numbering-journal';
 import {
   assertTransactionCheckpointAllowed,
   isTransactionCheckpointProhibited,
+  isProvisionalRowAdmission,
   beginTransactionPreview,
   beginRejectedWriteTail,
   projectRetainedCheck,
@@ -1792,7 +1793,14 @@ export class BorrowedXf000Execution {
         : header
           ? this.#header(frame, fn, input, transfer, header)
           : record
-            ? this.#record(frame, fn, input, transfer, record)
+            ? this.#record(
+                frame,
+                fn,
+                input,
+                transfer,
+                record,
+                !!parent && this.#aggregatePreviewOwners.has(parent.owner),
+              )
             : aggregate
               ? this.#aggregate(frame, fn, input, transfer, aggregate)
               : report
@@ -3824,6 +3832,7 @@ export class BorrowedXf000Execution {
     parameters: ScriptParameters,
     transfer: MapTransfer | undefined,
     present: NonNullable<BorrowedXf000Options['record']>,
+    rowAdmissionChild: boolean,
   ): Promise<BorrowedReturn> {
     const { coordinator, document, classifyOperator, reserveRecordNumbers } = this.#options;
     const db = this.#manual(frame, (view) => view);
@@ -3835,7 +3844,9 @@ export class BorrowedXf000Execution {
         return work(view);
       });
     };
-    withView((view) => this.#assertCommitView(view));
+    withView((view) => {
+      if (!rowAdmissionChild || !isProvisionalRowAdmission(view)) this.#assertCommitView(view);
+    });
     const projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
     const project = <T>(work: () => T) => {
       withView(() => {});
@@ -4155,6 +4166,8 @@ export class BorrowedXf000Execution {
           }
           if (action !== 'save' && action !== 'check' && action !== 'delete')
             throw unportedBorrow('XF200 record action ' + action);
+          if (rowAdmissionChild && action !== 'check')
+            throw new StorageError('入力確認中は子の更新を確定できません。', 422);
           settleAttempt = this.#openCancellationScope(bound, 'record_action');
           ending = await invocation.write(action, async () => {
             const approval = await wait({

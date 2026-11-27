@@ -46,12 +46,13 @@ async function setup(page: Page, prefix: string) {
   await expect(page.getByRole('button', { name: 'Recovery owner' })).toBeVisible();
   return { f, base, url, id: project.id };
 }
-async function tabRequest(page: Page, url: string, method = 'GET', body?: unknown) {
+async function tabRequest(page: Page, url: string, method = 'GET', body?: unknown, headers = {}) {
   return page.evaluate(
-    async ({ url, method, body }) => {
+    async ({ url, method, body, headers }) => {
       const response = await fetch(url, {
         method,
         headers: {
+          ...headers,
           'content-type': 'application/json',
           'X-Xtea-Tab': sessionStorage.getItem('xtea-runtime-tab')!,
         },
@@ -59,7 +60,7 @@ async function tabRequest(page: Page, url: string, method = 'GET', body?: unknow
       });
       return { status: response.status, data: await response.json() };
     },
-    { url, method, body },
+    { url, method, body, headers },
   );
 }
 
@@ -343,18 +344,36 @@ test('two browser editors see optimistic update/delete conflicts and reload the 
     revision: a.revision,
     values: { LABEL: 'committed winner' },
   };
-  expect((await tabRequest(page, path + '/records', 'PUT', write)).status).toBe(200);
-  const stale = await tabRequest(other, path + '/records', 'PUT', {
-    ...write,
-    revision: b.revision,
-    values: { LABEL: 'stale loser' },
-  });
-  expect(stale.status).toBe(409);
-  expect(stale.data.error).toMatch(/変更|更新/);
   expect(
-    (await tabRequest(other, path + '/records', 'DELETE', { ...write, revision: b.revision }))
-      .status,
-  ).toBe(409);
+    (await tabRequest(page, path + '/records', 'PUT', write, recordSeedHeaders())).status,
+  ).toBe(200);
+  for (const method of ['PUT', 'DELETE']) {
+    const headers = recordSeedHeaders();
+    const input = { ...write, revision: b.revision, values: { LABEL: 'stale loser' } };
+    const request = () => tabRequest(other, path + '/records', method, input, headers);
+    const stale = await request();
+    expect(stale.status).toBe(409);
+    expect(stale.data.error).toMatch(/変更|更新/);
+    const { checkpointId } = stale.data;
+    expect(stale.data.kind).toBe('checkpoint-conflict');
+    expect(checkpointId).toEqual(expect.any(String));
+    const cancel = { attemptId: headers['X-Xtea-Record-Attempt'], checkpointId };
+    expect((await tabRequest(page, path + '/record/cancel', 'POST', cancel)).status).toBe(404);
+    expect(
+      (
+        await tabRequest(other, path + '/record/cancel', 'POST', {
+          ...cancel,
+          checkpointId: crypto.randomUUID(),
+        })
+      ).status,
+    ).toBe(404);
+    expect(await request()).toEqual(stale);
+    expect(await tabRequest(other, path + '/record/cancel', 'POST', cancel)).toEqual({
+      status: 200,
+      data: { cancelled: true },
+    });
+    expect(await request()).toEqual(stale);
+  }
   await reloadSettled(other);
   await expect(other.getByText('committed winner', { exact: true })).toBeVisible();
   await expect(other.getByText('stale loser', { exact: true })).toHaveCount(0);

@@ -4579,6 +4579,27 @@ export class ProjectStore {
     }
   >();
 
+  /** Cancel only the authenticated, currently parked direct turn. Never open a
+   * Session, bind an unrelated owner or re-dispatch the original operation. */
+  async cancelWorkspaceDirectRecord(
+    project: string,
+    client: string,
+    functionId: string,
+    attemptId: string,
+    checkpointId: string,
+  ) {
+    this.assertAcceptingWork();
+    this.assertSessionNotEnding(project, client);
+    this.assertNotLoggingOut(client);
+    const key = client + ':' + project;
+    const entry = this.workspaceDirectRecords.get(key);
+    const owner = entry?.functions.get(functionId);
+    if (!this.#workspaceEnabled || !owner || entry?.sessionId !== this.sessions.get(key)?.id)
+      throw new StorageError('単票の確定要求が見つかりません。', 404);
+    await owner.cancelCheckpoint(attemptId, checkpointId);
+    return { cancelled: true as const };
+  }
+
   /** Real direct records use the same lifetime and reservation as retained roots. */
   openWorkspaceDirectRecord(
     project: string,
