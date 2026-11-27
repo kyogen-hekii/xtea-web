@@ -1762,7 +1762,14 @@ export class BorrowedXf000Execution {
     let frame: BorrowedFrame | undefined;
     let consoleOwnsTimerWrites = false;
     try {
-      const admission = coordinator.borrow(id, parent?.owner ?? detachedParent);
+      // A separately retained execution can be cancelled independently of the
+      // host that lent it a borrow. Inline guest calls share the execution scope.
+      const attached = !parent && detachedParent !== undefined;
+      const admission = coordinator.borrow(
+        id,
+        parent?.owner ?? detachedParent,
+        attached || undefined,
+      );
       if (admission.kind !== 'owned') throw this.#outcomeError('borrow', admission);
       frame = Object.freeze({
         id,
@@ -1786,7 +1793,8 @@ export class BorrowedXf000Execution {
         return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
       });
       if (fn.type === 'XF000') frame = Object.freeze({ ...frame, statements: { turn } });
-      if (!parent && !detachedParent) {
+      if (attached) this.#openCancellationScope(frame, 'attached_execution');
+      else if (!parent) {
         this.#openCancellationScope(frame, 'root_execution');
         frame = Object.freeze({ ...frame, rootCancellationScope: true });
       }

@@ -798,6 +798,40 @@ test('S12d cancel aborts an exact parked savepoint but preserves the prior pendi
   expect(manual(tx, kind(tx.borrow('successor'), 'owned').owner)).toEqual(pa);
 });
 
+test('retiring a nested wait returns the attached execution to its live parent scope', () => {
+  const { port, tx, identity } = fixture();
+  const parent = seed(tx);
+  const trace: string[] = [];
+  const { scope: outer } = kind(tx.openScope(parent, bindings('parent', trace)), 'opened');
+  tx.manual(parent, (view) => view.run(put('A')));
+  const { owner: child } = kind(tx.borrow('child', parent, true), 'owned');
+  const bind = bindings('child', trace);
+  kind(
+    tx.openScope(child, (view, epoch) => ({ ...bind(view, epoch), abortOnRetire: true })),
+    'opened',
+  );
+  const { owner: leaf } = kind(tx.borrow('nested call', child), 'owned');
+  kind(tx.openScope(leaf, bindings('nested_call', trace)), 'opened');
+  tx.manual(leaf, (view) => view.run(put('P', 'abandoned')));
+  const step = { stepId: 'nested dialog' };
+  const { retained } = kind(tx.wait(leaf, step), 'waiting');
+
+  kind(tx.retire(leaf, true), 'returned');
+  expect(trace).toContain('abort child');
+  expect(trace).not.toContain('finish parent');
+  expect(tx.scopeState(parent, outer)).toBe('active');
+  expect(tx.resume(leaf, { ...step, epoch: retained.epoch })).toEqual({
+    kind: 'refused',
+    reason: 'stale',
+  });
+  expect(tx.retire(child, true)).toEqual({ kind: 'refused', reason: 'stale' });
+  expect(manual(tx, parent)).toEqual(pa);
+  expect(port.pending(identity)).toEqual(pa);
+  expect(port.committed()).toEqual(p);
+  expect(port.receipts).toHaveLength(1);
+  kind(tx.retire(parent), 'returned');
+});
+
 test('independent operators read committed data, return one DML receipt and participate in write-target conflict checks', () => {
   const { tx, port, identity } = fixture();
   const owner = seed(tx);

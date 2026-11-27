@@ -84,7 +84,7 @@ type Scope<View> = {
   binding: TransactionScopeBinding<View>;
   effects: number;
 };
-type Frame = { token: TransactionOwner; id: string };
+type Frame = { token: TransactionOwner; id: string; retirementBoundary?: true };
 type BlockedCheckpoint = {
   conflict: WorkspaceMergeConflict;
   checkpoint: WorkspaceCheckpoint;
@@ -148,15 +148,20 @@ export class ApplicationTransactionCoordinator<
   }
 
   /** Nested calls take the current parent's turn, not a fresh Session transaction. */
-  borrow(ownerId: string, parent?: TransactionOwner) {
-    return this.#borrow(ownerId, parent, false);
+  borrow(ownerId: string, parent?: TransactionOwner, retirementBoundary?: true) {
+    return this.#borrow(ownerId, parent, false, retirementBoundary);
   }
 
   beginEnd(ownerId: string) {
     return this.#borrow(ownerId, undefined, true);
   }
 
-  #borrow(ownerId: string, parent: TransactionOwner | undefined, ending: boolean) {
+  #borrow(
+    ownerId: string,
+    parent: TransactionOwner | undefined,
+    ending: boolean,
+    retirementBoundary?: true,
+  ) {
     if (this.#fenced || this.#revoking) return refuse('stale');
     const current = parent && this.#current(parent);
     if (parent && !current) return refuse('stale');
@@ -180,7 +185,7 @@ export class ApplicationTransactionCoordinator<
       this.#active = turn;
       this.#enterEpoch(admission.borrow.epoch);
       const token = Object.freeze({}) as TransactionOwner;
-      turn.frames.push({ id: ownerId, token });
+      turn.frames.push({ id: ownerId, token, retirementBoundary });
       this.#attempts.set(token, new Map());
       return { kind: 'owned', owner: token, epoch: admission.borrow.epoch } as const;
     });
@@ -244,7 +249,7 @@ export class ApplicationTransactionCoordinator<
     return { kind: 'resumed', epoch: result.borrow.epoch } as const;
   }
 
-  /** Retire the active leaf (or a whole off-turn stack) without settling pending work. */
+  /** Retire the active leaf or the parked execution segment, without settling pending work. */
   retire(owner: TransactionOwner, abandoned = false) {
     if (this.#fenced) return refuse('stale');
     const current = this.#current(owner);
@@ -257,7 +262,13 @@ export class ApplicationTransactionCoordinator<
           this.#discardEffects(scope.effects);
         } else scope.binding.finish(view);
       };
-      if (!current && turn.scopes.length) {
+      const first = current
+        ? turn.frames.length - 1
+        : Math.max(
+            0,
+            turn.frames.findLastIndex((frame) => frame.retirementBoundary),
+          );
+      if (!current && (turn.scopes.length || first > 0)) {
         // Dispose physical handles under the current right, never under the one
         // fenced by wait. This is host cleanup; no reply input or guest dispatch.
         if (this.#active) return refuse('busy');
@@ -265,21 +276,23 @@ export class ApplicationTransactionCoordinator<
         if (resumed.kind !== 'resumed') {
           if (resumed.kind !== 'refused' || resumed.reason !== 'stale') return resumed;
           // An invalidated epoch has no usable physical handles to dispose.
-        } else {
-          this.#quiesce(turn);
-          while (turn.scopes.length) unwindScope(turn.scopes.pop()!, turn.use!.view);
-          // Unwind abandoned borrowers without executing their continuations.
-          while (turn.frames.length > 1) {
-            const returned = this.port.returnBorrow(turn.use!);
-            if (returned.kind !== 'returned') return this.#fail(turn, returned);
-            turn.frames.pop();
-            turn.use = returned.parent;
-          }
         }
-      } else if (current) {
+      }
+      if (turn.use) {
         this.#quiesce(turn);
-        while (turn.scopes.at(-1)?.owner === owner)
-          unwindScope(turn.scopes.pop()!, current.use.view);
+        // A separately cancellable child returns the use-right to its host
+        // parent, even from a nested wait. Do not unwind the parent's scopes.
+        for (;;) {
+          const leaf = turn.frames.at(-1)!;
+          while (turn.scopes.at(-1)?.owner === leaf.token)
+            unwindScope(turn.scopes.pop()!, turn.use.view);
+          if (turn.frames.length === first + 1) break;
+          const returned = this.port.returnBorrow(turn.use);
+          if (returned.kind !== 'returned') return this.#fail(turn, returned);
+          turn.frames.pop();
+          turn.use = returned.parent;
+          if (!turn.use) throw new Error('Missing parent borrow while retiring a child.');
+        }
       }
       const result = this.port.returnBorrow(turn.use ?? turn.retained!);
       if (!turn.use && result.kind === 'ownership-lost') {
@@ -289,9 +302,10 @@ export class ApplicationTransactionCoordinator<
         return { kind: 'returned' } as const;
       }
       if (result.kind !== 'returned') return this.#fail(turn, result);
-      if (current && result.parent) {
+      if (result.parent) {
         turn.frames.pop();
         turn.use = result.parent;
+        turn.blocked = undefined;
       } else this.#forget(turn);
       return { kind: 'returned' } as const;
     });

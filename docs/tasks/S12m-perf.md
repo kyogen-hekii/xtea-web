@@ -115,3 +115,15 @@ Final verification: build passed, **6/6** single-worker traced repeats, **599/59
 Negative control (resume check disabled): both paths took a second checkpoint; `releaseBusy` also let the Read All reply deliver a new wait.
 
 Verification: **746/746** in eight direct consumer files and **4/4** selected W6 auth-evidence cases (`--maxWorkers=2`). The initial lane with unfiltered auth evidence reached the command time limit without a summary. The completed lanes recorded no ordinary guard events; four deliberate Session TableOperator and retained CHECK child refusal events remained. `npm run check` and `git diff --check` passed. No browser or gate run for this fix.
+
+#### S12M-02 re-review — attached execution scopes
+
+| Review fix | Consumers / invariant | Direct tests |
+| --- | --- | --- |
+| Open a cancellation savepoint for the root of a separately retained execution that borrows from a host parent. On parked retirement, unwind only as far as that execution's boundary, then return the borrow to the parent. | XF310 `CALL_TO_ADD` and field `PROMPT_CALL` share `startChild` and this type-independent scope for XF000/100/110/200/290/300/310/390. Resumed, parked, and nested waits must not leak uncommitted child work or retire parent scopes; successful return and checkpoint/rebase retain the existing settlement rules. | `workspace-aggregate-addition.test.ts`: live XF300 Read All and parked XF300/XF000 run DELETE, then finish row-add and end the original Session; the parent's earlier pending row publishes, the child row does not, and the earlier receipt survives. Existing owner/runtime row-add, prompt, timer and conflict tests cover the successful lanes. `application-transaction-coordinator.test.ts` also checks a parked nested descendant returns to a live parent savepoint, with the old wait invalidated. |
+
+Audit: `ProjectStore.startChild` is the only host path that registers a distinct cancelable `WorkspaceExecution` with a parent token. `startFromList` is a trusted inline handoff with no separate run DELETE or releaseBusy handle. Calls inside `BorrowedXf000Execution` use the same execution's cancellation scope, not a separate HTTP run. Root XF300's existing displayed-read and parked-checkpoint rules are unchanged.
+
+The gap predated cooperative scanning: on `fe3c6a9f`, cancelling either the XF300 additional-read offer or the XF000 option dialog retired the aggregate parent's borrow, so row-add finish returned 409. Ending the Session without finishing still published the cancelled child's write in both cases. The active Read All cancel returned the parent borrow, but also leaked the child's write at Session End. All three scenarios passed with the fix.
+
+Verification: **4/4** focused cases and **418/418** in eight direct unit files (`--maxWorkers=2`), including the owner/runtime row-add matrix and existing root XF300 cancel and releaseBusy cases. No ordinary guard events; four deliberate Session TableOperator and retained CHECK child refusals. `npm run check` and `git diff --check` passed. No Playwright or gate run.

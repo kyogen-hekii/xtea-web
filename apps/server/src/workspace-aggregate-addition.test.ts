@@ -3,10 +3,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from 'vitest';
-import { newFunction } from '@xtea/model';
+import { setImmediate } from 'node:timers/promises';
+import { expect, test, vi } from 'vitest';
+import { newDetail, newFunction } from '@xtea/model';
 import { ProjectStore } from '@xtea/storage';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
+import { headerRule } from '../../../tests/fixtures/header-tabs';
+import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
 import { reportTransactionFixture } from '../../../tests/fixtures/report-transactions';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import type { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
@@ -23,6 +26,9 @@ test.each([
   ['call', 'owner'],
   ['call', 'runtime'],
   ['preview-cancel', 'owner'],
+  ['scan-yield-cancel', 'owner'],
+  ['scan-wait-cancel', 'owner'],
+  ['script-wait-cancel', 'owner'],
   ['prompt', 'owner'],
   ['prompt', 'runtime'],
   ['list', 'owner'],
@@ -180,6 +186,47 @@ test.each([
         if(op.execute()!==1)throw Error('trial UPDATE');
       }`,
       });
+      const scanCancel = action === 'scan-yield-cancel' || action === 'scan-wait-cancel';
+      const attachedCancel = scanCancel || action === 'script-wait-cancel';
+      if (attachedCancel) {
+        const write = (key: string, text: string) => `{
+          const op=instance.createTableOperator('Update','${lookup}');
+          op.addKeyValue('STATE','${key}'); op.setValueOf('DESCRIPTION','${text}');
+          if(op.execute()!==1) throw Error('missing ${key}');
+        }`;
+        f.child.scripts[0]!.text = `const mode=instance.parmMap.get('MODE');
+          if(mode==='checkpoint'){ ${write('C', 'committed')} instance.commit(); }
+          else if(mode==='parent'){ ${write('P', 'parent pending')} }
+          else {
+            ${write('Y', 'child pending')}
+            const dialog=session.getOptionDialog(); dialog.addOption('Continue'); dialog.request('child wait');
+          }`;
+        if (scanCancel) {
+          const headerChild = newFunction('CHILD_SCAN', f.header, 'XF300');
+          const scan = newDetail('scan', f.header, f.source);
+          scan.attributes.InitialReadCount = '50';
+          scan.attributes.InitialListing = 'T';
+          scan.scripts.push({
+            ...headerRule(
+              `const seen=Number(instance.getVariant('rowsSeen')||0)+1;
+               instance.setVariant('rowsSeen',seen);
+               if(seen===${action === 'scan-wait-cancel' ? 1 : 51}) {
+                 ${write('Y', 'child pending')}
+                 instance.setProcessLog('pending scan write ran');
+               }`,
+              'AR',
+              'BR()',
+            ),
+            id: 'child-scan-write',
+          });
+          headerChild.details = [scan];
+          headerChild.scripts.push(
+            headerRule(`${write('Y', 'summary')} instance.commit();`, 'AR', 'AS()'),
+          );
+          f.document.functions.push(headerChild);
+          f.edit.buttons[0]!.action = `CALL_TO_ADD(${headerChild.id}) PUT_FROM(${f.header.id}.YEAR;${f.header.id}.ACCOUNT) PUT_TO(YEAR;ACCOUNT)`;
+        }
+      }
       if (action === 'picker') f.child.scripts = [];
       if (action === 'veto')
         f.header.scripts.push({
@@ -218,6 +265,16 @@ test.each([
         });
       }
       for (const row of f.candidates) seed(f.source.id, row);
+      if (attachedCancel) {
+        seed(lookup, { STATE: 'C', DESCRIPTION: 'old committed' });
+        seed(lookup, { STATE: 'P', DESCRIPTION: 'old parent' });
+      }
+      if (scanCancel) {
+        using seedDb = new DatabaseSync(join(root, project, 'data.sqlite3'));
+        const source = quoteIdentifier(physicalTable(seedDb, f.document.id, f.source.id));
+        seedDb.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+          INSERT INTO ${source}(YEAR,ACCOUNT,CODE,VER) SELECT 2026,'A       ','Z       ',i FROM n`);
+      }
       const password = 'workspace add fixture';
       await setupOwner(root, 'owner', password);
       new ProjectUsers(root).create(
@@ -264,6 +321,20 @@ test.each([
           ...(data && { body: JSON.stringify(data) }),
         });
       const path = f.edit.id + '/aggregate';
+      if (attachedCancel) {
+        for (const MODE of ['checkpoint', 'parent']) {
+          const response = await send(f.child.id + '/start', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: { MODE },
+          });
+          expect(response.status, await response.clone().text()).toBe(200);
+          expect(await response.json()).toMatchObject({
+            status: 'completed',
+            commits: MODE === 'checkpoint' ? 1 : 0,
+          });
+        }
+      }
       const opened = await send(path, f.key);
       expect(opened.status, await opened.clone().text()).toBe(200);
       const offer = await opened.json();
@@ -456,6 +527,80 @@ test.each([
         const finished = await operation({ action: 'finish', executionId: child.id });
         expect(finished.status, await finished.clone().text()).toBe(200);
         expect(receipts()).toHaveLength(before.length + 1);
+        return;
+      }
+      if (attachedCancel) {
+        const { child } = await request.json();
+        expect(child).toMatchObject({
+          status: 'waiting',
+          commits: 0,
+          pending: { dialog: { kind: scanCancel ? 'headerRead' : 'option' } },
+        });
+        const runPath = 'runs/' + child.id;
+        const cancel = () => app.request(base + runPath, { method: 'DELETE', headers, body: '{}' });
+        let stopped: Response;
+        if (action === 'scan-yield-cancel') {
+          let stopping: Promise<Response> | undefined;
+          const original = RuleExecution.prototype.evaluateAsync;
+          const evaluate = vi
+            .spyOn(RuleExecution.prototype, 'evaluateAsync')
+            .mockImplementation(function (this: RuleExecution, ...args) {
+              if (!stopping && args[0].id === f.source.id && args[3] === 'BR' && args[9] === 'ROW')
+                stopping = setImmediate().then(cancel);
+              return original.apply(this, args);
+            });
+          try {
+            const readAll = await send(runPath + '/reply', {
+              stepId: child.pending.stepId,
+              choice: 2,
+              values: {},
+            });
+            expect(stopping).toBeDefined();
+            stopped = (await stopping)!;
+            expect(readAll.status, await readAll.clone().text()).toBe(200);
+            const result = await readAll.json();
+            expect(result).toMatchObject({ status: 'cancelled', commits: 0 });
+            expect(result.pending).toBeUndefined();
+            expect(
+              evaluate.mock.calls.some(
+                ([, , , event, phase]) => event === 'AR' && phase === 'AS()',
+              ),
+            ).toBe(false);
+          } finally {
+            evaluate.mockRestore();
+          }
+        } else stopped = await cancel();
+        expect(stopped.status, await stopped.clone().text()).toBe(200);
+        expect(await stopped.json()).toMatchObject({
+          status: 'cancelled',
+          commits: 0,
+          ...(scanCancel && { logs: expect.arrayContaining(['pending scan write ran']) }),
+        });
+        const lookupRows = () =>
+          db.prepare(`SELECT STATE,DESCRIPTION FROM ${physical(lookup)} ORDER BY STATE`).all();
+        const initial = [
+          { STATE: 'C', DESCRIPTION: 'committed' },
+          { STATE: 'P', DESCRIPTION: 'old parent' },
+          { STATE: 'Y', DESCRIPTION: 'seed' },
+        ];
+        expect(lookupRows()).toEqual(initial);
+        expect(before).toHaveLength(1);
+        expect(receipts()).toEqual(before);
+        const finished = await operation({ action: 'finish', executionId: child.id });
+        expect(finished.status, await finished.clone().text()).toBe(200);
+        expect(await finished.json()).toMatchObject({ draft });
+        expect(db.prepare(`SELECT * FROM ${physical(f.detail.id)}`).all()).toEqual([]);
+        const end = await app.request(base + 'session', { method: 'DELETE', headers, body: '{}' });
+        expect(end.status, await end.clone().text()).toBe(200);
+        expect(lookupRows()).toEqual([
+          initial[0],
+          { STATE: 'P', DESCRIPTION: 'parent pending' },
+          initial[2],
+        ]);
+        expect(receipts()).toEqual([
+          ...before,
+          expect.objectContaining({ id: expect.any(String) }),
+        ]);
         return;
       }
       if (formChild) {
