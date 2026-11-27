@@ -2471,7 +2471,10 @@ export class ProjectStore {
           independentOperators: registration.independent,
           assertAggregateOffer: (rows: Parameters<typeof registration.assertOffer>[0]) => {
             if (!registration.assertOffer(rows))
-              throw new StorageError('明細の版が変更されています。', 409);
+              throw new StorageError(
+                '見出しまたは明細が別の画面で変更されています。入力は保持しています。最新版を確認してください。',
+                409,
+              );
           },
           nativeFunctionCloseObserver: registration.login?.lifecycle.observeFunctionClose.bind(
             registration.login.lifecycle,

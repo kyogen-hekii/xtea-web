@@ -308,6 +308,7 @@ export class WorkspaceExecution {
       {
         ...options,
         workspace: true,
+        aggregateGridDrafts: true,
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {

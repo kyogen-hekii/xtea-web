@@ -275,6 +275,9 @@ export type AggregateDialog = ExecutionMessagePresentation & {
   previewIntent?: { rowId: string; version: number };
   /** Only the host-injected borrowed removal presentation may expose this. */
   removalApproval?: true;
+  /** The Web grid stages undoable deletes; authored REMOVE_ROW still requests approval. */
+  gridRemovalDraft?: true;
+  approvedRemovalRevisions?: string[];
   /** A confirmed DELETE veto left the native closing mark on this owner. */
   closingAfterDeleteVeto?: boolean;
   choices: { header: FieldChoiceMap; details: Record<string, FieldChoiceMap> };

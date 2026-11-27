@@ -139,6 +139,7 @@ export class ApplicationSessionWorkspaces {
       borrow: (owner, parent) => admit(port.borrow(owner, parent)),
       resume: (request) => admit(port.resume(request)),
       rewind: (use) => replace(port.rewind(use)),
+      isClean: (use) => port.isClean(use),
       rebase: (request) => replace(port.rebase(request)),
       beginEnd: (owner) => admit(port.beginEnd(owner)),
       wait(use, step) {
