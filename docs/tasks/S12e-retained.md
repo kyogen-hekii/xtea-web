@@ -343,7 +343,7 @@ and `.orchestration/s12e-retained/continuation-merged-final-check.log`.
 | Relist once after a route-less post-write child without recursively auto-selecting. | Retained `RETURN_CODE=20` clears the prior page/offers and requests one new retained query; the next query suppresses auto-selection for that relist. Non-workspace borrowed callers keep their previous route-less behavior. | Row 281 observes `row1 updated`, two retained queries after the post-write relist, and no second child after reload. |
 | Keep revision fallback specific to retained Workspace selection and reject a row that is no longer live. | If an initial read row is absent from live offers, only the workspace path consults `currentApplicationRevision`; an undefined revision does not create an offer or automatic selection. Reply admission validates the exact pending step and offered row before consuming its wait. | `application-list-continuation.test.ts` passes the roots-ON deleted-row case: the stale selection is refused and the held reply remains pending. `application-list-actions.test.ts` also covers duplicate, stale, and foreign checked CALL replies preserving its wait. |
 
-## Handoff (stopped)
+## Record-continuation and phase-veto stop details
 
 The last pushed checkpoint before this WIP was `4909a86f` on
 `devin/s12e-retained`. This handoff records that checkpoint plus the unfinished
@@ -1449,9 +1449,11 @@ the superseded implementation and is not the current behavior.
 
 ## Handoff (stopped)
 
-- Last implementation commit before this stop: `4909a86f49180b1db09feff77ee0459eab9aa358`.
-  The useful WIP from this stop is in `ca7ac00938eca0ef2c4313dd1d8d80b25395fd98`;
-  this section is recorded in the following documentation commit.
+- The last pushed checkpoint before these stopped WIPs was
+  `4909a86f49180b1db09feff77ee0459eab9aa358`. The current record-continuation /
+  phase-veto WIP is committed as `62f6c798`; compatible remote checklist WIP
+  `ca7ac009` and its documentation commit `23bda3cf` were merged in
+  `d589e436`. This section records the final stopped state.
 - The assigned-row ledger remains **162 total: 111 closed / 51 open**. No Area B
   row was closed and no new group was started during this handoff.
 - Closed row IDs: 29–31, 33–34, 66, 91, 146–147, 157, 160, 165–166, 168–172,
@@ -1484,6 +1486,10 @@ the superseded implementation and is not the current behavior.
     `runtime.spec.ts:109`, the normal XF100 close hits
     `Workspace dependency changed in xtea_definition_versions` while waiting
     for `バックアップして適用`.
+- The detailed physical-row first-failure matrix for the bounded 78-row recheck,
+  the exact current selection of rows 648/663, and the unresolved row-648 trace
+  are in the earlier **Record-continuation and phase-veto stop details** section.
+  That section supersedes these abbreviated labels for the latest 78-row run.
 - Work in progress at stop: the roots-OFF CHECK self-insert compatibility test
   passed and confirms the current membership fingerprint still rejects the
   stale offer without a production restoration of the removed raw-key check.
@@ -1499,7 +1505,11 @@ the superseded implementation and is not the current behavior.
   remains to be reconciled. Switch-OFF checklist cases pass. The current
   recorder saw zero owner-close events in both modes.
 - The temporary `apps/server/src/app.ts` force override was removed and is
-  not in either commit. All useful source WIP was committed; nothing was
-  dropped. Browser logs remain outside Git under `/home/ubuntu/.devin-files`.
-  No override-free build, full `npm run check`, CI run, or Area B group was
-  completed after this WIP checkpoint.
+  absent from both WIP commits. The ineffective `caughtScriptError` capture and
+  after-insert fallback were dropped because they did not fix row 648. The
+  continuation WIP's override-free build passed (1970ms, 302 files,
+  `extractionVerified: true`). After merging the remote tests/docs,
+  `npm run check` passed with 0 errors and 19 warnings in 1566 files (276ms,
+  8 threads); this check preceded the documentation-only reconciliation above.
+  No browser test, CI run, or new Area B group was started after the stop. Raw
+  traces and run logs remain untracked under `.orchestration/s12e-retained/`.
