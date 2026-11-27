@@ -1462,48 +1462,35 @@ the superseded implementation and is not the current behavior.
   399–400, 444, 447–448, 451–453, 455–459, 521–523, 528, 559, 561, 615–623,
   629, 633–639, and 696. Their closure evidence remains in the row-specific
   entries above.
-- Open row IDs and their retained first-failure summaries:
-  - 63, 261, 632, 644: the existing row entries say the prior first failures
-    remain; the referenced raw group logs are absent from this checkout, so
-    their exact assertions could not be recovered here.
-  - 105: `toBeChecked`; 156, 158–159, 161, 343, 646, 648:
-    `toBeVisible`; 162: click against a closed page/context/browser.
-  - 292: length mismatch; 293–294, 305–307, 344, 643, 658:
-    `toHaveValue`; 359: expected 1, received 0.
-  - 362: `page.waitForEvent` after the target page/context/browser closed;
-    376: expected HTTP 200, received 422; 377, 385, 640: click against a closed
-    page/context/browser.
-  - 420–421 and 429: visible dialog remained; 422: timeout selecting
-    `Orders search`; 423: expected two selected checkboxes, received zero;
-    424: authored order button timeout; 425: PDF/XLSX `toMatchObject`; 426:
-    backup/restore `toMatchObject`; 427–428: missing
-    `o01-model-authored-restore.bin`; 430: timeout selecting `Journey search`;
-    431: native order button timeout; 432–433: PDF/backup
-    `toMatchObject`; 434–435: missing `o01-model-native-restore.bin`.
-  - 437, 441: `scrollIntoViewIfNeeded` after the target page/context/browser
-    closed; 647: expected 2, received 3; 657: `toContainText`; 661, 663:
-    expected `record`, received `undefined`; 700–701: at
-    `runtime.spec.ts:109`, the normal XF100 close hits
-    `Workspace dependency changed in xtea_definition_versions` while waiting
-    for `バックアップして適用`.
-- The detailed physical-row first-failure matrix for the bounded 78-row recheck,
-  the exact current selection of rows 648/663, and the unresolved row-648 trace
-  are in the earlier **Record-continuation and phase-veto stop details** section.
-  That section supersedes these abbreviated labels for the latest 78-row run.
-- Work in progress at stop: the roots-OFF CHECK self-insert compatibility test
-  passed and confirms the current membership fingerprint still rejects the
-  stale offer without a production restoration of the removed raw-key check.
-  For the checklist, pinned Driver source SHA
-  `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` shows XF000 commit/rollback
-  delegate to Session, while the Web host refuses settlement asynchronously
-  during TableEvaluator operations. The false synchronous `atomic boundary lost`
-  probe was removed. Forced-ON XF110 passes, but XF310 still fails in
-  `tests/e2e/check-list.spec.ts:689`: its answer helper compares against the
-  pre-CHECK baseline after the root CHECK has committed the two real Effects
-  inserts (IDs 1/2, values 7/42). The post-CHECK expectation was updated to
-  those source-backed side effects, but the earlier answer-helper assertion
-  remains to be reconciled. Switch-OFF checklist cases pass. The current
-  recorder saw zero owner-close events in both modes.
+- Exact open row IDs (51; row 344 is closed, not open):
+  `63, 105, 156, 158–159, 161–162, 261, 292–294, 305–307, 343, 359, 362,
+  376–377, 385, 420–435, 437, 441, 632, 640, 643–644, 646–648, 657–658, 661,
+  663, 700–701`.
+- Current first failures from the completed bounded ON rerun of all 78 then-open
+  rows (27 passed / 51 failed, plus 20 O01 prerequisites; 98 executions / 23 groups):
+  see the per-row matrix in **Record-continuation and phase-veto stop details**
+  above. It is the current failure source for every ID in the exact list; it
+  supersedes the stale closed-page/HTTP-422 and missing-log summaries removed
+  here.
+- Our separate in-progress record-continuation/phase-veto group: in the later
+  focused 7-test run, only open rows 648 and 663 were selected; 648 still
+  missed `登録後の処理`, while 663 passed. Rows 646, 647, 657, 658, and 661
+  were not selected by that focused command. No row in this group was closed.
+  The detailed row-648 trace and pinned-source limits are in **Record-
+  continuation and phase-veto stop details** above.
+- Separate remote checklist WIP from `ca7ac009`: the roots-OFF CHECK self-insert
+  compatibility test passed and confirms the membership fingerprint still
+  rejects the stale offer without restoring the removed raw-key check. Pinned
+  Driver source SHA `6c077773b74c6d7dbcc253835cf8d347e4ffb1ef` shows XF000
+  commit/rollback delegate to Session, while the Web host refuses settlement
+  asynchronously during TableEvaluator operations. The false synchronous
+  `atomic boundary lost` probe was removed. Forced-ON XF110 passes, but XF310
+  still fails in `tests/e2e/check-list.spec.ts:689`: its answer helper compares
+  against the pre-CHECK baseline after the root CHECK committed Effects rows
+  (IDs 1/2, values 7/42). The post-CHECK expectation was updated to those
+  source-backed effects; the earlier answer-helper assertion remains to be
+  reconciled. Switch-OFF checklist cases pass; the recorder saw zero owner-close
+  events in both modes.
 - The temporary `apps/server/src/app.ts` force override was removed and is
   absent from both WIP commits. The ineffective `caughtScriptError` capture and
   after-insert fallback were dropped because they did not fix row 648. The
