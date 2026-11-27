@@ -944,6 +944,8 @@ function validateBorrowedScriptReply(
 
 export type BorrowedXf000Options = Readonly<{
   workspace?: true;
+  /** Acknowledge host cancellation at a safe cooperative boundary. */
+  acknowledgeCancellation?: () => boolean;
   publicRaw?: true;
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
@@ -1839,6 +1841,13 @@ export class BorrowedXf000Execution {
         frame.timerWrites.state.markers.delete(frame.timerWrites);
       this.#options.frameObserver?.leave(observed);
     }
+  }
+
+  #resumeCooperativeWork(revalidate: () => void) {
+    // Retire the active scopes rather than faulting the Session or running a
+    // native catch/rewind. Nothing from the next slice may run before this check.
+    if (this.#options.acknowledgeCancellation?.()) throw retireBorrowedWait;
+    revalidate();
   }
 
   #failFrame(frame: BorrowedFrame, error: Error) {
@@ -4837,7 +4846,8 @@ export class BorrowedXf000Execution {
             ),
           // Never yield with a legacy file-backed transaction or during a private fixture.
           resumeScan: this.#options.workspace
-            ? () => withView((view) => this.#assertCommitView(view))
+            ? () =>
+                this.#resumeCooperativeWork(() => withView((view) => this.#assertCommitView(view)))
             : undefined,
           onFault: (error) => {
             this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind

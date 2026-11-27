@@ -258,6 +258,7 @@ export class WorkspaceExecution {
     string,
     { checkpointId: string; result: Promise<ExecutionState> }
   >();
+  #cancelRequest?: string;
   #cancelled?: string;
   readonly #clock: BorrowedXf000Options['consoleClock'];
 
@@ -310,6 +311,10 @@ export class WorkspaceExecution {
         ...options,
         workspace: true,
         aggregateGridDrafts: true,
+        acknowledgeCancellation: () => {
+          this.#cancelled ??= this.#cancelRequest;
+          return this.#cancelled !== undefined;
+        },
         receiptAccepted: (receipt) => {
           this.#set({ commits: this.state.commits + 1 }, false);
           try {
@@ -1508,13 +1513,17 @@ export class WorkspaceExecution {
   }
 
   async cancel(message = '処理を中止しました。') {
+    // A cooperative turn still owns its borrow. Latch the request before
+    // waiting so it cannot resume guest work or publish another offer.
+    if (this.state.status === 'running' || this.state.status === 'waiting')
+      this.#cancelRequest ??= message;
     while (this.state.status === 'running') await this.nextState();
     if (this.#modalResult) {
       await this.retireTimers(true);
       return this.snapshot();
     }
     if (this.state.status !== 'waiting') return this.snapshot();
-    this.#cancelled = message;
+    this.#cancelled = this.#cancelRequest;
     const conflict = this.#conflict;
     const approval = this.state.pending?.dialog.kind === 'aggregateRemovalApproval';
     this.#conflict = undefined;

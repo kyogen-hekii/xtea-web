@@ -135,8 +135,8 @@ test('S12m a long XF300 row scan services a second login without releasing its S
           parameters: { TENANT: '2026', CODE: 'A' },
         }),
       });
-    let peer: Promise<{ remaining: boolean; auth: number; competing: number }> | undefined;
-    let finished = false;
+    let peer: Promise<{ scanStatus?: string; auth: number; competing: number }> | undefined;
+    const starts = vi.spyOn(store, 'startExecution');
     const original = RuleExecution.prototype.evaluateAsync;
     const evaluate = vi
       .spyOn(RuleExecution.prototype, 'evaluateAsync')
@@ -146,9 +146,13 @@ test('S12m a long XF300 row scan services a second login without releasing its S
             const auth = await app.request(origin + '/api/auth/session', {
               headers: { origin, cookie: unrelated },
             });
-            const remaining = !finished;
             const competing = await launch();
-            return { remaining, auth: auth.status, competing: competing.status };
+            const client = starts.mock.calls[0]![3];
+            return {
+              scanStatus: store.activeApplication(id, client).execution?.status,
+              auth: auth.status,
+              competing: competing.status,
+            };
           });
         }
         return original.apply(this, args);
@@ -156,11 +160,11 @@ test('S12m a long XF300 row scan services a second login without releasing its S
     let response: Response;
     try {
       response = await launch();
-      finished = true;
       expect(peer).toBeDefined();
-      expect(await peer).toEqual({ remaining: true, auth: 200, competing: 409 });
+      expect(await peer).toEqual({ scanStatus: 'running', auth: 200, competing: 409 });
     } finally {
       evaluate.mockRestore();
+      starts.mockRestore();
     }
     const state = await response.json();
     expect(state.status, state.error).toBe('waiting');
@@ -174,6 +178,174 @@ test('S12m a long XF300 row scan services a second login without releasing its S
     rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
+
+test.each(['DELETE', 'releaseBusy'])(
+  'S12M-02 %s retires an XF300 Read All before the summary checkpoint',
+  async (mode) => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const f = headerTabsManyFixture('CancelScan', 1);
+    const detail = f.details[0]!;
+    detail.attributes.InitialReadCount = '50';
+    const title = (text: string) =>
+      `instance.createTableOperator("UPDATE ${f.headerTableId} SET TITLE='${text}' WHERE CODE='A'").execute();`;
+    detail.scripts.push({
+      ...headerRule(
+        `if (Number(${detail.table}_KEYB.value) === 1) { ${title('checkpoint')} instance.commit(); }
+         if (Number(${detail.table}_KEYB.value) === 51) { ${title('pending scan')} }`,
+        'AR',
+        'BR()',
+      ),
+      id: 'scan-writes',
+    });
+    f.document.tables
+      .find(({ id }) => id === f.headerTableId)!
+      .scripts.push(headerRule(`${title('summary')} instance.commit();`, 'AR', 'AS()'));
+    const id = store.create({ name: 'Cancellable scan' }).id;
+    const origin = 'http://localhost';
+    try {
+      await setupOwner(root, 'owner', 'owner password');
+      const app = createApp(store, [origin]);
+      const login = await app.request(origin + '/api/auth/login', {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'owner', password: 'owner password' }),
+      });
+      expect(login.status).toBe(200);
+      const headers = {
+        origin,
+        cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+        'content-type': 'application/json',
+        'x-xtea-tab': randomUUID(),
+      };
+      const auth = await app.request(origin + '/api/auth/session', { headers });
+      const { ownerLogoutLifetime } = await auth.json();
+      const logout = (body: object) =>
+        app.request(origin + '/api/auth/logout', {
+          method: 'POST',
+          headers: { ...headers, 'x-xtea-owner-logout-lifetime': ownerLogoutLifetime },
+          body: JSON.stringify(body),
+        });
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      store.writeApplicationRecord(id, f.projectEditId, 'create', {
+        definitionRevision: 1,
+        values: { TENANT: '2026', CODE: 'A', TITLE: 'parent' },
+      });
+      using db = new DatabaseSync(join(root, id, 'data.sqlite3'));
+      const physical = quoteIdentifier(physicalTable(db, f.document.id, detail.table));
+      const parent = quoteIdentifier(physicalTable(db, f.document.id, f.headerTableId));
+      db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<500)
+        INSERT INTO ${physical}(KEYA,KEYB,LABEL) SELECT 'A       ',i,'row' FROM n`);
+      const rows = () => db.prepare(`SELECT TITLE FROM ${parent}`).all();
+      const receipts = () =>
+        db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all();
+      const base = `/api/projects/${id}/execute`;
+      const boot = await app.request(origin + base, { headers });
+      expect(boot.status).toBe(200);
+      const { session } = await boot.json();
+      headers.cookie += '; ' + boot.headers.get('set-cookie')!.split(';')[0]!;
+      const launch = () =>
+        app.request(origin + `${base}/${f.headerId}/start`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: { TENANT: '2026', CODE: 'A' },
+          }),
+        });
+      const startSpy = vi.spyOn(store, 'startExecution');
+      const started = await launch();
+      const client = startSpy.mock.calls[0]?.[3];
+      startSpy.mockRestore();
+      expect(started.status).toBe(200);
+      expect(client).toBeDefined();
+      const state = await started.json();
+      expect(state).toMatchObject({
+        status: 'waiting',
+        commits: 1,
+        pending: { dialog: { kind: 'headerRead' } },
+      });
+      const before = receipts();
+      expect(before).toHaveLength(1);
+      expect(rows()).toEqual([{ TITLE: 'checkpoint' }]);
+      const run = origin + `${base}/runs/${state.id}`;
+      let cancel: Promise<Response> | undefined;
+      const original = RuleExecution.prototype.evaluateAsync;
+      const evaluate = vi
+        .spyOn(RuleExecution.prototype, 'evaluateAsync')
+        .mockImplementation(function (this: RuleExecution, ...args) {
+          if (!cancel && args[0].id === detail.table && args[3] === 'BR' && args[9] === 'ROW') {
+            cancel = setImmediate().then(async () => {
+              if (mode === 'releaseBusy') {
+                const busy = await logout({});
+                expect(busy.status).toBe(409);
+                expect(await busy.json()).toMatchObject({
+                  logout: { sessions: [{ status: 'busy' }] },
+                });
+              }
+              expect(store.executionState(id, state.id, client).status).toBe('running');
+              return mode === 'DELETE'
+                ? app.request(run, { method: 'DELETE', headers, body: '{}' })
+                : logout({ releaseBusy: true });
+            });
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const read = await app.request(run + '/reply', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ stepId: state.pending.stepId, choice: 2, values: {} }),
+        });
+        expect(cancel).toBeDefined();
+        const stopped = (await cancel)!;
+        expect(stopped.status).toBe(mode === 'DELETE' ? 200 : 409);
+        expect(await stopped.json()).toMatchObject(
+          mode === 'DELETE' ? { status: 'cancelled', commits: 1 } : { released: 1 },
+        );
+        expect(read.status).toBe(200);
+        const reply = await read.json();
+        expect(reply).toMatchObject({ status: 'cancelled', commits: 1 });
+        expect(reply.pending).toBeUndefined();
+        expect(
+          evaluate.mock.calls.some(([, , , event, phase]) => event === 'AR' && phase === 'AS()'),
+        ).toBe(false);
+      } finally {
+        evaluate.mockRestore();
+      }
+      expect(receipts()).toEqual(before);
+      expect(rows()).toEqual([{ TITLE: 'checkpoint' }]);
+      expect(store.observedApplicationSession(id, client!)).toBe(session.id);
+      const { coordinator } = store.sessionWorkspaces.lookup(session.id)!;
+      const fresh = coordinator.borrow(randomUUID());
+      expect(fresh.kind).toBe('owned');
+      if (fresh.kind === 'owned') {
+        expect(
+          coordinator.manual(fresh.owner, (view) =>
+            view.prepare(`SELECT TITLE FROM ${parent}`).all(),
+          ),
+        ).toEqual([{ TITLE: 'checkpoint' }]);
+        expect(coordinator.retire(fresh.owner).kind).toBe('returned');
+      }
+      if (mode === 'DELETE') {
+        const next = await launch();
+        expect(next.status).toBe(200);
+        expect(await next.json()).toMatchObject({ status: 'waiting' });
+        expect(store.observedApplicationSession(id, client!)).toBe(session.id);
+      } else {
+        // W6 keeps new HTTP starts fenced until logout settles, even though
+        // releaseBusy has already returned the borrow on the original Session.
+        expect((await launch()).status).toBe(409);
+      }
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test.each(['checklist', 'workspaceFile', 'timerConsole'] as const)(
   'real %s waits preserve their complete projected wire shapes',
