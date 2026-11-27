@@ -545,6 +545,8 @@ for (const alternate of [false, true])
     let h = await prepareDeleteInput(page, alternate);
     await h.editor.getByRole('button', { name: '入力を確認', exact: true }).click();
     await expect(h.editor.getByRole('alert')).toContainText('まだ保存');
+    const checked = await (await page.request.get(h.base + '/execute/runs/' + h.runId)).json();
+    expect(checked.commits).toBe(1);
     expect(h.snapshot()).toEqual(h.before);
     await h.deleting();
     const bd = page.getByRole('dialog', { name: 'Delete BD input', exact: true });
@@ -554,7 +556,9 @@ for (const alternate of [false, true])
     await reloadSettled(page);
     await ad.getByLabel('Delete code', { exact: true }).fill('declined draft');
     await ad.getByRole('button', { name: 'キャンセル', exact: true }).click();
-    await expectDeleteInputClosed(page, h, 'AD', 0);
+    // XF310.java:1764–1769 commits CHECK; 1930–1954 rolls back the
+    // failed DELETE. The CHECK receipt is still the only receipt.
+    await expectDeleteInputClosed(page, h, 'AD', 1);
     expect(h.snapshot()).toEqual(h.before);
     h = { ...h, ...(await h.restart()) };
     await h.deleting();
