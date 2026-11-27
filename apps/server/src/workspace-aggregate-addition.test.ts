@@ -460,9 +460,11 @@ test.each([
       }
       if (formChild) {
         const { child } = await request.json();
+        // XF310.java:2367–2373 calls the child normally. XF110.java:427–450,
+        // 1276–1289 displays Main first and enters SubList only on NEXT.
         const kind =
           action === 'XF110'
-            ? 'selection'
+            ? 'batch'
             : action === 'XF200'
               ? 'record'
               : action === 'XF300'
@@ -470,7 +472,18 @@ test.each([
                 : 'aggregate';
         expect(child, JSON.stringify(child)).toMatchObject({
           status: 'waiting',
-          pending: { dialog: { kind } },
+          pending: {
+            dialog: {
+              kind,
+              ...(action === 'XF110' && {
+                stage: 'main',
+                selected: [],
+                buttons: expect.arrayContaining([
+                  expect.objectContaining({ action: 'NEXT', enabled: true }),
+                ]),
+              }),
+            },
+          },
         });
         if (intent)
           expect(
