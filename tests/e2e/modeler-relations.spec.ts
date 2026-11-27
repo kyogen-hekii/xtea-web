@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { applicationSchema, newDocument, newField, newTable } from '@xtea/model';
 import { exportNativeDefinitionsXml, exportNativeDefinitionTree } from '@xtea/legacy-import';
 import { chooseFiles, reloadSettled, settled } from './support/settle';

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from './support/owner-test';
 import { executionFixture } from '../fixtures/execution';
 import { loginOwner } from './support/owner-auth';
 import { timerOwner, timerServer } from './support/timer-server';

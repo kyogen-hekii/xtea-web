@@ -1,6 +1,6 @@
 import { e2eDataRoot } from './support/data-root';
 import { recordSeedHeaders } from './support/record-seed';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/owner-test';
 import {
   executionReplySchema,
   newFunction,

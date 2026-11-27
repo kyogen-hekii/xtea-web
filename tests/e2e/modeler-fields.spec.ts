@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { chooseFiles, reloadSettled, pressKey, settled } from './support/settle';
 
 const projectId = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;

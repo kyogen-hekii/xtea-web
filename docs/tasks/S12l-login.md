@@ -15,3 +15,16 @@ The initial four-spec run passed 342/342, but the extended isolation regression 
 - Shipped build passed. On port 4441 with both shared slots held, the final four large specs passed **342/342** in 13.1 minutes (`--workers=4`, Edge, no retries).
 - The three logout/cleanup specs passed **118/118** in 5.3 minutes with the same settings. Both runs had zero login 429s and zero owner-close guard events. The shared slots were released after each run.
 - `npm run check` and `git diff --check` passed. No full gate or independent review was run.
+
+## Gate #4 follow-up (base `a565e7a0`)
+
+Gate #4 (`.scratch/gate/a565e7a005b8.json`) passed 23,713 unit cases. The four-worker browser phase stopped at 31 minutes on one case: `runtime-session-cleanup` "owner fixture logout is isolated…" read the global-setup login file and found it `authenticated: false`. The server's 30-minute idle lifetime (`apps/server/src/auth.ts:19`) explains it. Once owner-backed specs reuse worker logins, nothing touches the global-setup login. That case ran 30 m 49 s after setup, and no spec using the raw bootstrap login had run in that window.
+
+The same cause would have failed the 74 parallel-phase specs that still imported the unaliased `test` from `@playwright/test`. Those use the bootstrap state straight from the config, and none of them had run before the stop.
+
+| Change | Direct consumer and risk | Selected coverage |
+| --- | --- | --- |
+| The 74 specs import `test` from `./support/owner-test` (re-exports `@playwright/test`), so they use the revalidated worker login. Explicit `storageState` overrides pass through unchanged. | Every converted spec on the shared server. A spec that logs out its default login now revokes the worker token. The next test revalidates and logs in again, with no retry on 429. | All 74 converted specs plus `runtime-session-cleanup`, four workers, one live server |
+| The isolation case's peer is an independent fresh owner login instead of the bootstrap file. The title now says "another owner login". | Same assertions: the isolated logout leaves the peer and worker lifetimes intact. | `runtime-session-cleanup` |
+
+No production code, limiter or credential path changed.

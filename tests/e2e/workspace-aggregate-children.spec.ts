@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { newFunction, type ExecutionState } from '@xtea/model';
 import { physicalTable, quoteIdentifier } from '../../packages/storage/src/application-store';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';

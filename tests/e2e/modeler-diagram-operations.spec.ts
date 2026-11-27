@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles, focusOn, pressFocused, reloadSettled, settled } from './support/settle';
 
 const xml = `<?xml version="1.0"?><System Name="Operations">

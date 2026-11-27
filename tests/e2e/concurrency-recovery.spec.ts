@@ -1,5 +1,5 @@
 import { recordSeedHeaders } from './support/record-seed';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { concurrencyRecoveryFixture } from '../fixtures/concurrency-recovery';
 import { executionFixture } from '../fixtures/execution';
 import { spawn } from 'node:child_process';

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 test('menu editing saves/reloads, keeps a saved draft inactive until apply and renders safe help/order', async ({

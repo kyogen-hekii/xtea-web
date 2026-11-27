@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { readFile } from 'node:fs/promises';
 import { dataFixture, definitionInput } from '../fixtures/legacy/data';
 import { chooseFiles, reloadSettled } from './support/settle';

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/owner-test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
 import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 

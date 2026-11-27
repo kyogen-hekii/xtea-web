@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles } from './support/settle';
 
 async function query(page: import('@playwright/test').Page, value: string) {

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { legacyRuntimeReadFixture } from '../fixtures/legacy-auth-runtime-reads';
 import { seedLegacyRuntimeReads } from './support/legacy-auth';
 import { committedRows } from './support/business-snapshot';

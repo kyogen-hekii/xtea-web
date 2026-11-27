@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 
 test('draft scan result edits, preview replacement, field lookup, bookmarks and narrow viewport', async ({
   page,

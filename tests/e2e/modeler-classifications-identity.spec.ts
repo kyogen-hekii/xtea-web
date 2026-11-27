@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 test('duplicate native owner IDs: source-identity assignment, rename, exact navigation and unknown attributes survive reload', async ({

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import type { ApplicationDefinition } from '@xtea/model';
 import { chooseFiles, focusOn, pressFocused, reloadSettled, typeKeys } from './support/settle';
 

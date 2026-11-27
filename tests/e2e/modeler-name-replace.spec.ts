@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 const panel = (page: Page) => page.getByRole('region', { name: 'モデルのテーブル・項目名を置換' });

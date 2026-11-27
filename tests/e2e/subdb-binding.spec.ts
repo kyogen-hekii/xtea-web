@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { newDocument } from '@xtea/model';
 import { chooseFiles, reloadSettled } from './support/settle';
 import { standaloneSubDbCli } from './support/subdb-cli';

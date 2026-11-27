@@ -1,5 +1,5 @@
 import { recordSeedHeaders } from './support/record-seed';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { committedRows } from './support/business-snapshot';
 

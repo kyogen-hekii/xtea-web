@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/owner-test';
 import { modelerScanScopes, newDetail, newFunction, newTable } from '@xtea/model';
 import { chooseFiles, pressFocused, pressKey, reloadSettled, settled } from './support/settle';
 

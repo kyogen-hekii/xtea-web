@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { startTlsBrowserServer } from './support/tls-server';
 
 test('S12 CP4 two independent TLS browsers log in concurrently with Secure cookies and separate logout', async ({

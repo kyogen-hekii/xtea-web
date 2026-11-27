@@ -1,5 +1,5 @@
 import { recordSeedHeaders } from './support/record-seed';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { scriptSyntaxFixture } from '../fixtures/script-syntax';
 import { chooseFiles, reloadSettled } from './support/settle';
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { newScanNodes, webDuplicateScanNodes } from '../fixtures/definition-scan-nodes';
 import { chooseFiles, reloadSettled } from './support/settle';
 

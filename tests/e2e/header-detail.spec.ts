@@ -1,5 +1,5 @@
 import { recordSeedHeaders } from './support/record-seed';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/owner-test';
 import { headerDetailFixture } from '../fixtures/header-detail';
 import { newFunction } from '@xtea/model';
 import { reloadSettled, settled } from './support/settle';

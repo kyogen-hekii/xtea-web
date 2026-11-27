@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { legacyAuthFixture } from '../fixtures/legacy-auth';
 import { legacyReferenceFixture } from '../fixtures/legacy-auth-compat';
 import { seedLegacyAuth, seedLegacyReferenceWork } from './support/legacy-auth';

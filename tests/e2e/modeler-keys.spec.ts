@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 const block = (page: Page, type: string) =>

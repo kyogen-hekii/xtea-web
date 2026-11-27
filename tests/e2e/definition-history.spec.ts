@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { chooseFiles, focusOn, pressFocused, reloadSettled, typeKeys } from './support/settle';
 
 async function setup(page: Page) {

@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 test('imports both formats, browses related definitions, preserves source and reopens the project', async ({

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { runtimeRestoredPromptFixture } from '../fixtures/runtime-restored-prompts';
 import { committedRows } from './support/business-snapshot';
 import { reloadSettled, settled } from './support/settle';

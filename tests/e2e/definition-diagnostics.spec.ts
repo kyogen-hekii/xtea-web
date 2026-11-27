@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { diagnosticFixture } from '../../packages/model/src/definition-diagnostics.fixture';
 import { chooseFiles } from './support/settle';
 

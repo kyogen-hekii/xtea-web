@@ -11,7 +11,7 @@ import { reportFixture } from '../fixtures/report-pdf';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
 import { readRecords } from './support/read-records';
-import { checkedTestOwnerState, loginOwner, ownerStatePath } from './support/owner-auth';
+import { checkedTestOwnerState, loginOwner, loginTestOwner } from './support/owner-auth';
 import { test as workspaceTest } from '@playwright/test';
 import { timerOwner, timerServer } from './support/timer-server';
 import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
@@ -210,14 +210,17 @@ let previous: Previous;
 
 const isolatedOwnerTest = test.extend({ isolatedOwnerLogin: true });
 isolatedOwnerTest(
-  'owner fixture logout is isolated from the suite bootstrap and worker logins',
+  'owner fixture logout is isolated from another owner login and worker logins',
   async ({ page, request, baseURL, playwright, workerOwnerState }) => {
     const origin = new URL(baseURL!).origin;
+    // The global-setup login is idle-expired (30 min) once no spec uses it, so an
+    // independent live login stands in for "another owner login" here.
     const peer = await playwright.request.newContext({
       baseURL,
-      storageState: ownerStatePath(baseURL!),
+      storageState: { cookies: [], origins: [] },
       extraHTTPHeaders: { Origin: origin },
     });
+    await loginTestOwner(peer, baseURL!);
     const worker = await playwright.request.newContext({
       baseURL,
       storageState: await workerOwnerState(baseURL!),

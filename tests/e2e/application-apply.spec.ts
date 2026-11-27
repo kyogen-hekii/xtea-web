@@ -1,6 +1,6 @@
 import { recordSeedHeaders } from './support/record-seed';
 import { e2eDataRoot } from './support/data-root';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { join } from 'node:path';
 import { readdirSync } from 'node:fs';
 import { newField, newTable, newFunction, type ApplicationDefinition } from '@xtea/model';

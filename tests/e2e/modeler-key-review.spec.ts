@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './support/owner-test';
 import { newDocument, newTable, newField } from '@xtea/model';
 import { reloadSettled } from './support/settle';
 

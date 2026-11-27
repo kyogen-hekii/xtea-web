@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 const xml = `<System Name="Design"><Subsystem ID="A" Name="Alpha"/><Subsystem ID="B" Name="Beta"/><Table ID="T" Name="Table" SubsystemID="A"><TableField ID="1" Name="First"/><TableField ID="2" Name="Second"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1"/></TableKey></Table><Function ID="F" Name="Owner" SubsystemID="A"><IOTable ID="1" TableID="T" Position="PRIMARY" OpR="+" SortKey="0010" Descriptions="前段#EOL#後段"><IOTableField FieldID="1" Descriptions="read"/></IOTable></Function><Function ID="G" Name="External" SubsystemID="B"><IOTable ID="1" TableID="T" OpU="+"/></Function></System>`;

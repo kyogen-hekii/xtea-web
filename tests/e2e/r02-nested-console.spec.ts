@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './support/owner-test';
 import { randomUUID } from 'node:crypto';
 import type { ExecutionState, ScriptParameters } from '@xtea/model';
 import { ProjectUsers } from '../../apps/server/src/project-users';
