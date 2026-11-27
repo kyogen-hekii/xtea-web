@@ -1094,6 +1094,9 @@ export class BorrowedXf000Execution {
   #preparedWriteReturns = new WeakMap<object, string>();
   #reportOutputs = new Map<string, ReportOutput>();
   readonly #reportFaultOutputs = new Set<string>();
+  /** Resumed helper artifacts; the boolean records a pre-render filename. */
+  readonly #resumedReportOutputs = new Map<string, boolean>();
+  #hideReportOutputs = false;
 
   #discardUnreceiptedReports(discard: (id: string) => boolean) {
     const durable = new Set(this.#receipts.flatMap(({ outputIds }) => outputIds));
@@ -1101,12 +1104,14 @@ export class BorrowedXf000Execution {
       if (discard(id) && !durable.has(id)) {
         this.#reportOutputs.delete(id);
         this.#reportFaultOutputs.delete(id);
+        this.#resumedReportOutputs.delete(id);
       }
     }
   }
   readonly #parameters: ScriptParameters;
 
   reportOutputMetadata(): NonNullable<ExecutionState['outputs']> {
+    if (this.#hideReportOutputs) return [];
     return [...this.#reportOutputs.values()].map(({ bytes, ...output }) => ({
       ...output,
       size: bytes.length,
@@ -4228,10 +4233,11 @@ export class BorrowedXf000Execution {
       const signal = (error: Error, helper: boolean) => {
         reportFault ??= boundedConsoleText(error.message).text;
         if (error instanceof RuleScriptError && error.resumedRule) {
-          // End the suspended Web continuation; synchronous native helper
-          // catches still return to execute and may render with Map99.
+          // End the suspended interactive collection, not the PDF assembly.
+          // The native helper caught the exception and returned to execute.
           reportContinuationFault = true;
           append(this.#logs, reportFault);
+          append(this.#diagnostics, boundedConsoleText(error.message).text);
           if (!this.#evaluatorChildDepth) this.#rewind(bound);
           rules.mergeReturnMap({ RETURN_CODE: '99' });
           return;
@@ -4326,7 +4332,6 @@ export class BorrowedXf000Execution {
         scope,
         (_stage, error) => signal(error, true),
       );
-      if (reportContinuationFault) return snapshot();
       if (!record) rules.mergeReturnMap({ RETURN_CODE: '01' });
       if (cancelled || !record) {
         const maps = snapshot();
@@ -4337,6 +4342,7 @@ export class BorrowedXf000Execution {
       }
       const id = randomUUID(),
         name = 'report-' + id + '.pdf';
+      const hadFilenameAtFault = fn.type === 'XF390' && !reportContinuationFault;
       rules.setReportFileName(name);
       const colors = () => {
         const states = rules.states(scope);
@@ -4356,13 +4362,16 @@ export class BorrowedXf000Execution {
       let bytes: Uint8Array;
       try {
         for (const block of headerDetail?.blocks ?? []) {
+          // Never open another report prompt after the retained failure. Render
+          // the collected blocks and the failed block's caption, then resume
+          // the caller with the native filename and the registered PDF.
+          if (reportContinuationFault) break;
           const caption = headerDetailReportCaption(block);
           const result = await readBorrowedReportBlock(
             [db, rules, document, fn, block, detailValues],
             (error) => signal(error, true),
           );
           withView(() => {});
-          if (reportContinuationFault) return snapshot();
           // Read the actual header cells even when the block exited mid-rule.
           Object.assign(detailValues, rules.reportValues(scope));
           if (result.kind === 'caught') {
@@ -4460,6 +4469,7 @@ export class BorrowedXf000Execution {
       } else {
         this.#reportOutputs.set(id, output);
         if (close.lastSignal || reportFault) this.#reportFaultOutputs.add(id);
+        if (reportContinuationFault) this.#resumedReportOutputs.set(id, hadFilenameAtFault);
       }
       // Native close skips settlement for Map99. Only an actual helper
       // rewind, cancelled continuation, or trial discard ends pending work.
@@ -6834,6 +6844,7 @@ export class BorrowedXf000Execution {
                 break;
               case 'rollback':
                 this.#rewind(frame);
+                this.#discardUnreceiptedReports((id) => this.#resumedReportOutputs.has(id));
                 break;
               case 'cancel':
                 latch = true; // cancelWithMessage is only a latch (XF000:571–577)
@@ -7116,18 +7127,37 @@ export class BorrowedXf000Execution {
       } catch (error) {
         if (this.#failure || isTerminalHostError(error)) throw this.#failure ?? error;
         guard();
-        snapshot();
+        const adopted = snapshot();
         const caughtScriptError = error instanceof Error ? error.message : String(error);
         // XF000:579–601: the outer native helper rolls back, then invokes the
         // setter (which closes/rewinds again). No normal execute close follows.
         if (this.#options.dialog) appendLog(caughtScriptError);
-        if (frame.depth === 0) this.#discardUnreceiptedReports(() => true);
+        const abandonedId = adopted.returnMap.OUTPUT_ID;
+        const hadFilename =
+          typeof abandonedId === 'string' ? this.#resumedReportOutputs.get(abandonedId) : undefined;
+        const abandonedReport =
+          typeof abandonedId === 'string' && hadFilename !== undefined
+            ? this.#reportOutputs.get(abandonedId)
+            : undefined;
+        if (frame.depth === 0) {
+          this.#hideReportOutputs = true;
+          this.#discardUnreceiptedReports(() => true);
+        }
         this.#rewind(frame);
         boot.close!.signal(receiver, {
           origin: 'native-catch',
           error: error instanceof Error ? error : new Error(String(error)),
         });
-        return { ...snapshot(), caughtScriptError };
+        const result = snapshot();
+        if (abandonedReport && frame.depth === 0) {
+          // Public root failure result cannot advertise an abandoned handle.
+          // Preserve a filename already set during collection, but not one
+          // introduced only while assembling the unpublished PDF.
+          delete result.returnMap.OUTPUT_ID;
+          if (!hadFilename && result.returnMap.FILE_NAME === abandonedReport.name)
+            delete result.returnMap.FILE_NAME;
+        }
+        return { ...result, caughtScriptError };
       }
       guard();
       const maps = snapshot();
