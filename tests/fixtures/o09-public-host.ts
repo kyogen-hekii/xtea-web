@@ -10,7 +10,8 @@ export function o09PublicHost(store: ProjectStore, project: string) {
   const origin = 'http://localhost';
   const runtimeSessions = new RuntimeSessions(store);
   const app = createApp(store, [origin], { devSkipLogin: true, runtimeSessions });
-  if (!store.sessionWorkspaceRootsEnabled) throw new Error('Public host did not select workspace roots');
+  if (!store.sessionWorkspaceRootsEnabled)
+    throw new Error('Public host did not select workspace roots');
   const headers = {
     origin,
     cookie: `xtea-runtime=${randomUUID()}`,
@@ -23,7 +24,8 @@ export function o09PublicHost(store: ProjectStore, project: string) {
       headers,
       body: JSON.stringify(input),
     });
-    if (response.status !== 200) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    if (response.status !== 200)
+      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
     return response.json();
   }
   return {

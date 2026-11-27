@@ -143,7 +143,10 @@ async function observe(imported: boolean, item: Case, lane: 'legacy' | 'public')
       const dialog = waiting.pending?.dialog;
       if (dialog?.kind !== 'unloaded-after-catch') throw new Error('Expected native NULL catch');
       expect(dialog).not.toHaveProperty('header');
-      expect(dialog.tabs).toEqual([]);
+      // The DTO still carries configured tab metadata, but no loaded header or detail page.
+      const view = f.document.functions.find(({ id }) => id === 'KH_VIEW')!;
+      expect(dialog.tabs.map(({ id }) => id)).toEqual(view.details.map(({ id }) => id));
+      expect(dialog).not.toHaveProperty('page');
       expect(dialog).not.toHaveProperty('parameters');
       expect(dialog.diagnostic).toContain('見出しキーにNULL');
       expect(snapshot()).toEqual({ header: before.header, pending: item.durablePending });

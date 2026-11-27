@@ -30,6 +30,8 @@ afterEach(async () => {
   for (const entry of stores.splice(0)) {
     if (entry.id && entry.execution)
       await entry.store.cancelExecution(entry.id, entry.execution, 'owner');
+    // The workspace Session keeps its SQLite handle after cancelling a run.
+    await entry.store.closeExecutions();
     rmSync(entry.path, { recursive: true, force: true });
   }
 });
