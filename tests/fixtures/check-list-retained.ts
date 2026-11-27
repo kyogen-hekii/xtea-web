@@ -31,6 +31,17 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
     var answer=d.request('${title}');
     if(answer!==0) throw Error('checklist declined');
     if(d.getListSelected()!=='A;B') throw Error('selection not retained');`;
+  // The second pass can meet CHECK's committed keys. Require a real
+  // duplicate-key refusal and the exact original value; never treat any
+  // other zero count as a successful effect.
+  const insertEffect = (evaluator: string, id: number, value: number, onDuplicate = '') => `
+    var inserted=${evaluator}.insert();
+    if(inserted!==1) {
+      if(inserted!==0 || !${evaluator}.getFieldOf('${effects.id}_ID').isError()) throw Error('effect insert failed');
+      var existing=instance.createTableEvaluator('${effects.id}');existing.addKeyValue('ID',${id});
+      if(!existing.next() || existing.getValueOf('${effects.id}_VALUE')!==${value}) throw Error('committed effect differs');
+      ${onDuplicate}
+    }`;
   const child = newFunction(prefix + '_RuleChild', effects, 'XF000');
   child.table = '';
   child.scripts = [
@@ -41,7 +52,7 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
       `
     var nested=instance.createTableEvaluator('${effects.id}');
     nested.setValueOf('${effects.id}_ID',2);nested.setValueOf('${effects.id}_VALUE',42);
-    if(nested.insert()!==1) throw Error('nested insert');
+    ${type === 'XF310' ? insertEffect('nested', 2, 42) : "if(nested.insert()!==1) throw Error('nested insert');"}
     session.setAttribute('CheckListEffect','pending');
     ${choices('Nested evaluator choices')}
   `,
@@ -81,7 +92,7 @@ export function retainedCheckListFixture(type: 'XF110' | 'XF310', prefix: string
         ${choices('Before owner mutation')}
         var ev=instance.createTableEvaluator('${effects.id}');
         ev.setValueOf('${effects.id}_ID',1);ev.setValueOf('${effects.id}_VALUE',7);
-        if(ev.insert()!==1) throw Error('outer insert');
+        ${type === 'XF310' ? insertEffect('ev', 1, 7, choices('After duplicate evaluator attempt')) : "if(ev.insert()!==1) throw Error('outer insert');"}
         if(callerField!==${field} || marker!==instance.getVariant('checkMarker')) throw Error('caller VM lost');
         instance.returnMap.put('CHECK_KEYS',d.getListSelected());
       }`,

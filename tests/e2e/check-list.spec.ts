@@ -673,7 +673,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       'Nested evaluator choices',
       'After evaluator mutation',
     ];
-    const answer = async (title: string) => {
+    const answer = async (title: string, committed = baseline) => {
       let checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('checkbox', { name: 'Beta' })).toBeChecked();
       const alpha = checklist.getByRole('checkbox', { name: 'Alpha' });
@@ -686,7 +686,7 @@ for (const type of ['XF110', 'XF310'] as const) {
       await reloadSettled(page);
       checklist = page.getByRole('dialog', { name: title, exact: true });
       await expect(checklist.getByRole('status')).toContainText('2件を選択');
-      expect(observe()).toEqual(baseline);
+      expect(observe()).toEqual(committed);
       await checklist.getByRole('button', { name: '選択を確定', exact: true }).click();
     };
     await page
@@ -705,16 +705,39 @@ for (const type of ['XF110', 'XF310'] as const) {
       await expect(owner.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('12');
     } else await expect(owner.getByLabel('プロジェクト名', { exact: true })).toHaveValue('after');
     const checkedData = observe();
-    if (type === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1') {
+    // XF310.java:1622,1661–1669,1764–1769: CHECK runs BU and commits
+    // authored writes, but skips generated header/detail updates.
+    const checkedEffects = type === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1';
+    if (checkedEffects) {
       const effectsIndex = f.document.tables.findIndex((table) => table.id === f.effects.id);
       expect(checkedData.tables.filter((_, index) => index !== effectsIndex)).toEqual(
         baseline.tables.filter((_, index) => index !== effectsIndex),
       );
-      expect(checkedData.tables[effectsIndex]).toMatchObject([
-        { ID: 1, VALUE: 7 },
-        { ID: 2, VALUE: 42 },
+      expect(checkedData.tables[effectsIndex]).toEqual([
+        { ID: 1, VALUE: 7, UPDCOUNTER: 0 },
+        { ID: 2, VALUE: 42, UPDCOUNTER: 0 },
       ]);
-      expect(checkedData.tables[effectsIndex]).toHaveLength(2);
+      expect(checkedData.history.slice(0, baseline.history.length)).toEqual(baseline.history);
+      expect(
+        checkedData.history.slice(baseline.history.length).map(({ operation, after_json }) => ({
+          operation,
+          after: JSON.parse(String(after_json)),
+        })),
+      ).toEqual([
+        {
+          operation: 'operator-insert',
+          after: { table: f.effects.id, rows: [{ ID: '2', VALUE: '42', UPDCOUNTER: '0' }] },
+        },
+        {
+          operation: 'operator-insert',
+          after: { table: f.effects.id, rows: [{ ID: '1', VALUE: '7', UPDCOUNTER: '0' }] },
+        },
+      ]);
+      expect(checkedData.versions.slice(0, baseline.versions.length)).toEqual(baseline.versions);
+      expect(checkedData.versions.slice(baseline.versions.length)).toMatchObject([
+        { table_id: f.effects.id, record_key: '["2"]' },
+        { table_id: f.effects.id, record_key: '["1"]' },
+      ]);
     } else expect(checkedData).toEqual(baseline);
     await reloadSettled(page);
     await page
@@ -722,11 +745,12 @@ for (const type of ['XF110', 'XF310'] as const) {
       .getByRole('button', { name: type === 'XF110' ? '更新' : 'まとめて保存', exact: true })
       .click();
     for (const title of [
-      ...titles,
+      ...titles.slice(0, -1),
+      checkedEffects ? 'After duplicate evaluator attempt' : titles.at(-1)!,
       ...(type === 'XF310' ? ['After detail mutation'] : []),
       'After owner mutation',
     ])
-      await answer(title);
+      await answer(title, checkedData);
     await settled(page);
     await expect(page.getByRole('status')).toContainText('retained checklist complete');
     const saved = await ownerRecord();
