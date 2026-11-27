@@ -17,7 +17,37 @@ export type NativeAccess = <T>(
   policy: Authorizer,
   work: (db: DatabaseSync) => T,
   untracked: boolean,
+  sql?: boolean,
 ) => T;
+
+const workspaceSqlTurn = Symbol('synchronous workspace SQL turn');
+const workspaceReadOne = Symbol('reusable workspace point read');
+type ReadOne = (
+  sql: string,
+  params: SQLInputValue[],
+  bigints: boolean,
+) => ReturnType<StatementSync['get']>;
+
+/** A generated one-row read can reuse its statement, but never its result or
+ * the authorizer that admitted it. No cursor crosses this call. */
+export function readOne(
+  db: DatabaseSync,
+  sql: string,
+  params: SQLInputValue[] = [],
+  bigints = false,
+) {
+  const cached = (db as DatabaseSync & { [workspaceReadOne]?: ReadOne })[workspaceReadOne];
+  if (cached) return cached(sql, params, bigints);
+  const statement = db.prepare(sql);
+  if (bigints) statement.setReadBigInts(true);
+  return statement.get(...params);
+}
+export function withWorkspaceSqlTurn<T>(db: DatabaseSync, work: () => T): T {
+  const run = (db as DatabaseSync & { [workspaceSqlTurn]?: <R>(work: () => R) => R })[
+    workspaceSqlTurn
+  ];
+  return run ? run(work) : work();
+}
 
 export const workspaceReadDependency = Symbol('workspace read dependency');
 export const workspaceHistoryAppend = Symbol('workspace host history append');
@@ -76,10 +106,31 @@ const fixedMetadata = new Set([
 
 /** Trusted host SQL only. Statements and lazy iterators carry the borrow too. No method
  * hands out the backing connection or lets a borrower settle the physical transaction. */
-export function borrowedDatabase<Extras extends object>(access: NativeAccess, extras: Extras) {
+export function borrowedDatabase<Extras extends object>(
+  access: NativeAccess,
+  extras: Extras,
+  hold: <T>(work: () => T) => T,
+) {
   let policy: Authorizer = null;
-  const run = <T>(work: (db: DatabaseSync) => T, untracked = false) =>
-    access(policy, work, untracked);
+  const run = <T>(work: (db: DatabaseSync) => T, untracked = false, sql = true) =>
+    access(policy, work, untracked, sql);
+  const pointReads = new Map<string, StatementSync>();
+  const readOne: ReadOne = (sql, params, bigints) =>
+    run((db) => {
+      const key = (bigints ? '1' : '0') + sql;
+      let statement = pointReads.get(key);
+      pointReads.delete(key); // A nested call (e.g. a SQL function) cannot reuse a live statement.
+      if (!statement) {
+        statement = db.prepare(sql);
+        if (bigints) statement.setReadBigInts(true);
+      }
+      try {
+        return statement.get(...params);
+      } finally {
+        if (pointReads.size >= 32) pointReads.delete(pointReads.keys().next().value!);
+        pointReads.set(key, statement);
+      }
+    }, !fixedMetadata.has(sql));
   const wrapStatement = (statement: StatementSync) =>
     new Proxy(statement, {
       get(target, name) {
@@ -114,7 +165,7 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
           ].includes(String(name))
         )
           throw new Error('Unsupported borrowed statement operation: ' + String(name));
-        const value = run(() => Reflect.get(target, name, target));
+        const value = run(() => Reflect.get(target, name, target), false, false);
         if (typeof value !== 'function') return value;
         return (...args: unknown[]) => run(() => Reflect.apply(value, target, args));
       },
@@ -126,6 +177,8 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
       Extras,
     {
       get(_target, name) {
+        if (name === workspaceSqlTurn) return hold;
+        if (name === workspaceReadOne) return readOne;
         if (Object.hasOwn(extras, name)) return Reflect.get(extras, name);
         switch (name) {
           case 'prepare':
@@ -136,11 +189,11 @@ export function borrowedDatabase<Extras extends object>(access: NativeAccess, ex
           case 'exec':
             return (sql: string) => run((db) => db.exec(sql), true);
           case 'isTransaction':
-            return run((db) => db.isTransaction);
+            return run((db) => db.isTransaction, false, false);
           case 'isOpen':
-            return run((db) => db.isOpen);
+            return run((db) => db.isOpen, false, false);
           case 'location':
-            return () => run(() => null);
+            return () => run(() => null, false, false);
           case 'setAuthorizer':
             return (next: Authorizer) => {
               run(() => {

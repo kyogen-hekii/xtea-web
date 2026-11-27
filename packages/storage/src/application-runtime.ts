@@ -119,7 +119,11 @@ import {
   referenceScopeFields,
 } from './application-reference-table';
 import { comparableSqlValue } from './application-physical-values';
-import { withWorkspaceReadDependency } from './sqlite-workspace-view';
+import {
+  readOne,
+  withWorkspaceReadDependency,
+  withWorkspaceSqlTurn,
+} from './sqlite-workspace-view';
 import {
   readWorkspaceVersion,
   workspaceColumnExists,
@@ -443,12 +447,56 @@ export function currentApplicationRevision(
   key: RecordValues,
 ): string | undefined {
   const { document, table, fn } = context(db, functionId);
+  return currentRevision(db, document, table, fn, key);
+}
+
+function currentRevision(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  fn: ModelFunction,
+  key: RecordValues,
+) {
   try {
     return revision(db, document, table, rawRecord(db, document, table, key, fn));
   } catch (error) {
     if (error instanceof StorageError && error.status === 404) return undefined;
     throw error;
   }
+}
+
+/** Multiple synchronous offer checks on the same admitted view. Reuse only SQL,
+ * never row values/versions. Fixed predicates and remote bindings keep their exact path. */
+export function withApplicationRevisionReader<T>(
+  db: DatabaseSync,
+  functionId: string,
+  work: (read: (key: RecordValues) => string | undefined) => T,
+): T {
+  const { document, table, fn } = context(db, functionId);
+  const text = functionFixedWhere(fn);
+  if (text || table.attributes.DB)
+    return work((key) => currentRevision(db, document, table, fn, key));
+  // keyCondition still binds every input and emits the exact direct-row predicate.
+  const physical = quote(physicalTable(db, document.id, table.id));
+  const projection = runtimeReadProjection(db, document, table);
+  const from = 'SELECT ' + projection + ' FROM ' + physical + ' AS ' + quote(FIXED_WHERE_ALIAS);
+  // The hold encloses only these generated MAIN point checks, never compilation
+  // that can resolve a managed attachment or call a guest rule.
+  return withWorkspaceSqlTurn(db, () =>
+    work((key) => {
+      const condition = keyCondition(table, key);
+      return withWorkspaceReadDependency(
+        db,
+        table,
+        ' WHERE ' + condition.sql,
+        condition.params,
+        () => {
+          const row = readOne(db, from + ' WHERE (' + condition.sql + ')', condition.params, true);
+          return row && revision(db, document, table, row);
+        },
+      );
+    }),
+  );
 }
 
 /** XFTableOperator's local generated SELECT logs a missing primary relation
@@ -539,23 +587,21 @@ function rawRecord(
   const from = routed ? referenceTable(db, document, table) : quote(physical);
   const projection = runtimeReadProjection(db, document, table);
   const select = () => {
-    const statement = db.prepare(
+    const sql =
       'SELECT ' +
-        projection +
-        ' FROM ' +
-        from +
-        ' AS ' +
-        quote(FIXED_WHERE_ALIAS) +
-        ' WHERE (' +
-        condition.sql +
-        ')' +
-        (fixed.sql ? ' AND (' + fixed.sql + ')' : '') +
-        (lookupKeys ? ' LIMIT 2' : ''),
-    );
+      projection +
+      ' FROM ' +
+      from +
+      ' AS ' +
+      quote(FIXED_WHERE_ALIAS) +
+      ' WHERE (' +
+      condition.sql +
+      ')' +
+      (fixed.sql ? ' AND (' + fixed.sql + ')' : '');
+    if (!lookupKeys) return [readOne(db, sql, [...condition.params, ...fixed.params], true)];
+    const statement = db.prepare(sql + ' LIMIT 2');
     statement.setReadBigInts(true);
-    return lookupKeys
-      ? statement.all(...condition.params, ...fixed.params)
-      : [statement.get(...condition.params, ...fixed.params)];
+    return statement.all(...condition.params, ...fixed.params);
   };
   const read = () =>
     reportRead
@@ -1814,19 +1860,15 @@ function* listRecordSteps(
     if (!source) return;
     const scanStarted = listReadScanClock.now();
     // Public D13 reloads by key without reapplying mutable WHERE/order expressions.
-    const prepareKey = (view: DatabaseSync) => {
-      const statement = view.prepare(
-        'SELECT ' +
-          runtimeReadProjection(view, document, table) +
-          ' FROM ' +
-          physical +
-          ' WHERE ' +
-          keyFields.map((id) => quote(id) + ' IS ?').join(' AND '),
-      );
-      statement.setReadBigInts(true);
-      return statement;
-    };
-    const row = !cursor && db ? prepareKey(db) : undefined;
+    const keyQuery = (view: DatabaseSync) =>
+      'SELECT ' +
+      runtimeReadProjection(view, document, table) +
+      ' FROM ' +
+      physical +
+      ' WHERE ' +
+      keyFields.map((id) => quote(id) + ' IS ?').join(' AND ');
+    const row = !cursor && db ? db.prepare(keyQuery(db)) : undefined;
+    row?.setReadBigInts(true);
     // Check before advancing: rejected rows and missing keys consume scan slots
     // too, and no speculative next() may steal a key from the following window.
     const readAll = query.readAll === true || query.readAll === 'true';
@@ -1841,7 +1883,7 @@ function* listRecordSteps(
     ) {
       const tuple = source.keys[source.position++]!;
       const found = cursor?.liveKeys
-        ? view((admitted) => prepareKey(admitted).get(...tuple))
+        ? view((admitted) => readOne(admitted, keyQuery(admitted), tuple, true))
         : row
           ? row.get(...tuple)
           : imageRow(cursor!.fields!, tuple);

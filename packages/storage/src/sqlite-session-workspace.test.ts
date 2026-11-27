@@ -2,12 +2,12 @@ import { afterEach, expect, test } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { constants, DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { newDocument, newTable, newField, newFunction } from '@xtea/model';
 import { randomUUID } from 'node:crypto';
 import { ProjectStore } from './index';
-import { currentApplicationRevision } from './application-runtime';
+import { currentApplicationRevision, withApplicationRevisionReader } from './application-runtime';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 import { SqliteSessionWorkspacePort } from './sqlite-session-workspace';
 import { ApplicationTransactionCoordinator } from './application-transaction-coordinator';
@@ -25,7 +25,8 @@ import {
   type SqliteWorkspaceView,
   type WorkspaceOperator,
 } from './sqlite-workspace-image';
-import { withWorkspaceHistoryAppend } from './sqlite-workspace-view';
+import { withWorkspaceHistoryAppend, withWorkspaceSqlTurn } from './sqlite-workspace-view';
+import { withSqlPolicy } from './connection-sql-policy';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { classifyTableOperatorConstruction } from './application-table-operator';
 import { numberingFixture } from '../../../tests/fixtures/numbering';
@@ -73,6 +74,7 @@ function setup(
   ];
   table.keys = [{ type: 'PK', fields: ['ID'] }];
   document.tables = [table];
+  document.functions = [newFunction('List', table, 'XF100')];
   if (triggerPeer) document.tables.push({ ...structuredClone(table), id: 'PEER' });
   if (remote) {
     document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
@@ -1885,6 +1887,48 @@ test.each([
   );
   expect(receipt).toMatchObject({ changedRows: 0, auditRows: 0 });
   expect(f.data()).toHaveLength(2);
+});
+
+test('S12m grouped offer reads check each live row/version and become unavailable on wait', () => {
+  const f = setup();
+  const use = f.borrow();
+  const { document, revision } = activeApplication(f.db);
+  const view = use.view;
+  bindSession(view, newRuntimeSession(view, document, revision), document);
+  const key = { ID: '1' };
+  const original = currentApplicationRevision(view, 'List', key);
+  expect(original).toBeDefined();
+  let retained!: ReturnType<typeof view.prepare>;
+  withWorkspaceSqlTurn(view, () => {
+    withApplicationRevisionReader(view, 'List', (read) => {
+      expect(read(key)).toBe(original);
+      expect(read({ ID: '999' })).toBeUndefined();
+      view
+        .prepare('INSERT INTO xtea_app_versions VALUES (?,?,?,?)')
+        .run(document.id, 'ENTRY', '["1"]', 'changed');
+      expect(read(key)).not.toBe(original);
+      expect(read(key)).toBe(currentApplicationRevision(view, 'List', key));
+    });
+    retained = view.prepare(`SELECT VALUE FROM ${f.physical} WHERE ID=1`);
+    expect(retained.get()?.VALUE).toBe('one');
+    expect(() =>
+      withSqlPolicy(
+        view,
+        (code, table) =>
+          code === constants.SQLITE_READ && table === f.physical.slice(1, -1)
+            ? constants.SQLITE_DENY
+            : constants.SQLITE_OK,
+        () => retained.get(),
+      ),
+    ).toThrow(/prohibited|authorized/);
+    expect(retained.get()?.VALUE).toBe('one');
+    expect(() => view.exec('COMMIT')).toThrow(/authorized/);
+  });
+  kind(f.port.wait(use, { stepId: 'wait' }), 'waiting');
+  expect(() => retained.get()).toThrow(/Expired/);
+  expect(() => withWorkspaceSqlTurn(view, () => view.isOpen)).toThrow(/Expired/);
+  expect(f.count('xtea_app_versions')).toBe(0);
+  expect(f.receipts()).toBe(0);
 });
 
 test('trigger-bearing audit append can run locally but cannot publish an unsupported merge schema', () => {

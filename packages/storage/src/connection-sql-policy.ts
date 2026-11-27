@@ -226,6 +226,10 @@ export function probeCredentialRead<T>(
   }
 }
 
+export function isCurrentSqlPolicy(db: DatabaseSync, policy: Authorizer) {
+  return policies.get(db)?.scopes.at(-1) === policy;
+}
+
 /** Temporary operator read restrictions compose with, and restore, the persistent
  * credential boundary. No caller may directly reset DatabaseSync's authorizer. */
 export function withSqlPolicy<T>(db: DatabaseSync, policy: Authorizer, run: () => T): T {

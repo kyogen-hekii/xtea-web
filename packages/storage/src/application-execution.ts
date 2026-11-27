@@ -147,6 +147,7 @@ import {
   BatchAfterWriteError,
   applicationFilterMetadata,
   currentApplicationRevision,
+  withApplicationRevisionReader,
   orderApplicationRows,
   referenceOptions,
   RecordInvocation,
@@ -5299,8 +5300,14 @@ export class BorrowedXf000Execution {
         }
         return { reverseOrder, search, sort, direction, filters: normalizedFilters };
       };
-      const liveOffer = (row: Pick<AppRecord, 'key' | 'revision'>) =>
-        withView((db) => currentApplicationRevision(db, fn.id, row.key)) === row.revision;
+      type Offer = Pick<AppRecord, 'key' | 'revision'>;
+      const checkOffers = <T>(work: (live: (row: Offer) => boolean) => T) =>
+        withView((db) =>
+          withApplicationRevisionReader(db, fn.id, (read) =>
+            work((row) => read(row.key) === row.revision),
+          ),
+        );
+      const liveOffer = (row: Offer) => checkOffers((live) => live(row));
       const search = async (query: SelectionQuery, replaceFilterDraft = false) => {
         const requested = query;
         if (this.#options.workspace && deferredInitialQuery) {
@@ -5483,8 +5490,9 @@ export class BorrowedXf000Execution {
         }
       };
       for (;;) {
-        if (batch || mode === 'multiple') selected = selected.filter(liveOffer);
-        let autoSelection: Pick<AppRecord, 'key' | 'revision'> | undefined;
+        // Recheck all held keys and currently loaded offers on one admitted view.
+        // Never carry a successful check across a wait, child invocation or rule.
+        let autoSelection: Offer | undefined;
         // XF110:1098–1118 waits for the next block within selectRowsAndList,
         // even with Map99. Only the completed read reaches the first-show guard.
         // An already-shown list never regains first admission after being hidden.
@@ -5495,14 +5503,20 @@ export class BorrowedXf000Execution {
           !!page?.hasMore &&
           (!displayPages || hidden || snapshot().returnMap.RETURN_CODE === '99');
         offers.clear();
+        if ((batch || mode === 'multiple') && selected.length)
+          selected = checkOffers((live) => selected.filter(live));
+        const refreshOffers = () => {
+          if (page?.records.length)
+            checkOffers((live) => {
+              for (const row of page!.records) if (live(row)) offers.set(rowKey(row.key), row);
+            });
+        };
         if (firstReadMore && mode === 'multiple' && this.#options.retainInitialSelectionFault)
-          for (const row of page?.records ?? [])
-            if (liveOffer(row)) offers.set(rowKey(row.key), row);
+          refreshOffers();
         if (!firstReadMore) {
           const maps = snapshot(!xf100 || !this.#options.retainInitialSelectionFault);
           if (!initialReadFault && !canPresent(maps)) return maps;
-          for (const row of page?.records ?? [])
-            if (liveOffer(row)) offers.set(rowKey(row.key), row);
+          refreshOffers();
           if (
             mode !== 'multiple' &&
             mode !== 'none' &&
@@ -5998,20 +6012,24 @@ export class BorrowedXf000Execution {
             if (route && route !== fn.id) return await close();
           }
         } else if (reply.action === 'batchSelection' && retainedBatchMain && !firstReadMore) {
-          const rows = [...offers.values()].filter(
-            (row) =>
-              liveOffer(row) &&
-              reply.rows.some(
-                (item) => row.revision === item.revision && rowKey(row.key) === rowKey(item.key),
-              ),
+          const rows = checkOffers((live) =>
+            [...offers.values()].filter(
+              (row) =>
+                live(row) &&
+                reply.rows.some(
+                  (item) => row.revision === item.revision && rowKey(row.key) === rowKey(item.key),
+                ),
+            ),
           );
           if (rows.length === reply.rows.length) selected = rows;
           else diagnostic = '候補を再検索して行を選び直してください。';
         } else if (reply.action === 'batchSelect' && retainedBatchMain && !firstReadMore) {
           const changed = reply.delta.rows;
           if (
-            changed.every(
-              (item) => offers.get(rowKey(item.key))?.revision === item.revision && liveOffer(item),
+            checkOffers((live) =>
+              changed.every(
+                (item) => offers.get(rowKey(item.key))?.revision === item.revision && live(item),
+              ),
             )
           ) {
             const next = selected.filter(
@@ -6032,17 +6050,21 @@ export class BorrowedXf000Execution {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
           }
-          const picked = reply.rows.map(({ key, revision }) => {
-            const item =
-              offers.get(rowKey(key)) ?? selected.find((row) => rowKey(row.key) === rowKey(key));
-            return item && item.revision === revision && liveOffer(item) ? item : undefined;
-          });
+          const held = new Map(selected.map((row) => [rowKey(row.key), row]));
+          const picked = checkOffers((live) =>
+            reply.rows.map(({ key, revision }) => {
+              const id = rowKey(key);
+              const item = offers.get(id) ?? held.get(id);
+              return item && item.revision === revision && live(item) ? item : undefined;
+            }),
+          );
           if (picked.some((item) => !item) || new Set(picked).size !== picked.length) {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
           }
+          const chosen = new Set(picked);
           const rows = [...new Set([...offers.values(), ...selected])].filter((item) =>
-            picked.includes(item),
+            chosen.has(item),
           );
           selected = rows;
           navigation ??= new BatchNavigation(
@@ -6262,10 +6284,10 @@ export class BorrowedXf000Execution {
           nav.validate(reply, dialog);
           if (
             !reply.cancel &&
-            nav.rows.some(
-              (row) =>
-                withView((view) => currentApplicationRevision(view, fn.id, row.key)) !==
-                row.revision,
+            withView((view) =>
+              withApplicationRevisionReader(view, fn.id, (read) =>
+                nav.rows.some((row) => read(row.key) !== row.revision),
+              ),
             )
           )
             throw new StorageError('編集対象が変更されました。再検索してください。', 409);

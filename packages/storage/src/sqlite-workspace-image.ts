@@ -23,7 +23,11 @@ import {
 import { isOperatorDml } from './application-operator-write-sql';
 import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
-import { bindCredentialSqlPolicy, withSqlPolicy } from './connection-sql-policy';
+import {
+  bindCredentialSqlPolicy,
+  isCurrentSqlPolicy,
+  withSqlPolicy,
+} from './connection-sql-policy';
 import type { WorkspaceSession } from './application-workspace-port';
 import {
   bindWorkspaceAccounting,
@@ -596,76 +600,76 @@ export class WorkspaceImage {
         this.local.prepare('DELETE FROM workspace_counts WHERE rowid>?').run(mark);
       }
     };
+    type Authorizer = NonNullable<Parameters<DatabaseSync['setAuthorizer']>[0]>;
+    const viewPolicy =
+      (policy: Authorizer | null, target?: string): Authorizer =>
+      (code, a, b, schema, source) => {
+        const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
+        if (code === constants.SQLITE_PRAGMA) {
+          if (
+            ![
+              'table_info',
+              'table_xinfo',
+              'index_list',
+              'index_info',
+              'index_xinfo', // verified legacy sub-DB key metadata (read-only)
+              'database_list',
+              'function_list', // fixed TableOperator construction metadata probe
+              'page_count',
+              'page_size',
+              'table_list',
+              'data_version',
+            ].includes(a ?? '')
+          )
+            return deny;
+          if (
+            b !== null &&
+            ['page_count', 'page_size', 'database_list', 'table_list', 'data_version'].includes(a!)
+          )
+            return deny;
+        } else if (
+          ![
+            constants.SQLITE_SELECT,
+            constants.SQLITE_READ,
+            constants.SQLITE_FUNCTION,
+            constants.SQLITE_SAVEPOINT,
+            constants.SQLITE_INSERT,
+            constants.SQLITE_UPDATE,
+            constants.SQLITE_DELETE,
+            constants.SQLITE_RECURSIVE,
+          ].includes(code)
+        )
+          return deny;
+        if (a === receiptsTable || (schema === 'temp' && (!source || !this.#triggers.has(source))))
+          return deny;
+        if (this.#writePolicy(code, a, schema, source, target) !== ok) return deny;
+        const counter = source ? this.#counterTriggers.get(source) : undefined;
+        if (
+          counter &&
+          ((code === constants.SQLITE_INSERT && schema === 'temp' && a === 'workspace_counts') ||
+            (code === constants.SQLITE_FUNCTION && b === counter.keyFunction) ||
+            (code === constants.SQLITE_READ &&
+              schema === 'main' &&
+              a === counter.table &&
+              counter.keys.includes(b ?? '')))
+        )
+          return ok;
+        return policy?.(code, a, b, schema, source) ?? ok;
+      };
+    const defaultPolicy = viewPolicy(null);
     const view = borrowedDatabase(
-      (policy, operation, untracked) => {
+      (policy, operation, untracked, sql) => {
         if (initialized) {
           check();
           if (untracked && !this.#trackedReadDepth) this.#full = true;
         }
-        return withSqlPolicy(
-          this.local,
-          (code, a, b, schema, source) => {
-            const { SQLITE_OK: ok, SQLITE_DENY: deny } = constants;
-            if (code === constants.SQLITE_PRAGMA) {
-              if (
-                ![
-                  'table_info',
-                  'table_xinfo',
-                  'index_list',
-                  'index_info',
-                  'index_xinfo', // verified legacy sub-DB key metadata (read-only)
-                  'database_list',
-                  'function_list', // fixed TableOperator construction metadata probe
-                  'page_count',
-                  'page_size',
-                  'table_list',
-                  'data_version',
-                ].includes(a ?? '')
-              )
-                return deny;
-              if (
-                b !== null &&
-                ['page_count', 'page_size', 'database_list', 'table_list', 'data_version'].includes(
-                  a!,
-                )
-              )
-                return deny;
-            } else if (
-              ![
-                constants.SQLITE_SELECT,
-                constants.SQLITE_READ,
-                constants.SQLITE_FUNCTION,
-                constants.SQLITE_SAVEPOINT,
-                constants.SQLITE_INSERT,
-                constants.SQLITE_UPDATE,
-                constants.SQLITE_DELETE,
-                constants.SQLITE_RECURSIVE,
-              ].includes(code)
-            )
-              return deny;
-            if (
-              a === receiptsTable ||
-              (schema === 'temp' && (!source || !this.#triggers.has(source)))
-            )
-              return deny;
-            if (this.#writePolicy(code, a, schema, source, target) !== ok) return deny;
-            const counter = source ? this.#counterTriggers.get(source) : undefined;
-            if (
-              counter &&
-              ((code === constants.SQLITE_INSERT &&
-                schema === 'temp' &&
-                a === 'workspace_counts') ||
-                (code === constants.SQLITE_FUNCTION && b === counter.keyFunction) ||
-                (code === constants.SQLITE_READ &&
-                  schema === 'main' &&
-                  a === counter.table &&
-                  counter.keys.includes(b ?? '')))
-            )
-              return ok;
-            return policy?.(code, a, b, schema, source) ?? ok;
-          },
-          () => operation(this.local),
-        );
+        const readTurn =
+          !policy &&
+          target === undefined &&
+          this.#workspaceHistoryAppendDepth === 0 &&
+          isCurrentSqlPolicy(this.local, defaultPolicy);
+        if (!sql || readTurn) return operation(this.local);
+        return withSqlPolicy(this.local, viewPolicy(policy, target), () => operation(this.local));
       },
       {
         execute,
@@ -748,6 +752,20 @@ export class WorkspaceImage {
           check();
           this.scope(op, name);
         },
+      },
+      (work) => {
+        check();
+        const run = () => {
+          const result = work();
+          if (result instanceof Promise) throw new Error('Workspace SQL turn must be synchronous.');
+          return result;
+        };
+        // sqlite3_set_authorizer expires every prepared statement on this connection.
+        // Keep this exact policy through synchronous host work, including statement lookup
+        // and stepping. Stricter nested scopes are still installed and restored normally.
+        return isCurrentSqlPolicy(this.local, defaultPolicy)
+          ? run()
+          : withSqlPolicy(this.local, defaultPolicy, run);
       },
     );
     bindCredentialSqlPolicy(view, this.document, this.runtime);
