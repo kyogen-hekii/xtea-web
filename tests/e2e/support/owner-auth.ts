@@ -1,7 +1,9 @@
 import type { APIRequestContext } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep, toNamespacedPath } from 'node:path';
+import { mkdir, rmdir } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep, toNamespacedPath } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { e2eDataRoot } from './data-root';
 
 // Only used for the selected disposable E2E data root. Never a platform default.
@@ -28,8 +30,55 @@ export async function loginOwner(
   if (!body.authenticated || body.user?.id !== id)
     throw Error('Test owner login did not return an authenticated owner.');
 }
-export const loginTestOwner = (request: APIRequestContext, baseURL: string) =>
-  loginOwner(request, baseURL, testOwnerId, testOwnerPassword());
+/** Four workers can initialize together, but the server admits only two concurrent
+ * derivations. Queue fixture logins before sending a request; never retry a 429.
+ * The lock is scoped to the disposable server's run root, shared by all workers. */
+export async function loginTestOwner(request: APIRequestContext, baseURL: string) {
+  const lock = join(e2eDataRoot(), '.e2e-owner-login');
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      if (Date.now() >= deadline) throw Error('Timed out waiting for the test owner login lock.');
+      await delay(50);
+    }
+  }
+  try {
+    await loginOwner(request, baseURL, testOwnerId, testOwnerPassword());
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+/** Absence of a live login is a successful anonymous response, not an HTTP error.
+ * Do not turn a transport/auth service failure or a wrong principal into a new login. */
+async function testOwnerIsAuthenticated(request: APIRequestContext, baseURL: string) {
+  const origin = new URL(baseURL).origin;
+  const response = await request.get(origin + '/api/auth/session', { headers: { Origin: origin } });
+  try {
+    if (!response.ok()) throw Error('Test owner session check failed: ' + response.status());
+    const status = await response.json();
+    if (status.authenticated === false && status.protection === 'enforced') return false;
+    if (
+      status.authenticated === true &&
+      status.protection === 'enforced' &&
+      status.user?.id === testOwnerId &&
+      status.user.role === 'owner'
+    )
+      return true;
+    throw Error('Test owner session check returned an unexpected principal or status.');
+  } finally {
+    await response.dispose();
+  }
+}
+
+export async function checkedTestOwnerState(request: APIRequestContext, baseURL: string) {
+  if (!(await testOwnerIsAuthenticated(request, baseURL))) await loginTestOwner(request, baseURL);
+  return request.storageState();
+}
 
 /** Packaged CLI provisioning/recovery is permitted only in an isolated scratch directory. */
 export async function localOwner(

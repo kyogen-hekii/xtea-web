@@ -11,7 +11,7 @@ import { reportFixture } from '../fixtures/report-pdf';
 import { settled } from './support/settle';
 import { RuntimeSessionCleanup } from './support/runtime-session-cleanup';
 import { readRecords } from './support/read-records';
-import { loginOwner, ownerStatePath } from './support/owner-auth';
+import { checkedTestOwnerState, loginOwner, ownerStatePath } from './support/owner-auth';
 import { test as workspaceTest } from '@playwright/test';
 import { timerOwner, timerServer } from './support/timer-server';
 import { workspaceSessionEndFixture } from '../fixtures/workspace-session-end';
@@ -208,42 +208,69 @@ type Previous = {
 };
 let previous: Previous;
 
-test('owner fixture logout is isolated from the suite bootstrap login', async ({
-  page,
-  request,
-  baseURL,
-  playwright,
-}) => {
-  const origin = new URL(baseURL!).origin;
-  const peer = await playwright.request.newContext({
-    baseURL,
-    storageState: ownerStatePath(baseURL!),
-    extraHTTPHeaders: { Origin: origin },
-  });
-  try {
-    const current = await (await request.get('/api/auth/session')).json();
-    const pageSession = await (await page.request.get('/api/auth/session')).json();
-    const peerSession = await (await peer.get('/api/auth/session')).json();
-    expect(current).toMatchObject({ authenticated: true, ownerLogoutLifetime: expect.any(String) });
-    expect(peerSession).toMatchObject({
-      authenticated: true,
-      ownerLogoutLifetime: expect.any(String),
+const isolatedOwnerTest = test.extend({ isolatedOwnerLogin: true });
+isolatedOwnerTest(
+  'owner fixture logout is isolated from the suite bootstrap and worker logins',
+  async ({ page, request, baseURL, playwright, workerOwnerState }) => {
+    const origin = new URL(baseURL!).origin;
+    const peer = await playwright.request.newContext({
+      baseURL,
+      storageState: ownerStatePath(baseURL!),
+      extraHTTPHeaders: { Origin: origin },
     });
-    expect(pageSession.ownerLogoutLifetime).toBe(current.ownerLogoutLifetime);
-    expect(peerSession.ownerLogoutLifetime).not.toBe(current.ownerLogoutLifetime);
-    expect(await authOf(request)).not.toBe(await authOf(peer));
-    const result = await page.request.post('/api/auth/logout', {
-      headers: { 'X-Xtea-Owner-Logout-Lifetime': current.ownerLogoutLifetime },
-      data: {},
+    const worker = await playwright.request.newContext({
+      baseURL,
+      storageState: await workerOwnerState(baseURL!),
     });
-    expect(result.ok(), await result.text()).toBe(true);
-    expect((await request.get('/api/projects')).status()).toBe(401); // same test's old login
-    expect((await peer.get('/api/projects')).status()).toBe(200);
-    expect(await (await peer.get('/api/auth/session')).json()).toEqual(peerSession);
-  } finally {
-    await peer.dispose();
-  }
-});
+    try {
+      const current = await (await request.get('/api/auth/session')).json();
+      const pageSession = await (await page.request.get('/api/auth/session')).json();
+      const peerSession = await (await peer.get('/api/auth/session')).json();
+      const workerSession = await (await worker.get('/api/auth/session')).json();
+      expect(workerSession).toMatchObject({
+        authenticated: true,
+        ownerLogoutLifetime: expect.any(String),
+      });
+      expect(workerSession.ownerLogoutLifetime).not.toBe(peerSession.ownerLogoutLifetime);
+      expect(workerSession.ownerLogoutLifetime).not.toBe(current.ownerLogoutLifetime);
+      expect(current).toMatchObject({
+        authenticated: true,
+        ownerLogoutLifetime: expect.any(String),
+      });
+      expect(peerSession).toMatchObject({
+        authenticated: true,
+        ownerLogoutLifetime: expect.any(String),
+      });
+      expect(pageSession.ownerLogoutLifetime).toBe(current.ownerLogoutLifetime);
+      expect(peerSession.ownerLogoutLifetime).not.toBe(current.ownerLogoutLifetime);
+      expect(await authOf(request)).not.toBe(await authOf(peer));
+      const result = await page.request.post('/api/auth/logout', {
+        headers: { 'X-Xtea-Owner-Logout-Lifetime': current.ownerLogoutLifetime },
+        data: {},
+      });
+      expect(result.ok(), await result.text()).toBe(true);
+      expect((await request.get('/api/projects')).status()).toBe(401); // same test's old login
+      expect((await peer.get('/api/projects')).status()).toBe(200);
+      expect(await (await peer.get('/api/auth/session')).json()).toEqual(peerSession);
+      expect(await (await worker.get('/api/auth/session')).json()).toEqual(workerSession);
+
+      // Exercise the same revalidation path on the revoked isolated token, not the worker's.
+      await checkedTestOwnerState(request, baseURL!);
+      const renewed = await (await request.get('/api/auth/session')).json();
+      expect(renewed).toMatchObject({
+        authenticated: true,
+        ownerLogoutLifetime: expect.any(String),
+      });
+      expect(renewed.ownerLogoutLifetime).not.toBe(current.ownerLogoutLifetime);
+      await checkedTestOwnerState(request, baseURL!);
+      expect(await (await request.get('/api/auth/session')).json()).toEqual(renewed);
+      expect((await page.request.get('/api/projects')).status()).toBe(401);
+    } finally {
+      await worker.dispose();
+      await peer.dispose();
+    }
+  },
+);
 
 async function application(request: APIRequestContext, name: string, waiting = false) {
   const f = executionFixture(name);
@@ -413,6 +440,9 @@ test('the next test sees cancelled work, rolled-back rows and fresh identities f
   request,
 }) => {
   expect(previous).toBeDefined();
+  expect((await authOf(request)) === previous.auth, 'worker auth is reused across tests').toBe(
+    true,
+  );
   const headers = (owner: Previous['owners'][number]) => ({
     Cookie: 'xtea-runtime=' + owner.cookie + '; xtea-auth=' + previous.auth,
     'X-Xtea-Tab': owner.tab,
