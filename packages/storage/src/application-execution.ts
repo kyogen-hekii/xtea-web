@@ -788,6 +788,8 @@ type BorrowedSelectionTurn = Readonly<{
   scopedReadRefusal?: string;
   metadata: ReturnType<typeof applicationFilterMetadata>;
   page?: ReturnType<typeof applicationList>;
+  /** Host-only accumulated rows, when the displayed page is a slice. */
+  loadedPage?: ReturnType<typeof applicationList>;
   query?: SelectionQuery;
   filterDraft?: RecordValues;
   selected?: NonNullable<ExecutionReply['selections']>;
@@ -5376,6 +5378,7 @@ export class BorrowedXf000Execution {
                       records: page.records.slice(displayOffset, displayOffset + page.limit),
                     }
                   : page,
+              loadedPage: displayPages && page?.pagedRead ? page : undefined,
               ...(retainedBatchMain && {
                 batchMain: {
                   query: lastQuery,

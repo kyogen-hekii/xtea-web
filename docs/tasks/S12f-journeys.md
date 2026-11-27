@@ -37,3 +37,13 @@ Logs and exact JSON under `.orchestration/s12f-journeys/`. **27 assigned physica
 | Containing unit files | 111 ON and 111 OFF across list continuation, borrowed main list and SQLite Session workspace. |
 | Direct consumers OFF | 95 passed across list lifecycle, cached-list owner, HTTP pagination, row addition and `FunctionPrompt` pagination. Supplemental `application-frame-transactions` exposed 22 failures in the 5a private record matrix; head and `d4ba206b` report the same 22 test names (`r2-impact.log` / `impact-5a-base.log`). They are outside the assigned journeys and unchanged. |
 | Static | `npm run check` passed (0 errors, 19 warnings); `git diff --check` passed, local force override removed. |
+
+## Fix round
+
+| Finding | Fix | Tests | Result |
+| --- | --- | --- | --- |
+| RV-02 | Keep the full loaded list on the exact retained step, separate from its display slice. Clear it on step change; the workbook uses the existing pure projection, not a new read/borrow. | XF100 and XF110 each compare workbook keys in order from page 2 (100 loaded, 50 displayed) and after read-all (120 loaded, 50 displayed); verify no read request, step change, or new commit at export. | Fixed; both passed ON and OFF. |
+| Tests P1-4 | With the effective workspace logout protocol, stage a distinct row in a completed execution on another tab of the same login. End settles that pending row; abandoning the waiting root preserves only its committed row 1, not rows 2/3 (`Session.java:2553–2567`). | Grant/logout/reset waiting-run matrix, pre-End physical emptiness of the distinct table and post-End exact row 4; unchanged stale reply/query/start refusals. | Fixed; all three passed ON and OFF. |
+| Tests P1-5 | Credit only the successful exact root response if it carries the expected initial selection and keys 1–50. If it does not carry a page, retain the query requirement. The native pre-display read is at `XF100.java:433–469`. | Initial/read-more/refresh request counts, no new start or query on reload, and unchanged final rule-side counters. | Fixed; passed ON and OFF. |
+
+Evidence under `.orchestration/s12f-journeys/review-*`. Focused forced ON: 6/6. Containing browser files: 56/56 OFF; 55/56 initially ON (unrelated XF200 workbook test hit the rule time limit after export), then 3/3 in a scoped ON rerun of that case and the two paged workbook regressions. Direct consumers OFF (`application-excel-output`, `application-list-continuation`, `auth-evidence`): 154 passed, six failed; all six exact failures reproduced on untouched `153fd473` (five auth/checkpoint cases and the existing retained image export case). No ordinary-path guard hits. `npm run check` and `git diff --check` passed with the local override removed.

@@ -154,11 +154,15 @@ export class WorkspaceExecution {
     if (!('functionId' in pending.dialog))
       throw new StorageError('この画面ではExcel出力を利用できません。', 422);
     this.#authorize('dispatch', pending.dialog.functionId);
+    const { dialog } = pending;
+    const loaded = this.#loadedList?.stepId === pending.stepId ? this.#loadedList.page : undefined;
     const output = applicationExcelOutput(
       this.#document,
-      pending.dialog,
+      dialog.kind === 'batch' && dialog.stage === 'main' && dialog.page && loaded
+        ? { ...dialog, page: loaded }
+        : dialog,
       input,
-      pending.dialog.kind === 'selection' ? pending.dialog.page : undefined,
+      dialog.kind === 'selection' && dialog.page ? (loaded ?? dialog.page) : undefined,
       resolveImage,
     );
     if (this.#run.recordOutputWarnings(output.warnings))
@@ -242,6 +246,7 @@ export class WorkspaceExecution {
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
   #queryDispatch = false;
   #initialReadFault?: { stepId: string; scopedRefusal?: string };
+  #loadedList?: { stepId: string; page: AppPage };
   #queries = new Map<
     string,
     { functionId: string; query: QueryPageInput; result: Promise<WorkspaceQueryResult> }
@@ -650,6 +655,7 @@ export class WorkspaceExecution {
           functionId: id,
           metadata,
           page,
+          loadedPage,
           query,
           filterDraft,
           selected: listSelection,
@@ -932,6 +938,7 @@ export class WorkspaceExecution {
             false,
             Boolean(autoSelection),
           );
+          if (loadedPage) this.#loadedList = { stepId, page: loadedPage };
           if (autoSelection) {
             const result = Promise.resolve().then(() =>
               this.reply({ stepId, selection: autoSelection, cancel: false, values: {} }),
@@ -974,6 +981,8 @@ export class WorkspaceExecution {
 
   #set(state: Partial<ExecutionState>, notify = true) {
     this.state = { ...this.state, ...state, sequence: this.state.sequence! + 1 };
+    if (this.#loadedList && this.state.pending?.stepId !== this.#loadedList.stepId)
+      this.#loadedList = undefined;
     if (notify) this.#next.resolve(this.snapshot());
   }
 

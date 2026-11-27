@@ -5,6 +5,7 @@ import { excelOutputFixture } from '../fixtures/excel-output';
 import { readXlsx } from '../fixtures/read-xlsx';
 import { nativeExcelOutputFixture } from '../fixtures/native-excel-output';
 import { pressKey, startAndSettle } from './support/settle';
+import { isRetainedQuery } from './retained-query';
 
 async function setup(
   page: Page,
@@ -55,6 +56,74 @@ async function setup(
   await page.getByRole('button', { name: '処理を開始', exact: true }).click();
   const state = await (await started).json();
   return { ...m, base, state };
+}
+
+for (const type of ['XF100', 'XF110']) {
+  test(`${type}: paged Excel includes all loaded keys, not just the visible page`, async ({
+    page,
+  }) => {
+    const id = (key: number) => `KEY-${String(key).padStart(3, '0')}`;
+    const m = await setup(page, type, 'PagedExport' + type, (fixture) => {
+      fixture.target.attributes.InitialListing = 'T';
+      fixture.target.attributes.InitialReadCount = '0';
+      fixture.headers.splice(
+        0,
+        fixture.headers.length,
+        ...Array.from({ length: 120 }, (_, i) => ({
+          ID: id(i + 1),
+          TITLE: `Row ${i + 1}`,
+          AMOUNT: '1.00',
+          DAY: null,
+          SECRET: 'private',
+        })),
+      );
+      fixture.lines.splice(0);
+    });
+    const runUrl = m.base + '/execute/runs/' + m.state.id;
+    const dialog = page.getByRole('dialog', { name: m.target.name, exact: true });
+    const current = async () => {
+      const reply = await page.request.get(runUrl);
+      expect(reply.ok(), await reply.text()).toBe(true);
+      return reply.json();
+    };
+    let reads = 0;
+    page.on('request', (request) => {
+      if (
+        isRetainedQuery(request) ||
+        (request.method() === 'POST' &&
+          new URL(request.url()).pathname === runUrl + '/reply' &&
+          request.postDataJSON()?.action === 'batchQuery')
+      )
+        reads++;
+    });
+    const verifyWorkbook = async (count: number) => {
+      const before = await current();
+      const beforeReads = reads;
+      const download = page.waitForEvent('download');
+      await dialog.getByRole('button', { name: /^Excelへ出力/ }).click();
+      const xml = readXlsx(await readFile((await (await download).path())!))[
+        'xl/worksheets/sheet1.xml'
+      ]!;
+      expect(xml.match(/KEY-\d{3}/g)).toEqual(Array.from({ length: count }, (_, i) => id(120 - i)));
+      expect(await current()).toMatchObject({
+        commits: before.commits,
+        pending: { stepId: before.pending.stepId },
+      });
+      expect(reads).toBe(beforeReads);
+    };
+    await expect(dialog.getByRole('cell', { name: id(120), exact: true })).toBeVisible();
+    await dialog
+      .getByRole('button', { name: type === 'XF100' ? '次へ' : '次のページ', exact: true })
+      .click();
+    await expect(dialog.getByRole('cell', { name: id(70), exact: true })).toBeVisible();
+    await expect(dialog.getByRole('cell', { name: id(120), exact: true })).toHaveCount(0);
+    await expect(dialog.getByText(/読込済み 100件/)).toBeVisible();
+    await verifyWorkbook(100);
+    await dialog.getByRole('button', { name: '全件を読む', exact: true }).click();
+    await expect(dialog.getByText(/読込済み 120件/)).toBeVisible();
+    await expect(dialog.locator('tbody tr')).toHaveCount(50);
+    await verifyWorkbook(120);
+  });
 }
 
 for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {

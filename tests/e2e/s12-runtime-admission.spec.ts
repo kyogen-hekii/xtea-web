@@ -2625,6 +2625,23 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
   }) => {
     const f = executionFixture('S12Revoke' + mode);
     f.document.menus = [{ id: 'MAIN', name: 'Granted', functions: [f.root.id] }];
+    const pendingTable = { ...structuredClone(f.table), id: f.table.id + '_Pending' };
+    const stage = newFunction(f.root.id + '_Stage', pendingTable, 'XF000');
+    stage.table = '';
+    stage.scripts = [
+      {
+        ...f.root.scripts[0]!,
+        text: `
+      var pending=instance.createTableOperator('Insert','${pendingTable.id}');
+      pending.setValueOf('ID',4);pending.setValueOf('COUNT',4);pending.execute();
+    `,
+      },
+    ];
+    if (mode === 'logout') {
+      f.document.tables.push(pendingTable);
+      f.document.functions.push(stage);
+      f.document.menus[0]!.functions.push(stage.id);
+    }
     f.root.scripts[0]!.text = `
       var saved=instance.createTableOperator('Insert','${f.table.id}');
       saved.setValueOf('ID',1);saved.setValueOf('COUNT',1);saved.execute();instance.commit();
@@ -2678,12 +2695,30 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
             headers: alice.headers,
             data,
           });
+        const auth = await (await alice.context.request.get('/api/auth/session')).json();
+        const pendingRows = () =>
+          committedRows(project.id, f.document.id, [pendingTable.id], e2eDataRoot())[0]!.rows;
+        if (auth.workspaceLogout) {
+          // Same auth lifetime, separate tab and completed execution. This row
+          // is pending outside the abandoned root, with no explicit checkpoint.
+          const staged = await alice.context.request.post(
+            project.base + '/execute/' + stage.id + '/start',
+            {
+              headers: { ...alice.headers, 'X-Xtea-Tab': randomUUID() },
+              data: { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+            },
+          );
+          expect(staged.status(), await staged.text()).toBe(200);
+          expect(await staged.json()).toMatchObject({ status: 'completed', commits: 0 });
+          expect(pendingRows()).toEqual([]);
+        }
         let response = await logout({});
-        if (process.env.XTEA_S12_FORCE_HOST === '1') {
+        if (auth.workspaceLogout) {
           expect(response.status()).toBe(409);
           expect(await response.json()).toMatchObject({
-            logout: { sessions: [{ status: 'busy' }] },
+            logout: { sessions: [{ status: 'busy' }, { status: 'ended' }] },
           });
+          expect(pendingRows().map((row) => Number(row.ID))).toEqual([4]);
           const release = await logout({ releaseBusy: true });
           expect(release.status()).toBe(409);
           expect(await release.json()).toMatchObject({ released: 1 });
@@ -2691,8 +2726,9 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
           response = await logout({ retryId: randomUUID() });
           expect(await response.json()).toMatchObject({
             authenticated: false,
-            logout: { sessions: [{ status: 'ended' }] },
+            logout: { sessions: [{ status: 'ended' }, { status: 'ended' }] },
           });
+          expect(pendingRows().map((row) => Number(row.ID))).toEqual([4]);
         }
         expect(response.status()).toBe(200);
       }
@@ -2717,11 +2753,9 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
         },
       );
       expect(deniedStart.status()).toBe(401);
-      // Switched logout is explicit W6 settlement. Release does not resume the
-      // guest (row 3); End publishes the pre-wait Session image (row 2).
-      const expectedIds =
-        mode === 'logout' && process.env.XTEA_S12_FORCE_HOST === '1' ? [1, 2] : [1];
-      expect(rows().map((row) => Number(row.ID))).toEqual(expectedIds);
+      // Session.java:2553–2567 commits remaining work on End, not work
+      // already abandoned by releaseBusy. Neither row 2 nor row 3 survives.
+      expect(rows().map((row) => Number(row.ID))).toEqual([1]);
       const bobStatus = await bob.context.request.get('/api/auth/session');
       expect((await bobStatus.json()).authenticated).toBe(true);
       const bobView = await bob.context.request.get(project.base + '/execute/presentation', {
@@ -2775,7 +2809,7 @@ for (const mode of ['grant', 'logout', 'reset'] as const)
             await regranted.context.close();
           }
         }
-        expect(rows().map((row) => Number(row.ID))).toEqual(expectedIds);
+        expect(rows().map((row) => Number(row.ID))).toEqual([1]);
       } finally {
         await fresh.context.close();
       }
