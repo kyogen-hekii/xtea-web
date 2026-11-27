@@ -560,7 +560,7 @@ for (const schedule of [false, true])
     });
 
 for (const type of ['XF110', 'XF310'] as const) {
-  test(`${type} common owner checklist before/after atomic writes restores choices, CHECK draft and saves once`, async ({
+  test(`${type} common owner checklist before/after evaluator writes restores choices, CHECK draft and saves once`, async ({
     page,
   }) => {
     const prefix = 'BrowserAtomic' + type;
@@ -704,7 +704,18 @@ for (const type of ['XF110', 'XF310'] as const) {
       );
       await expect(owner.getByRole('textbox', { name: '1行 数量', exact: true })).toHaveValue('12');
     } else await expect(owner.getByLabel('プロジェクト名', { exact: true })).toHaveValue('after');
-    expect(observe()).toEqual(baseline);
+    const checkedData = observe();
+    if (type === 'XF310' && process.env.XTEA_S12_FORCE_HOST === '1') {
+      const effectsIndex = f.document.tables.findIndex((table) => table.id === f.effects.id);
+      expect(checkedData.tables.filter((_, index) => index !== effectsIndex)).toEqual(
+        baseline.tables.filter((_, index) => index !== effectsIndex),
+      );
+      expect(checkedData.tables[effectsIndex]).toMatchObject([
+        { ID: 1, VALUE: 7 },
+        { ID: 2, VALUE: 42 },
+      ]);
+      expect(checkedData.tables[effectsIndex]).toHaveLength(2);
+    } else expect(checkedData).toEqual(baseline);
     await reloadSettled(page);
     await page
       .getByRole('dialog', { name: f.owner.name, exact: true })

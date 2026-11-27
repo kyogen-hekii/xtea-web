@@ -1938,6 +1938,36 @@ test('XF310 CHECK roots-OFF retains the legacy child settlement behavior until s
   }
 });
 
+test('XF310 CHECK roots-OFF keeps the legacy membership freshness fence', async () => {
+  const prefix = 'CheckRootsOffMembership';
+  const f = aggregateSetup(prefix, (definition) => {
+    definition.documents[0]!.functions.find((fn) => fn.type === 'XF310')!.scripts.push(
+      script(
+        `if(${prefix}_PROJECT_TITLE.value==='child' && session.getAttribute('checkInsertForOff')!=='done'){
+            session.setAttribute('checkInsertForOff','done');
+            var op=instance.createTableOperator('Insert','${prefix}_TASK');
+            op.setValueOf('YEAR','2026'); op.setValueOf('OWNER','A'); op.setValueOf('SEQ','2');
+            op.setValueOf('LABEL','CHECK inserted detail');
+            if(op.execute()!==1) throw Error('CHECK detail insert failed');
+          }`,
+        'BU',
+        'AR()',
+      ),
+    );
+  });
+  try {
+    const before = f.raw();
+    const state = await f.start();
+    const checked = await f.reply(state, { action: 'check', aggregate: f.input(state, 'child') });
+    expect(checked.status, checked.error).toBe('waiting');
+    expect(checked.pending?.dialog.message).toContain('変更されています');
+    expect(f.raw()).toEqual(before);
+  } finally {
+    await f.store.closeExecutions();
+    rmSync(f.store.root, { recursive: true, force: true });
+  }
+});
+
 test('retained XF310 CHECK self-writes advance the save baseline but later external edits stay stale', async () => {
   const prefix = 'CheckSelfWriteSave';
   const f = aggregateSetup(
