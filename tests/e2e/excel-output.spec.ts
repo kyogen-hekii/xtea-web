@@ -211,9 +211,17 @@ for (const type of ['XF100', 'XF200', 'XF300', 'XF310', 'XF110']) {
             .toBe(true);
         }
       }
+      const exit = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/execute/runs/${m.state.id}/reply`) &&
+          response.request().method() === 'POST',
+      );
       await pressKey(dialog, 'Escape');
+      const returned = await exit;
+      expect(returned.ok(), await returned.text()).toBe(true);
       await expect(dialog).toHaveCount(0);
       const done = await (await page.request.get(m.base + '/execute/runs/' + m.state.id)).json();
+      expect(done.status, done.error).toBe('completed');
       expect(done.result.SURVIVES).toBe('yes');
       expect(errors).toEqual([]);
     },

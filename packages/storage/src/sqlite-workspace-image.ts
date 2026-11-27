@@ -514,6 +514,7 @@ export class WorkspaceImage {
                   'table_xinfo',
                   'index_list',
                   'index_info',
+                  'index_xinfo', // verified legacy sub-DB key metadata (read-only)
                   'database_list',
                   'function_list', // fixed TableOperator construction metadata probe
                   'page_count',
