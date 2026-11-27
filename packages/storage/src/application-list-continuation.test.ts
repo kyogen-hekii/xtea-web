@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newField, newFunction } from '@xtea/model';
@@ -238,6 +238,96 @@ test('post-write CALL relists with stored filters once even when initial listing
   );
   expect(store.activeApplication(id, 'owner').session.attributes.ChildCalls).toBe('1');
 });
+
+test.each([false, true])(
+  'S12f workspace preserves the accepted page and next source key (sparse=%s)',
+  async (sparse) => {
+    const { f, store, id, directory, persist, start } = setup('RetainedWindow', 0);
+    try {
+      store.enableSessionWorkspaceRoots();
+      f.selection.attributes.InitialListing = 'T';
+      f.selection.attributes.InitialReadCount = '0';
+      f.selection.filters = [];
+      f.selection.scripts = [
+        {
+          id: 'once',
+          name: 'once',
+          event: 'AR',
+          phase: 'AR()',
+          attributes: {},
+          text: `
+      const id = Number(${f.table.id}_ID.value);
+      if (id === 1) {
+        const op = instance.createTableOperator('Delete','${f.table.id}');
+        op.addKeyValue('ID',40); op.execute();
+      }
+      if (id === 50) {
+        const op = instance.createTableOperator('Insert','${f.table.id}');
+        op.addValue('ID',40); op.addValue('LABEL','reinserted'); op.addValue('AMOUNT','1'); op.execute();
+      }
+    `,
+        },
+      ];
+      if (sparse) {
+        f.table.fields.push({ ...newField('EVEN', 'Even'), type: 'INTEGER', virtual: true });
+        f.selection.filters = [
+          { source: f.table.id + '.EVEN', caption: 'Even', visible: true, options: 'VALUE(1)' },
+        ];
+        f.selection.scripts[0]!.text += `${f.table.id}_EVEN.value = id % 2;`;
+      }
+      const revision = persist();
+      const db = openDatabase(join(directory, id, 'data.sqlite3'));
+      try {
+        const table = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
+        const insert = db.prepare('INSERT INTO ' + table + ' (ID,LABEL,AMOUNT) VALUES (?,?,?)');
+        for (let key = 1; key <= 223; key++) insert.run(key, String(key), '1');
+      } finally {
+        db.close();
+      }
+      let state = await start(f.selection.id, revision);
+      const page = () => {
+        if (state.pending?.dialog.kind !== 'selection' || !state.pending.dialog.page)
+          throw new Error(JSON.stringify(state));
+        return state.pending.dialog.page;
+      };
+      const query = async (offset: number, more?: boolean) => {
+        state = await store.replyExecution(
+          id,
+          state.id,
+          {
+            stepId: state.pending!.stepId,
+            action: 'selectionQuery',
+            query: { search: '', direction: 'asc', offset, more },
+            cancel: false,
+            values: {},
+          },
+          'owner',
+        );
+        return page();
+      };
+      const first = page();
+      expect(first.missingCount).toBe(1);
+      expect(first.records).toHaveLength(50);
+      expect(first.readCount).toBeGreaterThan(50);
+      const next = await query(first.readCount!, true);
+      expect(next.offset).toBe(50);
+      expect(next.loadedCount).toBe(100);
+      expect(next.records[0]!.key.ID).not.toBe(first.records[0]!.key.ID);
+      const back = await query(0);
+      expect(back).toMatchObject({
+        offset: 0,
+        loadedCount: 100,
+        readCount: next.readCount,
+        missingCount: 1,
+      });
+      expect(back.records).toEqual(first.records);
+      expect(state.commits).toBe(0);
+    } finally {
+      await store.closeExecutions();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test('workspace single-row auto-selection does not close a row deleted by its initial read', async () => {
   const { f, store, id, persist, start } = setup('DeletedAutoSelection', 1);

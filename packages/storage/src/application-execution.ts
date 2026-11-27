@@ -2523,7 +2523,23 @@ export class BorrowedXf000Execution {
                       throw new StorageError(child.caughtScriptError, 422);
                     const route = child.returnMap.RETURN_TO;
                     if (typeof route === 'string' && route && route !== fn.id) {
-                      rules.routeReturnTo(route);
+                      // XF310.java:2368–2424 still runs mapped-row setup/BC after
+                      // returnTo. Keep the host edit alive for that wait only;
+                      // the routed exit below discards the provisional tail.
+                      try {
+                        await addition.complete(call.action, {
+                          ...child.returnMap,
+                          RETURN_TO: fn.id,
+                        });
+                      } catch (error) {
+                        if (
+                          isTerminalHostError(error) ||
+                          !(error instanceof StorageError) ||
+                          error.status !== 422
+                        )
+                          throw error;
+                        this.#logs.push(boundedConsoleText(error.message).text);
+                      }
                       return { returnTo: route };
                     }
                     return addition.complete(call.action, { ...child.returnMap, RETURN_TO: fn.id });
@@ -4877,7 +4893,13 @@ export class BorrowedXf000Execution {
         normalErrorReturn: returnMap.RETURN_CODE === '99',
       };
     };
-    const cursor: BorrowedListCursor = { image: new ListReadSnapshot() };
+    const cursor: BorrowedListCursor = {
+      image: new ListReadSnapshot(),
+      // D13 public lists freeze ordered keys, not the payload: an AR rule can
+      // delete an upcoming row on this same borrow. Private native Relation
+      // fixtures still retain their frozen payload across explicit rewinds.
+      liveKeys: this.#options.workspace,
+    };
     const clearCursor = () => {
       cursor.image.clear();
       cursor.fields = undefined;
@@ -4892,6 +4914,7 @@ export class BorrowedXf000Execution {
     let deferredInitialQuery = false;
     let suppressAutoOnNextQuery = false;
     let nextOffset = 0;
+    let displayOffset = 0;
     let diagnostic: string | undefined;
     let message: string | undefined;
     let initialReadFault = false;
@@ -5079,7 +5102,7 @@ export class BorrowedXf000Execution {
           clearOffers();
           page = undefined;
           lastQuery = undefined;
-          nextOffset = 0;
+          nextOffset = displayOffset = 0;
           rules.resetListReferOperators();
         }
         try {
@@ -5196,15 +5219,15 @@ export class BorrowedXf000Execution {
         deferAuto = true;
       if (this.#options.workspace && deferAuto) deferredInitialQuery = true;
       const retainedBatchMain = batch?.presentMain === true;
+      const displayPages = retainedBatchMain || this.#options.workspace;
       let selected: AppRecord[] = [];
       let navigation: BatchNavigation | undefined;
-      let displayOffset = 0;
       const relistAfterChild = async (child: BorrowedReturn, route: unknown) => {
         if (!['10', '20', '30'].includes(String(child.returnMap.RETURN_CODE))) return;
         selected = [];
         clearOffers();
         page = undefined;
-        nextOffset = 0;
+        nextOffset = displayOffset = 0;
         lastQuery = {
           ...lastQuery,
           offset: 0,
@@ -5232,7 +5255,7 @@ export class BorrowedXf000Execution {
           !isClosing &&
           initialListing &&
           !!page?.hasMore &&
-          (!retainedBatchMain || hidden || snapshot().returnMap.RETURN_CODE === '99');
+          (!displayPages || hidden || snapshot().returnMap.RETURN_CODE === '99');
         offers.clear();
         if (firstReadMore && mode === 'multiple' && this.#options.retainInitialSelectionFault)
           for (const row of page?.records ?? [])
@@ -5303,7 +5326,7 @@ export class BorrowedXf000Execution {
               initialQueryPending: deferredInitialQuery,
               metadata,
               page:
-                retainedBatchMain && page?.pagedRead
+                displayPages && page?.pagedRead
                   ? {
                       ...page,
                       offset: displayOffset,
@@ -5495,7 +5518,8 @@ export class BorrowedXf000Execution {
           )
             selected = [];
           if (
-            retainedBatchMain &&
+            displayPages &&
+            !deferredInitialQuery &&
             page?.pagedRead &&
             reply.query.more === undefined &&
             lastQuery &&
@@ -5508,11 +5532,18 @@ export class BorrowedXf000Execution {
           } else {
             const previous = page;
             await search(reply.query, true);
-            if (retainedBatchMain && page !== previous)
+            if (displayPages && page !== previous) {
+              // A continuation's offset counts source keys, including filtered
+              // and missing rows. Page navigation counts accepted rows only.
+              const accepted = Math.min(
+                previous?.records.length ?? 0,
+                Math.max(0, (page?.records.length ?? 0) - 1),
+              );
               displayOffset =
                 reply.query.more && !reply.query.readAll && page
-                  ? Math.min(offset, Math.max(0, page.records.length - 1))
+                  ? Math.floor(accepted / page.limit) * page.limit
                   : 0;
+            }
           }
         } else if (
           (reply.action === 'batchPrompt' && retainedBatchMain && !firstReadMore) ||

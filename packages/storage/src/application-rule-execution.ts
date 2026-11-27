@@ -1863,6 +1863,7 @@ export class RuleExecution {
       }
       ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent, workspaceReplay)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
+      ${borrowedList?.sublist && ownerType === 'XF110' ? '__installSublistCall(instance.callFunction);' : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
       ${scriptDialogEnvironment}
       ${this.#ownerlessLogin ? "Object.defineProperty(globalThis,'session',{value:session,writable:true,configurable:true});" : publishScriptGlobals}

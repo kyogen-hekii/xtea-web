@@ -1070,12 +1070,20 @@ export function scriptHostEnvironment(
         ? `
     // XF110_SubList.java:534–541,937–938,969–970: its own receiver,
     // sharing the main dialog's live parameter and return Maps.
+    let __installSublistCall;
     const __showOwnerReceiver=((host,define)=>{
       const sublist=Object.create(Object.getPrototypeOf(instance),Object.getOwnPropertyDescriptors(instance));
       for(const slot of ['parmMap','returnMap']) define(sublist,slot,{
         __proto__:null,get:()=>instance[slot],set:value=>{instance[slot]=value;},enumerable:true,configurable:true,
       });
       __installOwnerCloseSetter(sublist,__ownerCloseSublist);
+      __installSublistCall=call=>define(sublist,'callFunction',{
+        ...__wireDescriptor(instance,'callFunction'),
+        value:function(...args) {
+          if(this!==sublist || !__dynamicBatchEditing) __transportRefusal('Incorrect SubList call receiver');
+          return __apply(call,instance,args);
+        },
+      });
       return editing=>define(host,'instance',{
         __proto__:null,value:editing?sublist:instance,writable:true,configurable:true,enumerable:false,
       });
