@@ -39,6 +39,25 @@ Of the 21 project databases, only `2f812568…` ("受注生産（原本の定義
 
 No check failed, so no restore was needed. The bundle remains available for recovery.
 
+## Final M1 update (2026-11-29)
+
+The user authorized replacing the running instance with the final M1 main on 2026-11-28, after full gate `2ec2bffca79d` passed and main was fast-forwarded. The procedure was the same as above.
+
+- **Stop and backup:** the `fb22b29f` instance (pid 1860, started 2026-11-26) was stopped. The whole data directory (104 files, 46,708,071 bytes) was then copied to `.orchestration/backup-4317-20261129/projects` under the worktree root, and the file count and bytes matched.
+- **Build:** main `699995c0` (full-gate tip `2ec2bffc` plus the 34/36 record) with `npm run build`; the tree was clean apart from untracked local files. Served by `node dist/server/index.mjs` on 4317 in normal mode.
+- **User check:** the user logged in and opened "受注生産（全データ・移植確認）"; no application functions were run.
+
+| Measurement | Before (stopped, after backup) | After (new version, project opened) |
+| --- | --- | --- |
+| Business tables / rows | 58 / 744 | 58 / 744 |
+| Business data hash | `900a7179…3d` (same as 2026-11-26) | identical, every per-table hash equal |
+| Management rows / hash | 61 / `64f85093…22` | identical |
+| Draft / active revision | 2 / 2 | 2 / 2 |
+| `PRAGMA user_version` | 1 | 1 |
+| `data.sqlite3` SHA-256, all 21 projects | equal to the 2026-11-26 values | byte-identical |
+
+The new version wrote only its runtime host files at startup: `.xtea-runtime-host.json`, `.xtea-runtime-host.lock`, its journal, and `.xtea-runtime-intents.sqlite3`. Project files were not written. The workspace sidecar created on 2026-11-26 already existed, so opening the project produced no new file. This file evidence does not show the open itself; the user's report is the evidence for that. No check failed, and no restore was needed.
+
 ## Not covered
 
 - The final reconciliation of all 36 criteria and the separate whole-platform estimate (G08.4's other parts). G08.4 completes last, once the other criteria hold.
