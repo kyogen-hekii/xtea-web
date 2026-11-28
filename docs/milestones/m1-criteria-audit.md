@@ -4,9 +4,9 @@ Audit date: 2026-11-11. **Fixed main baseline: `1bf9803dc3ff0d01b7bb2026aa366944
 
 Authority: [the unchanged 36 acceptance conditions](m1-midpoint.md), [progress/completion rule](progress.json), [decisions D1–D16 and X1–X4](m1-decisions.md), [ADR 0008](../adr/0008-engine-internals-and-rare-features.md). The capability ledger is read-only. Its `implemented` means implementation acceptance, not original comparison. Historical reports can say implemented although a later finding reopened the item: S14/R05/R16 are examples. Existing progress notes/commits/verificationHistory are retained as historical records; this proposal's current conclusions are the per-part tables below, not the old notes. Source citations below identify the original contract through committed source-audit documents; no original executable was run for this audit.
 
-## Current summary — 34 verified / 2 in_progress / 0 pending
+## Current summary — 36 verified / 0 in_progress / 0 pending
 
-Final M1 integration baseline: main `2ec2bffca79dbf872c785abad130045d4d4309e5`. The decision at `b95f50a2` was 31/36; G00.2, G00.3 and G01.4 are promoted in [the final M1 integration section](#final-m1-integration-2ec2bffc). The other rows below keep their `b95f50a2` decision; see [final-integration evidence](#final-integration-re-verification). Earlier tables and dispatches are historical snapshots, not current status.
+Final M1 integration baseline: main `2ec2bffca79dbf872c785abad130045d4d4309e5` (full gate), plus docs-only commits through `6181fcd3`. The decision at `b95f50a2` was 31/36. G00.2, G00.3 and G01.4 are promoted in [the final M1 integration section](#final-m1-integration-2ec2bffc), and G08.2 and G08.4 in [final M1 completion](#final-m1-completion-g082-and-g084). The other rows below keep their `b95f50a2` decision; see [final-integration evidence](#final-integration-re-verification). Earlier tables and dispatches are historical snapshots, not current status.
 
 | Criterion | Status | Decision / exact remaining dependency |
 | --- | --- | --- |
@@ -14,9 +14,9 @@ Final M1 integration baseline: main `2ec2bffca79dbf872c785abad130045d4d4309e5`. 
 | G00.3 | verified | Public U1/U2/U3 transaction outcomes ordinary on the configured host after the S12 stack; full gate `2ec2bffca79d`. |
 | G01.4 | verified | Public U3 removal → approval → CHECK ordinary on the configured host after the S12 stack; full gate `2ec2bffca79d`. |
 | G02.2 | verified | W04 caught-99/cancel, W05 four-outcome R30 audit and the captured U4 typed INSERT keys evidenced. |
-| G08.2 | in_progress | Public U6 and W12 numerics resolved; public owner comparisons, U7 known differences and W20 crosswalk reconciliation remain. |
+| G08.2 | verified | Public owner comparisons ordinary; the 13 U7 rows fixed; fresh W20 offline verdict 1,174 match / 38 recorded diff / 0 unread. |
 | G08.3 | verified | Clean, fresh, integration-eligible full verdict at the exact tip; S01 branch resource work is after M1. |
-| G08.4 | in_progress | W09 live update and data invariance evidenced 2026-11-26 ([record](../tasks/W09-live-update-1126.md)); final reconciliation and the separate whole-platform estimate remain, and G08.4 completes last. |
+| G08.4 | verified | Final reconciliation of all 36 and the ledger; final 4317 update with unchanged data ([record](../tasks/W09-live-update-1126.md#final-m1-update-2026-11-29)); separate whole-platform estimate about 55%. |
 
 ## Classification and scope
 
@@ -1144,8 +1144,53 @@ The four expected failures are only `test.fails.each([false, true])` in `applica
 
 The guard throws, so an ordinary path that reached it would fail its exact assertions; the gate passed without such a failure. The gate itself does not install the recorder. The guard is **kept**: the deliberate controls above use it as a fail-closed refusal, and removing it is a product change outside this record.
 
-**Remaining for M1:**
-- **G08.2:** the fresh W20 offline reader verdict and per-pointer reconciliation.
-- **G08.4:** final reconciliation and the separate whole-platform estimate.
+## Final M1 completion (G08.2 and G08.4)
 
-34/36 is a criterion count, not an effort estimate or milestone completion.
+### G08.2 — promoted `verified`
+
+| Part | Evidence |
+| --- | --- |
+| Public owner comparisons | U1/U2/U3 registrations are ordinary on the configured host and pass in full gate `2ec2bffca79d`; see the section above and [G082](../tasks/G082.md). The bounded W03/W06/W07/W11/W13/W17/W19 expectations listed in G082 keep their selectors. |
+| U7 known differences | All 13 named W14 rows have source-backed fixes and regressions in `application-record-insert-keys.test.ts` and the co-owner files named in [G082](../tasks/G082.md#u7--w14-counted-by-name-13-not-13-o09-native-captures). None is a D16 waiver or a native-capture claim. |
+| W20 reconciliation | **Fresh complete offline producer** `tools/o09-comparison.ts` on the main tree: worktree `w-o09` at `ecacd957`, which is main `6181fcd3` plus only a `--reader-timeout-ms` option, because the registered suite now runs longer than the 600 s default (32 min at one worker). Output: `.scratch/o09/w20-final2.json`. 116 reader files, **5,540/5,540 tests passed**, unit evidence valid, inventory errors 0. **1,212 registrations: 1,174 match / 38 diff / 0 unread.** |
+| The 38 differences | Each carries its recorded disposition, and none is new:<ul><li>Evaluator delete CHECK (driver-db-reference);</li><li>ADR 0004 number overlap;</li><li>D16(a) precision and duplicate-lookup refusals;</li><li>ADR 0009 D18(a)/D19(a) original defects and resource limits;</li><li>ADR 0007/D12(c) Long/Double provenance (37, 43, 47);</li><li>the D20(a) and D23(a) alarms.</li></ul> |
+| Selector repair | The first run left two registrations unread: `1118b-w12-program-38-{provenance,shadow}-long`. Their tests passed, but the catalog patterns still used the title from before `c5cde684`. `f98ef9b4` aligns the patterns; the reader file and its pin are unchanged. |
+| Historical provenance | Case-level `provenance-error` appears only on the historical unknown-command captures. Those stay unqualified, as in the [frozen 120/3,633 audit](../inventory/o09-frozen-projection-audit-1118.md). No old argv is inferred. |
+
+The producer's `passed:false` and `ledgerAcceptanceComplete:false` are its whole-ledger flags; global compatibility stays false by design. They are not an M1 failure. Held or after M1, with their recorded owners:
+- X3 original order-production application, DB and assets;
+- X1 native AddRowList;
+- X2/D17 Modeler release;
+- uncaptured native GUI procedures (D21(a));
+- S01 integration (D22).
+
+### G08.4 — promoted `verified`
+
+| Part | Evidence |
+| --- | --- |
+| Final reconciliation of the 36 criteria | All 36 are `verified` in `progress.json`. Integration evidence: full gate `2ec2bffca79d` and the docs gate `.scratch/gate/6181fcd36a42.json` (base `2ec2bffc`; check plus 3,744 document-reading unit tests, 4 expected D20/D23 failures). The later commits change only documents and the O09 catalog selectors. |
+| Capability ledger | Reconciled with no status change: **142 = 77 implemented / 38 partial / 27 none**; the M1 baseline was 0 / 77 / 65. No ledger item waits on the S12 owner-close work. M1 promotes no item to ledger `verified`, which still requires original comparison. |
+| Live update and data invariance | The user authorized it. Main `699995c0` serves 4317. Project `a76db0c8` is unchanged before and after, and all 21 project databases are byte-identical; see [W09, final M1 update](../tasks/W09-live-update-1126.md#final-m1-update-2026-11-29). Backup: `.orchestration/backup-4317-20261129`. |
+
+### Whole-platform estimate (separate from the M1 count)
+
+**About 55% of the full-feature scope (range 50–60%).** The M1 plan aimed at 45–50%. Method:
+- **Ledger weighting:** implemented items count about 0.85, because the native comparisons of implemented behavior (D21(a)), Mac and X3 remain. Partial items count about 0.4, none 0. That gives (77×0.85 + 38×0.4) / 142 ≈ 57%.
+- **Rounding down:** the result is rounded down because 16 of the 27 untouched items are Modeler design and document features, most of them large UI work: business flow, IOPanel/IOSpool design, matrices, printing, SQL-to-design, external models and manual publishing. The rest of the untouched list is:
+  - data maintenance E20/E21;
+  - the R19 composition tree;
+  - S13 password control;
+  - the S18/S20/S21/S28/S29 script operators;
+  - I06 web services;
+  - I09 file lifetimes.
+
+This is an engineering judgment, not a measured effort figure, and it is not derived from 36/36.
+
+Known after-M1 work outside the ledger counts:
+- the remaining heavy-operation cost (about 1.3×) after the Session workspace switch;
+- seed-heavy browser tests near the 30 s limit;
+- the production login limiter rework;
+- the temporary scope guard's eventual removal;
+- integrating the O09 producer's deadline option.
+
+**M1 status:** `progress.json` status `complete`, 36/36 under the completion rule. This is not full-feature completion.

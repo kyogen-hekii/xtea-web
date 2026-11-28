@@ -15,8 +15,8 @@
     "vitestPassed": 98,
     "browserCasesPassed": 15
   },
-  "status": "in_progress",
-  "nextCriterion": "G08.2",
+  "status": "complete",
+  "nextCriterion": null,
   "progressMeaning": "36条件の合格数を記録する。本体の完成率・工数消化率へ換算しない。",
   "statusMeaning": {
     "pending": "未着手",
@@ -1397,7 +1397,7 @@
         {
           "id": "G08.2",
           "summary": "原本受注生産のコピーを再監査し、初期表示・引数付き実行・更新/取消・出力の成功/未対応/業務上の拒否を分けて記録する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "docs/platform-verification.json",
@@ -1466,6 +1466,7 @@
             "2026-11-18: W02 remainder, W12 physical columns and W14 NULL maps captured and compared in b5477643; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. Findings O09-1113B-34..41 in FIX-1118b.",
             "2026-11-18: O09-1113B-30/-32 fixed and -31/-33 recorded under ADR 0009 in 597673a6; integration full gate c49b20ca5d4e passed tooling, check, build and preflight; its 7 unit load timeouts pass alone (131 tests); the coordinator browser run passed 1,578 + 5, and its 3 load failures pass alone. -29 waits on D20.",
             "2026-11-18: W12 numeric full contracts (197: 170 match, 27 differ) and six owner-ending/lifecycle captures compared in 47b5a0a4; integration full gate 47b5a0a4040c passed units (19,210); the coordinator browser run passed 1,595 + 5 with no failures. Findings O09-1113B-42..54 in FIX-1118c.",
+            "2026-11-29 final M1 integration: verified. Public owner comparisons: U1/U2/U3 catalog registrations are ordinary on the configured host and pass in full gate 2ec2bffca79d (docs/tasks/G082.md). U7: all 13 named W14 selection-fidelity rows have source-backed fixes and regressions (docs/tasks/G082.md, U7 table); none is a D16 waiver. W20: fresh complete offline O09 producer on the main tree (worktree w-o09 at ecacd957 = main 6181fcd3 plus a reader-deadline option only; .scratch/o09/w20-final2.json): 116 reader files, 5,540/5,540 tests passed, inventory errors 0; 1,212 registrations = 1,174 match / 38 diff / 0 unread. Every diff carries its recorded disposition (ADR 0004/0007/0009, D16(a), D18(a)/D19(a), D20(a), D23(a)); the two unread 1113B-38 Long JSON selectors were stale since c5cde684 and are aligned in f98ef9b4. Case-level provenance errors are confined to the historical unknown-command captures, unqualified as recorded in docs/inventory/o09-frozen-projection-audit-1118.md. Producer passed=false and ledgerAcceptanceComplete=false are the by-design whole-ledger flags, not an M1 failure. After M1: X3 original application, uncaptured GUI procedures (D21(a)), X2/D17, S01 (D22). Earlier notes are historical.",
             "Final integration b95f50a2: W04 and W05 Web audit complete; W08 exact-tip gate passed; W12 findings 43–47 dispositioned in c5cde684 (43/47 ADR 0007, 45 ADR 0009, 44/46 ordinary matches); W13 U6 public (91ee9ded/6fdd5546 with FIX-1124c, application-table-operator-write.test.ts and application-operator-layout.test.ts). Remaining: public U1/U2/U3 comparisons (FIX-1124d/W1–W7/stage 12), W14's 13 known U7 selection-fidelity differences (docs/tasks/U7.md), and W20 per-pointer frozen crosswalk reconciliation/public oracle re-registration; integrated catalog registrations do not certify historical argv. Uncaptured original GUI procedures and original-app execution stay after M1 (D21(a); X3/D17 for the app). The following 1125 note is historical.",
             "2026-11-25: held at in_progress (1125 audit refresh; report .orchestration/glm-g082-reverify-1125.md). D20(a) released the finding-29 hold (recorded spec difference, alarm kept visible at application-o09-external-outcomes.test.ts:177); D23(a) keeps the U5 Map.put hook alarm visible post-M1; X3 remains after-M1 - none of these block. Missing items: U6 (S30-F1 plain VARCHAR MIN/MAX padded order and S30-F2 plain binary MIN/MAX refusal, still inverted at application-table-operator-write.test.ts:1020,1050; fixed in the separate fix-u6 task, task/fix-u6 design r6 76d40c43), the W12 numeric dispositions 43-47 (43/47 ADR 0007 applications proposed, not coordinator-dispositioned), the W14 GUI-only parts, and re-registration of the 1118b/c/d readers against the frozen W20 crosswalk after the owner-close/u4/u6 integrations."
           ]
@@ -1579,13 +1580,14 @@
         {
           "id": "G08.4",
           "summary": "36条件の証拠と未解決差を見直し、機能台帳と実装状況を更新する。",
-          "status": "in_progress",
+          "status": "verified",
           "evidence": [
             "docs/milestones/m1-criteria-audit.md",
             "docs/tasks/W09-live-update-1126.md"
           ],
           "commits": [],
           "notes": [
+            "2026-11-29 final M1 integration: verified. Final reconciliation: all 36 criteria verified on main 6181fcd3 (full gate 2ec2bffca79d plus docs-only commits; docs gate .scratch/gate/6181fcd36a42.json vs 2ec2bffc). Capability ledger reconciled unchanged at 142 = implemented 77 / partial 38 / none 27 (baseline 0 / 77 / 65); no item is promoted to verified by M1. Live update: the user authorized the final update; main 699995c0 serves 4317, and the original project a76db0c8 is unchanged before/after (58 tables / 744 rows, business hash 900a7179…, management 61 rows, draft/active 2/2, all 21 project databases byte-identical; docs/tasks/W09-live-update-1126.md, final M1 update). Whole-platform estimate reported separately in docs/milestones/m1-criteria-audit.md (final M1 completion): about 55% (range 50–60%), not derived from 36/36.",
             "2026-11-26 W09: user-authorized live update. main fb22b29f served on 4317 from a copy of the 2026-10-05 migration bundle (the backup). The original project a76db0c8 was opened by the new version: 58 business tables / 744 rows, normalized business hash 900a7179…, 61 management rows and draft/active revision 2/2, unchanged before and after; data.sqlite3 byte-identical. Final reconciliation and the separate whole-platform estimate remain, and G08.4 completes last.",
             "Final integration b95f50a2: W09 remains in_progress. The recorded 4317 instance ran under another user profile, and neither it nor the 58-table / 744-row data are available on this machine. No update or new measurement. Obtain access and authorization, then take a recoverable snapshot and compare full normalized rows, definitions/assets and draft/active revisions before and after the update. Historical verificationHistory/R18-e839366 is not a current observation. Final ledger reconciliation and a separate whole-platform estimate remain coordinator work."
           ]
