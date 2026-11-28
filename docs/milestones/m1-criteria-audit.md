@@ -4,15 +4,15 @@ Audit date: 2026-11-11. **Fixed main baseline: `1bf9803dc3ff0d01b7bb2026aa366944
 
 Authority: [the unchanged 36 acceptance conditions](m1-midpoint.md), [progress/completion rule](progress.json), [decisions D1–D16 and X1–X4](m1-decisions.md), [ADR 0008](../adr/0008-engine-internals-and-rare-features.md). The capability ledger is read-only. Its `implemented` means implementation acceptance, not original comparison. Historical reports can say implemented although a later finding reopened the item: S14/R05/R16 are examples. Existing progress notes/commits/verificationHistory are retained as historical records; this proposal's current conclusions are the per-part tables below, not the old notes. Source citations below identify the original contract through committed source-audit documents; no original executable was run for this audit.
 
-## Current summary — 31 verified / 5 in_progress / 0 pending
+## Current summary — 34 verified / 2 in_progress / 0 pending
 
-Final-integration baseline: main `b95f50a20c049bb2db6b7f0ad6f779a66c66ce3f`. The previous decision at `c85fcd78` was 29/36; these are the seven criteria revisited. See [final-integration evidence](#final-integration-re-verification) for the per-criterion decisions. Earlier tables and dispatches below are historical snapshots, not current status.
+Final M1 integration baseline: main `2ec2bffca79dbf872c785abad130045d4d4309e5`. The decision at `b95f50a2` was 31/36; G00.2, G00.3 and G01.4 are promoted in [the final M1 integration section](#final-m1-integration-2ec2bffc). The other rows below keep their `b95f50a2` decision; see [final-integration evidence](#final-integration-re-verification). Earlier tables and dispatches are historical snapshots, not current status.
 
 | Criterion | Status | Decision / exact remaining dependency |
 | --- | --- | --- |
-| G00.2 | in_progress | U1/U2/U3 complete privately; real Session workspace FIX-1124d, W1–W7 and stage 12 public activation remain. |
-| G00.3 | in_progress | U1/U2/U3 complete privately; real Session workspace FIX-1124d, W1–W7 and stage 12 public activation remain. |
-| G01.4 | in_progress | U1/U2/U3 complete privately; real Session workspace FIX-1124d, W1–W7 and stage 12 public activation remain. |
+| G00.2 | verified | Public U1/U3 event outcomes ordinary on the configured host after the S12 stack; full gate `2ec2bffca79d`. |
+| G00.3 | verified | Public U1/U2/U3 transaction outcomes ordinary on the configured host after the S12 stack; full gate `2ec2bffca79d`. |
+| G01.4 | verified | Public U3 removal → approval → CHECK ordinary on the configured host after the S12 stack; full gate `2ec2bffca79d`. |
 | G02.2 | verified | W04 caught-99/cancel, W05 four-outcome R30 audit and the captured U4 typed INSERT keys evidenced. |
 | G08.2 | in_progress | Public U6 and W12 numerics resolved; public owner comparisons, U7 known differences and W20 crosswalk reconciliation remain. |
 | G08.3 | verified | Clean, fresh, integration-eligible full verdict at the exact tip; S01 branch resource work is after M1. |
@@ -1124,3 +1124,28 @@ For all three rows, [the owner-close design §4/§5 and real-workspace gates](..
 The coordinator still owns the final evidence/ledger reconciliation and the separate whole-platform estimate. G08.4 completes last, after the other criteria. 31/36 is a criterion count, not an estimate or milestone completion.
 
 **Documentation checks:** `packages/model/src/o09-comparison.test.ts` (the catalog guard reads `progress.json`'s capability union), 83/83 passed. Parsed `progress.json` to confirm the 36 unchanged criterion IDs, 31 verified and the first remaining criterion (`G00.2`); matched the gate's exact SHA and scope against main. `npm run check` (12 existing lint warnings) and `git diff --check` passed.
+
+## Final M1 integration (2ec2bffc)
+
+**Evidence baseline:** main `2ec2bffca79dbf872c785abad130045d4d4309e5`, fast-forwarded from the integration tip `task/s12b-compose`. The S12 stack carries the real FIX-1124d Session workspace, the W1–W7 handoff/independence/end/logout/discard gates and the stage 12 public activation. The configured host default flipped at `0219de38` ([S12f](../tasks/S12f-flip.md)); the later S12g–S12m records cover records, reports, prompts, backup, routes, login and performance. The full gate is `w-stack/.scratch/gate/2ec2bffca79d.json` in the integration worktree: exact clean SHA, `ok:true`, `tier:full`, `scope.integrationEligible:true`, `scope.coverage:all`. Units: `complete:true`, `reused:false`, **23,742 passed, 4 expected failures, 8 skipped**. E2E: **1,708 parallel + 5 exclusive = 1,713**, inventories matched, no retries or skips.
+
+The four expected failures are only `test.fails.each([false, true])` in `application-o09-external-outcomes.test.ts:177` (D20(a) NULL-expiry login) and `application-o09-timer-outcomes.test.ts:503` (D23(a) U5 Map.put hook). Both are recorded decisions kept visible as alarms. No U1/U2/U3 alarm remains.
+
+| Criterion | Decision | Evidence on the final tip |
+| --- | --- | --- |
+| **G00.2 — promoted `verified`** | promote | The only remaining dependency at `b95f50a2` was the public activation of U1/U3. Catalog `1118d-detail-27` and `1118d-removal-35-error` now have `expectedFailure:false`. Their readers run on the configured host through `tests/fixtures/o09-public-host.ts` (real `createApp`, production `/start` and `/reply`): `O09-1113B-27 XF310 detail reference catch returns to caller …` in `application-o09-reference-phase-endings.test.ts` and `O09-1113B-35 original removal BD AS continues CHECK after exception …` in `application-o09-mixed-write-endings.test.ts`. Both run on the authored and imported routes, with pending and prefix variants. See [G082](../tasks/G082.md), owner comparisons. Uncaptured original phase variants stay after M1 (D21(a)). |
+| **G00.3 — promoted `verified`** | promote | Same activation for U1 and U2. `1118c-w12-keys-27-explicit-null-{pending,prefix}` are ordinary in `application-o09-header-key-endings.test.ts`: one unloaded error offer, unwind before detail BR, close, then live Map99/NULL and caller continuation. The U3 approval/CHECK tail is ordinary as for G00.2. The FIX-1124c statement `−1` stays the separate slice already recorded. |
+| **G01.4 — promoted `verified`** | promote | U3's ordered removal → approval → automatic CHECK, or no CHECK on No, plus rollback and no replay, are ordinary on the public path. Evidence: the readers above and `tests/e2e/aggregate-numbering-delete.spec.ts` `W1h granted runtime … CHECK approves one real removal`, both in the gate. The S14/field-control, assembly and B-50 evidence of the earlier audits is unchanged. |
+
+**Temporary scope guard:** each S12 worker run that preloaded `tests/fixtures/owner-close-guard-recorder.mjs` recorded **zero ordinary-path hits**. The records are S12f–S12m, `G082.md` (public readers and 68/68 compose-tip Edge cases) and S12m (four-worker sweeps of 1,019 cases). The only recorded events are deliberate controls:
+- retained CHECK child refusals;
+- Session TableOperator factory probes;
+- statement-policy drift probes.
+
+The guard throws, so an ordinary path that reached it would fail its exact assertions; the gate passed without such a failure. The gate itself does not install the recorder. The guard is **kept**: the deliberate controls above use it as a fail-closed refusal, and removing it is a product change outside this record.
+
+**Remaining for M1:**
+- **G08.2:** the fresh W20 offline reader verdict and per-pointer reconciliation.
+- **G08.4:** final reconciliation and the separate whole-platform estimate.
+
+34/36 is a criterion count, not an effort estimate or milestone completion.
