@@ -1271,12 +1271,13 @@ export class WorkspaceExecution {
   }
 
   #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
-    const cleanup = this.#run.disposalFailure;
+    // Failure to dispose an already abandoned execution is reported separately.
+    const abandonmentFailure = this.#run.scopeAbandonmentFailure;
     this.#terminal({
       ...metadata,
-      status: this.#cancelled && !cleanup ? 'cancelled' : 'failed',
+      status: this.#cancelled && !abandonmentFailure ? 'cancelled' : 'failed',
       error:
-        cleanup?.message ??
+        abandonmentFailure?.message ??
         this.#cancelled ??
         (error instanceof Error ? error.message : String(error)),
     });

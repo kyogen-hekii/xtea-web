@@ -196,6 +196,16 @@ Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes
 
 Following the user's decision, only the three whole-set waits in that case get a 15 s expect budget: the Read All landing and the two Enter Edit landings. Page NEXT, selection, restore and every assertion keep their defaults and checks.
 
+## Gate #8: cancellation status vs. disposal failure
+
+| Change | Direct consumers | Evidence |
+| --- | --- | --- |
+| Use scope-abandonment fault provenance, not the general disposal diagnostic, to select the public cancel status | Runtime cancellation, Session recovery, nested owners and workspace retirement | Unchanged `RV-I05-1102A-04`, scope-abort fault control, inline Evaluator/XF200 regressions, full requested runtime/workspace/application unit selections |
+
+Gate #8 on `5e332df4` exposed the status regression from `0d0d1310`. The coordinator now tags faults from scope quiescence and SQL scope abort/finish, separately from returning the borrow or disposing host effects. An actual scope-abandonment fault still faults the Session and presents `failed`; a post-retirement disposal failure preserves `cancelled` and remains available through `disposalFailure` (including the injected AggregateError). Scope ordering, the retirement marker, conflict retirement, and the Asyncify interrupt are unchanged. No change to the Session recovery test.
+
+Ran all **333** requested unit files with `--maxWorkers=2`: **16,200 passed, 1 failed, 3 skipped**. The one failure, `application-interpreter-templates.test.ts` (trusted expression object-literal control), produced the same VM budget error on an isolated rerun and on `9cfb0f13`; left out of scope. On the final code all three lifecycle files passed (**107 passed, 1 skipped**), including the unchanged Session recovery oracle, Evaluator/record CALL/inline and scope-fault controls. `npm run check` and `git diff --check` passed. No Playwright or gate run. Logs: `.orchestration/s12m-fix6-g8/`.
+
 ## Round 8: abandon before owner cleanup
 
 | Change | Direct consumer | Evidence |

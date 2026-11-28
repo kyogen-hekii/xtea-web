@@ -900,7 +900,11 @@ test('abandonment surfaces a real scope abort fault and fences the work image', 
     })),
     'opened',
   );
-  expect(kind(tx.abandonExecution(owner), 'terminal').fault).toEqual({ kind: 'failed', cause });
+  expect(tx.abandonExecution(owner)).toEqual({
+    kind: 'terminal',
+    fault: { kind: 'failed', cause },
+    scopeAbandonmentFault: true,
+  });
   expect(tx.activeEpoch(owner)).toBeUndefined();
   expect(port.pending(identity)).toBeUndefined();
   expect(port.committed()).toEqual(p);
