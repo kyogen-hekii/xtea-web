@@ -217,6 +217,11 @@ export class WorkspaceExecution {
   #timerRetirement?: Promise<void>;
   #historyExpired = false;
 
+  /** True when DELETE retired a checkpoint conflict rather than cancelling ordinary work. */
+  get retiredOnConflict() {
+    return this.#retiredOnConflict;
+  }
+
   get hasDetachedTimer() {
     return (
       this.#wake !== undefined ||
@@ -259,6 +264,9 @@ export class WorkspaceExecution {
   >();
   #cancelRequest?: string;
   #cancelled?: string;
+  // Host-only: DELETE retired a checkpoint conflict (RV-21), which is not an
+  // ordinary cancel. Publicly both read `cancelled`.
+  #retiredOnConflict = false;
   readonly #clock: BorrowedXf000Options['consoleClock'];
 
   constructor(
@@ -1538,6 +1546,7 @@ export class WorkspaceExecution {
     if (this.state.status !== 'waiting') return this.snapshot();
     this.#cancelled = this.#cancelRequest;
     const conflict = this.#conflict;
+    if (conflict) this.#retiredOnConflict = true;
     const approval = this.state.pending?.dialog.kind === 'aggregateRemovalApproval';
     this.#conflict = undefined;
     this.#next = response<ExecutionState>();

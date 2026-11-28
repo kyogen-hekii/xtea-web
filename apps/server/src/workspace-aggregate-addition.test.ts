@@ -1017,6 +1017,22 @@ test.each([
           const retiredState = await retired.json();
           expect(retiredState).toMatchObject({ status: 'cancelled', commits: 0 });
           expect(retiredState.checkpointConflict).toBeUndefined();
+          // Conflict retirement keeps the row-add reservation until Finish,
+          // even across a repeated DELETE (unlike an ordinary child cancel).
+          const startProbe = () =>
+            send(probe!.id + '/start', {
+              requestId: randomUUID(),
+              definitionRevision: 1,
+              parameters: {},
+            });
+          expect((await startProbe()).status).toBe(409);
+          const again = await app.request(base + 'runs/' + child.id, {
+            method: 'DELETE',
+            headers,
+            body: '{}',
+          });
+          expect(again.status, await again.clone().text()).toBe(200);
+          expect((await startProbe()).status).toBe(409);
           const finished = await operation({ action: 'finish', executionId: child.id });
           expect(finished.status, await finished.clone().text()).toBe(200);
           expect(await finished.json()).toMatchObject({ draft });

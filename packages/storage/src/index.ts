@@ -3179,7 +3179,9 @@ export class ProjectStore {
     if (!(execution instanceof WorkspaceExecution) || !parent?.owner.ownsAddition(execution))
       return execution.cancel();
     return execution.cancel().then(async (state) => {
-      if (state.status === 'cancelled') await parent.releaseCancelledChild(execution);
+      // A conflict retirement keeps the reservation until an explicit Finish (RV-21).
+      if (state.status === 'cancelled' && !execution.retiredOnConflict)
+        await parent.releaseCancelledChild(execution);
       return state;
     });
   }

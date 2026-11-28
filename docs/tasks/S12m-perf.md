@@ -173,6 +173,13 @@ The separate auth-store failure was in the same switch case's `provision()` setu
 
 Verification: switch **10/10** at one worker; whole admission spec **39/39** in isolation (Playwright used one worker for the single file) and **39/39** as part of the final four-worker sweep. Direct units **417 passed, 1 skipped** across nine files, and six-spec contention **405/405** (Read All / Enter Edit / re-entry: **5.25 / 4.55 / 4.45 s** server-side). The first 63-spec sweep overlapped another browser workload and finished **997/1,019**, including 17 timeouts; the switch passed. The same sweep rerun at four workers with both slots claimed to exclude competing browser runs passed **1,019/1,019** (29.2 min), including the switch in 7.0 s. Build, `npm run check`, and `git diff --check` passed. No owner-close guard events in the completed verification lanes. Logs: `.orchestration/s12m-switch/`.
 
+**r10 review P1 (coordinator fix on the compose tip):** an attached child stopped on a checkpoint conflict also reads `cancelled` after DELETE. The release from the row above freed its row-add reservation too. A successor could then start before Finish, and the unconsumed child reply was lost. `WorkspaceExecution` now records a host-only `retiredOnConflict` when DELETE retires a conflict (RV-21), and `cancelExecution` releases the reservation only for an ordinary cancel. The `conflict-delete` case in `workspace-aggregate-addition.test.ts` now asserts:
+- a successor start gets 409 after DELETE;
+- it still gets 409 after a repeated DELETE;
+- the existing Finish-then-read path still works.
+
+Without the fix the new assertion got 200. Both direct files passed 64/64, and `npm run check` passed.
+
 ## Gate #7 follow-up: whole-set wait budget (user decision 2026-11-28)
 
 Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes, `batch-list.spec.ts:148` timed out again: under four workers, with `batch-grouping` and `argument-contracts` running at the same time, Read All took 4.8 s and Enter Edit did not finish within 5 s. Run alone, the same replies take about 3.0 s and 3.2 s, against 2.35 s and 2.4 s on the legacy host. The remaining 1.3x per-row cost of whole-set BR/AR/BU work is a known follow-up after M1.
