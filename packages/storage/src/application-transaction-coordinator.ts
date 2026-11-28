@@ -272,12 +272,6 @@ export class ApplicationTransactionCoordinator<
     const turn = current?.turn ?? this.#parked.get(owner);
     if (!turn || turn.ending) return refuse('stale');
     return this.#run(turn, () => {
-      const unwindScope = (scope: Scope<View>, view: View) => {
-        if (abandoned && scope.binding.abortOnRetire) {
-          scope.binding.abort(view);
-          this.#discardEffects(scope.effects);
-        } else scope.binding.finish(view);
-      };
       const first =
         current && !wholeExecution
           ? turn.frames.length - 1
@@ -296,13 +290,36 @@ export class ApplicationTransactionCoordinator<
         }
       }
       if (turn.use) {
-        this.#quiesce(turn);
+        // Tag faults in the physical scope work only. Returning the borrow
+        // and disposing host effects have separate lifecycle diagnostics.
+        const unwind = (work: () => void) => {
+          if (!wholeExecution) return work();
+          try {
+            work();
+          } catch (cause) {
+            return {
+              ...this.#fail(turn, { kind: 'failed', cause }),
+              scopeAbandonmentFault: true,
+            } as const;
+          }
+        };
+        const fault = unwind(() => this.#quiesce(turn));
+        if (fault) return fault;
         // A separately cancellable child returns the use-right to its host
         // parent, even from a nested wait. Do not unwind the parent's scopes.
         for (;;) {
           const leaf = turn.frames.at(-1)!;
-          while (turn.scopes.at(-1)?.owner === leaf.token)
-            unwindScope(turn.scopes.pop()!, turn.use.view);
+          const view = turn.use.view;
+          while (turn.scopes.at(-1)?.owner === leaf.token) {
+            const scope = turn.scopes.pop()!;
+            const abort = abandoned && scope.binding.abortOnRetire;
+            const fault = unwind(() => {
+              if (abort) scope.binding.abort(view);
+              else scope.binding.finish(view);
+            });
+            if (fault) return fault;
+            if (abort) this.#discardEffects(scope.effects);
+          }
           if (turn.frames.length === first + 1) break;
           const returned = this.port.returnBorrow(turn.use);
           if (returned.kind !== 'returned') return this.#fail(turn, returned);

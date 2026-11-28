@@ -1108,6 +1108,7 @@ export class BorrowedXf000Execution {
   >();
   #failure?: Error;
   #cleanupFailure?: Error;
+  #scopeAbandonmentFailure?: Error;
   #operations = 0;
   #diagnostics: string[] = [];
   #logs: string[] = [];
@@ -1638,6 +1639,10 @@ export class BorrowedXf000Execution {
     return this.#cleanupFailure;
   }
 
+  get scopeAbandonmentFailure() {
+    return this.#scopeAbandonmentFailure;
+  }
+
   #authorize(phase: 'dispatch' | 'commit', functionId: string) {
     if (this.#failure) throw this.#failure;
     try {
@@ -1868,8 +1873,11 @@ export class BorrowedXf000Execution {
   #assertAbandoned(
     result: ReturnType<ApplicationTransactionCoordinator<DatabaseSync>['abandonExecution']>,
   ) {
-    if (result.kind !== 'returned' && !(result.kind === 'refused' && result.reason === 'stale'))
-      throw this.#retirementFailure(result);
+    if (result.kind === 'returned' || (result.kind === 'refused' && result.reason === 'stale'))
+      return;
+    const error = this.#retirementFailure(result);
+    if ('scopeAbandonmentFault' in result) this.#scopeAbandonmentFailure ??= error;
+    throw error;
   }
 
   #failFrame(frame: BorrowedFrame, error: Error) {
