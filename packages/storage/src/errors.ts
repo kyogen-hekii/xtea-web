@@ -26,6 +26,10 @@ export function terminalHostError(cause: unknown): Error {
   terminalHostFailures.add(error);
   return error;
 }
+/** Host-only control transfer: bypass business catches like a terminal refusal,
+ * but abandon the execution's scopes instead of faulting the Session image. */
+export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner retired.'));
+
 /** Web resource and wire limits must never become catchable business refusals. */
 export function webLimitRefusal(message: string, status?: StorageError['status'], field?: string) {
   return terminalHostError(

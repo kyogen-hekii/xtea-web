@@ -18,7 +18,6 @@ import {
 } from '@xtea/model';
 import {
   BorrowedXf000Execution,
-  retireBorrowedWait,
   type BorrowedRecordReference,
   type RetainedAggregateAction,
   type BorrowedConsoleOffer,
@@ -27,7 +26,7 @@ import {
   type ExecutionFrame,
   type ExecutionFrameObserver,
 } from './application-execution';
-import { isTerminalHostError, StorageError, terminalHostError } from './errors';
+import { isTerminalHostError, retireBorrowedWait, StorageError, terminalHostError } from './errors';
 import { publicExecutionResult } from './application-map-transfer';
 import { applicationExcelOutput } from './application-excel-output';
 import type { OutputAssetResolver } from './runtime-output-assets';

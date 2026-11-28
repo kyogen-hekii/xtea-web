@@ -131,6 +131,7 @@ import {
   StorageError,
   TimerPreviewBoundaryError,
   isTerminalHostError,
+  retireBorrowedWait,
   terminalHostError,
   webLimitRefusal,
 } from './errors';
@@ -852,8 +853,6 @@ function validateHeaderReadReply<T extends ExecutionReply>(
     throw new StorageError('続きの読取位置は変更できません。', 409);
   return { ...input, values };
 }
-
-export const retireBorrowedWait = terminalHostError(new Error('Borrowed owner retired.'));
 
 function validateBorrowedScriptReply(
   dialog: ScriptDialog & { kind: 'option' | 'input' },
@@ -7119,7 +7118,7 @@ export class BorrowedXf000Execution {
                 !(retired.kind === 'refused' && retired.reason === 'stale')
               )
                 throw this.#retirementFailure(retired);
-              throw error;
+              return vm.null; // Private control ABI: force the VM interrupt before guest resumption.
             }
             if (error instanceof NativeFunctionDispatchError) {
               if (input.action !== 'call') throw error;

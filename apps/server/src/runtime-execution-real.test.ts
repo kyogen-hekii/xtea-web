@@ -632,6 +632,134 @@ test.each(['read', 'edit'] as const)(
   30000,
 );
 
+test('S12m DELETE during inline XF110 AR abandons only the cancelled Session work', async () => {
+  const root = scratch();
+  const store = new ProjectStore(root);
+  const f = batchFixture('InlineSlice');
+  const child = structuredClone(f.batch);
+  child.id += '_Child';
+  child.filters = [];
+  child.attributes.InitialListing = 'T';
+  // The child returns normally with 99 instead of ever offering its list.
+  child.scripts[0]!.text = "instance.returnMap.put('RETURN_CODE','99');";
+  f.batch.attributes.InitialListing = 'F';
+  const update = (id: number, value: number) => `{
+    const op=instance.createTableOperator('Update','${f.table.id}');
+    op.addKeyValue('TENANT','2026');op.addKeyValue('ID',${id});
+    op.setValueOf('COUNT',${value});op.execute();
+  }`;
+  f.batch.scripts[0]!.text = `${update(2, 22)}
+    try { instance.callFunction('${child.id}'); }
+    catch(e) { instance.setStatusMessage('guest catch'); }
+    finally { instance.setStatusMessage('guest finally'); }
+    instance.commit();`;
+  f.root.scripts[0]!.text = update(1, 11);
+  f.seed.scripts[0]!.text = f.seed.scripts[0]!.text.replace('i<=3;', 'i<=120;');
+  f.document.functions.push(child);
+  const id = store.create({ name: 'Inline cancellation' }).id;
+  const origin = 'http://localhost';
+  try {
+    await setupOwner(root, 'owner', 'owner password');
+    const app = createApp(store, [origin]);
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const login = await app.request(origin + '/api/auth/login', {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'owner', password: 'owner password' }),
+    });
+    expect(login.status).toBe(200);
+    const headers = {
+      origin,
+      cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+      'content-type': 'application/json',
+      'x-xtea-tab': randomUUID(),
+    };
+    const base = `${origin}/api/projects/${id}/execute`;
+    const boot = await app.request(base, { headers });
+    expect(boot.status).toBe(200);
+    const { session } = await boot.json();
+    headers.cookie += '; ' + boot.headers.get('set-cookie')!.split(';')[0]!;
+    const start = async (fn: string) => {
+      const response = await app.request(`${base}/${fn}/start`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }),
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await start(f.seed.id)).toMatchObject({ status: 'completed', commits: 1 });
+    expect(await start(f.root.id)).toMatchObject({ status: 'completed', commits: 0 });
+    using db = new DatabaseSync(join(root, id, 'data.sqlite3'));
+    const table = quoteIdentifier(physicalTable(db, f.document.id, f.table.id));
+    const rows = (view: DatabaseSync) =>
+      view.prepare(`SELECT COUNT FROM ${table} WHERE ID<=2 ORDER BY ID`).all();
+    const receipts = () => db.prepare('SELECT * FROM xtea_workspace_receipts ORDER BY rowid').all();
+    const before = receipts();
+    const liveRows = () => {
+      const { coordinator } = store.sessionWorkspaces.lookup(session.id)!;
+      const borrowed = coordinator.borrow(randomUUID());
+      if (borrowed.kind !== 'owned')
+        throw new Error('Missing same-Session borrow: ' + borrowed.kind);
+      try {
+        return coordinator.manual(borrowed.owner, rows);
+      } finally {
+        expect(coordinator.retire(borrowed.owner).kind).toBe('returned');
+      }
+    };
+    expect(liveRows()).toEqual([{ COUNT: 11 }, { COUNT: 2 }]);
+    const state = await start(f.batch.id);
+    expect(state).toMatchObject({ status: 'waiting', pending: { dialog: { kind: 'batch' } } });
+    const run = `${base}/runs/${state.id}`;
+    let cancel: Promise<Response> | undefined;
+    const original = RuleExecution.prototype.evaluateAsync;
+    const evaluate = vi
+      .spyOn(RuleExecution.prototype, 'evaluateAsync')
+      .mockImplementation(function (this: RuleExecution, ...args) {
+        if (!cancel && args[1].id === child.id && args[3] === 'BR')
+          cancel = setImmediate().then(() =>
+            app.request(run, { method: 'DELETE', headers, body: '{}' }),
+          );
+        return original.apply(this, args);
+      });
+    try {
+      const response = await app.request(run + '/reply', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          stepId: state.pending.stepId,
+          cancel: false,
+          values: {},
+          action: 'batchQuery',
+          query: { offset: 0 },
+        }),
+      });
+      expect(response.status).toBe(200);
+      const reply = await response.json();
+      expect(
+        cancel,
+        JSON.stringify({ status: reply.status, error: reply.error, logs: reply.logs }),
+      ).toBeDefined();
+      const stopped = (await cancel)!;
+      expect(stopped.status).toBe(200);
+      expect(reply).toMatchObject({ status: 'cancelled', commits: 0 });
+      expect(await stopped.json()).toEqual(reply);
+      expect(reply.pending).toBeUndefined();
+      expect(reply.result).toBeUndefined();
+      expect(reply.logs.join('\n')).not.toMatch(/guest catch|guest finally/);
+    } finally {
+      evaluate.mockRestore();
+    }
+    expect(receipts()).toEqual(before);
+    expect(rows(db)).toEqual([{ COUNT: 1 }, { COUNT: 2 }]);
+    expect(liveRows()).toEqual([{ COUNT: 11 }, { COUNT: 2 }]);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
 test('real XF110 batch listing and edit snapshots retain their complete wire shapes', async () => {
   const root = scratch();
   const store = new ProjectStore(root);

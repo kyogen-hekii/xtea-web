@@ -166,3 +166,20 @@ The four-worker 63-spec sweep passed **1,018/1,019**. The sole failure was `s12-
 Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes, `batch-list.spec.ts:148` timed out again: under four workers, with `batch-grouping` and `argument-contracts` running at the same time, Read All took 4.8 s and Enter Edit did not finish within 5 s. Run alone, the same replies take about 3.0 s and 3.2 s, against 2.35 s and 2.4 s on the legacy host. The remaining 1.3x per-row cost of whole-set BR/AR/BU work is a known follow-up after M1.
 
 Following the user's decision, only the three whole-set waits in that case get a 15 s expect budget: the Read All landing and the two Enter Edit landings. Page NEXT, selection, restore and every assertion keep their defaults and checks.
+
+## Round 4 review P1: inline cancellation
+
+| Change | Direct consumer | Evidence |
+| --- | --- | --- |
+| Keep host retirement distinct from projection poisoning; stop both rule and XF000 Asyncify bridges before guest resumption | Inline XF110, nested modal/record/Evaluator and parked owners | Real HTTP inline DELETE regression; direct execution, coordinator, projection, and rule tests |
+| Move D13 key advancement and SQL after the cooperative resume fence | Borrowed Main scans, read-all, missing/sparse keys | Main/batch units, six-spec contention and 63-spec sweep |
+
+Round 4 exposed cancellation while the inline callee owns the current slice. The callee first gives the borrow back; poisoning the resumed parent's projection at that point discards the Session image instead of abandoning the root savepoint. Use one host-only retirement marker for both Asyncify bridges. They return a private non-JSON reply only after arming the VM interrupt. The trusted adapter reaches a QuickJS interrupt poll before dispatching authored code, so a catchable guest exception cannot enter `catch` or `finally`. The boundary rethrows the original marker; `coordinator.retire(..., true)` abandons the exact scopes. Real projection/SQL failures still poison the owner. In D13 the source yields before taking the next key, including missing rows; the resume check precedes its read.
+
+The real HTTP regression reproduced on `714ec241` (baseline Vitest aliased `@xtea/storage` to the detached tree to avoid workspace symlink crossover): after DELETE the same Session saw `1,2` instead of `11,2`. The fixed test keeps `11,2` in Session, `1,2` in committed SQL, no new receipt or modal/result, and no guest continuation status.
+
+Verification (`.orchestration/s12m-fix6/`):
+
+- Direct units: **592/592** across 14 files, including the inline DELETE regression. Six guard events came from existing private probes; no browser guard log was emitted. Build, `npm run check`, and `git diff --check` passed.
+- Port 4453, four workers, 100% processor cap (verified, unchanged). The first six-spec run stopped without a JSON verdict. Across two fresh-host shards the six specs passed **403/405**; both `header-tabs` RV01 failures were seed-script VM interruptions before re-entry. No timeout or assertion changes.
+- The 63-spec sweep ran all **1,019 distinct cases** across five fresh-host shards: **1,003 passed, 16 failed**. Shard 3 had 12 failures spanning D14, paged Excel, grouped filtering, report links, RETURN_ROWS, and header tabs. Shard 5 had the separately owned successor-start failure and three 401s. These are recorded as red, not assumed fixed or classified as flakes. No change to the successor-start path and no full gate run.

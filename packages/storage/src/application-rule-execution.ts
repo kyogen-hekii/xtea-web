@@ -43,6 +43,7 @@ import {
   StorageError,
   TimerPreviewBoundaryError,
   isTerminalHostError,
+  retireBorrowedWait,
   terminalHostError,
   webLimitRefusal,
 } from './errors';
@@ -408,10 +409,12 @@ export class RuleExecution {
   private operations = 0;
   private vmFailure?: string;
   private terminalHostFailure?: Error;
+  private retired = false;
   private readonly statementTurn;
 
   private rememberHostFailure(error: unknown) {
-    if (isTerminalHostError(error)) {
+    if (error === retireBorrowedWait) this.retired = true;
+    else if (isTerminalHostError(error)) {
       this.terminalHostFailure ??= error;
       this.registeredProjection?.poison(this.terminalHostFailure);
     }
@@ -1000,6 +1003,7 @@ export class RuleExecution {
       // The suspended owner's host turn is not guest work. A synchronous
       // recovery/serialization turn can invoke guest getters and MUST keep its
       // own deadline even while the original async control is still pending.
+      if (this.retired) return true;
       if (this.pendingHostControls && !this.synchronousTurns) return false;
       if (Date.now() <= this.deadline) return false;
       this.vmFailure ??= 'ルールの実行時間が上限を超えました。';
@@ -1756,6 +1760,7 @@ export class RuleExecution {
           } catch (error) {
             const failure = this.batchHostError(error);
             this.rememberHostFailure(failure);
+            if (failure === retireBorrowedWait) return vm.null;
             if (error instanceof TimerPreviewBoundaryError) this.timerPreviewFailure = error;
             throw failure;
           } finally {
@@ -2243,6 +2248,10 @@ export class RuleExecution {
   }
 
   private unwrap(result: { error?: QuickJSHandle; value?: QuickJSHandle }, label: string) {
+    if (this.retired) {
+      (result.error ?? result.value)?.dispose();
+      throw retireBorrowedWait;
+    }
     const timerPreviewFailure = this.timerPreviewFailure;
     this.timerPreviewFailure = undefined;
     let message: string | undefined;

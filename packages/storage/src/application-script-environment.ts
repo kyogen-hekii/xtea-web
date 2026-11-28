@@ -839,10 +839,18 @@ export function scriptHostEnvironment(
     }
     // The borrowed adapter supplies its control kind separately from the
     // argument payload; guest JSON hooks cannot choose an owner operation.
+    // Asyncify must drain before the VM can be disposed. A private null
+    // response means the host has armed an uncatchable QuickJS interrupt.
+    // Hit its loop poll here, before any guest catch/finally can run. All
+    // normal control responses (including business null) are JSON strings.
+    const __resumeControl = response => {
+      if(response===null) for(;;) {}
+      return response;
+    };
     const __sendControl = ${
       borrowedXf000
-        ? '(action,makeArgs,parse)=>__adapterBridge(wire=>__control(action,wire),()=>__hostWireJSON(makeArgs()),parse)'
-        : `(action,makeArgs,parse,strict)=>__adapterBridge(__control,()=>{
+        ? '(action,makeArgs,parse)=>__adapterBridge(wire=>__resumeControl(__control(action,wire)),()=>__hostWireJSON(makeArgs()),parse)'
+        : `(action,makeArgs,parse,strict)=>__adapterBridge(wire=>__resumeControl(__control(wire)),()=>{
         const envelope={action,args:makeArgs()};
         // Checkpoints and call wire must not call guest JSON hooks.
         return strict || action==='commit' || action==='rollback' ? __hostWireJSON(envelope) : __stringify(envelope);

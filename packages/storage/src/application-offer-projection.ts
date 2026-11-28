@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { constants, DatabaseSync } from 'node:sqlite';
 import type { QuickJSContext, QuickJSHandle } from 'quickjs-emscripten';
 import type { ModelDocument } from '@xtea/model';
-import { isTerminalHostError, terminalHostError } from './errors';
+import { isTerminalHostError, retireBorrowedWait, terminalHostError } from './errors';
 import {
   authorizeConnection,
   authorizeGeneratedConnectionRead,
@@ -234,8 +234,9 @@ export class RegisteredOfferProjection {
   }
 
   /** Remember the original host fault even if a getter catches and replaces it. */
-  poison(cause: unknown) {
+  poison(cause: unknown): Error {
     if (this.#failure) return this.#failure;
+    if (cause === retireBorrowedWait) return retireBorrowedWait;
     const error = (this.#failure = terminalHostError(cause));
     // Do not settle through an expired, parked, or foreign use-right. If the
     // scope can resume, quiesce still fences a subsequent checkpoint.

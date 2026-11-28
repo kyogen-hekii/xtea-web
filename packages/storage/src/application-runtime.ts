@@ -1881,6 +1881,9 @@ function* listRecordSteps(
   const deadline = Date.now() + 10_000;
   const imageRow = (fields: string[], values: SQLOutputValue[]) =>
     Object.fromEntries(fields.map((field, index) => [field, values[index]!]));
+  // Only detached sources may slice. A live SQLite iterator must not
+  // survive a cooperative wait. No slice interrupts an individual rule.
+  const slice = scanSlices(frozen === true && query.cooperativeScan === true);
   // A bounded XF100 block counts primary-source rows, including those rejected after AR.
   // Without read blocks, retain the existing evaluated-query 1000-candidate contract.
   function* snapshotRows() {
@@ -1908,6 +1911,10 @@ function* listRecordSteps(
           (source.position === startPosition ||
             listReadScanClock.now() - scanStarted < LIST_READ_SCAN_BUDGET_MS)))
     ) {
+      if (slice.due()) {
+        yield scanSlice;
+        slice.reset();
+      }
       const tuple = source.keys[source.position++]!;
       const found = cursor?.liveKeys
         ? view((admitted) => readOne(admitted, keyQuery(admitted), tuple, true))
@@ -1951,13 +1958,10 @@ function* listRecordSteps(
   let lastReadRecord: AppRecord | undefined;
   let lastLiveScope: RecordValues | undefined;
   let closedAggregateReadScope: RecordValues | undefined;
-  // Cooperative callers own the unpublished image and never hold a live
-  // SQLite iterator here. Legacy/file-backed callers do not opt in.
-  // Each rule has its own CPU/API budget; input waits must not consume it.
-  const slice = scanSlices(frozen === true && query.cooperativeScan === true);
   for (const row of sourceRows) {
-    if (slice.due()) {
+    if (row === scanSlice || (!source && slice.due())) {
       yield scanSlice;
+      if (row === scanSlice) continue;
       slice.reset();
     }
     readCount++;
