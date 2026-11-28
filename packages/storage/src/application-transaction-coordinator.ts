@@ -25,6 +25,8 @@ export type TransactionFault = Readonly<{
   /** Acknowledged even when rebase, publication or new-epoch cleanup failed. */
   receipt?: WorkspaceCommitReceipt;
   cleanup?: unknown;
+  /** Required scope work finished; only the final borrow disposal failed. */
+  retirementScopesCompleted?: true;
 }>;
 type Refusal = WorkspaceRefusal | Readonly<{ kind: 'refused'; reason: 'unauthorized' }>;
 export type TransactionCheckpointOutcome =
@@ -271,7 +273,8 @@ export class ApplicationTransactionCoordinator<
     const current = this.#current(owner);
     const turn = current?.turn ?? this.#parked.get(owner);
     if (!turn || turn.ending) return refuse('stale');
-    return this.#run(turn, () => {
+    let scopesCompleted = false;
+    const outcome = this.#run(turn, () => {
       const first =
         current && !wholeExecution
           ? turn.frames.length - 1
@@ -290,21 +293,7 @@ export class ApplicationTransactionCoordinator<
         }
       }
       if (turn.use) {
-        // Tag faults in the physical scope work only. Returning the borrow
-        // and disposing host effects have separate lifecycle diagnostics.
-        const unwind = (work: () => void) => {
-          if (!wholeExecution) return work();
-          try {
-            work();
-          } catch (cause) {
-            return {
-              ...this.#fail(turn, { kind: 'failed', cause }),
-              scopeAbandonmentFault: true,
-            } as const;
-          }
-        };
-        const fault = unwind(() => this.#quiesce(turn));
-        if (fault) return fault;
+        this.#quiesce(turn);
         // A separately cancellable child returns the use-right to its host
         // parent, even from a nested wait. Do not unwind the parent's scopes.
         for (;;) {
@@ -312,13 +301,10 @@ export class ApplicationTransactionCoordinator<
           const view = turn.use.view;
           while (turn.scopes.at(-1)?.owner === leaf.token) {
             const scope = turn.scopes.pop()!;
-            const abort = abandoned && scope.binding.abortOnRetire;
-            const fault = unwind(() => {
-              if (abort) scope.binding.abort(view);
-              else scope.binding.finish(view);
-            });
-            if (fault) return fault;
-            if (abort) this.#discardEffects(scope.effects);
+            if (abandoned && scope.binding.abortOnRetire) {
+              scope.binding.abort(view);
+              this.#discardEffects(scope.effects);
+            } else scope.binding.finish(view);
           }
           if (turn.frames.length === first + 1) break;
           const returned = this.port.returnBorrow(turn.use);
@@ -328,6 +314,10 @@ export class ApplicationTransactionCoordinator<
           if (!turn.use) throw new Error('Missing parent borrow while retiring a child.');
         }
       }
+      // Intermediate returns are part of scope work: they restore the right
+      // to unwind the next owner. An attached execution must also return the
+      // lender's right. Only the final root disposal has no more scope work.
+      scopesCompleted = first === 0;
       const result = this.port.returnBorrow(turn.use ?? turn.retained!);
       if (!turn.use && result.kind === 'ownership-lost') {
         // A parked registration has no settlement authority. Its disappearance
@@ -343,6 +333,9 @@ export class ApplicationTransactionCoordinator<
       } else this.#forget(turn);
       return { kind: 'returned' } as const;
     });
+    return outcome.kind === 'terminal' && scopesCompleted
+      ? { ...outcome, retirementScopesCompleted: true as const }
+      : outcome;
   }
 
   /** Retire a currently active owner on a classified terminal SQL/policy fault.

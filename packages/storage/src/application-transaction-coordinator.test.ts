@@ -9,6 +9,7 @@ import {
   type TestWorkspaceView,
 } from '../../../tests/fixtures/application-workspace-test-port';
 import type {
+  SessionWorkspacePort,
   WorkspaceCommitReceipt,
   WorkspaceEpoch,
   WorkspaceSession,
@@ -903,13 +904,44 @@ test('abandonment surfaces a real scope abort fault and fences the work image', 
   expect(tx.abandonExecution(owner)).toEqual({
     kind: 'terminal',
     fault: { kind: 'failed', cause },
-    scopeAbandonmentFault: true,
   });
   expect(tx.activeEpoch(owner)).toBeUndefined();
   expect(port.pending(identity)).toBeUndefined();
   expect(port.committed()).toEqual(p);
   expect(port.receipts).toHaveLength(1);
 });
+
+test.each(['intermediate', 'lender', 'final'] as const)(
+  'classifies a %s borrow return failure by whether scope work finished',
+  (stage) => {
+    const { tx, port } = fixture();
+    const root = seed(tx);
+    const trace: string[] = [];
+    kind(tx.openScope(root, bindings('root', trace)), 'opened');
+    const { owner: child } = kind(
+      tx.borrow('inline', root, stage === 'lender' ? true : undefined),
+      'owned',
+    );
+    kind(tx.openScope(child, bindings('inline', trace)), 'opened');
+    const cause = new Error('borrow return failed');
+    const release = port.returnBorrow.bind(port);
+    const workspacePort: Pick<SessionWorkspacePort<TestWorkspaceView>, 'returnBorrow'> = port;
+    const returns = vi.spyOn(workspacePort, 'returnBorrow');
+    if (stage === 'final') returns.mockImplementationOnce(release);
+    returns.mockReturnValueOnce({ kind: 'failed', cause });
+
+    expect(tx.abandonExecution(child)).toEqual({
+      kind: 'terminal',
+      fault: { kind: 'failed', cause },
+      ...(stage === 'final' && { retirementScopesCompleted: true }),
+    });
+    expect(trace.filter((entry) => entry.startsWith('finish '))).toEqual(
+      stage === 'final' ? ['finish inline', 'finish root'] : ['finish inline'],
+    );
+    expect(port.committed()).toEqual(p);
+    expect(port.receipts).toHaveLength(1);
+  },
+);
 
 test('independent operators read committed data, return one DML receipt and participate in write-target conflict checks', () => {
   const { tx, port, identity } = fixture();

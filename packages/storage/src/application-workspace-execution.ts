@@ -1271,13 +1271,13 @@ export class WorkspaceExecution {
   }
 
   #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
-    // Failure to dispose an already abandoned execution is reported separately.
-    const abandonmentFailure = this.#run.scopeAbandonmentFailure;
+    // Failure to dispose an already retired execution is reported separately.
+    const retirementFailure = this.#run.incompleteRetirementFailure;
     this.#terminal({
       ...metadata,
-      status: this.#cancelled && !abandonmentFailure ? 'cancelled' : 'failed',
+      status: this.#cancelled && !retirementFailure ? 'cancelled' : 'failed',
       error:
-        abandonmentFailure?.message ??
+        retirementFailure?.message ??
         this.#cancelled ??
         (error instanceof Error ? error.message : String(error)),
     });
@@ -1556,7 +1556,13 @@ export class WorkspaceExecution {
       // The old graph delivery has resolved. Retire under the host's owner
       // token and await the final outcome, not a guest close or another reply.
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
-      await this.retireTimers();
+      try {
+        await this.retireTimers();
+      } catch (error) {
+        // A failed checkpoint retirement still rejects the parked VM and
+        // publishes the final outcome above. Do not replace it with an HTTP error.
+        if (!conflict || error !== this.#run.disposalFailure) throw error;
+      }
     } else if (approval) {
       void this.#run.whenFinished().then((outcome) => this.#settle(outcome));
       this.#run.retireRemovalApproval();
