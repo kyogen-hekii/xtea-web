@@ -62,6 +62,96 @@ const profile = (id: string, menuGrant = 'MAIN') => ({
   validUntil: null,
   menuGrant,
 });
+test.each(['commit', 'conflict'] as const)(
+  'a same-Session picker arriving during a record POST waits for %s, not for a retained reply',
+  async (outcome) => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const f = workspaceRootFixture(false);
+    const id = store.create({ name: 'Record handoff' }).id;
+    const origin = 'http://localhost';
+    try {
+      const app = createApp(store, [origin], { devSkipLogin: true });
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      const headers = {
+        origin,
+        cookie: 'xtea-runtime=' + randomUUID(),
+        'x-xtea-tab': randomUUID(),
+        'content-type': 'application/json',
+        'x-xtea-record-attempt': randomUUID(),
+      };
+      const url = `${origin}/api/projects/${id}/execute/${f.edit}`;
+      const picker = () => app.request(url + '/picker', { headers });
+      const boot = await picker();
+      expect(boot.status).toBe(200);
+      const sessionId = boot.headers.get('x-xtea-session-id')!;
+      const port = store.sessionWorkspaces.lookup(sessionId)!.port;
+      const realCommit = port.commit.bind(port);
+      if (outcome === 'conflict') {
+        using peer = new DatabaseSync(join(root, id, 'data.sqlite3'));
+        const edit = f.document.functions.find(({ id }) => id === f.edit)!;
+        const table = quoteIdentifier(physicalTable(peer, f.document.id, edit.table));
+        vi.spyOn(port, 'commit').mockImplementationOnce((request) => {
+          peer.exec(`INSERT INTO ${table}(TENANT,CODE,TITLE) VALUES (2026,'A       ','peer')`);
+          return realCommit(request);
+        });
+        // Keep the peer connection alive through the injected checkpoint.
+        await exercise();
+      } else await exercise();
+
+      async function exercise() {
+        let entered!: () => void, release!: () => void;
+        const entry = new Promise<void>((resolve) => {
+          entered = resolve;
+        });
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const original = RuleExecution.prototype.enableAsync;
+        const hold = vi
+          .spyOn(RuleExecution.prototype, 'enableAsync')
+          .mockImplementationOnce(async function (this: RuleExecution, ...args) {
+            entered();
+            await held;
+            return original.apply(this, args);
+          });
+        const write = app.request(url + '/records', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ definitionRevision: 1, values: { ...f.key, TITLE: 'new row' } }),
+        });
+        try {
+          await entry;
+          const overlapping = picker();
+          // Let the read reach admission before the record can settle.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          release();
+          const result = await write;
+          if (outcome === 'commit') {
+            expect(result.status, await result.clone().text()).toBe(201);
+            expect(result.headers.get('x-xtea-session-id')).toBe(sessionId);
+            for (const response of [await overlapping, await picker()]) {
+              expect(response.status, await response.clone().text()).toBe(200);
+              expect(await response.json()).toMatchObject({ records: [{ key: f.key }] });
+            }
+          } else {
+            expect(result.status).toBe(409);
+            expect(await result.json()).toMatchObject({ kind: 'checkpoint-conflict' });
+            expect((await overlapping).status).toBe(409);
+          }
+        } finally {
+          release();
+          hold.mockRestore();
+        }
+      }
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test('W1a authenticated runtime frame admission and committed asset reads during a wait', async () => {
   const root = scratch();
   const store = new ProjectStore(root);

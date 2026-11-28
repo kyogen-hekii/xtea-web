@@ -4602,6 +4602,26 @@ export class ProjectStore {
     }
   >();
 
+  private readonly completingRecordTurns = new Map<string, Promise<void>>();
+
+  /** Read admission may wait for the exact finite record request already in
+   * flight. A parked checkpoint is not finite work: wake readers so normal
+   * busy admission rejects them, without joining a guest continuation. */
+  runtimeReadAdmission(project: string, client: string) {
+    const key = client + ':' + project;
+    const completion = this.completingRecordTurns.get(key);
+    if (!completion) return;
+    const sessionId = this.sessions.get(key)?.id;
+    return completion.then(() => {
+      this.assertAcceptingWork();
+      this.assertRuntimeClient(client);
+      this.assertNotLoggingOut(client);
+      this.assertSessionNotEnding(project, client);
+      if (this.sessions.get(key)?.id !== sessionId)
+        throw new StorageError('認証セッションが終了しました。', 401);
+    });
+  }
+
   /** Cancel only the authenticated, currently parked direct turn. Never open a
    * Session, bind an unrelated owner or re-dispatch the original operation. */
   async cancelWorkspaceDirectRecord(
@@ -4746,9 +4766,23 @@ export class ProjectStore {
               identity.user?.ID,
               'direct-record:' + attemptId,
             );
+            let complete!: () => void;
+            const completion = new Promise<void>((resolve) => {
+              complete = resolve;
+            });
             this.workspaceTurns.set(key, project);
-            return () => {
-              this.workspaceTurns.delete(key);
+            this.completingRecordTurns.set(key, completion);
+            const wakeReaders = () => {
+              if (this.completingRecordTurns.get(key) === completion)
+                this.completingRecordTurns.delete(key);
+              complete();
+            };
+            return {
+              park: wakeReaders,
+              release: () => {
+                this.workspaceTurns.delete(key);
+                wakeReaders();
+              },
             };
           },
         },

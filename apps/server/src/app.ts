@@ -2005,8 +2005,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       zValidator('query', executeQuerySchema, (result, c) => {
         if (!result.success) return c.json({ error: '検索条件を確認してください。' }, 422);
       }),
-      (c) => {
+      async (c) => {
         const principal = c.get('principal');
+        const handoff = store.runtimeReadAdmission(c.req.param('id'), c.get('runtimeClient'));
+        if (handoff) {
+          await handoff;
+          if (principal.role === 'owner' && !ownerSessions.isCurrent(principal))
+            throw new StorageError('認証セッションが終了しました。', 401);
+        }
         return c.json(
           principal.role === 'runtime'
             ? runtimePresentation.picker(

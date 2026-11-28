@@ -194,6 +194,9 @@ test('native table: string order, Hold retains exact attributes, release diagnos
   });
   expect(created.ok(), await created.text()).toBe(true);
   await page.getByRole('button', { name: /FORM.*XF200/ }).click();
+  // Apply mounts the first function before the out-of-band seed above. Read
+  // again explicitly: an already successful picker can predate the seed.
+  await page.getByRole('button', { name: '再読み込み', exact: true }).click();
   await page.getByRole('button', { name: '照会', exact: true }).click();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('start|z|a|edited two|ten');
   await page.getByRole('button', { name: '閉じる', exact: true }).last().click();

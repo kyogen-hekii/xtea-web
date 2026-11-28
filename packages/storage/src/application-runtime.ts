@@ -5891,7 +5891,7 @@ type DirectRecordOutcome = SyncRecordOutcome | SyncRecordReadOutcome;
 type DirectRecordOwner = SyncReadOwner & {
   authorizeRetry: (functionId: string, conflict?: WorkspaceMergeConflict) => void;
   bindView: (view: DatabaseSync) => () => void;
-  reserve?: (attemptId: string) => () => void;
+  reserve?: (attemptId: string) => { release: () => void; park: () => void };
   onNativeClose?: (returnCode: string) => void;
   independent?: import('./application-independent-operators').IndependentOperators;
   notice?: (message: string) => void;
@@ -5980,7 +5980,7 @@ export function openSyncRecordOwner(
       input: request,
       delivery: recordDelivery<DirectRecordOutcome>(),
     };
-    const release = ownership.reserve?.(id);
+    const reservation = ownership.reserve?.(id);
     // The durable claim survives eviction. A forgotten ID can only be refused,
     // never dispatched again, even across Session/revision boundaries.
     if (ownership.reserve && turns.size >= 128) turns.delete(turns.keys().next().value!);
@@ -5988,7 +5988,7 @@ export function openSyncRecordOwner(
     active = turn;
     const settle = (result: DirectRecordOutcome | Error) => {
       active = undefined;
-      release?.();
+      reservation?.release();
       if (result instanceof Error) turn.delivery.reject(result);
       else turn.delivery.resolve(result);
     };
@@ -6017,6 +6017,7 @@ export function openSyncRecordOwner(
           turn.cancel = turn.parked = undefined;
           continuation.reject(retireDirectRecord);
         };
+        reservation?.park();
         turn.delivery.resolve({ kind: 'checkpoint-conflict', conflict });
         return continuation.promise;
       },
