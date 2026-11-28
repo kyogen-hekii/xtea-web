@@ -149,6 +149,11 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   page,
 }) => {
   test.setTimeout(60000);
+  // Read All and Enter Edit run BR/AR or BU for all 251 targets in one server reply
+  // (about 3 s alone on the switched host, 2.4 s on the legacy host; S12m-perf).
+  // Under the gate's four workers that one reply can exceed the 5 s default, so
+  // only these whole-set waits get a longer budget. User decision 2026-11-28.
+  const wholeSet = { timeout: 15_000 };
   // Exercise real in-flight page transitions rather than depending on local response speed.
   await page.route('**/execute/runs/*/reply', async (route) => {
     const reply = route.request().postDataJSON();
@@ -186,7 +191,7 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
     // before the query finishes. Wait for the incoming page's actual data first.
     await expect(
       dialog.getByRole('cell', { name: 'row' + (251 - offset), exact: true }),
-    ).toBeVisible();
+    ).toBeVisible(offset ? undefined : wholeSet); // offset 0 waits for Read All
     await dialog.getByRole('checkbox', { name: '表示中の全行を選択', exact: true }).check();
     await expect(
       dialog.getByText(`${Math.min(offset + 50, 251)}件を選択 / 対象 251件`, { exact: true }),
@@ -197,7 +202,7 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   await expect(dialog.getByText('251件を選択 / 対象 251件', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: '1行を選択', exact: true })).toBeChecked();
   await dialog.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
-  await expect(dialog.getByText('1–50 / 編集対象 251件', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('1–50 / 編集対象 251件', { exact: true })).toBeVisible(wholeSet);
   await dialog.getByRole('textbox', { name: '1行 説明', exact: true }).fill('first draft');
   for (let offset = 50; offset <= 250; offset += 50)
     await dialog.getByRole('button', { name: '次の編集ページ', exact: true }).click();
@@ -215,6 +220,7 @@ test('251 selected targets survive page-crossing NEXT, sparse edits, PREV and br
   await dialog.getByRole('button', { name: '選択した対象を編集', exact: true }).click();
   await expect(dialog.getByRole('textbox', { name: '1行 説明', exact: true })).toHaveValue(
     'first draft',
+    wholeSet,
   );
   for (let offset = 50; offset <= 250; offset += 50)
     await dialog.getByRole('button', { name: '次の編集ページ', exact: true }).click();

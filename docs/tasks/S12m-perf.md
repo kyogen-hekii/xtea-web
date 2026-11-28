@@ -135,3 +135,9 @@ Verification: **4/4** focused cases and **418/418** in eight direct unit files (
 | Retire a parked checkpoint in return mode, not abandon mode. The coordinator releases every retired scope, root or attached, without rollback (RV-21). | Conflict DELETE returns the borrow without retrying, rewinding, or publishing. Ordinary abandon still rolls back the cancellable scope against its current epoch. | `workspace-aggregate-addition.test.ts`: conflict DELETE followed by a same-Session read, stale retry refusal, unchanged independent rows and receipts; ordinary `PROMPT_CALL` DELETE and post-checkpoint DELETE followed by Session End. `auth-evidence.test.ts`: root conflict retirement. |
 
 On `cc5c0bf7`, the conflict DELETE test read `seed` instead of the child's pending update from the same Session. With the fix, all **276** tests in four direct files and all **8** selected root conflict/W6 tests passed (`--maxWorkers=2`). No ordinary guard events; only the existing deliberate Session TableOperator and retained CHECK child refusals. `npm run check` and `git diff --check` passed. No Playwright or gate run.
+
+## Gate #7 follow-up: whole-set wait budget (user decision 2026-11-28)
+
+Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes, `batch-list.spec.ts:148` timed out again: under four workers, with `batch-grouping` and `argument-contracts` running at the same time, Read All took 4.8 s and Enter Edit did not finish within 5 s. Run alone, the same replies take about 3.0 s and 3.2 s, against 2.35 s and 2.4 s on the legacy host. The remaining 1.3x per-row cost of whole-set BR/AR/BU work is a known follow-up after M1.
+
+Following the user's decision, only the three whole-set waits in that case get a 15 s expect budget: the Read All landing and the two Enter Edit landings. Page NEXT, selection, restore and every assertion keep their defaults and checks.
