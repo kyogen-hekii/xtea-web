@@ -180,6 +180,16 @@ Verification: switch **10/10** at one worker; whole admission spec **39/39** in 
 
 Without the fix the new assertion got 200. Both direct files passed 64/64, and `npm run check` passed.
 
+### Gate #8: SubList template admission
+
+The unchanged `application-interpreter-templates.test.ts` case passed with the `RuleExecution` source from `0b3b8ef3`, `fe3c6a9f`, `cc5c0bf7` and `77064bd3`; `714ec241` was the first bad revision. Round 4 admitted compiled bindings based on editing mode alone. The refusal probe sets that mode without initializing a row or a VM. Compiling the template then attempts a guest entry with the initial deadline of zero. The interrupt is immediate; no elapsed script budget or cooperative yield is involved.
+
+| Change | Consumers / invariant | Tests |
+| --- | --- | --- |
+| Admit editing templates only for detail scopes registered by the borrowed XF110 SubList row initializer. | Retains the scalar fast path for initialized SubList rows. Other editing scopes decline templates before touching the VM; no budget, SQL, authorization, or scheduler changes. | Unchanged template refusal/object-literal oracle and borrowed-batch coverage; storage application and server runtime consumer lanes. |
+
+Verification (`--maxWorkers=2`): **49/49** focused tests; all **312** storage application files passed (**15,774 passed, 4 expected failures**); all **18** server runtime files passed (**368 passed, 3 skipped**). `npm run check` and `git diff --check` passed. No Playwright or gate run. Logs: `.orchestration/s12m-template/`.
+
 ## Gate #7 follow-up: whole-set wait budget (user decision 2026-11-28)
 
 Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes, `batch-list.spec.ts:148` timed out again: under four workers, with `batch-grouping` and `argument-contracts` running at the same time, Read All took 4.8 s and Enter Edit did not finish within 5 s. Run alone, the same replies take about 3.0 s and 3.2 s, against 2.35 s and 2.4 s on the legacy host. The remaining 1.3x per-row cost of whole-set BR/AR/BU work is a known follow-up after M1.

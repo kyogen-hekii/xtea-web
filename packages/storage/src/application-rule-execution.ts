@@ -746,6 +746,7 @@ export class RuleExecution {
   }
   private retainedReadScopes?: Map<string, number>;
   private batchReadScopes = new Map<string, number>();
+  private readonly borrowedBatchReadScopes = new WeakSet<RecordValues>();
   private sharedLoaded = false;
   /** A manually run rule may have installed observable guest getters/prototypes,
    * even when the applied function itself contains no rules. */
@@ -2180,6 +2181,9 @@ export class RuleExecution {
       (owner.type === 'XF300'
         ? !owner.details.some((detail) => detail.table === table.id)
         : owner.table !== table.id) ||
+      // Editing mode alone does not establish a borrowed detail row or its
+      // initialized rule budget. Keep other edit bindings on the ordinary path.
+      (this.batchEditing && !this.borrowedBatchReadScopes.has(scope)) ||
       this.batchFieldScopes.has(scope) ||
       this.retainedReadScopes ||
       Object.values(entries).some(
@@ -2370,6 +2374,7 @@ export class RuleExecution {
   /** SubList requests reread selected rows, but reuse each row's editing fields for
    * this function's lifetime, independently of the main-list binding namespace. */
   initializeBatchRead(table: ModelTable, values: RecordValues, scope: RecordValues) {
+    if (this.borrowedList?.sublist) this.borrowedBatchReadScopes.add(scope);
     const key = this.readScopeKey(table, values);
     if (key !== undefined) {
       const retained = this.batchReadScopes.get(key);
