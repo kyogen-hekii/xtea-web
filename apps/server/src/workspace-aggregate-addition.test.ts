@@ -14,6 +14,7 @@ import { reportTransactionFixture } from '../../../tests/fixtures/report-transac
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
 import type { WorkspaceExecution } from '../../../packages/storage/src/application-workspace-execution';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
+import { WorkspaceImage } from '../../../packages/storage/src/sqlite-workspace-image';
 import { setupOwner, createStrongCredential } from './owner-credentials';
 import { ProjectUsers } from './project-users';
 import { RuntimeSessions } from './runtime-auth';
@@ -38,6 +39,7 @@ test.each([
   ['conflict', 'owner'],
   ['conflict', 'runtime'],
   ['conflict-delete', 'owner'],
+  ['conflict-delete-release-fault', 'owner'],
   ['epoch', 'owner'],
   ['epoch', 'runtime'],
   ['timer', 'owner'],
@@ -195,9 +197,13 @@ test.each([
       const postCommit = action === 'post-commit-cancel';
       const attachedCancel =
         scanCancel || action === 'script-wait-cancel' || promptCancel || postCommit;
-      const cancelConflict = action === 'conflict-delete';
+      const releaseFault = action === 'conflict-delete-release-fault';
+      const cancelConflict = action === 'conflict-delete' || releaseFault;
       const conflict = action === 'conflict' || cancelConflict;
-      const probe = cancelConflict ? newFunction('READ_PENDING', f.dictionary, 'XF000') : undefined;
+      const probe =
+        action === 'conflict-delete'
+          ? newFunction('READ_PENDING', f.dictionary, 'XF000')
+          : undefined;
       if (probe) {
         probe.scripts = [
           {
@@ -987,15 +993,48 @@ test.each([
         if (cancelConflict) {
           const sessionId = opened.headers.get('x-xtea-session-id');
           expect(sessionId).toBeTruthy();
-          const retired = await app.request(base + 'runs/' + child.id, {
-            method: 'DELETE',
-            headers,
-            body: '{}',
+          const scope = WorkspaceImage.prototype.scope;
+          const missingSavepoint = 'missing_conflict_savepoint';
+          let failedRelease = false;
+          const release = releaseFault
+            ? vi.spyOn(WorkspaceImage.prototype, 'scope').mockImplementation(function (
+                this: WorkspaceImage,
+                operation,
+                name,
+              ) {
+                if (!failedRelease && operation === 'release') {
+                  failedRelease = true;
+                  // Run the real SQLite RELEASE against a nonexistent savepoint.
+                  return scope.call(this, operation, missingSavepoint);
+                }
+                return scope.call(this, operation, name);
+              })
+            : undefined;
+          let retiredState;
+          try {
+            const retired = await app.request(base + 'runs/' + child.id, {
+              method: 'DELETE',
+              headers,
+              body: '{}',
+            });
+            expect(retired.status, await retired.clone().text()).toBe(200);
+            retiredState = await retired.json();
+          } finally {
+            release?.mockRestore();
+          }
+          if (releaseFault) expect(failedRelease).toBe(true);
+          expect(retiredState).toMatchObject({
+            status: releaseFault ? 'failed' : 'cancelled',
+            commits: 0,
           });
-          expect(retired.status, await retired.clone().text()).toBe(200);
-          const retiredState = await retired.json();
-          expect(retiredState).toMatchObject({ status: 'cancelled', commits: 0 });
           expect(retiredState.checkpointConflict).toBeUndefined();
+          if (releaseFault) {
+            expect(retiredState.error).toContain('no such savepoint: scope_' + missingSavepoint);
+            expect(retiredState.result).toBeUndefined();
+            expect(receipts()).toEqual(before);
+            expect(rows()).toEqual([{ DESCRIPTION: 'peer' }]);
+            return;
+          }
           const finished = await operation({ action: 'finish', executionId: child.id });
           expect(finished.status, await finished.clone().text()).toBe(200);
           expect(await finished.json()).toMatchObject({ draft });
@@ -1135,9 +1174,15 @@ test.each([
         expect(receipts()).toHaveLength(before.length + 2);
       }
     } finally {
-      await store.closeExecutions();
-      sessions.closeRecovery();
-      rm(root, { recursive: true, force: true });
+      try {
+        const closing = store.closeExecutions();
+        if (action === 'conflict-delete-release-fault')
+          await expect(closing).rejects.toThrow('disposal failed');
+        else await closing;
+      } finally {
+        sessions.closeRecovery();
+        rm(root, { recursive: true, force: true });
+      }
     }
   },
   20000,

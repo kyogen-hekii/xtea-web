@@ -177,6 +177,18 @@ Gate #8 on `5e332df4` exposed the status regression from `0d0d1310`. The coordin
 
 Ran all **333** requested unit files with `--maxWorkers=2`: **16,200 passed, 1 failed, 3 skipped**. The one failure, `application-interpreter-templates.test.ts` (trusted expression object-literal control), produced the same VM budget error on an isolated rerun and on `9cfb0f13`; left out of scope. On the final code all three lifecycle files passed (**107 passed, 1 skipped**), including the unchanged Session recovery oracle, Evaluator/record CALL/inline and scope-fault controls. `npm run check` and `git diff --check` passed. No Playwright or gate run. Logs: `.orchestration/s12m-fix6-g8/`.
 
+## Round 13: classify by completed retirement scope work
+
+| Change | Direct consumers | Evidence |
+| --- | --- | --- |
+| Mark scope completion once, after all required unwinding and intermediate borrow returns | Coordinator, cancelled inline/report/record slices, parked conflict DELETE and Session recovery | `application-transaction-coordinator`, `application-borrowed-batch`, `runtime-execution-real`, `workspace-aggregate-addition`, unchanged `runtime-session-recovery` disposal oracle |
+
+Review r13 of `7e310343`: classify by progress, not the failing operation. The coordinator marks retirement scope work complete only after all required scope cleanup and intermediate returns, at the boundary before final root disposal. A failed return to an enclosing scope or attached lender is incomplete. RV-21 still releases scopes without rollback on ordinary conflict DELETE; a real SQLite RELEASE fault now reaches the terminal `failed` response instead of being masked by cancellation or escaping the request. The parked VM still receives only the retirement interrupt, not a guest-visible SQL error.
+
+Fault controls cover the nested Evaluator → XF110 borrow return (lost pending image, intact durable rows/receipts, no guest catch/finally), an actual SQLite missing-savepoint RELEASE on conflict DELETE, and the unchanged `RV-I05-1102A-04` post-abandonment disposal diagnostic. The successful conflict DELETE and same-Session verification remain unchanged.
+
+With `--maxWorkers=1`, the eight suites finished with **578 passed, 2 expected failures, 1 skipped**, counting the final coordinator and workspace aggregate suites in place of their initial runs. `npm run check` and `git diff --check` passed. No Playwright or gate run. Logs: `.orchestration/s12m-fix6-r13/`.
+
 ## Round 8: abandon before owner cleanup
 
 | Change | Direct consumer | Evidence |

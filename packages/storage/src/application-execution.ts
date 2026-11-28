@@ -1108,7 +1108,7 @@ export class BorrowedXf000Execution {
   >();
   #failure?: Error;
   #cleanupFailure?: Error;
-  #scopeAbandonmentFailure?: Error;
+  #incompleteRetirementFailure?: Error;
   #operations = 0;
   #diagnostics: string[] = [];
   #logs: string[] = [];
@@ -1590,6 +1590,10 @@ export class BorrowedXf000Execution {
     this.#parked = undefined;
     try {
       this.#retireCheckpointFrame(parked.frame);
+    } catch (error) {
+      // The host cancel can recognize this retirement failure and use the
+      // terminal execution outcome. Other timer disposal errors still reject.
+      throw this.#cleanupFailure ?? error;
     } finally {
       parked.continuation.reject(retireBorrowedWait);
     }
@@ -1639,8 +1643,8 @@ export class BorrowedXf000Execution {
     return this.#cleanupFailure;
   }
 
-  get scopeAbandonmentFailure() {
-    return this.#scopeAbandonmentFailure;
+  get incompleteRetirementFailure() {
+    return this.#incompleteRetirementFailure;
   }
 
   #authorize(phase: 'dispatch' | 'commit', functionId: string) {
@@ -1875,9 +1879,7 @@ export class BorrowedXf000Execution {
   ) {
     if (result.kind === 'returned' || (result.kind === 'refused' && result.reason === 'stale'))
       return;
-    const error = this.#retirementFailure(result);
-    if ('scopeAbandonmentFault' in result) this.#scopeAbandonmentFailure ??= error;
-    throw error;
+    throw this.#retirementFailure(result);
   }
 
   #failFrame(frame: BorrowedFrame, error: Error) {
@@ -2202,6 +2204,8 @@ export class BorrowedXf000Execution {
   #retirementFailure(result: TransactionFault | { kind: string; reason?: string }) {
     const error = this.#outcomeError('return', result);
     this.#cleanupFailure ??= error;
+    if (!('retirementScopesCompleted' in result && result.retirementScopesCompleted))
+      this.#incompleteRetirementFailure ??= error;
     return error;
   }
 

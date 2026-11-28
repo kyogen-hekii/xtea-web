@@ -633,9 +633,14 @@ test.each(['read', 'edit'] as const)(
   30000,
 );
 
-test.each(['inline', 'evaluator', 'record CALL'] as const)(
-  'S12m DELETE during %s XF110 slice abandons only the cancelled Session work',
-  async (mode) => {
+test.each([
+  ['inline', false],
+  ['evaluator', false],
+  ['record CALL', false],
+  ['evaluator', true],
+] as const)(
+  'S12m DELETE during %s XF110 slice (returnBorrow fault: %s)',
+  async (mode, returnFault) => {
     const root = scratch();
     const store = new ProjectStore(root);
     const f = batchFixture('InlineSlice');
@@ -775,6 +780,10 @@ test.each(['inline', 'evaluator', 'record CALL'] as const)(
                 values: {},
               };
       const run = `${base}/runs/${state.id}`;
+      const { port } = store.sessionWorkspaces.lookup(session.id)!;
+      const injected = new Error('injected nested returnBorrow fault');
+      const release = vi.spyOn(port, 'returnBorrow');
+      let faultInjected = false;
       let cancel: Promise<Response> | undefined;
       const original = RuleExecution.prototype.evaluateAsync;
       const evaluate = vi
@@ -783,10 +792,16 @@ test.each(['inline', 'evaluator', 'record CALL'] as const)(
           const result = await original.apply(this, args);
           // In the record CALL lane the child writes in AR. Let its rule finish
           // before issuing DELETE; the following slice must still abandon it.
-          if (!cancel && args[1].id === child.id && args[3] === 'AR' && args[4] === 'AR()')
+          if (!cancel && args[1].id === child.id && args[3] === 'AR' && args[4] === 'AR()') {
+            if (returnFault)
+              release.mockImplementationOnce(() => {
+                faultInjected = true;
+                return { kind: 'failed', cause: injected };
+              });
             cancel = setImmediate().then(() =>
               app.request(run, { method: 'DELETE', headers, body: '{}' }),
             );
+          }
           return result;
         });
       try {
@@ -807,19 +822,26 @@ test.each(['inline', 'evaluator', 'record CALL'] as const)(
         ).toBeDefined();
         const stopped = (await cancel)!;
         expect(stopped.status).toBe(200);
-        expect(reply).toMatchObject({ status: 'cancelled', commits: 0 });
+        expect(reply).toMatchObject({ status: returnFault ? 'failed' : 'cancelled', commits: 0 });
+        if (returnFault) {
+          expect(faultInjected).toBe(true);
+          expect(reply.error).toContain(injected.message);
+        }
         expect(await stopped.json()).toEqual(reply);
         expect(reply.pending).toBeUndefined();
         expect(reply.result).toBeUndefined();
         expect(reply.logs.join('\n')).not.toMatch(/guest catch|guest finally/);
       } finally {
         evaluate.mockRestore();
+        release.mockRestore();
       }
       expect(receipts()).toEqual(before);
       expect(rows(db)).toEqual([{ COUNT: 1 }, { COUNT: 2 }]);
-      expect(liveRows()).toEqual([{ COUNT: 11 }, { COUNT: 2 }]);
+      expect(liveRows()).toEqual([{ COUNT: returnFault ? 1 : 11 }, { COUNT: 2 }]);
     } finally {
-      await store.closeExecutions();
+      const closing = store.closeExecutions();
+      if (returnFault) await expect(closing).rejects.toThrow('disposal failed');
+      else await closing;
       rmSync(root, { recursive: true, force: true });
     }
   },
