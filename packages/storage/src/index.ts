@@ -3173,8 +3173,15 @@ export class ProjectStore {
   ) {
     return this.execution(id, executionId, client).query(stepId, query);
   }
-  cancelExecution(id: string, executionId: string, client?: string) {
-    return this.execution(id, executionId, client).cancel();
+  cancelExecution(id: string, executionId: string, client: string = this.localClient) {
+    const execution = this.execution(id, executionId, client);
+    const parent = this.workspaceAggregates.get(client + ':' + id);
+    if (!(execution instanceof WorkspaceExecution) || !parent?.owner.ownsAddition(execution))
+      return execution.cancel();
+    return execution.cancel().then(async (state) => {
+      if (state.status === 'cancelled') await parent.releaseCancelledChild(execution);
+      return state;
+    });
   }
   stopTimer(id: string, executionId: string, generation: number, client?: string) {
     return this.execution(id, executionId, client).stopTimer(generation);
@@ -3832,6 +3839,7 @@ export class ProjectStore {
         Extract<ReturnType<typeof openSyncAggregateOwner>, { kind: 'read' }>['value']['add']
       >;
       child: () => WorkspaceExecution | undefined;
+      releaseCancelledChild: (execution: WorkspaceExecution) => Promise<void>;
       expiry: ReturnType<typeof setTimeout>;
       document: ModelDocument;
       fn: ModelDocument['functions'][number];
@@ -4100,6 +4108,18 @@ export class ProjectStore {
         reserved: () => reserved || additionReserved,
         perform,
         child: () => child,
+        releaseCancelledChild: async (execution: WorkspaceExecution) => {
+          // The child has returned its borrow, but the parent still needs to
+          // restore/park its frame. Wait for that before acknowledging DELETE.
+          await result.value.drainAddition();
+          if (
+            this.workspaceAggregates.get(key)?.frameId === frameId &&
+            !result.value.additionActive() &&
+            result.value.ownsAddition(execution) &&
+            additionReserved
+          )
+            release();
+        },
         add: async (input: AggregateAdditionInput, attempt: string) => {
           if (
             reserved ||

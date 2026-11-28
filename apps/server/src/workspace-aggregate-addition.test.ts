@@ -31,6 +31,7 @@ test.each([
   ['script-wait-cancel', 'owner'],
   ['prompt-wait-cancel', 'owner'],
   ['post-commit-cancel', 'owner'],
+  ['cancel-to-successor', 'owner'],
   ['prompt', 'owner'],
   ['prompt', 'runtime'],
   ['list', 'owner'],
@@ -194,7 +195,11 @@ test.each([
       const scanCancel = action === 'scan-yield-cancel' || action === 'scan-wait-cancel';
       const postCommit = action === 'post-commit-cancel';
       const attachedCancel =
-        scanCancel || action === 'script-wait-cancel' || promptCancel || postCommit;
+        scanCancel ||
+        action === 'script-wait-cancel' ||
+        promptCancel ||
+        postCommit ||
+        action === 'cancel-to-successor';
       const cancelConflict = action === 'conflict-delete';
       const conflict = action === 'conflict' || cancelConflict;
       const probe = cancelConflict ? newFunction('READ_PENDING', f.dictionary, 'XF000') : undefined;
@@ -615,6 +620,22 @@ test.each([
         ];
         expect(lookupRows()).toEqual(initial);
         expect(receipts()).toEqual(childReceipts);
+        if (action === 'cancel-to-successor') {
+          // Like the switch UI, do not send a row-add finish or close first.
+          const successor = await send(f.child.id + '/start', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: { MODE: 'parent' },
+          });
+          expect(successor.status, await successor.clone().text()).toBe(200);
+          expect(successor.headers.get('x-xtea-session-id')).toBe(
+            opened.headers.get('x-xtea-session-id'),
+          );
+          expect(await successor.json()).toMatchObject({ status: 'completed', commits: 0 });
+          expect(receipts()).toEqual(childReceipts);
+          expect(lookupRows()).toEqual(initial);
+          return;
+        }
         const finished = await operation({ action: 'finish', executionId: child.id });
         expect(finished.status, await finished.clone().text()).toBe(200);
         expect(await finished.json()).toMatchObject({ draft });
