@@ -157,6 +157,7 @@ import {
   runRuleSteps,
   runRuleStepsAsync,
   scanSlice,
+  scanSlices,
   type RuleSteps,
 } from './application-rule-steps';
 import { aggregateRowAddition, type AggregateRowAddition } from './application-row-addition';
@@ -1110,10 +1111,13 @@ export function applicationBatchRows(
   rules: RuleExecution,
   retainedRows: AppRecord[] = [],
   ending?: SyncReadEnding,
+  resumeScan?: () => void,
 ): Promise<AppRecord[]> {
   return runRuleStepsAsync(
     rules,
-    batchReadSteps(db, functionId, offers, rules, retainedRows, ending),
+    batchReadSteps(db, functionId, offers, rules, retainedRows, ending, !!resumeScan),
+    undefined,
+    resumeScan,
   );
 }
 
@@ -1124,6 +1128,7 @@ function* batchReadSteps(
   rules: RuleExecution,
   retainedRows: AppRecord[],
   ending?: SyncReadEnding,
+  cooperative = false,
 ): RuleSteps<AppRecord[]> {
   const { document, table, fn } = rules.listReadView(db, (view) => context(view, functionId));
   if (fn.type !== 'XF110') fail('一括編集の機能を指定してください。');
@@ -1131,7 +1136,12 @@ function* batchReadSteps(
   assertMainWrite(db, document.id, table, 'XF110');
   assertBatchDetailPhases(table, fn, 'AR,BU');
   const rows: AppRecord[] = [];
+  const slice = scanSlices(cooperative);
   for (const offer of offers) {
+    if (slice.due()) {
+      yield scanSlice;
+      slice.reset();
+    }
     let item: AppRecord;
     try {
       item = rules.listReadView(db, (view) =>
@@ -1583,7 +1593,10 @@ function captureBorrowedListRows(
   }
 }
 
-type ListReaderQuery = RuntimeQuery & { borrowedCursor?: BorrowedListCursor };
+type ListReaderQuery = RuntimeQuery & {
+  borrowedCursor?: BorrowedListCursor;
+  cooperativeScan?: boolean;
+};
 
 /** 6a private adapter. The same list phases run, but SQL is scoped to each
  * synchronous use-right and can resume on a replacement connection. */
@@ -1592,10 +1605,19 @@ export function applicationBorrowedListAsync(
   query: Omit<RuntimeQuery, 'readSnapshot'>,
   rules: RuleExecution,
   borrowedCursor: BorrowedListCursor,
+  resumeScan?: () => void,
 ): Promise<AppPage> {
   return runRuleStepsAsync(
     rules,
-    applicationListSteps(undefined, functionId, { ...query, borrowedCursor }, rules, true),
+    applicationListSteps(
+      undefined,
+      functionId,
+      { ...query, borrowedCursor, cooperativeScan: !!resumeScan },
+      rules,
+      true,
+    ),
+    undefined,
+    resumeScan,
   );
 }
 
@@ -1707,7 +1729,6 @@ function* listRecordSteps(
     scope: RecordValues;
     image?: BorrowedListCursor;
     freeze?: boolean;
-    cooperative?: true;
   },
   nativeAggregateRead?: { scope: RecordValues; onReferenceFault: (error: RuleScriptError) => void },
 ): RuleSteps<AppPage> {
@@ -1930,14 +1951,14 @@ function* listRecordSteps(
   let lastReadRecord: AppRecord | undefined;
   let lastLiveScope: RecordValues | undefined;
   let closedAggregateReadScope: RecordValues | undefined;
-  // Only the private workspace XF300 lane opts in: its source has been detached
-  // from the SQLite iterator and its active borrow owns the unpublished image.
-  let sliceStarted = nativeHeaderRead?.cooperative ? performance.now() : undefined;
-  // Each rule has its own CPU/API budget. Human input waits must not consume a wall-clock query budget.
+  // Cooperative callers own the unpublished image and never hold a live
+  // SQLite iterator here. Legacy/file-backed callers do not opt in.
+  // Each rule has its own CPU/API budget; input waits must not consume it.
+  const slice = scanSlices(frozen === true && query.cooperativeScan === true);
   for (const row of sourceRows) {
-    if (sliceStarted !== undefined && performance.now() - sliceStarted >= 40) {
+    if (slice.due()) {
       yield scanSlice;
-      sliceStarted = performance.now();
+      slice.reset();
     }
     readCount++;
     if (
@@ -5533,7 +5554,7 @@ export class HeaderInvocation {
           document,
           table,
           scoped,
-          { ...readQuery, offset: fromRow },
+          { ...readQuery, offset: fromRow, cooperativeScan: !!this.native?.resumeScan },
           condition,
           this.headerValues,
           false,
@@ -5547,7 +5568,6 @@ export class HeaderInvocation {
             scope,
             freeze: !!this.native,
             image: this.native && pagedRead ? image : undefined,
-            cooperative: this.native?.resumeScan && true,
           },
         ),
         undefined,

@@ -136,6 +136,31 @@ Verification: **4/4** focused cases and **418/418** in eight direct unit files (
 
 On `cc5c0bf7`, the conflict DELETE test read `seed` instead of the child's pending update from the same Session. With the fix, all **276** tests in four direct files and all **8** selected root conflict/W6 tests passed (`--maxWorkers=2`). No ordinary guard events; only the existing deliberate Session TableOperator and retained CHECK child refusals. `npm run check` and `git diff --check` passed. No Playwright or gate run.
 
+## Round 4 — retained-list latency under contention
+
+The gate #7 failure and coordinator's six-spec run are distinct. The latter used the approved 15 s budget (`1dc2a000`): **404/405**, Read All **3.114 s**, Enter Edit **23.265 s**. Matching the failing reply's wall-clock interval to `e2e-final-contention.json` shows overlapping XF290 argument, XF310 key-input and XF110 grouping tests, but **no header-tabs RV01 test**. An instrumented same-six repeat did not reproduce the 23 s reply (404/405 again, this time a 5 s grouped UPDATE display timeout). The three whole-set server requests were 4.68/4.83/4.21 s in request order, and their request callbacks registered one HTTP turn each, not hundreds of `Immediate` turns. Retained promise continuations inherit the original start's async context, so the hook's uncorrected per-request 'behind' time was not reliable; it included the reply's own work. The old browser trace cannot break the 23.265 s into CPU, runnable wait and network admission. A matched single-worker async-hooks run, correlating the retained context back to the live reply, measured baseline Enter Edit at 3.792 s in **one HTTP turn, zero Immediate turns**, with no measured time attributed to competing request callbacks. Patched Enter Edit took 3.020 s with 64 `Immediate` turns; patched Read All took 3.427 s with 68. Those turns are row-budget yields, not per-rule yields. This rules out a macrotask on each `callGuestAsync` in the measured workload; no VM trampoline change.
+
+| Change | Consumers / invariant | Tests |
+| --- | --- | --- |
+| Share XF300's row-boundary slice budget with the workspace XF100/XF110 Main and XF110 Enter Edit loops. Do not yield between individual rule steps. | Detached Main source and already selected SubList targets only; no legacy file transaction or live SQL iterator at the yield. Retain the same active borrow and check cancel, authority and view before continuing. | XF110 Read All/Enter Edit active-turn and cancel regressions; XF300 RV01 and root/attached cancellation; batch-list, batch-grouping and related retained list consumers. |
+| Reuse compiled scalar binding/reset code in XF110 SubList; keep actual row/state evaluation and the same fresh definition objects. | BU/AR ordering, detail cell identity, reference fields, binary fallbacks, grouping and validation. No proof shared across guest entry or across a slice. | Borrowed-batch, batch-navigation/grouping/update and runtime wire tests; traced batch-list before/after. |
+
+With the patch, the same six specs at four workers passed **405/405** in 14.8 min. Server handler time for the 251-row Read All/Enter Edit/re-entry was **6.237/5.504/4.942 s** (all below 8 s); the coordinator's original 3.114/23.265 s were browser trace times, not handler-only. The new Read All was slower than the original sample and the instrumented repeat under their different overlap schedules. In the RV01 windows, the longest overlapping non-header case was 13.01/12.40 s (vs. 13.69/13.69 s in the instrumented repeat). The date-save CHECK-list case took 12.40 s vs. 13.69 s in that repeat and 32.59 s in the pre-round-3 stall repro. There was no timeout or comparable stall window; 37/38 auth requests finished inside >1 s replies in the two RV01 windows, with max auth handler times of 92/99 ms. Handler times exclude any queue before the HTTP handler starts.
+
+Single worker, three browser traces per case (seconds, in run order):
+
+| Action | Repeats | Median |
+| --- | --- | ---: |
+| Batch Read All | 4.723, 2.894, 2.796 | 2.894 |
+| Batch Enter Edit | 2.317, 2.299, 2.295 | 2.299 |
+| Batch re-entry | 2.582, 2.226, 2.145 | 2.226 |
+| RV01 non-first: first / continue / remainder | 3.206/3.061/1.257; 3.126/3.000/1.263; 3.060/3.008/1.266 | 3.126 / 3.008 / 1.263 |
+| RV01 disabled-first: first / continue / remainder | 3.455/3.069/1.256; 3.180/3.060/1.283; 3.290/3.021/1.322 | 3.290 / 3.060 / 1.283 |
+
+The median single-worker batch times did not regress against the earlier ~3.0/3.2 s reference, although the first Read All was slower. The XF300 scans retained the ordered row trace. Build and all **9/9** traced executions passed, followed by **361/361** direct units (`--maxWorkers=2`). No existing test assertion or timeout was changed by this patch.
+
+The four-worker 63-spec sweep passed **1,018/1,019**. The sole failure was `s12-runtime-admission.spec.ts:210` (restored aggregate child switch): child DELETE returned 200, then successor start returned 409, so the `Successor wait` dialog never appeared. A bounded three-repeat follow-up reproduced the same missing-successor failure twice on both the patch and baseline `1dc2a000`; each also had one auth-store contention failure. This pre-existing switch failure was left out of scope. The batch case and both RV01 variants passed in the sweep. Recorded no owner-close guard events in the main verification lanes. `npm run check` and `git diff --check` passed; no full gate run. Logs/traces: `.orchestration/s12m-r4/`.
+
 ## Gate #7 follow-up: whole-set wait budget (user decision 2026-11-28)
 
 Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes, `batch-list.spec.ts:148` timed out again: under four workers, with `batch-grouping` and `argument-contracts` running at the same time, Read All took 4.8 s and Enter Edit did not finish within 5 s. Run alone, the same replies take about 3.0 s and 3.2 s, against 2.35 s and 2.4 s on the legacy host. The remaining 1.3x per-row cost of whole-set BR/AR/BU work is a known follow-up after M1.

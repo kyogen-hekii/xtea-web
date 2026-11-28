@@ -5391,6 +5391,9 @@ export class BorrowedXf000Execution {
             },
             rules,
             cursor,
+            this.#options.workspace
+              ? () => this.#resumeCooperativeWork(() => withView(() => {}))
+              : undefined,
           );
           if (!read.hasMore) clearCursor();
           if (
@@ -6217,13 +6220,23 @@ export class BorrowedXf000Execution {
       grouping.assertKeys(selected);
       grouping.prepare(rules);
       nav.enter(
-        await applicationBatchRows(db, fn.id, selected, rules, [], {
-          onFault: error,
-          missing: (text) =>
-            rules.signalOwnerClose(receiver, { origin: 'native-catch', error: new Error(text) }),
-          isClosed: sublistCancelled,
-          isClosing: sublistCancelled,
-        }),
+        await applicationBatchRows(
+          db,
+          fn.id,
+          selected,
+          rules,
+          [],
+          {
+            onFault: error,
+            missing: (text) =>
+              rules.signalOwnerClose(receiver, { origin: 'native-catch', error: new Error(text) }),
+            isClosed: sublistCancelled,
+            isClosing: sublistCancelled,
+          },
+          this.#options.workspace
+            ? () => this.#resumeCooperativeWork(() => withView(assertTransactionCheckpointAllowed))
+            : undefined,
+        ),
         (row, sources) => rules.markDetailInputs(row.values, sources),
       );
       if (sublistCancelled()) return finish();

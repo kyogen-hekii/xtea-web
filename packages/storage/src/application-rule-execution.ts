@@ -2175,7 +2175,6 @@ export class RuleExecution {
       (owner.type === 'XF300'
         ? !owner.details.some((detail) => detail.table === table.id)
         : owner.table !== table.id) ||
-      this.batchEditing ||
       this.batchFieldScopes.has(scope) ||
       this.retainedReadScopes ||
       Object.values(entries).some(
@@ -2189,7 +2188,13 @@ export class RuleExecution {
       )
     )
       return false;
-    const key = JSON.stringify([table.id, Object.keys(entries), fromRead, denied]);
+    const key = JSON.stringify([
+      table.id,
+      Object.keys(entries),
+      fromRead,
+      denied,
+      this.batchEditing,
+    ]);
     let fn = this.listBindingTemplates.get(key);
     const metadata = JSON.stringify(
       Object.entries(entries).map(([source, entry]) => [
@@ -2223,7 +2228,7 @@ export class RuleExecution {
         })
         .join(',');
       fn = this.compileTrusted(`(()=>{
-        __setDeniedFieldBindings({}); __activate(__args[0],{${literal}},false,false);
+        __setDeniedFieldBindings({}); __activate(__args[0],{${literal}},${this.batchEditing},false);
         __setDeniedFieldBindings(${JSON.stringify(denied)});
       })()`);
       this.listBindingTemplates.set(key, fn);
@@ -2365,9 +2370,11 @@ export class RuleExecution {
     this.initialize(table, values, scope, values);
     // XF110_SubList:1251–1258,6608–6614 resets choices/editability before BU,
     // then snapshots physical values. Keep object references and custom properties.
-    this.serialize(`for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
-      cell.setEditable(true); cell.valueList=null;
-    }`).dispose();
+    this.trustedExpression`(()=>{
+      for (const cell of Object.values(__scopes[${this.id(scope)}] ?? {})) {
+        cell.setEditable(true); cell.valueList=null;
+      }
+    })()`.dispose();
   }
 
   /** Retire heavy guest indexes, not the row-keyed host state contract. Offered

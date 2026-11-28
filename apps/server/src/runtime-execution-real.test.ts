@@ -558,6 +558,80 @@ test.each([
   30000,
 );
 
+test.each(['read', 'edit'] as const)(
+  'S12m XF110 %s yields without returning its borrow and observes host cancellation',
+  async (mode) => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const f = batchFixture('SlicedBatch');
+    f.seed.scripts[0]!.text = f.seed.scripts[0]!.text.replace('i<=3;', 'i<=48;');
+    const id = store.create({ name: 'Sliced batch' }).id;
+    const launch = (fn: string) =>
+      store.startExecution(
+        id,
+        fn,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+    try {
+      createApp(store, ['http://localhost']);
+      store.saveApplication(id, 0, f.definition);
+      store.applyApplication(id, 1, f.document.id);
+      expect(await launch(f.seed.id)).toMatchObject({ status: 'completed' });
+      let state = await launch(f.batch.id);
+      const query = { offset: 0, readAll: true };
+      const reply = (input: object) =>
+        store.replyExecution(
+          id,
+          state.id,
+          executionReplySchema.parse({ stepId: state.pending!.stepId, values: {}, ...input }),
+          'owner',
+        );
+      const readAll = { action: 'batchQuery', query };
+      let input: object = readAll;
+      if (mode === 'edit') {
+        state = await reply(readAll);
+        const dialog = state.pending?.dialog;
+        if (dialog?.kind !== 'batch') throw new Error(state.error ?? 'Missing batch offer');
+        expect(dialog.page?.records).toHaveLength(48);
+        input = {
+          action: 'batchButton',
+          source: dialog.buttons.find((button) => button.action === 'NEXT')!.id,
+          selections: dialog.page!.records.map(({ key, revision }) => ({ key, revision })),
+        };
+      }
+      const original = RuleExecution.prototype.evaluateAsync;
+      let stop: Promise<unknown> | undefined;
+      const evaluate = vi
+        .spyOn(RuleExecution.prototype, 'evaluateAsync')
+        .mockImplementation(function (this: RuleExecution, ...args) {
+          if (!stop && args[1].id === f.batch.id && args[3] === (mode === 'edit' ? 'BU' : 'AR')) {
+            stop = setImmediate().then(() => {
+              expect(store.executionState(id, state.id, 'owner').status).toBe('running');
+              expect(() => launch(f.batch.id)).toThrow('処理の実行・入力待ち');
+              return store.cancelExecution(id, state.id, 'owner');
+            });
+          }
+          return original.apply(this, args);
+        });
+      try {
+        const stopped = await reply(input);
+        expect(stop).toBeDefined();
+        expect(await stop).toMatchObject({ status: 'cancelled', commits: 0 });
+        expect(stopped).toMatchObject({ status: 'cancelled', commits: 0 });
+        expect(stopped.pending).toBeUndefined();
+      } finally {
+        evaluate.mockRestore();
+      }
+      expect(await launch(f.batch.id)).toMatchObject({ status: 'waiting' });
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
 test('real XF110 batch listing and edit snapshots retain their complete wire shapes', async () => {
   const root = scratch();
   const store = new ProjectStore(root);

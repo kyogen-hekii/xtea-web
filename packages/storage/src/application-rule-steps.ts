@@ -4,6 +4,19 @@ import type { RuleExecution } from './application-rule-execution';
 
 /** One event sequence, driven synchronously for queries or asynchronously for retained screens. */
 export const scanSlice = Symbol('cooperative row scan boundary');
+const SCAN_SLICE_MS = 40;
+
+/** Use only at a complete row boundary with a detached input source. Cheap
+ * boundaries stay in the current synchronous generated-read phase. */
+export function scanSlices(cooperative: boolean) {
+  let deadline = cooperative ? performance.now() + SCAN_SLICE_MS : Infinity;
+  return {
+    due: () => cooperative && performance.now() >= deadline,
+    reset: () => {
+      deadline = performance.now() + SCAN_SLICE_MS;
+    },
+  };
+}
 export type RuleSteps<T> = Generator<
   Parameters<RuleExecution['evaluate']> | typeof scanSlice,
   T,
