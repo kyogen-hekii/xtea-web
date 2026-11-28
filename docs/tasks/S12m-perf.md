@@ -167,6 +167,16 @@ Gate #7 (`.scratch/gate/0b3b8ef34993.json`) passed every unit test. At 2 minutes
 
 Following the user's decision, only the three whole-set waits in that case get a 15 s expect budget: the Read All landing and the two Enter Edit landings. Page NEXT, selection, restore and every assertion keep their defaults and checks.
 
+## Round 8: abandon before owner cleanup
+
+| Change | Direct consumer | Evidence |
+| --- | --- | --- |
+| Coordinator abandons an active or parked execution segment before delivery of retirement | Nested Evaluator, XF200 button CALL, inline lists, modal waits and attached owners | Real HTTP inline/AC/CALL regressions; coordinator, workspace, report and execution unit files |
+
+On `9cfb0f13`, the real HTTP Evaluator AC and XF200 button CALL tests reproduced the loss of earlier pending Session SQL after a cancelled reply. Plain inline XF110 passed. The slice and the parked presentation now enter the same coordinator abandonment path before the retirement marker reaches any owner `finally`. The coordinator drains scopes inner-first through the current execution boundary, not through an attached execution's lender. Evaluator and projection cleanup consequently see ended scopes. Genuine abort faults still fence the workspace and surface as failures; conflict retirement still uses the non-abandoning path.
+
+The three real HTTP tests preserve earlier pending writes, roll back the cancelled writes, and assert no new offer, result, receipt or guest continuation. Coordinator tests verify active and parked LIFO cleanup, lender preservation, stale step rejection and a genuine abort fault. **597/597 direct tests** passed across 14 files with two workers. Build, `npm run check` and `git diff --check` passed. No Playwright or gate run. Evidence: `.orchestration/s12m-fix6-r8/`.
+
 ## Round 4 review P1: inline cancellation
 
 | Change | Direct consumer | Evidence |

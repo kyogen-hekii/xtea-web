@@ -1028,7 +1028,17 @@ export class WorkspaceExecution {
   ) {
     const pending = response<T>();
     this.#reply = {
-      reject: pending.reject,
+      reject: (error) => {
+        if (error === retireBorrowedWait) {
+          try {
+            this.#run.abandonPresentation(stepId);
+          } catch (cleanupError) {
+            pending.reject(cleanupError);
+            return;
+          }
+        }
+        pending.reject(error);
+      },
       send: (input) => {
         try {
           if (!aggregate && (!('cancel' in input) || !('values' in input))) return unavailable();
@@ -1253,10 +1263,14 @@ export class WorkspaceExecution {
   }
 
   #fail(error: unknown, metadata: Partial<ExecutionState> = {}) {
+    const cleanup = this.#run.disposalFailure;
     this.#terminal({
       ...metadata,
-      status: this.#cancelled ? 'cancelled' : 'failed',
-      error: this.#cancelled ?? (error instanceof Error ? error.message : String(error)),
+      status: this.#cancelled && !cleanup ? 'cancelled' : 'failed',
+      error:
+        cleanup?.message ??
+        this.#cancelled ??
+        (error instanceof Error ? error.message : String(error)),
     });
   }
 

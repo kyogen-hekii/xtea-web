@@ -832,6 +832,81 @@ test('retiring a nested wait returns the attached execution to its live parent s
   kind(tx.retire(parent), 'returned');
 });
 
+test.each(['active', 'parked'] as const)(
+  'abandoning an %s execution unwinds nested scopes inner-first without touching its lender',
+  (mode) => {
+    const { tx, port, identity } = fixture();
+    const parent = seed(tx);
+    tx.manual(parent, (view) => view.run(put('A')));
+    const trace: string[] = [];
+    const { owner: child } = kind(tx.borrow('attached', parent, true), 'owned');
+    const { scope: projection } = kind(
+      tx.openScope(child, bindings('projection', trace)),
+      'opened',
+    );
+    const evaluator = bindings('evaluator', trace);
+    const { scope: evaluation } = kind(
+      tx.openScope(child, (view, epoch) => ({
+        ...evaluator(view, epoch),
+        abortOnRetire: true,
+      })),
+      'opened',
+    );
+    tx.manual(child, (view) => view.run(put('P', 'abandoned')));
+    const { owner: leaf } = kind(tx.borrow('inline', child), 'owned');
+    const inline = bindings('inline', trace);
+    kind(
+      tx.openScope(leaf, (view, epoch) => ({ ...inline(view, epoch), abortOnRetire: true })),
+      'opened',
+    );
+    if (mode === 'parked') {
+      const wait = { stepId: 'dialog' };
+      const { retained } = kind(tx.wait(leaf, wait), 'waiting');
+      expect(tx.abandonPresentation('wrong-step')).toEqual({ kind: 'refused', reason: 'stale' });
+      kind(tx.abandonPresentation(wait.stepId), 'returned');
+      expect(tx.resume(leaf, { ...wait, epoch: retained.epoch })).toEqual({
+        kind: 'refused',
+        reason: 'stale',
+      });
+    } else kind(tx.abandonExecution(leaf), 'returned');
+    expect(trace.filter((entry) => /^(abort|finish) /.test(entry))).toEqual([
+      'abort inline',
+      'abort evaluator',
+      'finish projection',
+    ]);
+    expect(tx.scopeState(child, projection)).toBe('ended');
+    expect(tx.scopeState(child, evaluation)).toBe('ended');
+    expect(tx.abandonExecution(child)).toEqual({ kind: 'refused', reason: 'stale' });
+    expect(manual(tx, parent)).toEqual(pa);
+    expect(port.pending(identity)).toEqual(pa);
+    expect(port.committed()).toEqual(p);
+    expect(port.receipts).toHaveLength(1);
+    kind(tx.retire(parent), 'returned');
+  },
+);
+
+test('abandonment surfaces a real scope abort fault and fences the work image', () => {
+  const { tx, port, identity } = fixture();
+  const owner = seed(tx);
+  tx.manual(owner, (view) => view.run(put('A')));
+  const cause = new Error('physical savepoint cleanup failed');
+  kind(
+    tx.openScope(owner, () => ({
+      finish() {},
+      abort() {
+        throw cause;
+      },
+      abortOnRetire: true,
+    })),
+    'opened',
+  );
+  expect(kind(tx.abandonExecution(owner), 'terminal').fault).toEqual({ kind: 'failed', cause });
+  expect(tx.activeEpoch(owner)).toBeUndefined();
+  expect(port.pending(identity)).toBeUndefined();
+  expect(port.committed()).toEqual(p);
+  expect(port.receipts).toHaveLength(1);
+});
+
 test('independent operators read committed data, return one DML receipt and participate in write-target conflict checks', () => {
   const { tx, port, identity } = fixture();
   const owner = seed(tx);

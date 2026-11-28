@@ -251,6 +251,22 @@ export class ApplicationTransactionCoordinator<
 
   /** Retire the active leaf or the parked execution segment, without settling pending work. */
   retire(owner: TransactionOwner, abandoned = false) {
+    return this.#retire(owner, abandoned, false);
+  }
+
+  /** Abandon the execution that owns this leaf, not an attached execution's lender. */
+  abandonExecution(owner: TransactionOwner) {
+    return this.#retire(owner, true, true);
+  }
+
+  /** An already published presentation identifies the exact parked leaf. */
+  abandonPresentation(stepId: string) {
+    for (const [owner, turn] of this.#parked)
+      if (turn.retained?.stepId === stepId && !turn.blocked) return this.abandonExecution(owner);
+    return refuse('stale');
+  }
+
+  #retire(owner: TransactionOwner, abandoned: boolean, wholeExecution: boolean) {
     if (this.#fenced) return refuse('stale');
     const current = this.#current(owner);
     const turn = current?.turn ?? this.#parked.get(owner);
@@ -262,12 +278,13 @@ export class ApplicationTransactionCoordinator<
           this.#discardEffects(scope.effects);
         } else scope.binding.finish(view);
       };
-      const first = current
-        ? turn.frames.length - 1
-        : Math.max(
-            0,
-            turn.frames.findLastIndex((frame) => frame.retirementBoundary),
-          );
+      const first =
+        current && !wholeExecution
+          ? turn.frames.length - 1
+          : Math.max(
+              0,
+              turn.frames.findLastIndex((frame) => frame.retirementBoundary),
+            );
       if (!current && (turn.scopes.length || first > 0)) {
         // Dispose physical handles under the current right, never under the one
         // fenced by wait. This is host cleanup; no reply input or guest dispatch.

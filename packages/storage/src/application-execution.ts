@@ -1403,7 +1403,7 @@ export class BorrowedXf000Execution {
     if (!pending) return false;
     this.#removalApproval = undefined;
     try {
-      this.#returnBorrow(pending.frame, true);
+      this.#abandonExecution(pending.frame);
     } finally {
       pending.continuation.reject(retireBorrowedWait);
     }
@@ -1837,9 +1837,7 @@ export class BorrowedXf000Execution {
       const error = this.#terminal(cause);
       // Retirement is not a native catch, a failed use-right, or a rewind.
       if (frame && cause === retireBorrowedWait) {
-        const result = coordinator.retire(frame.owner, true);
-        if (result.kind !== 'returned' && !(result.kind === 'refused' && result.reason === 'stale'))
-          throw this.#retirementFailure(result);
+        this.#abandonExecution(frame);
       } else if (frame) this.#failFrame(frame, error);
       throw error;
     } finally {
@@ -1849,11 +1847,29 @@ export class BorrowedXf000Execution {
     }
   }
 
-  #resumeCooperativeWork(revalidate: () => void) {
-    // Retire the active scopes rather than faulting the Session or running a
-    // native catch/rewind. Nothing from the next slice may run before this check.
-    if (this.#options.acknowledgeCancellation?.()) throw retireBorrowedWait;
+  #resumeCooperativeWork(frame: BorrowedFrame, revalidate: () => void) {
+    if (this.#options.acknowledgeCancellation?.()) {
+      // Drain the entire cancelled execution before a callee or suspended
+      // caller runs a lexical finally. The coordinator owns physical order.
+      this.#abandonExecution(frame);
+      throw retireBorrowedWait;
+    }
     revalidate();
+  }
+
+  #abandonExecution(frame: BorrowedFrame) {
+    this.#assertAbandoned(this.#options.coordinator.abandonExecution(frame.owner));
+  }
+
+  abandonPresentation(stepId: string) {
+    this.#assertAbandoned(this.#options.coordinator.abandonPresentation(stepId));
+  }
+
+  #assertAbandoned(
+    result: ReturnType<ApplicationTransactionCoordinator<DatabaseSync>['abandonExecution']>,
+  ) {
+    if (result.kind !== 'returned' && !(result.kind === 'refused' && result.reason === 'stale'))
+      throw this.#retirementFailure(result);
   }
 
   #failFrame(frame: BorrowedFrame, error: Error) {
@@ -1907,15 +1923,8 @@ export class BorrowedXf000Execution {
       return reply;
     } catch (cause) {
       if (cause === retireBorrowedWait) {
-        // Clean up the exact parked stack before crossing the async VM
-        // boundary. An atomic Evaluator scope cannot be aborted once a host
-        // exception has unwound into rule cleanup without the use-right.
-        const retired = coordinator.retire(frame.owner, true);
-        if (
-          retired.kind !== 'returned' &&
-          !(retired.kind === 'refused' && retired.reason === 'stale')
-        )
-          throw this.#retirementFailure(retired);
+        // Private presenters can reject without the workspace presentation hook.
+        this.#abandonExecution(frame);
         throw cause;
       }
       const error = this.#terminal(cause);
@@ -2170,8 +2179,8 @@ export class BorrowedXf000Execution {
     };
   }
 
-  #returnBorrow(frame: BorrowedFrame, abandoned = false) {
-    const returned = this.#options.coordinator.retire(frame.owner, abandoned);
+  #returnBorrow(frame: BorrowedFrame) {
+    const returned = this.#options.coordinator.retire(frame.owner);
     if (returned.kind !== 'returned') throw this.#retirementFailure(returned);
   }
 
@@ -4847,7 +4856,9 @@ export class BorrowedXf000Execution {
           // Never yield with a legacy file-backed transaction or during a private fixture.
           resumeScan: this.#options.workspace
             ? () =>
-                this.#resumeCooperativeWork(() => withView((view) => this.#assertCommitView(view)))
+                this.#resumeCooperativeWork(frame, () =>
+                  withView((view) => this.#assertCommitView(view)),
+                )
             : undefined,
           onFault: (error) => {
             this.#rewind(bound); // XF300:1192–1205 helper, then the setter's rewind
@@ -5391,7 +5402,7 @@ export class BorrowedXf000Execution {
             rules,
             cursor,
             this.#options.workspace
-              ? () => this.#resumeCooperativeWork(() => withView(() => {}))
+              ? () => this.#resumeCooperativeWork(frame, () => withView(() => {}))
               : undefined,
           );
           if (!read.hasMore) clearCursor();
@@ -6233,7 +6244,10 @@ export class BorrowedXf000Execution {
             isClosing: sublistCancelled,
           },
           this.#options.workspace
-            ? () => this.#resumeCooperativeWork(() => withView(assertTransactionCheckpointAllowed))
+            ? () =>
+                this.#resumeCooperativeWork(frame, () =>
+                  withView(assertTransactionCheckpointAllowed),
+                )
             : undefined,
         ),
         (row, sources) => rules.markDetailInputs(row.values, sources),
@@ -7112,12 +7126,7 @@ export class BorrowedXf000Execution {
           } catch (error) {
             if (error === retireBorrowedWait) {
               dialogRetired = true; // Asyncify must not resume guest catch/finally.
-              const retired = coordinator.retire(frame.owner, true);
-              if (
-                retired.kind !== 'returned' &&
-                !(retired.kind === 'refused' && retired.reason === 'stale')
-              )
-                throw this.#retirementFailure(retired);
+              this.#abandonExecution(frame);
               return vm.null; // Private control ABI: force the VM interrupt before guest resumption.
             }
             if (error instanceof NativeFunctionDispatchError) {
