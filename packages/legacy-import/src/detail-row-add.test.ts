@@ -1,6 +1,11 @@
 import { expect, test } from 'vitest';
 import { applicationSchema, validateApplication } from '@xtea/model';
-import { importLegacyFiles, applicationFromLegacy, exportRuntimeRowAdditionXml } from './index';
+import {
+  importLegacyFiles,
+  applicationFromLegacy,
+  exportRuntimeRowAdditionXml,
+  exportRuntimeFunctionsXml,
+} from './index';
 
 const xml = `<System Name="row-add">
 <Table ID="H"><Field ID="ID" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table>
@@ -67,6 +72,60 @@ test('unresolved native exchange is visible without preventing independent sourc
   expect(
     imported.definition.documents[0]!.functions.find((fn) => fn.id === 'Edit')!.addRowList!.mapping,
   ).toEqual([]);
+});
+
+test('documented child nodes without an exchange survive both exports and remain editable', () => {
+  const document = read(xml.replace(/ (?:AddRowListTable|WebAddRowList\w+)="[^"]*"/g, ''))
+    .definition.documents[0]!;
+  const fn = document.functions.find((item) => item.id === 'Edit')!;
+  expect(fn.addRowList).toMatchObject({
+    table: '',
+    mapping: [],
+    columns: [{ source: 'S.CODE' }],
+    buttons: [{ action: 'ADD_SELECTED', position: 0, number: '1' }],
+  });
+  for (const exportXml of [exportRuntimeRowAdditionXml, exportRuntimeFunctionsXml]) {
+    const exported = exportXml(document);
+    expect(exported).toContain('<Nested Keep="yes">');
+    expect(
+      read(exported).definition.documents[0]!.functions.find(({ id }) => id === 'Edit')?.addRowList
+        ?.table,
+    ).toBe('');
+  }
+  fn.addRowList!.table = 'S';
+  fn.addRowList!.mapping = [{ from: 'S.CODE', to: 'D.ITEM' }];
+  const configured = read(exportRuntimeFunctionsXml(document)).definition.documents[0]!;
+  expect(configured.functions.find(({ id }) => id === 'Edit')?.addRowList?.mapping).toEqual(
+    fn.addRowList!.mapping,
+  );
+  delete fn.addRowList;
+  expect(
+    read(exportRuntimeFunctionsXml(document)).definition.documents[0]!.functions.find(
+      ({ id }) => id === 'Edit',
+    )?.addRowList,
+  ).toBeUndefined();
+});
+
+test('an unpaired Web mapping is not shifted or silently truncated', () => {
+  const malformed = xml
+    .replace('WebAddRowListFromFields="S.CODE"', 'WebAddRowListFromFields=";S.CODE"')
+    .replace('WebAddRowListToFields="D.ITEM"', 'WebAddRowListToFields="D.ITEM;D.ITEM;D.OWNER"');
+  const { definition } = read(malformed);
+  const document = definition.documents[0]!;
+  const mapping = [
+    { from: '', to: 'D.ITEM' },
+    { from: 'S.CODE', to: 'D.ITEM' },
+    { from: '', to: 'D.OWNER' },
+  ];
+  expect(document.functions.find(({ id }) => id === 'Edit')?.addRowList?.mapping).toEqual(mapping);
+  expect(validateApplication(definition)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ severity: 'error' })]),
+  );
+  expect(
+    read(exportRuntimeRowAdditionXml(document)).definition.documents[0]!.functions.find(
+      ({ id }) => id === 'Edit',
+    )?.addRowList?.mapping,
+  ).toEqual(mapping);
 });
 
 test('removing a candidate column does not attach another column’s unknown nested metadata by position', () => {

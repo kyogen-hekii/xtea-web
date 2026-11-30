@@ -8,9 +8,10 @@ import {
   type Route,
 } from './support/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { reloadSettled, settled } from './support/settle';
+import { pressFocused, reloadSettled, settled } from './support/settle';
 import { test as workspaceTest } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { newField } from '@xtea/model';
 import { timerOwner, timerServer } from './support/timer-server';
 import { loginOwner } from './support/owner-auth';
 
@@ -264,6 +265,58 @@ for (const alternate of [false, true])
     ).toBe(true);
     await dialog.getByRole('button', { name: '追加を取り消す' }).click();
   });
+
+test('candidate F keys use the final slot, restore focus, and stage the shown source row', async ({
+  page,
+}) => {
+  const { model, base } = await setup(page, false, false, undefined, ({ edit }) => {
+    edit.addRowList!.columns[0]!.source = 'NAME';
+    edit.addRowList!.buttons = [
+      { caption: 'Overwritten selection', action: 'ADD_SELECTED', number: '6', position: 0 },
+      { caption: 'Close candidates', action: 'EXIT', number: '7', position: 0 },
+      { caption: 'Accept candidate', action: 'ADD_SELECTED', number: '8', position: 1 },
+    ];
+  });
+  const opener = page.getByRole('button', { name: '候補から行を追加', exact: true });
+  const picker = page.getByRole('dialog', { name: '行追加候補', exact: true });
+  await opener.click();
+  await expect(picker.getByText('候補0', { exact: true })).toBeVisible();
+  await picker.getByRole('checkbox').first().check();
+  await pressFocused(page, 'F6');
+  await expect(picker).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await expect(picker.getByRole('button', { name: 'Accept candidate' })).toBeDisabled();
+  await picker.getByRole('checkbox').first().check();
+  await pressFocused(page, 'F8');
+  await expect(picker).toHaveCount(0);
+  await expect(
+    page.getByRole('region', { name: '明細行 1', exact: true }).getByLabel('内容'),
+  ).toHaveValue('候補0');
+  expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
+  await save(page);
+  expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(1);
+});
+
+test('unsupported virtual SQL prompt candidates are visible; external add can still stage rows', async ({
+  page,
+}) => {
+  const { model, base } = await setup(page, false, false, undefined, ({ edit, source }) => {
+    source.fields.push({ ...newField('VIRTUAL_CHOICE', 'Virtual choice'), virtual: true });
+    edit.addRowList!.filters.push({
+      source: source.id + '.VIRTUAL_CHOICE',
+      caption: 'Virtual choice',
+      options: 'PROMPT_LIST0',
+      visible: true,
+    });
+  });
+  await page.getByRole('button', { name: '候補から行を追加', exact: true }).click();
+  await expect(page.getByText(/仮想SQL、D8/)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '行追加候補', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
+  await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
+  expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
+});
 
 test('owner aggregate navigation still guards an external button bearing the runtime recovery attribute', async ({
   page,

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { runtimeTableFields } from './application-reference-table';
 import {
   callToAdd,
+  aggregateButtons,
+  additionListControls,
+  buttonDefinitions,
   PromptValidationError,
   externalAdditionRows,
   rowAdditionProblems,
@@ -146,8 +150,27 @@ export class AggregateRowAddition {
   }
   async list(input: Extract<AggregateAdditionInput, { action: 'list' }>) {
     this.idle();
-    const list = this.definition('list').addRowList;
+    const fn = this.definition('list');
+    const list = fn.addRowList;
     if (!list) throw new StorageError('行追加候補が定義されていません。', 422);
+    if (!this.value.offerId) {
+      const { document } = runtimeApplication(this.frame.db);
+      if (
+        input.button !== undefined ||
+        buttonDefinitions(document, fn).some(({ action }) => action === 'ADD_SELECTED')
+      ) {
+        const buttons = aggregateButtons(document, fn, this.frame.rules.parameterMap());
+        if (
+          !buttons.some(
+            ({ id, action, enabled }) =>
+              action === 'ADD_SELECTED' &&
+              enabled &&
+              (input.button === undefined || id === String(input.button)),
+          )
+        )
+          throw new StorageError('ADD_SELECTED ボタンは無効です。', 422);
+      }
+    }
     validateAggregateAdditionDraft(this.frame, input.draft);
     const page = await this.preview(() =>
       aggregateAdditionSourceAsync(this.frame, list, input.draft, input.query),
@@ -166,6 +189,15 @@ export class AggregateRowAddition {
     if (input.offerId !== this.value.offerId || !this.value.draft)
       throw new StorageError('行追加候補を読み直してください。', 409);
     const list = this.definition('list').addRowList!;
+    if (
+      !additionListControls(list.buttons).buttons.some(
+        ({ id, action, enabled }) =>
+          action === 'ADD_SELECTED' &&
+          enabled &&
+          (input.button === undefined || input.button === id),
+      )
+    )
+      throw new StorageError('候補の ADD_SELECTED ボタンは無効です。', 422);
     const current = (
       await this.preview(() =>
         aggregateAdditionSourceAsync(this.frame, list, this.value.draft!, this.query),
@@ -213,6 +245,10 @@ export class AggregateRowAddition {
     this.value = { draft: this.value.draft };
     return this.state();
   }
+  private assertCandidateDraft(draft: AggregateAdditionDraft) {
+    if (!isDeepStrictEqual(this.value.draft, draft))
+      throw new StorageError('候補を閉じてから見出し・明細の入力を変更してください。', 409);
+  }
   /** Resolve only a prompt actually rendered by this aggregate or its current
    * candidate offer. Neither a target function nor a delegation comes from HTTP. */
   async preparePrompt(input: Extract<AggregateAdditionInput, { action: 'prompt' }>) {
@@ -228,6 +264,7 @@ export class AggregateRowAddition {
       const list = this.definition('list').addRowList;
       if (!list || input.row !== undefined || input.filter.offerId !== this.value.offerId)
         throw new StorageError('表示された検索条件を読み直してください。', 409);
+      this.assertCandidateDraft(input.draft);
       const fields = list.filters.filter((field) => field.source === input.source);
       const field = fields[0];
       if (
@@ -264,7 +301,9 @@ export class AggregateRowAddition {
       };
       this.value = { ...this.value, draft: structuredClone(input.draft), filterDraft: values };
       this.promptCompletion = async (returned) => {
-        const mapped = promptResult(call, returned, document, target, 'non99');
+        // Candidate filters belong to XF310. Match its field prompt contract:
+        // a cancelled/unsuccessful child must not apply GET, even if it returned values.
+        const mapped = promptResult(call, returned, document, target, '00');
         const filters = { ...values };
         list.filters.forEach((field, index) => {
           if (!lockedFilter(field.options) && Object.hasOwn(mapped, field.source))
@@ -416,12 +455,15 @@ export class AggregateRowAddition {
     if (this.call && !this.call.consumed)
       throw new StorageError('前の行追加の返信を確認してください。', 409);
     const fn = this.definition();
-    const action = fn.buttons[button]?.action;
-    if (!action?.startsWith('CALL_TO_ADD'))
-      throw new StorageError('行追加の呼出ボタンがありません。', 422);
+    const { document } = runtimeApplication(this.frame.db);
+    const control = aggregateButtons(document, fn, this.frame.rules.parameterMap()).find(
+      ({ id }) => id === String(button),
+    );
+    if (!control?.enabled || !control.action.startsWith('CALL_TO_ADD'))
+      throw new StorageError('表示された有効な行追加ボタンを選んでください。', 422);
+    const action = control.action;
     validateAggregateAdditionDraft(this.frame, draft);
     const parsed = callToAdd(action);
-    const { document } = runtimeApplication(this.frame.db);
     const header = document.tables.find((t) => t.id === fn.table)!;
     const parameters: ScriptParameters = { RETURN_TO: fn.id };
     for (const pair of parsed.put) {

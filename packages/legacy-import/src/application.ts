@@ -19,6 +19,7 @@ import {
   type XmlNode,
 } from '@xtea/model';
 import { LegacyImportError } from './xml';
+import { hasRowAdditionAttributes, rowAdditionAttributes } from './row-addition-attributes';
 
 const child = (node: XmlNode | undefined, name: string) =>
   node?.children.filter((item) => item.name === name) ?? [];
@@ -381,31 +382,17 @@ export function applicationFromLegacy(
             table:
               node?.attributes.PrimaryTable || node?.attributes.HeaderTable || fn.tableIds[0] || '',
             headerKeys: list(node?.attributes.HeaderKeyFields),
-            ...(fn.type === 'XF310' && node.attributes.AddRowListTable
+            ...(fn.type === 'XF310' &&
+            (hasRowAdditionAttributes(node.attributes) ||
+              node.children.some((item) =>
+                ['AddRowListColumn', 'AddRowListButton', 'AddRowListFilter'].includes(item.name),
+              ))
               ? {
                   addRowList: {
-                    table: node.attributes.AddRowListTable,
+                    ...rowAdditionAttributes(node.attributes),
                     columns: fields(node, 'AddRowListColumn'),
                     filters: fields(node, 'AddRowListFilter'),
                     buttons: buttons(node, 'AddRowListButton'),
-                    // Explicit Web exchange extension; native mappings need newer source evidence.
-                    mapping: list(node.attributes.WebAddRowListFromFields).map((from, index) => ({
-                      from,
-                      to: list(node.attributes.WebAddRowListToFields)[index] ?? '',
-                    })),
-                    headerMapping: list(node.attributes.WebAddRowListHeaderFields).map(
-                      (from, index) => ({
-                        from,
-                        to: list(node.attributes.WebAddRowListWithFields)[index] ?? '',
-                      }),
-                    ),
-                    fixedWhere: node.attributes.WebAddRowListFixedWhere ?? '',
-                    orderBy: node.attributes.WebAddRowListOrderBy ?? '',
-                    attributes: Object.fromEntries(
-                      Object.entries(node.attributes).filter(
-                        ([key]) => key.startsWith('AddRowList') || key.startsWith('WebAddRowList'),
-                      ),
-                    ),
                   },
                 }
               : {}),

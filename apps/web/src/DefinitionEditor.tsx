@@ -1897,7 +1897,7 @@ function AddRowListEditor({
       {definition && (
         <>
           <p className="runtime-scope-note">
-            原典の候補キー交換属性は未照合です。Web実行用の対応を明示して使用します。元の設定は保持されます。
+            原典の候補キー交換属性は未照合です。候補テーブルと「候補から明細」の対応を明示するまで候補追加は実行できません。元の設定は保持されます。
           </p>
           {mapping('mapping', '候補から明細')}
           {mapping('headerMapping', '見出しから候補条件')}

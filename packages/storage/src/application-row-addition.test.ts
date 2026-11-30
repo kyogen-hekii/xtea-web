@@ -7,6 +7,7 @@ import {
   validateApplication,
   newField,
   type AggregateAdditionDraft,
+  type AggregateDialog,
   type RecordValues,
 } from '@xtea/model';
 import { rowAdditionFixture } from '../../../tests/fixtures/detail-row-add';
@@ -140,6 +141,131 @@ test('conditions, reference mapping, duplicates, forged/stale/replaced offers an
     store.applicationAggregate(id, model.edit.id, model.key, 'owner', true).rowAddition?.draft
       ?.rows,
   ).toEqual([]);
+});
+
+test('candidate controls and the active offer guard staging independently of HTTP or a browser', async () => {
+  const { model, store, id, draft, add } = setup(false, ({ edit }) => {
+    edit.buttons.push({
+      action: 'ADD_SELECTED',
+      caption: 'Overwritten launcher',
+      number: '3',
+      position: 4,
+    });
+    edit.buttons.push({
+      action: 'ADD_SELECTED',
+      caption: 'Current launcher',
+      number: '4',
+      position: 4,
+    });
+    edit.addRowList!.buttons = [
+      { action: 'ADD_SELECTED', caption: 'Overwritten', position: 0, number: '7' },
+      { action: 'EXIT', caption: 'Exit', position: 0, number: '8' },
+      { action: 'ADD_SELECTED', caption: 'Select', position: 1, number: '9' },
+    ];
+  });
+  await expect(add({ action: 'list', button: 1, draft })).rejects.toThrow('ADD_SELECTED');
+  const offer = await add({ action: 'list', button: 2, draft });
+  const { key, revision } = offer.candidates![0]!;
+  const select = { action: 'select', offerId: offer.offerId, selections: [{ key, revision }] };
+  for (const button of ['0', '1', 'select'])
+    await expect(add({ ...select, button })).rejects.toThrow('ADD_SELECTED');
+  expect(store.applicationList(id, model.detail.id + '_CRUD', {}, 'owner').total).toBe(0);
+  const selected = await add({ ...select, button: '2' });
+  expect(selected.draft?.header.TITLE).toBe(draft.header.TITLE);
+  const called = await add({ action: 'call', button: 0, draft: selected.draft });
+  const state = await add({ action: 'finish', executionId: called.child?.id });
+  expect(state.draft?.rows).toHaveLength(3);
+});
+
+test('a retained candidate filter waits for its child and only exchanges GET on 00', async () => {
+  const { model, store, id, draft } = setup(false, ({ child, edit, source }) => {
+    edit.addRowList!.filters[0]!.options = `SCAN,PROMPT_CALL(${child.id}),PROMPT_CALL_TO_PUT(${source.id}.NAME),PROMPT_CALL_TO_PUT_TO(QUERY),PROMPT_CALL_TO_GET(VALUE),PROMPT_CALL_TO_GET_TO(${source.id}.NAME)`;
+    child.scripts[0]!.text = `
+      const value=instance.parmMap.get('QUERY');
+      const dialog=session.getOptionDialog(); dialog.addOption('cancel code'); dialog.addOption('accept');
+      const reply=dialog.request('Candidate: '+value);
+      instance.returnMap.put('VALUE','候補2');
+      instance.returnMap.put('RETURN_CODE',reply===1?'00':'01');`;
+  });
+  let state = await store.startExecution(
+    id,
+    model.edit.id,
+    {
+      requestId: crypto.randomUUID(),
+      definitionRevision: 1,
+      parameters: model.key,
+    },
+    'owner',
+  );
+  const dialog = () => state.pending!.dialog as AggregateDialog;
+  const reply = (input: object) =>
+    store.replyExecution(
+      id,
+      state.id,
+      {
+        stepId: state.pending!.stepId,
+        values: {},
+        cancel: false,
+        ...input,
+      },
+      'owner',
+    );
+  const request = (operation: object) =>
+    reply({
+      action: 'aggregateAddition',
+      aggregateAddition: {
+        key: model.key,
+        revision: dialog().snapshot.revision,
+        ...operation,
+      },
+    });
+  state = await request({
+    action: 'list',
+    draft,
+    query: { search: '', offset: 0, direction: 'asc' },
+  });
+  const offer = dialog().snapshot.rowAddition!;
+  const prompt = (input = draft) =>
+    request({
+      action: 'prompt',
+      draft: input,
+      source: model.source.id + '.NAME',
+      filter: { offerId: offer.offerId, values: { 0: '候補0' } },
+    });
+  state = await prompt({ ...draft, header: { ...draft.header, TITLE: 'forged' } });
+  expect(dialog()).toMatchObject({
+    message: expect.stringContaining('候補を閉じて'),
+    input: draft,
+  });
+  expect(dialog().snapshot.rowAddition?.draft).toEqual(draft);
+  for (const choice of [0, 1]) {
+    state = await prompt();
+    expect(state.pending?.dialog).toMatchObject({ kind: 'option', title: 'Candidate: 候補0' });
+    const step = state.pending!.stepId;
+    const input = { choice };
+    state = await reply(input);
+    expect(dialog().snapshot.rowAddition).toMatchObject({
+      offerId: offer.offerId,
+      filterDraft: { 0: choice === 0 ? '候補0' : '候補2' },
+      draft,
+    });
+    expect(
+      await store.replyExecution(
+        id,
+        state.id,
+        { stepId: step, values: {}, cancel: false, ...input },
+        'owner',
+      ),
+    ).toEqual(state);
+  }
+  state = await request({
+    action: 'list',
+    draft,
+    query: { search: '', offset: 0, direction: 'asc', filters: '{"0":"候補2"}' },
+  });
+  expect(dialog().snapshot.rowAddition?.candidates).toHaveLength(1);
+  await store.cancelExecution(id, state.id, 'owner');
+  expect(store.applicationList(id, model.detail.id + '_CRUD', {}, 'owner').total).toBe(0);
 });
 
 test('mapped hidden fields take the existing BC/constraints path; duplicates and final failure preserve atomic header/detail save', async () => {

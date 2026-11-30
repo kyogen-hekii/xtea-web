@@ -6591,6 +6591,11 @@
       ],
       "change": "Project-authored whole-document XML overlay and encoding adapters, based on the pinned Modeler/Editor native element and save semantics; reuses existing TypeScript serializers, not verbatim Java. Original-tool compatibility remains unverified (X2/X3)."
     },
+    "packages/legacy-import/src/row-addition-attributes.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored XF310 candidate XML attribute adapter. It preserves native metadata and writes explicit Web exchange extensions; no verbatim Java or inferred native exchange."
+    },
     "packages/legacy-import/src/xml.ts": {
       "classification": "ported",
       "originals": [

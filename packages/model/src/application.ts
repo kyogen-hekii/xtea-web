@@ -202,15 +202,19 @@ export const modelFunctionSchema = z
     headerKeys: z.array(id).default([]),
     /** R24: one-time old XF390 projection; prevents deleted blocks from resurrecting. */
     outputDefinitionVersion: z.literal(1).optional(),
-    /** XF310 candidate source; optional so older definitions remain unchanged. */
+    /** XF310 candidate source; incomplete imported definitions remain editable. */
     addRowList: z
       .object({
-        table: id,
+        table: id.or(z.literal('')),
         columns: z.array(screenFieldSchema),
         filters: z.array(screenFieldSchema),
         buttons: z.array(modelButtonSchema),
-        mapping: z.array(z.object({ from: id, to: id }).strict()),
-        headerMapping: z.array(z.object({ from: id, to: id }).strict()),
+        mapping: z.array(
+          z.object({ from: id.or(z.literal('')), to: id.or(z.literal('')) }).strict(),
+        ),
+        headerMapping: z.array(
+          z.object({ from: id.or(z.literal('')), to: id.or(z.literal('')) }).strict(),
+        ),
         fixedWhere: z.string().max(16000),
         orderBy: z.string().max(8000),
         attributes,
@@ -1133,21 +1137,14 @@ export function validateApplication(
           issue(fn.id, (error as Error).message);
         }
       }
-      for (const problem of rowAdditionProblems(document, fn)) {
-        const unresolvedNativeList =
-          !!fn.sourceNodeId &&
-          !!fn.addRowList &&
-          !fn.addRowList.mapping.length &&
-          !Object.hasOwn(fn.addRowList.attributes, 'WebAddRowListFromFields');
-        issue(
-          fn.id,
-          problem,
-          (unresolvedNativeList && problem === '行追加の対応先が空または重複しています。') ||
-            (!!fn.sourceNodeId && problem.startsWith('ADD_SELECTEDには'))
-            ? 'warning'
-            : 'error',
-        );
-      }
+      const unresolvedNativeList =
+        fn.type === 'XF310' &&
+        !!fn.sourceNodeId &&
+        (!fn.addRowList?.table || !fn.addRowList.mapping.length);
+      for (const problem of rowAdditionProblems(document, fn, 'list'))
+        issue(fn.id, problem, unresolvedNativeList ? 'warning' : 'error');
+      if (fn.type === 'XF310')
+        for (const problem of rowAdditionProblems(document, fn, 'call')) issue(fn.id, problem);
       checkTargets(fn.scripts, fn.id, table);
       for (const detail of fn.details)
         checkTargets(

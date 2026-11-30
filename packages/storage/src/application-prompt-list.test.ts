@@ -181,8 +181,23 @@ test('empty optional and required candidates, aliases, precedence, types, NULLs 
     rows.references[0]!.alias = 'renamed';
     expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow('ありません');
     rows.references[0]!.alias = 'names';
-    f.document.tables.find((table) => table.id === f.lookup.id)!.attributes.DB = 'external';
+    const lookup = f.document.tables.find((table) => table.id === f.lookup.id)!;
+    lookup.attributes.DB = 'external';
     expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow('サブDB');
+    f.document.editorSystem = {
+      format: 1,
+      printFonts: [],
+      subDBs: [
+        {
+          id: 'external',
+          attributes: { ID: 'external', Name: 'jdbc:postgresql://remote.invalid/legacy' },
+        },
+      ],
+    };
+    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(/外部DB（D2）.*names.ID/);
+    lookup.fields.find(({ id }) => id === 'ID')!.virtual = true;
+    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(/仮想SQL、D8.*names.ID/);
+    expect(filterPromptLists(f.db, f.document, rows, { ...list, filters: [] })).toEqual({});
   } finally {
     f.db.close();
   }

@@ -126,6 +126,29 @@ test('CALL_TO_ADD keeps exact Long and zero, omits empty defaults, diagnoses nul
   ).toThrow('返信項目');
 });
 
+test('qualified and unqualified spellings cannot write the same destination twice', () => {
+  const { definition, detail, edit, code, source } = rowAdditionFixture();
+  edit.addRowList!.mapping.push({ from: source.id + '.NAME', to: code });
+  expect(validateApplication(definition)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        severity: 'error',
+        message: '行追加の対応先が空または重複しています。',
+      }),
+    ]),
+  );
+  edit.addRowList!.mapping.pop();
+  edit.buttons[0]!.action = edit.buttons[0]!.action.replace(`${detail.id}.LABEL`, code);
+  expect(validateApplication(definition)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        severity: 'error',
+        message: '行追加の対応先が空または重複しています。',
+      }),
+    ]),
+  );
+});
+
 test('shared persisted model retains candidate metadata and validates mappings/child targets for both independent shapes', () => {
   for (const alternate of [false, true]) {
     const { definition, edit } = rowAdditionFixture('Test' + alternate, alternate);

@@ -169,11 +169,17 @@ export function rowAdditionProblems(
   const detail = document.tables.find((t) => t.id === fn.details[0]?.table);
   const target = (source: string) => detail && sourceField(document, detail, source);
   const checkGet = (mapping: { from: string; to: string }[]) => {
-    if (!mapping.length || new Set(mapping.map((p) => p.to)).size !== mapping.length)
-      errors.push('行追加の対応先が空または重複しています。');
+    const destinations = new Set<string>();
+    if (!mapping.length) errors.push('行追加の対応先が空または重複しています。');
     for (const pair of mapping) {
       const field = target(pair.to);
-      if (!field) errors.push('行追加の対応先項目がありません: ' + pair.to);
+      if (!field) {
+        errors.push('行追加の対応先項目がありません: ' + pair.to);
+        continue;
+      }
+      const id = JSON.stringify([field.reference?.alias || field.table.id, field.field.id]);
+      if (destinations.has(id)) errors.push('行追加の対応先が空または重複しています。');
+      destinations.add(id);
     }
   };
   if (
@@ -185,7 +191,8 @@ export function rowAdditionProblems(
   if (fn.addRowList && scope !== 'call') {
     const list = fn.addRowList;
     const table = document.tables.find((t) => t.id === list.table);
-    if (!table) errors.push('行追加候補テーブルがありません: ' + list.table);
+    if (!list.table) errors.push('行追加候補テーブルを明示してください（原典交換属性は未照合）。');
+    else if (!table) errors.push('行追加候補テーブルがありません: ' + list.table);
     for (const source of [...list.columns, ...list.filters]
       .map((f) => f.source)
       .concat(

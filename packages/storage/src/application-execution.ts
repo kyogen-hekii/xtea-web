@@ -2653,7 +2653,9 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
-              if ('draft' in operation) draft = makeDraft(operation.draft);
+              // A candidate filter prompt owns only filter values, not parent edits.
+              if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
+                draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
                 switch (operation.action) {
@@ -2725,7 +2727,11 @@ export class BorrowedXf000Execution {
             )
               throw error;
             offer = refresh();
-            if (action.kind === 'addition' && action.input.action === 'prompt')
+            if (
+              action.kind === 'addition' &&
+              action.input.action === 'prompt' &&
+              !action.input.filter
+            )
               draft = makeDraft(action.input.draft);
             message = error.message;
           }
@@ -11012,7 +11018,7 @@ export class ScriptExecution {
           }
           if (reply.action === 'aggregateAddition') {
             const operation = reply.aggregateAddition!;
-            if ('draft' in operation)
+            if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
               draft = {
                 ...frame.restore(),
                 key,

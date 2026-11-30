@@ -27,6 +27,7 @@ import {
   type MenuEntry,
   type XmlNode,
 } from '@xtea/model';
+import { writeRowAdditionAttributes } from './row-addition-attributes';
 
 function clearKnownAttributes(
   node: XmlNode,
@@ -1136,17 +1137,7 @@ export function exportRuntimeRowAdditionXml(input: ModelDocument): string {
     );
     if (!node) throw new Error('Missing runtime Function provenance');
     const list = fn.addRowList;
-    if (list)
-      Object.assign(node.attributes, list.attributes, {
-        AddRowListTable: list.table,
-        WebAddRowListFromFields: list.mapping.map((pair) => pair.from).join(';'),
-        WebAddRowListToFields: list.mapping.map((pair) => pair.to).join(';'),
-        WebAddRowListHeaderFields: list.headerMapping.map((pair) => pair.from).join(';'),
-        WebAddRowListWithFields: list.headerMapping.map((pair) => pair.to).join(';'),
-        WebAddRowListFixedWhere: list.fixedWhere,
-        WebAddRowListOrderBy: list.orderBy,
-      });
-    else delete node.attributes.AddRowListTable;
+    writeRowAdditionAttributes(node.attributes, list);
     const overlay = (
       kind: string,
       items: { sourceNodeId?: string; attributes?: Record<string, string> }[],
