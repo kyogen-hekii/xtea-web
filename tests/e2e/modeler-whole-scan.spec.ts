@@ -102,8 +102,11 @@ test('design-only: select literal repeated matches, preview, cancel, apply, save
   await page.getByRole('button', { name: 'システム定義' }).click();
   await expect(page.getByLabel('システムの説明')).toHaveValue('東京 $&\\1');
   await page.getByRole('button', { name: '閉じる' }).click();
+  await expect(page.getByLabel('全体スキャンの検索文字列')).toHaveValue('');
   await page.getByText('ノード一覧・一時しおり').click();
-  await expect(page.getByRole('button', { name: '全体しおり1へジャンプ' })).toBeDisabled();
+  await page.getByRole('button', { name: '全体しおり1へジャンプ' }).click();
+  await expect(page.getByLabel('スキャン対象の本文')).toHaveValue('東京の用語');
+  await page.getByRole('button', { name: '編集を閉じる' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -197,7 +200,7 @@ test('imported projected table/field metadata replaces safely and reloads withou
   expect(saved.sourceTree).toBe(original.sourceTree);
 });
 
-test('projected field/key bookmarks follow renames, show deletions and reset on leave', async ({
+test('projected field/key bookmarks follow renames, show deletions and survive leaving Modeler', async ({
   page,
 }) => {
   await create(page);
@@ -205,6 +208,9 @@ test('projected field/key bookmarks follow renames, show deletions and reset on 
   await page.getByRole('button', { name: '項目を追加' }).click();
   await page.getByText('ノード一覧・一時しおり').click();
   const picker = page.getByLabel('しおり対象ノード');
+  const keyHeading = page
+    .getByRole('dialog', { name: 'スキャン対象の編集' })
+    .getByRole('heading', { name: 'TableKey TABLE_1/1 / sortKey', exact: true });
   await picker.selectOption({ label: 'keys / TABLE_1/1' });
   await pressKey(picker, 'Control+Shift+Digit4');
   await expect(page.getByRole('button', { name: '全体しおり4へジャンプ' })).toBeDisabled();
@@ -215,22 +221,16 @@ test('projected field/key bookmarks follow renames, show deletions and reset on 
   await pressFocused(page, 'Control+Shift+Digit4');
   await expect(page.getByRole('button', { name: '全体しおり4へジャンプ' })).toBeEnabled();
   await pressFocused(page, 'Control+Digit4');
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'keys / TABLE_1/1',
-  );
+  await expect(keyHeading).toBeVisible();
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await page.getByRole('button', { name: '全体しおり4を消去' }).click();
   await page.getByRole('button', { name: '全体しおり2を設定・解除' }).click();
   await page.getByRole('button', { name: '全体しおり2へジャンプ' }).click();
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'keys / TABLE_1/1',
-  );
+  await expect(keyHeading).toBeVisible();
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await page.getByLabel('テーブル名').fill('改名したテーブル');
   await page.getByRole('button', { name: '全体しおり2へジャンプ' }).click();
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'keys / TABLE_1/1',
-  );
+  await expect(keyHeading).toBeVisible();
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await picker.selectOption({ label: 'fields / TABLE_1/FIELD_2' });
   await page.getByRole('button', { name: '全体しおり3を設定・解除' }).click();
@@ -270,22 +270,34 @@ test('projected field/key bookmarks follow renames, show deletions and reset on 
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '全体しおり2へジャンプ' }).click();
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'keys / TABLE_1/1',
-  );
+  await expect(keyHeading).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: '編集を閉じる' }).click();
+  const tableSlots = page.getByRole('region', { name: 'モデルのテーブルの一時しおり' });
+  const jumpToTable = tableSlots.getByRole('button', { name: 'しおり2へジャンプ' });
+  await tableSlots.getByRole('button', { name: 'しおり2を設定・解除' }).click();
+  await expect(jumpToTable).toBeEnabled();
   await page.getByRole('link', { name: '画面・ルールを設計' }).click();
+  await expect(page.getByLabel('全体スキャンの検索文字列')).toHaveCount(0);
   await page.getByRole('link', { name: 'モデルを設計' }).click();
+  await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
+  await expect(jumpToTable).toBeDisabled();
+  await expect(page.getByLabel('全体スキャンの検索文字列')).toHaveValue('');
   await page.getByText('ノード一覧・一時しおり').click();
-  await expect(page.getByRole('button', { name: '全体しおり2へジャンプ' })).toBeDisabled();
+  await page.getByRole('button', { name: '全体しおり2へジャンプ' }).click();
+  await expect(keyHeading).toBeVisible();
 });
 
 test('imported relationship without searchable text remains a stable navigable bookmark', async ({
   page,
 }) => {
-  const xml =
-    '<System Name="設計"><Table ID="A" Name="起点"><TableField ID="X" Name="識別"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="関連先"><TableField ID="Y" Name="識別"/><TableKey ID="1" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1"/></System>';
+  const xml = `<System Name="設計">
+    <Table ID="A" Name="起点"><TableField ID="X" Name="識別"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table>
+    <Table ID="B" Name="関連先"><TableField ID="Y" Name="識別"/><TableKey ID="1" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table>
+    <Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1"/>
+    <Relationship ID="D" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="1"/>
+    <Relationship ID="D" Type="REFFER" Table1ID="B" TableKey1ID="1" Table2ID="A" TableKey2ID="1"/>
+  </System>`;
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
   await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
@@ -296,22 +308,32 @@ test('imported relationship without searchable text remains a stable navigable b
   await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('関係しおり');
   await page.getByRole('button', { name: '取り込む', exact: true }).click();
   await page.getByText('ノード一覧・一時しおり').click();
-  await page.getByLabel('しおり対象ノード').selectOption({ label: 'relationships / R' });
+  const picker = page.getByLabel('しおり対象ノード');
+  const relationSelection = page.getByLabel('関連定義を選ぶ').locator('option:checked');
+  const dialog = page.getByRole('dialog', { name: 'スキャン対象の編集' });
+  const uniqueHeading = dialog.getByRole('heading', { name: 'relationships / R', exact: true });
+  await picker.selectOption({ label: 'relationships / R' });
   await page.getByRole('button', { name: '全体しおり5を設定・解除' }).click();
   await page.getByRole('button', { name: '全体しおり5へジャンプ' }).click();
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'relationships / R',
+  await expect(uniqueHeading).toBeVisible();
+  await expect(dialog.getByLabel('スキャン対象の本文')).toHaveCount(0);
+  await expect(relationSelection).toContainText('A → B (R)');
+  await page.getByRole('button', { name: '編集を閉じる' }).click();
+  // Duplicate business IDs need distinct, usable picker choices.
+  await expect(picker.getByRole('option', { name: /^relationships \/ D \(A → B ·/ })).toHaveCount(
+    1,
   );
-  await expect(
-    page.getByRole('dialog', { name: 'スキャン対象の編集' }).getByLabel('スキャン対象の本文'),
-  ).toHaveCount(0);
+  const reverse = picker.getByRole('option', { name: /^relationships \/ D \(B → A ·/ });
+  await picker.selectOption({ label: await reverse.innerText() });
+  await page.getByRole('button', { name: '全体しおり6を設定・解除' }).click();
+  await page.getByRole('button', { name: '全体しおり6へジャンプ' }).click();
+  await expect(relationSelection).toContainText('B → A (D)');
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await page.getByRole('button', { name: '設計を保存' }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   await page.getByRole('button', { name: '全体しおり5へジャンプ' }).click();
-  await expect(page.getByRole('dialog', { name: 'スキャン対象の編集' })).toContainText(
-    'relationships / R',
-  );
+  await expect(uniqueHeading).toBeVisible();
+  await expect(relationSelection).toContainText('A → B (R)');
 });
 
 test('select-all after preview cannot confirm the old subset; re-preview applies all selected matches', async ({

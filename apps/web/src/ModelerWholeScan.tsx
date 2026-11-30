@@ -112,6 +112,20 @@ export function ModelerWholeScan({
     JSON.stringify(preview.value.selected.map(hitKey).sort()) ===
       JSON.stringify([...selected].sort());
   const owners = useMemo(() => scanBookmarkOwners(document), [document]);
+  const relationshipLabels = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { id } of document.relationships) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return new Map(
+      document.relationships.map(({ id, sourceNodeId, from, to }) => {
+        const identity = sourceNodeId ? `source:${sourceNodeId}` : id;
+        const label = counts.get(id) === 1 ? id : `${id} (${from} → ${to} · ${identity})`;
+        return [identity, label];
+      }),
+    );
+  }, [document.relationships]);
+  // Keep source identities in the address, not in place of the relationship's visible ID.
+  const ownerPath = ({ collection, ids }: ScanAddress) =>
+    (collection === 'relationships' ? relationshipLabels.get(ids[0]!) : undefined) ?? ids.join('/');
   const live = (address: ScanAddress) =>
     owners.find((owner) => ownerKey(owner) === ownerKey(address));
   const usable = (address: ScanAddress) => !!live(address);
@@ -263,7 +277,7 @@ export function ModelerWholeScan({
       <h3>設計全体のスキャン・置換</h3>
       <p className="muted">
         Ctrl+F: 検索、Ctrl+Shift+1〜9: 選択ノードのしおり切替、Ctrl+1〜9:
-        ジャンプ。入力・ダイアログ・保存中は無効。しおりは画面を離れると消えます。元XMLは変更せず、保存は別操作です。
+        ジャンプ。入力・ダイアログ・保存中は無効。しおりはプロジェクトと定義ごとにこのブラウザーに保存され、画面を離れたり再読み込みしたりしても使えます。定義や元XMLには保存されません。
       </p>
       <p className="muted">
         拡張XMLは本文と一部の説明属性を検索・置換できます。ID・参照・その他の未対応属性は原本に保持され、置換されません。
@@ -451,7 +465,7 @@ export function ModelerWholeScan({
             <option value="">選択してください</option>
             {owners.map((address) => (
               <option value={ownerKey(address)} key={ownerKey(address)}>
-                {address.collection} / {address.ids.join('/') || 'System'}
+                {address.collection} / {ownerPath(address) || 'System'}
               </option>
             ))}
           </select>
@@ -472,7 +486,7 @@ export function ModelerWholeScan({
                 {slot}:{' '}
                 {slots[slot]
                   ? slotUsable(slot)
-                    ? `${slots[slot]!.collection} ${slots[slot]!.ids.join('/')}`
+                    ? `${slots[slot]!.collection} ${ownerPath(slots[slot]!)}`
                     : '削除済み'
                   : '空'}
               </span>
@@ -513,7 +527,7 @@ export function ModelerWholeScan({
         <div className="modeler-scan-editor" role="dialog" aria-label="スキャン対象の編集">
           <h4>
             {activeEntry(target.address)?.label ??
-              `${target.address.collection} / ${target.address.ids.join('/') || 'System'}`}
+              `${target.address.collection} / ${ownerPath(target.address) || 'System'}`}
             {activeEntry(target.address) && ` / ${target.address.attribute}`}
           </h4>
           {entries.some((entry) => ownerKey(entry.address) === ownerKey(target.address)) && (
