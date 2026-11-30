@@ -139,16 +139,20 @@ test.each([false, true])(
       workspace,
       ({ root, child }) => {
         root.scripts[0]!.text = `
+      const parentReturn=instance.returnMap;
       const a=session.executeFunction('${child.id}');
       const b=session.executeFunction('${child.id}',null);
       const m=new (Java.type('java.util.HashMap'))();m.put('tag','custom');
       const c=session.executeFunction('${child.id}',m);
       const bytes=c.get('typed'); bytes[1]=-1;
+      if (c===parentReturn || instance.returnMap!==parentReturn || instance.returnMap.containsKey('RETURN_TO')) throw Error('incorrect routing');
+      instance.returnMap.put('childRoute', c.get('RETURN_TO'));
       instance.returnMap.put('values',[a.get('tag'),b.get('tag'),c.get('tag'),bytes[0],session.encodeByteArrayToBase64String(bytes)]);
     `;
         child.scripts[0]!.text = `
       instance.returnMap.put('tag',instance.parmMap.get('tag')??'none');
       instance.returnMap.put('typed',session.decodeBase64StringToByteArray('/wA='));
+      instance.returnMap.put('RETURN_TO','MENU');
     `;
       },
       async (store, id, { root }) => {
@@ -158,6 +162,54 @@ test.each([false, true])(
         });
         expect(state.status, state.error).toBe('completed');
         expect(state.result?.values).toEqual(['none', 'none', 'custom', -1, '//8=']);
+        expect(state.result?.childRoute).toBe('MENU');
+        expect(state.result).not.toHaveProperty('RETURN_TO');
+      },
+    );
+  },
+);
+
+test.each([false, true])(
+  'Nashorn closures and typed Java exceptions (workspace=%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root }) => {
+        root.scripts[0]!.text = `
+      function /* () */ format(value) ('n=' + value);
+      var make = function(x) function(y) (x + y);
+      var Builder = Packages.java.lang.StringBuilder;
+      var built = new Builder('value:').append(format(make(1)(2)));
+      var types = [];
+      with (new JavaImporter(java.lang)) {
+        try { Integer.parseInt('2147483648'); }
+        catch (e) { types.push(e instanceof NumberFormatException, e instanceof IllegalArgumentException, e instanceof Exception); }
+        try { new java.util.HashMap(-1); }
+        catch (e) { types.push(e instanceof IllegalArgumentException, e instanceof NumberFormatException); }
+      }
+      var BigInteger=Java.type('java.math.BigInteger');
+      var large=new BigInteger('20000000000001',16);
+      var three=BigInteger.valueOf(3);
+      instance.returnMap.put('exact',[large.multiply(three).subtract(three).toString(),
+        large.negate().divide(three).toString(),large.negate().remainder(three).toString(),large.abs().equals(large)]);
+      try { large.divide(BigInteger.valueOf(0)); }
+      catch(e) { types.push(e instanceof java.lang.ArithmeticException); }
+      instance.returnMap.put('summary', built.toString());
+      instance.returnMap.put('types', types);
+      instance.executeScript("var f=function(x) (x*2); instance.returnMap.put('dynamic',f(6));");`;
+      },
+      async (store, id, { root }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result).toMatchObject({
+          summary: 'value:n=3',
+          types: [true, true, true, true, false, true],
+          exact: ['27021597764222976', '-3002399751580331', '0', true],
+          dynamic: 12,
+        });
       },
     );
   },
@@ -205,6 +257,8 @@ test('R02 NOW console shares Session APIs, and dynamic script shares startup fun
 test.each([
   ["Java.type('java.io.File')", 'java.io.File'],
   ["load('nashorn:mozilla_compat.js')", 'nashorn:mozilla_compat.js'],
+  ["session.executeFunction({toString(){throw Error('hook ran');}})", 'requires a string ID'],
+  ["session.executeFunction('child',null,'extra')", 'requires a string ID'],
   ["instance.executeScript('\\nthis')", 'executeScript 2:1: D16(a)'],
   ["instance.executeScript('for each(var item in []) { }')", 'Web未対応のNashorn構文: for each'],
   ["with (new JavaImporter(java.math)) { new BigDecimal('1.1'); }", 'java.math.BigDecimal'],

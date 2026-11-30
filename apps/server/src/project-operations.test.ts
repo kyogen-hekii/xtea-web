@@ -171,23 +171,36 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
   }
 });
 
-test('an Asyncify progress call yields before the guest completes without opening a dialog', async () => {
+test.each([false, true])('progress publishes a cooperative host turn (meter=%s)', async (meter) => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-progress-yield-'));
   const store = new ProjectStore(root);
   try {
     const f = executionFixture('ProgressYield');
-    f.root.scripts[0]!.text = `session.startProgress('Compute', 100); for (var i=0; i<10000; i++) Math.sqrt(i); session.endProgress();`;
+    f.root.scripts[0]!.text = `
+      var total=0;
+      for (var i=0; i<10000; i++) total+=i;
+      ${meter ? "session.startProgress('Compute', 100);" : 'session.yieldProgress();'}
+      for (var i=0; i<10000; i++) total-=i;
+      ${meter ? 'session.endProgress();' : ''}
+      instance.returnMap.put('Total',total);`;
     const id = store.create({ name: 'Compute progress' }).id;
     store.saveApplication(id, 0, f.definition);
     store.applyApplication(id, 1, f.document.id);
     const client = 'local-progress';
     const requestId = randomUUID();
+    let observedRunning = false;
     let live: ReturnType<ProjectStore['executionProgress']> = [];
     const observe = new Promise<void>((resolve) => {
       const look = () => {
         const run = store.executionRunForRequest(id, requestId, client);
-        if (run && (live = store.executionProgress(id, run, client)).length) return resolve();
-        if (run && store.executionState(id, run, client).status !== 'running') return resolve();
+        if (run) {
+          const running = store.executionState(id, run, client).status === 'running';
+          live = store.executionProgress(id, run, client);
+          if (!running || !meter || live.length) {
+            observedRunning = running;
+            return resolve();
+          }
+        }
         setImmediate(look);
       };
       setImmediate(look);
@@ -200,7 +213,9 @@ test('an Asyncify progress call yields before the guest completes without openin
     );
     await observe;
     expect(result.status, result.error).toBe('completed');
-    expect(live).toMatchObject([{ text: 'Compute', value: 0 }]);
+    expect(observedRunning).toBe(true);
+    expect(live).toMatchObject(meter ? [{ text: 'Compute', value: 0 }] : []);
+    expect(result.result).toMatchObject({ RETURN_CODE: '00', Total: 0 });
   } finally {
     await store.closeExecutions();
     rmSync(root, { recursive: true, force: true });

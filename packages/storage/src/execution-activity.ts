@@ -188,10 +188,13 @@ function errorOutcome(error: unknown): Partial<ActivityRecord> {
 export function progressControl(
   scope: Scope | undefined,
   { action, args }: { action: string; args: unknown[] },
+  canYield = false,
 ) {
-  if (!['progressStart', 'progressIncrement', 'progressEnd'].includes(action)) return false;
-  if (!scope || scope.recorded)
+  if (!['progressStart', 'progressIncrement', 'progressEnd', 'progressTick'].includes(action))
+    return false;
+  if (!scope || scope.recorded || (action === 'progressTick' && !canYield))
     throw terminalHostError(new StorageError('この実行場面で進捗APIは未対応です。', 422));
+  if (action === 'progressTick') return true;
   if (action === 'progressStart') {
     const max = args[1];
     if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > 2147483647)
@@ -213,8 +216,8 @@ export function progressControl(
 
 /** Asyncify lanes can yield while the guest is otherwise doing CPU work.
  * Throttle per frame so a tight loop cannot hold a server turn open via I/O. */
-export async function yieldActivityProgress(scope: Scope | undefined) {
-  if (!scope?.progress) return;
+export async function yieldActivityProgress(scope: Scope | undefined, tick = false) {
+  if (!scope || (!scope.progress && !tick)) return;
   const now = performance.now();
   if (scope.lastYield !== undefined && now - scope.lastYield < 25) return;
   scope.lastYield = now;

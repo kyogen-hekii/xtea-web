@@ -7,6 +7,126 @@ export const javaImportsEnvironment = `
       const create=Object.create, own=Object.hasOwn;
       const refuse=feature=>__transportRefusal('D16(a): Web Java interop is not available for '+feature);
       const integer=Number.isInteger;
+      class Throwable extends Error {
+        constructor(message='') { super(String(message)); this.name=new.target.name; }
+        getMessage() { return this.message; }
+      }
+      class Exception extends Throwable {}
+      class RuntimeException extends Exception {}
+      class IllegalArgumentException extends RuntimeException {}
+      class IndexOutOfBoundsException extends RuntimeException {}
+      class NumberFormatException extends IllegalArgumentException {}
+      class ArithmeticException extends RuntimeException {}
+      const nativeInteger=BigInt, integerText=Function.prototype.call.bind(BigInt.prototype.toString);
+      const exactValues=new WeakMap(), exactToken={};
+      const exactNumber=value=>{
+        const n=__weakMapGet(exactValues,value);
+        return n===undefined?refuse('BigInteger argument or receiver'):n;
+      };
+      const parseExact=(value,radix)=>{
+        if(typeof value!=='string' || !integer(radix)) return refuse('BigInteger constructor overload');
+        if(value.length>4097) return refuse('BigInteger size limit');
+        if(/[^\\x00-\\x7f]/.test(value)) return refuse('BigInteger non-ASCII digits');
+        if(radix<2 || radix>36 || !/^[+-]?[0-9a-z]+$/i.test(value))
+          throw new NumberFormatException('Invalid integer');
+        const base=nativeInteger(radix);
+        let n=0n;
+        for(let i=value[0]==='+'||value[0]==='-'?1:0;i<value.length;i++) {
+          const digit=Number.parseInt(value[i],36);
+          if(digit>=radix) throw new NumberFormatException('Invalid integer');
+          n=n*base+nativeInteger(digit);
+        }
+        return value[0]==='-'?-n:n;
+      };
+      class BigInteger {
+        constructor(value,radix=10,...extra) {
+          if(new.target!==BigInteger || extra.length) return refuse('BigInteger constructor overload');
+          const n=radix===exactToken ? value : parseExact(value,radix);
+          if(integerText(n<0n?-n:n,2).length>4096) return refuse('BigInteger size limit');
+          __weakMapSet(exactValues,this,n);
+        }
+        static valueOf(value) {
+          if(!Number.isSafeInteger(value)) return refuse('BigInteger.valueOf requires a safe integral number');
+          return new BigInteger(nativeInteger(value),exactToken);
+        }
+        add(other) {return new BigInteger(exactNumber(this)+exactNumber(other),exactToken);}
+        subtract(other) {return new BigInteger(exactNumber(this)-exactNumber(other),exactToken);}
+        multiply(other) {return new BigInteger(exactNumber(this)*exactNumber(other),exactToken);}
+        negate() {return new BigInteger(-exactNumber(this),exactToken);}
+        abs() {const n=exactNumber(this);return n<0n?this.negate():this;}
+        divide(other) {
+          const divisor=exactNumber(other);
+          if(divisor===0n) throw new ArithmeticException('Division by zero');
+          return new BigInteger(exactNumber(this)/divisor,exactToken);
+        }
+        remainder(other) {
+          const divisor=exactNumber(other);
+          if(divisor===0n) throw new ArithmeticException('Division by zero');
+          return new BigInteger(exactNumber(this)%divisor,exactToken);
+        }
+        signum() {const x=exactNumber(this);return x<0n?-1:x>0n?1:0;}
+        compareTo(other) {const a=exactNumber(this),b=exactNumber(other);return a<b?-1:a>b?1:0;}
+        equals(other) {return exactNumber(this)===__weakMapGet(exactValues,other);}
+        toString(radix=10,...extra) {
+          if(extra.length || !integer(radix)) return refuse('BigInteger.toString radix');
+          return integerText(exactNumber(this),radix>=2 && radix<=36 ? radix : 10);
+        }
+        valueOf() {return refuse('BigInteger implicit numeric conversion');}
+      }
+      const builders=new WeakMap();
+      const get=receiver=>{
+        const value=__weakMapGet(builders,receiver);
+        if(value===undefined) return refuse('StringBuilder receiver');
+        return value;
+      };
+      const string=value=>{
+        if(value===null || typeof value==='string' || typeof value==='boolean') return String(value);
+        const builder=__weakMapGet(builders,value);
+        if(builder!==undefined) return builder;
+        return refuse('StringBuilder argument overload');
+      };
+      class StringBuilder {
+        constructor(...args) {
+          if(new.target!==StringBuilder || args.length>1) return refuse('StringBuilder constructor overload');
+          const value=args[0];
+          if(!args.length || (integer(value) && value>=0 && value<=2147483647))
+            __weakMapSet(builders,this,''); // capacity is an allocation hint
+          else if(integer(value) && value>=-2147483648 && value<0) throw new IllegalArgumentException('Negative capacity');
+          else if(typeof value==='string' && value.length<=1024*1024) __weakMapSet(builders,this,value);
+          else return refuse('StringBuilder constructor overload');
+        }
+        append(value,...extra) {
+          if(extra.length) return refuse('StringBuilder.append overload');
+          const text=get(this)+string(value);
+          if(text.length>1024*1024) return refuse('StringBuilder size limit');
+          __weakMapSet(builders,this,text);
+          return this;
+        }
+        length() {return get(this).length;}
+        charAt(index) {
+          const value=get(this);
+          if(!integer(index)) return refuse('StringBuilder.charAt overload');
+          if(index<0 || index>=value.length) throw new IndexOutOfBoundsException(String(index));
+          return value.charAt(index);
+        }
+        toString() {return get(this);}
+      }
+      const Integer=new Proxy({MIN_VALUE:-2147483648,MAX_VALUE:2147483647,parseInt(value,radix=10,...extra){
+        if(extra.length || (value!==null && typeof value!=='string') || !integer(radix))
+          return refuse('Integer.parseInt overload');
+        if(value!==null && /[^\\x00-\\x7f]/.test(value)) return refuse('Integer.parseInt non-ASCII digits');
+        if(value===null || radix<2 || radix>36 || !/^[+-]?[0-9a-z]+$/i.test(value))
+          throw new NumberFormatException('Invalid integer');
+        let result=0;
+        const signed=value[0]==='-' || value[0]==='+';
+        const limit=value[0]==='-'?2147483648:2147483647;
+        for(let i=signed?1:0;i<value.length;i++) {
+          const digit=Number.parseInt(value[i],36);
+          if(digit>=radix || (result=result*radix+digit)>limit)
+            throw new NumberFormatException('Invalid integer');
+        }
+        return value[0]==='-' && result!==0 ? -result : result;
+      }},{get(target,key){return own(target,key)?target[key]:refuse('Integer.'+String(key));}});
       function HashMap(...args) {
         if(!new.target || new.target!==HashMap) return refuse('HashMap call/subclass');
         if(!args.length) return new ScriptMap();
@@ -15,7 +135,7 @@ export const javaImportsEnvironment = `
         if(args.length>2 || typeof value!=='number' || !integer(value) || value>2147483647 ||
           (args.length===2 && typeof args[1]!=='number')) return refuse('HashMap constructor overload');
         if(value<0 || (args.length===2 && !(Math.fround(args[1])>0)))
-          throw new RangeError('HashMap capacity or load factor');
+          throw new IllegalArgumentException('HashMap capacity or load factor');
         // Capacity is a Java allocation hint, not a request to reserve host memory.
         return new ScriptMap();
       }
@@ -44,10 +164,16 @@ export const javaImportsEnvironment = `
           option(title,message,['OK']);
         },
       },{get(target,key){return own(target,key)?target[key]:refuse('JOptionPane.'+String(key));}});
-      const classes={'java.util.HashMap':HashMap,'javax.swing.JOptionPane':JOptionPane};
+      const classes={'java.util.HashMap':HashMap,'javax.swing.JOptionPane':JOptionPane,
+        'java.lang.StringBuilder':StringBuilder,'java.lang.Integer':Integer,
+        'java.lang.Throwable':Throwable,'java.lang.Exception':Exception,
+        'java.lang.RuntimeException':RuntimeException,'java.lang.IllegalArgumentException':IllegalArgumentException,
+        'java.lang.IndexOutOfBoundsException':IndexOutOfBoundsException,
+        'java.lang.NumberFormatException':NumberFormatException,
+        'java.lang.ArithmeticException':ArithmeticException,
+        'java.math.BigInteger':BigInteger};
       const className=new WeakMap();
-      __weakMapSet(className,HashMap,'HashMap');
-      __weakMapSet(className,JOptionPane,'JOptionPane');
+      for(const name of Object.keys(classes)) __weakMapSet(className,classes[name],name.slice(name.lastIndexOf('.')+1));
       const packages=new WeakMap();
       const namespaces=create(null);
       const roots=['java','javax','org','com','edu','net'];

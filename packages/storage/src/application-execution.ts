@@ -99,7 +99,7 @@ import {
   authorizeGeneratedRead,
 } from './connection-authorization';
 import { operatorInputLimit } from './application-operator-input';
-import { xf000TimerProgram } from './application-script-syntax';
+import { compatibleScript, xf000TimerProgram } from './application-script-syntax';
 import {
   functionStartIssues,
   scriptFunctionsText,
@@ -6598,10 +6598,11 @@ export class BorrowedXf000Execution {
   ): Promise<BorrowedReturn> {
     const { document, coordinator } = this.#options;
     const shared = scriptFunctionsText(document.scripts);
-    const source = startScriptSource(
+    const rawSource = startScriptSource(
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T'),
       shared,
     );
+    const source = rawSource === undefined ? undefined : compatibleScript(rawSource);
     // The coordinator finishes this exact receiver's scope on return and
     // rebinds it on rewind/commit. It has no guest or SQL effects of its own.
     let projection: RegisteredOfferProjection | undefined = new RegisteredOfferProjection(
@@ -7154,8 +7155,9 @@ export class BorrowedXf000Execution {
               case 'progressStart':
               case 'progressIncrement':
               case 'progressEnd':
-                progressControl(activity, input);
-                await yieldActivityProgress(activity);
+              case 'progressTick':
+                progressControl(activity, input, true);
+                await yieldActivityProgress(activity, input.action === 'progressTick');
                 break;
               case 'call':
               case 'sessionCall':
@@ -13634,7 +13636,8 @@ export class ScriptExecution {
       ('status' in prepared ? undefined : prepared.scripts) ??
       fn.scripts.filter((script) => script.event === 'execute' && script.attributes.Hold !== 'T');
     const shared = scriptFunctionsText(this.document.scripts);
-    const source = startScriptSource(scripts, shared);
+    const rawSource = startScriptSource(scripts, shared);
+    const source = rawSource === undefined ? undefined : compatibleScript(rawSource);
     const hasScript = source !== undefined;
     const repeatedScript =
       consoleMode === 'schedule' && source !== undefined ? xf000TimerProgram(source) : undefined;
@@ -13802,8 +13805,8 @@ export class ScriptExecution {
             // XF000.commit delegates unconditionally (538–543), even after
             // cancellation and on later ticks. Only uncommitted work is rolled back.
             result = null;
-          } else if (progressControl(activity, input)) {
-            await yieldActivityProgress(activity);
+          } else if (progressControl(activity, input, true)) {
+            await yieldActivityProgress(activity, input.action === 'progressTick');
             result = null;
           } else {
             recordActivityLine(activity, input.action, input.args);

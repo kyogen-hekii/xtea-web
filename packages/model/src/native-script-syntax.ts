@@ -53,6 +53,7 @@ export type NativeScriptSyntax =
   | {
       status: 'valid';
       extensions: { name: string; position: ScriptPosition }[];
+      expressionClosures: readonly { start: number; end: number }[];
       position: ScriptPosition;
     }
   | { status: 'invalid'; message: string; position: ScriptPosition };
@@ -68,6 +69,7 @@ interface GrammarParser extends Parser {
   strict: boolean;
   pos: number;
   containsEsc: boolean;
+  lastTokEnd: number;
   reservedWordsStrictBind: RegExp;
   labels: { kind?: string; name?: string }[];
   next(): void;
@@ -505,6 +507,8 @@ class NativeParser extends NativeLexer {
     }
     return super.parseFunction(node, statement, expressionBody, async, forInit);
   }
+  readonly expressionClosures: { start: number; end: number }[] = [];
+
   override parseFunctionBody(
     node: N,
     expressionBody?: boolean,
@@ -521,7 +525,9 @@ class NativeParser extends NativeLexer {
       }
     }
     this.extension('expression closure');
+    const start = this.start;
     node.body = this.parseMaybeAssign(true);
+    this.expressionClosures.push({ start, end: this.lastTokEnd });
     node.expression = true;
     this.checkParams(node, !this.strict);
     if (this.strict && node.id) this.checkLValSimple(node.id as N, 5);
@@ -580,6 +586,7 @@ export function parseNativeScript(text: string): NativeScriptSyntax {
       extensions: parser.extensions.sort(
         (a, b) => a.position.selectionStart - b.position.selectionStart,
       ),
+      expressionClosures: parser.expressionClosures,
       position: positionAt(0),
     };
   } catch (error) {

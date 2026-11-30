@@ -67,6 +67,11 @@ export const startExecutionSchema = z
     parameters: scriptParametersSchema.default({}),
   })
   .strict();
+// XF000 starts its return Map with a shallow copy of parameters. These keys
+// must be authored by the function, not accepted as inputs on either HTTP lane.
+export const isXf000ReturnKey = (key: string) =>
+  key === 'RESULT' || key === 'RETURN_CODE' || key === 'RETURN_TO' || key === 'RETURN_MESSAGE';
+
 /** Authenticated non-interactive XF000 request. Execution mode is host-selected. */
 export const externalScriptRequestSchema = z
   .object({
@@ -75,7 +80,11 @@ export const externalScriptRequestSchema = z
     definitionRevision: z.number().int().positive(),
     parameters: scriptParametersSchema.default({}),
   })
-  .strict();
+  .strict()
+  .refine(({ parameters }) => !Object.keys(parameters).some(isXf000ReturnKey), {
+    path: ['parameters'],
+    message: '外部実行の引数に戻り値専用キーは指定できません。',
+  });
 
 export const inputPrompterSchema = z
   .object({

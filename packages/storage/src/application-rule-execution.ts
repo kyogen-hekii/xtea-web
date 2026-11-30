@@ -10,6 +10,7 @@ import {
   retainedOwnerProgram,
   scriptFunctionsText,
 } from './application-script-source';
+import { compatibleScript } from './application-script-syntax';
 import {
   getQuickJS,
   newAsyncContext,
@@ -286,6 +287,7 @@ const restrictedLoginSessionMethods = new Set([
   'getStatus',
   'getAttribute',
   'setAttribute',
+  'setUserAttribute',
   'getFunctionName',
   'getSessionID',
   'getUserID',
@@ -304,6 +306,7 @@ export const borrowedRuleSessionMethods = [
   'decodeBase64StringToByteArray',
   'getAttribute',
   'setAttribute',
+  'setUserAttribute',
   'getSessionID',
   'getFunctionName',
   'getNextNumber',
@@ -1804,7 +1807,8 @@ export class RuleExecution {
           let completed = false;
           try {
             let value: unknown = null;
-            if (progressControl(activity, input)) await yieldActivityProgress(activity);
+            if (progressControl(activity, input, true))
+              await yieldActivityProgress(activity, input.action === 'progressTick');
             else value = await this.control!(input);
             recordActivityLine(activity, input.action, input.args);
             const response = vm.newString(JSON.stringify(value));
@@ -4075,7 +4079,8 @@ export class RuleExecution {
     if (scripts.length) this.scriptObserved = true;
     const binding = this.reportBinding;
     const wrap = (text: string) => {
-      if (binding === undefined) return '__nativeEval(' + JSON.stringify(text) + ')';
+      if (binding === undefined)
+        return '__nativeEval(' + JSON.stringify(compatibleScript(text)) + ')';
       const lowered = retainedOwnerProgram(text, 'XF390 ' + label);
       return (
         '__evalReportScript(' +

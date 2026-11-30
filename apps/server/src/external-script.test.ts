@@ -51,6 +51,7 @@ test.each([true, false])(
         MODE: string,
         requestId = randomUUID(),
         cookie = owner.cookie,
+        extraParameters: Record<string, string> = {},
       ) =>
         app.request(endpoint, {
           method: 'POST',
@@ -63,7 +64,7 @@ test.each([true, false])(
             FUNCTION,
             requestId,
             definitionRevision: 1,
-            parameters: { MODE, PASSWORD: 'not part of RESULT' },
+            parameters: { MODE, PASSWORD: 'not part of RESULT', ...extraParameters },
           }),
         });
       const rows = () => {
@@ -91,6 +92,13 @@ test.each([true, false])(
         expect(rows()).toEqual([]);
       }
       const key = randomUUID();
+      for (const slot of ['RESULT', 'RETURN_CODE', 'RETURN_TO', 'RETURN_MESSAGE']) {
+        expect(
+          (await invoke(root.id, 'cancel', key, owner.cookie, { [slot]: 'forged' })).status,
+        ).toBe(422);
+        expect(rows()).toEqual([]);
+      }
+      // Validation did not consume the request ID or execute a checkpoint.
       const returned = await invoke(root.id, 'cancel', key);
       const result = await returned.json();
       expect(returned.status, JSON.stringify(result)).toBe(200);

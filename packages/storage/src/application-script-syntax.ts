@@ -96,6 +96,43 @@ export function syntaxSelection(
 export const xf000TimerProgram = (source: string) =>
   retainedScriptBindings(source, { preserveStrict: true });
 
+/** Lower only the Nashorn forms parsed completely by the native grammar.
+ * Insertions contain no line breaks, and the original text stays editable. */
+export function lowerExpressionClosures(text: string, native = parseNativeScript(text)) {
+  if (native.status !== 'valid' || !native.expressionClosures.length) return text;
+  if (native.extensions.some(({ name }) => name !== 'expression closure')) return text;
+  const edits = native.expressionClosures.flatMap(({ start, end }) => [
+    { at: start, text: '{return (' },
+    { at: end, text: ');}' },
+  ]);
+  edits.sort((a, b) => a.at - b.at);
+  let from = 0;
+  const fragments: string[] = [];
+  for (const edit of edits) {
+    fragments.push(text.slice(from, edit.at), edit.text);
+    from = edit.at;
+  }
+  fragments.push(text.slice(from));
+  return fragments.join('');
+}
+
+const compatibilityCache = new Map<string, string>();
+
+export function compatibleScript(text: string) {
+  if (!text.includes('function')) return text;
+  const cached = compatibilityCache.get(text);
+  if (cached !== undefined) return cached;
+  const lowered = lowerExpressionClosures(text);
+  // Many rule invocations append the same ScriptFunctions suffix. Do not
+  // repeat the grammar pass on each row or retain unbounded authored source.
+  if (text.length <= 8192) {
+    if (compatibilityCache.size >= 256)
+      compatibilityCache.delete(compatibilityCache.keys().next().value!);
+    compatibilityCache.set(text, lowered);
+  }
+  return lowered;
+}
+
 export function compileScriptSyntax(
   text: string,
   quickJS: QuickJSWASMModule,
@@ -105,14 +142,15 @@ export function compileScriptSyntax(
 ): ScriptSyntaxResult {
   let vm: QuickJSContext | undefined;
   try {
-    if (scope) checkRetainedScope(text, scope === 'start');
+    const native = parseNativeScript(text);
+    const source = lowerExpressionClosures(text, native);
+    if (scope) checkRetainedScope(source, scope === 'start');
     if (scope === 'report')
       return { status: 'valid', line: 1, column: 1, selectionStart: 0, selectionEnd: 0 };
-    const native = parseNativeScript(text);
     vm = quickJS.newContext();
     vm.runtime.setMemoryLimit(64 * 1024 * 1024);
     vm.runtime.setMaxStackSize(256 * 1024);
-    const result = vm.evalCode(text, 'script.js', { type: 'global', compileOnly: true });
+    const result = vm.evalCode(source, 'script.js', { type: 'global', compileOnly: true });
     if (result.error) {
       const error = result.error;
       try {
@@ -162,7 +200,7 @@ export function compileScriptSyntax(
     if (timer) {
       let lowered: ReturnType<typeof xf000TimerProgram>;
       try {
-        lowered = xf000TimerProgram(text);
+        lowered = xf000TimerProgram(source);
       } catch (error) {
         if (error instanceof SyntaxError && 'pos' in error && typeof error.pos === 'number') {
           return {
@@ -202,9 +240,9 @@ export function compileScriptSyntax(
     let directive: ScriptPosition | undefined;
     if (directiveBefore !== undefined) {
       const options = { ecmaVersion: 'latest', sourceType: 'script' } as const;
-      const first = tokenizer(text, options).getToken();
+      const first = tokenizer(source, options).getToken();
       if (first.type === tokTypes.string && first.start < directiveBefore) {
-        const node = parse(text, options).body[0];
+        const node = parse(source, options).body[0];
         if (node?.type === 'ExpressionStatement' && 'directive' in node)
           directive = scriptPosition(text, node.start);
       }

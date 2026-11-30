@@ -26,6 +26,8 @@ test('session metadata stays logical and LoginScript attributes and shared funct
       DatabaseUser: 'private-user',
       DatabasePassword: 'never-show',
       ImageFileFolder: '<CURRENT>/pictures',
+      DateFormat: 'jp11',
+      SystemFont: 'Sample Font',
       SmtpAdminEmail: 'operator@example.test',
     });
     f.document.editorSystem!.subDBs.push({
@@ -37,6 +39,7 @@ test('session metadata stays logical and LoginScript attributes and shared funct
         'LoginScript',
         `
         if (session.status === 'ACT') {
+          session.setAttribute('   ', ' blank key ');
           if (typeof helper !== 'undefined') throw Error('wrong scope');
           session.setAttribute('audit', [session.databaseName, session.fileFolder, session.fileName,
             session.imageFileFolder, session.logFileFolder, session.outputFolder, session.adminEmail,
@@ -52,6 +55,8 @@ test('session metadata stays logical and LoginScript attributes and shared funct
       instance.returnMap.put('Status',session.getStatus());
       instance.returnMap.put('Image',session.imageFileFolder);
       instance.returnMap.put('Identity',session.sessionID);
+      instance.returnMap.put('Public',[session.dateFormat,session.getDateFormat(),session.systemFont,session.appServerName,
+        session.getAttribute(''),session.getAttribute('   '),session.getSystemProperty('user.language')]);
     `;
     f.child.scripts[0]!.text = `
       try { session.databasePassword; } catch(e) { instance.returnMap.put('BYPASS','bad'); }
@@ -97,6 +102,15 @@ test('session metadata stays logical and LoginScript attributes and shared funct
         Status: 'ACT',
         Image: 'xtea://project/pictures/',
         Identity: tabA.id,
+        Public: [
+          'jp11',
+          'jp11',
+          'Sample Font',
+          '',
+          'blank key',
+          null,
+          new Intl.Locale(new Intl.DateTimeFormat().resolvedOptions().locale).language,
+        ],
       },
     });
     const blocked = await run(f.child.id);

@@ -20,11 +20,12 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
     instance.returnMap.put('RETURN_MESSAGE',child.get('message')+' '+session.encodeByteArrayToBase64String(bytes));
   `;
   f.child.scripts[0]!.text = `
+    function message(label) ('完了: '+label);
     var label=instance.parmMap.get('label');
     with (new JavaImporter(javax.swing)) {
       JOptionPane.showMessageDialog(null,'確認してください','Java Map の子処理');
     }
-    instance.returnMap.put('message','完了: '+label);
+    instance.returnMap.put('message',new java.lang.StringBuilder(message(label)).toString());
     instance.returnMap.put('binary',session.decodeBase64StringToByteArray('/wA='));
   `;
   expect(

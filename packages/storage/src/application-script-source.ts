@@ -15,6 +15,7 @@ import { getQuickJS } from 'quickjs-emscripten';
 import {
   checkScriptSyntax,
   compileScriptSyntax,
+  compatibleScript,
   SCRIPT_SYNTAX_BUDGET_MS,
   SCRIPT_SYNTAX_MAX_TEXT,
   type ScriptSyntaxResult,
@@ -28,7 +29,7 @@ import { terminalHostError, webLimitRefusal } from './errors';
 export function xf000DynamicProgram(body: string, shared: string, functionId: string) {
   if (body.length + shared.length > SCRIPT_SYNTAX_MAX_TEXT)
     throw webLimitRefusal('XF000 executeScript のスクリプトが大きすぎます。');
-  const text = body + shared;
+  const text = compatibleScript(body + shared);
   try {
     if (!checkRetainedScope(text, true)) {
       // Only consult the Nashorn grammar on a failed Web parser pass. Native
@@ -56,7 +57,7 @@ export function retainedOwnerProgram(
   options?: { guardTypeof?: boolean },
 ) {
   try {
-    return retainedScriptBindings(text, options);
+    return retainedScriptBindings(compatibleScript(text), options);
   } catch (error) {
     if (error instanceof RetainedScopeError)
       throw terminalHostError(new Error(`${label} ${error.message}`));

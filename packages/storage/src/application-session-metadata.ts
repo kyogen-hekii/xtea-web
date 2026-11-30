@@ -69,6 +69,9 @@ export const sessionMetadataProperties = {
   logFileFolder: 'getLogFileFolder',
   outputFolder: 'getOutputFolder',
   adminEmail: 'getAdminEmail',
+  dateFormat: 'getDateFormat',
+  systemFont: 'getSystemFont',
+  appServerName: 'getAppServerName',
   subDBListSize: 'getSubDBListSize',
   status: 'getStatus',
 } as const;
@@ -102,6 +105,9 @@ export function sessionMetadata(document: ModelDocument) {
     getLogFileFolder: () => folder('LogFileFolder', workspaceURI('log') + '/'),
     getOutputFolder: () => folder('OutputFolder', '', false),
     getAdminEmail: () => document.attributes.SmtpAdminEmail ?? '',
+    getDateFormat: () => document.attributes.DateFormat ?? '',
+    getSystemFont: () => document.attributes.SystemFont || 'SanSerif',
+    getAppServerName: () => (document.attributes.AppServerName ? unavailable('appServerName') : ''),
     getSubDBListSize: () => subDBs().length,
     getSubDBName: (index: unknown) => {
       const entries = subDBs();
@@ -116,7 +122,6 @@ export function sessionMetadata(document: ModelDocument) {
     },
     getSubDBUser: () => unavailable('getSubDBUser'),
     getSubDBPassword: () => unavailable('getSubDBPassword'),
-    setUserAttribute: () => unavailable('setUserAttribute'),
   };
 }
 
@@ -125,5 +130,4 @@ export const sessionMetadataMethods = [
   'getSubDBName',
   'getSubDBUser',
   'getSubDBPassword',
-  'setUserAttribute',
 ] as const;

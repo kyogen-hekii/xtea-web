@@ -346,10 +346,14 @@ test('forced close uses the retained ERR scope once, with projected identity and
     'ForcedClose',
     false,
     `
-    if (session.status === 'ACT') { var binding = session.sessionID; }
+    if (session.status === 'ACT') {
+      var binding = session.sessionID;
+      session.setUserAttribute(' Region ', ' East ');
+    }
     else {
       if (session.status !== 'ERR' || binding !== session.sessionID) throw Error('bad close scope');
       session.setAttribute('closeUser', session.getUserAttribute('Name'));
+      session.setUserAttribute('closedRegion', session.getAttribute('Region'));
       try { session.createTableOperator('Select', '${'ForcedClose'}'); } catch (_) {}
     }
   `,
@@ -357,7 +361,24 @@ test('forced close uses the retained ERR scope once, with projected identity and
   f.session.user = { ID: 'operator', Name: 'Operator' };
   expect(f.login.forceClose()).toMatchObject({ status: 'ERR', diagnostic: expect.any(String) });
   expect(f.session.attributes.closeUser).toBe('Operator');
+  expect(f.session.attributes.closedRegion).toBe('East');
   expect(f.login.forceClose()).toBeUndefined();
+});
+
+test('LoginScript cannot override the authenticated identity with setUserAttribute', () => {
+  const f = setup(
+    'ProtectedIdentity',
+    false,
+    `
+    if (session.status !== 'ACT') {
+      try { session.setUserAttribute(' ID ', 'another-user'); } catch (_) {}
+    }
+  `,
+  );
+  f.session.user = { ID: 'operator' };
+  expect(f.login.forceClose()).toMatchObject({ status: 'ERR', diagnostic: expect.any(String) });
+  expect(f.session.user.ID).toBe('operator');
+  expect(Object.hasOwn(f.session.attributes, 'ID')).toBe(false);
 });
 
 test('conflicted explicit end and forced discard do not run closing LoginScript', async () => {

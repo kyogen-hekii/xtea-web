@@ -13,6 +13,7 @@ test('restores progress and lets the owner inspect the settled log and change re
   const f = executionFixture('ProgressHistory');
   f.root.scripts[0]!.text = `
     session.startProgress('取込進捗', 3); session.incrementProgress();
+    for (var i=0; i<10000; i++) { if(i%1000===0) session.yieldProgress(); }
     instance.setStatusMessage('置換前'); instance.setStatusMessage('置換後', true);
     var d=session.getOptionDialog(); d.addOption('続ける'); d.request('履歴の入力待ち');
     session.endProgress(); instance.setProcessLog('処理を記録しました');

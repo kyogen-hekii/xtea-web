@@ -12,7 +12,13 @@ export const sessionSystemMethods = [
 
 // A public compatibility view, not a filter over process.env or the imported
 // System attributes. Paths, JDBC URLs, accounts and passwords never enter it.
+const hostFormat = new Intl.DateTimeFormat().resolvedOptions();
+const hostLocale = new Intl.Locale(hostFormat.locale);
 const publicProperties = {
+  'user.language': hostLocale.language,
+  'user.country': hostLocale.region ?? '',
+  'user.script': hostLocale.script ?? '',
+  'user.timezone': hostFormat.timeZone,
   'file.encoding': 'UTF-8',
   'line.separator': process.platform === 'win32' ? '\r\n' : '\n',
   'file.separator': process.platform === 'win32' ? '\\' : '/',

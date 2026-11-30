@@ -128,7 +128,6 @@ describe('checkScriptSyntax diagnostics and positions', () => {
 describe('original grammar versus Web compile classification', () => {
   test.each([
     ['for each (var x in y) {}', 4],
-    ['function square(x) x*x;', 19],
     ['try {} catch(e if e) {} catch(e) {}', 7],
     ['function() {}', 0],
     ['new java.lang.Runnable() {run:function(){}};', 25],
@@ -161,6 +160,9 @@ describe('original grammar versus Web compile classification', () => {
   );
   test('valid in both has an explicit start position', async () => {
     expect(await checkScriptSyntax('var x="😀";')).toEqual(validResult);
+  });
+  test('Editor accepts expression closures including a parenthesized body', async () => {
+    expect(await checkScriptSyntax('function /* () */ square(x) (x*x);')).toEqual(validResult);
   });
 });
 

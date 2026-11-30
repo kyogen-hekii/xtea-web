@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
+import { isXf000ReturnKey } from '@xtea/model';
 import { StorageError, serviceFunction, type ProjectStore } from '@xtea/storage';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 
@@ -21,10 +22,7 @@ const request = z
   .strict()
   .refine(({ arguments: values }) => {
     const keys = Object.keys(values);
-    return (
-      keys.length <= 100 &&
-      !keys.some((key) => ['RESULT', 'RETURN_CODE', 'RETURN_TO', 'RETURN_MESSAGE'].includes(key))
-    );
+    return keys.length <= 100 && !keys.some(isXf000ReturnKey);
   });
 
 type Policy = {

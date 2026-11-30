@@ -563,6 +563,27 @@ export function sessionApi(
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
   const files = scriptFileOperators();
+  const identityKey = (name: unknown): name is keyof RuntimeUser =>
+    name === 'ID' || name === 'Name' || name === 'EmployeeNo' || name === 'EmailAddress';
+  const setAttribute = (id: unknown, value: unknown) => {
+    if (id == null || value == null)
+      throw terminalHostError(new Error('セッション属性には文字列を指定してください。'));
+    const key = driverPromptTrim(String(id)),
+      text = driverPromptTrim(String(value));
+    if (
+      key.length > 200 ||
+      text.length > 16384 ||
+      (!Object.hasOwn(state.attributes, key) && Object.keys(state.attributes).length >= 1000)
+    )
+      throw webLimitRefusal('セッション属性の件数・長さが上限を超えています。');
+    Object.defineProperty(state.attributes, key, {
+      value: text,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    return null;
+  };
   const methods: Record<string, (...args: unknown[]) => unknown> = {
     ...sessionMetadata(document),
     ...sessionSystemApi(document, state.user?.ID ?? ''),
@@ -610,7 +631,7 @@ export function sessionApi(
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),
     getUserAttribute: (name) => {
-      if (name !== 'ID' && name !== 'Name' && name !== 'EmployeeNo' && name !== 'EmailAddress')
+      if (!identityKey(name))
         throw terminalHostError(new Error('この利用者属性はWebの公開対象ではありません。'));
       return userAttribute(name);
     },
@@ -631,25 +652,15 @@ export function sessionApi(
       id != null && Object.hasOwn(state.attributes, String(id))
         ? (state.attributes[String(id)] ?? null)
         : null,
-    setAttribute: (id, value) => {
-      if (id == null || value == null)
-        throw terminalHostError(new Error('セッション属性には文字列を指定してください。'));
-      const key = driverPromptTrim(String(id)),
-        text = driverPromptTrim(String(value));
-      if (
-        !key ||
-        key.length > 200 ||
-        text.length > 16384 ||
-        (!Object.hasOwn(state.attributes, key) && Object.keys(state.attributes).length >= 1000)
-      )
-        throw webLimitRefusal('セッション属性の件数・長さが上限を超えています。');
-      Object.defineProperty(state.attributes, key, {
-        value: text,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-      return null;
+    setAttribute,
+    // System.HTML:97 calls the startup attribute setter setUserAttribute;
+    // the distribution exposes only the ordinary Session attribute store.
+    setUserAttribute: (id, value) => {
+      if (typeof id !== 'string' || typeof value !== 'string' || identityKey(driverPromptTrim(id)))
+        throw terminalHostError(
+          new Error('認証済みの利用者属性は設定できません。追加属性には文字列を指定してください。'),
+        );
+      return setAttribute(id, value);
     },
     getFunctionName: (id) => document.functions.find((fn) => fn.id === String(id))?.name ?? '',
     getUserVariantDescription: (id, value) => userVariantDescription(db, document, id, value),

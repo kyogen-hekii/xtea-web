@@ -998,6 +998,7 @@ export function scriptHostEnvironment(
       startProgress: (text,max) => __xteaControl('progressStart',String(text),max),
       incrementProgress: () => __xteaControl('progressIncrement'),
       endProgress: () => __xteaControl('progressEnd'),
+      yieldProgress: () => { __xteaControl('progressTick'); },
       createTableOperator: ${
         independentSessionOperators
           ? '__sessionOperators.make'
@@ -1110,11 +1111,12 @@ export function scriptHostEnvironment(
       ${sessionDataEnvironment}
       __installSessionData(session,session.parseStringToGetXmlDocument);
     }
-    session.executeFunction = (id,parameters=null) => {
+    session.executeFunction = (id,parameters=null,...extra) => {
+      if (typeof id!=='string' || extra.length) __transportRefusal('Session.executeFunction requires a string ID and an optional registered Map');
       const map=parameters===null?new ScriptMap():parameters;
       __assertTransportObject(map);
       if(!__isScriptMap(map)) __transportRefusal('Session.executeFunction requires a registered Map or null');
-      const child=__callControl('sessionCall',String(id),map);
+      const child=__callControl('sessionCall',id,map);
       ${borrowedXf000 ? 'return __adapterWire(()=>{' : ''}
       __restoreGraph(child.graph);
       if(!child.graph?.parametersMapId || child.graph.parametersMapId===__wireWeakGet(__objectIds,map))
