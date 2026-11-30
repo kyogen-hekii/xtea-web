@@ -140,6 +140,8 @@ npm.cmd run test:e2e
 
 ## 構成・計画
 
+開発用の [Devin Free Worker](tools/devin-free-worker/README.md) で既存の Free セッションを探して作業を依頼できる。リポジトリ直下で `node tools/devin-free-worker/devin-free.mjs list` を実行すると、現在の候補を確認できる。
+
 - `apps/web`: Reactの画面
 - `apps/server`: Hono API、ローカル起動・静的配信
 - `packages/model`: 共通型とZod検証、定義形式
