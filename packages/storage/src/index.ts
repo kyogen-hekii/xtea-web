@@ -640,6 +640,9 @@ export class ProjectStore {
   private readonly releasingTabs = new Map<string, Promise<void>>();
   private readonly unlabelledLeases = new Map<string, NodeJS.Timeout>();
   private readonly operationalSweep: NodeJS.Timeout;
+  private operationalSweepTurn?: NodeJS.Immediate;
+  // While the first pass is pending, a history read can reconcile just its project.
+  private operationalRecovery: Set<string> | undefined = new Set();
   /** The implicit embedded client has no browser page or logout signal. */
   private observeLocalClient(client: string) {
     if (client === this.localClient) this.renewClientLease(client);
@@ -1209,14 +1212,8 @@ export class ProjectStore {
     this.hostChooser = new HostChooser(this.hostAccess);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
-    this.sweepOperationalLogs(true);
-    this.operationalSweep = setInterval(() => {
-      try {
-        this.sweepOperationalLogs();
-      } catch {
-        console.warn('Periodic operational history cleanup failed.');
-      }
-    }, 5 * 60_000).unref();
+    this.scheduleOperationalSweep(true);
+    this.operationalSweep = setInterval(() => this.scheduleOperationalSweep(), 5 * 60_000).unref();
   }
 
   private journal(id: string) {
@@ -1226,6 +1223,7 @@ export class ProjectStore {
   operationalHistory(id: string, before?: string, owner?: string): OperationalHistory {
     this.get(id);
     const journal = this.journal(id);
+    if (this.operationalRecovery) this.maintainOperationalJournal(id, journal, true);
     return {
       ...journal.list(before),
       policy: journal.policy(),
@@ -1439,29 +1437,62 @@ export class ProjectStore {
     );
   }
 
-  private sweepOperationalLogs(recover = false) {
-    let entries;
+  private *operationalProjects() {
     try {
-      entries = readdirSync(this.root, { withFileTypes: true });
+      for (const entry of readdirSync(this.root, { withFileTypes: true }))
+        if (entry.isDirectory() && projectIdSchema.safeParse(entry.name).success) yield entry.name;
     } catch (error) {
       // The project root may have been removed after its runtime handles closed.
-      if (!recover && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !projectIdSchema.safeParse(entry.name).success) continue;
+  }
+
+  private maintainOperationalJournal(id: string, journal: OperationalJournal, recover: boolean) {
+    if (recover && this.operationalRecovery) {
+      if (this.operationalRecovery.has(id)) return;
+      this.operationalRecovery.add(id);
+    }
+    try {
+      journal.sweep();
+      if (recover) journal.recoverInterrupted();
+    } catch {
+      // Damaged/inaccessible operational storage is not business data. Leave
+      // it intact; an explicit log read or the next execution reports it.
+      console.warn('Operational history cleanup failed for project ' + id);
+    }
+  }
+
+  private sweepOperationalProject(id: string, recover: boolean) {
+    try {
+      this.get(id);
+    } catch (error) {
+      if (!(error instanceof StorageError && error.status === 404))
+        console.warn('Operational history cleanup failed for project ' + id);
+      return;
+    }
+    this.maintainOperationalJournal(id, this.journal(id), recover);
+  }
+
+  private scheduleOperationalSweep(recover = false) {
+    if (this.shuttingDown || this.operationalSweepTurn) return;
+    const projects = this.operationalProjects();
+    const next = () => {
       try {
-        this.get(entry.name);
-        const journal = this.journal(entry.name);
-        journal.sweep();
-        if (recover) journal.recoverInterrupted();
-      } catch (error) {
-        // Damaged/inaccessible operational storage is not business data. Leave
-        // it intact; an explicit log read or the next execution reports it.
-        if (!(error instanceof StorageError && error.status === 404))
-          console.warn('Operational history cleanup failed for project ' + entry.name);
+        const item = projects.next();
+        if (!item.done) {
+          this.sweepOperationalProject(item.value, recover);
+          this.operationalSweepTurn = setImmediate(next).unref();
+          return;
+        }
+      } catch {
+        console.warn('Operational history cleanup could not list the project root.');
       }
-    }
+      if (recover) this.operationalRecovery = undefined;
+      this.operationalSweepTurn = undefined;
+    };
+    // Never hold HTTP startup (or every request in a timer turn) behind every
+    // journal on disk. Short-lived local commands need not scan unrelated projects.
+    this.operationalSweepTurn = setImmediate(next).unref();
   }
 
   private logSession(
@@ -4096,6 +4127,7 @@ export class ProjectStore {
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
     clearInterval(this.operationalSweep);
+    clearImmediate(this.operationalSweepTurn);
     this.legacyBrowse.clear();
     const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
@@ -4141,7 +4173,8 @@ export class ProjectStore {
       this.forceCloseLogin(key.slice(key.lastIndexOf(':') + 1), session);
     }
     try {
-      this.sweepOperationalLogs();
+      for (const project of this.operationalProjects())
+        this.sweepOperationalProject(project, false);
     } catch (error) {
       failures.push(error);
     }

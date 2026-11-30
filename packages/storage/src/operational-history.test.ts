@@ -114,7 +114,7 @@ test('a live store removes expired output without a request and cancels the peri
     writeFileSync(unrelated, 'leave alone');
     await vi.advanceTimersByTimeAsync(26_000);
     expect(existsSync(join(path, file))).toBe(true);
-    await vi.advanceTimersByTimeAsync(274_000);
+    await vi.advanceTimersByTimeAsync(274_002); // Periodic pass and its project turn.
     expect(existsSync(join(path, file))).toBe(false);
     expect(existsSync(unrelated)).toBe(true);
     const count = vi.getTimerCount();
@@ -127,12 +127,13 @@ test('a live store removes expired output without a request and cancels the peri
   }
 });
 
-test('reconciles only a run whose journal writer is known to be gone, once', () => {
+test('startup defers journal recovery but the first history read reconciles dead writers once', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-journal-recovery-'));
+  const seed = new ProjectStore(root);
+  let reopened: ProjectStore | undefined;
   try {
-    const id = randomUUID();
+    const id = seed.create({ name: 'Recovery' }).id;
     const project = join(root, id);
-    mkdirSync(project);
     const journal = new OperationalJournal(project, id);
     const executionId = randomUUID();
     const dead = spawnSync(process.execPath, ['-e', '']);
@@ -166,9 +167,13 @@ test('reconciles only a run whose journal writer is known to be gone, once', () 
         writerPid: dead.pid,
       }) + '\n',
     );
-    journal.recoverInterrupted();
-    journal.recoverInterrupted();
-    const entries = journal.list().entries.map((entry) => entry.record);
+    await seed.closeExecutions();
+    reopened = new ProjectStore(root);
+    expect(journal.list().entries.some(({ record }) => record.outcome === 'interrupted')).toBe(
+      false,
+    );
+    const entries = reopened.operationalHistory(id).entries.map((entry) => entry.record);
+    expect(reopened.operationalHistory(id).entries.map((entry) => entry.record)).toEqual(entries);
     expect(
       entries.filter((entry) => entry.outcome === 'interrupted' && !entry.sessionEvent),
     ).toMatchObject([{ executionId }]);
@@ -182,6 +187,8 @@ test('reconciles only a run whose journal writer is known to be gone, once', () 
     ]);
     expect(entries.every((entry) => !Object.hasOwn(entry, 'writerPid'))).toBe(true);
   } finally {
+    await seed.closeExecutions();
+    await reopened?.closeExecutions();
     rmSync(root, { recursive: true, force: true });
   }
 });

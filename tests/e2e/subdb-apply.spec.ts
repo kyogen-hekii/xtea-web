@@ -2,10 +2,10 @@ import { e2eDataRoot } from './support/data-root';
 import { expect, test } from './support/runtime-test';
 import { recordSeedHeaders } from './support/record-seed';
 import { executionFixture } from '../fixtures/execution';
-import { execFileSync } from 'node:child_process';
+import { bindSubDb } from './support/bind-subdb';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
@@ -61,26 +61,7 @@ test('I04 real-applied calendar and system-variant controls read snapshots but c
       'snapshot'.padEnd(16),
     );
     db.close();
-    const bound = JSON.parse(
-      execFileSync(
-        process.execPath,
-        [
-          '--no-warnings',
-          resolve('node_modules/tsx/dist/cli.mjs'),
-          resolve('tools/subdb.ts'),
-          'bind',
-          project.id,
-          'CONTROL',
-          source,
-          '--document',
-          f.document.id,
-        ],
-        {
-          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
-          encoding: 'utf8',
-        },
-      ),
-    );
+    const bound = await bindSubDb(project.id, 'CONTROL', source, f.document.id);
     const snapshot = join(e2eDataRoot(), project.id, bound.file);
     const bytes = readFileSync(snapshot);
     const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
@@ -144,33 +125,14 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
       data: { revision: 0, definition: f.definition },
     });
     expect(saved.ok(), await saved.text()).toBe(true);
-    const bind = (path: string) =>
-      execFileSync(
-        process.execPath,
-        [
-          '--no-warnings',
-          resolve('node_modules/tsx/dist/cli.mjs'),
-          resolve('tools/subdb.ts'),
-          'bind',
-          project.id,
-          'READ',
-          path,
-          '--document',
-          f.document.id,
-        ],
-        {
-          env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
-          encoding: 'utf8',
-          stdio: 'pipe',
-        },
-      );
+    const bind = (path: string) => bindSubDb(project.id, 'READ', path, f.document.id);
     const bad = join(temporary, 'bad.sqlite');
     const invalid = new DatabaseSync(bad);
     invalid.exec(
       "CREATE TABLE source_rows(ID INTEGER PRIMARY KEY,COUNT TEXT NOT NULL,NOTE TEXT); INSERT INTO source_rows VALUES(1,'wrong','bad')",
     );
     invalid.close();
-    bind(bad); // Before publication a valid SQLite source can be bound for inspection.
+    await bind(bad); // Before publication a valid SQLite source can be bound for inspection.
     let plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
     expect(plan.changes.flatMap((change: { errors: string[] }) => change.errors).join()).toContain(
       '物理型',
@@ -193,7 +155,7 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
       "CREATE TABLE source_rows(ID INTEGER PRIMARY KEY,COUNT INTEGER NOT NULL,NOTE TEXT,SECRET TEXT); INSERT INTO source_rows VALUES(1,7,'snapshot row','hidden')",
     );
     writer.close();
-    bind(source);
+    await bind(source);
     plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
     expect(plan.changes.flatMap((change: { errors: string[] }) => change.errors)).toEqual([]);
     const applied = await page.request.post(base + '/application/apply', {
@@ -257,7 +219,10 @@ test('I04 applies a real sub-DB definition, rejects incompatible schema and rebi
       db.close();
     }
     const before = readFileSync(snapshot);
-    expect(() => bind(bad)).toThrow();
+    await expect(bind(bad)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('物理型'),
+    });
     expect(readFileSync(snapshot)).toEqual(before);
     const still = await readRecords(page, base + '/execute/' + f.document.id + '_List/records', {
       settle: true,

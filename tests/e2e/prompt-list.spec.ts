@@ -3,10 +3,10 @@ import { e2eDataRoot } from './support/data-root';
 import { test, expect, type Page } from './support/runtime-test';
 import { promptListFixture } from '../fixtures/prompt-list';
 import { focusOn, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
-import { execFileSync } from 'node:child_process';
+import { bindSubDb } from './support/bind-subdb';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { newField, newFunction, type ApplicationDefinition } from '@xtea/model';
 import { randomUUID } from 'node:crypto';
@@ -148,30 +148,10 @@ test('I04 real-applied XF300 header/detail browse snapshots and XF110 refuses th
       data: { revision: 1, definition: f.definition },
     });
     expect(saved.ok(), await saved.text()).toBe(true);
-    const bind = (id: string) =>
-      JSON.parse(
-        execFileSync(
-          process.execPath,
-          [
-            '--no-warnings',
-            resolve('node_modules/tsx/dist/cli.mjs'),
-            resolve('tools/subdb.ts'),
-            'bind',
-            project.id,
-            id,
-            source,
-            '--document',
-            f.document.id,
-          ],
-          {
-            env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
-            encoding: 'utf8',
-          },
-        ),
-      );
-    const bound = bind('HEAD');
-    bind('ROWS');
-    bind('CODES');
+    const bind = (id: string) => bindSubDb(project.id, id, source, f.document.id);
+    const bound = await bind('HEAD');
+    await bind('ROWS');
+    await bind('CODES');
     const snapshot = join(e2eDataRoot(), project.id, bound.file);
     const bytes = readFileSync(snapshot);
     const plan = await (await page.request.get(base + '/application/plan/' + f.document.id)).json();
@@ -262,24 +242,7 @@ test('I04 XF100 primary reads and selects bound snapshot rows rather than the re
     insert.run('1'.padEnd(8), 'H'.padEnd(8), 'Snapshot one', 'A'.padEnd(8), 'beta', 11, 'hidden');
     insert.run('2'.padEnd(8), 'H'.padEnd(8), 'Snapshot two', 'Z'.padEnd(8), 'alpha', 12, 'hidden');
     writer.close();
-    execFileSync(
-      process.execPath,
-      [
-        '--no-warnings',
-        resolve('node_modules/tsx/dist/cli.mjs'),
-        resolve('tools/subdb.ts'),
-        'bind',
-        project.id,
-        'READ',
-        source,
-        '--document',
-        f.document.id,
-      ],
-      {
-        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
-        encoding: 'utf8',
-      },
-    );
+    await bindSubDb(project.id, 'READ', source, f.document.id);
     const path = join(e2eDataRoot(), project.id, 'data.sqlite3');
     const db = new DatabaseSync(path);
     let shadow = '',
@@ -387,24 +350,7 @@ test('I04 main XF100 and XF300 prompts and reference cells read a bound sub-DB, 
     f.list.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
     f.detail.columns.push({ source: 'names.TITLE', caption: '参照名', visible: true, options: '' });
     const { project } = await install(page, f, true, randomUUID());
-    execFileSync(
-      process.execPath,
-      [
-        '--no-warnings',
-        resolve('node_modules/tsx/dist/cli.mjs'),
-        resolve('tools/subdb.ts'),
-        'bind',
-        project.id,
-        'REMOTE',
-        source,
-        '--document',
-        f.document.id,
-      ],
-      {
-        env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() },
-        encoding: 'utf8',
-      },
-    );
+    await bindSubDb(project.id, 'REMOTE', source, f.document.id);
     // Runtime-only synthetic pre-I04 metadata; this does not exercise pending migration/apply.
     const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
     try {

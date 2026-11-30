@@ -61,7 +61,7 @@ test('G07.4 alternate-root restore survives a real server process restart, then 
       storageState: { cookies: [], origins: [] },
       extraHTTPHeaders: { Origin: server.origin },
     });
-    const page = await context.newPage();
+    let page = await context.newPage();
     await server.ready(page.request);
     await loginOwner(page.request, server.origin, owner, password);
     await page.goto(server.origin + '/#/');
@@ -84,12 +84,19 @@ test('G07.4 alternate-root restore survives a real server process restart, then 
     // root. Not new ProjectStore/createApp, a page reload or a watch restart.
     const oldPid = server.pid();
     expect(oldPid).toBeGreaterThan(0);
+    // Finish the restore landing page's reads before killing their server. Keep the
+    // cookie jar to test the old login, but don't reuse the old SPA's project state.
+    await settled(page);
+    await page.close();
     await server.restart();
     expect(server.pid()).toBeGreaterThan(0);
     expect(server.pid()).not.toBe(oldPid);
-    await server.ready(page.request);
-    expect((await (await page.request.get('/api/auth/session')).json()).authenticated).toBe(false);
-    await loginOwner(page.request, server.origin, owner, password);
+    await server.ready(context.request);
+    expect((await (await context.request.get('/api/auth/session')).json()).authenticated).toBe(
+      false,
+    );
+    await loginOwner(context.request, server.origin, owner, password);
+    page = await context.newPage();
     await page.goto(server.origin + '/#/projects/' + restored + '/editor');
     await page
       .locator('.function-browser')
