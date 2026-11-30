@@ -61,7 +61,25 @@ Attempts and outcome:
 - The path is `aggregateAdditionSourceSteps` (`packages/storage/src/application-runtime.ts`). It reads up to 1000 rows through `listRecordSteps(..., 'AR', ...)` on the interactive rule path, then filters by the header mapping and slices one 200-row page.
 - Likely cost: per-row rule/VM stepping. Profile it, and push the header-mapping filter and paging into SQL when no reference or virtual condition needs post-filtering.
 
+## Local full E2E and full gate 547d6083 (Windows)
+
+- Local full Playwright on the same code (`--workers=4 --retries=0`, no fail-fast): **1785/1785 passed** (40.7 min).
+- `npm run gate -- --full` on `547d6083`: tooling, check, build, preflight and all units (24167) passed. The E2E parallel phase passed 1107 cases, then failed one: `native-binary-group.spec.ts` "imported XF110 grouped batch BYTEA ...". Its 6-row XF000 seed was interrupted ("スクリプトエンジンを中断しました。", the 750 ms production step budget).
+- Traces from the four concurrent tests show the whole server stalled for about 1.7 s. Requests from every worker, even trivial GETs, took about 1.7 s in the same window. The stall does not line up with the 5-minute operational sweep (113 s off), so a GC or host pause is the likely cause.
+- No test in the gate depends on the interruption. Browser runs keep the real budget by design (`tests/e2e/support/seed-steps.ts`).
+- Per the user's rule for load failures (no full-gate re-roll; verify narrowly, then integrate):
+  - The five `native-binary-*` specs passed at `--workers=4 --retries=0` (15/15).
+  - The full gate was **not** rerun.
+
+**Open risk:** 35 E2E call sites in 22 files start an XF000 seed directly. Any of them can hit the same interruption during a server-wide stall. Production has the same exposure: a user script can be interrupted while another request blocks the event loop, because the budget is wall-clock. Options are a CPU-time budget, or a guest-only clock that pauses while the host is blocked.
+
+## Integration
+
+- Local main had `5f31e881` (Devin Free worker tool), which is not in M2. It was merged into `integrate/m2-all`.
+- That commit failed `vp check` formatting in its five `tools/devin-free-worker` files. Only formatting was fixed. Lint auto-fixes that `--fix` also applied to two product files were reverted.
+- Verified: `npm run check` exit 0; the devin-free-worker tests pass 7/7.
+
 ## Remaining
 
-- `runtime-restored-prompts` and `s12-runtime-admission` were not edited. They pass once startup no longer blocks. Recheck them in the full gate.
-- Run the Windows full gate (`npm run gate -- --full`) alone on the integration tip.
+- `runtime-restored-prompts` and `s12-runtime-admission` were not edited. They passed in the local full E2E run (1785/1785).
+- The XF310 candidate listing cost and the wall-clock script budget exposure above are open follow-ups.
