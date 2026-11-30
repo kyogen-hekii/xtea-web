@@ -13,7 +13,10 @@ export const maintenanceTargetSchema = z
 const order = z.object({ field: id, direction: z.enum(['asc', 'desc']) }).strict();
 const filter = z.object({ field: id, value: z.string().max(8000).nullable() }).strict();
 const offset = z.number().int().min(0).max(100000);
-const range = z.object({ offset, count: z.number().int().min(1).max(100) }).strict();
+export const maintenanceRangeLimit = 1000;
+const range = z
+  .object({ offset, count: z.number().int().min(1).max(maintenanceRangeLimit) })
+  .strict();
 export const maintenanceSelectionSchema = maintenanceTargetSchema.extend({
   order: z.array(order).max(8),
   filter: z.array(filter).max(8),
@@ -27,18 +30,24 @@ export const maintenancePlanSchema = maintenanceSelectionSchema.extend({
     .object({
       field: id,
       start: z.string().regex(/^-?\d{1,19}$/),
-      step: z.string().regex(/^[1-9]\d{0,18}$/),
+      step: z.string().regex(/^-?[1-9]\d{0,18}$/),
     })
     .strict()
     .optional(),
 });
+const defaultFields = z.array(id).max(512).optional();
 export const maintenanceCommandSchema = z.discriminatedUnion('operation', [
-  maintenanceTargetSchema.extend({ operation: z.literal('create'), values: recordValuesSchema }),
+  maintenanceTargetSchema.extend({
+    operation: z.literal('create'),
+    values: recordValuesSchema,
+    defaults: defaultFields,
+  }),
   maintenanceTargetSchema.extend({
     operation: z.literal('update'),
     key: recordValuesSchema,
     revision: token,
     values: recordValuesSchema,
+    defaults: defaultFields,
   }),
   maintenanceTargetSchema.extend({
     operation: z.literal('delete'),

@@ -72,7 +72,12 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
     return bytes;
   }
   if (column.type === 'CHAR' || column.type === 'VARCHAR' || column.type === 'LONG VARCHAR') {
-    if (value.length > column.size || (column.type === 'CHAR' && value.length !== column.size))
+    // Editor Table.HTML:129: length 0 means no length declaration for VARCHAR.
+    // CHAR still requires an exact fixed-width carrier, including size zero.
+    if (
+      (column.size > 0 && value.length > column.size) ||
+      (column.type === 'CHAR' && value.length !== column.size)
+    )
       return fail();
   } else if (column.type === 'CLOB') {
     if (column.size > 0 && value.length > column.size) return fail();

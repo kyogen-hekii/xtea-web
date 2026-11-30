@@ -150,7 +150,12 @@ function normalization(
   nativeBlank: boolean,
 ): SQLInputValue {
   let v = value;
-  if (nativeBlank && v === '' && ['DATE', 'TIMESTAMP'].includes(field.type)) v = null;
+  if (
+    nativeBlank &&
+    v === '' &&
+    ['DATE', 'TIME', 'TIMESTAMP', 'TIMETZ', 'TIMESTAMPTZ'].includes(field.type)
+  )
+    v = null;
   if (nativeBlank && v === '' && [...integers, ...decimals, ...floats].includes(field.type))
     v = '0';
   if (v !== null) {
@@ -236,8 +241,13 @@ export function importMaintenance(
     const update = updates.length
       ? db.prepare(`UPDATE ${physical} SET ${updates.join(',')} WHERE ${where}`)
       : null;
+    const legacyRaw = options.format === 'tsv' && options.dialect === 'raw';
+    // Editor.java:45129–45184 supplies basic-type empty values on INSERT,
+    // but leaves omitted fields alone on UPDATE. Quoted TSV/XLSX keep SQL defaults.
+    const omitted = legacyRaw ? fields.filter((f) => !seen.has(f.id)) : [];
+    const insertion = [...columns.map(({ f }) => f), ...omitted];
     const insert = db.prepare(
-      `INSERT INTO ${physical} (${columns.map(({ f }) => q(f.id)).join(',')}) VALUES (${columns.map(() => '?').join(',')}) RETURNING ${keys}`,
+      `INSERT OR ABORT INTO ${physical} (${insertion.map((f) => q(f.id)).join(',')}) VALUES (${insertion.map(() => '?').join(',')}) RETURNING ${keys}`,
     );
     insert.setReadBigInts(true);
     const byId = new Map(columns.map(({ f }, i) => [f.id, i]));
@@ -260,10 +270,11 @@ export function importMaintenance(
           return value;
         });
         const existing = find.get(...pk);
-        const stored = existing ?? insert.get(...values);
+        const stored =
+          existing ?? insert.get(...values, ...omitted.map((f) => normalization(f, '', true)));
         if (!stored) throw fail('データベースが追加を拒否しました。');
         const identity = JSON.stringify(key.map((id) => String(stored[id])));
-        if (seenKeys.has(identity)) throw fail('入力内で主キーが重複しています。');
+        if (!legacyRaw && seenKeys.has(identity)) throw fail('入力内で主キーが重複しています。');
         seenKeys.add(identity);
         if (!existing) changed++;
         else if (update) {

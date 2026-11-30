@@ -61,4 +61,14 @@ test('Editor maintenance cancels before writing, rolls back a bad row, and downl
   await page.getByRole('button', { name: '交換ファイルを出力', exact: true }).click();
   await settled(page);
   expect((await downloaded).suggestedFilename()).toBe('maintenance.xlsx');
+  const panel = page.getByRole('region', { name: 'テーブルデータ保守' });
+  await panel.getByRole('button', { name: 'テーブルデータ保守を開く', exact: true }).click();
+  await panel.getByLabel('Select Where（SQL条件）', { exact: true }).fill('ID = 1');
+  await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
+  await panel.getByLabel('一覧TSVの形式').selectOption('raw');
+  await panel.getByLabel('一覧TSVの文字コード').selectOption('Shift_JIS');
+  const filtered = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '絞り込み結果をTSV出力', exact: true }).click();
+  await settled(page);
+  expect((await filtered).suggestedFilename()).toBe('maintenance-list.tsv');
 });

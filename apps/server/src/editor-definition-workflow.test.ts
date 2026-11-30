@@ -8,6 +8,7 @@ import {
   newFunction,
   newTable,
   previewXeafMerge,
+  setEditorExtensionAttribute,
   type ApplicationDefinition,
   type ModelDocument,
 } from '@xtea/model';
@@ -59,8 +60,14 @@ test('active export and Driver read the same applied document, never the newer s
     f.document.attributes.FormatVersion = '1.2';
     f.document.attributes.CurrencyTable = 'ITEMS';
     f.table.fields[1]!.attributes.ColumnName = 'Published column';
+    const annotated = setEditorExtensionAttribute(f.document, 'x-note', 'a&b');
+    expect(() => setEditorExtensionAttribute(annotated, 'FormatVersion', '9')).toThrow();
+    expect(() => setEditorExtensionAttribute(annotated, 'xmlns:x', 'other')).toThrow();
+    expect(f.document.attributes).not.toHaveProperty('x-note');
+    f.definition.documents[0] = annotated;
     f.store.saveApplication(f.id, 0, f.definition);
     f.store.applyApplication(f.id, 1, f.document.id);
+    f.definition.documents[0] = f.document;
     f.table.fields[1]!.attributes.ColumnName = 'Draft column';
     f.document.name = 'Draft name';
     f.store.saveApplication(f.id, 1, f.definition);
@@ -72,6 +79,7 @@ test('active export and Driver read the same applied document, never the newer s
     expect(xml).toContain('ColumnName="Published column"');
     expect(xml).toContain('FormatVersion="1.2"');
     expect(xml).toContain('CurrencyTable="ITEMS"');
+    expect(xml).toContain('x-note="a&amp;b"');
     expect(xml).not.toContain('Draft column');
     expect(await (await f.app.request(url + '?revision=2')).text()).toContain(
       'ColumnName="Draft column"',
@@ -140,7 +148,12 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     expect(incompatible.document).toBeUndefined();
     const rare = previewXeafMerge(
       destination,
-      await read(xml.replace('</Function>', '<Unprojected/></Function>')),
+      await read(
+        xml.replace(
+          '</Function>',
+          '<Unprojected><Column DataSource="ITEMS.ID"/></Unprojected></Function>',
+        ),
+      ),
       selection,
     );
     expect(rare.diagnostics.join(' ')).toContain('Unprojected');
@@ -162,13 +175,26 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     expect(joinTogether.document?.tables[0]?.references.map((ref) => ref.target)).toEqual([
       'UNSELECTED',
     ]);
-    const plan = previewXeafMerge(destination, await read(xml), selection);
+    const donor = await read(
+      xml
+        .replace('</Table>', '<TableExtension Key="opaque"/></Table>')
+        .replace(
+          '</Function>',
+          '<Unprojected><![CDATA[keep < literally]]><!-- retained --></Unprojected></Function>',
+        ),
+    );
+    const plan = previewXeafMerge(destination, donor, selection);
     expect(plan.diagnostics).toEqual([]);
     expect(plan.document?.tables[0]?.scripts.map(({ name, text }) => [name, text])).toEqual([
       ['Keep', '// destination only'],
       ['Match', '// merged rule'],
     ]);
-    expect(plan.changes.map((change) => change.path)).toEqual(['Table ITEMS', 'Function LIST']);
+    expect(plan.changes.map((change) => change.path)).toEqual([
+      'Table ITEMS / native extensions',
+      'Table ITEMS',
+      'Function LIST / native extensions',
+      'Function LIST',
+    ]);
     expect(plan.document?.tables[0]?.fields.map((field) => field.id)).toEqual([
       'ID',
       'LOCAL',
@@ -182,7 +208,12 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     f.store.saveApplication(f.id, 1, { ...state.definition, documents: [plan.document!] });
     const exported = await f.app.request(f.base + '/application/export/CURRENT?revision=2');
     expect(exported.status).toBe(200);
-    expect(await exported.text()).toContain('Extra="keep"');
+    const serialized = await exported.text();
+    expect(serialized).toContain('Extra="keep"');
+    expect(serialized).toContain('<TableExtension Key="opaque"></TableExtension>');
+    expect(serialized).toContain(
+      '<Unprojected><![CDATA[keep < literally]]><!-- retained --></Unprojected>',
+    );
     expect(f.store.authorizationDefinition(f.id).document.functions[0]?.name).not.toBe(
       'Replacement',
     );

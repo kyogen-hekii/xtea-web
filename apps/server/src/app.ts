@@ -1641,13 +1641,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       },
     )
     .post(
-      '/api/projects/:id/application/module-create',
+      '/api/projects/:id/application/archived-module',
       jsonBody(
         z
           .object({
             documentId: z.string().min(1).max(128),
-            table: z.string().min(1).max(128),
+            archive: z.string().uuid(),
             revision: z.number().int().positive(),
+            action: z.enum(['restore', 'drop']),
             token: z
               .string()
               .regex(/^[0-9a-f]{64}$/)
@@ -1656,10 +1657,43 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
           .strict(),
       ),
       (c) => {
-        const { documentId, table, revision, token } = c.req.valid('json');
+        const { documentId, archive, revision, action, token } = c.req.valid('json');
+        if (!ownerSessions.isCurrent(c.get('principal')))
+          throw new StorageError('認証セッションが終了しました。', 401);
         c.header('Cache-Control', 'no-store');
         return c.json(
-          store.createEditorModule(c.req.param('id'), documentId, table, revision, token),
+          store.changeEditorArchive(
+            c.req.param('id'),
+            documentId,
+            archive,
+            revision,
+            action,
+            token,
+          ),
+        );
+      },
+    )
+    .post(
+      '/api/projects/:id/application/module-create',
+      jsonBody(
+        z
+          .object({
+            documentId: z.string().min(1).max(128),
+            table: z.string().min(1).max(128),
+            revision: z.number().int().positive(),
+            mode: z.enum(['create', 'alter']).optional(),
+            token: z
+              .string()
+              .regex(/^[0-9a-f]{64}$/)
+              .optional(),
+          })
+          .strict(),
+      ),
+      (c) => {
+        const { documentId, table, revision, token, mode } = c.req.valid('json');
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          store.createEditorModule(c.req.param('id'), documentId, table, revision, token, mode),
         );
       },
     )

@@ -9,7 +9,7 @@ import {
   primaryKey,
   recordInput,
   setTableFieldOption,
-  sqliteFieldTypeAlias,
+  sqliteFieldTypeConversion,
   tableFieldOptionArguments,
   tableFieldOptionFlags,
   tableFieldOptionsBalanced,
@@ -47,7 +47,7 @@ export function TableSchemaEditor({
     : [];
   const mappedType =
     field && !field.domainId && applicationTypeProblem(field)
-      ? sqliteFieldTypeAlias(field.type)
+      ? sqliteFieldTypeConversion(field)
       : undefined;
   const companions = field ? byteaTypeFields(table, field) : [];
   const isKey = field !== undefined && primaryKey(table).includes(field.id);
@@ -134,9 +134,13 @@ export function TableSchemaEditor({
             <button
               type="button"
               className="button secondary small"
-              onClick={() => replace(fieldWithDefinitionDimensions(field, { type: mappedType }))}
+              onClick={() => replace(fieldWithDefinitionDimensions(field, mappedType))}
             >
-              {mappedType} に変換（桁数・制約を維持）
+              {mappedType.type} に変換（
+              {mappedType.size === undefined
+                ? '桁数・制約を維持'
+                : `${mappedType.size},${mappedType.scale}・制約を維持`}
+              ）
             </button>
           )}
           <div className="two-inputs">

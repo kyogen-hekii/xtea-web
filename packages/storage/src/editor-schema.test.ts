@@ -60,8 +60,9 @@ test('read-only schema comparison reports distinct differences and offers only p
   try {
     f.db.exec(
       `DROP TABLE ${q(f.name)};
-       CREATE TABLE ${q(f.name)} (ID TEXT NOT NULL PRIMARY KEY, VALUE TEXT, DROP_ME VARCHAR(8), EXTRA VARCHAR(8), BAD VARCHAR(1), DEFAULTED INTEGER DEFAULT 1);
-       INSERT INTO ${q(f.name)} (ID, VALUE, DROP_ME, EXTRA, BAD) VALUES ('X','123','archive','keep','long');`,
+       CREATE TABLE ${q(f.name)} (ID TEXT NOT NULL PRIMARY KEY, VALUE TEXT, DROP_ME VARCHAR(8), EXTRA VARCHAR(8), BAD VARCHAR(1), DEFAULTED INTEGER DEFAULT 1, FOREIGN KEY(ID) REFERENCES ${q(f.name)}(ID));
+       INSERT INTO ${q(f.name)} (ID, VALUE, DROP_ME, EXTRA, BAD) VALUES ('X','123','archive','keep','long');
+       CREATE INDEX local_expression ON ${q(f.name)}(length(VALUE)) WHERE VALUE IS NOT NULL;`,
     );
     f.table.fields[1]!.type = 'INTEGER';
     f.table.fields.push(
@@ -82,6 +83,11 @@ test('read-only schema comparison reports distinct differences and offers only p
         expect.objectContaining({ kind: '宣言桁', field: 'DROP_ME' }),
         expect.objectContaining({ kind: 'DB項目不足', field: 'MISSING' }),
         expect.objectContaining({ kind: '索引不足・不一致' }),
+        expect.objectContaining({
+          kind: '定義外の物理索引',
+          actual: expect.stringMatching(/local_expression.*PARTIAL/),
+        }),
+        expect.objectContaining({ kind: '物理外部キー', actual: expect.stringContaining('ID → ') }),
         expect.objectContaining({ kind: '自動補完不可', field: 'BAD' }),
       ]),
     );
@@ -257,6 +263,31 @@ test('active module removal stops Driver only after session closure and an expli
   }
 });
 
+test('standalone nullable column append previews, rejects stale tokens and preserves the active revision', () => {
+  const f = fixture();
+  try {
+    f.store.applyApplication(f.id, 1, f.spare.id);
+    f.table.fields.push(newField('ADDED', 'Added'));
+    f.store.saveApplication(f.id, 1, f.definition);
+    const alter = (token?: string) =>
+      f.store.createEditorModule(f.id, f.document.id, f.table.id, 2, token, 'alter');
+    const preview = alter();
+    expect(preview.differences).toEqual(['追加: ADDED TEXT (NULL)']);
+    expect(f.db.prepare(`SELECT * FROM ${q(f.name)}`).get()).not.toHaveProperty('ADDED');
+    f.db.exec(`UPDATE ${q(f.name)} SET VALUE='preserved'`);
+    expect(() => alter(preview.token)).toThrow('差分確認後');
+    alter(alter().token);
+    expect(f.db.prepare(`SELECT * FROM ${q(f.name)}`).get()).toMatchObject({
+      VALUE: 'preserved',
+      ADDED: null,
+    });
+    expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
+    expect(() => alter()).toThrow('単独変更');
+  } finally {
+    f.close();
+  }
+});
+
 test('module-only removal requires active confirmation, detects DB changes, and archives an inactive binding without dropping physical objects', () => {
   const f = fixture();
   try {
@@ -278,6 +309,32 @@ test('module-only removal requires active confirmation, detects DB changes, and 
       VALUE: 'after preview',
     });
     expect(f.store.application(f.id).definition.documents[0]?.tables[0]?.id).toBe(f.table.id);
+    expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
+    const [item] = f.store.inspectEditorSchema(f.id, f.document.id, 1).archives;
+    const change = (action: 'restore' | 'drop', token?: string) =>
+      f.store.changeEditorArchive(f.id, f.document.id, item!.id, 1, action, token);
+    const restore = change('restore');
+    expect(restore.count).toBe(1);
+    expect(() => change('drop')).toThrow('ビュー');
+    f.db.exec(`UPDATE ${q(f.name)} SET VALUE='new archived value'`);
+    expect(() => change('restore', restore.token)).toThrow('差分確認後');
+    change('restore', change('restore').token);
+    expect(physicalTable(f.db, f.document.id, f.table.id)).toBe(plan.physical);
+    expect(f.db.prepare('SELECT * FROM keep_view').get()).toMatchObject({
+      VALUE: 'new archived value',
+    });
+    expect(f.store.inspectEditorSchema(f.id, f.document.id, 1).archives).toEqual([]);
+    f.db.exec('DROP VIEW keep_view');
+    archive(archive().token);
+    const [next] = f.store.inspectEditorSchema(f.id, f.document.id, 1).archives;
+    const drop = (token?: string) =>
+      f.store.changeEditorArchive(f.id, f.document.id, next!.id, 1, 'drop', token);
+    const deletion = drop();
+    expect(deletion.count).toBe(1);
+    drop(deletion.token);
+    expect(
+      f.db.prepare('SELECT 1 FROM sqlite_schema WHERE name=?').get(plan.physical),
+    ).toBeUndefined();
     expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
     expect(
       readdirSync(join(f.root, f.id, 'backups')).some((name) =>

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import { isDeepStrictEqual } from 'node:util';
 import {
   editorSystemOf,
   fieldWithDefinitionDimensions,
@@ -254,6 +255,7 @@ function inspectTable(
     ) {
       primaryCorrection = logicalKey;
     }
+    const matchedIndexes = new Set<string>();
     for (const wanted of table.keys.filter(
       (item) => ['SK', 'XK'].includes(item.type) && item.fields.length,
     )) {
@@ -261,27 +263,53 @@ function inspectTable(
         name,
         wanted.type === 'XK' && wanted.components?.[index]?.ascDesc === 'D',
       ]);
-      if (
-        !indexes.some(
-          (index) =>
-            !index.partial &&
-            index.origin !== 'pk' &&
-            Boolean(index.unique) === (wanted.type === 'SK') &&
-            JSON.stringify(
-              indexColumns(String(index.name)).map((column) => [
-                byLogical(column.name),
-                Boolean(column.desc),
-                column.coll,
-              ]),
-            ) === JSON.stringify(shape.map(([name, descending]) => [name, descending, 'BINARY'])),
-        )
-      )
+      const matching = indexes.filter(
+        (index) =>
+          !index.partial &&
+          index.origin !== 'pk' &&
+          Boolean(index.unique) === (wanted.type === 'SK') &&
+          JSON.stringify(
+            indexColumns(String(index.name)).map((column) => [
+              byLogical(column.name),
+              Boolean(column.desc),
+              column.coll,
+            ]),
+          ) === JSON.stringify(shape.map(([name, descending]) => [name, descending, 'BINARY'])),
+      );
+      matching.forEach((index) => matchedIndexes.add(String(index.name)));
+      if (!matching.length)
         differences.push({
           kind: '索引不足・不一致',
           expected:
             wanted.type + ' ' + shape.map(([name, desc]) => name + (desc ? '(D)' : '')).join(';'),
           actual: '（一致なし）',
         });
+    }
+    for (const index of indexes) {
+      const name = String(index.name);
+      if (index.origin === 'pk' || matchedIndexes.has(name)) continue;
+      const parts = indexColumns(name).map((column) =>
+        `${column.name ?? '（式）'} ${column.desc ? 'DESC' : 'ASC'} ${column.coll ?? ''}`.trim(),
+      );
+      differences.push({
+        kind: '定義外の物理索引',
+        expected: '保持（自動補正なし）',
+        actual: `${name} (${parts.join('; ')})${index.unique ? ' UNIQUE' : ''}${index.partial ? ' PARTIAL' : ''}`,
+      });
+    }
+    if (!view) {
+      const fk = db.prepare(`PRAGMA ${q(schema)}.foreign_key_list(${q(physical)})`).all();
+      const groups = new Map<SQLOutputValue, typeof fk>();
+      for (const part of fk) groups.set(part.id!, [...(groups.get(part.id!) ?? []), part]);
+      for (const group of groups.values()) {
+        const parts = group.sort((a, b) => Number(a.seq) - Number(b.seq));
+        const head = parts[0]!;
+        differences.push({
+          kind: '物理外部キー',
+          expected: '保持（Referとは別の制約）',
+          actual: `${parts.map((p) => p.from).join(';')} → ${head.table} (${parts.map((p) => p.to ?? 'PK').join(';')}); UPDATE ${head.on_update}; DELETE ${head.on_delete}`,
+        });
+      }
     }
     for (const field of table.fields.filter((entry) => !entry.virtual)) {
       const column = columns.find((item) => byLogical(item.name) === field.id);
@@ -427,6 +455,7 @@ export function inspectEditorSchema(
   return {
     revision,
     tables: document.tables.map((table) => inspectTable(db, document, table, initial, directory)),
+    archives: editorArchives(db, documentId),
   };
 }
 
@@ -467,10 +496,93 @@ export function createEditorModule(
   tableId: string,
   revision: number,
   expected?: string,
+  mode: 'create' | 'alter' = 'create',
 ) {
   return transaction(db, () => {
     const { state, document } = target(db, initial, documentId, revision);
     const tables = document.tables.filter((table) => table.id === tableId);
+    if (mode === 'alter') {
+      const before = mainBinding(db, documentId, tableId);
+      const after = tables.length === 1 ? tables[0] : undefined;
+      if (
+        !before ||
+        !after ||
+        after.attributes.DB ||
+        state.activeDocument === documentId ||
+        !/^app_[a-f0-9]{24}$/.test(before.physical) ||
+        !db
+          .prepare(
+            `SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table' AND strict=1`,
+          )
+          .get(before.physical) ||
+        state.issues.some(
+          (item) =>
+            item.document === documentId && item.target === tableId && item.severity === 'error',
+        )
+      )
+        throw new StorageError('単独変更には停止済みの主DB定義と管理テーブルが必要です。', 422);
+      const previous = JSON.parse(before.definition) as ModelTable;
+      const { fields, ...tableAttrs } = after;
+      const { fields: oldFields, ...oldAttrs } = previous;
+      const added = fields.slice(oldFields.length);
+      const extensions = db
+        .prepare(`SELECT name,type,hidden FROM pragma_table_xinfo(?, 'main')`)
+        .all(before.physical);
+      if (
+        db
+          .prepare(`SELECT 1 FROM main.sqlite_schema WHERE type IN ('view','trigger') LIMIT 1`)
+          .get()
+      )
+        throw new StorageError('ビュー・トリガーがあるDBでは単独変更できません。', 422);
+      if (
+        !added.length ||
+        new Set(added.map((field) => sqliteIdentifierKey(field.id))).size !== added.length ||
+        !isDeepStrictEqual(tableAttrs, oldAttrs) ||
+        !isDeepStrictEqual(fields.slice(0, oldFields.length), oldFields) ||
+        added.some(
+          (field) =>
+            field.virtual ||
+            !field.nullable ||
+            field.attributes.Default ||
+            applicationTypeProblem(field) ||
+            extensions.some(
+              (item) => sqliteIdentifierKey(String(item.name)) === sqliteIdentifierKey(field.id),
+            ),
+        ) ||
+        !oldFields
+          .filter((field) => !field.virtual)
+          .every((field) =>
+            extensions.some(
+              (item) =>
+                item.name === field.id &&
+                item.hidden === 0 &&
+                item.type === sqliteRuntimeAffinity(field.type),
+            ),
+          )
+      )
+        throw new StorageError(
+          '単独変更では、既存定義を変更せずNULL可・既定値なしの物理項目だけを末尾に追加できます。',
+          422,
+        );
+      const scope = JSON.stringify([documentId, tableId, 'editor-append-columns']);
+      const token = applicationPlanToken(db, revision, scope);
+      const differences = added.map(
+        (field) => `追加: ${field.id} ${sqliteRuntimeAffinity(field.type)} (NULL)`,
+      );
+      if (expected !== undefined) {
+        if (expected !== token)
+          throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
+        checkpoint(db, directory, revision, scope, token, 'alter');
+        for (const field of added)
+          db.exec(
+            `ALTER TABLE main.${q(before.physical)} ADD COLUMN ${q(field.id)} ${sqliteRuntimeAffinity(field.type)}`,
+          );
+        db.prepare(
+          'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
+        ).run(JSON.stringify(after), documentId, tableId);
+      }
+      return { physical: before.physical, differences, table: tableId, token };
+    }
     const table = tables.length === 1 ? tables[0] : undefined;
     if (
       !revision ||
@@ -510,6 +622,99 @@ export function createEditorModule(
       table: tableId,
       token,
     };
+  });
+}
+
+function editorArchives(db: DatabaseSync, document: string) {
+  if (!hasTable(db, 'xtea_schema_archives')) return [];
+  return db
+    .prepare(`SELECT a.id,a.table_id AS tableId,a.physical,a.revision FROM xtea_schema_archives a
+    JOIN pragma_table_list t ON t.schema='main' AND t.name=a.physical AND t.type='table' AND t.strict=1
+    WHERE a.document=? ORDER BY a.revision DESC,a.id`)
+    .all(document) as { id: string; tableId: string; physical: string; revision: number }[];
+}
+
+/** Operate only on a previously archived local physical table. Never publish a Driver revision. */
+export function changeEditorArchive(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  directory: string,
+  documentId: string,
+  archive: string,
+  revision: number,
+  action: 'restore' | 'drop',
+  expected?: string,
+) {
+  return transaction(db, () => {
+    const { document, state } = target(db, initial, documentId, revision);
+    const row = editorArchives(db, documentId).find((item) => item.id === archive);
+    if (!row) throw new StorageError('退避表が見つかりません。', 404);
+    const record = db
+      .prepare('SELECT definition FROM xtea_schema_archives WHERE id=?')
+      .get(archive)!;
+    const archived = JSON.parse(String(record.definition)) as ModelTable;
+    const bound = db
+      .prepare('SELECT 1 FROM xtea_table_bindings WHERE physical=? COLLATE NOCASE')
+      .get(row.physical);
+    if (
+      archived.attributes.DB ||
+      archived.id !== row.tableId ||
+      bound ||
+      /^xtea_|^sqlite_/i.test(row.physical)
+    )
+      throw new StorageError('単独で操作できるメインDBの退避表ではありません。', 422);
+    if (action === 'restore') {
+      const matches = document.tables.filter(
+        (table) => table.id === row.tableId && !table.attributes.DB,
+      );
+      if (
+        matches.length !== 1 ||
+        state.activeDocument === documentId ||
+        mainBinding(db, documentId, row.tableId)
+      )
+        throw new StorageError('復元には未割当の主DB定義と停止済みのDriverが必要です。', 422);
+    } else {
+      if (!/^app_[a-f0-9]{24}$/.test(row.physical))
+        throw new StorageError('Webで作成した退避表のみ物理削除できます。', 422);
+      // No dependency inference for unmanaged views/triggers; conservatively keep
+      // even unrelated ones. This also rules out trigger/cascade effects on DROP.
+      if (
+        db
+          .prepare(`SELECT 1 FROM main.sqlite_schema WHERE type IN ('view','trigger') LIMIT 1`)
+          .get() ||
+        db
+          .prepare(`SELECT 1 FROM pragma_table_list t JOIN pragma_foreign_key_list(t.name,'main') f
+            WHERE t.schema='main' AND t.type='table' AND (f."table"=? COLLATE NOCASE OR t.name=?) LIMIT 1`)
+          .get(row.physical, row.physical) ||
+        db
+          .prepare('SELECT 1 FROM xtea_schema_archives WHERE physical=? COLLATE NOCASE AND id<>?')
+          .get(row.physical, archive)
+      )
+        throw new StorageError(
+          'ビュー・トリガー・外部キーまたは別の退避があるDBではこの表を削除できません。',
+          422,
+        );
+    }
+    const scope = JSON.stringify([documentId, archive, action]);
+    const token = applicationPlanToken(db, revision, scope);
+    const count = Number(
+      db.prepare(`SELECT count(*) AS rows FROM main.${q(row.physical)}`).get()!.rows,
+    );
+    if (expected !== undefined) {
+      if (expected !== token)
+        throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
+      checkpoint(db, directory, revision, scope, token, action);
+      if (action === 'restore') {
+        db.prepare('INSERT INTO xtea_table_bindings VALUES (?,?,?,?)').run(
+          documentId,
+          row.tableId,
+          row.physical,
+          record.definition!,
+        );
+      } else db.exec(`DROP TABLE main.${q(row.physical)}`);
+      db.prepare('DELETE FROM xtea_schema_archives WHERE id=?').run(archive);
+    }
+    return { ...row, count, token };
   });
 }
 

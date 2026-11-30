@@ -5,7 +5,11 @@ import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
 import { erSampleSchema } from './modeler-er-samples';
 import { modelerExtensionTextSchema } from './modeler-extension-text';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
-import { applicationTypeProblem, tableFieldOptionWarnings } from './table-field-definition';
+import {
+  applicationTypeProblem,
+  byteaCompanionProblem,
+  tableFieldOptionWarnings,
+} from './table-field-definition';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
@@ -1067,8 +1071,13 @@ export function validateApplication(
         if (document.kind === 'runtime') {
           const typeProblem = !field.virtual && applicationTypeProblem(field);
           if (typeProblem) issue(table.id, field.id + ': ' + typeProblem);
+          const invalidCompanion = byteaCompanionProblem(table, field);
           for (const warning of tableFieldOptionWarnings(table, field))
-            issue(table.id, field.id + ': ' + warning, 'warning');
+            issue(
+              table.id,
+              field.id + ': ' + warning,
+              warning === invalidCompanion ? 'error' : 'warning',
+            );
         }
         if (field.domainId !== undefined) {
           const matches =

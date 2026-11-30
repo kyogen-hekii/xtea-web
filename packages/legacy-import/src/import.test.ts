@@ -38,6 +38,32 @@ test('projects PDF Menu/Option@Name and writes edited captions back through the 
   ]);
 });
 
+test('imports and exports an edited EUC-JP definition without replacing unencodable text', () => {
+  const original = Buffer.concat([
+    Buffer.from('<?xml version="1.0" encoding="EUC-JP"?><System Name="'),
+    Buffer.from([0xc6, 0xfc, 0xcb, 0xdc]), // 日本
+    Buffer.from('"><Extension Meta="keep"/></System>'),
+  ]);
+  function read(bytes: Uint8Array) {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'EUC',
+      files: [{ name: 'system.xeaf', base64: Buffer.from(bytes).toString('base64') }],
+    });
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ tree, document }) => [document.id, tree])),
+    ).documents[0]!;
+  }
+  const doc = read(original);
+  expect(doc.name).toBe('日本');
+  doc.name = '日本語';
+  const bytes = exportLegacyDocument(doc, original);
+  expect(new TextDecoder('euc-jp').decode(bytes)).toContain('encoding="EUC-JP"');
+  expect(read(bytes).name).toBe('日本語');
+  expect(read(bytes).sourceTree).toContain('keep');
+  expect(() => exportLegacyDocument({ ...doc, name: 'New 🌏' }, original)).toThrow('EUC-JP');
+});
+
 test.each(['nodes', 'depth'] as const)(
   'XML %s quota keeps the original bound/base error and exposes typed host provenance',
   (kind) => {

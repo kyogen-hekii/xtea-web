@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { newField, newTable } from './application';
+import { newDocument, newField, newTable, validateApplication } from './application';
 import { recordInput } from './record-controls';
 import {
   applicationFieldTypes,
@@ -9,6 +9,7 @@ import {
   fieldWithTypeOptions,
   setTableFieldOption,
   sqliteFieldTypeAlias,
+  sqliteFieldTypeConversion,
   tableFieldOptionWarnings,
 } from './table-field-definition';
 
@@ -42,6 +43,26 @@ test('maps only named physical aliases; ambiguous or engine-specific declaration
     expect(sqliteFieldTypeAlias(type), type).toBeUndefined();
     expect(applicationTypeProblem({ type, size: 20, scale: 2 }), type).toContain('未対応');
   }
+});
+
+test('explicit JDBC-style lengths and precision preserve dimensions and reject conflicts', () => {
+  expect(sqliteFieldTypeConversion({ type: ' decimal (24, 4) ', size: 0, scale: 0 })).toEqual({
+    type: 'DECIMAL',
+    size: 24,
+    scale: 4,
+  });
+  expect(
+    sqliteFieldTypeConversion({ type: 'CHARACTER VARYING (100)', size: 100, scale: 0 }),
+  ).toEqual({ type: 'VARCHAR', size: 100, scale: 0 });
+  for (const [type, size, scale] of [
+    ['DECIMAL(24,4)', 20, 4],
+    ['DECIMAL(24,4)', 24, 3],
+    ['DECIMAL(5,9)', 0, 0],
+    ['VARCHAR(10,2)', 0, 0],
+    ['VARCHAR2(100 BYTE)', 0, 0],
+    ['NUMBER(10,2)', 0, 0],
+  ] as const)
+    expect(sqliteFieldTypeConversion({ type, size, scale }), type).toBeUndefined();
 });
 
 test('typed option edits preserve opaque arguments and keep canonical virtual state in sync', () => {
@@ -86,4 +107,16 @@ test('diagnoses shadowed IMAGE and malformed BYTEA companions without removing i
   expect(byteaTypeFields(table, bytes)).toEqual([type]);
   expect(tableFieldOptionWarnings(table, bytes)).toEqual([expect.stringContaining('ID')]);
   expect(recordInput(bytes, { ...screen, source: 'DATA' }).kind).toBe('binary');
+  const document = newDocument('runtime', 'Runtime', 'Workspace');
+  table.keys = [{ type: 'PK', fields: ['ID'] }];
+  document.tables = [table];
+  const issues = () =>
+    validateApplication({ formatVersion: 2, documents: [document], mappings: [] }).filter((item) =>
+      item.message.includes('BYTEA型項目'),
+    );
+  expect(issues()).toEqual([expect.objectContaining({ severity: 'error' })]);
+  bytes.attributes.ByteaTypeField = 'OTHER';
+  expect(issues()).toHaveLength(1);
+  bytes.virtual = true;
+  expect(issues()).toEqual([]);
 });

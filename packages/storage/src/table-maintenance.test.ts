@@ -9,11 +9,11 @@ import { physicalTable, quoteIdentifier } from './application-store';
 import { maintenanceFixture } from '../../../tests/fixtures/table-maintenance';
 import { importedApplyDefinition } from '../../../tests/fixtures/application-apply';
 
-async function withProject(work: (f: ReturnType<typeof setup>) => void) {
+async function withProject(work: (f: ReturnType<typeof setup>) => void, withDefault = false) {
   const root = mkdtempSync(join(tmpdir(), 'xtea-maint-'));
   const store = new ProjectStore(root);
   try {
-    const fixture = setup(root, store);
+    const fixture = setup(root, store, withDefault);
     try {
       work(fixture);
     } finally {
@@ -24,10 +24,11 @@ async function withProject(work: (f: ReturnType<typeof setup>) => void) {
     rmSync(root, { recursive: true, force: true });
   }
 }
-function setup(root: string, store: ProjectStore) {
+function setup(root: string, store: ProjectStore, withDefault: boolean) {
   const project = store.create({ name: 'Maintenance records' }).id;
   const fixture = maintenanceFixture();
   const { definition, document, table } = fixture;
+  if (withDefault) table.fields.find((f) => f.id === 'MEMO')!.attributes.Default = "'初期値'";
   store.saveApplication(project, 0, definition);
   store.applyApplication(project, 1, document.id);
   const db = new DatabaseSync(join(root, project, 'data.sqlite3'));
@@ -40,6 +41,26 @@ function setup(root: string, store: ProjectStore) {
   return { ...fixture, project, store, db, physical, target, query, command, create, browse };
 }
 const price = '12345678901234567890.0001';
+
+test('per-field DEFAULT evaluates the physical clause on create and update, separately from NULL', () =>
+  withProject((f) => {
+    const key = { GROUP_ID: 'A', SEQ: '1' };
+    f.command({ ...f.target, operation: 'create', values: key, defaults: ['MEMO'] });
+    expect(f.browse().fields.find((item) => item.id === 'MEMO')?.hasDefault).toBe(true);
+    const first = f.browse().rows[0]!;
+    expect(first.values.MEMO).toBe('初期値');
+    const update = { ...f.target, operation: 'update' as const, key, revision: first.revision };
+    expect(() => f.command({ ...update, values: { MEMO: null }, defaults: ['MEMO'] })).toThrow(
+      '重複',
+    );
+    f.command({ ...update, values: { MEMO: null } });
+    const second = f.browse().rows[0]!;
+    expect(second.values.MEMO).toBeNull();
+    expect(() => f.command({ ...update, values: {}, defaults: ['MEMO'] })).toThrow('変更');
+    f.command({ ...update, revision: second.revision, values: {}, defaults: ['MEMO'] });
+    expect(f.browse().rows[0]!.values.MEMO).toBe('初期値');
+    expect(f.browse().history).toHaveLength(3);
+  }, true));
 
 test('maintenance SQL predicates use typed comparisons and refuse statements and subqueries', async () => {
   await withProject(({ store, project, command, target, query, browse }) => {
@@ -81,9 +102,26 @@ test('Order By text shares exact ordering with the range preview', async () => {
         range: { offset: 0, count: 1 },
       }).entries[0]?.before.SEQ,
     ).toBe('2');
-    expect(() => store.maintenanceBrowse(project, { ...query, orderText: 'PRICE + 1' })).toThrow(
-      'Order By',
-    );
+    const expression = 'COALESCE(PRICE, 0) + 1 DESC, SEQ';
+    expect(
+      store
+        .maintenanceBrowse(project, { ...query, orderText: expression })
+        .rows.map((r) => r.key.SEQ),
+    ).toEqual(['2', '1']);
+    expect(
+      store
+        .maintenancePreview(project, {
+          ...target,
+          order: [],
+          filter: [],
+          orderText: expression,
+          range: { offset: 0, count: 2 },
+          numbering: { field: 'SEQ', start: '11', step: '-2' },
+        })
+        .entries.map((row) => row.after.SEQ),
+    ).toEqual(['11', '9']);
+    for (const orderText of ['(SELECT SEQ FROM nowhere)', 'SEQ; SELECT 1', 'SEQ,'])
+      expect(() => store.maintenanceBrowse(project, { ...query, orderText })).toThrow();
   });
 });
 

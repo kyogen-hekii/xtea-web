@@ -61,6 +61,21 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   await select().selectOption('5');
   await schema.getByLabel('データ型', { exact: true }).selectOption('BYTEA');
   await schema.getByLabel('BYTEA型項目', { exact: true }).selectOption('EXT');
+  await schema
+    .getByLabel('編集する項目', { exact: true })
+    .selectOption({ label: 'Extension (EXT)' });
+  await schema.getByLabel('VIRTUAL', { exact: true }).check();
+  await schema
+    .getByLabel('編集する項目', { exact: true })
+    .selectOption({ label: 'Attachment (DATA)' });
+  await expect(schema.getByText(/BYTEA型項目には同じテーブル/)).toBeVisible();
+  await schema
+    .getByLabel('編集する項目', { exact: true })
+    .selectOption({ label: 'Extension (EXT)' });
+  await schema.getByLabel('VIRTUAL', { exact: true }).uncheck();
+  await schema
+    .getByLabel('編集する項目', { exact: true })
+    .selectOption({ label: 'Attachment (DATA)' });
   await page.getByRole('button', { name: '未保存の変更をDBと照合', exact: true }).click();
   const inspection = page.getByRole('dialog', { name: '未保存の変更とDBの照合' });
   await expect(inspection).toContainText('テーブルを作成');
@@ -123,8 +138,10 @@ test('Imported table and field physical names save and reload with logical keys,
   const definition = importedReferenceEditorFixture('ImportedSchema');
   const doc = definition.documents[0]!;
   const [entry, target] = doc.tables;
-  target!.fields[0]!.type = 'CHARACTER VARYING';
-  target!.fields[0]!.attributes.Type = 'CHARACTER VARYING';
+  const priorSize = target!.fields[0]!.size;
+  const declaration = `CHARACTER VARYING(${priorSize})`;
+  target!.fields[0]!.type = declaration;
+  target!.fields[0]!.attributes.Type = declaration;
   target!.fields[0]!.attributes.PhysicalID = 'old_field';
   target!.attributes.ActiveWhere = 'not evaluated';
   doc.editorSystem!.subDBs = [
@@ -140,9 +157,9 @@ test('Imported table and field physical names save and reload with logical keys,
   await page.getByLabel('キー・参照のテーブル', { exact: true }).selectOption(target!.id);
   await page.getByLabel('テーブルの接続先', { exact: true }).selectOption('SNAPSHOT');
   await page.getByText('テーブル・項目の型と制約を編集', { exact: true }).click();
-  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue('CHARACTER VARYING');
+  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue(declaration);
   await page
-    .getByRole('button', { name: 'VARCHAR に変換（桁数・制約を維持）', exact: true })
+    .getByRole('button', { name: `VARCHAR に変換（${priorSize},0・制約を維持）`, exact: true })
     .click();
   await expect(page.getByLabel('データ型', { exact: true })).toHaveValue('VARCHAR');
   await page.getByLabel('物理テーブル名', { exact: true }).fill('catalog_snapshot');

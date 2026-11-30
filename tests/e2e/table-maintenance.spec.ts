@@ -10,6 +10,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
 }) => {
   await page.setViewportSize({ width: 390, height: 820 });
   const f = maintenanceFixture('Browser');
+  f.table.fields.find((field) => field.id === 'MEMO')!.attributes.Default = "'初期値'";
   const created = await page.request.post('/api/projects', {
     data: { name: 'Editor maintenance rows' },
   });
@@ -47,11 +48,13 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByLabel('入力 SEQ', { exact: true }).fill('9007199254740993');
   await panel.getByLabel('PRICE をNULLにする').uncheck();
   await panel.getByLabel('入力 PRICE', { exact: true }).fill(price);
+  await panel.getByLabel('MEMO をDEFAULTにする').check();
   expect((await browse()).rows).toHaveLength(0);
   await panel.getByRole('button', { name: '保守をコミット', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('1 件を確定しました。');
   const rows = panel.getByRole('table', { name: '保守データ一覧', exact: true });
   await expect(rows).toContainText(price);
+  await expect(rows).toContainText('初期値');
   await expect(rows).toContainText('9007199254740993');
   await expect(panel.getByRole('button', { name: '保守データを一覧', exact: true })).toBeFocused();
   const where = panel.getByLabel('Select Where（SQL条件）', { exact: true });
@@ -59,7 +62,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
   await expect(rows).not.toContainText('9007199254740993');
   await where.fill('SEQ >= 10');
-  await panel.getByLabel('Order By（項目と昇順・降順）').fill('PRICE DESC, SEQ');
+  await panel.getByLabel('Order By（項目と昇順・降順）').fill('COALESCE(PRICE, 0) DESC, SEQ');
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
   await expect(rows).toContainText('9007199254740993');
   await expect(rows).toContainText('NULL');

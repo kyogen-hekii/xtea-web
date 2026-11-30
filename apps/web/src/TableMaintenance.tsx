@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import type {
-  MaintenanceBrowse,
-  MaintenanceCommand,
-  MaintenancePlan,
-  MaintenanceTarget,
-  RecordValues,
+import {
+  maintenanceRangeLimit,
+  type MaintenanceBrowse,
+  type MaintenanceCommand,
+  type MaintenancePlan,
+  type MaintenanceTarget,
+  type RecordValues,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { downloadRuntimeFile } from './runtime-download';
@@ -114,7 +115,12 @@ export function TableMaintenance({ project, disabled }: { project: string; disab
 
 type Query = Pick<MaintenanceBrowse, 'filter' | 'order' | 'whereText' | 'orderText'>;
 const empty: Query = { filter: [], order: [] };
-type Draft = { operation: 'create' | 'update' | 'delete'; row?: Row; values: RecordValues };
+type Draft = {
+  operation: 'create' | 'update' | 'delete';
+  row?: Row;
+  values: RecordValues;
+  defaults: string[];
+};
 function MaintenanceRows({
   project,
   target,
@@ -152,6 +158,8 @@ function MaintenanceRows({
   const [compact, setCompact] = useState(false);
   const [ids, setIds] = useState(false);
   const [history, setHistory] = useState(false);
+  const [exportCharset, setExportCharset] = useState('UTF-8');
+  const [exportDialect, setExportDialect] = useState<'quoted' | 'raw'>('quoted');
   const browseButton = useRef<HTMLButtonElement>(null);
   const draftPanel = useRef<HTMLFieldSetElement>(null);
   const compactPanel = useRef<HTMLParagraphElement>(null);
@@ -237,11 +245,23 @@ function MaintenanceRows({
   function save() {
     if (!draft) return;
     if (draft.operation === 'create')
-      return commit({ ...target, operation: 'create', values: draft.values });
+      return commit({
+        ...target,
+        operation: 'create',
+        values: draft.values,
+        defaults: draft.defaults,
+      });
     const { key, revision } = draft.row!;
     return commit(
       draft.operation === 'update'
-        ? { ...target, operation: 'update', key, revision, values: draft.values }
+        ? {
+            ...target,
+            operation: 'update',
+            key,
+            revision,
+            values: draft.values,
+            defaults: draft.defaults,
+          }
         : { ...target, operation: 'delete', key, revision },
     );
   }
@@ -264,6 +284,7 @@ function MaintenanceRows({
     setDraft({
       operation,
       row: selected,
+      defaults: [],
       values:
         operation === 'create'
           ? Object.fromEntries(
@@ -362,6 +383,24 @@ function MaintenanceRows({
             <button className="button secondary" onClick={() => setIds(!ids)}>
               項目名⇔ID
             </button>
+            <label>
+              一覧TSVの形式{' '}
+              <select
+                value={exportDialect}
+                onChange={(e) => setExportDialect(e.target.value === 'raw' ? 'raw' : 'quoted')}
+              >
+                <option value="quoted">引用TSV（NULL・タブ・改行を保持）</option>
+                <option value="raw">旧Editor互換（引用なし）</option>
+              </select>
+            </label>
+            <label>
+              一覧TSVの文字コード{' '}
+              <select value={exportCharset} onChange={(e) => setExportCharset(e.target.value)}>
+                {['UTF-8', 'UTF-16', 'EUC-JP', 'Shift_JIS', 'ISO-2022-JP'].map((charset) => (
+                  <option key={charset}>{charset}</option>
+                ))}
+              </select>
+            </label>
             {(['xlsx', 'tsv'] as const).map((format) => (
               <button
                 key={format}
@@ -375,7 +414,8 @@ function MaintenanceRows({
                         ...target,
                         ...applied,
                         format,
-                        charset: 'UTF-8',
+                        charset: format === 'tsv' ? exportCharset : '',
+                        dialect: format === 'tsv' ? exportDialect : undefined,
                         headings: ids ? 'id' : 'name',
                       },
                       undefined,
@@ -507,8 +547,13 @@ function MaintenanceRows({
                 ? draft.values[f.id]!
                 : (draft.row?.values[f.id] ?? null);
               const locked = !f.editable || (f.key && draft.operation !== 'create');
+              const useDefault = draft.defaults.includes(f.id);
               const change = (next: string | null) =>
-                setDraft({ ...draft, values: { ...draft.values, [f.id]: next } });
+                setDraft({
+                  ...draft,
+                  defaults: draft.defaults.filter((id) => id !== f.id),
+                  values: { ...draft.values, [f.id]: next },
+                });
               return (
                 <div key={f.id}>
                   <label>
@@ -516,7 +561,7 @@ function MaintenanceRows({
                     <textarea
                       aria-label={`入力 ${f.id}`}
                       rows={1}
-                      disabled={locked || value === null}
+                      disabled={locked || value === null || useDefault}
                       value={value ?? ''}
                       onChange={(e) => change(e.target.value)}
                     />
@@ -526,11 +571,35 @@ function MaintenanceRows({
                       <input
                         type="checkbox"
                         aria-label={`${f.id} をNULLにする`}
-                        checked={value === null}
-                        disabled={locked}
+                        checked={value === null && !useDefault}
+                        disabled={locked || useDefault}
                         onChange={(e) => change(e.target.checked ? null : '')}
                       />{' '}
                       NULL
+                    </label>
+                  )}
+                  {f.hasDefault && !locked && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        aria-label={`${f.id} をDEFAULTにする`}
+                        checked={useDefault}
+                        onChange={(e) => {
+                          if (!e.target.checked) {
+                            if (draft.operation === 'create') change(f.nullable ? null : '');
+                            else
+                              setDraft({
+                                ...draft,
+                                defaults: draft.defaults.filter((id) => id !== f.id),
+                              });
+                            return;
+                          }
+                          const values = { ...draft.values };
+                          delete values[f.id];
+                          setDraft({ ...draft, values, defaults: [...draft.defaults, f.id] });
+                        }}
+                      />{' '}
+                      DEFAULT
                     </label>
                   )}
                 </div>
@@ -539,7 +608,11 @@ function MaintenanceRows({
           )}
           <button
             className="button primary"
-            disabled={draft.operation === 'update' && !Object.keys(draft.values).length}
+            disabled={
+              draft.operation === 'update' &&
+              !Object.keys(draft.values).length &&
+              !draft.defaults.length
+            }
             onClick={() =>
               void run(async () => {
                 await save();
@@ -598,7 +671,7 @@ function MaintenanceRows({
             <input
               type="number"
               min="1"
-              max="100"
+              max={maintenanceRangeLimit}
               value={rangeCount}
               onChange={(e) => setRangeCount(e.target.value)}
             />

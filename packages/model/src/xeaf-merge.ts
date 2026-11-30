@@ -14,6 +14,7 @@ import {
 import { recordDeletedDefinitionSources } from './definition-source';
 import type { SqlCompatibilityContext } from './sql-compatibility-context';
 import type { XmlNode } from './legacy';
+import { assertNativeXmlTree } from './native-xml';
 
 export type XeafSelection = { tables: string[]; functions: string[]; group: string };
 const signature = (value: unknown) => JSON.stringify(value);
@@ -90,21 +91,51 @@ function sourceNodes(owner: ModelTable | ModelFunction) {
   return ids;
 }
 
-function requireProjected(owner: ModelTable | ModelFunction, root?: XmlNode) {
-  if (!root) return;
+// The native reader discovers some owners by descendant name. Never transfer
+// such a name as inert residue when it does not have a canonical projection.
+const reserved = new Set(
+  `System Subsystem SubDB PrintFont MaintenanceLog Menu Option
+  Table Field Key Refer Script Function Column Filter BatchField Button Tab TabField
+  Phrase HeaderPhrase Detail AddRowListColumn AddRowListFilter AddRowListButton`.split(/\s+/),
+);
+function donorExtensions(owner: ModelTable | ModelFunction, root?: XmlNode) {
+  if (!root) return [];
   const node = root.children.find((item) => item.id === owner.sourceNodeId);
   if (!node || !node.attributes.ID) throw new Error(owner.id + ': 元定義のIDを解決できません。');
   const ids = sourceNodes(owner);
-  const visit = (child: XmlNode) => {
+  const refuse = (child: XmlNode) => {
+    throw new Error(owner.id + ': 選択マージ非対応の原本構造: ' + child.path);
+  };
+  const copyExtension = (child: XmlNode, path: string): XmlNode => {
+    if (reserved.has(child.name)) refuse(child);
+    const nodePath = `${path}/${child.name}`;
+    const children = child.children.map((item) => copyExtension(item, nodePath));
+    const map = new Map(child.children.map((item, i) => [item.id, children[i]!.id]));
+    return {
+      ...child,
+      id: 'merge:' + crypto.randomUUID(),
+      path: nodePath,
+      children,
+      content: child.content?.map((part) =>
+        typeof part !== 'string' && 'nodeId' in part ? { nodeId: map.get(part.nodeId)! } : part,
+      ),
+    };
+  };
+  const extensions: XmlNode[] = [];
+  function visit(child: XmlNode) {
     if (
       !ids.has(child.id) ||
       (child.text.trim() && (child.name !== 'Script' || child.attributes.Text)) ||
       child.content?.some((part) => typeof part !== 'string' && !('nodeId' in part))
     )
-      throw new Error(owner.id + ': 選択マージ非対応の原本構造: ' + child.path);
-    child.children.forEach(visit);
-  };
+      refuse(child);
+    for (const item of child.children) {
+      if (child === node && !ids.has(item.id)) extensions.push(copyExtension(item, node.path));
+      else visit(item);
+    }
+  }
   visit(node);
+  return extensions;
 }
 
 export function previewXeafMerge(
@@ -137,6 +168,50 @@ export function previewXeafMerge(
     unique(selection.functions, (id) => id, '選択機能');
     const root = source.sourceTree ? (JSON.parse(source.sourceTree) as XmlNode) : undefined;
     const next = structuredClone(hydrateRuntimeKeyIdentities(hydrateFieldIdentities(destination)));
+    let provenance: XmlNode | undefined;
+    function attachExtensions(
+      owner: ModelTable | ModelFunction,
+      kind: 'Table' | 'Function',
+      extensions: XmlNode[],
+    ) {
+      if (!extensions.length) return;
+      provenance ??= next.sourceTree
+        ? (JSON.parse(next.sourceTree) as XmlNode)
+        : {
+            id: 'web-system',
+            name: 'System',
+            path: '/System',
+            attributes: {},
+            text: '',
+            children: [],
+          };
+      const syntheticId =
+        kind === 'Table' && !owner.sourceNodeId ? `web-table:${owner.id}` : undefined;
+      const source = provenance.children.find(
+        (node) => node.id === (owner.sourceNodeId ?? syntheticId),
+      );
+      if (owner.sourceNodeId && !source) throw new Error('元定義が見つかりません: ' + owner.id);
+      const parent = source ?? {
+        id: syntheticId ?? 'merge:' + crypto.randomUUID(),
+        name: kind,
+        path: '/System/' + kind,
+        attributes: { ID: owner.id },
+        text: '',
+        children: [],
+      };
+      if (!source) {
+        if (!syntheticId) owner.sourceNodeId = parent.id;
+        provenance.children.push(parent);
+        provenance.content?.push({ nodeId: parent.id });
+      }
+      parent.children.push(...extensions);
+      parent.content?.push(...extensions.map((node) => ({ nodeId: node.id })));
+      changes.push({
+        path: `${kind} ${owner.id} / native extensions`,
+        before: '（追加なし）',
+        after: JSON.stringify(extensions, null, 2),
+      });
+    }
     const prospectiveTables = new Set([...next.tables.map((item) => item.id), ...selection.tables]);
     const target = <T extends { id: string }>(items: T[], id: string, required: boolean) => {
       const matches = items.filter((item) => item.id === id);
@@ -154,7 +229,7 @@ export function previewXeafMerge(
     for (const id of selection.tables) {
       const incoming = target(source.tables, id, true)!;
       const old = target(next.tables, id, false);
-      requireProjected(incoming, root);
+      const extensions = donorExtensions(incoming, root);
       if (
         pk(incoming).length !== 1 ||
         (old && signature(keys(old)) !== signature(keys(incoming)))
@@ -207,6 +282,7 @@ export function previewXeafMerge(
             scripts: merge(old.scripts, copy.scripts, (script) => script.name),
           }
         : { ...copy, references };
+      attachExtensions(table, 'Table', extensions);
       addDiff('Table ' + id, old, table);
       if (old) next.tables[next.tables.indexOf(old)] = table;
       else next.tables.push(table);
@@ -214,15 +290,20 @@ export function previewXeafMerge(
     for (const id of selection.functions) {
       const incoming = target(source.functions, id, true)!;
       const old = target(next.functions, id, false);
-      requireProjected(incoming, root);
+      const extensions = donorExtensions(incoming, root);
       const fn = {
         ...detachFunction(incoming),
         group: selection.group,
         attributes: { ...incoming.attributes, SubsystemID: selection.group },
       };
+      attachExtensions(fn, 'Function', extensions);
       addDiff('Function ' + id, old, fn);
       if (old) next.functions[next.functions.indexOf(old)] = fn;
       else next.functions.push(fn);
+    }
+    if (provenance) {
+      assertNativeXmlTree(provenance);
+      next.sourceTree = JSON.stringify(provenance);
     }
     const candidate = recordDeletedDefinitionSources(destination, modelDocumentSchema.parse(next));
     const errors = (doc: ModelDocument) =>

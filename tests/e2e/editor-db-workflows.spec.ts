@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { newDocument, newField, newTable } from '@xtea/model';
 import { expect, test } from './support/owner-test';
 import { e2eDataRoot } from './support/data-root';
-import { chooseFiles, pressFocused, settled } from './support/settle';
+import { chooseFiles, pressFocused, reloadSettled, settled } from './support/settle';
 
 const exact = (name: string) => ({ name, exact: true });
 
@@ -35,6 +35,10 @@ test('authors an empty definition, exports the active revision and compares and 
   await page.getByText('旧形式の出力属性', { exact: true }).click();
   await page.getByLabel('FormatVersion', { exact: true }).fill('1.2');
   await page.getByLabel('CurrencyTable', { exact: true }).fill('TABLE_1');
+  await page.getByText(/ネイティブの拡張システム属性/).click();
+  await page.getByLabel('拡張属性名', { exact: true }).fill('x-note');
+  await page.getByLabel('拡張属性値', { exact: true }).fill('editor provenance');
+  await page.getByRole('button', exact('拡張属性を下書きに設定')).click();
   await page.getByRole('button', exact('設定を下書きに反映')).click();
   await page.getByRole('button', exact('一覧を作る')).click();
   await page.getByLabel('Driver起動機能', { exact: true }).selectOption('FUNCTION_1');
@@ -52,6 +56,7 @@ test('authors an empty definition, exports the active revision and compares and 
   expect(xml).toMatch(/<Field[^>]*ID="FIELD_2"[\s\S]*<Field[^>]*ID="ID"/);
   expect(xml).toContain('FormatVersion="1.2"');
   expect(xml).toMatch(/CurrencyTable="[^"]+"/);
+  expect(xml).toContain('x-note="editor provenance"');
   const { activeDocument } = await (await page.request.get(base + '/application')).json();
   const db = new DatabaseSync(join(e2eDataRoot(), project.id, 'data.sqlite3'));
   try {
@@ -105,7 +110,9 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
     await chooseFiles(merge.getByLabel('マージ元xeaf', { exact: true }), {
       name: 'donor.xeaf',
       mimeType: 'application/xml',
-      buffer: Buffer.from(native('Donor', pk)),
+      buffer: Buffer.from(
+        native('Donor', pk).replace('</Function>', '<VendorNote>opaque</VendorNote></Function>'),
+      ),
     });
     await merge.getByRole('button', exact('マージ元を読み込む')).click();
     await merge.getByLabel('マージ先サブシステム', { exact: true }).selectOption('G');
@@ -133,6 +140,12 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
     ['ID', 'Local', 'Donor'],
   );
   expect(definition.documents[0].functions[0].columns[0].source).toBe('T.Donor');
+  const docId = definition.documents[0].id;
+  const xml = await page.request.get(
+    `${base}/application/export/${encodeURIComponent(docId)}?revision=1`,
+  );
+  expect(xml.ok()).toBe(true);
+  expect(await xml.text()).toContain('<VendorNote>opaque</VendorNote>');
   await settled(page);
 });
 
@@ -183,6 +196,16 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   await comparison.getByRole('button', exact('バックアップしてモジュール除去')).click();
   await expect(comparison.getByRole('status')).toContainText('MODULE の割当を除去しました');
   await expect(comparison.getByText(/テーブル不足/)).toBeVisible();
+  await comparison.getByRole('button', exact('割当復元を確認')).click();
+  await comparison.getByRole('button', exact('退避表の操作を取消')).click();
+  await comparison.getByRole('button', exact('割当復元を確認')).click();
+  await comparison.getByRole('button', exact('退避表の操作を確定')).click();
+  await expect(comparison.getByRole('status')).toContainText('割当を復元');
+  await preview.click();
+  await comparison.getByRole('button', exact('バックアップしてモジュール除去')).click();
+  await comparison.getByRole('button', exact('物理削除を確認')).click();
+  await comparison.getByRole('button', exact('退避表の操作を確定')).click();
+  await expect(comparison.getByRole('status')).toContainText('物理表を削除');
   const create = comparison.getByRole('button', exact('モジュール単独作成を確認: MODULE'));
   await create.click();
   await comparison.getByRole('button', exact('作成を取消')).click();
@@ -198,4 +221,23 @@ test('previews and cancels module removal, then archives only an inactive SQLite
       documents: [{ id: archived.id, tables: [{ id: table.id }] }, { id: current.id }],
     },
   });
+  state.definition.documents[0].tables[0].fields.push(newField('EXTRA_NOTE', 'New note'));
+  const savedAppend = await page.request.put(base + '/application', {
+    data: { revision: 1, definition: state.definition },
+  });
+  expect(savedAppend.ok(), await savedAppend.text()).toBe(true);
+  await reloadSettled(page);
+  await page.getByLabel('編集中の定義', { exact: true }).selectOption(archived.id);
+  await page.getByRole('button', exact('DB構造を照合')).click();
+  const alter = comparison.getByRole('button', exact('モジュール単独変更を確認: MODULE'));
+  await alter.click();
+  await expect(comparison.getByRole('region', { name: 'モジュール変更の差分' })).toContainText(
+    'EXTRA_NOTE',
+  );
+  await comparison.getByRole('button', exact('変更を取消')).click();
+  await alter.click();
+  await comparison.getByRole('button', exact('バックアップしてモジュール変更')).click();
+  await expect(comparison.getByRole('status')).toContainText('MODULE のモジュールを変更しました');
+  await expect(comparison.getByText(/DB項目不足 EXTRA_NOTE/)).toHaveCount(0);
+  await settled(page);
 });

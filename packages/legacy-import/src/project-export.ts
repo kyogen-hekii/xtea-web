@@ -572,31 +572,46 @@ export function exportLegacyDocumentXml(input: ModelDocument): string {
   return xml;
 }
 
-let cp932: Map<string, number[]> | undefined;
+const legacyMaps = new Map<string, Map<string, number[]>>();
 export function encodeWindows932(text: string): Uint8Array {
-  if (!cp932) {
-    cp932 = new Map();
-    const decoder = new TextDecoder('shift_jis', { fatal: true });
+  return encodeJapanese(text, 'shift_jis');
+}
+function encodeJapanese(text: string, encoding: 'shift_jis' | 'euc-jp'): Uint8Array {
+  const mapping = legacyMaps.get(encoding) ?? new Map<string, number[]>();
+  if (!legacyMaps.has(encoding)) {
+    const decoder = new TextDecoder(encoding, { fatal: true });
     const add = (bytes: number[]) => {
       try {
         const char = decoder.decode(new Uint8Array(bytes));
-        if ([...char].length === 1 && !cp932!.has(char)) cp932!.set(char, bytes);
+        if ([...char].length === 1 && !mapping.has(char)) mapping.set(char, bytes);
       } catch {
         /* Undefined byte sequences are not encodable. */
       }
     };
     for (let byte = 0; byte <= 255; byte++) add([byte]);
-    for (let lead = 0x81; lead <= 0xfc; lead++)
-      if (lead <= 0x9f || lead >= 0xe0)
-        for (let trail = 0x40; trail <= 0xfc; trail++) if (trail !== 0x7f) add([lead, trail]);
+    if (encoding === 'shift_jis') {
+      for (let lead = 0x81; lead <= 0xfc; lead++)
+        if (lead <= 0x9f || lead >= 0xe0)
+          for (let trail = 0x40; trail <= 0xfc; trail++) if (trail !== 0x7f) add([lead, trail]);
+    } else {
+      for (let lead = 0xa1; lead <= 0xfe; lead++) {
+        if (lead <= 0xdf) add([0x8e, lead]);
+        for (let trail = 0xa1; trail <= 0xfe; trail++) {
+          add([lead, trail]);
+          add([0x8f, lead, trail]);
+        }
+      }
+    }
+    legacyMaps.set(encoding, mapping);
   }
-  const bytes = new Uint8Array(text.length * 2);
+  const bytes = new Uint8Array(text.length * (encoding === 'shift_jis' ? 2 : 3));
+  const label = encoding === 'shift_jis' ? 'CP932' : 'EUC-JP';
   let written = 0;
   for (const char of text) {
-    const value = cp932.get(char);
+    const value = mapping.get(char);
     if (!value)
       throw new Error(
-        'Edited text cannot be represented in the original CP932 encoding; export UTF-8 instead',
+        `Edited text cannot be represented in the original ${label} encoding; export UTF-8 instead`,
       );
     bytes.set(value, written);
     written += value.length;
@@ -618,6 +633,8 @@ function encodeDocument(input: ModelDocument, original?: Uint8Array): Uint8Array
   const { encoding } = decodeXml(original);
   if (encoding === 'shift_jis')
     return encodeWindows932(xml.replace('encoding="UTF-8"', 'encoding="Shift_JIS"'));
+  if (encoding === 'euc-jp')
+    return encodeJapanese(xml.replace('encoding="UTF-8"', 'encoding="EUC-JP"'), encoding);
   if (encoding.startsWith('utf-16')) {
     xml = xml.replace('encoding="UTF-8"', 'encoding="UTF-16"');
     const buffer = Buffer.from(xml, 'utf16le');

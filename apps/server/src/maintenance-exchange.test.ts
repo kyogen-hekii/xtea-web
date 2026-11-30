@@ -121,10 +121,30 @@ test('Editor exchange uses applied model types and rolls back earlier updates on
         })
       ).json(),
     ).toEqual({ rows: 2, changed: 2 });
+    const legacy = { ...options, dialect: 'raw' as const, charset: 'EUC-JP' };
+    const uploadRaw = (text: string) =>
+      app.request(endpoint(other), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...legacy,
+          confirmed: true,
+          base64: encodeExchange(text, 'EUC-JP').toString('base64'),
+        }),
+      });
+    expect(await (await uploadRaw('ID\tNOTE\n5\t仮\n5\t確定')).json()).toEqual({
+      rows: 2,
+      changed: 2,
+    });
     const raw = readMaintenanceTSV(
       decodeExchange(store.exportMaintenance(other, options), 'Shift_JIS'),
     );
-    expect(raw.slice(3).map((r) => r[2])).toEqual(['"literal', '\\N']);
+    expect(raw.at(-1)).toEqual(['5', '0', '確定', '0.000', null]);
+    expect((await uploadRaw('ID\tCOUNT\n5\t10\n6\tinvalid')).status).toBe(422);
+    expect(
+      readMaintenanceTSV(decodeExchange(store.exportMaintenance(other, options), 'Shift_JIS')),
+    ).toEqual(raw);
+    expect(raw.slice(3, 5).map((r) => r[2])).toEqual(['"literal', '\\N']);
     expect(() => store.exportMaintenance(other, { ...options, dialect: 'raw' })).toThrow('旧形式');
     const bad = [
       'ID\tNOTE\n1\tupdated\n1\tduplicate',

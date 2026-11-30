@@ -49,6 +49,36 @@ export function sqliteFieldTypeAlias(raw: string): string | undefined {
   }
 }
 
+/** Preview explicit conversion of a portable length/precision declaration.
+ * A second conflicting native Size/Decimal is not resolved by guesswork. */
+export function sqliteFieldTypeConversion(field: Pick<ModelField, 'type' | 'size' | 'scale'>) {
+  const alias = sqliteFieldTypeAlias(field.type);
+  if (alias) return { type: alias };
+  const declaration = /^([A-Z]+(?: [A-Z]+)*)\s*\(\s*(\d{1,7})(?:\s*,\s*(\d{1,3}))?\s*\)$/.exec(
+    field.type.trim().toUpperCase().replace(/\s+/g, ' '),
+  );
+  if (!declaration) return;
+  const type = sqliteFieldTypeAlias(declaration[1]!) ?? declaration[1]!;
+  const decimal = type === 'DECIMAL' || type === 'NUMERIC';
+  if (
+    !decimal &&
+    (!['CHAR', 'VARCHAR', 'BINARY', 'VARBINARY'].includes(type) || declaration[3] !== undefined)
+  )
+    return;
+  const size = Number(declaration[2]);
+  const scale = Number(declaration[3] ?? 0);
+  if (
+    size < 1 ||
+    size > 1000000 ||
+    scale > 100 ||
+    (decimal && scale > size) ||
+    (field.size !== 0 && field.size !== size) ||
+    (field.scale !== 0 && field.scale !== scale)
+  )
+    return;
+  return { type, size, scale };
+}
+
 export const tableFieldOptionFlags = [
   'VIRTUAL',
   'IMAGE',
@@ -123,6 +153,16 @@ export function byteaTypeFields(table: ModelTable, field: ModelField) {
   );
 }
 
+export function byteaCompanionProblem(table: ModelTable, field: ModelField): string | undefined {
+  const companion = field.attributes.ByteaTypeField;
+  if (field.type !== 'BYTEA' || !companion) return undefined;
+  // Missing or ambiguous imported references stay warnings (see byteaCompanionWarning).
+  if (table.fields.filter((candidate) => candidate.id === companion).length !== 1) return undefined;
+  if (!byteaTypeFields(table, field).some((candidate) => candidate.id === companion))
+    return 'BYTEA型項目には同じテーブルの別の文字項目を指定してください: ' + companion;
+  return undefined;
+}
+
 export function tableFieldOptionWarnings(table: ModelTable, field: ModelField): string[] {
   const warnings: string[] = [];
   const raw = field.attributes.TypeOptions ?? '';
@@ -146,13 +186,13 @@ export function tableFieldOptionWarnings(table: ModelTable, field: ModelField): 
   const companion = field.attributes.ByteaTypeField;
   if (companion && field.type !== 'BYTEA')
     warnings.push('BYTEA型項目はBYTEA以外では参照されません: ' + companion);
-  else if (companion) {
-    const matches = table.fields.filter((candidate) => candidate.id === companion);
-    if (matches.length > 1) warnings.push('BYTEA型項目の参照先が曖昧です: ' + companion);
-    else if (matches.length === 0) warnings.push('BYTEA型項目が見つかりません: ' + companion);
-    else if (!byteaTypeFields(table, field).some((candidate) => candidate.id === companion))
-      warnings.push('BYTEA型項目には同じテーブルの別の文字項目を指定してください: ' + companion);
+  if (field.type === 'BYTEA' && companion) {
+    const matches = table.fields.filter((candidate) => candidate.id === companion).length;
+    if (matches > 1) warnings.push('BYTEA型項目の参照先が曖昧です: ' + companion);
+    else if (matches === 0) warnings.push('BYTEA型項目が見つかりません: ' + companion);
   }
+  const companionProblem = byteaCompanionProblem(table, field);
+  if (companionProblem) warnings.push(companionProblem);
   return warnings;
 }
 

@@ -33,15 +33,19 @@ test('stores 64-bit integers and decimal scale without JavaScript number convers
     { name: 'AMOUNT', type: 'DECIMAL', size: 31, scale: 4, nullable: false },
     { name: 'PAYLOAD', type: 'VARCHAR FOR BIT DATA', size: 100, scale: 0, nullable: false },
     { name: 'CHANGED_AT', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
+    { name: 'UNLIMITED_NOTE', type: 'VARCHAR', size: 0, scale: 0, nullable: true },
   );
   data.tables[2]!.rows[0]!.push(
     '9223372036854775807',
     '12345678901234567890123456.7800',
     'AAEC//4=',
     '2024-02-29 12:34:56.123456789',
+    '複数行\r\n including trailing  ',
   );
   store.importLegacyData(id, encodeData(data));
-  expect(store.legacyDataPage(id, 'AT020').rows).toEqual(data.tables[2]!.rows);
+  expect(new ProjectStore(store.root).legacyDataPage(id, 'AT020').rows).toEqual(
+    data.tables[2]!.rows,
+  );
 });
 test('rolls back every table and manifest if a later table contains duplicate composite keys', () => {
   const { store, id, data } = setup();

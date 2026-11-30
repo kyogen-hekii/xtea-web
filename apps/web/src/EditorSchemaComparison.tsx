@@ -51,11 +51,19 @@ export function EditorSchemaComparison({
     deactivates: boolean;
   }>();
   const [deactivate, setDeactivate] = useState(false);
+  const [archivedAction, setArchivedAction] = useState<{
+    id: string;
+    action: 'restore' | 'drop';
+    token: string;
+    count: number;
+    physical: string;
+  }>();
   const [creation, setCreation] = useState<{
     token: string;
     table: string;
     physical: string;
     differences: string[];
+    mode: 'create' | 'alter';
   }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -76,6 +84,7 @@ export function EditorSchemaComparison({
   function cancelPreview() {
     setCreation(undefined);
     setArchive(undefined);
+    setArchivedAction(undefined);
     setReturning(true);
   }
   const stale =
@@ -100,6 +109,7 @@ export function EditorSchemaComparison({
     if (busy || disabled || dirty) return;
     setOpened(true);
     setArchive(undefined);
+    setArchivedAction(undefined);
     setCreation(undefined);
     setDeactivate(false);
     setSelected([]);
@@ -216,20 +226,50 @@ export function EditorSchemaComparison({
     setMessage(`${result.table} の割当を除去しました。定義と物理データは保持しました。`);
     setData(await compare(project, document.id, revision));
   }
-  async function requestCreation(table: string, token?: string) {
+  async function requestArchived(id: string, action: 'restore' | 'drop', token?: string) {
+    const result = await application['archived-module']
+      .$post({
+        param: { id: project },
+        json: {
+          documentId: document.id,
+          revision,
+          archive: id,
+          action,
+          token,
+        },
+      })
+      .then(readResponse);
+    if (!token) {
+      setArchivedAction({ ...result, action });
+      return;
+    }
+    setArchivedAction(undefined);
+    setSelected([]);
+    setMessage(
+      `${result.tableId}: ${action === 'restore' ? '割当を復元' : '物理表を削除'}しました。有効版は変更していません。`,
+    );
+    setData(await compare(project, document.id, revision));
+  }
+  async function requestCreation(
+    table: string,
+    token?: string,
+    mode: 'create' | 'alter' = 'create',
+  ) {
     const result = await readResponse(
       await application['module-create'].$post({
         param: { id: project },
-        json: { documentId: document.id, table, revision, token },
+        json: { documentId: document.id, table, revision, token, mode },
       }),
     );
     if (!token) {
-      setCreation(result);
+      setCreation({ ...result, mode });
       return;
     }
     setCreation(undefined);
     setData(undefined);
-    setMessage(`${result.table} のモジュールを作成しました。有効版は変更していません。`);
+    setMessage(
+      `${result.table} のモジュールを${mode === 'alter' ? '変更' : '作成'}しました。有効版は変更していません。`,
+    );
     setData(await compare(project, document.id, revision));
   }
   return (
@@ -249,7 +289,7 @@ export function EditorSchemaComparison({
           title="保存版とSQLiteの照合"
           busy={busy}
           onClose={() => setOpened(false)}
-          onEscape={archive || creation ? cancelPreview : undefined}
+          onEscape={archive || creation || archivedAction ? cancelPreview : undefined}
         >
           <p>
             保存版 {revision}{' '}
@@ -267,10 +307,60 @@ export function EditorSchemaComparison({
                   : ''
             }
           />
-          {!creation && !archive && (
+          {!creation && !archive && !archivedAction && (
             <p tabIndex={-1} data-modal-initial-focus>
               照合結果{data ? `（${data.tables.length} 表）` : ''}
             </p>
+          )}
+          {!!data?.archives.length && (
+            <fieldset disabled={stale || busy || !!archive || !!creation || !!archivedAction}>
+              <legend>退避済みの物理表</legend>
+              {data.archives.map((row) => (
+                <div key={row.id}>
+                  {row.tableId} / {row.physical} / 保存版 {row.revision}{' '}
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={activeDocument === document.id}
+                    onClick={() => preview(() => requestArchived(row.id, 'restore'))}
+                  >
+                    割当復元を確認
+                  </button>{' '}
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => preview(() => requestArchived(row.id, 'drop'))}
+                  >
+                    物理削除を確認
+                  </button>
+                </div>
+              ))}
+            </fieldset>
+          )}
+          {archivedAction && (
+            <fieldset disabled={stale || busy}>
+              <legend>退避表の操作確認</legend>
+              <p tabIndex={-1} data-modal-initial-focus>
+                {archivedAction.physical}（{archivedAction.count} 行）:{' '}
+                {archivedAction.action === 'restore'
+                  ? '退避時の割当を復元します。適用は別操作です。'
+                  : 'バックアップ後に物理表と全行を削除します。'}
+              </p>
+              <button type="button" className="button secondary" onClick={cancelPreview}>
+                退避表の操作を取消
+              </button>{' '}
+              <button
+                type="button"
+                className="button primary"
+                onClick={() =>
+                  request(() =>
+                    requestArchived(archivedAction.id, archivedAction.action, archivedAction.token),
+                  )
+                }
+              >
+                退避表の操作を確定
+              </button>
+            </fieldset>
           )}
           {data?.tables.map((table, index) => (
             <details key={index} open={table.differences.length > 0 || !!table.error}>
@@ -364,6 +454,19 @@ export function EditorSchemaComparison({
                   モジュール単独作成を確認: {table.table}
                 </button>
               )}
+              {revision > 0 &&
+                activeDocument !== document.id &&
+                table.archivable &&
+                table.differences.some((item) => item.kind === 'DB項目不足') && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={stale || busy || !!creation || !!archive || !!archivedAction}
+                    onClick={() => preview(() => requestCreation(table.table, undefined, 'alter'))}
+                  >
+                    モジュール単独変更を確認: {table.table}
+                  </button>
+                )}
               {revision > 0 && table.archivable && (
                 <button
                   type="button"
@@ -377,10 +480,17 @@ export function EditorSchemaComparison({
             </details>
           ))}
           {creation && (
-            <section aria-label="モジュール作成の差分" tabIndex={-1} data-modal-initial-focus>
+            <section
+              aria-label={
+                creation.mode === 'alter' ? 'モジュール変更の差分' : 'モジュール作成の差分'
+              }
+              tabIndex={-1}
+              data-modal-initial-focus
+            >
               <p>
-                {creation.table} の物理表 {creation.physical}{' '}
-                を単独作成します。他の割当と有効版は変更しません。
+                {creation.table} の物理表 {creation.physical} を単独
+                {creation.mode === 'alter' ? '変更' : '作成'}
+                します。他の割当と有効版は変更しません。
               </p>
               <ul>
                 {creation.differences.map((difference, index) => (
@@ -393,15 +503,17 @@ export function EditorSchemaComparison({
                 disabled={busy}
                 onClick={cancelPreview}
               >
-                作成を取消
+                {creation.mode === 'alter' ? '変更' : '作成'}を取消
               </button>
               <button
                 type="button"
                 className="button"
                 disabled={stale || busy}
-                onClick={() => request(() => requestCreation(creation.table, creation.token))}
+                onClick={() =>
+                  request(() => requestCreation(creation.table, creation.token, creation.mode))
+                }
               >
-                バックアップしてモジュール作成
+                バックアップしてモジュール{creation.mode === 'alter' ? '変更' : '作成'}
               </button>
             </section>
           )}

@@ -11,6 +11,7 @@ import {
   removeSubsystem,
   removeSystemChild,
   systemEditError,
+  setEditorExtensionAttribute,
   systemFields,
   type ModelDocument,
   type SystemChild,
@@ -80,6 +81,8 @@ export function EditorSystemInspector({
   const [subName, setSubName] = useState('');
   const [error, setError] = useState('');
   const [revealed, setRevealed] = useState<string[]>([]);
+  const [extensionName, setExtensionName] = useState('');
+  const [extensionValue, setExtensionValue] = useState('');
   const value = draft?.value ?? document;
   const children = editorSystemOf(value);
   const stale = !!draft && draft.base !== document;
@@ -129,13 +132,49 @@ export function EditorSystemInspector({
         採番制御テーブルとユーザ区分テーブルは上部の「採番の設定」「区分の設定」と同じ定義値を編集します。
         旧システム制御の VariantsTable はユーザ区分テーブルとは別の設定です。
       </p>
-      {!!unknown.length && (
+      {value.kind === 'runtime' && (
         <details>
-          <summary>保持中の未対応システム属性 ({unknown.length})</summary>
+          <summary>ネイティブの拡張システム属性 ({unknown.length})</summary>
           <p className="muted">
-            値は定義に保持されます。パスワードを含み得るためここには表示しません。
+            元の値は表示しません。保持済み属性を上書きするか、x-
+            で始まる属性を追加できます。書き出し専用の情報で、旧Driverでの動作を保証しません。
           </p>
           <code>{unknown.join(', ')}</code>
+          <fieldset disabled={busy || stale}>
+            <legend>拡張属性を設定</legend>
+            <label>
+              拡張属性名
+              <input
+                value={extensionName}
+                placeholder="x-note"
+                onChange={(e) => setExtensionName(e.target.value)}
+              />
+            </label>
+            <label>
+              拡張属性値
+              <input
+                type="password"
+                value={extensionValue}
+                onChange={(e) => setExtensionValue(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={!extensionName}
+              onClick={() => {
+                try {
+                  update((doc) => setEditorExtensionAttribute(doc, extensionName, extensionValue));
+                  setExtensionName('');
+                  setExtensionValue('');
+                } catch (cause) {
+                  setError(cause instanceof Error ? cause.message : String(cause));
+                }
+              }}
+            >
+              拡張属性を下書きに設定
+            </button>
+          </fieldset>
         </details>
       )}
       <p role="status">

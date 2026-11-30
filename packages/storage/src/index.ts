@@ -172,7 +172,12 @@ import {
   migrateDetailDefinitions,
 } from './application-store';
 import { inspectDocumentStartIssues } from './application-script-source';
-import { archiveEditorModule, createEditorModule, inspectEditorSchema } from './editor-schema';
+import {
+  archiveEditorModule,
+  changeEditorArchive,
+  createEditorModule,
+  inspectEditorSchema,
+} from './editor-schema';
 import {
   applicationList,
   applicationPicker,
@@ -2271,17 +2276,52 @@ export class ProjectStore {
     }
     return result;
   }
+  changeEditorArchive(
+    id: string,
+    documentId: string,
+    archive: string,
+    revision: number,
+    action: 'restore' | 'drop',
+    token?: string,
+  ) {
+    return this.withApplication(
+      id,
+      (db, initial) =>
+        changeEditorArchive(
+          db,
+          initial,
+          this.directory(id),
+          documentId,
+          archive,
+          revision,
+          action,
+          token,
+        ),
+      false,
+      false,
+    );
+  }
   createEditorModule(
     id: string,
     documentId: string,
     table: string,
     revision: number,
     token?: string,
+    mode?: 'create' | 'alter',
   ) {
     return this.withApplication(
       id,
       (db, initial) =>
-        createEditorModule(db, initial, this.directory(id), documentId, table, revision, token),
+        createEditorModule(
+          db,
+          initial,
+          this.directory(id),
+          documentId,
+          table,
+          revision,
+          token,
+          mode,
+        ),
       false,
       false,
     );

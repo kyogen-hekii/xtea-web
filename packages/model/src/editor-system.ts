@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isNativeXmlText } from './native-definitions';
+import { isNativeXmlName } from './native-xml';
 import { decodeLegacyEol } from './system-content';
 import type { ModelDocument } from './application';
 import type { XmlNode } from './legacy';
@@ -45,6 +46,37 @@ export const systemFields = {
     'SmtpAdminEmail',
   ],
 } as const;
+export function setEditorExtensionAttribute(document: ModelDocument, name: string, value: string) {
+  const managed = [
+    'Name',
+    'ID',
+    'Version',
+    'Descriptions',
+    'Remarks',
+    'RefFiles',
+    'DocFileFormat',
+    'FormatVersion',
+    'CurrencyTable',
+    'CurrencyDetailTable',
+    'LoginScript',
+    'ScriptFunctions',
+    ...Object.values(systemFields).flat(),
+  ];
+  if (
+    document.kind !== 'runtime' ||
+    !isNativeXmlName(name) ||
+    name.length > 128 ||
+    name.includes(':') ||
+    managed.includes(name) ||
+    /^xml/i.test(name) ||
+    (!Object.hasOwn(document.attributes, name) && !name.startsWith('x-')) ||
+    !isNativeXmlText(value) ||
+    value.length > 2000000
+  )
+    throw new Error('保持済みの拡張属性または x- で始まる新規属性を指定してください。');
+  return { ...document, attributes: { ...document.attributes, [name]: value } };
+}
+
 export const credentialFields = [
   'DatabasePassword',
   'EditorUserPassword',

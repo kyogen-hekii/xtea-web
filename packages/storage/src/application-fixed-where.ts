@@ -3,6 +3,7 @@ import { readSqlContext } from './sql-compatibility-context';
 import { sqlDependencyCollector } from './sql-native-functions';
 import {
   parseSqlPredicate,
+  parseSqlExpression,
   sqlPredicateComparable,
   sqlTypeFamily,
   sqlTypeBinary,
@@ -60,24 +61,30 @@ export function compileFixedWhere(
     /** Validated compiler input; never authored expression or session guesses. */
     nativeContext?: SqlNativeContext;
     parameters?: readonly SQLInputValue[] | Readonly<Record<string, SQLInputValue>>;
+    sort?: { text: string; check: (node: SqlExpression) => void };
   },
   document?: ModelDocument,
 ) {
   const params: SQLInputValue[] = [];
   const sqlContext = readSqlContext(db).context;
   const dependencies = sqlDependencyCollector(sqlContext, true);
-  let tree: SqlPredicate | null;
+  let tree: SqlPredicate | null = null;
+  let sort: SqlExpression | undefined;
   try {
-    tree = parseSqlPredicate(text, {
-      table,
-      tables: document?.tables,
-      parameters: options?.parameters !== undefined,
-      sqlContext,
-    });
+    if (options?.sort) {
+      sort = parseSqlExpression(options.sort.text, { table, sqlContext });
+      options.sort.check(sort);
+    } else
+      tree = parseSqlPredicate(text, {
+        table,
+        tables: document?.tables,
+        parameters: options?.parameters !== undefined,
+        sqlContext,
+      });
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   }
-  if (!tree) return { sql: '', params };
+  if (!tree && !sort) return { sql: '', params };
   // parseSqlPredicate already applies the shared, positioned D16 refusal
   // before any descriptor folding, session lookup or main/child SQL execution.
   const parameterPositions = new Set<number>();
@@ -1084,7 +1091,13 @@ export function compileFixedWhere(
     return '(' + (node.not ? 'NOT (' + result + ')' : result) + ')';
   }
   try {
-    const sql = predicate(tree);
+    const sortField = sort ? fieldOf(sort) : undefined;
+    const sql = sort
+      ? ordering(
+          sortField ?? fail(`ORDER BYの式の型を特定できません: ${sort.kind}`),
+          () => value(sort, sortField).sql,
+        )
+      : predicate(tree!);
     return { sql: guardSqlDefaultDependencies(sql, dependencies.values()), params };
   } catch (error) {
     if (error instanceof StorageError) throw error;

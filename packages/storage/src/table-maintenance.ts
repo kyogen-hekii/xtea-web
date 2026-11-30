@@ -148,12 +148,26 @@ function searchable(field: ModelField, sql: string) {
   if (field.type === 'TIMESTAMP') return `xtea_timestamp_key(${sql})`;
   return sql;
 }
-function orderByText(ctx: Context, input: string): MaintenanceBrowse['order'] {
+function verifySelectionExpression(ctx: Context, value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  const node = value as Record<string, unknown>;
+  if (
+    node.query ||
+    ['subquery', 'exists', 'attribute', 'aggregate', 'parameter'].includes(String(node.kind))
+  )
+    invalid('保守条件では副問合せ・集計・セッション属性・パラメーターを使用できません。');
+  if (node.kind === 'field') comparable(ctx, String(node.field));
+  Object.values(node).forEach((item) => verifySelectionExpression(ctx, item));
+}
+function orderByText(ctx: Context, input: string, params: SQLInputValue[]): string[] {
   const text = input.trim().replace(/^ORDER\s+BY\s+/i, '');
   try {
     const terms: ReturnType<typeof sqlTokenSpans>[] = [[]];
+    let depth = 0;
     for (const token of sqlTokenSpans(text)) {
-      if (token.text === ',') terms.push([]);
+      if (token.text === '(') depth++;
+      if (token.text === ')') depth--;
+      if (token.text === ',' && depth === 0) terms.push([]);
       else terms.at(-1)!.push(token);
     }
     if (terms.length > 8) invalid('Order Byは8項目までです。');
@@ -161,19 +175,28 @@ function orderByText(ctx: Context, input: string): MaintenanceBrowse['order'] {
       const direction = tokens.at(-1)?.text.toUpperCase();
       const explicit = tokens.length > 1 && (direction === 'ASC' || direction === 'DESC');
       if (explicit) tokens.pop();
-      const name = (token: string | undefined) => {
-        if (token?.startsWith('"')) return token.slice(1, -1).replaceAll('""', '"');
-        if (token && /^[\p{L}_][\p{L}\p{N}_$]*$/u.test(token)) return token.toUpperCase();
-      };
-      const matches = (token: string | undefined, id: string) =>
-        name(token) === (token?.startsWith('"') ? id : id.toUpperCase());
-      const qualified =
-        tokens.length === 3 && tokens[1]?.text === '.' && matches(tokens[0]?.text, ctx.table.id);
-      if (tokens.length !== 1 && !qualified)
-        return invalid('Order Byには項目とASC/DESCを指定してください。');
-      const fields = ctx.visible.filter((f) => matches(tokens.at(-1)?.text, f.id));
-      if (fields.length !== 1) return invalid('Order Byの項目を特定できません。');
-      return { field: fields[0]!.id, direction: explicit && direction === 'DESC' ? 'desc' : 'asc' };
+      const suffix = explicit && direction === 'DESC' ? ' DESC' : ' ASC';
+      const matches = (token: string, id: string) =>
+        token.startsWith('"')
+          ? token.slice(1, -1).replaceAll('""', '"') === id
+          : token.toUpperCase() === id.toUpperCase();
+      const column = tokens.at(-1)?.text ?? '';
+      if (
+        tokens.length === 1 ||
+        (tokens.length === 3 && tokens[1]?.text === '.' && matches(tokens[0]!.text, ctx.table.id))
+      ) {
+        const fields = ctx.visible.filter((f) => matches(column, f.id));
+        if (fields.length === 1)
+          return searchable(comparable(ctx, fields[0]!.id), q(fields[0]!.id)) + suffix;
+        invalid('Order Byの項目を特定できません。');
+      }
+      if (!tokens.length) invalid('Order Byの式を指定してください。');
+      const term = text.slice(tokens[0]!.start, tokens.at(-1)!.end);
+      const compiled = compileFixedWhere(ctx.db, ctx.table, '', FIXED_WHERE_ALIAS, {
+        sort: { text: term, check: (node) => verifySelectionExpression(ctx, node) },
+      });
+      params.push(...compiled.params);
+      return compiled.sql + suffix;
     });
   } catch (err) {
     if (err instanceof StorageError) throw err;
@@ -197,18 +220,7 @@ function selectionQuery(
     const text = input.whereText.trim().replace(/^WHERE\s+/i, '');
     try {
       const tree = parseSqlPredicate(text, { table: ctx.table });
-      const verify = (value: unknown): void => {
-        if (!value || typeof value !== 'object') return;
-        const node = value as Record<string, unknown>;
-        if (
-          node.query ||
-          ['subquery', 'exists', 'attribute', 'aggregate'].includes(String(node.kind))
-        )
-          invalid('保守条件では副問合せ・集計・セッション属性を使用できません。');
-        if (node.kind === 'field') comparable(ctx, String(node.field));
-        Object.values(node).forEach(verify);
-      };
-      verify(tree);
+      verifySelectionExpression(ctx, tree);
       const condition = compileFixedWhere(ctx.db, ctx.table, text, FIXED_WHERE_ALIAS);
       if (condition.sql) {
         filters.push(`(${condition.sql})`);
@@ -221,11 +233,12 @@ function selectionQuery(
   }
   if (input.orderText?.trim() && input.order.length)
     invalid('Order Byと列見出しによる並べ替えを同時に指定できません。');
-  const order = input.orderText?.trim() ? orderByText(ctx, input.orderText) : input.order;
-  const ordering = order.map(
-    ({ field: id, direction }) =>
-      searchable(comparable(ctx, id), q(id)) + (direction === 'desc' ? ' DESC' : ' ASC'),
-  );
+  const ordering = input.orderText?.trim()
+    ? orderByText(ctx, input.orderText, params)
+    : input.order.map(
+        ({ field: id, direction }) =>
+          searchable(comparable(ctx, id), q(id)) + (direction === 'desc' ? ' DESC' : ' ASC'),
+      );
   // Keep a stable tie break regardless of selected direction (including numerically equal decimal spellings).
   const keyOrder = ctx.keyFields.map((field) => searchable(comparable(ctx, field.id), q(field.id)));
   const sql = `SELECT ${projection} FROM ${ctx.physical} AS ${q(FIXED_WHERE_ALIAS)} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${[...ordering, ...keyOrder, ...ctx.keys.map(q)].join(', ')} LIMIT ? OFFSET ?`;
@@ -302,6 +315,9 @@ export function maintenanceBrowse(db: DatabaseSync, input: MaintenanceBrowse) {
           scale,
           key: ctx.keys.includes(id),
           editable: ctx.editable.some((f) => f.id === id),
+          hasDefault:
+            !ctx.keys.includes(id) &&
+            ctx.columns.some((c) => c.name === id && c.dflt_value !== null),
         })),
         omitted: ctx.table.fields
           .filter((f) => f.virtual || sqlTypeBinary(f.type))
@@ -498,11 +514,33 @@ function renumber(ctx: Context, input: Extract<MaintenanceCommand, { operation: 
   return changed.length;
 }
 
+function defaultAssignments(ctx: Context, values: RecordValues, defaults: string[]) {
+  const result = new Map<string, SQLInputValue>();
+  for (const id of defaults) {
+    const field = ctx.editable.find((f) => f.id === id && !ctx.keys.includes(id));
+    const expression = ctx.columns.find((c) => c.name === id)?.dflt_value;
+    if (!field || typeof expression !== 'string' || Object.hasOwn(values, id) || result.has(id))
+      invalid('DEFAULTを設定できないか、入力が重複しています: ' + id);
+    // Only SQLite's parsed DEFAULT clause from the actual table is evaluated;
+    // neither request text nor uncompiled definition SQL is interpolated here.
+    const read = ctx.db.prepare(`SELECT (${expression}) AS value`);
+    read.setReadBigInts(true);
+    const value = read.get()!.value!;
+    result.set(id, bound(field!, wire(value)));
+  }
+  return result;
+}
+
 function editRecord(
   ctx: Context,
   input: Extract<MaintenanceCommand, { operation: 'create' | 'update' | 'delete' }>,
 ) {
   noTriggers(ctx);
+  registerQueryFunctions(ctx.db);
+  const defaults =
+    input.operation === 'delete'
+      ? new Map<string, SQLInputValue>()
+      : defaultAssignments(ctx, input.values, input.defaults ?? []);
   if (input.operation === 'create') {
     const fields = Object.keys(input.values).map(
       (id) => ctx.editable.find((f) => f.id === id) ?? invalid('入力できない項目です: ' + id),
@@ -511,6 +549,8 @@ function editRecord(
     condition(ctx, key); // No implicit/generated primary keys in maintenance.
     const names = fields.map((f) => f.id);
     const params = fields.map((f) => bound(f, input.values[f.id]!, ctx.keys.includes(f.id)));
+    names.push(...defaults.keys());
+    params.push(...defaults.values());
     if (ctx.counter) {
       names.push(String(ctx.counter.name));
       params.push(0);
@@ -542,9 +582,9 @@ function editRecord(
           ctx.editable.find((f) => f.id === id && !ctx.keys.includes(id)) ??
           invalid('更新できない項目です: ' + id),
       );
-      if (!fields.length) invalid('更新する項目を入力してください。');
-      const names = fields.map((f) => f.id);
-      const values = fields.map((f) => bound(f, input.values[f.id]!));
+      if (!fields.length && !defaults.size) invalid('更新する項目を入力してください。');
+      const names = [...fields.map((f) => f.id), ...defaults.keys()];
+      const values = [...fields.map((f) => bound(f, input.values[f.id]!)), ...defaults.values()];
       const counter = nextCounter(ctx, raw);
       if (counter !== undefined) {
         names.push(String(ctx.counter!.name));

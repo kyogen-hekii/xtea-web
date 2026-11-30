@@ -28,6 +28,8 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
         'shift-jis': 'shift_jis',
         'windows-31j': 'shift_jis',
         cp932: 'shift_jis',
+        'euc-jp': 'euc-jp',
+        euc_jp: 'euc-jp',
       };
       if (!Object.hasOwn(labels, declared))
         throw new LegacyImportError(
