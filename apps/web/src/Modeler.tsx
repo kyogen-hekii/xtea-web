@@ -119,7 +119,7 @@ import { ModelerDesignOutput } from './ModelerDesignOutput';
 import { ModelerGridExport } from './ModelerGridExport';
 import { ModelerDiagramOutput } from './ModelerDiagramOutput';
 import { ERSampleEditor, ERSlideControls, ERSlidePresentation } from './ModelerERSamples';
-import { ModelerImport, modelerImportTitles } from './ModelerImport';
+import { ModelerImport, ModelerLastMergeLog, modelerImportTitles } from './ModelerImport';
 import { ModelerMatrices } from './ModelerMatrices';
 
 type TableNode = Node<{ table: ModelTable; width?: number; sample?: string }>;
@@ -979,6 +979,7 @@ export function Modeler({
                 {modelerImportTitles[mode]}
               </button>
             ))}
+            {document.modelerMergeLog && <ModelerLastMergeLog log={document.modelerMergeLog} />}
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
@@ -1708,6 +1709,7 @@ export function Modeler({
       )}
       {classificationsOpen && (
         <ModelerClassifications
+          projectId={projectId}
           key={`classifications:${document.id}:${externalRevision}`}
           document={document}
           busy={busy}
@@ -1766,6 +1768,7 @@ export function Modeler({
       )}
       {domainsOpen && (
         <ModelerDomains
+          projectId={projectId}
           key={`domains:${document.id}:${externalRevision}`}
           document={document}
           onChange={onChange}

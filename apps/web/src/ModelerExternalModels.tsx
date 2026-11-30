@@ -386,6 +386,12 @@ export function ModelerTableSync({
             {preview.deletedKeys.join('、') || 'なし'} / 削除項目:{' '}
             {preview.deletedFields.join('、') || 'なし'}
           </p>
+          {preview.renamedPrimary && (
+            <p>
+              同期元の一次識別子ID: {preview.renamedPrimary.before} → {preview.renamedPrimary.after}
+              （同期先のID {preview.renamedPrimary.local} は保持）
+            </p>
+          )}
           <p>
             使用中の項目・キーは削除できません。自動反映は下書きのみを更新し、保存操作は必要です。同期先の名前、所属、関連・参照・スクリプトは保持します。
           </p>

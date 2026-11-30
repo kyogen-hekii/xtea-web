@@ -77,7 +77,14 @@ export function ModelerDesignOutput({
             ))}
           </select>
         </label>
-        {kind !== 'tasks' && (
+        {![
+          'tasks',
+          'domains',
+          'departments',
+          'task-types',
+          'table-types',
+          'function-types',
+        ].includes(kind) && (
           <label>
             対象サブシステム{' '}
             <select

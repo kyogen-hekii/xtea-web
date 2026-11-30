@@ -71,6 +71,8 @@ export function modelerProjectRoutes(store: ProjectStore, sessions: OwnerSession
         const result = publishManual(store, c.req.param('id'), documentId, revision);
         return c.json({
           path: result.path,
+          revision: result.revision,
+          digest: result.digest,
           href: `/api/projects/${encodeURIComponent(c.req.param('id'))}/modeler/manual/${result.digest}`,
         });
       },

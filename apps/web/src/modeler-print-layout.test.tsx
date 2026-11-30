@@ -124,6 +124,37 @@ test('ER uses shared native terminal glyphs and routes a left to top relationshi
   ).toBe(true);
 });
 
+test('ER slide samples render as vector text and grow the printed tile bounds', () => {
+  const doc = newDocument('design', 'er', 'ER');
+  const sample = 'Long example '.repeat(80);
+  doc.tables = [newTable('T', 'Table')];
+  doc.diagrams = [
+    {
+      id: 'D',
+      name: 'Diagram',
+      attributes: {},
+      relations: [],
+      nodes: [
+        {
+          table: 'T',
+          x: 0,
+          y: 0,
+          visible: true,
+          instance: '',
+          attributes: {},
+          samples: [{ sortKey: '1', text: 'Row one#EOL#' + sample }],
+        },
+      ],
+    },
+  ];
+  const slide = erPrintScene(doc, 'D', 1);
+  const markup = renderToStaticMarkup(<svg>{slide.drawing}</svg>);
+  expect(markup).toContain('ERスライド例データ');
+  expect(markup).toContain(sample);
+  expect(markup).not.toContain('foreignObject');
+  expect(slide.bounds.width).toBeGreaterThan(1000);
+});
+
 test('fixed HTML output enumerates bounded, clipped pages without allowing authored sheet styles', () => {
   const result = tiledHtmlPrint(
     '<style>@page{margin:0}</style><p>"A & B"</p>',

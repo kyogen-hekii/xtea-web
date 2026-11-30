@@ -14,7 +14,7 @@ export function ModelerManual({
   revision: number;
   disabled: boolean;
 }) {
-  const [result, setResult] = useState<{ href: string; path: string }>();
+  const [result, setResult] = useState<{ href: string; path: string; revision: number }>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [catalog, setCatalog] = useState<{
@@ -97,7 +97,7 @@ export function ModelerManual({
           pending
             ? 'マニュアルを公開しています…'
             : result
-              ? 'マニュアルを公開しました（別タブで開きます）。'
+              ? `設計の保存版 ${result.revision} のマニュアルを公開しました（別タブで開きます）。`
               : ''
         }
       />

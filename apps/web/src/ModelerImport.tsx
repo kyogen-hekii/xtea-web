@@ -40,6 +40,51 @@ const mergeKinds = {
 };
 const optionId = (option: Options[number]) => `${option.kind}:${option.index}`;
 
+function saveLog(entries: ModelerImportPreview['log'], source?: string) {
+  const body = [
+    source && `source: ${source}`,
+    ...entries.map(
+      ({ level, line, message }) => `${level}${line ? ` (line ${line})` : ''}: ${message}`,
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const url = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
+  const link = window.document.createElement('a');
+  link.href = url;
+  link.download = 'modeler-import.log';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export function ModelerLastMergeLog({
+  log,
+}: {
+  log: NonNullable<ModelDocument['modelerMergeLog']>;
+}) {
+  return (
+    <details>
+      <summary>最後に反映した取り込みログ</summary>
+      <p>取り込み元: {log.source}</p>
+      <ul style={{ maxHeight: '12rem', overflow: 'auto' }}>
+        {log.entries.map((item, index) => (
+          <li key={index}>
+            {item.level === 'warning' ? '注意: ' : ''}
+            {item.message}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="button secondary"
+        onClick={() => saveLog(log.entries, log.source)}
+      >
+        反映済みログを保存
+      </button>
+    </details>
+  );
+}
+
 export function ModelerImport({
   mode,
   projectId,
@@ -229,7 +274,10 @@ export function ModelerImport({
         )}
         {mode === 'sql' && (
           <>
-            <p>CREATE TABLE 文をセミコロンで区切って入力してください。SQL は実行しません。</p>
+            <p>
+              CREATE TABLE 文をセミコロンで区切って入力してください。同じ入力で作成するテーブルには
+              ALTER TABLE … ADD FOREIGN KEY も使えます。SQL は実行しません。
+            </p>
             <label>
               <input
                 type="checkbox"
@@ -343,25 +391,7 @@ export function ModelerImport({
               </li>
             ))}
           </ul>
-          <button
-            className="button secondary"
-            onClick={() => {
-              const body = view.result.log
-                .map(
-                  ({ level, line, message }) =>
-                    `${level}${line ? ` (line ${line})` : ''}: ${message}`,
-                )
-                .join('\n');
-              const url = URL.createObjectURL(
-                new Blob([body], { type: 'text/plain;charset=utf-8' }),
-              );
-              const link = window.document.createElement('a');
-              link.href = url;
-              link.download = 'modeler-import.log';
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 0);
-            }}
-          >
+          <button className="button secondary" onClick={() => saveLog(view.result.log)}>
             取り込みログを保存
           </button>
           {!view.result.document && (

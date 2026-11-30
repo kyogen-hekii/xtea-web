@@ -67,6 +67,16 @@ test('selected table field list exports directly from its context menu', async (
   expect((await usage).suggestedFilename()).toBe('テーブル利用機能一覧.csv');
 });
 
+test('downloads the selected function I/O list from its grid', async ({ page }) => {
+  await page.getByRole('button', { name: '設計機能', exact: true }).click();
+  const inspector = page.getByRole('dialog', { name: '設計機能' });
+  await inspector.getByLabel('設計機能を選択').selectOption('0');
+  await inspector.getByText('入出力一覧の出力メニュー', { exact: true }).click();
+  const csv = page.waitForEvent('download');
+  await inspector.getByRole('button', { name: 'UTF-8 CSVを保存' }).click();
+  expect((await csv).suggestedFilename()).toBe('機能入出力一覧.csv');
+});
+
 test('project image preference is reused when the I/O inspector is reopened', async ({ page }) => {
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   const inspector = page.getByRole('dialog', { name: '設計機能' });

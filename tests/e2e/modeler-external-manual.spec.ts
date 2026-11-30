@@ -110,6 +110,36 @@ test('resolves saved function documents and previews/reloads an external table u
   await expect(page.getByText('参照先ファイル: 新規または変更あり')).toBeVisible();
 });
 
+test('previews a replacement primary ID without changing the local key identity', async ({
+  page,
+}) => {
+  const primary = (id: string) =>
+    `<TableKey ID="${id}" Type="PK"><TableKeyField FieldID="SKU"/></TableKey>`;
+  const withKey = (model: string, id: string) =>
+    model.replace('</Table>', `${primary(id)}</Table>`);
+  const base = await create(
+    page,
+    withKey(xml.replace('Name="Local"', 'Name="Local" SynchFile="refs/other.xead"'), '1'),
+  );
+  await asset(page, base, 0, 'refs/other.xead', withKey(remote('Old label'), '1'));
+  await page.getByLabel('テーブル定義を選ぶ').selectOption({ label: 'Local (PART)' });
+  const apply = page.getByRole('button', { name: '同期結果を下書きに反映' });
+  await expect(apply).toBeEnabled();
+  await apply.click();
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  await asset(page, base, 1, 'refs/other.xead', withKey(remote('Old label'), '2'));
+  await page.getByRole('button', { name: '外部テーブルの同期を確認' }).click();
+  await expect(page.getByText('同期元の一次識別子ID: 1 → 2（同期先のID 1 は保持）')).toBeVisible();
+  await apply.click();
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('設計を保存しました')).toBeVisible();
+  const saved = await (await page.request.get(`${base}/application`)).json();
+  const table = saved.definition.documents[0].tables[0];
+  expect(table.keys[0].id).toBe('1');
+  expect(table.externalSync.keys[0].upstream.id).toBe('2');
+});
+
 test('opt-in automatic sync updates only the open draft', async ({ page }) => {
   const base = await create(
     page,
@@ -133,7 +163,7 @@ test('publishes the saved model and follows role, task and screen links', async 
     await expect(page.getByText('設計を保存しました')).toBeVisible();
   }
   await publish.click();
-  await expect(page.getByText('マニュアルを公開しました（別タブで開きます）。')).toBeVisible();
+  await expect(page.getByText(/設計の保存版 \d+ のマニュアルを公開しました/)).toBeVisible();
   await expect(publish).toBeFocused();
   const file = page.waitForEvent('download');
   await page.getByRole('link', { name: 'マニュアルHTMLを保存' }).click();

@@ -983,7 +983,19 @@ export function previewModelerMerge(
       return {
         log: [...log, ...[...problems].map((message) => ({ level: 'error' as const, message }))],
       };
-    return { log, document: candidate };
+    return {
+      log,
+      document: modelDocumentSchema.parse({
+        ...candidate,
+        modelerMergeLog: {
+          format: 1,
+          source: source.name,
+          entries: log
+            .filter((entry) => entry.level !== 'error')
+            .map(({ level, message }) => ({ level, message })),
+        },
+      }),
+    };
   } catch (error) {
     return { log: [...log, { level: 'error', message: importMessage(error) }] };
   }

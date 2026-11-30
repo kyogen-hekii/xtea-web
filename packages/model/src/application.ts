@@ -469,6 +469,21 @@ export const modelDocumentSchema = z
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
     modelerExtensionText: modelerExtensionTextSchema.optional(),
+    /** Most recent accepted selective import; saved and undone with the design, never native XML. */
+    modelerMergeLog: z
+      .object({
+        format: z.literal(1),
+        source: z.string().max(240),
+        entries: z
+          .array(
+            z
+              .object({ level: z.enum(['change', 'warning']), message: z.string().max(4000) })
+              .strict(),
+          )
+          .max(10000),
+      })
+      .strict()
+      .optional(),
     modelerBookmarkProvenanceVersion: z.literal(1).optional(),
     /** Explicit known-owner deletions, independent of retained immutable native provenance.
      * Missing means no recorded deletions, not that unprojected source owners are deleted. */

@@ -164,6 +164,8 @@ test('publishes a revision-checked, standalone manual with screen images and esc
     (await app.request(`${published.href}?download=1`)).headers.get('content-disposition'),
   ).toBe('attachment; filename="index.html"');
   const html = await browser.text();
+  expect(published.revision).toBe(state.revision);
+  expect(html).toContain(`data-xtea-design-revision="${state.revision}"`);
   for (const value of [
     'href="#role-0"',
     'Check inventory',
@@ -201,13 +203,24 @@ test('publishes a revision-checked, standalone manual with screen images and esc
     published,
   );
   expect(store.workspaceFiles(project.id).revision).toBe(1);
+  const next = store.saveApplication(project.id, state.revision, state.definition);
+  expect(next.revision).toBeGreaterThan(state.revision);
+  expect(await (await app.request(published.href)).text()).toBe(html);
+  const nextEdition = await (
+    await app.request(`${base}/modeler/manual`, post(next.revision))
+  ).json();
+  expect(nextEdition.digest).not.toBe(published.digest);
+  expect(await (await app.request(nextEdition.href)).text()).toContain(
+    `data-xtea-design-revision="${next.revision}"`,
+  );
   store.putWorkspaceFile(
     project.id,
-    1,
+    2,
     published.path,
     Buffer.from('<script>unsafe()</script>').toString('base64'),
   );
   expect((await app.request(published.href)).status).toBe(409);
+  expect((await app.request(`${base}/modeler/manual`, post(next.revision))).status).toBe(200);
   expect((await app.request(`${base}/modeler/manual`, post(state.revision))).status).toBe(409);
 });
 

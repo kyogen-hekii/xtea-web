@@ -27,7 +27,9 @@ const xml = `<System Name="Design" Descriptions="@NOTE@ system">
   <Table ID="U" Name="Other"><TableField ID="X" Name="Do not export"/></Table>
   <Function ID="A" Name="Inputs" SortKey="040">
     <IOPanel ID="P" Name="First" SortKey="0010" FormID="entry" ImageText="Mock" Descriptions="Business#EOL#@@TECHNICAL NOTES#EOL#Technical"/>
-    <IOTable ID="R" TableID="T" OpR="+"/>
+    <IOTable ID="R" TableID="T" OpR="+" Position="Header" Descriptions="Reads quantity"/>
+    <IOWebPage ID="WEB" Name="Attached page" SortKey="0040" FileName="help.html"/>
+    <IOWebPage ID="MISS" Name="No capture" SortKey="0050" FileName="not-rendered.html"/>
   </Function>
   <Function ID="B" Name="Report" SortKey="050"><IOSpool ID="S" SortKey="0010" ImageText="First line#EOL#Last line" Size="20,4"><IOSpoolStyle Value="0,5,FG,RED"/><IOSpoolStyle Value="0,5,BG,YELLOW"/><IOSpoolStyle Value="0,5,UL"/></IOSpool></Function>
 </System>`;
@@ -121,6 +123,12 @@ test('owner design output uses the unsaved canonical definition and the requeste
     expect(await (await post(a, 'io-image', { ...keys, formId: 'not-present' })).json()).toBeNull();
     expect((await post(a, 'io-image', { ...keys, folder: '../' })).status).toBe(422);
     expect((await post(a, 'io-image', { ...keys, folder: 'C:\\Pictures' })).status).toBe(422);
+    const webCapture = await sharp({
+      create: { width: 1, height: 1, channels: 3, background: 'cyan' },
+    })
+      .png()
+      .toBuffer();
+    attach('040_0040.png', 4, 'image/png', webCapture.toString('base64'));
     const output = (kind: string, format: string, index?: number) =>
       post(a, 'design-output', {
         document: doc,
@@ -147,6 +155,7 @@ test('owner design output uses the unsaved canonical definition and the requeste
         expect(sheet).toContain('qty / Quantity');
         expect(sheet).toContain('<mergeCell ref="B9:C9"/>');
         expect(sheet).toContain('キー定義 (1/1)');
+        expect(sheet).toContain('Reads quantity');
         expect(sheet).toContain('orientation="landscape"');
         expect(parts['xl/styles.xml']!.toString()).toContain('fillId="3"');
       }
@@ -154,11 +163,18 @@ test('owner design output uses the unsaved canonical definition and the requeste
         expect(parts['xl/media/image1.png']).toEqual(Buffer.from(pixel, 'base64'));
         expect(parts['xl/worksheets/sheet1.xml']?.toString()).toContain('Technical');
         expect(parts['xl/worksheets/sheet2.xml']?.toString()).toContain('Last line');
-        const art = await sharp(parts['xl/media/image2.png']!).stats();
+        expect(parts['xl/media/image2.png']?.equals(webCapture)).toBe(true);
+        expect(parts['xl/worksheets/sheet1.xml']?.toString()).toContain('HTMLは画像化しません');
+        const art = await sharp(parts['xl/media/image3.png']!).stats();
         expect(art.channels[2]?.min).toBe(0); // colored canvas, not an unstyled text fallback
       }
     }
     expect((await output('function-design', 'csv')).status).toBe(422);
+    const functionCsv = await (await output('function-io', 'csv', 0)).text();
+    expect(functionCsv).toContain('Reads quantity');
+    expect(functionCsv).toContain('Technical');
+    expect(functionCsv).not.toContain('IOSpool');
+    expect((await output('function-io', 'csv', 99)).status).toBe(422);
     const grid = {
       document: doc,
       kind: 'fields',

@@ -10,6 +10,7 @@ import {
   assetPath,
   type DesignOutputKind,
   type DesignOutputSheet,
+  type DesignOutputRow,
   type IOImageKeys,
   type ModelDocument,
   type ProjectAsset,
@@ -37,6 +38,19 @@ export function modelerIOImage(
   const mime = suffix === 'png' ? 'image/png' : suffix === 'gif' ? 'image/gif' : 'image/jpeg';
   if (asset.kind !== 'image' || asset.mime !== mime)
     throw new StorageError('入出力画像の形式が名前と一致しません: ' + asset.path, 422);
+  return validateAsset(asset, true);
+}
+
+function workbookImage(row: DesignOutputRow, folder: string, assets: Assets) {
+  const capture = row.image && modelerIOImage(row.image, folder, assets, 'workbook');
+  if (capture || !row.webpageImage || !/\.(?:png|jpe?g)$/i.test(row.webpageImage)) return capture;
+  const path = assetPath(row.webpageImage);
+  if (!path) return;
+  const asset = assets.get(path);
+  if (!asset) return;
+  const mime = /\.png$/i.test(path) ? 'image/png' : 'image/jpeg';
+  if (asset.kind !== 'image' || asset.mime !== mime)
+    throw new StorageError('Webページ画像の形式が名前と一致しません: ' + path, 422);
   return validateAsset(asset, true);
 }
 
@@ -95,7 +109,9 @@ export async function modelerDesignOutput(
   }
   if (!sheets.length) throw new StorageError('対象の設計がありません。', 422);
   const name = `${designOutputLabels[kind]}.${format}`;
-  const assets = sheets.some((s) => s.rows.some((r) => r.image)) ? getAssets() : new Map();
+  const assets = sheets.some((s) => s.rows.some((r) => r.image || r.webpageImage))
+    ? getAssets()
+    : new Map();
   if (format === 'csv') {
     if (sheets.length !== 1)
       throw new StorageError(
@@ -105,7 +121,7 @@ export async function modelerDesignOutput(
     const chunks: Buffer[] = encoding === 'utf8' ? [Buffer.from('\ufeff')] : [];
     let bytes = chunks[0]?.length ?? 0;
     for (const row of sheets[0]!.rows) {
-      const image = row.image && modelerIOImage(row.image, folder, assets, 'workbook');
+      const image = workbookImage(row, folder, assets);
       const line =
         (image ? ['画像ファイル', image.asset.path] : row.values).map(csvCell).join(',') + '\r\n';
       let encoded: Buffer;
@@ -150,7 +166,7 @@ export async function modelerDesignOutput(
       heights: NonNullable<ExcelSheet['heights']> = {},
       merges: string[] = [];
     for (const row of sheet.rows) {
-      const selected = row.image && modelerIOImage(row.image, folder, assets, 'workbook');
+      const selected = workbookImage(row, folder, assets);
       if (selected) {
         const { asset, bytes } = selected;
         let size = dimensions.get(asset.path);
@@ -221,7 +237,7 @@ export async function modelerDesignOutput(
           merges.push(`A${rows.length + 1}:${excelColumn(widths.length - 1)}${rows.length + 1}`);
           rows.push([{ value: line }]);
         }
-      } else if (row.image && row.values[0]) {
+      } else if ((row.image || row.webpageImage) && row.values[0]) {
         // Preserve every line; a single Excel row cannot grow indefinitely.
         for (const line of row.values[0].split('\n')) {
           merges.push(`A${rows.length + 1}:${excelColumn(widths.length - 1)}${rows.length + 1}`);

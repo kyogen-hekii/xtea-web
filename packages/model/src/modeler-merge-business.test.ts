@@ -179,6 +179,13 @@ test('rebinds an imported role, procedure, flow, canvas and diagram layout witho
   );
   const combined = businessFlow(appended.document!, drawing.area!.id);
   expect(combined.nodes).toHaveLength(4);
+  expect(combined.nodes.map((node) => node.attributes.Position)).toEqual([
+    '0,0',
+    '180,70',
+    '840,0',
+    '1020,70',
+  ]);
+  expect(appended.document!.modelerMergeLog?.entries).toEqual(appended.log);
   expect(combined.lines.map((line) => [line.attributes.NodeID1, line.attributes.NodeID2])).toEqual([
     ['1', '2'],
     ['3', '4'],

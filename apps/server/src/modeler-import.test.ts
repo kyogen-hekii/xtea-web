@@ -107,6 +107,7 @@ test('owner previews legacy selections without touching project state, then uses
     });
     expect(store.application(id)).toEqual(saved);
     const design = saved.definition.documents[0]!;
+    expect(design.modelerMergeLog).toEqual({ format: 1, source: 'Source', entries: result.log });
     const sql = await app.request(
       route,
       post({

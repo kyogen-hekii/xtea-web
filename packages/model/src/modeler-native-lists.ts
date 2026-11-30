@@ -3,6 +3,16 @@ import { crudByScope } from './modeler-crud-trace';
 import { tableFieldProperties } from './modeler-fields';
 import { visibleFieldId, visibleFunctionId, visibleGroupId } from './modeler-import-common';
 import { tableIOUseIndex } from './modeler-table-io';
+import { procedureIOName, type ProcedureIO } from './modeler-procedure-links';
+import { ioDescription } from './modeler-io-presentation';
+
+const dictionaryKinds = {
+  departments: 'Department',
+  'task-types': 'TaskType',
+  'table-types': 'TableType',
+  'function-types': 'FunctionType',
+} as const;
+const dictionaryHeading = '№,ID,名前,順序,説明';
 import { nativeDefinitionsOf, type NativeDefinition } from './native-definitions';
 import { decodeLegacyEol } from './system-content';
 
@@ -17,6 +27,12 @@ export const nativeListHeadings = {
     '№,サブシステムＩＤ,サブシステム名,機能ＩＤ,機能名,タイプ,概要,この機能を直接利用する業務',
   keys: '№,サブシステムＩＤ,テーブルＩＤ,キーＩＤ,種別,順序,構成項目,昇順・降順',
   notes: '№,定義タイプ,名称',
+  'function-io': '№,機能ID,入出力種類,入出力ID,名前,順序,対象,位置,CRUD,説明,技術説明',
+  domains: '№,ID,名前,順序,物理型,長さ,小数,SQL表現,説明',
+  departments: dictionaryHeading,
+  'task-types': dictionaryHeading,
+  'table-types': dictionaryHeading,
+  'function-types': dictionaryHeading,
   'table-uses': '№,テーブルID,機能ID,機能名,入出力ID,利用範囲,CRUD,位置,説明',
 } as const;
 export type NativeListKind = keyof typeof nativeListHeadings;
@@ -95,9 +111,12 @@ export function nativeListValues(
       sort(groups.get(scope.id) ?? [], key).map((item) => ({ item, scope: scope.columns })),
     );
   };
-  const fieldTable = fieldTableIndex === undefined ? undefined : document.tables[fieldTableIndex];
+  const ownerIndex = fieldTableIndex;
+  const fieldTable =
+    ownerIndex === undefined || kind === 'function-io' ? undefined : document.tables[ownerIndex];
   if (
-    fieldTableIndex !== undefined &&
+    ownerIndex !== undefined &&
+    kind !== 'function-io' &&
     (!['fields', 'keys', 'table-uses'].includes(kind) ||
       !fieldTable ||
       (group !== undefined && fieldTable.group !== group))
@@ -127,6 +146,67 @@ export function nativeListValues(
   };
   let rows: string[][];
   switch (kind) {
+    case 'function-io': {
+      const selected = ownerIndex === undefined ? undefined : document.functions[ownerIndex];
+      if (
+        ownerIndex !== undefined &&
+        (!selected || (group !== undefined && selected.group !== group))
+      )
+        throw new Error('入出力一覧の対象機能が見つかりません。');
+      rows = (selected ? [{ item: selected }] : functionOrder()).flatMap(({ item: fn }) => {
+        const anchor = fn.sourceNodeId ? `source-function:${fn.sourceNodeId}` : `function:${fn.id}`;
+        const ios = (children.get(anchor) ?? []).filter(
+          (entry): entry is ProcedureIO =>
+            entry.kind === 'IOPanel' ||
+            entry.kind === 'IOSpool' ||
+            entry.kind === 'IOTable' ||
+            entry.kind === 'IOWebPage',
+        );
+        return sort(ios, (io) => io.attributes.SortKey ?? '').map((io) => {
+          const a = attrs(io);
+          const description = ioDescription(a.Descriptions ?? '');
+          return [
+            visibleFunctionId(fn),
+            io.kind,
+            a.ID ?? '',
+            procedureIOName(io),
+            a.SortKey ?? '',
+            a.TableID ?? a.FileName ?? a.FormID ?? '',
+            a.Position ?? '',
+            [...'CRUD'].filter((flag) => a[`Op${flag}`] === '+').join(''),
+            description.description,
+            description.technical ?? '',
+          ];
+        });
+      });
+      break;
+    }
+    case 'domains':
+      rows = sort(document.domains?.entries ?? [], (entry) => entry.attributes.SortKey ?? '').map(
+        (entry) => [
+          entry.id,
+          entry.name,
+          entry.attributes.SortKey ?? '',
+          entry.type,
+          String(entry.size),
+          String(entry.scale),
+          entry.sqlExpression,
+          decodeLegacyEol(entry.attributes.Descriptions ?? ''),
+        ],
+      );
+      break;
+    case 'departments':
+    case 'task-types':
+    case 'table-types':
+    case 'function-types':
+      rows = sort(
+        kinds.get(dictionaryKinds[kind]) ?? [],
+        (entry) => attrs(entry).SortKey ?? '',
+      ).map((entry) => {
+        const a = attrs(entry);
+        return [a.ID ?? '', a.Name ?? '', a.SortKey ?? '', decodeLegacyEol(a.Descriptions ?? '')];
+      });
+      break;
     case 'tasks': {
       const department = byId('Department'),
         type = byId('TaskType');

@@ -138,6 +138,48 @@ test('review choices resolve overlapping edits and acknowledge upstream without 
   expect(local.tables[0]!.fields[0]!.name).toBe('Locally reviewed');
 });
 
+test('tracked primary ID replacement preserves local endpoints and follows the new source ID', () => {
+  const { document, source, table } = fixture();
+  const id = tableIdentity(table);
+  const first = previewExternalTable(document, id, source).document;
+  source.table.keys[0]!.id = 'replacement';
+  const next = previewExternalTable(first, id, source);
+  expect(next.renamedPrimary).toEqual({ local: 'a', before: 'a', after: 'replacement' });
+  expect(next.document.relationships).toEqual(document.relationships);
+  expect(next.document.tables[0]!.keys[0]!.id).toBe('a');
+  expect(next.document.tables[0]!.externalSync?.keys?.[0]?.upstream.id).toBe('replacement');
+  source.table.keys[0]!.fields = ['TEXT'];
+  expect(() => previewExternalTable(next.document, id, source)).toThrow(/使用中のキー replacement/);
+});
+
+test('a local deletion survives unchanged upstream and requires a choice after an upstream edit', () => {
+  const { document, source, table } = fixture();
+  const id = tableIdentity(table);
+  const first = previewExternalTable(document, id, source).document;
+  first.tables[0]!.keys.pop();
+  first.tables[0]!.fields.pop();
+  const next = previewExternalTable(first, id, source);
+  expect(next.addedFields).toEqual([]);
+  expect(next.addedKeys).toEqual([]);
+  source.table.fields[1]!.description = 'Changed upstream';
+  source.table.keys[1]!.attributes = { Remarks: 'Changed upstream' };
+  expect(() => previewExternalTable(next.document, id, source)).toThrow(ExternalSyncConflict);
+  const upstream = new Map([
+    ['field:TEXT', 'upstream'],
+    ['key:other', 'upstream'],
+  ] as const);
+  expect(previewExternalTable(next.document, id, source, upstream)).toMatchObject({
+    addedFields: ['TEXT'],
+    addedKeys: ['other'],
+  });
+  const local = new Map([
+    ['field:TEXT', 'local'],
+    ['key:other', 'local'],
+  ] as const);
+  const kept = previewExternalTable(next.document, id, source, local);
+  expect(previewExternalTable(kept.document, id, source).addedFields).toEqual([]);
+});
+
 test('function document path templates substitute literal IDs and names without recursive expansion', () => {
   expect(
     functionDocumentReferences('<CURRENT>\\&ID&NAME.xlsx;docs/&NAME.pdf;;', 'F&NAME', '名称&ID'),

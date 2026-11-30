@@ -32,9 +32,14 @@ const projected = new Set<string>([
   'System/Table/Script',
   'System/Script',
 ]);
-const descriptorPaths = new Set<string>(
-  Object.values(nativeDefinitionDescriptors).map((spec) => spec.path),
+const descriptors = new Map(
+  Object.values(nativeDefinitionDescriptors).map((spec) => [
+    spec.path,
+    new Set<string>(spec.attributes),
+  ]),
 );
+// System descriptions are canonical; other explicitly prose-like root attributes are not.
+const rootProse = new Set(['Descriptions']);
 
 export const modelerExtensionTextSchema = z
   .array(
@@ -74,11 +79,12 @@ function sourceSlots(root: XmlNode, skip?: (node: XmlNode, path: string) => bool
     if (depth > 64 || seen.has(node.id)) throw new Error('Invalid or ambiguous native source tree');
     seen.add(node.id);
     if (skip?.(node, path)) return;
-    if (!projected.has(path)) {
+    const descriptor = path === 'System' ? rootProse : descriptors.get(path);
+    if (!projected.has(path) || descriptor) {
       const add = (slot: string, text: string, set: (text: string) => void) =>
         slots.set(identity(node.id, slot), { node, slot, text, set });
       for (const attribute of Object.keys(node.attributes))
-        if (proseAttribute(attribute))
+        if (proseAttribute(attribute) && !descriptor?.has(attribute))
           add(`@${attribute}`, node.attributes[attribute]!, (text) => {
             node.attributes[attribute] = text;
           });
@@ -121,7 +127,7 @@ export function modelerExtensionText(document: ModelDocument) {
   };
   return [
     ...sourceSlots(JSON.parse(document.sourceTree) as XmlNode, (node, path) => {
-      if (descriptorPaths.has(path)) return !active.has(node.id);
+      if (descriptors.has(path)) return !active.has(node.id);
       const known = owners[path];
       return (
         !!known &&

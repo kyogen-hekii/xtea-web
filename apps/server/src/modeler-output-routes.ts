@@ -25,6 +25,11 @@ const outputSchema = z
   .strict()
   .refine((input) => input.format === 'csv' || input.encoding === undefined)
   .refine(
+    ({ group, kind }) =>
+      group === undefined ||
+      !['domains', 'departments', 'task-types', 'table-types', 'function-types'].includes(kind),
+  )
+  .refine(
     ({ roleId, kind, listLayout }) =>
       roleId === undefined || (kind === 'tasks' && listLayout === 'native'),
   )
@@ -35,6 +40,7 @@ const outputSchema = z
       kind === 'function-design' ||
       kind === 'keys' ||
       kind === 'table-uses' ||
+      kind === 'function-io' ||
       (kind === 'fields' && listLayout === 'native'),
   );
 const imageSchema = z

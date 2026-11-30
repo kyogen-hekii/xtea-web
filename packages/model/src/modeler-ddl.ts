@@ -121,6 +121,9 @@ const control = /[\u0000-\u001f\u007f]/;
 const physicalDimensionsSchema = modelFieldSchema.pick({ size: true, scale: true });
 function individualType(field: ModelField): string | undefined {
   const type = field.type.toUpperCase();
+  if (type === 'LONG VARCHAR FOR BIT DATA') return type;
+  if (type === 'CHAR FOR BIT DATA' || type === 'VARCHAR FOR BIT DATA')
+    return field.size > 0 ? `${type.split(' ')[0]}(${field.size}) FOR BIT DATA` : undefined;
   if (
     ['STRING', 'VARCHAR', 'CHAR', 'CHARACTER', 'NVARCHAR', 'NCHAR', 'BINARY', 'VARBINARY'].includes(
       type,
@@ -157,7 +160,7 @@ function individualType(field: ModelField): string | undefined {
 function safeType(text: string): boolean {
   if (
     text.length > 240 ||
-    !/^[\p{L}_][\p{L}\p{N}_]*(?:\s+[\p{L}_][\p{L}\p{N}_]*)*(?:\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\))?(?:\s+(?:UNSIGNED|WITH TIME ZONE|WITHOUT TIME ZONE))?$/iu.test(
+    !/^[\p{L}_][\p{L}\p{N}_]*(?:\s+[\p{L}_][\p{L}\p{N}_]*)*(?:\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\))?(?:\s+(?:UNSIGNED|WITH TIME ZONE|WITHOUT TIME ZONE|FOR BIT DATA))?$/iu.test(
       text,
     ) ||
     /\b(?:CREATE|DROP|ALTER|SELECT|INSERT|DELETE|UPDATE|DEFAULT|REFERENCES|CONSTRAINT|NULL|CHECK)\b/i.test(
@@ -169,7 +172,9 @@ function safeType(text: string): boolean {
   if (numeric && (Number(numeric[2]) < 1 || Number(numeric[3] ?? 0) > Number(numeric[2])))
     return false;
   const character =
-    /^(?:N?(?:VAR)?CHAR|(?:VAR)?BINARY|CHARACTER)\s*\(\s*(\d+)\s*(?:,\s*\d+\s*)?\)$/i.exec(text);
+    /^(?:N?(?:VAR)?CHAR|(?:VAR)?BINARY|CHARACTER)\s*\(\s*(\d+)\s*(?:,\s*\d+\s*)?\)(?:\s+FOR BIT DATA)?$/i.exec(
+      text,
+    );
   if (character && (Number(character[1]) < 1 || text.includes(','))) return false;
   return true;
 }

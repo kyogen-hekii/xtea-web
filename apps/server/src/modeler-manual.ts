@@ -60,7 +60,12 @@ function screen(
   return '画面画像が定義されていません。';
 }
 
-export function buildManual(store: ProjectStore, project: string, document: ModelDocument) {
+export function buildManual(
+  store: ProjectStore,
+  project: string,
+  document: ModelDocument,
+  revision?: number,
+) {
   const entries = nativeDefinitionsOf(document).entries;
   // The ordinary editor resolvers scan the projected collections on a lookup.
   // Bound repeated work before generating HTML or publishing any bytes.
@@ -115,7 +120,7 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
     article h4{margin:.15rem 0}figure{margin:.5rem 0}figcaption{font-size:.9rem} :target{outline:2px solid #728fab;outline-offset:3px}
     @media (max-width:38rem){article{margin-left:0!important}main{overflow-wrap:anywhere}}
     @media print{body,main{background:white;border:0;margin:0;padding:0}article,figure{break-inside:avoid} :target{outline:0}}
-    </style><main><h1 id="top" tabindex="-1">${escape(document.name)} — 業務マニュアル</h1>${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
+    </style><main><h1 id="top" tabindex="-1">${escape(document.name)} — 業務マニュアル</h1>${revision === undefined ? '' : `<p data-xtea-design-revision="${revision}">設計の保存版: ${revision}</p>`}${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
   for (const [i, role] of roles.entries()) {
     const owned = tasks.filter((task) => task.attributes.RoleID === role.attributes.ID);
     add(
@@ -217,7 +222,7 @@ export function publishManual(
     (item) => item.id === documentId && item.kind === 'design',
   );
   if (!document) throw new StorageError('保存した設計モデルが見つかりません。', 404);
-  const bytes = buildManual(store, project, document);
+  const bytes = buildManual(store, project, document, revision);
   const digest = hash(bytes),
     path = pathFor(digest);
   const workspace = store.workspaceFiles(project);
@@ -226,7 +231,7 @@ export function publishManual(
     throw new StorageError('マニュアルの公開先は既に別のファイルが使用しています。', 409);
   if (!previous)
     store.putWorkspaceFile(project, workspace.revision, path, bytes.toString('base64'));
-  return { digest, path };
+  return { digest, path, revision };
 }
 
 export function manualCatalog(store: ProjectStore, project: string) {

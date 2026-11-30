@@ -2026,6 +2026,7 @@ export function parseCreateTable(
   sql: string,
   onForeignKey?: (key: ParsedSqlForeignKey) => void,
   readType?: CreateTableTypeReader,
+  alterForeignKey = false,
 ): ParsedCreateTable {
   const tokens = sqlTokens(sql);
   let at = 0;
@@ -2106,6 +2107,22 @@ export function parseCreateTable(
       });
     else notices.push('外部キー制約は無視しました（定義に参照は作成しません）。');
   };
+  if (alterForeignKey) {
+    // Modeler-only: reuse the same reference grammar, with no database mutation.
+    if (!onForeignKey || !readType) fail('ALTER TABLE は設計インポート専用です。');
+    need('ALTER');
+    need('TABLE');
+    const table = newTable(id(), '');
+    need('ADD');
+    const name = take('CONSTRAINT') ? id() : undefined;
+    need('FOREIGN');
+    need('KEY');
+    const fields = ids();
+    need('REFERENCES');
+    foreign(fields, at - 1, name);
+    if (at !== tokens.length) fail('未対応の ALTER TABLE 構文です: ' + tokens[at]);
+    return { table, notices };
+  }
   need('CREATE');
   need('TABLE');
   if (upper(tokens[at]) === 'IF')

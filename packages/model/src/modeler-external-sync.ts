@@ -186,9 +186,21 @@ export function previewExternalTable(
   const localIds = new Set(local.fields.map((field) => field.id));
   for (const { sourceNodeId: _foreign, ...field } of upstream.fields) {
     if (localIds.has(field.id)) continue;
+    const prior = fieldBase.get(field.id);
+    if (
+      prior &&
+      (same(field, prior.upstream) ||
+        choice(
+          `field:${field.id}`,
+          `同期先で削除済みの項目 ${field.id} を同期元で変更しました。`,
+          null,
+          field,
+        ) === 'local')
+    ) {
+      fieldSnapshots.push({ local: prior.local, upstream: field });
+      continue;
+    }
     addedFields.push(field.id);
-    if (fieldBase.has(field.id))
-      throw new Error(`同期先で削除済みの項目 ${field.id} と競合しています。`);
     fields.push(field);
     fieldSnapshots.push({ local: field, upstream: field });
   }
@@ -233,8 +245,21 @@ export function previewExternalTable(
     document.tables.some((table) =>
       table.references.some((ref) => ref.target === local.id && same(ref.targetFields, key.fields)),
     );
+  // A single PK is a unique table-level slot. A donor ID rename with identical
+  // ordered membership can continue tracking it without breaking local endpoint IDs.
+  const renamedPrimary = [...keyBase.values()].find((base) => {
+    const incoming = upstream.keys.find((key) => key.type === 'PK');
+    return (
+      base.upstream.type === 'PK' &&
+      incoming?.id &&
+      !upstream.keys.some((key) => key.id === base.upstream.id) &&
+      ![...keyBase.values()].some((entry) => entry.upstream.id === incoming.id) &&
+      keyShape(incoming) === keyShape(base.upstream)
+    );
+  });
   for (const [id, base] of keyBase) {
-    if (upstream.keys.some((key) => key.id === base.upstream.id)) continue;
+    if (base === renamedPrimary || upstream.keys.some((key) => key.id === base.upstream.id))
+      continue;
     const key = keys.find((item) => item.id === id);
     if (!key) continue;
     if (
@@ -260,16 +285,42 @@ export function previewExternalTable(
     )
       throw new Error(`同期元のキー ${key.id ?? key.type} の形式または項目参照が不正です。`);
     const incoming = withoutSource(key);
-    const prior = [...keyBase.values()].find((entry) => entry.upstream.id === key.id);
-    const collision = keys.find(
-      (old) =>
-        (key.id && old.id === (prior?.local.id ?? key.id)) ||
-        (old.type === 'PK' && key.type === 'PK'),
+    const prior =
+      (key.id ? [...keyBase.values()].find((entry) => entry.upstream.id === key.id) : undefined) ??
+      (key.type === 'PK' ? renamedPrimary : undefined);
+    const collision = keys.find((old) =>
+      prior
+        ? old.id === prior.local.id
+        : (key.id && old.id === key.id) || (old.type === 'PK' && key.type === 'PK'),
     );
-    if (prior && !collision) throw new Error(`同期先で削除済みのキー ${key.id} と競合しています。`);
+    if (prior && !collision) {
+      if (
+        same({ ...incoming, id: prior.upstream.id }, prior.upstream) ||
+        choice(
+          `key:${key.id}`,
+          `同期先で削除済みのキー ${key.id} を同期元で変更しました。`,
+          null,
+          incoming,
+        ) === 'local'
+      ) {
+        keySnapshots.push({ local: prior.local, upstream: incoming });
+        continue;
+      }
+      if (
+        keys.some(
+          (entry) => entry.id === prior.local.id || (entry.type === 'PK' && key.type === 'PK'),
+        )
+      )
+        throw new Error(`キー ${key.id} を復元すると同期先のキーが重複します。`);
+      const restored = { ...incoming, id: prior.local.id };
+      keys.push(restored);
+      addedKeys.push(key.id!);
+      keySnapshots.push({ local: restored, upstream: incoming });
+      continue;
+    }
     if (prior && collision) {
-      if (same(incoming, prior.upstream)) {
-        keySnapshots.push(prior);
+      if (same({ ...incoming, id: prior.upstream.id }, prior.upstream)) {
+        keySnapshots.push({ local: prior.local, upstream: incoming });
         continue;
       }
       const next = {
@@ -309,8 +360,9 @@ export function previewExternalTable(
       if (key.id) keySnapshots.push({ local: incoming, upstream: incoming });
     }
   }
-  if (keys.some((key) => key.fields.some((id) => deletedFields.includes(id))))
-    throw new Error('同期先のキーで使用中の項目を削除できません。');
+  const fieldIds = new Set(fields.map((field) => field.id));
+  if (keys.some((key) => key.fields.some((id) => !fieldIds.has(id))))
+    throw new Error('同期キーで使用中の項目が削除されたか見つかりません。');
   if (keys.filter((key) => key.type === 'PK').length > 1)
     throw new Error('同期結果に複数の一次識別子があります。');
   const updated = modelDocumentSchema.parse({
@@ -352,6 +404,13 @@ export function previewExternalTable(
     addedKeys,
     updatedKeys,
     deletedKeys,
+    renamedPrimary: renamedPrimary
+      ? {
+          local: renamedPrimary.local.id!,
+          before: renamedPrimary.upstream.id!,
+          after: upstream.keys.find((key) => key.type === 'PK')!.id!,
+        }
+      : undefined,
     changedSource:
       local.externalSync?.path !== source.path || local.externalSync?.sha256 !== source.sha256,
     needsBaseline: !baseline?.fields || !baseline.keys,

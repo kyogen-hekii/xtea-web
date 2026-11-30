@@ -95,6 +95,31 @@ test('disjoint replacements rebase canvas styles without clearing the styled tex
   ).toBeNull();
 });
 
+test('scans retained prose on projected owners and independently edits repeated menu options', () => {
+  const doc = load(
+    '<System><Function ID="2" Name="Open"/><Menu ID="1"><Option Index="1" FunctionID="2" OptionName="Keep"/><Option Index="2" FunctionID="2" OptionName="Find option"/></Menu><Department ID="3" Name="Owner" Descriptions="Find canonical" Review_Remarks="ignored" UserRemarks="Find extension"/></System>',
+  );
+  expect(
+    scanHits(doc, 'Find ')
+      .map((hit) => hit.address.collection)
+      .sort(),
+  ).toEqual(['menuOptions', 'nativeDefinitions', 'nativeExtension']);
+  doc.menus[0]!.options!.reverse();
+  const hits = scanHits(doc, 'Find ');
+  const updated = applyScanReplacement(
+    doc,
+    previewScanReplacement(doc, 'Find ', 'Fixed ', hits)!,
+    'Find ',
+    'Fixed ',
+  )!;
+  const output = exportNativeDefinitionsXml(updated);
+  expect(output).toContain('OptionName="Fixed option"');
+  expect(output).toContain('OptionName="Keep"');
+  expect(output).toContain('UserRemarks="Fixed extension"');
+  expect(output).toContain('Descriptions="Fixed canonical"');
+  expect(updated.sourceTree).toBe(doc.sourceTree);
+});
+
 test('older snapshots recover unique duplicate-key and box signatures; indistinguishable owners still refuse exchange', () => {
   const xml =
     '<System Name="Scan"><Subsystem ID="S"><SubsystemTable TableID="T" Instance="first"/><SubsystemTable TableID="T" Instance="second"/></Subsystem><Table ID="T" Name="Table"><TableField ID="X"/><TableKey ID="1" Type="SK" Hint="first"/><TableKey ID="1" Type="SK" Hint="second"/></Table></System>';

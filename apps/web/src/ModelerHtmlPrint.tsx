@@ -73,7 +73,7 @@ export function tiledHtmlPrint(
     const y = Math.floor(i / columns) * height;
     // Expand the inner frame vertically only as far as the slice requires. The
     // bounded mode refuses viewport-relative layouts in the UI before generating tiles.
-    return `<section aria-label="${i + 1} / ${count}" style="width:${width}px;height:${height}px"><iframe title="${i + 1} / ${count}" sandbox="allow-same-origin" srcdoc="${source}" scrolling="no" style="border:0;position:absolute;left:${-x}px;top:${-y}px;width:${Math.max(viewport[0], content[0])}px;height:${content[1]}px;transform:scale(${scale});transform-origin:0 0"></iframe></section>`;
+    return `<section aria-label="${i + 1} / ${count}" style="width:${width}px;height:${height}px"><iframe title="${i + 1} / ${count}" sandbox="allow-same-origin" srcdoc="${source}" scrolling="no" style="border:0;position:absolute;left:${-x}px;top:${-y}px;width:${viewport[0]}px;height:${content[1]}px;transform:scale(${scale});transform-origin:0 0"></iframe></section>`;
   });
   return {
     count,
@@ -93,6 +93,14 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
   const [scale, setScale] = useState('100');
   const [fit, setFit] = useState(false);
   const [fixed, setFixed] = useState(false);
+  const [paperWidth, setPaperWidth] = useState(false);
+  const [short, long] = paperSizes[paper];
+  const widthAtScale = Math.floor(((landscape ? long : short) - 2 * printMargin) * pixelsPerMm) - 1;
+  const zoom = Number(scale) / 100;
+  const viewportWidth =
+    fixed && paperWidth && Number.isFinite(zoom) && zoom >= 0.1 && zoom <= 3
+      ? Math.floor(widthAtScale / zoom)
+      : undefined;
   const [tiles, setTiles] = useState<ReturnType<typeof tiledHtmlPrint>>();
   const [tilesLoaded, setTilesLoaded] = useState(false);
   const sheets = useRef<HTMLIFrameElement>(null);
@@ -103,7 +111,7 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
     setTiles(undefined);
     setTilesLoaded(false);
     setError('');
-  }, [paper, landscape, scale, fixed, html, open]);
+  }, [paper, landscape, scale, fixed, paperWidth, html, open]);
   async function prepareTiles() {
     const target = frame.current?.contentDocument;
     if (!target || !html || busy) return;
@@ -128,7 +136,7 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
         )
       )
         throw new Error(
-          '固定ページは横にあふれるHTMLやビューポートに依存するレイアウトに対応していません。ブラウザー改ページを選択してください。',
+          '固定ページは横にあふれるHTMLやビューポートに依存するレイアウトに対応していません。用紙幅を選ぶか、ブラウザー改ページを選択してください。',
         );
       setTiles(
         tiledHtmlPrint(
@@ -251,6 +259,16 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
                 />{' '}
                 固定ページ分割
               </label>
+              {fixed && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={paperWidth}
+                    onChange={(e) => setPaperWidth(e.target.checked)}
+                  />{' '}
+                  用紙幅でHTMLをレイアウト
+                </label>
+              )}
             </fieldset>
             <p className="muted">
               改ページと最終レイアウトはブラウザーの印刷プレビューで確認できます。
@@ -263,7 +281,12 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
               referrerPolicy="no-referrer"
               srcDoc={html}
               onLoad={() => setLoaded(true)}
-              style={{ width: '100%', minHeight: 260, border: '1px solid #999' }}
+              style={{
+                width: viewportWidth === undefined ? '100%' : viewportWidth + 2,
+                boxSizing: 'border-box',
+                minHeight: 260,
+                border: '1px solid #999',
+              }}
             />
             {fixed ? (
               <>

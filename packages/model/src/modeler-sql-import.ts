@@ -41,6 +41,9 @@ export type ModelerSqlImport = z.infer<typeof modelerSqlImportSchema>;
 
 function expression(field: ModelField) {
   switch (field.type) {
+    case 'CHAR FOR BIT DATA':
+    case 'VARCHAR FOR BIT DATA':
+      return `${field.type.split(' ')[0]}(${field.size}) FOR BIT DATA`;
     case 'CHAR':
     case 'VARCHAR':
     case 'NCHAR':
@@ -84,7 +87,7 @@ export function previewModelerSqlImport(
     document = hydrateDomainDictionary(document, true);
     const tokens = scanSqlTokens(input.text);
     const tables: ModelTable[] = [];
-    const foreign: { table: ModelTable; key: ParsedSqlForeignKey; line: number }[] = [];
+    const foreign: { tableId: string; key: ParsedSqlForeignKey; line: number }[] = [];
     const ids = new Set(
       document.tables.flatMap((table) => [table.id.toLowerCase(), table.code.toLowerCase()]),
     );
@@ -111,11 +114,20 @@ export function previewModelerSqlImport(
       const line = lineAt(first.start);
       try {
         const keys: ParsedSqlForeignKey[] = [];
+        const alter = first.text.toUpperCase() === 'ALTER';
         const { table } = parseCreateTable(
           input.text.slice(first.start, last.end),
           (key) => keys.push(key),
           modelerSqlType,
+          alter,
         );
+        for (const key of keys)
+          foreign.push({
+            tableId: table.id,
+            key,
+            line: lineAt(statement[key.token]?.start ?? first.start),
+          });
+        if (alter) continue;
         const invalid = [table.id, ...table.fields.map((field) => field.id)].find(
           (id) => !/^[A-Za-z0-9_-]{1,128}$/.test(id),
         );
@@ -177,8 +189,6 @@ export function previewModelerSqlImport(
           field.attributes.DataTypeID = field.domainId;
         }
         tables.push(table);
-        for (const key of keys)
-          foreign.push({ table, key, line: lineAt(statement[key.token]?.start ?? first.start) });
         log.push({ line, level: 'change', message: 'テーブルを追加: ' + table.id });
       } catch (error) {
         const position =
@@ -195,8 +205,11 @@ export function previewModelerSqlImport(
     const same = (a: string[], b: string[]) =>
       a.length === b.length &&
       a.every((value, index) => value.toLowerCase() === b[index]!.toLowerCase());
-    for (const { table, key, line } of foreign) {
+    for (const { tableId, key, line } of foreign) {
       try {
+        const table = tables.find((item) => item.id.toLowerCase() === tableId.toLowerCase());
+        if (!table)
+          throw new Error('ALTER TABLE の対象は同じ入力内で作成するテーブルに限ります: ' + tableId);
         if (/^MATCH PARTIAL\b/.test(key.clause))
           throw new Error('MATCH PARTIAL の外部キーは未対応です。');
         const matches = related.tables.filter((item) =>

@@ -18,6 +18,14 @@ import {
   type ModelDocument,
 } from '@xtea/model';
 import { Modal } from './components';
+import { ModelerGridExport } from './ModelerGridExport';
+
+const outputKinds = {
+  Department: 'departments',
+  TaskType: 'task-types',
+  TableType: 'table-types',
+  FunctionType: 'function-types',
+} as const;
 
 const labels: Record<ClassificationKind, string> = {
   Department: '部門',
@@ -34,12 +42,14 @@ const blank = (document: ModelDocument, kind: ClassificationKind): Values => {
 };
 export function ModelerClassifications({
   document,
+  projectId,
   onChange,
   onClose,
   onNavigate,
   busy,
 }: {
   document: ModelDocument;
+  projectId: string;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   onNavigate: (target: ReturnType<typeof classificationTarget>) => void;
@@ -177,45 +187,52 @@ export function ModelerClassifications({
           {' '}
           {labels[kind]}を追加
         </button>
-        <ul aria-label={labels[kind] + '一覧'}>
-          {entries.map((entry, index) => (
-            <li key={entry.id}>
-              <button className="button secondary small" onClick={() => choose(entry.id)}>
-                {entry.attributes.Name || entry.attributes.ID || '（名称なし）'} (
-                {entry.attributes.ID || 'IDなし'})
-              </button>{' '}
-              <button
-                aria-label={`${entry.attributes.ID} を上へ`}
-                disabled={busy || !index}
-                onClick={() => move(entry.id, -1)}
-              >
-                ↑
-              </button>
-              <button
-                aria-label={`${entry.attributes.ID} を下へ`}
-                disabled={busy || index === entries.length - 1}
-                onClick={() => move(entry.id, 1)}
-              >
-                ↓
-              </button>{' '}
-              <button
-                className="text-button danger"
-                disabled={
-                  busy || !!classificationUses(document, kind, entry.attributes.ID ?? '').length
-                }
-                onClick={() => {
-                  run(() => deleteClassification(document, kind, entry.id));
-                  if (selected === entry.id) {
-                    setSelected(undefined);
-                    setDraft(null);
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind={outputKinds[kind]}
+          label={labels[kind] + '一覧'}
+        >
+          <ul aria-label={labels[kind] + '一覧'}>
+            {entries.map((entry, index) => (
+              <li key={entry.id}>
+                <button className="button secondary small" onClick={() => choose(entry.id)}>
+                  {entry.attributes.Name || entry.attributes.ID || '（名称なし）'} (
+                  {entry.attributes.ID || 'IDなし'})
+                </button>{' '}
+                <button
+                  aria-label={`${entry.attributes.ID} を上へ`}
+                  disabled={busy || !index}
+                  onClick={() => move(entry.id, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  aria-label={`${entry.attributes.ID} を下へ`}
+                  disabled={busy || index === entries.length - 1}
+                  onClick={() => move(entry.id, 1)}
+                >
+                  ↓
+                </button>{' '}
+                <button
+                  className="text-button danger"
+                  disabled={
+                    busy || !!classificationUses(document, kind, entry.attributes.ID ?? '').length
                   }
-                }}
-              >
-                削除
-              </button>
-            </li>
-          ))}
-        </ul>
+                  onClick={() => {
+                    run(() => deleteClassification(document, kind, entry.id));
+                    if (selected === entry.id) {
+                      setSelected(undefined);
+                      setDraft(null);
+                    }
+                  }}
+                >
+                  削除
+                </button>
+              </li>
+            ))}
+          </ul>
+        </ModelerGridExport>
         {draft && (
           <section aria-label="分類の編集">
             <h3>{selected ? '分類を変更' : '新規分類'}</h3>

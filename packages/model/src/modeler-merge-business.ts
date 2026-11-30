@@ -1,5 +1,5 @@
 import type { ModelDocument } from './application';
-import { businessFlowWriteProblems } from './modeler-business-flow';
+import { businessFlowWriteProblems, flowPair } from './modeler-business-flow';
 import { importIds } from './modeler-import-common';
 import {
   nativeDefinitionDescriptors,
@@ -135,11 +135,12 @@ export function mergeBusinessDefinitions(input: {
         if (old && (attrs(old).RoleID || '') !== patch.RoleID)
           throw new Error('同じ業務 ID が別の職種にあります: ' + code);
       }
-      if (entry.kind === 'SubjectArea' && old && children(entries, old.id).length) {
+      const localParts = entry.kind === 'SubjectArea' && old ? children(entries, old.id) : [];
+      if (localParts.length && old) {
         for (const name of ['BoundaryPosition', 'BoundarySize', 'BoundarySetting'] as const)
           patch[name] = attrs(old)[name] ?? '';
         warn(
-          `業務フロー ${code}: 宛先の境界と図形を保持して追記します。配置が重なる場合は編集してください。`,
+          `業務フロー ${code}: 宛先の境界と図形を保持し、元のスライド順のまま右側に追記します。長いラベルなどの重なりは編集してください。`,
         );
       }
       const owner = put(entry, '$system', patch, old);
@@ -182,7 +183,30 @@ export function mergeBusinessDefinitions(input: {
         const nodeId = allocate('DataflowNode');
         const lineId = allocate('DataflowLine');
         const nodes = new Map<string, string>();
-        for (const node of parts.filter((e) => e.kind === 'DataflowNode')) {
+        const donorNodes = parts.filter((e) => e.kind === 'DataflowNode');
+        let offset = 0;
+        if (localParts.length && donorNodes.length) {
+          const localNodes = localParts.filter((e) => e.kind === 'DataflowNode');
+          const right = localNodes.reduce((max, node) => {
+            const position = required(flowPair(node.attributes.Position), '宛先ノードの位置');
+            return Math.max(max, position[0] + 320);
+          }, 0);
+          const boundary = flowPair(old && attrs(old).BoundaryPosition);
+          const size = flowPair(old && attrs(old).BoundarySize);
+          const left = donorNodes.reduce(
+            (min, node) =>
+              Math.min(
+                min,
+                required(flowPair(node.attributes.Position), '取り込むノードの位置')[0],
+              ),
+            Infinity,
+          );
+          offset = Math.max(
+            0,
+            Math.max(right, boundary && size ? boundary[0] + size[0] + 40 : 0) - left,
+          );
+        }
+        for (const node of donorNodes) {
           const sourceId = required(node.attributes.ID, '業務フロー ノード ID');
           if (nodes.has(sourceId)) throw new Error('重複したノード ID: ' + sourceId);
           const ID = nodeId();
@@ -191,6 +215,17 @@ export function mergeBusinessDefinitions(input: {
             ID,
             // Native implicit first slide must be explicit for newly authored entries.
             SlideNumber: node.attributes.SlideNumber ?? '1',
+            ...(offset
+              ? {
+                  Position: (() => {
+                    const [x, y] = required(
+                      flowPair(node.attributes.Position),
+                      '取り込むノードの位置',
+                    );
+                    return `${x + offset},${y}`;
+                  })(),
+                }
+              : {}),
             RoleID: mapped('Role', node.attributes.RoleID),
             TaskID: mapped('Task', node.attributes.TaskID),
           });

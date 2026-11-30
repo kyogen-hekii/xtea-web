@@ -68,6 +68,7 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
   await expect(printable.locator('body')).toHaveAttribute('data-fit', 'true');
   await dialog.getByLabel('固定ページ分割').check();
+  await dialog.getByLabel('用紙幅でHTMLをレイアウト').check();
   await dialog.getByRole('button', { name: '固定ページを計算' }).click();
   await expect(dialog.getByText(/固定ページ: [2-9] ページ/)).toBeVisible();
   const sheets = dialog.frameLocator('iframe[title="固定ページのプレビュー"]');

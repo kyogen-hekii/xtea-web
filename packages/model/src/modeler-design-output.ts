@@ -14,6 +14,12 @@ export const designOutputLabels = {
   keys: 'キー一覧',
   functions: '機能一覧',
   notes: '注釈付項目一覧',
+  'function-io': '機能入出力一覧',
+  domains: 'データタイプ一覧',
+  departments: '部門一覧',
+  'task-types': '業務タイプ一覧',
+  'table-types': 'テーブルタイプ一覧',
+  'function-types': '設計機能タイプ一覧',
   'table-uses': 'テーブル利用機能一覧',
   'table-design': 'テーブル設計書',
   'function-design': '機能設計書',
@@ -23,6 +29,7 @@ export type DesignOutputRow = {
   values: string[];
   heading?: boolean;
   image?: IOImageKeys;
+  webpageImage?: string;
   styledCanvas?: IOCanvas;
   section?: boolean;
   spans?: readonly (readonly [number, number])[];
@@ -97,7 +104,10 @@ export function designOutputSheets(
       fn,
     ]),
   );
-  const uses = new Map<string, { fn: ModelFunction; flags: string; id: string }[]>();
+  const uses = new Map<
+    string,
+    { fn: ModelFunction; flags: string; id: string; position: string; description: string }[]
+  >();
   for (const e of byKind.get('IOTable') ?? []) {
     const fn = owners.get(e.parentId),
       a = attrs(e);
@@ -109,6 +119,8 @@ export function designOutputSheets(
         .filter((flag) => a[`Op${flag}`] === '+')
         .join(''),
       id: a.ID ?? '',
+      position: a.Position ?? '',
+      description: ioDescription(a.Descriptions ?? '').description,
     });
   }
   const byIdentity = new Map(entries.map((e) => [e.id, e]));
@@ -191,6 +203,12 @@ export function designOutputSheets(
     return [item];
   };
   switch (kind) {
+    case 'function-io':
+    case 'domains':
+    case 'departments':
+    case 'task-types':
+    case 'table-types':
+    case 'function-types':
     case 'table-uses': {
       const [headings, ...rows] = nativeListValues(document, kind, group, index);
       return csvTable(headings!, rows);
@@ -312,7 +330,6 @@ export function designOutputSheets(
             [1, 2],
             [6, 8],
           ] as const;
-          const keySpans = [[2, 8]] as const;
           const keys = ordered(
             table.keys.map((key) => ({ ...key, attributes: { SortKey: key.sortKey } })),
           );
@@ -375,19 +392,31 @@ export function designOutputSheets(
               };
             }),
             section('キー定義一覧'),
-            { ...head('No.', 'キータイプ', 'フィールド構成'), spans: keySpans },
+            head('No.', 'キータイプ', 'キーID', '順序', 'フィールド構成'),
             ...keys.map((key, i) => ({
               ...row(
                 String(i + 1),
                 key.type,
+                key.id ?? '',
+                key.sortKey ?? '',
                 key.fields.map((id) => fieldTitle(table, id)).join(' / '),
               ),
-              spans: keySpans,
+              spans: [[4, 8]] as const,
               sequence: true,
             })),
             section('利用機能一覧'),
-            head('No.', 'サブシステム', '機能ID', '機能名', '入出力ID', 'CRUD', '範囲'),
-            ...(uses.get(table.id) ?? []).map(({ fn, id, flags }, i) => ({
+            head(
+              'No.',
+              'サブシステム',
+              '機能ID',
+              '機能名',
+              '入出力ID',
+              'CRUD',
+              '範囲',
+              '位置',
+              '説明',
+            ),
+            ...(uses.get(table.id) ?? []).map(({ fn, id, flags, position, description }, i) => ({
               ...row(
                 String(i + 1),
                 groupName(fn.group),
@@ -396,6 +425,8 @@ export function designOutputSheets(
                 id,
                 flags,
                 fn.group === table.group ? '内部' : '外部',
+                position,
+                description,
               ),
               sequence: true,
             })),
@@ -571,15 +602,29 @@ export function designOutputSheets(
               ? section(`入出力詳細 — ${io.kind} ${a.ID ?? ''} ${procedureIOName(io)}`)
               : head(io.kind, a.ID ?? '', procedureIOName(io)),
           );
-          const image = ioImageKeys(fn, io);
+          const webpage = io.kind === 'IOWebPage' && a.FileName ? a.FileName : undefined;
+          const image =
+            ioImageKeys(fn, io) ??
+            (webpage && a.SortKey && fn.attributes.SortKey
+              ? { ioSortKey: a.SortKey, functionSortKey: fn.attributes.SortKey, formId: '' }
+              : undefined);
           const styledCanvas =
             workbook &&
             (io.kind === 'IOPanel' || io.kind === 'IOSpool') &&
             (children.get(io.id) ?? []).some((child) => child.kind === `${io.kind}Style`)
               ? io
               : undefined;
-          if (image || styledCanvas)
-            details.push({ values: [text(a.ImageText ?? '')], image, styledCanvas });
+          if (image || styledCanvas || webpage)
+            details.push({
+              values: [
+                webpage
+                  ? 'Webページ画像なし（HTMLは画像化しません。PNG/JPEGのキャプチャを添付してください）'
+                  : text(a.ImageText ?? ''),
+              ],
+              image,
+              webpageImage: webpage,
+              styledCanvas,
+            });
           if (a.FileName) details.push(row('ファイル', a.FileName));
           details.push(head('項目', 'ラベル', '種類', '説明', 'X', 'Y', '入出力元', 'CRUD'));
           for (const f of ordered(children.get(io.id) ?? []).filter(

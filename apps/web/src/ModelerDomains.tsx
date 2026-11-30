@@ -12,9 +12,11 @@ import {
   type ModelerSearchMatch,
 } from '@xtea/model';
 import { Modal } from './components';
+import { ModelerGridExport } from './ModelerGridExport';
 
 export function ModelerDomains({
   document,
+  projectId,
   onChange,
   onClose,
   busy,
@@ -23,6 +25,7 @@ export function ModelerDomains({
   createFor,
 }: {
   document: ModelDocument;
+  projectId: string;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
@@ -112,42 +115,49 @@ export function ModelerDomains({
         {!entries.length && (
           <p>データタイプはまだありません。追加してから項目に割り当ててください。</p>
         )}
-        <ul>
-          {entries.map((entry) => (
-            <li key={entry.id}>
-              <button
-                className="button secondary small"
-                disabled={busy || !!pending}
-                onClick={() => {
-                  setMode('edit');
-                  setDraft({ ...entry });
-                  setError('');
-                }}
-              >
-                {entry.name || entry.id} ({entry.id})
-              </button>{' '}
-              {domainUses(document, entry.id).length
-                ? domainUses(document, entry.id).map((use) => (
-                    <button
-                      key={key(use.table, use.field)}
-                      className="text-button"
-                      disabled={busy || !!pending || !!bulkPending}
-                      onClick={() => onNavigateField?.(use.table, use.field)}
-                    >
-                      {use.table}.{use.field}
-                    </button>
-                  ))
-                : '未使用'}
-              <button
-                className="text-button danger"
-                disabled={busy || !!pending || !!domainUses(document, entry.id).length}
-                onClick={() => onChange(deleteDomain(document, entry.id))}
-              >
-                削除
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="domains"
+          label="データタイプ一覧"
+        >
+          <ul>
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <button
+                  className="button secondary small"
+                  disabled={busy || !!pending}
+                  onClick={() => {
+                    setMode('edit');
+                    setDraft({ ...entry });
+                    setError('');
+                  }}
+                >
+                  {entry.name || entry.id} ({entry.id})
+                </button>{' '}
+                {domainUses(document, entry.id).length
+                  ? domainUses(document, entry.id).map((use) => (
+                      <button
+                        key={key(use.table, use.field)}
+                        className="text-button"
+                        disabled={busy || !!pending || !!bulkPending}
+                        onClick={() => onNavigateField?.(use.table, use.field)}
+                      >
+                        {use.table}.{use.field}
+                      </button>
+                    ))
+                  : '未使用'}
+                <button
+                  className="text-button danger"
+                  disabled={busy || !!pending || !!domainUses(document, entry.id).length}
+                  onClick={() => onChange(deleteDomain(document, entry.id))}
+                >
+                  削除
+                </button>
+              </li>
+            ))}
+          </ul>
+        </ModelerGridExport>
         <section aria-label="データタイプ一括割当">
           <h3>選択項目のデータタイプ一括変更</h3>
           <label>

@@ -60,7 +60,7 @@ test('M36 shows the unknown source line before applying valid design-only DDL', 
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await expect(dialog.getByRole('region', { name: '取り込み結果' })).toContainText('2 行: エラー');
   await text.fill(
-    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40), RecordCreateDTTM TIMESTAMP(6)); CREATE TABLE Line (pid INTEGER CONSTRAINT FK_Report REFERENCES Report ON DELETE CASCADE, payload BINARY LARGE OBJECT);',
+    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40), RecordCreateDTTM TIMESTAMP(6)); CREATE TABLE Line (pid INTEGER, payload CHAR(8) FOR BIT DATA); ALTER TABLE Line ADD CONSTRAINT FK_Report FOREIGN KEY(pid) REFERENCES Report ON DELETE CASCADE;',
   );
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await dialog.getByRole('button', { name: '設計に反映' }).click();
@@ -75,7 +75,13 @@ test('M36 shows the unknown source line before applying valid design-only DDL', 
   });
   await page.getByRole('button', { name: '共有データタイプ', exact: true }).click();
   await expect(page.getByRole('dialog', { name: /共有データタイプ/ })).toContainText('TIMESTAMP');
-  await expect(page.getByRole('dialog', { name: /共有データタイプ/ })).toContainText('VARCHAR2');
+  const dictionary = page.getByRole('dialog', { name: /共有データタイプ/ });
+  await expect(dictionary).toContainText('VARCHAR2');
+  await expect(dictionary).toContainText('CHAR FOR BIT DATA');
+  await dictionary.getByText('データタイプ一覧の出力メニュー', { exact: true }).click();
+  const csv = page.waitForEvent('download');
+  await dictionary.getByRole('button', { name: 'UTF-8 CSVを保存' }).click();
+  expect((await csv).suggestedFilename()).toBe('データタイプ一覧.csv');
 });
 
 test('M37 cancel leaves the draft unchanged; applying a selection retains destination-only tables', async ({
@@ -115,6 +121,9 @@ test('M37 cancel leaves the draft unchanged; applying a selection retains destin
   await expect(tables).toContainText('New Catalog');
   await expect(tables).toContainText('Local only');
   await expect(tables).not.toContainText('Not selected');
+  await page.getByText('最後に反映した取り込みログ', { exact: true }).click();
+  await expect(page.getByText('更新 テーブル: CATALOG → 9', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: '反映済みログを保存' })).toBeVisible();
   const [, id] = /#\/projects\/([^/]+)/.exec(page.url())!;
   const state = await (await page.request.get(`/api/projects/${id}/application`)).json();
   expect(state.definition.documents[0].tables[0].scripts).toMatchObject([

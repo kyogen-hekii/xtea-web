@@ -47,8 +47,14 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
       size = 1_000_000;
     } else if (take('VARBINARY')) type = 'LONG VARBINARY';
     else fail('LONG VARCHAR または LONG VARBINARY が必要です。');
+    if (type === 'LONG VARCHAR' && take('FOR')) {
+      if (!take('BIT') || !take('DATA')) fail('FOR BIT DATA が必要です。');
+      type = 'LONG VARCHAR FOR BIT DATA';
+    }
   } else if (
     [
+      'CHAR',
+      'VARCHAR',
       'CHARACTER',
       'NATIONAL',
       'NCHAR',
@@ -65,12 +71,17 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
       if (!take('CHARACTER') && !take('CHAR')) fail('NATIONAL CHAR[ACTER] が必要です。');
       type = take('VARYING') ? 'NVARCHAR' : 'NCHAR';
     } else if (first === 'NCHAR' && take('VARYING')) type = 'NVARCHAR';
-    size = ['CHAR', 'NCHAR', 'BINARY'].includes(type) ? 1 : 0;
+    const defaultSize = type === 'VARCHAR' && first === 'VARCHAR' ? 100 : 0;
+    size = ['CHAR', 'NCHAR', 'BINARY'].includes(type) ? 1 : defaultSize;
     if (take('(')) {
       size = integer();
       if (!take(')')) fail('文字単位・バイナリ型の修飾または桁数が未対応です。');
     }
     if (size < 1 || size > 1_000_000) fail('型の長さは1〜1000000です。');
+    if (['CHAR', 'VARCHAR'].includes(type) && take('FOR')) {
+      if (!take('BIT') || !take('DATA')) fail('FOR BIT DATA が必要です。');
+      type += ' FOR BIT DATA';
+    }
   } else if (
     [
       'INT',

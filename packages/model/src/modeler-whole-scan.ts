@@ -70,12 +70,23 @@ export const modelerScanScopes = [
   'Reference',
   'ERSample',
   'Menu',
+  'MenuOption',
   'WebScript',
   'WebDetail',
   'WebGroup',
 ] as const;
 
 type Node = Record<string, unknown>;
+type Menu = ModelDocument['menus'][number];
+const addressedMenus = (document: ModelDocument) =>
+  unique(
+    document.menus.map((item) => ({
+      id: item.sourceNodeId ? `source:${item.sourceNodeId}` : item.id,
+      item,
+    })),
+  );
+const optionId = (item: NonNullable<Menu['options']>[number]) =>
+  item.sourceNodeId ? `source:${item.sourceNodeId}` : item.identity;
 const addressedRelations = (document: ModelDocument) =>
   unique(
     document.relationships.map((item) => ({
@@ -176,8 +187,16 @@ export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
   }
   for (const relation of addressedRelations(document))
     put({ collection: 'relationships', ids: [relation.id], attribute: '', native: 'Relationship' });
-  for (const menu of unique(document.menus))
-    put({ collection: 'menus', ids: [menu.id], attribute: '', native: 'Menu' });
+  for (const { id, item } of addressedMenus(document)) {
+    put({ collection: 'menus', ids: [id], attribute: '', native: 'Menu' });
+    for (const { id: child } of unique(
+      (item.options ?? []).flatMap((option) => {
+        const id = optionId(option);
+        return id ? [{ id }] : [];
+      }),
+    ))
+      put({ collection: 'menuOptions', ids: [id, child], attribute: '', native: 'MenuOption' });
+  }
   return [...owners.values()];
 }
 
@@ -435,15 +454,30 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         );
     }
   }
-  for (const menu of unique(document.menus))
+  for (const { id, item: menu } of addressedMenus(document)) {
     add(
       'menus',
-      [menu.id],
+      [id],
       `Menu ${menu.id}`,
       menu,
       { name: 'name', ...proseAttrs(menu.attributes) },
       'Menu',
     );
+    for (const { id: child, item } of unique(
+      (menu.options ?? []).flatMap((option) => {
+        const id = optionId(option);
+        return id ? [{ id, item: option }] : [];
+      }),
+    ))
+      add(
+        'menuOptions',
+        [id, child],
+        `Menu option ${menu.id}/${item.optionName ?? child}`,
+        item,
+        { optionName: 'optionName', ...proseAttrs(item.attributes) },
+        'MenuOption',
+      );
+  }
   for (const group of unique(document.groups)) {
     const native = nativeSubsystem(document, group);
     const diagram = document.diagrams.find((item) => item.id === group.id);
@@ -615,7 +649,12 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
     case 'references':
       return table && (one(table.references, b) as Node | undefined);
     case 'menus':
-      return one(document.menus, a) as Node | undefined;
+      return one(addressedMenus(document), a)?.item as Node | undefined;
+    case 'menuOptions': {
+      const options = one(addressedMenus(document), a)?.item.options ?? [];
+      const matches = options.filter((option) => optionId(option) === b);
+      return matches.length === 1 ? (matches[0] as Node) : undefined;
+    }
   }
 }
 /** Only addresses currently enumerated by the canonical scan can be edited. */

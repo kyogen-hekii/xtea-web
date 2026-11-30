@@ -7,6 +7,36 @@ import { saveSubsystem } from './modeler-subsystems';
 import { parseCreateTable, sqlTokenSpans } from './sql-ddl';
 import { generateModelerDdl, generateModelerSqliteDdl, modelerDdlSettings } from './modeler-ddl';
 
+test('M36 imports bit data declarations and same-batch ALTER foreign keys, not arbitrary ALTER', () => {
+  const base = design();
+  const text = `CREATE TABLE Parent (a CHAR(4) FOR BIT DATA PRIMARY KEY);
+    CREATE TABLE Child (a CHAR(4) FOR BIT DATA, b VARCHAR(40) FOR BIT DATA, c LONG VARCHAR FOR BIT DATA);
+    ALTER TABLE Child ADD CONSTRAINT fk_child FOREIGN KEY (a) REFERENCES Parent ON DELETE CASCADE;`;
+  const result = sql(base, { group: 'G', domains: true, hideFields: '', text });
+  expect(result.log.filter((entry) => entry.level === 'error')).toEqual([]);
+  expect(result.document!.domains?.entries.map((entry) => entry.sqlExpression)).toEqual([
+    'CHAR(4) FOR BIT DATA',
+    'VARCHAR(40) FOR BIT DATA',
+    'LONG VARCHAR FOR BIT DATA',
+  ]);
+  const ddl = generateModelerDdl(result.document!).sql;
+  expect(ddl).toContain('VARCHAR(40) FOR BIT DATA');
+  expect(result.document!.relationships[0]?.attributes.WebForeignKeyName).toBe('fk_child');
+  expect(ddl).toMatch(/FK__CHILD[\s\S]*FOREIGN KEY[\s\S]*ON DELETE CASCADE/);
+  expect(() =>
+    parseCreateTable('ALTER TABLE Child ADD FOREIGN KEY (a) REFERENCES Parent'),
+  ).toThrow();
+  for (const unsafe of [
+    'ALTER TABLE Child ADD COLUMN Other CHAR(4)',
+    'ALTER TABLE Missing ADD FOREIGN KEY (a) REFERENCES Parent',
+  ]) {
+    expect(
+      sql(base, { group: 'G', domains: true, hideFields: '', text: text + unsafe }).document,
+    ).toBeUndefined();
+  }
+  expect(base.tables).toEqual([]);
+});
+
 const design = () =>
   saveSubsystem(newDocument('design', 'design', 'Design'), {
     id: 'G',

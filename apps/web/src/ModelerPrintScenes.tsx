@@ -147,10 +147,17 @@ export function erPrintScene(
         .filter((f) => tableFieldProperties(table, f).showOnModel)
         .map((f) => (keys.has(f.id) ? '◆ ' : '   ') + (f.name || f.id));
       const labels = [name, code, ...fields];
-      const note =
-        !layout && placement?.attributes.ShowInstance === 'true' && placement.instance
-          ? decodeLegacyEol(placement.instance).replace(/\n$/, '').split(/\r?\n/)
-          : [];
+      const slideEntry = layout?.get(table.id);
+      const noteText = layout
+        ? slideEntry?.text
+        : placement?.attributes.ShowInstance === 'true' && placement.instance
+          ? decodeLegacyEol(placement.instance).replace(/\n$/, '')
+          : undefined;
+      const note = noteText ? noteText.split(/\r?\n/) : [];
+      const noteHeight = Math.max(
+        note.length ? note.length * 20 + 8 : 0,
+        slideEntry?.sampleHeight ?? 0,
+      );
       const width = Math.max(
         180,
         placement ? (renderedDiagramWidth(placement.attributes) ?? 180) : 180,
@@ -162,6 +169,7 @@ export function erPrintScene(
         table,
         labels,
         note,
+        noteHeight,
         x,
         y: layout?.get(table.id)?.y ?? y,
         width,
@@ -215,11 +223,7 @@ export function erPrintScene(
     bounds: printBounds([
       ...boxes.map((box) => ({
         ...box,
-        height:
-          box.height +
-          (box.note.length
-            ? box.note.length * 20 + 8
-            : (layout?.get(box.table.id)?.sampleHeight ?? 0)),
+        height: box.height + box.noteHeight,
       })),
       ...connections.map(connectionBounds),
     ]),
@@ -256,13 +260,13 @@ export function erPrintScene(
                   {s}
                 </text>
               ))}
-              {!!box.note.length && (
-                <g aria-label="ERインスタンス注記">
+              {!!box.noteHeight && (
+                <g aria-label={layout ? 'ERスライド例データ' : 'ERインスタンス注記'}>
                   <rect
                     x={box.x}
                     y={box.y + box.height}
                     width={box.width}
-                    height={box.note.length * 20 + 8}
+                    height={box.noteHeight}
                     fill="#f3f8f7"
                     stroke="#285e5a"
                   />
@@ -277,30 +281,6 @@ export function erPrintScene(
                     </text>
                   ))}
                 </g>
-              )}
-              {!!layout?.get(box.table.id)?.sampleHeight && (
-                <foreignObject
-                  x={box.x}
-                  y={box.y + box.height}
-                  width={box.width}
-                  height={layout.get(box.table.id)!.sampleHeight}
-                >
-                  <pre
-                    aria-label={`${box.table.name || box.table.id} のスライド例データ`}
-                    style={{
-                      boxSizing: 'border-box',
-                      overflow: 'auto',
-                      margin: 0,
-                      height: '100%',
-                      background: '#f3f8f7',
-                      color: '#143c39',
-                      padding: '4px 8px',
-                      lineHeight: '20px',
-                    }}
-                  >
-                    {layout.get(box.table.id)?.text}
-                  </pre>
-                </foreignObject>
               )}
             </g>
           ))}
