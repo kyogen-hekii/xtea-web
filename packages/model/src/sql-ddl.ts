@@ -2002,6 +2002,8 @@ export type ParsedSqlForeignKey = {
   targetFields?: string[];
   modifiers: boolean;
   defaultModifiers: boolean;
+  clause: string;
+  name?: string;
 };
 export type CreateTableTypeReader = (
   tokens: readonly string[],
@@ -2040,7 +2042,7 @@ export function parseCreateTable(
     if (!text || !/^\d+$/.test(text)) return fail('整数の桁数が必要です。');
     return Number(text);
   };
-  const foreign = (fields: string[], token: number) => {
+  const foreign = (fields: string[], token: number, name?: string) => {
     const target = id();
     const targetFields = tokens[at] === '(' ? ids() : undefined;
     const modifiersStart = at;
@@ -2063,13 +2065,23 @@ export function parseCreateTable(
         } else if (!take('CASCADE') && !take('RESTRICT')) fail('未対応の参照動作です。');
       }
     }
+    let deferrable = false;
     if (upper(tokens[at]) === 'NOT' && upper(tokens[at + 1]) === 'DEFERRABLE') {
       at += 2;
-    } else if (take('DEFERRABLE')) defaultModifiers = false;
-    if (take('INITIALLY') && !take('IMMEDIATE')) {
-      if (!take('DEFERRED')) fail('未対応の遅延指定です。');
+    } else if (take('DEFERRABLE')) {
+      deferrable = true;
       defaultModifiers = false;
     }
+    if (take('INITIALLY') && !take('IMMEDIATE')) {
+      if (!take('DEFERRED')) fail('未対応の遅延指定です。');
+      if (onForeignKey && !deferrable)
+        fail('INITIALLY DEFERRED には DEFERRABLE の指定が必要です。');
+      defaultModifiers = false;
+    }
+    const clause = tokens
+      .slice(modifiersStart, at)
+      .map((word) => word.toUpperCase())
+      .join(' ');
     if (onForeignKey)
       onForeignKey({
         token,
@@ -2078,6 +2090,8 @@ export function parseCreateTable(
         targetFields,
         modifiers: at !== modifiersStart,
         defaultModifiers,
+        clause,
+        name,
       });
     else notices.push('外部キー制約は無視しました（定義に参照は作成しません）。');
   };
@@ -2090,8 +2104,9 @@ export function parseCreateTable(
   if (tokens[at] === '.') fail('スキーマ修飾名は未対応です。単一のテーブルIDを指定してください。');
   need('(');
   do {
+    let constraintName: string | undefined;
     if (take('CONSTRAINT')) {
-      id();
+      constraintName = id();
       if (!['PRIMARY', 'UNIQUE', 'FOREIGN'].includes(upper(tokens[at]) ?? ''))
         fail('未対応のテーブル制約です。');
     }
@@ -2103,7 +2118,7 @@ export function parseCreateTable(
       need('KEY');
       const fields = ids();
       need('REFERENCES');
-      foreign(fields, at - 1);
+      foreign(fields, at - 1, constraintName);
     } else {
       if (
         readType &&
@@ -2185,7 +2200,7 @@ export function parseCreateTable(
       }
       const seen = new Set<string>();
       while (tokens[at] !== ',' && tokens[at] !== ')' && at < tokens.length) {
-        if (take('CONSTRAINT')) id();
+        const columnConstraint = take('CONSTRAINT') ? id() : undefined;
         const clause = upper(tokens[at]) ?? '';
         if (seen.has(clause)) fail('列制約が重複しています: ' + clause);
         seen.add(clause);
@@ -2199,7 +2214,7 @@ export function parseCreateTable(
           need('KEY');
           table.keys.push({ type: 'PK', fields: [field.id] });
         } else if (take('UNIQUE')) table.keys.push({ type: 'SK', fields: [field.id] });
-        else if (take('REFERENCES')) foreign([field.id], at - 1);
+        else if (take('REFERENCES')) foreign([field.id], at - 1, columnConstraint);
         else if (take('DEFAULT')) {
           const parsed = readDefault(tokens, at);
           at = parsed.end;

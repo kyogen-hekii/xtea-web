@@ -57,13 +57,31 @@ function unique(values: string[], label: string) {
     throw new Error(`${label}が空または重複しています。同期できません。`);
 }
 
+export type ExternalSyncChoice = 'local' | 'upstream';
+export class ExternalSyncConflict extends Error {
+  constructor(
+    public readonly key: string,
+    message: string,
+    public readonly local: unknown,
+    public readonly upstream: unknown,
+  ) {
+    super(message);
+  }
+}
+
 /** Merge definitions, not data. Source node identities must never enter a different XML tree.
  * Local-only fields, keys, references, scripts, ownership and relationships remain local. */
 export function previewExternalTable(
   document: ModelDocument,
   identity: string,
   source: ExternalTableSource,
+  choices: ReadonlyMap<string, ExternalSyncChoice> = new Map(),
 ) {
+  const choice = (key: string, message: string, local: unknown, upstream: unknown) => {
+    const decision = choices.get(key);
+    if (!decision) throw new ExternalSyncConflict(key, message, local, upstream);
+    return decision;
+  };
   const local = tableByIdentity(document, identity);
   const upstream = source.table;
   if (document.kind !== 'design' || !local || upstream.id !== local.id)
@@ -111,11 +129,22 @@ export function previewExternalTable(
     if (!other) {
       if (base) {
         if (
-          !same(field, base.local) ||
+          !same(field, base.local) &&
+          choice(
+            `field:${field.id}`,
+            `同期元は削除しましたが、同期先で項目 ${field.id} が編集されています。`,
+            field,
+            null,
+          ) === 'local'
+        ) {
+          retainedFields.push(field.id);
+          return field;
+        }
+        if (
           fieldDependencies(document, { ...local, keys: [] }, field).length ||
           local.fields.some((item) => item.attributes.ByteaTypeField === field.id)
         )
-          throw new Error(`使用中または編集済みの項目 ${field.id} を削除できません。`);
+          throw new Error(`使用中の項目 ${field.id} を削除できません。`);
         deletedFields.push(field.id);
         return [];
       }
@@ -134,10 +163,22 @@ export function previewExternalTable(
     if (!other.domainId) delete attributes.DataTypeID;
     const next = { ...field, ...props, attributes };
     if (!other.domainId) delete next.domainId;
+    if (
+      base &&
+      !same(field, base.local) &&
+      !same(field, next) &&
+      choice(
+        `field:${field.id}`,
+        `同期元と同期先が項目 ${field.id} を変更しました。`,
+        field,
+        next,
+      ) === 'local'
+    ) {
+      fieldSnapshots.push({ local: withoutSource(field), upstream: props });
+      return field;
+    }
     if (fieldShape(field) !== fieldShape(next) && fieldDependencies(document, local, field).length)
       throw new Error(`使用中の項目 ${field.id} の型または制約が競合しています。同期しません。`);
-    if (base && !same(field, base.local) && !same(field, next))
-      throw new Error(`同期元と同期先が項目 ${field.id} を変更しました。同期しません。`);
     if (!same(field, next)) updatedFields.push(field.id);
     fieldSnapshots.push({ local: withoutSource(next), upstream: props });
     return next;
@@ -196,8 +237,17 @@ export function previewExternalTable(
     if (upstream.keys.some((key) => key.id === base.upstream.id)) continue;
     const key = keys.find((item) => item.id === id);
     if (!key) continue;
-    if (!same(key, base.local) || keyIsUsed(key))
-      throw new Error(`使用中または編集済みのキー ${id} を削除できません。`);
+    if (
+      !same(key, base.local) &&
+      choice(
+        `key:${id}`,
+        `同期元は削除しましたが、同期先でキー ${id} が編集されています。`,
+        key,
+        null,
+      ) === 'local'
+    )
+      continue;
+    if (keyIsUsed(key)) throw new Error(`使用中のキー ${id} を削除できません。`);
     keys = keys.filter((item) => item !== key);
     deletedKeys.push(id!);
   }
@@ -227,8 +277,21 @@ export function previewExternalTable(
         id: collision.id,
         ...(collision.sourceNodeId ? { sourceNodeId: collision.sourceNodeId } : {}),
       };
-      if (!same(collision, next) && (!same(collision, prior.local) || keyIsUsed(collision)))
-        throw new Error(`使用中または編集済みのキー ${key.id} を更新できません。`);
+      if (
+        !same(collision, next) &&
+        !same(collision, prior.local) &&
+        choice(
+          `key:${key.id}`,
+          `同期元と同期先がキー ${key.id} を変更しました。`,
+          collision,
+          next,
+        ) === 'local'
+      ) {
+        keySnapshots.push({ local: withoutSource(collision), upstream: incoming });
+        continue;
+      }
+      if (!same(collision, next) && keyIsUsed(collision))
+        throw new Error(`使用中のキー ${key.id} を更新できません。`);
       if (!same(collision, next)) {
         keys[keys.indexOf(collision)] = next;
         updatedKeys.push(key.id!);

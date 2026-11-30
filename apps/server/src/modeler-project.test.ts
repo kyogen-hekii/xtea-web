@@ -211,6 +211,58 @@ test('publishes a revision-checked, standalone manual with screen images and esc
   expect((await app.request(`${base}/modeler/manual`, post(state.revision))).status).toBe(409);
 });
 
+test('captures attached HTML with offline CSS and images, and revokes a published edition', async () => {
+  const { app, base, store, project, upload } = fixture(
+    manualXml.replace('&lt;CURRENT&gt;/images/page.png', 'pages/view.html'),
+  );
+  upload(
+    'pages/view.html',
+    '<link rel="stylesheet" href="css/screen.css"><h1>Bundled screen</h1><script>throw Error()</script><img src="../pixel.png">',
+    'text/html',
+  );
+  upload('pages/css/screen.css', 'h1{background-image:url(../../pixel.png)}', 'text/css');
+  const initial = store.application(project.id);
+  const saved = store.saveApplication(project.id, initial.revision, initial.definition);
+  const endpoint = `${base}/modeler/manual`;
+  const publish = () =>
+    app.request(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        documentId: saved.definition.documents[0]!.id,
+        revision: saved.revision,
+      }),
+    });
+  expect((await publish()).status).toBe(422);
+  expect(store.workspaceFiles(project.id).files).toEqual([]);
+  upload(
+    'pixel.png',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJdUAAAAASUVORK5CYII=',
+    'image/png',
+    'image',
+  );
+  const result = await publish();
+  expect(result.status).toBe(200);
+  const { href } = await result.json();
+  const html = await (await app.request(href)).text();
+  expect(html).toContain('sandbox srcdoc=');
+  expect(html).toContain('Bundled screen');
+  expect(html.match(/data:image\/png;base64,/g)).toHaveLength(2);
+  expect(html).not.toContain('throw Error');
+  expect((await app.rawRequest(endpoint)).status).toBe(401);
+  const catalog = await (await app.request(endpoint)).json();
+  expect(catalog.editions).toHaveLength(1);
+  const revoke = (revision: number) =>
+    app.request(href, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision }),
+    });
+  expect((await revoke(0)).status).toBe(409);
+  expect((await revoke(catalog.revision)).status).toBe(200);
+  expect((await app.request(href)).status).toBe(404);
+});
+
 test('prefers a project screenshot for a panel using its native form identity', async () => {
   const { app, base, store, project, upload } = fixture(
     manualXml

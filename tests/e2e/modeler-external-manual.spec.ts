@@ -110,6 +110,21 @@ test('resolves saved function documents and previews/reloads an external table u
   await expect(page.getByText('参照先ファイル: 新規または変更あり')).toBeVisible();
 });
 
+test('opt-in automatic sync updates only the open draft', async ({ page }) => {
+  const base = await create(
+    page,
+    xml.replace('Name="Local"', 'Name="Local" SynchFile="refs/other.xead"'),
+  );
+  await asset(page, base, 0, 'refs/other.xead', remote('Automatic label'));
+  const select = page.getByLabel('テーブル定義を選ぶ');
+  await select.selectOption({ label: 'Local (PART)' });
+  await expect(page.getByText('追加項目: SCAN', { exact: false })).toBeVisible();
+  await page.getByRole('checkbox', { name: /30秒ごとに確認/ }).check();
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
+  const saved = await (await page.request.get(`${base}/application`)).json();
+  expect(saved.definition.documents[0].tables[0].fields[0].name).toBe('Old label');
+});
+
 test('publishes the saved model and follows role, task and screen links', async ({ page }) => {
   const base = await create(page, xml);
   const publish = page.getByRole('button', { name: '業務マニュアルを公開' });
@@ -154,4 +169,11 @@ test('publishes the saved model and follows role, task and screen links', async 
       path: expect.stringMatching(/^manuals\/[a-f0-9]{64}\/index\.html$/),
     }),
   );
+  await reloadSettled(page);
+  await page.getByText('公開済みマニュアル', { exact: true }).click();
+  await page.getByRole('button', { name: '公開一覧を取得' }).click();
+  await expect(page.getByRole('link', { name: /公開版 .* を開く/ })).toBeVisible();
+  await page.getByRole('button', { name: '公開取消', exact: true }).click();
+  await page.getByRole('button', { name: 'この版の公開を取り消す' }).click();
+  await expect(page.getByText('公開済みの版はありません。')).toBeVisible();
 });

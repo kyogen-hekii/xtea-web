@@ -23,7 +23,9 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   await chooseFiles(page.getByLabel('コンテンツファイル'), {
     name: 'print.html',
     mimeType: 'text/html',
-    buffer: Buffer.from('<h1>Print me</h1><script>throw Error()</script>'),
+    buffer: Buffer.from(
+      '<h1>Print me</h1><div style="height:1700px"></div><p>Last line</p><script>throw Error()</script>',
+    ),
   });
   await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
   await page.getByRole('button', { name: 'HTMLの印刷設定' }).click();
@@ -65,6 +67,13 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   });
   await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
   await expect(printable.locator('body')).toHaveAttribute('data-fit', 'true');
+  await dialog.getByLabel('固定ページ分割').check();
+  await dialog.getByRole('button', { name: '固定ページを計算' }).click();
+  await expect(dialog.getByText(/固定ページ: [2-9] ページ/)).toBeVisible();
+  const sheets = dialog.frameLocator('iframe[title="固定ページのプレビュー"]');
+  await expect(sheets.locator('section').first()).toBeVisible();
+  await expect(sheets.locator('section').last()).toBeAttached();
+  await expect(dialog.getByRole('button', { name: '固定ページを印刷' })).toBeEnabled();
 });
 
 test('WebPage and fields CRUD/copy, nested relative content, reload, security and persistence', async ({

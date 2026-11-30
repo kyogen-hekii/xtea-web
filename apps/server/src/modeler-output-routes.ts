@@ -34,6 +34,7 @@ const outputSchema = z
       kind === 'table-design' ||
       kind === 'function-design' ||
       kind === 'keys' ||
+      kind === 'table-uses' ||
       (kind === 'fields' && listLayout === 'native'),
   );
 const imageSchema = z

@@ -31,11 +31,15 @@ test('browse native fields, add absent text, and bookmark a repeated instance', 
   await query.fill('Nested original notes');
   await results.getByRole('button').click();
   await expect(text).toHaveValue('Nested original notes');
+  await page.getByText('ノード一覧・一時しおり').click();
+  await page.getByRole('button', { name: '全体しおり3を設定・解除' }).click();
   await text.fill('Updated key component');
+  await page.getByRole('button', { name: '編集を閉じる' }).click();
+  await page.getByRole('button', { name: '全体しおり3へジャンプ' }).click();
+  await expect(text).toHaveValue('Updated key component');
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await query.fill('Second object');
   await results.getByRole('button').click();
-  await page.getByText('ノード一覧・一時しおり').click();
   await page.getByRole('button', { name: '全体しおり4を設定・解除' }).click();
   await text.fill('Renamed object');
   await page.getByRole('button', { name: '編集を閉じる' }).click();

@@ -315,6 +315,7 @@ export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
 export { modelerDesignOutput, modelerIOImage } from './modeler-design-output';
+export { renderModelerCanvas } from './modeler-canvas-image';
 export type { SyncAggregateOutcome, SyncRecordOutcome } from './application-runtime';
 
 export {

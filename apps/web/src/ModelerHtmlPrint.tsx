@@ -44,6 +44,43 @@ export function printableProjectHtml(preview: ContentPreview | undefined, file: 
     : undefined;
 }
 
+export function tiledHtmlPrint(
+  html: string,
+  paper: Paper,
+  landscape: boolean,
+  scalePercent: number,
+  viewport: [number, number],
+  content: [number, number],
+) {
+  const [a, b] = paperSizes[paper];
+  const [w, h] = landscape ? [b, a] : [a, b];
+  const width = Math.floor((w - 2 * printMargin) * pixelsPerMm) - 1;
+  const height = Math.floor((h - 2 * printMargin) * pixelsPerMm) - 1;
+  if (!Number.isFinite(scalePercent) || scalePercent < 10 || scalePercent > 300)
+    throw new Error('縮尺は10～300%を指定してください。');
+  if (![...viewport, ...content].every((value) => Number.isFinite(value) && value > 0))
+    throw new Error('HTMLの印刷範囲を計測できません。');
+  const scale = scalePercent / 100;
+  const columns = Math.ceil((content[0] * scale) / width);
+  const rows = Math.ceil((content[1] * scale) / height);
+  const count = columns * rows;
+  if (count > 60 || new TextEncoder().encode(html).length * count > 12_000_000)
+    throw new Error('HTMLの固定ページが出力上限を超えています。縮尺を小さくしてください。');
+  // Embed the original safe snapshot. Inner document styles cannot affect the sheet boxes.
+  const source = html.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+  const pages = Array.from({ length: count }, (_, i) => {
+    const x = (i % columns) * width;
+    const y = Math.floor(i / columns) * height;
+    // Expand the inner frame vertically only as far as the slice requires. The
+    // bounded mode refuses viewport-relative layouts in the UI before generating tiles.
+    return `<section aria-label="${i + 1} / ${count}" style="width:${width}px;height:${height}px"><iframe title="${i + 1} / ${count}" sandbox="allow-same-origin" srcdoc="${source}" scrolling="no" style="border:0;position:absolute;left:${-x}px;top:${-y}px;width:${Math.max(viewport[0], content[0])}px;height:${content[1]}px;transform:scale(${scale});transform-origin:0 0"></iframe></section>`;
+  });
+  return {
+    count,
+    html: `<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:; base-uri 'none'"><style>@page{size:${w}mm ${h}mm;margin:${printMargin}mm}body{margin:0;background:#ddd}section{position:relative;overflow:hidden;background:white;margin:0 auto 8px}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}@media print{body,section{margin:0;background:white}section:not(:last-child){break-after:page}}</style>${pages.join('')}</html>`,
+  };
+}
+
 /** Browser pagination of a sanitized, self-contained project preview. The print
  * frame allows the parent to print/measure, but never enables scripts or forms. */
 export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; file: string }) {
@@ -55,9 +92,60 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
   const [landscape, setLandscape] = useState(false);
   const [scale, setScale] = useState('100');
   const [fit, setFit] = useState(false);
+  const [fixed, setFixed] = useState(false);
+  const [tiles, setTiles] = useState<ReturnType<typeof tiledHtmlPrint>>();
+  const [tilesLoaded, setTilesLoaded] = useState(false);
+  const sheets = useRef<HTMLIFrameElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const html = printableProjectHtml(preview, file);
   useEffect(() => setLoaded(false), [html]);
+  useEffect(() => {
+    setTiles(undefined);
+    setTilesLoaded(false);
+    setError('');
+  }, [paper, landscape, scale, fixed, html, open]);
+  async function prepareTiles() {
+    const target = frame.current?.contentDocument;
+    if (!target || !html || busy) return;
+    setBusy(true);
+    setError('');
+    setTiles(undefined);
+    setTilesLoaded(false);
+    try {
+      await Promise.all([...target.images].map((image) => image.decode()));
+      await target.fonts.ready;
+      if (frame.current?.contentDocument !== target) return;
+      const root = target.documentElement;
+      const width = root.clientWidth;
+      const scrollWidth = Math.max(root.scrollWidth, target.body?.scrollWidth ?? 0);
+      // Expanding the inner frame in the paged output must not reflow the measured HTML.
+      if (
+        scrollWidth > width ||
+        /@(?:media|container)\b|\d(?:d|s|l)?v(?:h|w|i|b|min|max)\b|position\s*:\s*(?:fixed|sticky)|(?:^|[;{])\s*(?:min-|max-)?height\s*:[^;{}]*%/i.test(
+          [...target.querySelectorAll('style, [style]')]
+            .map((node) => node.getAttribute('style') ?? node.textContent)
+            .join('\n'),
+        )
+      )
+        throw new Error(
+          '固定ページは横にあふれるHTMLやビューポートに依存するレイアウトに対応していません。ブラウザー改ページを選択してください。',
+        );
+      setTiles(
+        tiledHtmlPrint(
+          html,
+          paper,
+          landscape,
+          Number(scale),
+          [width, root.clientHeight],
+          [scrollWidth, Math.max(root.scrollHeight, target.body?.scrollHeight ?? 0)],
+        ),
+      );
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function print() {
     const current = frame.current;
     const target = current?.contentDocument;
@@ -133,7 +221,12 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
                 </select>
               </label>
               <label>
-                <input type="checkbox" checked={fit} onChange={(e) => setFit(e.target.checked)} />{' '}
+                <input
+                  type="checkbox"
+                  checked={fit}
+                  disabled={fixed}
+                  onChange={(e) => setFit(e.target.checked)}
+                />{' '}
                 1ページに合わせる
               </label>
               <label>
@@ -146,6 +239,17 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
                   value={scale}
                   onChange={(e) => setScale(e.target.value)}
                 />
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={fixed}
+                  onChange={(e) => {
+                    setFixed(e.target.checked);
+                    if (e.target.checked) setFit(false);
+                  }}
+                />{' '}
+                固定ページ分割
               </label>
             </fieldset>
             <p className="muted">
@@ -161,13 +265,46 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
               onLoad={() => setLoaded(true)}
               style={{ width: '100%', minHeight: 260, border: '1px solid #999' }}
             />
-            <button
-              className="button primary"
-              disabled={!loaded || busy}
-              onClick={() => void print()}
-            >
-              HTMLを印刷
-            </button>
+            {fixed ? (
+              <>
+                <button
+                  className="button secondary"
+                  disabled={!loaded || busy}
+                  onClick={() => void prepareTiles()}
+                >
+                  固定ページを計算
+                </button>
+                {tiles && (
+                  <>
+                    <p role="status">固定ページ: {tiles.count} ページ（画面レイアウトの分割）</p>
+                    <iframe
+                      ref={sheets}
+                      title="固定ページのプレビュー"
+                      srcDoc={tiles.html}
+                      sandbox="allow-same-origin allow-modals"
+                      referrerPolicy="no-referrer"
+                      onLoad={() => setTilesLoaded(true)}
+                      style={{ width: '100%', minHeight: 500 }}
+                    />
+                    <button
+                      className="button primary"
+                      disabled={!tilesLoaded || busy}
+                      onClick={() => sheets.current?.contentWindow?.print()}
+                    >
+                      固定ページを印刷
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              <button
+                className="button primary"
+                disabled={!loaded || busy}
+                onClick={() => void print()}
+              >
+                HTMLを印刷
+              </button>
+            )}
           </div>
         </Modal>
       )}

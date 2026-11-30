@@ -5,6 +5,7 @@ import { previewModelerSqlImport as sql, defaultAuditFields } from './modeler-sq
 import { previewModelerMerge as merge } from './modeler-merge';
 import { saveSubsystem } from './modeler-subsystems';
 import { parseCreateTable, sqlTokenSpans } from './sql-ddl';
+import { generateModelerDdl, generateModelerSqliteDdl, modelerDdlSettings } from './modeler-ddl';
 
 const design = () =>
   saveSubsystem(newDocument('design', 'design', 'Design'), {
@@ -215,20 +216,55 @@ test('M36 imports Modeler dialect types without extending E18; nonrepresentable 
   expect(() => parseCreateTable('CREATE TABLE T (col VARCHAR2(8))')).toThrow('未対応の型');
 });
 
-test('M36 keeps explicit temporal precision and accepts only default-equivalent FK modifiers', () => {
+test('M36 keeps explicit temporal precision and default-equivalent FK modifiers', () => {
   const result = sql(design(), {
     group: 'G',
     domains: true,
     hideFields: '',
-    text: `CREATE TABLE Parent (id INTEGER PRIMARY KEY, body NCLOB, stamp TIMESTAMP(6) WITH TIME ZONE);
+    text: `CREATE TABLE Parent (id INTEGER PRIMARY KEY, body NATIONAL CHARACTER LARGE OBJECT, payload BINARY LARGE OBJECT, stamp TIMESTAMP(6) WITH TIME ZONE);
       CREATE TABLE Child (parent INTEGER REFERENCES Parent MATCH SIMPLE ON DELETE NO ACTION NOT DEFERRABLE INITIALLY IMMEDIATE);`,
   });
   expect(result.log.filter(({ level }) => level === 'error')).toEqual([]);
   expect(result.document?.domains?.entries.map(({ sqlExpression }) => sqlExpression)).toContain(
     'TIMESTAMP(6) WITH TIME ZONE',
   );
+  expect(result.document?.tables[0]?.fields.map(({ type }) => type)).toEqual([
+    'INTEGER',
+    'NCLOB',
+    'BLOB',
+    'TIMESTAMPTZ',
+  ]);
   expect(result.document?.relationships).toHaveLength(1);
   expect(() => parseCreateTable('CREATE TABLE T (stamp TIMESTAMP(6))')).toThrow();
+});
+
+test('M36 retains named FK actions and deferral in design SQL, but refuses SQLite verification', () => {
+  const clause = 'MATCH FULL ON DELETE SET NULL ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED';
+  const result = sql(design(), {
+    group: 'G',
+    domains: true,
+    hideFields: '',
+    text: `CREATE TABLE Parent (id INTEGER PRIMARY KEY); CREATE TABLE Child (pid INTEGER CONSTRAINT FK_PARENT REFERENCES Parent ${clause});`,
+  });
+  expect(result.log.filter(({ level }) => level === 'error')).toEqual([]);
+  const doc = result.document!;
+  expect(doc.relationships[0]?.attributes).toMatchObject({
+    WebForeignKeyClause: clause,
+    WebForeignKeyName: 'FK_PARENT',
+  });
+  const settings = { ...modelerDdlSettings(doc), ignoreForeignKeys: false };
+  expect(generateModelerDdl(doc, settings).sql).toContain(clause);
+  expect(generateModelerSqliteDdl(doc, settings).diagnostics).toContainEqual(
+    expect.objectContaining({ message: expect.stringContaining('非既定') }),
+  );
+  expect(
+    sql(design(), {
+      group: 'G',
+      domains: true,
+      hideFields: '',
+      text: 'CREATE TABLE P (id INTEGER PRIMARY KEY); CREATE TABLE C (id INTEGER REFERENCES P MATCH PARTIAL);',
+    }).document,
+  ).toBeUndefined();
 });
 
 test('M36 diagnoses physical lines and refuses all additions on unknown SQL, modifiers or malformed lexemes', () => {

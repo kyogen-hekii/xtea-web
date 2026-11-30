@@ -17,6 +17,7 @@ import {
 import { StorageError } from './errors';
 import { validateAsset } from './project-assets';
 import { excelColumn, excelWorkbook, type ExcelSheet } from './excel-workbook';
+import { renderModelerCanvas } from './modeler-canvas-image';
 
 type Assets = ReadonlyMap<string, ProjectAsset>;
 export function modelerIOImage(
@@ -126,6 +127,7 @@ export async function modelerDesignOutput(
   }
   const rendered: ExcelSheet[] = [];
   const dimensions = new Map<string, { width: number; height: number }>();
+  let canvasPixels = 0;
   for (const sheet of sheets) {
     const widths = sheet.printLabel
       ? Array.from({ length: 9 }, (_, i) =>
@@ -181,6 +183,44 @@ export async function modelerDesignOutput(
             image: { bytes, format: asset.mime === 'image/png' ? 'png' : 'jpeg', columns },
           },
         ]);
+      } else if (row.styledCanvas) {
+        const art = renderModelerCanvas(document, row.styledCanvas);
+        let anchorWidth = 0;
+        let columns = 0;
+        for (const width of widths) {
+          anchorWidth += width;
+          columns++;
+          if (anchorWidth >= art.width) break;
+        }
+        const outputWidth = Math.max(1, Math.floor(anchorWidth));
+        const outputHeight = Math.max(
+          1,
+          Math.min(544, Math.round((art.height * outputWidth) / art.width)),
+        );
+        canvasPixels += outputWidth * outputHeight;
+        if (canvasPixels > 16_000_000)
+          throw new StorageError('設計キャンバスの画像容量が上限を超えています。', 422);
+        let bytes: Buffer;
+        try {
+          bytes = await sharp(art.bytes, { limitInputPixels: 25_000_000 })
+            .resize({
+              width: outputWidth,
+              height: outputHeight,
+              fit: 'contain',
+              background: '#ffffff',
+            })
+            .png()
+            .toBuffer();
+        } catch {
+          throw new StorageError('設計キャンバスを画像に変換できません。', 422);
+        }
+        heights[rows.length] = outputHeight * 0.75;
+        rows.push([{ value: null, image: { bytes, format: 'png', columns } }]);
+        // Retain a searchable transcript as well as the styled drawing.
+        for (const line of row.values[0]!.split('\n')) {
+          merges.push(`A${rows.length + 1}:${excelColumn(widths.length - 1)}${rows.length + 1}`);
+          rows.push([{ value: line }]);
+        }
       } else if (row.image && row.values[0]) {
         // Preserve every line; a single Excel row cannot grow indefinitely.
         for (const line of row.values[0].split('\n')) {

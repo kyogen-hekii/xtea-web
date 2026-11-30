@@ -5,6 +5,7 @@ import {
   editDiagramPlacement,
   editTableIOFieldStructure,
   moveCanvasStyle,
+  moveModelRelation,
   moveProcedureIO,
   newDocument,
   newTable,
@@ -48,6 +49,22 @@ test('physical add/remove/order of native diagram places is local, checked, and 
   expect(result.diagrams[0]!.relations.map((relation) => relation.relationship)).toEqual(['4']);
   expect(doc.diagrams[0]!.nodes[0]!.sourceNodeId).toBeDefined();
   expect(result.relationships).toHaveLength(1);
+});
+
+test('root relationship reorder retains each native owner and independent placement order', () => {
+  const doc = load(
+    `<System><Subsystem ID="1"><SubsystemRelationship RelationshipID="4"/></Subsystem><Table ID="2"/><Table ID="3"/><Relationship ID="4" Table1ID="2" Table2ID="3" Flag="first"><Extra/></Relationship><Extension/><Relationship ID="5" Table1ID="2" Table2ID="3" Flag="second"/></System>`,
+  );
+  const [first, second] = doc.relationships;
+  const reordered = moveModelRelation(doc, second!, -1);
+  expect(reordered.relationships).toEqual([second, first]);
+  expect(reordered.diagrams).toBe(doc.diagrams);
+  const xml = exportNativeDefinitionsXml(reordered);
+  expect(xml).toMatch(
+    /Flag="second"[\s\S]*<Extension><\/Extension>[\s\S]*Flag="first"[\s\S]*<Extra><\/Extra>/,
+  );
+  expect(load(xml).relationships.map((row) => row.id)).toEqual(['5', '4']);
+  expect(() => moveModelRelation(doc, { ...first!, from: '99' }, 1)).toThrow(/変更済み/);
 });
 
 test('new documents create native table placements through the same structural operation', () => {

@@ -61,6 +61,24 @@ test('indexes and updates sample rows, nested key components and labeled extensi
   expect(scanHits(load(xml), 'changed')).toHaveLength(3);
 });
 
+test('duplicate native relationship IDs keep distinct bookmarks and text writeback after reorder', () => {
+  const doc = load(
+    '<System><Relationship ID="7" ExistWhen1="alpha"/><Relationship ID="7" ExistWhen1="beta"/></System>',
+  );
+  const [hit] = scanHits(doc, 'beta');
+  expect(hit?.address.collection).toBe('relationships');
+  expect(
+    scanBookmarkOwners(doc).filter(({ collection }) => collection === 'relationships'),
+  ).toHaveLength(2);
+  doc.relationships.reverse();
+  const preview = previewScanReplacement(doc, 'beta', 'replaced', [hit!])!;
+  const updated = applyScanReplacement(doc, preview, 'beta', 'replaced')!;
+  expect(updated.relationships.map((row) => row.attributes.ExistWhen1)).toEqual([
+    'replaced',
+    'alpha',
+  ]);
+});
+
 test('disjoint replacements rebase canvas styles without clearing the styled text between them', () => {
   const xml =
     '<System Name="Scan"><Function ID="F"><IOPanel ID="1" Name="Form" ImageText="x#EOL#KEEP#EOL#x"><IOPanelStyle Value="2,6,UL"/></IOPanel></Function></System>';

@@ -13,6 +13,7 @@
     "@xtea/model": "*",
     "@xtea/storage": "*",
     "hono": "4.13.8",
+    "parse5": "8.0.1",
     "zod": "4.6.5"
   }
 }

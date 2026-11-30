@@ -60,6 +60,11 @@ test('selected table field list exports directly from its context menu', async (
   const keys = page.waitForEvent('download');
   await page.getByRole('button', { name: 'UTF-8 CSVを保存' }).click();
   expect((await keys).suggestedFilename()).toBe('キー一覧.csv');
+  await page.getByText('キー一覧の出力メニュー', { exact: true }).click();
+  await page.getByRole('heading', { name: '利用機能と CRUD' }).click({ button: 'right' });
+  const usage = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'UTF-8 CSVを保存' }).click();
+  expect((await usage).suggestedFilename()).toBe('テーブル利用機能一覧.csv');
 });
 
 test('project image preference is reused when the I/O inspector is reopened', async ({ page }) => {

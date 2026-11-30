@@ -65,6 +65,7 @@ import {
   MAX_DIAGRAM_WIDTH,
   relationLabel,
   modelRelationIdentity,
+  moveModelRelation,
   modelRelationDiagnostics,
   modelRelationTerminals,
   modelRelationEndpointLabel,
@@ -592,6 +593,7 @@ export function Modeler({
   const [tableIdentitySelection, setTableIdentitySelection] = useState<string>();
   const [tableError, setTableError] = useState('');
   const [placementError, setPlacementError] = useState('');
+  const [relationOrderError, setRelationOrderError] = useState('');
   useEffect(() => setPlacementError(''), [diagram?.id, externalRevision]);
   const activeTable =
     document.tables.find(
@@ -1044,8 +1046,20 @@ export function Modeler({
         onChange={onChange}
         selectedTableId={selected}
         onNavigateOwner={(address) => {
-          if (
-            ['tables', 'fields', 'keys', 'tableScripts', 'references'].includes(address.collection)
+          if (address.collection === 'relationships') {
+            const relation = document.relationships.find(
+              (item) =>
+                (item.sourceNodeId ? `source:${item.sourceNodeId}` : item.id) === address.ids[0],
+            );
+            if (relation) setSelectedRelationIdentity(modelRelationIdentity(relation));
+          } else if (['diagrams', 'diagramNodes', 'erSamples'].includes(address.collection)) {
+            setSystemOpen(false);
+            setDomainsOpen(false);
+            setGroup(address.ids[0] ?? '');
+          } else if (
+            ['tables', 'fields', 'keys', 'keyComponents', 'tableScripts', 'references'].includes(
+              address.collection,
+            )
           ) {
             setSystemOpen(false);
             setDomainsOpen(false);
@@ -1119,6 +1133,29 @@ export function Modeler({
               ))}
             </select>
           </label>
+          {activeRelation &&
+            ([-1, 1] as const).map((offset) => (
+              <button
+                key={offset}
+                type="button"
+                className="button secondary small"
+                disabled={
+                  busy ||
+                  !document.relationships[document.relationships.indexOf(activeRelation) + offset]
+                }
+                onClick={() => {
+                  try {
+                    onChange(moveModelRelation(document, activeRelation, offset));
+                    setRelationOrderError('');
+                  } catch (cause) {
+                    setRelationOrderError(cause instanceof Error ? cause.message : String(cause));
+                  }
+                }}
+              >
+                関連定義を{offset < 0 ? '前へ' : '後へ'}
+              </button>
+            ))}
+          {relationOrderError && <p role="alert">{relationOrderError}</p>}
           {document.relationships.some(
             (relation) => modelRelationDiagnostics(document, relation).length > 0,
           ) && (
@@ -2287,11 +2324,19 @@ function TableEditor({
       </label>
       {documentKind === 'design' && (
         <>
-          <ModelerTableUses
+          <ModelerGridExport
+            projectId={projectId}
             document={document}
-            tableId={table.id}
-            navigateFunction={onNavigateFunction}
-          />
+            kind="table-uses"
+            label="利用機能一覧"
+            index={document.tables.indexOf(table)}
+          >
+            <ModelerTableUses
+              document={document}
+              tableId={table.id}
+              navigateFunction={onNavigateFunction}
+            />
+          </ModelerGridExport>
           {systemContentOf(document).refFiles && (
             <ModelerExternalTableUses
               projectId={projectId}

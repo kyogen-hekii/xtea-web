@@ -1,20 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
   ASSET_MAX_BYTES,
-  canvasDefaults,
-  canvasSize,
-  canvasStyles,
   canvasText,
-  ioColors,
-  isIOColor,
-  isNativeXmlText,
   ioDescription,
   ioImageKeys,
-  maxCanvasStyles,
-  maxCanvasText,
-  parseIOStyle,
   decodeLegacyEol,
-  type IOCanvas,
   nativeDefinitionsOf,
   procedureAssociations,
   procedureIOName,
@@ -23,109 +13,21 @@ import {
   type ModelFunction,
   type ProcedureIO,
 } from '@xtea/model';
-import { modelerIOImage, StorageError, type ProjectStore } from '@xtea/storage';
+import {
+  modelerIOImage,
+  renderModelerCanvas,
+  StorageError,
+  type ProjectStore,
+} from '@xtea/storage';
 import { readProjectResource } from './project-resource';
+import { bundleManualHtml, escapeManualHtml as escape } from './modeler-manual-html';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const escape = (text = '') =>
-  text.replace(
-    /[&<>"']/g,
-    (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!,
-  );
 const paragraph = (value?: string) => (value ? `<p>${escape(decodeLegacyEol(value))}</p>` : '');
 const pathFor = (digest: string) => `manuals/${digest}/index.html`;
 const raster = new Set(['image/png', 'image/gif', 'image/jpeg', 'image/webp']);
 const pageStart = '<!doctype html><html lang="ja"><meta charset="utf-8">';
-const offlinePolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`;
-
-/** Modeler canvases use styled fixed-column text, not captured browser controls.
- * Use the same palette, geometry and UTF-16 ranges as the form/report editor. */
-function renderCanvas(document: ModelDocument, entry: IOCanvas) {
-  const defaults = canvasDefaults(entry.kind);
-  const size = canvasSize(entry.attributes.Size || defaults.Size);
-  const background = entry.attributes.Background || defaults.Background;
-  const font = entry.attributes.FontSize ? Number(entry.attributes.FontSize) : 13;
-  const text = canvasText(entry);
-  const lines = text.split('\n');
-  const styles = canvasStyles(document, entry.id);
-  // Without a faithful rendering of retained values, publishing a simplified
-  // screenshot would hide source information. Leave the previous manual intact.
-  const refuse = () =>
-    new StorageError(
-      `画面「${procedureIOName(entry)}」のサイズ・文字・書式に未対応の値があります。公開していません。`,
-      422,
-    );
-  if (
-    !size ||
-    !isIOColor(background) ||
-    !/^[0-9]{1,2}$/.test(entry.attributes.FontSize || '13') ||
-    font < 8 ||
-    font > 48 ||
-    /[\r\t]/.test(text) ||
-    text.length > maxCanvasText ||
-    !isNativeXmlText(text) ||
-    lines.length > 300 ||
-    styles.length > maxCanvasStyles
-  )
-    throw refuse();
-  const formats = styles.map((style) => {
-    const format = parseIOStyle(style.attributes.Value ?? '', text.length);
-    if (
-      !format ||
-      [format.start, format.end].some((offset) => /[\uDC00-\uDFFF]/.test(text[offset] ?? ''))
-    )
-      throw refuse();
-    return format;
-  });
-  const cols = Math.max(size[0], ...lines.map((line) => [...line].length));
-  if (cols > 400) throw refuse();
-  const rowHeight = Math.ceil(font * 1.35),
-    cellWidth = Math.ceil(font * 0.62);
-  const width = cols * cellWidth + 16,
-    height = Math.max(size[1], lines.length) * rowHeight + 16;
-  const normal = ['BLACK', 'BLUE', 'GRAY'].includes(background) ? '#ffffff' : '#000000';
-  const output: string[] = [];
-  let offset = 0;
-  for (const [index, line] of lines.entries()) {
-    const end = offset + line.length;
-    // Ends are clipped to the text on this row; native format offsets include newlines.
-    const touches = formats.filter((format) => format.start < end && format.end > offset);
-    const edges = [
-      ...new Set([
-        offset,
-        end,
-        ...touches.flatMap((format) => [Math.max(offset, format.start), Math.min(end, format.end)]),
-      ]),
-    ].sort((a, b) => a - b);
-    const top = 8 + rowHeight * index;
-    let x = 8;
-    for (let i = 0; i + 1 < edges.length; i++) {
-      const start = edges[i]!,
-        value = text.slice(start, edges[i + 1]!);
-      const runWidth = [...value].length * cellWidth;
-      let fg = normal,
-        bg: string | undefined,
-        underline = false;
-      for (const format of touches) {
-        if (format.start > start || format.end <= start) continue;
-        if (format.type === 'UL') underline = true;
-        else if (format.type === 'FG') fg = ioColors[format.color];
-        else bg = ioColors[format.color];
-      }
-      if (bg)
-        output.push(
-          `<rect x="${x}" y="${top}" width="${runWidth}" height="${rowHeight}" fill="${bg}"/>`,
-        );
-      output.push(
-        `<text x="${x}" y="${top + font}" fill="${fg}"${underline ? ' text-decoration="underline"' : ''} textLength="${runWidth}" lengthAdjust="spacingAndGlyphs">${escape(value)}</text>`,
-      );
-      x += runWidth;
-    }
-    offset = end + 1;
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${ioColors[background]}"/><g font-family="monospace" font-size="${font}" xml:space="preserve">${output.join('')}</g></svg>`;
-  return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
-}
+const offlinePolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'self' about:; form-action 'none'; base-uri 'none'">`;
 
 function screen(
   store: ProjectStore,
@@ -139,17 +41,22 @@ function screen(
   const capture = keys && modelerIOImage(keys, '', assets());
   if (capture) return `data:${capture.asset.mime};base64,${capture.asset.base64}`;
   if (entry.kind === 'IOWebPage' && entry.attributes.FileName) {
+    let asset;
     try {
-      const asset = readProjectResource(store, project, entry.attributes.FileName);
-      if (asset.kind === 'image' && raster.has(asset.mime))
-        return `data:${asset.mime};base64,${asset.base64}`;
-      return '参照先は対応する画像（PNG/JPEG/GIF/WebP）ではありません。';
+      asset = readProjectResource(store, project, entry.attributes.FileName);
     } catch (error) {
       if (error instanceof StorageError && [404, 422].includes(error.status)) return error.message;
       throw error;
     }
+    if (asset.kind === 'image' && raster.has(asset.mime))
+      return `data:${asset.mime};base64,${asset.base64}`;
+    if (asset.mime === 'text/html') return { html: bundleManualHtml(asset, assets()) };
+    return 'Webページの資料は添付されたHTMLまたは画像を指定してください。';
   }
-  if (entry.kind === 'IOPanel' || entry.kind === 'IOSpool') return renderCanvas(document, entry);
+  if (entry.kind === 'IOPanel' || entry.kind === 'IOSpool')
+    return (
+      'data:image/svg+xml;base64,' + renderModelerCanvas(document, entry).bytes.toString('base64')
+    );
   return '画面画像が定義されていません。';
 }
 
@@ -281,15 +188,16 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
       entry,
       () => (assets ??= store.modelerOutputAssets(project)),
     );
-    const caption = image.startsWith('data:image/svg+xml;')
-      ? '設計キャンバスから生成（実行画面のキャプチャではありません）。'
-      : 'プロジェクト資料に保存された画像。';
+    const caption =
+      typeof image === 'string' && image.startsWith('data:image/svg+xml;')
+        ? '設計キャンバスから生成（実行画面のキャプチャではありません）。'
+        : 'プロジェクト資料に保存された画像。';
     const text = entry.kind === 'IOPanel' || entry.kind === 'IOSpool' ? canvasText(entry) : '';
     const transcript = text
       ? `<details><summary>画面のテキスト</summary><pre>${escape(text)}</pre></details>`
       : '';
     add(
-      `<section id="${id}" tabindex="-1" aria-labelledby="${id}-title"><h3 id="${id}-title">${name}</h3>${paragraph(ioDescription(entry.attributes.Descriptions ?? '').description)}${image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}${transcript}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
+      `<section id="${id}" tabindex="-1" aria-labelledby="${id}-title"><h3 id="${id}-title">${name}</h3>${paragraph(ioDescription(entry.attributes.Descriptions ?? '').description)}${typeof image !== 'string' ? `<figure><iframe title="${name}" sandbox srcdoc="${escape(image.html)}" style="width:100%;height:30rem;border:1px solid #99a9bd"></iframe><figcaption>添付HTMLの静的プレビュー（スクリプトなし）。</figcaption></figure>` : image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}${transcript}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
     );
   }
   add('</main></html>');
@@ -319,6 +227,26 @@ export function publishManual(
   if (!previous)
     store.putWorkspaceFile(project, workspace.revision, path, bytes.toString('base64'));
   return { digest, path };
+}
+
+export function manualCatalog(store: ProjectStore, project: string) {
+  const { revision, files } = store.workspaceFiles(project);
+  return {
+    revision,
+    editions: files.flatMap((file) => {
+      const digest = /^manuals\/([a-f0-9]{64})\/index\.html$/.exec(file.path)?.[1];
+      return digest && digest === file.sha256 ? [{ digest, path: file.path }] : [];
+    }),
+  };
+}
+
+export function revokeManual(
+  store: ProjectStore,
+  project: string,
+  revision: number,
+  digest: string,
+) {
+  return store.deleteWorkspaceFile(project, revision, pathFor(digest));
 }
 
 export function readManual(store: ProjectStore, project: string, digest: string) {

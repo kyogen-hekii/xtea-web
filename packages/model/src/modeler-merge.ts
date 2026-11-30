@@ -313,15 +313,15 @@ export function previewModelerMerge(
     const pickedTables = picked('table', source.tables);
     for (const table of pickedTables) {
       const node = originalNodes.get(table.sourceNodeId ?? '');
-      checkChildren(node, ['TableField', 'TableKey', 'Refer']);
+      checkChildren(node, ['TableField', 'TableKey', 'Refer', 'Script']);
       for (const child of node?.children ?? []) {
         checkChildren(child, child.name === 'TableKey' ? ['TableKeyField'] : []);
         if (child.name === 'Refer' && child.text.trim())
           throw new Error('未対応の参照本文を省略できません: ' + child.path);
         for (const component of child.children) checkChildren(component, []);
       }
-      if (table.scripts.length || table.templateSourceNodeId)
-        throw new Error('スクリプト・テンプレート付きテーブルの取り込みは未対応: ' + table.code);
+      if (table.templateSourceNodeId)
+        throw new Error('テンプレート付きテーブルの取り込みは未対応: ' + table.code);
       fromTable(table.id);
       const old = locateTable(table);
       if (old) unique(draft.tables, (item) => item.id === old.id, '宛先テーブル内部 ID');
@@ -454,6 +454,32 @@ export function previewModelerMerge(
         });
       }
       value.keys = keys;
+      const allocateScript = importIds(
+        value.scripts.map((script) => script.id.replace(/^merge-script:/, '')),
+      );
+      for (const script of table.scripts) {
+        if (
+          !script.name.trim() ||
+          Object.keys(script.attributes).some(
+            (name) => !['Name', 'Order', 'EventP', 'EventR', 'Hold', 'Text'].includes(name),
+          )
+        )
+          throw new Error('名前のないスクリプト・未知のスクリプト属性は未対応: ' + table.code);
+        unique(table.scripts, (item) => item.name === script.name, '元スクリプト名');
+        const previous = unique(
+          value.scripts,
+          (item) => item.name === script.name,
+          '宛先スクリプト名',
+        );
+        const id = previous?.id ?? `merge-script:${allocateScript()}`;
+        value.scripts = integrate(value.scripts, previous, { ...script, id });
+        change('テーブルスクリプト', `${table.code}.${script.name}`, id, previous);
+      }
+      if (table.scripts.length)
+        log.push({
+          level: 'warning',
+          message: `${table.code}: スクリプト本文はそのままです。コード内の参照や実行結果を確認してください。`,
+        });
       const pk = keys.find((key) => key.type === 'PK');
       if (pk?.fields.some((id) => fields.find((item) => item.id === id)?.nullable))
         throw new Error('一次キーの NULL 制約が宛先と競合します: ' + table.code);
@@ -467,7 +493,11 @@ export function previewModelerMerge(
       if (!table.references.length) continue;
       const local = toTable(table);
       let references = local.references;
-      const allocate = importIds(references.map((item) => item.id));
+      const allocate = importIds(references.map((item) => item.id.replace(/^merge-refer:/, '')));
+      const mapped = new Map<
+        string,
+        { source: ModelTable; destination: ModelTable; reference: ModelTable['references'][number] }
+      >();
       for (const ref of table.references) {
         const alias = required(ref.alias, '元参照テーブル別名');
         unique(table.references, (item) => item.alias === alias, '元参照テーブル別名');
@@ -490,11 +520,25 @@ export function previewModelerMerge(
                 'Fields',
                 'ID',
                 'SortKey',
+                'Optional',
               ].includes(name),
           )
         )
           throw new Error('未対応の参照属性があります: ' + alias);
-        const fields = ref.fields.map((id) => fieldId(table, local, id));
+        const fields = ref.fields.map((id) => {
+          if (table.fields.some((field) => field.id === id)) return fieldId(table, local, id);
+          const parts = id.split('.');
+          if (parts.length !== 2 || !parts[0] || !parts[1])
+            throw new Error('参照キーの形式を解決できません: ' + id);
+          const [prefix, field] = parts as [string, string];
+          if (prefix === table.id) return `${local.id}.${fieldId(table, local, field)}`;
+          const prior = required(mapped.get(prefix), '先行する参照別名 ' + prefix);
+          if (old && references.indexOf(prior.reference) >= references.indexOf(old))
+            throw new Error('宛先の参照順序では先行する別名を利用できません: ' + id);
+          if (prefix === local.id)
+            throw new Error('参照別名が宛先テーブルIDと重複しています: ' + prefix);
+          return `${prefix}.${fieldId(prior.source, prior.destination, field)}`;
+        });
         const targetFields = ref.targetFields.map((id) => fieldId(target, bound, id));
         const displayFields = ref.displayFields.map((id) => fieldId(target, bound, id));
         const id = old?.id ?? `merge-refer:${allocate()}`;
@@ -510,7 +554,7 @@ export function previewModelerMerge(
         delete (attributes as Record<string, string>).ID;
         if (old?.attributes.ID !== undefined)
           (attributes as Record<string, string>).ID = old.attributes.ID;
-        references = integrate(references, old, {
+        const reference = {
           ...ref,
           id,
           target: bound.id,
@@ -518,9 +562,22 @@ export function previewModelerMerge(
           targetFields,
           displayFields,
           attributes,
-        });
+        };
+        references = integrate(references, old, reference);
+        mapped.set(alias, { source: target, destination: bound, reference });
         change('参照', `${table.code}.${alias}`, id, old);
       }
+      if (
+        references.some(
+          (item, index) =>
+            !item.attributes.Order ||
+            (index && references[index - 1]!.attributes.Order! > item.attributes.Order),
+        )
+      )
+        references = references.map((item, index) => ({
+          ...item,
+          attributes: { ...item.attributes, Order: String((index + 1) * 10).padStart(8, '0') },
+        }));
       draft = { ...draft, tables: integrate(draft.tables, local, { ...local, references }) };
     }
     const allocateFunction = importIds(draft.functions.map((item) => item.id));

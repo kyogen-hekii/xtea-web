@@ -29,7 +29,7 @@ const xml = `<System Name="Design" Descriptions="@NOTE@ system">
     <IOPanel ID="P" Name="First" SortKey="0010" FormID="entry" ImageText="Mock" Descriptions="Business#EOL#@@TECHNICAL NOTES#EOL#Technical"/>
     <IOTable ID="R" TableID="T" OpR="+"/>
   </Function>
-  <Function ID="B" Name="Report" SortKey="050"><IOSpool ID="S" SortKey="0010" ImageText="First line#EOL#Last line"/></Function>
+  <Function ID="B" Name="Report" SortKey="050"><IOSpool ID="S" SortKey="0010" ImageText="First line#EOL#Last line" Size="20,4"><IOSpoolStyle Value="0,5,FG,RED"/><IOSpoolStyle Value="0,5,BG,YELLOW"/><IOSpoolStyle Value="0,5,UL"/></IOSpool></Function>
 </System>`;
 function document() {
   const { bundle, sources } = importLegacyFiles({
@@ -154,6 +154,8 @@ test('owner design output uses the unsaved canonical definition and the requeste
         expect(parts['xl/media/image1.png']).toEqual(Buffer.from(pixel, 'base64'));
         expect(parts['xl/worksheets/sheet1.xml']?.toString()).toContain('Technical');
         expect(parts['xl/worksheets/sheet2.xml']?.toString()).toContain('Last line');
+        const art = await sharp(parts['xl/media/image2.png']!).stats();
+        expect(art.channels[2]?.min).toBe(0); // colored canvas, not an unstyled text fallback
       }
     }
     expect((await output('function-design', 'csv')).status).toBe(422);
@@ -175,6 +177,12 @@ test('owner design output uses the unsaved canonical definition and the requeste
     expect(keyList.status).toBe(200);
     expect(await keyList.text()).toContain('昇順・降順');
     expect((await post(a, 'design-output', { ...grid, kind: 'keys', index: 2 })).status).toBe(422);
+    const usage = await post(a, 'design-output', { ...grid, kind: 'table-uses' });
+    expect(usage.status).toBe(200);
+    expect(await usage.text()).toContain('"Inputs","R"');
+    expect(
+      await (await post(a, 'design-output', { ...grid, kind: 'table-uses', index: 1 })).text(),
+    ).not.toContain('Inputs');
     expect((await post(a, 'design-output', { ...grid, listLayout: 'extended' })).status).toBe(422);
     const { index: _index, ...gridRequest } = grid;
     const byRole = { ...gridRequest, kind: 'tasks', roleId: 'ops' };

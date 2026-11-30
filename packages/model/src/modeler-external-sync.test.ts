@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { newDocument, newField, newTable, type ModelTable } from './application';
 import { tableIdentity } from './modeler-tables';
-import { previewExternalTable } from './modeler-external-sync';
+import { ExternalSyncConflict, previewExternalTable } from './modeler-external-sync';
 import { functionDocumentReferences } from './system-content';
 
 function fixture() {
@@ -106,8 +106,36 @@ test('replaces and deletes tracked keys and fields but refuses a simultaneous lo
   const locallyEdited = structuredClone(saved);
   locallyEdited.tables[0]!.fields.find(({ id }) => id === 'TEXT')!.name = 'Local note';
   expect(() => previewExternalTable(locallyEdited, identity, next)).toThrow(/TEXT/);
+  const retained = previewExternalTable(
+    locallyEdited,
+    identity,
+    next,
+    new Map([['field:TEXT', 'local']]),
+  );
+  expect(retained.retainedFields).toContain('TEXT');
+  expect(retained.document.tables[0]!.fields.find(({ id }) => id === 'TEXT')?.name).toBe(
+    'Local note',
+  );
+  expect(previewExternalTable(retained.document, identity, next).deletedFields).toEqual([]);
   next.table.keys.pop();
   expect(previewExternalTable(updated.document, identity, next).deletedKeys).toEqual(['other']);
+});
+
+test('review choices resolve overlapping edits and acknowledge upstream without discarding local values', () => {
+  const { document, source } = fixture();
+  const identity = tableIdentity(document.tables[0]!);
+  const local = previewExternalTable(document, identity, source).document;
+  local.tables[0]!.fields[0]!.name = 'Locally reviewed';
+  const next = structuredClone(source);
+  next.sha256 = '2'.repeat(64);
+  next.table.fields[0]!.name = 'Upstream reviewed';
+  expect(() => previewExternalTable(local, identity, next)).toThrow(ExternalSyncConflict);
+  const keep = previewExternalTable(local, identity, next, new Map([['field:ID', 'local']]));
+  expect(keep.document.tables[0]!.fields[0]!.name).toBe('Locally reviewed');
+  expect(previewExternalTable(keep.document, identity, next).updatedFields).toEqual([]);
+  const replace = previewExternalTable(local, identity, next, new Map([['field:ID', 'upstream']]));
+  expect(replace.document.tables[0]!.fields[0]!.name).toBe('Upstream reviewed');
+  expect(local.tables[0]!.fields[0]!.name).toBe('Locally reviewed');
 });
 
 test('function document path templates substitute literal IDs and names without recursive expansion', () => {

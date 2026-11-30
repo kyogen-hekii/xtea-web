@@ -17,6 +17,7 @@ export const nativeListHeadings = {
     '№,サブシステムＩＤ,サブシステム名,機能ＩＤ,機能名,タイプ,概要,この機能を直接利用する業務',
   keys: '№,サブシステムＩＤ,テーブルＩＤ,キーＩＤ,種別,順序,構成項目,昇順・降順',
   notes: '№,定義タイプ,名称',
+  'table-uses': '№,テーブルID,機能ID,機能名,入出力ID,利用範囲,CRUD,位置,説明',
 } as const;
 export type NativeListKind = keyof typeof nativeListHeadings;
 
@@ -97,7 +98,7 @@ export function nativeListValues(
   const fieldTable = fieldTableIndex === undefined ? undefined : document.tables[fieldTableIndex];
   if (
     fieldTableIndex !== undefined &&
-    (!['fields', 'keys'].includes(kind) ||
+    (!['fields', 'keys', 'table-uses'].includes(kind) ||
       !fieldTable ||
       (group !== undefined && fieldTable.group !== group))
   )
@@ -176,6 +177,27 @@ export function nativeListValues(
           ...split(crud.external),
         ];
       });
+      break;
+    }
+    case 'table-uses': {
+      const uses = tableIOUseIndex(document);
+      rows = tableOrder().flatMap(({ item: table }) =>
+        (uses.get(table.id) ?? []).map((use) => {
+          const fn = use.owners.length === 1 ? document.functions[use.owners[0]!] : undefined;
+          if (!fn || use.targetStatus !== 'found')
+            throw new Error(`テーブル利用が解決できません: ${table.id}`);
+          return [
+            table.id,
+            visibleFunctionId(fn),
+            fn.name,
+            use.io.attributes.ID ?? '',
+            use.internal === undefined ? '所属不明' : use.internal ? '内部' : '外部',
+            use.operations,
+            use.io.attributes.Position ?? '',
+            decodeLegacyEol(use.io.attributes.Descriptions ?? ''),
+          ];
+        }),
+      );
       break;
     }
     case 'keys': {

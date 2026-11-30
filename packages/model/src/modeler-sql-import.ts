@@ -197,8 +197,8 @@ export function previewModelerSqlImport(
       a.every((value, index) => value.toLowerCase() === b[index]!.toLowerCase());
     for (const { table, key, line } of foreign) {
       try {
-        if (!key.defaultModifiers)
-          throw new Error('既定値以外の参照動作・MATCH・遅延指定付きの外部キーは未対応です。');
+        if (/^MATCH PARTIAL\b/.test(key.clause))
+          throw new Error('MATCH PARTIAL の外部キーは未対応です。');
         const matches = related.tables.filter((item) =>
           [item.id, item.code, item.attributes.Alias].some(
             (id) => id?.toLowerCase() === key.target.toLowerCase(),
@@ -242,7 +242,10 @@ export function previewModelerSqlImport(
             childId,
             allocateRelation(),
           );
-          const pairs = candidate.relationships.at(-1)!.mapping!.pairs;
+          const relation = candidate.relationships.at(-1)!;
+          if (key.clause) relation.attributes.WebForeignKeyClause = key.clause;
+          if (key.name) relation.attributes.WebForeignKeyName = key.name;
+          const pairs = relation.mapping!.pairs;
           if (
             parent.fields.some(
               (from, index) =>

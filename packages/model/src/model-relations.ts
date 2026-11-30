@@ -223,6 +223,23 @@ function exactRelation(document: ModelDocument, previous: ModelRelation): ModelR
   return matches[0]!;
 }
 
+/** Reorder root definitions without rewriting their diagram placements or XML owners. */
+export function moveModelRelation(
+  document: ModelDocument,
+  previous: ModelRelation,
+  offset: -1 | 1,
+): ModelDocument {
+  const selected = exactRelation(document, previous);
+  const from = document.relationships.indexOf(selected);
+  const to = from + offset;
+  const neighbor = document.relationships[to];
+  if (!neighbor) return document;
+  exactRelation(document, neighbor);
+  const relationships = [...document.relationships];
+  [relationships[to], relationships[from]] = [selected, neighbor];
+  return { ...document, relationships };
+}
+
 /** Explicit endpoint edits alone may reclassify a relationship. Keep native spelling and all
  * unmanaged attributes on every other path; conditions are owned by the condition editor. */
 export function updateModelRelation(

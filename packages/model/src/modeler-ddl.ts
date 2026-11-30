@@ -672,9 +672,36 @@ function renderModelerDdl(
           );
         const count = (counters.get(child) ?? 0) + 1;
         counters.set(child, count);
-        const foreignClause = `CONSTRAINT ${sqlite ? symbol(tableName(child) + '_FK' + count, relation.id) : ''} FOREIGN KEY (${corresponding.map((f) => fn(child, f)).join(', ')})\n  REFERENCES ${tn(parent)} (${pf.map((f) => fn(parent, f)).join(', ')})`;
+        const clause = relation.attributes.WebForeignKeyClause ?? '';
+        const validClause =
+          /^(?:MATCH (?:SIMPLE|FULL)\b)?(?: ?ON (?:UPDATE|DELETE) (?:NO ACTION|RESTRICT|CASCADE|SET NULL|SET DEFAULT)\b){0,2}(?: ?(?:NOT )?DEFERRABLE\b)?(?: ?INITIALLY (?:IMMEDIATE|DEFERRED))?$/;
+        if (
+          (clause && !validClause.test(clause)) ||
+          /\bON (DELETE|UPDATE)\b.*\bON \1\b/.test(clause) ||
+          (clause.endsWith('INITIALLY DEFERRED') &&
+            !/(?<!NOT )\bDEFERRABLE INITIALLY DEFERRED$/.test(clause)) ||
+          (relation.type !== 'REFFER' && (clause || relation.attributes.WebForeignKeyName))
+        ) {
+          error(relation.id, '保存済みの外部キー修飾が不正です');
+          continue;
+        }
+        if (
+          sqlite &&
+          /MATCH FULL|CASCADE|RESTRICT|SET (?:NULL|DEFAULT)|(?<!NOT )\bDEFERRABLE\b/.test(clause)
+        ) {
+          error(relation.id, '非既定の外部キー修飾は SQLite 構造照合で再現できません');
+          continue;
+        }
+        const name = symbol(
+          relation.attributes.WebForeignKeyName || tableName(child) + '_FK' + count,
+          relation.id,
+        );
+        const reference = `REFERENCES ${tn(parent)} (${pf.map((f) => fn(parent, f)).join(', ')})`;
+        const fields = corresponding.map((f) => fn(child, f)).join(', ');
         if (sqlite) {
-          sqliteColumns.get(child)!.push('  ' + foreignClause);
+          sqliteColumns
+            .get(child)!
+            .push(`  CONSTRAINT ${name} FOREIGN KEY (${fields})\n  ${reference}`);
           structure
             .find((table) => table.name === physicalName(tableName(child)))!
             .foreignKeys.push({
@@ -686,7 +713,7 @@ function renderModelerDdl(
         }
         foreign.push(
           end(
-            `ALTER TABLE ${tn(child)} ADD CONSTRAINT ${symbol(tableName(child) + '_FK' + count, relation.id)}\n  FOREIGN KEY (${corresponding.map((f) => fn(child, f)).join(', ')})\n  REFERENCES ${tn(parent)} (${pf.map((f) => fn(parent, f)).join(', ')})`,
+            `ALTER TABLE ${tn(child)} ADD CONSTRAINT ${name}\n  FOREIGN KEY (${fields})\n  ${reference}${clause ? ' ' + clause : ''}`,
           ),
         );
       }

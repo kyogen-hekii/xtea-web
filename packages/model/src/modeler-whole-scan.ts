@@ -76,6 +76,13 @@ export const modelerScanScopes = [
 ] as const;
 
 type Node = Record<string, unknown>;
+const addressedRelations = (document: ModelDocument) =>
+  unique(
+    document.relationships.map((item) => ({
+      id: item.sourceNodeId ? `source:${item.sourceNodeId}` : item.id,
+      item,
+    })),
+  );
 const keyId = (item: ModelDocument['tables'][number]['keys'][number]) =>
   item.sourceNodeId ? `source:${item.sourceNodeId}` : item.id;
 const instanceId = (item: ModelDocument['diagrams'][number]['nodes'][number]) =>
@@ -149,8 +156,16 @@ export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
   for (const diagram of unique(document.diagrams))
     put({ collection: 'diagrams', ids: [diagram.id], attribute: '', native: 'Subsystem' });
   for (const table of unique(document.tables)) {
-    for (const { id } of addressedKeys(table.keys))
+    for (const { id, item } of addressedKeys(table.keys)) {
       put({ collection: 'keys', ids: [table.id, id], attribute: '', native: 'TableKey' });
+      for (const { id: field } of unique(item.fields.map((id) => ({ id }))))
+        put({
+          collection: 'keyComponents',
+          ids: [table.id, id, field],
+          attribute: '',
+          native: 'TableKeyField',
+        });
+    }
     for (const reference of unique(table.references))
       put({
         collection: 'references',
@@ -159,7 +174,7 @@ export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
         native: 'Reference',
       });
   }
-  for (const relation of unique(document.relationships))
+  for (const relation of addressedRelations(document))
     put({ collection: 'relationships', ids: [relation.id], attribute: '', native: 'Relationship' });
   for (const menu of unique(document.menus))
     put({ collection: 'menus', ids: [menu.id], attribute: '', native: 'Menu' });
@@ -319,11 +334,11 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         'WebScript',
       );
   }
-  for (const relationship of unique(document.relationships))
+  for (const { id, item: relationship } of addressedRelations(document))
     add(
       'relationships',
-      [relationship.id],
-      `Relationship ${relationship.id}`,
+      [id],
+      `Relationship ${relationship.id} (${relationship.from} → ${relationship.to})${relationship.sourceNodeId ? ` · ${relationship.sourceNodeId}` : ''}`,
       relationship,
       { existWhen1: '@ExistWhen1', existWhen2: '@ExistWhen2' },
       'Relationship',
@@ -572,7 +587,7 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
     case 'tableScripts':
       return table && (one(table.scripts, b) as Node | undefined);
     case 'relationships':
-      return one(document.relationships, a) as Node | undefined;
+      return one(addressedRelations(document), a)?.item as Node | undefined;
     case 'functions':
       return fn as Node | undefined;
     case 'functionScripts':

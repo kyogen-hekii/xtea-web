@@ -207,6 +207,21 @@ test('rebinds a forward table reference by visible table and field IDs and refus
     enforce: false,
     attributes: { Order: '0010' },
   });
+  owner.references.push({
+    ...owner.references[0]!,
+    id: 'foreign-next',
+    alias: 'next',
+    fields: ['parent.p'],
+    attributes: { Order: '0020', Optional: 'T' },
+  });
+  owner.scripts.push({
+    id: 'foreign-script',
+    name: 'Prepare',
+    phase: 'BR()',
+    event: 'BR',
+    text: '// preserve this definition',
+    attributes: { Order: '0020', Hold: 'T' },
+  });
   source.tables = [owner, target];
   const local = newDocument('design', 'local', 'Local');
   const onlyOwner = [{ kind: 'table' as const, index: 0 }];
@@ -223,5 +238,16 @@ test('rebinds a forward table reference by visible table and field IDs and refus
     displayFields: [parent?.fields[0]?.id],
   });
   expect(child?.references[0]?.id).not.toBe('foreign-node');
+  expect(child?.references[1]).toMatchObject({
+    fields: [`parent.${parent?.fields[0]?.id}`],
+    attributes: { Optional: 'T' },
+  });
+  expect(child?.scripts).toEqual([{ ...owner.scripts[0], id: 'merge-script:1' }]);
+  const selection = [...onlyOwner, { kind: 'table' as const, index: 1 }];
+  expect(previewModelerMerge(both, source, selection).document?.tables[0]?.scripts).toEqual(
+    child?.scripts,
+  );
+  owner.references.reverse();
+  expect(previewModelerMerge(local, source, selection).document).toBeUndefined();
   expect(local.tables).toEqual([]);
 });

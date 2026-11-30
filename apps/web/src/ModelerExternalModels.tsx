@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   previewExternalTable,
+  ExternalSyncConflict,
+  type ExternalSyncChoice,
   externalModelReferences,
   type ExternalUsageReport,
   tableIdentity,
@@ -186,6 +188,13 @@ export function ModelerTableSync({
   const [refresh, setRefresh] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [automatic, setAutomatic] = useState(false);
+  const [decisions, setDecisions] = useState<{
+    document: ModelDocument;
+    source: ExternalTableSource;
+    values: Map<string, ExternalSyncChoice>;
+  }>();
+  const attempted = useRef<ExternalTableSource>(undefined);
   const confirmation = useRef<AbortController | undefined>(undefined);
   const latest = useRef({ document, busy, onChange });
   useLayoutEffect(() => {
@@ -197,27 +206,69 @@ export function ModelerTableSync({
   const tableId = table.id;
   useEffect(() => {
     const request = new AbortController();
-    void inspect(projectId, reference, tableId, request.signal)
-      .then((result: ExternalTableSource) => {
-        if (!request.signal.aborted) setSource(result);
-      })
-      .catch((err) => {
-        if (!request.signal.aborted) setError(errorMessage(err));
-      })
-      .finally(() => {
+    let inspecting = false;
+    async function check() {
+      if (inspecting || confirmation.current) return;
+      inspecting = true;
+      try {
+        const result: ExternalTableSource = await inspect(
+          projectId,
+          reference,
+          tableId,
+          request.signal,
+        );
+        if (request.signal.aborted) return;
+        setError('');
+        setSource((previous) =>
+          previous?.path === result.path && previous.sha256 === result.sha256 ? previous : result,
+        );
+      } catch (err) {
+        if (!request.signal.aborted) {
+          setSource(undefined);
+          setError(errorMessage(err));
+        }
+      } finally {
+        inspecting = false;
         if (!request.signal.aborted) setPending(false);
-      });
-    return () => request.abort();
-  }, [projectId, reference, tableId, refresh]);
+      }
+    }
+    void check();
+    const timer = automatic ? window.setInterval(() => void check(), 30_000) : undefined;
+    return () => {
+      request.abort();
+      window.clearInterval(timer);
+    };
+  }, [projectId, reference, tableId, refresh, automatic]);
   let diagnostic = error;
+  let conflict: ExternalSyncConflict | undefined;
   let preview: ReturnType<typeof previewExternalTable> | undefined;
+  const choices =
+    decisions?.document === document && decisions.source === source ? decisions.values : undefined;
   if (source && !dismissed) {
     try {
-      preview = previewExternalTable(document, identity, source);
+      preview = previewExternalTable(document, identity, source, choices);
     } catch (err) {
-      diagnostic = errorMessage(err);
+      if (err instanceof ExternalSyncConflict) conflict = err;
+      else diagnostic = errorMessage(err);
     }
   }
+  const applyable = !!preview && (preview.changedSource || preview.needsBaseline);
+  useEffect(() => {
+    if (
+      automatic &&
+      !error &&
+      !busy &&
+      !pending &&
+      !confirming &&
+      source &&
+      applyable &&
+      !choices?.size &&
+      attempted.current !== source
+    ) {
+      attempted.current = source;
+      void confirm();
+    }
+  });
   async function confirm() {
     if (busy || pending || confirmation.current || !source) return;
     const request = new AbortController();
@@ -239,7 +290,7 @@ export function ModelerTableSync({
       } else if (now.document !== document || now.busy) {
         setError('確認中に下書きが変わりました。最新の差分を確認してください。');
       } else {
-        now.onChange(previewExternalTable(now.document, identity, fresh).document);
+        now.onChange(previewExternalTable(now.document, identity, fresh, choices).document);
       }
     } catch (err) {
       if (!request.signal.aborted) {
@@ -267,8 +318,58 @@ export function ModelerTableSync({
       >
         外部テーブルの同期を確認
       </button>
+      <label>
+        <input
+          type="checkbox"
+          checked={automatic}
+          onChange={(event) => setAutomatic(event.target.checked)}
+        />{' '}
+        表示中のテーブルを30秒ごとに確認し、競合のない同期を下書きに反映
+      </label>
       {diagnostic && <p role="alert">{diagnostic}</p>}
       {pending && <small>参照先を確認しています…</small>}
+      {conflict && source && !pending && (
+        <fieldset disabled={busy || confirming}>
+          <legend>同期の競合</legend>
+          <p role="status">{conflict.message}</p>
+          <details>
+            <summary>同期先（現在）</summary>
+            <pre>{JSON.stringify(conflict.local, null, 2)}</pre>
+          </details>
+          <details>
+            <summary>同期元（適用後）</summary>
+            <pre>
+              {conflict.upstream === null ? '削除' : JSON.stringify(conflict.upstream, null, 2)}
+            </pre>
+          </details>
+          {(['local', 'upstream'] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="button secondary"
+              onClick={() =>
+                setDecisions({
+                  document,
+                  source,
+                  values: new Map([...(choices ?? []), [conflict.key, value]]),
+                })
+              }
+            >
+              {value === 'local' ? '同期先を保持' : '同期元を使用'}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      {!!choices?.size && (
+        <button
+          type="button"
+          className="button secondary"
+          disabled={confirming}
+          onClick={() => setDecisions(undefined)}
+        >
+          競合の選択をリセット
+        </button>
+      )}
       {preview && !pending && (
         <div>
           <p role="status">
@@ -286,7 +387,7 @@ export function ModelerTableSync({
             {preview.deletedFields.join('、') || 'なし'}
           </p>
           <p>
-            前回同期した項目・キーのうち、使用中または編集済みのものは削除できません。同期先の名前、所属、関連・参照・スクリプトは保持します。自動確認では下書きを変更しません。
+            使用中の項目・キーは削除できません。自動反映は下書きのみを更新し、保存操作は必要です。同期先の名前、所属、関連・参照・スクリプトは保持します。
           </p>
           <button
             type="button"

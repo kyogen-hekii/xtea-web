@@ -3,6 +3,7 @@ import { tableFieldProperties } from './modeler-fields';
 import { nativeListValues } from './modeler-native-lists';
 import { nativeDefinitionsOf, type NativeDefinition } from './native-definitions';
 import { ioDescription, ioImageKeys, type IOImageKeys } from './modeler-io-presentation';
+import type { IOCanvas } from './modeler-io-canvas';
 import { procedureIOName, type ProcedureIO } from './modeler-procedure-links';
 import { decodeLegacyEol as text } from './system-content';
 
@@ -13,6 +14,7 @@ export const designOutputLabels = {
   keys: 'キー一覧',
   functions: '機能一覧',
   notes: '注釈付項目一覧',
+  'table-uses': 'テーブル利用機能一覧',
   'table-design': 'テーブル設計書',
   'function-design': '機能設計書',
 } as const;
@@ -21,6 +23,7 @@ export type DesignOutputRow = {
   values: string[];
   heading?: boolean;
   image?: IOImageKeys;
+  styledCanvas?: IOCanvas;
   section?: boolean;
   spans?: readonly (readonly [number, number])[];
   strong?: number[];
@@ -188,6 +191,10 @@ export function designOutputSheets(
     return [item];
   };
   switch (kind) {
+    case 'table-uses': {
+      const [headings, ...rows] = nativeListValues(document, kind, group, index);
+      return csvTable(headings!, rows);
+    }
     case 'tasks':
       return csvTable(
         ['職種', '部門', '業務ID', '順序', '業務名', '開始事象', '業務タイプ', '説明'],
@@ -565,7 +572,14 @@ export function designOutputSheets(
               : head(io.kind, a.ID ?? '', procedureIOName(io)),
           );
           const image = ioImageKeys(fn, io);
-          if (image) details.push({ values: [text(a.ImageText ?? '')], image });
+          const styledCanvas =
+            workbook &&
+            (io.kind === 'IOPanel' || io.kind === 'IOSpool') &&
+            (children.get(io.id) ?? []).some((child) => child.kind === `${io.kind}Style`)
+              ? io
+              : undefined;
+          if (image || styledCanvas)
+            details.push({ values: [text(a.ImageText ?? '')], image, styledCanvas });
           if (a.FileName) details.push(row('ファイル', a.FileName));
           details.push(head('項目', 'ラベル', '種類', '説明', 'X', 'Y', '入出力元', 'CRUD'));
           for (const f of ordered(children.get(io.id) ?? []).filter(

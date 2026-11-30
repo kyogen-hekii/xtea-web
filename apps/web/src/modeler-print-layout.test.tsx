@@ -5,7 +5,12 @@ import { erPrintScene, mockupScene } from './ModelerPrintScenes';
 import { flowForPrint } from './ModelerDiagramOutput';
 import { flowCanvasBounds } from './ModelerFlowCanvas';
 import { FlowPrint } from './ModelerFlowPresentation';
-import { htmlPrintFit, htmlPrintSheet, printableProjectHtml } from './ModelerHtmlPrint';
+import {
+  htmlPrintFit,
+  htmlPrintSheet,
+  printableProjectHtml,
+  tiledHtmlPrint,
+} from './ModelerHtmlPrint';
 import { printBounds, printTiles } from './modeler-print-layout';
 
 test('fixed-scale pages cover a negative-origin scene horizontally and vertically without a gap', () => {
@@ -117,6 +122,22 @@ test('ER uses shared native terminal glyphs and routes a left to top relationshi
         tile.y + tile.height >= 2570,
     ),
   ).toBe(true);
+});
+
+test('fixed HTML output enumerates bounded, clipped pages without allowing authored sheet styles', () => {
+  const result = tiledHtmlPrint(
+    '<style>@page{margin:0}</style><p>"A & B"</p>',
+    'A4',
+    false,
+    100,
+    [600, 260],
+    [600, 2200],
+  );
+  expect(result.count).toBe(3);
+  expect(result.html).toContain('top:-2090px');
+  expect(result.html).toContain('&lt;style>@page{margin:0}&lt;/style>');
+  expect(result.html).toContain('break-after:page');
+  expect(() => tiledHtmlPrint('', 'A4', false, 300, [600, 260], [600, 100000])).toThrow(/上限/);
 });
 
 test('HTML print takes a complete current project preview and validates page settings', () => {

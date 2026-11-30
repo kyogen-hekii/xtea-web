@@ -17,7 +17,19 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
   let type = first;
   let size = 0;
   let scale = 0;
-  if (['TIME', 'TIMESTAMP', 'DATETIME'].includes(first)) {
+  const largeObject = (at: number) =>
+    tokens[at]?.toUpperCase() === 'LARGE' && tokens[at + 1]?.toUpperCase() === 'OBJECT';
+  if (['BINARY', 'CHARACTER', 'CHAR', 'NCHAR'].includes(first) && largeObject(at)) {
+    type = first === 'BINARY' ? 'BLOB' : first === 'NCHAR' ? 'NCLOB' : 'CLOB';
+    at += 2;
+  } else if (
+    first === 'NATIONAL' &&
+    ['CHAR', 'CHARACTER'].includes(tokens[at]?.toUpperCase() ?? '') &&
+    largeObject(at + 1)
+  ) {
+    type = 'NCLOB';
+    at += 3;
+  } else if (['TIME', 'TIMESTAMP', 'DATETIME'].includes(first)) {
     if (take('(')) {
       size = integer();
       if (!take(')') || size < 1 || size > 9)

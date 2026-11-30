@@ -1,7 +1,7 @@
 {
   "version": 1,
   "profile": "current-build-local",
-  "lockSha256": "63cad9d52f4c61e60ff8825cd745ec9874d8eb3eade76a3e6684aa874946501a",
+  "lockSha256": "9871f45f83a92ffe67b2a6573758c71e9a41becd59ab2e0379978b1d9b9bd324",
   "blockers": [
     "Product owner must choose final distribution profiles and permissions for project-authored code; no owner license is selected or implied.",
     "Runtime-inclusive Windows/Mac packages are not implemented/approved by this local staging tool; Node/browser/native/WASM source and redistribution conditions require target-specific review.",
@@ -3051,11 +3051,11 @@
       "integrity": "sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==",
       "resolved": "https://registry.npmjs.org/entities/-/entities-8.1.0.tgz",
       "licenseMetadata": "BSD-2-Clause",
-      "classification": "excluded",
+      "classification": "bundled",
       "review": "text evidence inventoried; not legal approval",
-      "notices": [],
-      "obligations": "Excluded source/test/build/type-only dependency; lock identity inventoried, legal acceptance not asserted.",
-      "treeSha256": null
+      "notices": [{ "path": "docs/distribution/licenses/entities-0-LICENSE", "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164" }],
+      "obligations": "BSD-2-Clause: retain supplied copyright, conditions and disclaimer with source and binary distributions.",
+      "treeSha256": "055a06193fe178c7488c384444d39ac7b91723661444c5688f47c9fa3eaea4b5"
     },
     "node_modules/es-module-lexer": {
       "version": "2.3.2",
@@ -3485,11 +3485,11 @@
       "integrity": "sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==",
       "resolved": "https://registry.npmjs.org/parse5/-/parse5-8.0.1.tgz",
       "licenseMetadata": "MIT",
-      "classification": "excluded",
+      "classification": "bundled",
       "review": "text evidence inventoried; not legal approval",
-      "notices": [],
-      "obligations": "Excluded source/test/build/type-only dependency; lock identity inventoried, legal acceptance not asserted.",
-      "treeSha256": null
+      "notices": [{ "path": "docs/distribution/licenses/parse5-0-LICENSE", "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d" }],
+      "obligations": "MIT: retain supplied copyright, permission notice and disclaimer in substantial copies.",
+      "treeSha256": "840ea1aa4233e00bd1abffa698c80590d0978d45374006c13f8c3b33f2f69bd0"
     },
     "node_modules/pathe": {
       "version": "2.0.3",
@@ -5498,6 +5498,11 @@
       "classification": "project-authored",
       "originals": ["XeadModeler/LICENSE"],
       "change": "Owner-only Web adapter for draft Modeler imports with no persistence or SQL execution."
+    },
+    "apps/server/src/modeler-manual-html.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Bounded static capture and attachment bundling for owner-published Modeler manuals."
     },
     "apps/server/src/modeler-manual.ts": {
       "classification": "project-authored",
@@ -7557,6 +7562,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/modeler-canvas-image.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Shared static canvas styling renderer for design workbooks and published manuals."
     },
     "packages/model/src/modeler-external-sync.ts": {
       "classification": "project-authored",
