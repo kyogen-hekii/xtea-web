@@ -34,7 +34,7 @@ test('author, classify, copy independently, validate IDs and persist at a narrow
   await page.getByRole('button', { name: 'テーブル属性を確定' }).click();
   await page.getByLabel('テーブルID').fill('INVENTORY');
   await page.getByRole('button', { name: 'テーブル属性を確定' }).click();
-  await expect(page.getByRole('alert')).toContainText('同じテーブルID');
+  await expect(page.locator('.modeler-inspector > [role="alert"]')).toContainText('同じテーブルID');
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
   const project = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
@@ -232,6 +232,6 @@ test('import: unknown type remains selectable; dependent deletion is rejected an
   });
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'テーブル定義を削除' }).click();
-  await expect(page.getByRole('alert')).toContainText('IOTable');
+  await expect(page.locator('.modeler-inspector > [role="alert"]')).toContainText('IOTable');
   await expect(page.getByLabel('テーブルID')).toHaveValue('T');
 });
