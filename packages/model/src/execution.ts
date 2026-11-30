@@ -222,6 +222,7 @@ export type HeaderTreeNode = {
   id: string;
   label: string;
   status: 'available' | 'cycle' | 'missing';
+  icon?: string;
   children?: HeaderTreeNode[];
 };
 export type HeaderTreeView = {

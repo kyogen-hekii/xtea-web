@@ -61,6 +61,13 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   await select().selectOption('5');
   await schema.getByLabel('データ型', { exact: true }).selectOption('BYTEA');
   await schema.getByLabel('BYTEA型項目', { exact: true }).selectOption('EXT');
+  await page.getByRole('button', { name: '未保存の変更をDBと照合', exact: true }).click();
+  const inspection = page.getByRole('dialog', { name: '未保存の変更とDBの照合' });
+  await expect(inspection).toContainText('テーブルを作成');
+  await expect(inspection.getByRole('button', { name: 'バックアップして適用' })).toHaveCount(0);
+  expect((await (await page.request.get(route)).json()).revision).toBe(1);
+  await inspection.getByRole('button', { name: '閉じる', exact: true }).last().click();
+  await expect(schema.getByLabel('BYTEA型項目', { exact: true })).toHaveValue('EXT');
   await saveDraft(page);
   await reloadSettled(page);
   schema = await openSchema(page);
@@ -116,6 +123,8 @@ test('Imported table and field physical names save and reload with logical keys,
   const definition = importedReferenceEditorFixture('ImportedSchema');
   const doc = definition.documents[0]!;
   const [entry, target] = doc.tables;
+  target!.fields[0]!.type = 'CHARACTER VARYING';
+  target!.fields[0]!.attributes.Type = 'CHARACTER VARYING';
   target!.fields[0]!.attributes.PhysicalID = 'old_field';
   target!.attributes.ActiveWhere = 'not evaluated';
   doc.editorSystem!.subDBs = [
@@ -131,6 +140,11 @@ test('Imported table and field physical names save and reload with logical keys,
   await page.getByLabel('キー・参照のテーブル', { exact: true }).selectOption(target!.id);
   await page.getByLabel('テーブルの接続先', { exact: true }).selectOption('SNAPSHOT');
   await page.getByText('テーブル・項目の型と制約を編集', { exact: true }).click();
+  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue('CHARACTER VARYING');
+  await page
+    .getByRole('button', { name: 'VARCHAR に変換（桁数・制約を維持）', exact: true })
+    .click();
+  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue('VARCHAR');
   await page.getByLabel('物理テーブル名', { exact: true }).fill('catalog_snapshot');
   await page.getByLabel('物理項目名', { exact: true }).fill('key_space');
   await saveDraft(page);

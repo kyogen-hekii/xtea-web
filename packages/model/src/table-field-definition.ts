@@ -3,16 +3,7 @@ import { dataTypeProblem, losslessDataTypes } from './legacy-data';
 import { recordInput } from './record-controls';
 import { sqlCatalogTypeRefusal } from './sql-ddl';
 
-const extendedTypes = [
-  'REAL',
-  'DOUBLE',
-  'TIMETZ',
-  'TIMESTAMPTZ',
-  'CLOB',
-  'BYTEA',
-  'BINARY',
-  'VARBINARY',
-] as const;
+const extendedTypes = ['TIMETZ', 'TIMESTAMPTZ', 'BYTEA', 'BINARY', 'VARBINARY'] as const;
 export const applicationFieldTypes = [...losslessDataTypes, ...extendedTypes];
 
 /** Same definition shape check in the editor, migration and value adapter. */
@@ -29,6 +20,33 @@ export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' |
   const problem = dataTypeProblem(field);
   const refusal = problem ? sqlCatalogTypeRefusal(field.type) : undefined;
   return refusal ? '未対応のデータ型: ' + refusal : problem;
+}
+
+/** Explicit field-type conversion, not a SQL declaration parser. Precision and
+ * nullable constraints remain the definitions' values and are rehearsed at apply. */
+export function sqliteFieldTypeAlias(raw: string): string | undefined {
+  switch (raw.trim().toUpperCase().replace(/\s+/g, ' ')) {
+    case 'INT':
+    case 'INT4':
+      return 'INTEGER';
+    case 'INT2':
+      return 'SMALLINT';
+    case 'INT8':
+      return 'BIGINT';
+    case 'DEC':
+      return 'DECIMAL';
+    case 'CHARACTER':
+      return 'CHAR';
+    case 'CHARACTER VARYING':
+      return 'VARCHAR';
+    case 'FLOAT4':
+      return 'REAL';
+    case 'FLOAT8':
+    case 'DOUBLE PRECISION':
+      return 'DOUBLE';
+    default:
+      return undefined;
+  }
 }
 
 export const tableFieldOptionFlags = [

@@ -8,6 +8,7 @@ import {
   fieldWithDefinitionDimensions,
   fieldWithTypeOptions,
   setTableFieldOption,
+  sqliteFieldTypeAlias,
   tableFieldOptionWarnings,
 } from './table-field-definition';
 
@@ -31,6 +32,16 @@ test('physical authoring uses the storage types and preserves native dimensions 
   }
   expect(applicationTypeProblem({ type: 'DECIMAL', size: 4, scale: 5 })).toContain('小数');
   expect(applicationTypeProblem({ type: 'IDENTITY', size: 4, scale: 0 })).toContain('未対応');
+});
+
+test('maps only named physical aliases; ambiguous or engine-specific declarations stay refused', () => {
+  expect(sqliteFieldTypeAlias(' int8 ')).toBe('BIGINT');
+  expect(sqliteFieldTypeAlias('DOUBLE   PRECISION')).toBe('DOUBLE');
+  expect(sqliteFieldTypeAlias('character varying')).toBe('VARCHAR');
+  for (const type of ['FLOAT', 'VARCHAR2', 'NUMBER', 'INT UNSIGNED', 'DECIMAL(20,2)', 'SQLXML']) {
+    expect(sqliteFieldTypeAlias(type), type).toBeUndefined();
+    expect(applicationTypeProblem({ type, size: 20, scale: 2 }), type).toContain('未対応');
+  }
 });
 
 test('typed option edits preserve opaque arguments and keep canonical virtual state in sync', () => {

@@ -107,7 +107,15 @@ export function ExecutionHeader({
           fn={fn}
           navigation={
             dialog.tree &&
-            onTree && <ExecutionHeaderTree tree={dialog.tree} navigate={onTree} busy={busy} />
+            onTree && (
+              <ExecutionHeaderTree
+                tree={dialog.tree}
+                navigate={onTree}
+                busy={busy}
+                projectId={id}
+                folder={document.attributes.ImageFileFolder ?? ''}
+              />
+            )
           }
         >
           <dl className="record-summary" style={{ display: 'block' }}>

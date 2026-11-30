@@ -32,6 +32,13 @@ const mimeFor = (file: File, kind: ProjectAsset['kind']) => {
     ? file.type || 'application/octet-stream'
     : types[ext] || file.type || 'application/octet-stream';
 };
+async function encodeAssetFile(file: File) {
+  if (!file.size || file.size > ASSET_MAX_BYTES) throw new Error('ファイルは空でない8MB以内です');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
 export function ProjectAssets({ id }: { id: string }) {
   const [state, setState] = useState<Inventory>();
   const [error, setError] = useState('');
@@ -43,10 +50,15 @@ export function ProjectAssets({ id }: { id: string }) {
   const [reference, setReference] = useState('');
   const [folder, setFolder] = useState('');
   const [diagnostic, setDiagnostic] = useState('');
+  const [copy, setCopy] = useState<{ path: string; revision: number; file?: File }>();
   const epoch = useRef(0);
   const pending = useRef(false);
   useEffect(() => {
     const token = ++epoch.current;
+    pending.current = false;
+    setBusy(false);
+    setState(undefined);
+    setCopy(undefined);
     void load(id)
       .then((data) => {
         if (token === epoch.current) setState(data);
@@ -149,17 +161,13 @@ export function ProjectAssets({ id }: { id: string }) {
           onClick={() =>
             void operation(async () => {
               if (!file || !state) return;
-              if (!file.size || file.size > ASSET_MAX_BYTES)
-                throw new Error('ファイルは空でない8MB以内です');
               const existing = state.assets.find((asset) => asset.path === path);
               if (
                 existing &&
                 !window.confirm('同じパスのファイルを置換しますか？参照は保持されます。')
               )
                 return;
-              const buffer = new Uint8Array(await file.arrayBuffer());
-              let binary = '';
-              for (const byte of buffer) binary += String.fromCharCode(byte);
+              const base64 = await encodeAssetFile(file);
               await readResponse(
                 await route.$put({
                   param: { id },
@@ -171,7 +179,7 @@ export function ProjectAssets({ id }: { id: string }) {
                       kind,
                       mime: mimeFor(file, kind),
                       metadata: JSON.parse(metadata),
-                      base64: btoa(binary),
+                      base64,
                     },
                   },
                 }),
@@ -227,6 +235,60 @@ export function ProjectAssets({ id }: { id: string }) {
             >
               属性を編集
             </button>{' '}
+            {asset.kind !== 'font' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setCopy({ path: asset.path, revision: state.revision })}
+              >
+                編集済みの内容を戻す
+              </button>
+            )}{' '}
+            {copy?.path === asset.path && (
+              <fieldset disabled={busy}>
+                <legend>編集済みファイルの反映: {asset.path}</legend>
+                <small>
+                  同じ形式のファイルで内容だけを置換します。パス・ファイル名・参照・メタデータは維持します。
+                </small>
+                <label>
+                  編集済みファイル
+                  <input
+                    type="file"
+                    accept={asset.kind === 'image' ? asset.mime : undefined}
+                    onChange={(event) => setCopy({ ...copy, file: event.target.files?.[0] })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!copy.file}
+                  onClick={() =>
+                    void operation(async () => {
+                      if (copy.revision !== state.revision)
+                        throw new Error('ファイル一覧の版が変更されています。選び直してください。');
+                      const { path, name, kind, mime, metadata } = asset;
+                      const token = epoch.current;
+                      const base64 = await encodeAssetFile(copy.file!);
+                      if (token !== epoch.current) return;
+                      await readResponse(
+                        await route.$put({
+                          param: { id },
+                          json: {
+                            revision: copy.revision,
+                            asset: { path, name, kind, mime, metadata, base64 },
+                          },
+                        }),
+                      );
+                      if (token === epoch.current) setCopy(undefined);
+                    })
+                  }
+                >
+                  内容の置換を確定
+                </button>
+                <button type="button" onClick={() => setCopy(undefined)}>
+                  内容の置換を取消
+                </button>
+              </fieldset>
+            )}
             <button
               disabled={busy}
               onClick={() => {

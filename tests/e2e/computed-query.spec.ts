@@ -124,7 +124,13 @@ test('computed conditions filter the imported-style list and reset to the defini
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true }).fill('該当なし');
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toHaveCount(0);
-  await page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true }).fill('検索用');
+  const refer = page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true });
+  await refer.fill('%');
+  await expect(page.getByRole('cell', { name: '作業30', exact: true })).toHaveCount(0);
+  await refer.fill("''");
+  await page.getByRole('textbox', { name: '検索条件 名称', exact: true }).fill('作業3_');
+  await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
+  await refer.fill('検索用');
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
   await page.screenshot({ path: '.scratch/computed-query-desktop.png', fullPage: true });
   expect(errors).toEqual([]);

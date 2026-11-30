@@ -60,6 +60,16 @@ test('schema authoring preserves exact values and rejects shrinking the active d
       }),
     ).toThrow();
     f.table.fields[2] = fieldWithDefinitionDimensions(f.table.fields[2]!, { size: 6 });
+    const unsaved = f.store.inspectUnsavedApplication(f.id, 1, f.definition, f.document.id);
+    expect(unsaved).not.toHaveProperty('planToken');
+    expect(unsaved.changes.flatMap(({ errors }) => errors).join('\n')).toContain('NOTE');
+    expect(f.store.application(f.id)).toMatchObject({ revision: 1, activeRevision: 1 });
+    expect(
+      f.store.planApplication(f.id, f.document.id).changes.flatMap(({ errors }) => errors),
+    ).toEqual([]);
+    expect(() => f.store.inspectUnsavedApplication(f.id, 0, f.definition, f.document.id)).toThrow(
+      '別の画面',
+    );
     f.store.saveApplication(f.id, 1, f.definition);
     const plan = f.store.planApplication(f.id, f.document.id);
     expect(plan.changes.flatMap(({ errors }) => errors).join('\n')).toContain('NOTE');

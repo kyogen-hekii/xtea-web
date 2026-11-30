@@ -2,6 +2,36 @@ import { expect, test } from './support/owner-test';
 import { newFunction, newTable } from '@xtea/model';
 import { chooseFiles, reloadSettled } from './support/settle';
 
+test('I01 PDF-spelled menu caption is editable and exports to its original attribute', async ({
+  page,
+}) => {
+  const xml =
+    '<System Name="Legacy"><Subsystem ID="S" Name="Functions"/><Function Type="XF000" ID="A" SubsystemID="S" Name="Action" Script="// script"/><Menu ID="M" Name="Menu"><Option FunctionID="A" Index="0" Name="PDF caption" Extra="keep"/></Menu></System>';
+  const imported = await page.request.post('/api/imports', {
+    data: {
+      name: 'Menu dialect',
+      files: [{ name: 'legacy.xeaf', base64: Buffer.from(xml).toString('base64') }],
+    },
+  });
+  expect(imported.ok()).toBe(true);
+  const { project } = await imported.json();
+  await page.goto(`/#/projects/${project.id}/editor`);
+  const caption = page.getByLabel('M オプション 1 記述', { exact: true });
+  await expect(caption).toHaveValue('PDF caption');
+  await caption.fill('New caption');
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await reloadSettled(page);
+  await expect(caption).toHaveValue('New caption');
+  const route = `/api/projects/${project.id}/application`;
+  const saved = await (await page.request.get(route)).json();
+  const output = await page.request.get(`${route}/export/${saved.definition.documents[0].id}`);
+  expect(output.ok()).toBe(true);
+  const edited = await output.text();
+  expect(edited).toContain('Name="New caption"');
+  expect(edited).toContain('Extra="keep"');
+  expect(edited).not.toContain('OptionName=');
+});
+
 test('E05 canonical menu options retain duplicate and blank links, arbitrary slots, preload and safe help across draft/save/reload', async ({
   page,
 }) => {

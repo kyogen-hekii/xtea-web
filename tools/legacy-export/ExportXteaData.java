@@ -62,6 +62,18 @@ public final class ExportXteaData {
           if (length > 1000000) throw new IllegalArgumentException("CLOB exceeds transfer cell limit");
           return length == 0 ? "" : clob.getSubString(1, (int)length);
         } finally { clob.free(); }
+      case Types.REAL:
+        float single = result.getFloat(index);
+        if (result.wasNull()) return null;
+        if (!Float.isFinite(single) || Float.floatToRawIntBits(single) == Integer.MIN_VALUE)
+          throw new IllegalArgumentException("Unsupported REAL carrier");
+        return Float.toString(single);
+      case Types.FLOAT: case Types.DOUBLE:
+        double wide = result.getDouble(index);
+        if (result.wasNull()) return null;
+        if (!Double.isFinite(wide) || Double.doubleToRawLongBits(wide) == Long.MIN_VALUE)
+          throw new IllegalArgumentException("Unsupported DOUBLE carrier");
+        return Double.toString(wide);
       case Types.DECIMAL: case Types.NUMERIC:
         java.math.BigDecimal decimal = result.getBigDecimal(index);
         return decimal == null ? null : decimal.toPlainString();

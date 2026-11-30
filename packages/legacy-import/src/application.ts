@@ -8,6 +8,7 @@ import {
   decodeLegacyEol,
   nativeDiagramPosition,
   nativeTerminalIndex,
+  nativeMenuCaption,
   sortSystemTerms,
   sortMaintenanceLogs,
   type MaintenanceLog,
@@ -517,9 +518,7 @@ export function applicationFromLegacy(
               functionId: option.attributes.FunctionID ?? '',
               sourceNodeId: option.id,
               ...(option.attributes.Index === undefined ? {} : { index: option.attributes.Index }),
-              ...(option.attributes.OptionName === undefined
-                ? {}
-                : { optionName: option.attributes.OptionName }),
+              ...nativeMenuCaption(option.attributes),
               attributes: { ...option.attributes },
             }));
           return {

@@ -4,6 +4,13 @@ import type { XmlNode } from './legacy';
 export type ModelMenu = ModelDocument['menus'][number];
 export type MenuEntry = NonNullable<ModelMenu['options']>[number];
 
+/** XeafFileFormat p.1 names this slot Name; Editor/Driver use OptionName.
+ * Explicit OptionName (even blank) wins if both spellings are present. */
+export function nativeMenuCaption(attributes: Record<string, string>) {
+  const optionName = attributes.OptionName ?? attributes.Name;
+  return optionName === undefined || optionName.length > 240 ? {} : { optionName };
+}
+
 /** Old Web definitions only carried the ordered function IDs. Do not mutate them on read. */
 export function menuEntries(menu: ModelMenu): MenuEntry[] {
   const entries: MenuEntry[] = menu.options ?? menu.functions.map((functionId) => ({ functionId }));
@@ -14,7 +21,14 @@ export function menuEntries(menu: ModelMenu): MenuEntry[] {
         value !== undefined && /^\d+$/.test(value) ? Number(value) : Infinity;
       return number(a.entry.index) - number(b.entry.index) || a.position - b.position;
     })
-    .map(({ entry }) => entry);
+    .map(({ entry }) =>
+      entry.optionName === undefined &&
+      entry.sourceNodeId &&
+      entry.attributes &&
+      entry.attributes.OptionName === undefined
+        ? { ...entry, ...nativeMenuCaption(entry.attributes) }
+        : entry,
+    );
 }
 
 /** Promote legacy Web entries only on edit. Every option, including an empty/duplicate link,
@@ -111,9 +125,7 @@ export function hydrateMenuDocument(document: ModelDocument, strict = false): Mo
         sourceNodeId: child.id,
         functionId: child.attributes.FunctionID ?? '',
         ...(child.attributes.Index === undefined ? {} : { index: child.attributes.Index }),
-        ...(child.attributes.OptionName === undefined
-          ? {}
-          : { optionName: child.attributes.OptionName }),
+        ...nativeMenuCaption(child.attributes),
         attributes: { ...child.attributes },
       }));
     }

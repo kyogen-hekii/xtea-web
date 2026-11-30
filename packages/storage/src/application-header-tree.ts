@@ -5,6 +5,7 @@ import {
   isLongTransfer,
   primaryKey,
   screenStructureLayout,
+  unpadChar,
   type HeaderTreeAction,
   type HeaderTreeDirection,
   type HeaderTreeNode,
@@ -22,7 +23,7 @@ import { quoteIdentifier as quote } from './application-store';
 import { assertRuntimeReadFields, referenceTable } from './application-reference-table';
 import { headerKeyFields, headerKeySqlValue } from './application-header-key-input';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
-import { orderedExpression } from './application-sql';
+import { orderedExpression, registerQueryFunctions } from './application-sql';
 import { withWorkspaceReadDependency } from './sqlite-workspace-view';
 
 type Row = Record<string, SQLOutputValue>;
@@ -35,6 +36,9 @@ const MAX_BRANCH = 1000;
 const MAX_NODES = 5000;
 const MAX_DEPTH = 64;
 class TreeBranchLimit extends StorageError {}
+const textKey = (field: ModelField) => ['CHAR', 'VARCHAR', 'LONG VARCHAR'].includes(field.type);
+const integerKey = (field: ModelField) => /^(SMALLINT|INTEGER|BIGINT)$/.test(field.type);
+const decimalKey = (field: ModelField) => /^(DECIMAL|NUMERIC)$/.test(field.type);
 
 /** Each occurrence belongs to its own path, not a global set of visited records. */
 export class HeaderTree {
@@ -49,6 +53,7 @@ export class HeaderTree {
   private readonly order: { id: string; desc: boolean }[];
   private readonly rootLabel: (header: Row) => string;
   private readonly nodeLabel: (header: Row, edge: Row) => string;
+  private readonly icon: (header: Row) => string | undefined;
   private readonly headerFields = new Set<string>();
   private readonly edgeFields = new Set<string>();
 
@@ -60,15 +65,6 @@ export class HeaderTree {
     this.layout = screenStructureLayout(document, fn)!;
     if (this.layout.problems.length) fail(this.layout.problems[0]!.message);
     const a = fn.attributes;
-    if (
-      [
-        this.layout.defaultIcon,
-        this.layout.iconField,
-        this.layout.iconValues,
-        this.layout.icons,
-      ].some(Boolean)
-    )
-      fail('構成ツリーのノードアイコンは未対応です。');
     this.relation = document.tables.find(({ id }) => this.layout.table === id)!;
     this.keys = headerKeyFields(fn, header);
     this.keys.forEach(({ id }) => this.field(header, id, this.headerFields));
@@ -76,11 +72,14 @@ export class HeaderTree {
       if (new Set(fields).size !== fields.length) fail('構成キーに重複項目があります。');
       fields.forEach((id, index) => {
         const field = this.field(this.relation, id, this.edgeFields);
-        // Initially support the lossless case only; coercing between key domains can lose edges.
         const key = this.keys[index]!;
         if (
-          (field.type !== key.type && !(key.type === 'CHAR' && field.type === 'VARCHAR')) ||
-          (['DECIMAL', 'NUMERIC'].includes(key.type) && field.scale !== key.scale)
+          !(
+            (textKey(key) && textKey(field)) ||
+            (integerKey(key) && integerKey(field)) ||
+            (decimalKey(key) && decimalKey(field) && field.scale === key.scale) ||
+            (field.type === key.type && !decimalKey(key))
+          )
         )
           fail('構成キーの型・小数桁を見出しキーに合わせてください: ' + id);
       });
@@ -98,6 +97,61 @@ export class HeaderTree {
     }
     this.rootLabel = this.template(a.StructureRootText, true);
     this.nodeLabel = this.template(a.StructureNodeText, false);
+    this.icon = this.iconMapping();
+  }
+
+  private iconMapping() {
+    const layout = this.layout;
+    const fallback = layout.defaultIcon || undefined;
+    const values = tokens(layout.iconValues);
+    const icons = tokens(layout.icons);
+    if (!layout.iconField && !values.length && !icons.length) return () => fallback;
+    if (!layout.iconField || !values.length || values.length !== icons.length || icons.length > 64)
+      fail('構成ツリーのアイコン項目・値・ファイル名を対応させてください（最大64件）。');
+    const field = this.field(this.header, layout.iconField, this.headerFields);
+    if (!textKey(field) && !integerKey(field))
+      fail('構成ツリーのアイコン項目は文字型または整数型が必要です。');
+    const key = (value: string) => {
+      if (textKey(field)) return value.trim();
+      if (
+        !/^[+-]?\d{1,10}$/.test(value) ||
+        Number(value) < -2147483648 ||
+        Number(value) > 2147483647
+      )
+        return undefined;
+      return String(Number(value));
+    };
+    const mapping = new Map<string, string>();
+    for (const [i, value] of values.entries()) {
+      const normalized = key(value.replaceAll("'", ''));
+      if (normalized === undefined || mapping.has(normalized))
+        fail('構成ツリーのアイコン値が不正または重複しています。');
+      mapping.set(normalized, icons[i]!);
+    }
+    return (header: Row) => {
+      const value = wire(header[field.id]);
+      return (value === null ? undefined : mapping.get(key(value) ?? '\0')) ?? fallback;
+    };
+  }
+
+  private keyPredicate(field: ModelField) {
+    const sql = quote(field.id);
+    if (textKey(field)) return `rtrim(${sql}) = ?`;
+    return `${orderedExpression(field, sql)} = ${orderedExpression(field, '?')}`;
+  }
+
+  private keyValue(table: ModelTable, field: ModelField, value: string) {
+    if (textKey(field)) return unpadChar(value);
+    if (integerKey(field)) {
+      if (!/^[+-]?\d{1,20}$/.test(value)) fail('構成キーの整数を確認してください。');
+      const integer = BigInt(value);
+      if (integer < -(2n ** 63n) || integer >= 2n ** 63n)
+        fail('構成キーの整数範囲を確認してください。');
+      return integer;
+    }
+    return table === this.header
+      ? boundValue(table, field.id, headerKeySqlValue(field, value))
+      : boundNativeValue(table, field.id, value);
   }
 
   private field(table: ModelTable, id: string, projection: Set<string>) {
@@ -133,6 +187,7 @@ export class HeaderTree {
 
   private lookup(db: DatabaseSync, key: RecordValues) {
     if (this.keys.some(({ id }) => key[id] == null)) return undefined;
+    registerQueryFunctions(db);
     const fixed = compileFixedWhere(
       db,
       this.header,
@@ -143,10 +198,10 @@ export class HeaderTree {
     );
     const where =
       ' WHERE ' +
-      this.keys.map(({ id }) => quote(id) + ' = ?').join(' AND ') +
+      this.keys.map((field) => this.keyPredicate(field)).join(' AND ') +
       (fixed.sql ? ' AND (' + fixed.sql + ')' : '');
     const params = this.keys
-      .map((field) => boundValue(this.header, field.id, headerKeySqlValue(field, key[field.id]!)))
+      .map((field) => this.keyValue(this.header, field, key[field.id]!))
       .concat(fixed.params);
     assertRuntimeReadFields(db, this.document, this.header, this.headerFields);
     const rows = withWorkspaceReadDependency(db, this.header, where, params, () => {
@@ -172,12 +227,14 @@ export class HeaderTree {
     ancestry: readonly string[],
     status: Node['status'],
     text?: string,
+    icon?: string,
   ): Node {
     return {
       id: randomUUID(),
       key,
       ancestry,
       status,
+      ...(icon ? { icon } : {}),
       label:
         text ||
         Object.values(key)
@@ -195,9 +252,10 @@ export class HeaderTree {
   private children(db: DatabaseSync, node: Node, direction: HeaderTreeDirection, existing: number) {
     const from = direction === 'forward' ? this.layout.upper : this.layout.child;
     const to = direction === 'forward' ? this.layout.child : this.layout.upper;
-    const where = ' WHERE ' + from.map((id) => quote(id) + ' = ?').join(' AND ');
-    const params = from.map((id, i) =>
-      boundNativeValue(this.relation, id, node.key[this.keys[i]!.id]!),
+    const fields = from.map((id) => this.relation.fields.find((field) => field.id === id)!);
+    const where = ' WHERE ' + fields.map((field) => this.keyPredicate(field)).join(' AND ');
+    const params = fields.map((field, i) =>
+      this.keyValue(this.relation, field, node.key[this.keys[i]!.id]!),
     );
     const order = this.order.map(
       ({ id, desc }) =>
@@ -236,6 +294,7 @@ export class HeaderTree {
         ancestry,
         ancestry.includes(JSON.stringify(canonical)) ? 'cycle' : 'available',
         this.nodeLabel(header, row),
+        this.icon(header),
       );
     });
   }
@@ -259,7 +318,9 @@ export class HeaderTree {
     selected: boolean,
   ) {
     const header = this.lookup(db, key);
-    const root = header && this.node(this.keyFrom(header), [], 'available', this.rootLabel(header));
+    const root =
+      header &&
+      this.node(this.keyFrom(header), [], 'available', this.rootLabel(header), this.icon(header));
     if (root) root.children = this.children(db, root, direction, 1);
     // No partial update if a query or a limit refused this branch.
     this.root = root;
@@ -331,10 +392,11 @@ export class HeaderTree {
   }
 
   view(): HeaderTreeView {
-    const project = ({ id, label, status, children }: Node): HeaderTreeNode => ({
+    const project = ({ id, label, status, children, icon }: Node): HeaderTreeNode => ({
       id,
       label,
       status,
+      ...(icon ? { icon } : {}),
       ...(children ? { children: children.map(project) } : {}),
     });
     return {

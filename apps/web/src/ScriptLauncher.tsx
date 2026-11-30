@@ -1702,6 +1702,8 @@ export function ScriptLauncher({
             <ExecutionHeaderTree
               tree={pending.dialog.tree}
               busy={busy}
+              projectId={id}
+              folder={document.attributes.ImageFileFolder ?? ''}
               navigate={(action, source) => reply(false, undefined, action, source)}
             />
           )}

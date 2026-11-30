@@ -129,6 +129,61 @@ test('compares composite primary-key values by type without rewriting timestamp 
   expect(store.legacyDataPage(id, 'ENTRIES').rows).toEqual(data.tables[0]!.rows);
 });
 
+test('compares typed composite references and preserves finite Derby floating values', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-data-typed-ref-')));
+  const bytes = Buffer.from(`<System Name="Typed">
+    <Table ID="TARGET" Name="Target"><Field ID="CODE" Type="CHAR" Size="3" Nullable="F"/><Field ID="STAMP" Type="DATETIME" Nullable="F"/><Key Type="PK" Fields="CODE;STAMP"/></Table>
+    <Table ID="ENTRY" Name="Entry"><Field ID="ID" Type="INTEGER" Nullable="F"/><Field ID="CODE" Type="VARCHAR" Size="3"/><Field ID="STAMP" Type="DATETIME"/><Field ID="SINGLE" Type="REAL"/><Field ID="WIDE" Type="DOUBLE"/><Key Type="PK" Fields="ID"/><Refer ToTable="TARGET" WithKeyFields="ENTRY.CODE;ENTRY.STAMP"/></Table>
+  </System>`);
+  const id = store.importLegacy({
+    name: 'Typed',
+    files: [{ name: 'typed.xeaf', base64: bytes.toString('base64') }],
+  }).id;
+  const data = dataFixture();
+  data.source.definitionSha256 = createHash('sha256').update(bytes).digest('hex');
+  const timestamp = '2024-02-29 12:34:56';
+  data.tables = [
+    {
+      name: 'TARGET',
+      primaryKey: ['CODE', 'STAMP'],
+      columns: [
+        { name: 'CODE', type: 'CHAR', size: 3, scale: 0, nullable: false },
+        { name: 'STAMP', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
+      ],
+      rows: [['A  ', timestamp + '.100000000']],
+    },
+    {
+      name: 'ENTRY',
+      primaryKey: ['ID'],
+      columns: [
+        { name: 'ID', type: 'INTEGER', size: 10, scale: 0, nullable: false },
+        { name: 'CODE', type: 'VARCHAR', size: 3, scale: 0, nullable: true },
+        { name: 'STAMP', type: 'TIMESTAMP', size: 29, scale: 9, nullable: true },
+        { name: 'SINGLE', type: 'REAL', size: 7, scale: 0, nullable: true },
+        { name: 'WIDE', type: 'DOUBLE', size: 15, scale: 0, nullable: true },
+      ],
+      rows: [
+        ['1', 'A', timestamp + '.1', '0.1', '-0.0'],
+        ['2', 'A', timestamp + '.100000001', null, '1.0'],
+        ['3', null, timestamp, null, null],
+      ],
+    },
+  ];
+  expect(() => store.importLegacyData(id, encodeData(data))).toThrow('型・桁数');
+  expect(store.legacyDataReport(id)).toBeNull();
+  data.tables[1]!.rows[0]![4] = '1.7976931348623157E308';
+  const { report } = store.importLegacyData(id, encodeData(data));
+  expect(report.references).toEqual([{ name: 'Entry → Target (CODE, STAMP)', missing: 1 }]);
+  expect(store.legacyDataPage(id, 'ENTRY').rows[0]).toEqual([
+    '1',
+    'A',
+    timestamp + '.1',
+    String(Math.fround(0.1)),
+    String(Number.MAX_VALUE),
+  ]);
+  expect(store.legacyDataOriginal(id).toString()).toBe(JSON.stringify(data));
+});
+
 test('refuses invalid attachments atomically after staging rows', () => {
   const { store, id, data } = setup();
   expect(() =>

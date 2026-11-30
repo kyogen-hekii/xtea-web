@@ -85,6 +85,7 @@ test('typed raw display, Unicode and business datetime survive reload; more than
     { name: 'BUSINESS_TIME', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
     { name: 'TEXT_LOB', type: 'CLOB', size: 1000, scale: 0, nullable: true },
     { name: 'BINARY_LOB', type: 'BLOB', size: 100, scale: 0, nullable: true },
+    { name: 'SINGLE_VALUE', type: 'REAL', size: 7, scale: 0, nullable: true },
   );
   table.rows = Array.from({ length: 1001 }, (_, i) => [
     String(i + 1).padStart(5, '0'),
@@ -96,6 +97,7 @@ test('typed raw display, Unicode and business datetime survive reload; more than
     '2024-03-10 02:30:00.123456789',
     i === 1000 ? 'CLOB 宝物' : null,
     i === 1000 ? 'AP8=' : null,
+    i === 1000 ? '0.1' : null,
   ]);
   data.assets = [
     {
@@ -133,6 +135,9 @@ test('typed raw display, Unicode and business datetime survive reload; more than
   ).toBeVisible();
   await expect(
     region.getByRole('cell', { name: '"2024-03-10 02:30:00.123456789"', exact: true }),
+  ).toBeVisible();
+  await expect(
+    region.getByRole('cell', { name: JSON.stringify(String(Math.fround(0.1))), exact: true }),
   ).toBeVisible();
   await reloadSettled(page);
   await page.getByRole('button', { name: '業務データ', exact: true }).click();

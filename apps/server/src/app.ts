@@ -1403,6 +1403,21 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.json({ ...state, plans });
     })
     .post(
+      '/api/projects/:id/application/plan/:documentId',
+      jsonBody(saveApplicationSchema),
+      (c) => {
+        const { revision, definition } = c.req.valid('json');
+        return c.json(
+          store.inspectUnsavedApplication(
+            c.req.param('id'),
+            revision,
+            definition,
+            c.req.param('documentId'),
+          ),
+        );
+      },
+    )
+    .post(
       '/api/projects/:id/application/schema-comparison',
       jsonBody(
         z

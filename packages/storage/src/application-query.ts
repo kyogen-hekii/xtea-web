@@ -314,7 +314,19 @@ export function compileQuery(
       }
     }
     const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(value);
-    if (operand === 'SCAN' || operand === 'GENERIC') {
+    if (
+      fn.type === 'XF100' &&
+      source.afterRead &&
+      !temporal &&
+      !fieldOption &&
+      !list &&
+      !optionTokens(filter.options).some((option) => option.startsWith('PROMPT_')) &&
+      ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(source.field.type) &&
+      (operand === 'EQ' || operand === 'NE' || operand === 'SCAN' || operand === 'GENERIC')
+    ) {
+      predicate = (sql) => `xtea_xf100_evaluated_text(${sql}, ?, '${operand}') = 1`;
+      params = [value];
+    } else if (operand === 'SCAN' || operand === 'GENERIC') {
       predicate = (sql, afterRead) =>
         !temporal && !afterRead
           ? 'xtea_upper(CAST(' +

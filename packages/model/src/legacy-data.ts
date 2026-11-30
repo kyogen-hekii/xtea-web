@@ -46,6 +46,8 @@ export const losslessDataTypes = [
   'SMALLINT',
   'INTEGER',
   'BIGINT',
+  'REAL',
+  'DOUBLE',
   'DECIMAL',
   'NUMERIC',
   'DATE',
@@ -119,7 +121,9 @@ export type LegacyDataReport = {
   source: LegacyDataExport['source'];
   verified: true;
   tables: DataTableReport[];
+  referenceComparison?: 'typed-v1';
   references: { name: string; missing: number }[];
+  unverifiedReferences?: string[];
   assets?: { path: string; size: number; sha256: string }[];
 };
 export type LegacyDataPage = {

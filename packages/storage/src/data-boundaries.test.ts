@@ -125,6 +125,8 @@ test('every lossless type survives SQLite, fresh process/timezone and original f
     SMALLINT: '-32768',
     INTEGER: '2147483647',
     BIGINT: '-9223372036854775808',
+    REAL: '1.25',
+    DOUBLE: '1e-17',
     DECIMAL: '-0.00000000000000000000',
     NUMERIC: '12345678901.12345678901234567890',
     DATE: '2024-02-29',
@@ -309,8 +311,6 @@ test('authored definitions preserve exact values, audit and revision through inv
 test('unsupported physical/opaque types remain explicit even for NULL; NULL, empty and binary errors stay distinct', () => {
   for (const type of [
     'FLOAT',
-    'REAL',
-    'DOUBLE',
     'DOUBLE PRECISION',
     'TEXT',
     'DATETIME',

@@ -444,6 +444,27 @@ test.each(['XF100', 'XF110'] as const)(
   },
 );
 
+test('XF100 evaluated plain text uses native trim and UTF-16 prefix while physical LIKE keeps wildcards', () => {
+  const f = setup('TrimmedText', (f) => {
+    f.list.filters = [
+      f.filter('project.TITLE', 'title', 'GENERIC'),
+      f.filter('project.TITLE', 'literal', 'SCAN'),
+      f.filter('LABEL', 'sql wildcard', 'SCAN'),
+    ];
+  });
+  try {
+    const parents = quote(physicalTable(f.db, f.document.id, f.header.id));
+    f.db.prepare(`UPDATE ${parents} SET TITLE=? WHERE CODE=?`).run('\tßx\r', 'A'.padEnd(8));
+    expect(f.seqs({ 0: 'ss' })).toEqual([]);
+    expect(f.seqs({ 0: 'ssx' })).toEqual([]);
+    expect(f.seqs({ 0: 'ß' })).toEqual(['1', '2', '3', '4']);
+    expect(f.seqs({ 1: 'SSX', 2: '_lph%' })).toEqual(['1']);
+    expect(f.seqs({ 1: '%' })).toEqual([]);
+  } finally {
+    f.db.close();
+  }
+});
+
 describe.each(['XF100', 'XF110'] as const)('%s additional filter contract', (type) => {
   test('evaluated text equality folds case and treats initialized NULL as quoted empty', () => {
     const f = setup('TEXTS', (f) => {

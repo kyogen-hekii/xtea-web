@@ -108,6 +108,7 @@ export function ApplicationStudio({
     revision: number;
     documentId: string;
     planToken: string;
+    unsaved?: true;
     changes: Change[];
     definitionChanges: { path: string; before: string; after: string }[];
     blockingIssues: Pick<DefinitionIssue, 'target' | 'message' | 'code'>[];
@@ -370,8 +371,32 @@ export function ApplicationStudio({
       }
     }
   }
+  async function inspectUnsaved() {
+    if (!editorDocument || !draft || !state || busy || plan || pendingWrite.current) return;
+    const epoch = projectEpoch.current;
+    pendingWrite.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const inspected = await readResponse(
+        await route.plan[':documentId'].$post({
+          param: { ...param, documentId: editorDocument.id },
+          json: { revision: state.revision, definition: draft },
+        }),
+      );
+      if (projectEpoch.current === epoch)
+        setPlan({ ...inspected, unsaved: true, planToken: '', definitionChanges: [] });
+    } catch (error) {
+      if (projectEpoch.current === epoch) setError(errorMessage(error));
+    } finally {
+      if (projectEpoch.current === epoch) {
+        pendingWrite.current = false;
+        setBusy(false);
+      }
+    }
+  }
   async function apply() {
-    if (!document || !state || !plan || pendingWrite.current) return;
+    if (!document || !state || !plan || plan.unsaved || pendingWrite.current) return;
     const epoch = projectEpoch.current;
     pendingWrite.current = true;
     setLaunching(true);
@@ -881,6 +906,13 @@ export function ApplicationStudio({
               disabled={busy || !!plan}
               onChange={update}
             />
+            <button
+              className="button secondary"
+              disabled={busy || !!plan || !dirty}
+              onClick={() => void inspectUnsaved()}
+            >
+              未保存の変更をDBと照合
+            </button>
             <DefinitionEditor
               key={`${project.id}:${editorDocument.id}`}
               document={editorDocument}
@@ -928,8 +960,14 @@ export function ApplicationStudio({
         />
       )}
       {plan && (
-        <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>
-          {plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
+        <Modal
+          title={plan.unsaved ? '未保存の変更とDBの照合' : '実行への適用内容'}
+          busy={busy}
+          onClose={() => setPlan(undefined)}
+        >
+          {plan.unsaved ? (
+            <p>現在のDBでの検査結果です。設計もDBも保存・適用していません。</p>
+          ) : plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
             <p>
               保存版 {plan.revision}{' '}
               の固定検索条件にエラーがあります。DB構造・全値の検査や変更は行っていません。編集に戻って修正してください。
@@ -998,7 +1036,7 @@ export function ApplicationStudio({
               </div>
             ))}
           </div>
-          {plan.changes.some((change) => change.destructive) && (
+          {!plan.unsaved && plan.changes.some((change) => change.destructive) && (
             <label>
               <input
                 type="checkbox"
@@ -1013,20 +1051,22 @@ export function ApplicationStudio({
             <button className="button secondary" disabled={busy} onClick={() => setPlan(undefined)}>
               閉じる
             </button>
-            <button
-              className="button primary"
-              disabled={
-                busy ||
-                plan.blockingIssues.length > 0 ||
-                plan.changes.some((change) => change.errors.length > 0) ||
-                (plan.changes.some((change) => change.destructive) && !confirmDestructive)
-              }
-              onClick={() => {
-                void apply();
-              }}
-            >
-              {busy ? '適用しています…' : 'バックアップして適用'}
-            </button>
+            {!plan.unsaved && (
+              <button
+                className="button primary"
+                disabled={
+                  busy ||
+                  plan.blockingIssues.length > 0 ||
+                  plan.changes.some((change) => change.errors.length > 0) ||
+                  (plan.changes.some((change) => change.destructive) && !confirmDestructive)
+                }
+                onClick={() => {
+                  void apply();
+                }}
+              >
+                {busy ? '適用しています…' : 'バックアップして適用'}
+              </button>
+            )}
           </div>
         </Modal>
       )}

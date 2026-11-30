@@ -148,6 +148,7 @@ import {
   applicationPlanToken,
   applicationDefinitionDifferences,
   applicationPublicationIssues,
+  inspectUnsavedApplication,
   activeApplication,
   migrateDetailDefinitions,
 } from './application-store';
@@ -1743,6 +1744,16 @@ export class ProjectStore {
         );
       },
       options.owner,
+    );
+  }
+  inspectUnsavedApplication(
+    id: string,
+    revision: number,
+    definition: ApplicationDefinition,
+    documentId: string,
+  ) {
+    return this.withApplication(id, (db, initial) =>
+      inspectUnsavedApplication(db, initial, revision, definition, documentId),
     );
   }
   inspectEditorSchema(id: string, documentId: string, revision: number) {

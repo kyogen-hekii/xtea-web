@@ -9,6 +9,7 @@ import {
   primaryKey,
   recordInput,
   setTableFieldOption,
+  sqliteFieldTypeAlias,
   tableFieldOptionArguments,
   tableFieldOptionFlags,
   tableFieldOptionsBalanced,
@@ -44,6 +45,10 @@ export function TableSchemaEditor({
         ...tableFieldOptionWarnings(table, field),
       ].filter(Boolean)
     : [];
+  const mappedType =
+    field && !field.domainId && applicationTypeProblem(field)
+      ? sqliteFieldTypeAlias(field.type)
+      : undefined;
   const companions = field ? byteaTypeFields(table, field) : [];
   const isKey = field !== undefined && primaryKey(table).includes(field.id);
   const hasDb = !!table.attributes.DB;
@@ -64,7 +69,7 @@ export function TableSchemaEditor({
     <fieldset className="field-definition-body" disabled={busy}>
       <legend>テーブル・項目の属性</legend>
       <p className="muted">
-        DB実体と既存値の照合結果は、保存後に「実行への適用内容」で確認できます。
+        DB実体と既存値は「未保存の変更をDBと照合」または保存後の適用画面で確認できます。
       </p>
       {hasDb && (
         <label>
@@ -125,6 +130,15 @@ export function TableSchemaEditor({
               ))}
             </select>
           </label>
+          {mappedType && (
+            <button
+              type="button"
+              className="button secondary small"
+              onClick={() => replace(fieldWithDefinitionDimensions(field, { type: mappedType }))}
+            >
+              {mappedType} に変換（桁数・制約を維持）
+            </button>
+          )}
           <div className="two-inputs">
             {(['size', 'scale'] as const).map((dimension) => (
               <label key={dimension}>

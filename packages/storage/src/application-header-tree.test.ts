@@ -17,6 +17,14 @@ function dialog(state: ExecutionState) {
 for (const nested of [false, true]) {
   test(`XF300 composition follows both directions and keeps path-local cycles (${nested ? 'script child' : 'direct'})`, async () => {
     const f = headerTreeFixture(nested ? 'ChildParts' : 'DirectParts');
+    Object.assign(f.header.attributes, {
+      StructureNodeDefaultIcon: 'default.png',
+      StructureNodeIconsFieldID: 'CODE',
+      StructureNodeIconsFieldValues: "'B';'D'",
+      StructureNodeIcons: 'part.gif;assembly.png',
+    });
+    f.edge.fields.find((field) => field.id === 'UY')!.type = 'BIGINT';
+    f.edge.fields.find((field) => field.id === 'DC')!.type = 'VARCHAR';
     const dir = mkdtempSync(join(tmpdir(), 'xtea-tree-'));
     const store = new ProjectStore(dir);
     try {
@@ -62,6 +70,12 @@ for (const nested of [false, true]) {
         ['部品B: AB', 'available'],
       ]);
       const [missing, c, b] = initial.root.children!;
+      expect([initial.root.icon, missing!.icon, c!.icon, b!.icon]).toEqual([
+        'default.png',
+        undefined,
+        'default.png',
+        'part.gif',
+      ]);
       expect(() => act(state, 'headerTreeSelect', missing!.id)).toThrow('構成ノード');
       expect(() => act(state, 'headerTreeExpand', randomUUID())).toThrow('構成ノード');
       expect(store.executionState(id, state.id, 'owner').pending?.stepId).toBe(
@@ -82,7 +96,7 @@ for (const nested of [false, true]) {
       expect(dialog(state).page?.records.map(({ key }) => key.OWNER)).toEqual(['D']);
       expect(dialog(store.executionState(id, state.id, 'owner')).tree?.selected).toBe(d2.id);
       state = await act(state, 'headerTreeDirection', 'reverse');
-      expect(dialog(state).root.label).toBe('起点: 部品D');
+      expect(dialog(state).root).toMatchObject({ label: '起点: 部品D', icon: 'assembly.png' });
       expect(dialog(state).root.children?.map(({ label }) => label)).toEqual([
         '部品C: CD',
         '部品B: BD',

@@ -10,6 +10,34 @@ import {
   LegacyXmlLimitError,
 } from './index';
 
+test('projects PDF Menu/Option@Name and writes edited captions back through the source spelling', () => {
+  const input = (xml: string) => ({
+    name: 'Menu dialect',
+    files: [{ name: 'menu.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const xml = `<System Name="Menu dialect"><Subsystem ID="S" Name="Functions"/><Function Type="XF000" ID="A" SubsystemID="S" Name="Action" Script="// script"/><Menu ID="M" Name="Run"><Option Index="0" FunctionID="A" Name="PDF" Future="keep"/><Option Index="1" FunctionID="A" Name="both" OptionName="Java"/></Menu></System>`;
+  const project = (value: string) => {
+    const { bundle, sources } = importLegacyFiles(input(value));
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ tree, document }) => [document.id, tree])),
+    ).documents[0]!;
+  };
+  const doc = project(xml);
+  expect(doc.menus[0]!.options!.map(({ optionName }) => optionName)).toEqual(['PDF', 'Java']);
+  doc.menus[0]!.options![0]!.optionName = 'Edited PDF';
+  doc.menus[0]!.options![1]!.optionName = 'Edited Java';
+  const exported = Buffer.from(exportLegacyDocument(doc)).toString('utf8');
+  const [pdf, java] = parseXml(exported).children.find(({ name }) => name === 'Menu')!.children;
+  expect(pdf!.attributes).toMatchObject({ Name: 'Edited PDF', Future: 'keep' });
+  expect(pdf!.attributes).not.toHaveProperty('OptionName');
+  expect(java!.attributes).toMatchObject({ Name: 'both', OptionName: 'Edited Java' });
+  expect(project(exported).menus[0]!.options!.map(({ optionName }) => optionName)).toEqual([
+    'Edited PDF',
+    'Edited Java',
+  ]);
+});
+
 test.each(['nodes', 'depth'] as const)(
   'XML %s quota keeps the original bound/base error and exposes typed host provenance',
   (kind) => {

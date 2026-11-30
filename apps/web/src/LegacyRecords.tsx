@@ -263,7 +263,14 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
                 </li>
               ))}
             </ul>
-            {report.references.length === 0 && (
+            {Boolean(report.unverifiedReferences?.length) && (
+              <ul aria-label="未照合の参照関係">
+                {report.unverifiedReferences?.map((reason, i) => (
+                  <li key={i}>{reason}</li>
+                ))}
+              </ul>
+            )}
+            {report.references.length === 0 && !report.unverifiedReferences?.length && (
               <p>この定義に対応する参照関係の検査はありません。</p>
             )}
             <p>取り込み日時：{new Date(report.importedAt).toLocaleString('ja-JP')}</p>

@@ -101,7 +101,13 @@ export function overlayMenus(document: ModelDocument, root: XmlNode) {
       };
       if (entry.index !== undefined) option.attributes.Index = entry.index;
       else if (!Object.hasOwn(entry.attributes ?? {}, 'Index')) delete option.attributes.Index;
-      if (entry.optionName !== undefined) option.attributes.OptionName = entry.optionName;
+      const captionSlot =
+        source &&
+        Object.hasOwn(source.attributes, 'Name') &&
+        !Object.hasOwn(source.attributes, 'OptionName')
+          ? 'Name'
+          : 'OptionName';
+      if (entry.optionName !== undefined) option.attributes[captionSlot] = entry.optionName;
       else if (!Object.hasOwn(entry.attributes ?? {}, 'OptionName'))
         delete option.attributes.OptionName;
       return option;
