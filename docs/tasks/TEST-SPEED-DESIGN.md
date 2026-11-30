@@ -1,6 +1,6 @@
 # TEST-SPEED-DESIGN — preserve evidence, remove repeated work
 
-Status: **Phase 1 pilot implemented** on `task/test-speed-1130`; see §7 for changes and measurements. Historical design below starts at `760efd7e`. No timeouts, workloads, gate selection, or `mise.toml` changed; no browser/full gate executed. The **60-minute Windows full** and **70–75-minute sequential** design targets are still conditional, not validated by this pilot.
+Status: **Phase 2 available as an opt-in** on `task/test-speed-1130`; see §7 for Phase 1 measurements and §8 for overlap limits and validation. Historical design below starts at `760efd7e`. No timeouts, workloads, gate selection, or `mise.toml` changed; no browser/full gate executed. The **60-minute Windows full** and **70–75-minute sequential** design targets are still conditional, not validated by this pilot.
 
 ## 1. Evidence and reproduction
 
@@ -264,3 +264,14 @@ Run unit profiling with `XTEA_TEST_TIMINGS=1` on direct `vp test run` commands. 
 | Vitest sequencing / distribution inputs | Three-file candidate run **446/446**; corrected scalar run under the final sequencer; `node --test tools/gate-distribution.test.mjs` **109/109**. Cold replay preserved the identical set; `npm run check` (0 errors, 20 warnings) and `git diff --check` passed | Authoritative full performance and cold-start resource headroom; no claim that long-first reduced elapsed time |
 
 Artifacts: `.scratch/speed-analysis/phase1-{after,template,distribution,check}.log`, `phase1-summary.json`, and disposable `phase1-micro.{ts,json}`. Checks here are self-verification only, not independent review or a gate verdict. No full, focused, or Playwright run and no push. Before a broader rollout, profile the eligible setup count and verify browser timing on an authorized integration checkpoint; do not extrapolate these deltas to the 60-minute target.
+
+## 8. Phase 2 implementation and validation
+
+`--full --overlap` is Windows-only and opt-in. `--full` alone stays sequential. The policy and operator checklist are in [docs/gate.md](../gate.md#experimental-windows-full-gate-overlap). No full-load timings, default adoption, or achieved 60-minute gate are claimed.
+
+| Changed surface | Existing consumer / evidence | Pending |
+| --- | --- | --- |
+| Shared heavy slot (`50411685`, wired in `7157ec7a`) | All tiers use the same slot. `tools/gate-slots.test.mjs` checks wait/release, stale-lock refusal and rejection of nested ownership; the real Windows grandchild test checks drain before unlock | Older checkouts may still use a second slot; keep all other gates idle |
+| Full scheduling and Windows supervisor (`7157ec7a`) | `tools/gate-overlap.test.mjs`: unchanged preflight barrier, canonical stage order, fail-closed result accounting, unit/exclusive barrier, cancellation, native process-tree/argv/commit-limit checks. `tools/gate-browser-phases.test.mjs`: only ordinary worker count changes; inventory and one-worker backup remain exact. `tools/gate.test.mjs`: sequential/quick/docs behavior and unit evidence checks | Actual Chromium/server behavior inside Windows Jobs, 3+3 worker contention and host paging |
+
+Self-verification: **263/263** `tools/gate*.test.mjs` checks on Windows Node 24.19.0; `npm run check` passed (zero errors; 20 existing warnings). Logs: `.scratch/speed-analysis/phase2-{tooling,check}.log`. No browser or full gate was run. This is not independent review or integration evidence. Run one authorized full on the clean Windows integration tip, inspect the exact reports and resource/timing logs, and keep opt-in until both safety and elapsed-time benefit are established.
