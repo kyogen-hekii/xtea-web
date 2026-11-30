@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import {
   executionActivityScope,
   progressControl,
+  yieldActivityProgress,
   recordActivityLine,
   type ExecutionActivity,
 } from './execution-activity';
@@ -7144,6 +7145,7 @@ export class BorrowedXf000Execution {
               case 'progressIncrement':
               case 'progressEnd':
                 progressControl(activity, input);
+                await yieldActivityProgress(activity);
                 break;
               case 'call':
               case 'sessionCall':
@@ -13790,8 +13792,10 @@ export class ScriptExecution {
             // XF000.commit delegates unconditionally (538–543), even after
             // cancellation and on later ticks. Only uncommitted work is rolled back.
             result = null;
-          } else if (progressControl(activity, input)) result = null;
-          else {
+          } else if (progressControl(activity, input)) {
+            await yieldActivityProgress(activity);
+            result = null;
+          } else {
             recordActivityLine(activity, input.action, input.args);
             result = await this.control(input, depth, functionId);
           }

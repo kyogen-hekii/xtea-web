@@ -42,7 +42,11 @@ test('restores progress and lets the owner inspect the settled log and change re
     await route.fulfill({ response });
   });
   try {
+    const polled = page.waitForResponse(
+      (response) => response.url().includes('/progress/request/') && response.ok(),
+    );
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    expect(await (await polled).json()).toMatchObject({ progress: [{ value: 1, max: 3 }] });
     await expect(page.locator('progress')).toHaveAttribute('value', '1');
   } finally {
     send();
@@ -62,6 +66,10 @@ test('restores progress and lets the owner inspect the settled log and change re
   await frame.locator('summary').click();
   await expect(frame.getByText('状態: 置換後', { exact: true })).toBeVisible();
   await expect(frame.getByText('置換前')).toHaveCount(0);
+  await frame.getByRole('button', { name: 'この実行の定義版を確認' }).click();
+  await expect(panel.getByRole('region', { name: '履歴の定義' })).toContainText('定義版 1');
+  await panel.getByRole('button', { name: '移行済み履歴を表示' }).click();
+  await expect(panel.getByText('移行済み履歴はありません。')).toBeVisible();
   await panel.getByRole('button', { name: '旧制御表の履歴を表示', exact: true }).click();
   await expect(panel.getByText('適用済み定義に旧制御表の設定はありません。')).toBeVisible();
   await panel.getByLabel('履歴の保持日数').fill('14');
@@ -98,7 +106,7 @@ test('owner can download a settled PDF from operational history', async ({ page 
   await panel.getByRole('button', { name: '実行履歴を表示', exact: true }).click();
   const download = page.waitForEvent('download');
   await panel
-    .getByRole('list', { name: '保持済みPDF' })
+    .getByRole('list', { name: '保持済み出力' })
     .getByRole('button', { name: /^report-.*\.pdf$/ })
     .click();
   expect((await download).suggestedFilename()).toMatch(/^report-.*\.pdf$/);

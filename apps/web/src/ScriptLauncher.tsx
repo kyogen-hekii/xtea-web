@@ -280,9 +280,7 @@ export function ScriptLauncher({
       throw Error('前の処理の終了を確認できませんでした。');
   }
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
-    if (!startGuard) {
-      // Owner path is the pre-CP2C2a request: no reservation, response-shape
-      // validation, acknowledgement or changed error classification.
+    const watchProgress = (transport: typeof fetch) => {
       const startId =
         path.endsWith('/start') &&
         body &&
@@ -299,11 +297,11 @@ export function ScriptLauncher({
           : undefined;
       const controller = new AbortController();
       let wake: ReturnType<typeof setTimeout> | undefined;
-      if (activityPath && renderScope.role !== 'runtime') {
+      if (activityPath) {
         const poll = async () => {
           if (!mounted.current || controller.signal.aborted) return;
           try {
-            const response = await runtimeFetch(base + '/progress/' + activityPath, {
+            const response = await transport(base + '/progress/' + activityPath, {
               signal: controller.signal,
             });
             if (response.ok) {
@@ -318,15 +316,20 @@ export function ScriptLauncher({
         };
         wake = setTimeout(() => void poll(), 350);
       }
-      const response = await runtimeFetch(base + path, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }).finally(() => {
+      return () => {
         controller.abort();
         clearTimeout(wake);
         if (activityPath && mounted.current) setLiveProgress(undefined);
-      });
+      };
+    };
+    if (!startGuard) {
+      // Owner commands retain their original replay/response semantics.
+      const stop = watchProgress(fetcher);
+      const response = await fetcher(base + path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }).finally(stop);
       const data = await response.json();
       if (!response.ok) {
         if (checkpointRunResponse(response.status, data, path, current.current)) return data;
@@ -357,6 +360,7 @@ export function ScriptLauncher({
       body && typeof body === 'object' && 'requestId' in body ? body.requestId : undefined;
     let previous: string | null = null;
     let definitelyNotDispatched = false;
+    let stopProgress: (() => void) | undefined;
     try {
       if (attempt) {
         if (!retirement) throw Error('前の処理を安全に終了できません。');
@@ -371,6 +375,7 @@ export function ScriptLauncher({
         }
         attempt.dispatched = true;
       }
+      stopProgress = watchProgress(fetcher);
       const operation = fetcher(base + path, {
         method,
         headers: { 'Content-Type': 'application/json' },
@@ -447,6 +452,7 @@ export function ScriptLauncher({
       }
       throw error;
     } finally {
+      stopProgress?.();
       if (attempt) {
         if (startAttempt.current === attempt) startAttempt.current = undefined;
         finish?.();

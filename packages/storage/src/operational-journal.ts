@@ -15,14 +15,47 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import type { ActivityRecord, OperationalPolicy, RetainedDownload } from '@xtea/model';
 import { StorageError } from './errors';
+import type { legacySessionHistory } from './legacy-session-history';
+type LegacySnapshot = {
+  revision: number;
+  document: string;
+  tables: ReturnType<typeof legacySessionHistory>;
+};
 
 const segmentPattern = /^\d{13}-[0-9a-f-]{36}\.jsonl$/;
 const day = 86_400_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const output = /^\d{13}-[0-9a-f-]{36}-[0-9a-f-]{36}\.pdf\.retained$/;
+const output = /^\d{13}-[0-9a-f-]{36}-[0-9a-f-]{36}\.(pdf|xlsx)\.retained$/;
+const stagingPattern = /^\.stage-(\d{1,10})-[0-9a-f-]{36}$/;
+const stagingFile = (dir: string) => join(dir, `.stage-${process.pid}-${randomUUID()}`);
+
+export function retainedOutputMime(name: string) {
+  return /\.xlsx$/i.test(name)
+    ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    : 'application/pdf';
+}
+
+/** Desktop LoggingSize is approximated by a portable byte bound, not an external path. */
+export function operationalSegmentKiB(policy: OperationalPolicy, native?: string) {
+  const threshold = Number(native);
+  return native && /^\d+$/.test(native.trim()) && Number.isSafeInteger(threshold) && threshold > 0
+    ? Math.min(policy.segmentKiB, Math.max(8, Math.ceil(threshold / 1024)))
+    : policy.segmentKiB;
+}
+
+function writerGone(pid: number) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 2147483647 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
 const fileLimit = 8 * 1024 * 1024;
 const metadataLimit = 2048;
 const defaults: OperationalPolicy = { logDays: 30, segmentKiB: 256, outputSeconds: 600 };
+export type RuntimeOutputBinding = { functionId: string; definitionTag: string; revision: number };
 export function checkOperationalPolicy(input: unknown): OperationalPolicy {
   const { logDays, segmentKiB, outputSeconds } = (input ?? {}) as Partial<OperationalPolicy>;
   if (
@@ -84,6 +117,45 @@ export class OperationalJournal {
     }
   }
 
+  legacySnapshot(): LegacySnapshot | undefined {
+    const dir = this.#directory(false);
+    if (!dir) return;
+    try {
+      const target = join(dir, 'legacy-history.json');
+      const stat = lstatSync(target);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 512 * 1024)
+        throw new StorageError('移行済み履歴の保存先を確認してください。', 409);
+      const { version, project, snapshot } = JSON.parse(readFileSync(target, 'utf8'));
+      if (version !== 1 || project !== this.project || !Array.isArray(snapshot?.tables))
+        throw new StorageError('移行済み履歴の保存形式が不正です。', 409);
+      return snapshot as LegacySnapshot;
+    } catch (error) {
+      if (!absent(error)) throw error;
+    }
+  }
+
+  saveLegacySnapshot(snapshot: LegacySnapshot) {
+    const previous = this.legacySnapshot();
+    if (previous) {
+      if (JSON.stringify(previous) === JSON.stringify(snapshot)) return previous;
+      throw new StorageError('移行済み履歴があります。元のスナップショットを保持しました。', 409);
+    }
+    const text = JSON.stringify({ version: 1, project: this.project, snapshot });
+    if (Buffer.byteLength(text) > 512 * 1024)
+      throw new StorageError('旧履歴の移行サイズが上限を超えました。', 422);
+    const dir = this.#directory(true)!;
+    const temp = stagingFile(dir);
+    writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
+    try {
+      // Synchronous under the server's single-owner data-root lane.
+      renameSync(temp, join(dir, 'legacy-history.json'));
+    } catch (error) {
+      unlinkSync(temp);
+      throw error;
+    }
+    return snapshot;
+  }
+
   policy(): OperationalPolicy {
     const dir = this.#directory(false);
     if (!dir) return { ...defaults };
@@ -106,7 +178,7 @@ export class OperationalJournal {
     // name is never considered history or an output by the retention sweeper.
     const file = join(dir, 'policy.json');
     this.policy();
-    const tmp = join(dir, randomUUID() + '.policy.tmp');
+    const tmp = stagingFile(dir);
     writeFileSync(tmp, JSON.stringify(policy), { flag: 'wx', mode: 0o600 });
     try {
       renameSync(tmp, file);
@@ -117,20 +189,27 @@ export class OperationalJournal {
     return policy;
   }
 
-  append(row: ActivityRecord, segmentKiB: number) {
+  append(row: ActivityRecord, segmentKiB: number, recoverySegment?: string) {
     const dir = this.#directory(true)!;
     const { lines, ...metadata } = row;
     const limit = segmentKiB * 1024;
     let part = 0;
     const encode = (lines?: ActivityRecord['lines']) =>
-      JSON.stringify({ v: 1, project: this.project, part, ...metadata, lines }) + '\n';
+      JSON.stringify({
+        v: 1,
+        project: this.project,
+        writerPid: process.pid,
+        part,
+        ...metadata,
+        lines,
+      }) + '\n';
     const seal = (text: string) => {
       if (Buffer.byteLength(text) > limit)
         throw new StorageError('履歴の分割サイズを超えました。', 422);
-      const name = `${String(this.now()).padStart(13, '0')}-${randomUUID()}.jsonl`;
-      // Publish only sealed segments. A crashed writer's staging file is
-      // not eligible for sweeping (another process may still own it).
-      const temp = join(dir, name + '.staging');
+      const name =
+        recoverySegment ?? `${String(this.now()).padStart(13, '0')}-${randomUUID()}.jsonl`;
+      // Staged names are never read as history and carry the writer PID.
+      const temp = stagingFile(dir);
       writeFileSync(temp, text, { flag: 'wx', mode: 0o600 });
       try {
         renameSync(temp, join(dir, name));
@@ -162,6 +241,7 @@ export class OperationalJournal {
         v?: number;
         project?: string;
         part?: number;
+        writerPid?: number;
       };
       if (
         row?.v !== 1 ||
@@ -192,20 +272,29 @@ export class OperationalJournal {
       entries: dir
         ? page.flatMap((name) => {
             const record = this.#read(dir, name);
-            return record ? [{ segment: name, record }] : [];
+            if (!record) return [];
+            const { writerPid: _writer, ...visible } = record;
+            return [{ segment: name, record: visible }];
           })
         : [],
       next: names.length > page.length ? page.at(-1) : undefined,
     };
   }
 
-  // Seal one private file containing a bounded metadata header and the exact PDF bytes.
-  retainPdf(owner: string, info: RetainedDownload, bytes: Uint8Array) {
+  // Seal one private file containing a bounded metadata header and exact output bytes.
+  retainOutput(
+    owner: string,
+    info: RetainedDownload,
+    bytes: Uint8Array,
+    binding?: RuntimeOutputBinding,
+  ) {
+    if (this.downloads(owner, { run: info.run, output: info.output }, !!binding).length) return;
+    const extension = /\.xlsx$/i.test(info.name) ? 'xlsx' : 'pdf';
     if (
       !uuid.test(info.run) ||
       !uuid.test(info.output) ||
       bytes.length > fileLimit ||
-      !/^[a-zA-Z0-9_.-]{1,160}\.pdf$/i.test(info.name)
+      !/^[a-zA-Z0-9_.-]{1,160}\.(pdf|xlsx)$/i.test(info.name)
     )
       throw new StorageError('出力を保存できません。', 422);
     const dir = this.#directory(true)!;
@@ -216,11 +305,11 @@ export class OperationalJournal {
       stats.reduce((size, row) => size + row.size, bytes.length) > 32 * 1024 * 1024
     )
       throw new StorageError('ダウンロード保持容量を超えました。', 422);
-    const path = join(dir, `${info.expiresAt}-${info.run}-${info.output}.pdf.retained`);
-    const header = JSON.stringify({ ...info, owner, project: this.project }) + '\n';
+    const path = join(dir, `${info.expiresAt}-${info.run}-${info.output}.${extension}.retained`);
+    const header = JSON.stringify({ ...info, owner, project: this.project, binding }) + '\n';
     if (Buffer.byteLength(header) >= metadataLimit)
       throw new Error('Invalid output metadata length.');
-    const staged = join(dir, randomUUID() + '.output-staging');
+    const staged = stagingFile(dir);
     writeFileSync(staged, Buffer.concat([Buffer.from(header), bytes]), { flag: 'wx', mode: 0o600 });
     try {
       renameSync(staged, path);
@@ -258,13 +347,16 @@ export class OperationalJournal {
     }
   }
 
-  downloads(owner: string, target?: { run: string; output: string }) {
+  downloads(owner: string, target?: { run: string; output: string }, runtime = false) {
     const dir = this.#directory(false);
     if (!dir) return [];
     this.sweepDownloads(dir);
-    const matches = target ? `-${target.run}-${target.output}.pdf.retained` : undefined;
+    const matches = target ? `-${target.run}-${target.output}.` : undefined;
     return this.#downloadFiles(dir)
-      .filter((file) => file.expiresAt > this.now() && (!matches || file.name.endsWith(matches)))
+      .filter(
+        (file) =>
+          file.expiresAt > this.now() && (!matches || file.name.slice(13).startsWith(matches)),
+      )
       .flatMap((file) => {
         try {
           const contents = target
@@ -283,15 +375,22 @@ export class OperationalJournal {
           const meta = JSON.parse(contents.subarray(0, split).toString()) as RetainedDownload & {
             owner: string;
             project: string;
+            binding?: RuntimeOutputBinding;
           };
-          const { run, output, name, expiresAt } = meta;
+          const { run, output, name, expiresAt, binding } = meta;
           if (
             meta.owner !== owner ||
             meta.project !== this.project ||
+            runtime !== (binding !== undefined) ||
+            (binding &&
+              (typeof binding.functionId !== 'string' ||
+                !Number.isSafeInteger(binding.revision) ||
+                !/^[0-9a-f]{64}$/.test(binding.definitionTag))) ||
             !uuid.test(run) ||
             !uuid.test(output) ||
-            !/^[a-zA-Z0-9_.-]{1,160}\.pdf$/i.test(name) ||
-            file.name !== `${expiresAt}-${run}-${output}.pdf.retained`
+            !/^[a-zA-Z0-9_.-]{1,160}\.(pdf|xlsx)$/i.test(name) ||
+            file.name !==
+              `${expiresAt}-${run}-${output}.${name.split('.').at(-1)!.toLowerCase()}.retained`
           )
             return [];
           return [
@@ -300,6 +399,7 @@ export class OperationalJournal {
               output,
               name,
               expiresAt,
+              binding,
               bytes: target ? contents.subarray(split + 1) : undefined,
             },
           ];
@@ -310,12 +410,58 @@ export class OperationalJournal {
       });
   }
 
+  /** No replay and no inference of rollback: already committed writes may remain. */
+  recoverInterrupted() {
+    const dir = this.#directory(false);
+    if (!dir) return;
+    const starts = new Map<string, { record: ActivityRecord; name: string; writerPid: number }>();
+    const finished = new Set<string>();
+    for (const name of readdirSync(dir)) {
+      if (!segmentPattern.test(name)) continue;
+      const record = this.#read(dir, name);
+      if (!record || record.frameId || record.sessionEvent || !uuid.test(record.executionId))
+        continue;
+      if (record.endedAt) finished.add(record.executionId);
+      else if (record.outcome === 'running' && record.writerPid) {
+        const { writerPid, part: _part, ...row } = record;
+        starts.set(row.executionId, { name, record: row, writerPid });
+      }
+    }
+    const { segmentKiB } = this.policy();
+    for (const [id, { record, name, writerPid }] of starts) {
+      if (finished.has(id) || !writerGone(writerPid)) continue;
+      // Stable segment ID makes reconciliation idempotent even across readers.
+      this.append(
+        {
+          ...record,
+          outcome: 'interrupted',
+          endedAt: new Date(this.now()).toISOString(),
+          error: '実行プロセスが停止しました。確定済みの変更は保存データで確認してください。',
+        },
+        segmentKiB,
+        `${name.slice(0, 13)}-${id}.jsonl`,
+      );
+    }
+  }
+
   sweep() {
     const dir = this.#directory(false);
     if (!dir) return;
     this.sweepDownloads(dir);
     const before = this.now() - this.policy().logDays * day;
     for (const name of readdirSync(dir)) {
+      const staging = stagingPattern.exec(name);
+      if (staging && writerGone(Number(staging[1]))) {
+        const path = join(dir, name);
+        try {
+          const stat = lstatSync(path);
+          if (stat.isFile() && stat.nlink === 1 && stat.mtimeMs < this.now() - day)
+            unlinkSync(path);
+        } catch (error) {
+          if (!absent(error)) throw error;
+        }
+        continue;
+      }
       if (
         !segmentPattern.test(name) ||
         Number(name.slice(0, 13)) >= before ||

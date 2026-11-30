@@ -5,9 +5,11 @@ export type ActivityOutcome =
   | 'cancelled'
   | 'failed'
   | 'rejected'
-  | 'unsupported';
+  | 'unsupported'
+  | 'interrupted';
 export type ActivityRecord = {
   sessionEvent?: 'ACT' | 'END' | 'ERR' | 'START_FAILED';
+  phase?: 'direct' | 'login-start' | 'login-end' | 'admission';
   timerTick?: true;
   actor: string;
   sessionId: string;

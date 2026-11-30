@@ -61,6 +61,7 @@ type Registration = {
       session: RuntimeSession,
       owner: import('./application-transaction-coordinator').TransactionOwner,
     ) => void;
+    prepareForcedClose: (session: RuntimeSession) => void;
     close: () => void;
   };
   endConflict?: {

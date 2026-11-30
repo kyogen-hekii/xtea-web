@@ -341,6 +341,25 @@ test('XF110 invalid null return code is rejected before the close observer runs'
   expect(f.login.hasErrorJudgment).toBe(false);
 });
 
+test('forced close uses the retained ERR scope once, with projected identity and no external authority', () => {
+  const f = setup(
+    'ForcedClose',
+    false,
+    `
+    if (session.status === 'ACT') { var binding = session.sessionID; }
+    else {
+      if (session.status !== 'ERR' || binding !== session.sessionID) throw Error('bad close scope');
+      session.setAttribute('closeUser', session.getUserAttribute('Name'));
+      try { session.createTableOperator('Select', '${'ForcedClose'}'); } catch (_) {}
+    }
+  `,
+  );
+  f.session.user = { ID: 'operator', Name: 'Operator' };
+  expect(f.login.forceClose()).toMatchObject({ status: 'ERR', diagnostic: expect.any(String) });
+  expect(f.session.attributes.closeUser).toBe('Operator');
+  expect(f.login.forceClose()).toBeUndefined();
+});
+
 test('conflicted explicit end and forced discard do not run closing LoginScript', async () => {
   const f = setup('LoginDiscard');
   const conflict = await f.login.explicitEnd(() => ({

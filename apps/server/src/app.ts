@@ -841,6 +841,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     }
     if (tab && tabPage && z.uuid().safeParse(tabPage).success)
       store.observeTabPage(runtimeClient, tabPage);
+    if (!tab) store.observeUnlabelledClient(runtimeClient);
     if (store.sessionWorkspaceRootsEnabled && !sessionEnd) {
       const guard = () => store.assertSessionNotEnding(c.req.param('id'), runtimeClient);
       guard();
@@ -1681,15 +1682,20 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     .get('/api/projects/:id/execute/progress/:by/:token', (c) => {
       const by = c.req.param('by');
       const token = c.req.param('token');
-      if (
-        (by !== 'request' && by !== 'run') ||
-        !z.uuid().safeParse(token).success ||
-        c.get('principal').role !== 'owner'
-      )
+      if ((by !== 'request' && by !== 'run') || !z.uuid().safeParse(token).success)
         throw new StorageError('実行中の処理が見つかりません。', 404);
-      return c.json(
-        store.ownerExecutionProgress(c.req.param('id'), token, by, c.get('runtimeClient')),
-      );
+      const project = c.req.param('id');
+      const client = c.get('runtimeClient');
+      const principal = c.get('principal');
+      const run = by === 'run' ? token : store.executionRunForRequest(project, token, client);
+      c.header('Cache-Control', 'no-store');
+      return c.json({
+        progress: !run
+          ? []
+          : principal.role === 'runtime'
+            ? runtimePresentation.progress(principal, project, client, run)
+            : store.executionProgress(project, run, client),
+      });
     })
     .get('/api/projects/:id/execute', (c) => {
       // The raw owner definition/session must never become a runtime DTO.
@@ -2004,8 +2010,22 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
         c.header('Cache-Control', 'no-store');
         c.header('X-Content-Type-Options', 'nosniff');
-        if (output.warnings.length)
-          c.header('X-Xtea-Output-Warning', encodeURIComponent(output.warnings.join('\n')));
+        const warnings = [...output.warnings];
+        if (principal.role === 'owner') {
+          try {
+            store.retainExecutionOutput(
+              c.req.param('id'),
+              c.req.param('executionId'),
+              principal.id,
+              'Output.xlsx',
+              output.bytes,
+            );
+          } catch {
+            warnings.push('この出力は再ダウンロード用に保持できませんでした。');
+          }
+        }
+        if (warnings.length)
+          c.header('X-Xtea-Output-Warning', encodeURIComponent(warnings.join('\n')));
         return c.body(new Uint8Array(output.bytes));
       },
     )

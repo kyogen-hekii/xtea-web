@@ -598,6 +598,11 @@ export function sessionApi(
     getSessionID: () => state.id,
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),
+    getUserAttribute: (name) => {
+      if (name !== 'ID' && name !== 'Name' && name !== 'EmployeeNo' && name !== 'EmailAddress')
+        throw terminalHostError(new Error('この利用者属性はWebの公開対象ではありません。'));
+      return userAttribute(name);
+    },
     getUserEmployeeNo: () => userAttribute('EmployeeNo'),
     getUserEmailAddress: () => userAttribute('EmailAddress'),
     existsFile: (path) => workspaceOperation(db, 'exists', path),

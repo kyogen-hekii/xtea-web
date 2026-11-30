@@ -16,7 +16,12 @@ import {
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
 import { ExecutionActivity } from './execution-activity';
-import { OperationalJournal } from './operational-journal';
+import {
+  OperationalJournal,
+  operationalSegmentKiB,
+  retainedOutputMime,
+  type RuntimeOutputBinding,
+} from './operational-journal';
 import type { ActivityRecord, OperationalHistory, OperationalPolicy } from '@xtea/model';
 export { checkOperationalPolicy } from './operational-journal';
 import { serviceFunction } from './xf000-service';
@@ -577,6 +582,28 @@ export class ProjectStore {
   private readonly revokedAuthSessions = new Set<string>();
   private readonly tabPages = new Map<string, { page: string; timer?: NodeJS.Timeout }>();
   private readonly releasingTabs = new Map<string, Promise<void>>();
+  private readonly unlabelledLeases = new Map<string, NodeJS.Timeout>();
+  /** Cookie-scoped HTTP clients cannot send a dependable page-close signal. */
+  observeUnlabelledClient(client: string) {
+    if (!/^xtea-auth:[0-9a-f]{64}:[0-9a-f-]{36}$/.test(client)) return;
+    this.assertRuntimeClient(client);
+    const previous = this.unlabelledLeases.get(client);
+    if (!previous && ![...this.sessions.keys()].some((key) => key.startsWith(client + ':'))) return;
+    clearTimeout(previous);
+    const lease = setTimeout(() => {
+      if (this.unlabelledLeases.get(client) !== lease) return;
+      this.unlabelledLeases.delete(client);
+      this.releaseRuntimeClient(client);
+    }, 30 * 60_000).unref();
+    this.unlabelledLeases.set(client, lease);
+  }
+  private releaseRuntimeClient(client: string) {
+    const releasing = Promise.resolve().then(() => this.drainAuthenticatedClients(client, false));
+    this.releasingTabs.set(client, releasing);
+    void releasing
+      .catch((error: unknown) => this.recordDisposalFailure('idle client', error))
+      .finally(() => this.releasingTabs.delete(client));
+  }
   /** A reload claiming the same tab supersedes its old page's release notice. */
   observeTabPage(client: string, page: string) {
     this.assertRuntimeClient(client);
@@ -590,13 +617,7 @@ export class ProjectStore {
     lease.timer = setTimeout(() => {
       if (this.tabPages.get(client) !== lease) return;
       this.tabPages.delete(client);
-      const releasing = Promise.resolve().then(() => this.drainAuthenticatedClients(client, false));
-      this.releasingTabs.set(client, releasing);
-      void releasing
-        .catch(() => {
-          this.recordDisposalFailure('closed tab', new Error('Tab disposal failed.'));
-        })
-        .finally(() => this.releasingTabs.delete(client));
+      this.releaseRuntimeClient(client);
     }, 60_000).unref();
   }
   private assertRuntimeClient(client: string) {
@@ -1118,7 +1139,7 @@ export class ProjectStore {
     this.hostChooser = new HostChooser(this.hostAccess);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
-    this.sweepOperationalLogs();
+    this.sweepOperationalLogs(true);
   }
 
   private journal(id: string) {
@@ -1139,7 +1160,30 @@ export class ProjectStore {
     this.get(id);
     const result = this.journal(id).downloads(owner, { run, output })[0];
     if (!result?.bytes) throw new StorageError('出力ファイルが見つかりません。', 404);
-    return { name: result.name, bytes: result.bytes };
+    return { name: result.name, bytes: result.bytes, mime: retainedOutputMime(result.name) };
+  }
+
+  runtimeOutputLibrary(id: string, user: string, target?: { run: string; output: string }) {
+    this.get(id);
+    return this.journal(id).downloads(user, target, true);
+  }
+
+  retainExecutionOutput(
+    id: string,
+    run: string,
+    owner: string,
+    name: string,
+    bytes: Uint8Array,
+    output = randomUUID() as string,
+    binding?: RuntimeOutputBinding,
+  ) {
+    const journal = this.journal(id);
+    journal.retainOutput(
+      owner,
+      { run, output, name, expiresAt: Date.now() + journal.policy().outputSeconds * 1000 },
+      bytes,
+      binding,
+    );
   }
 
   configureOperationalRetention(id: string, policy: OperationalPolicy) {
@@ -1149,15 +1193,84 @@ export class ProjectStore {
   }
 
   legacyOperationalHistory(id: string) {
-    return this.withApplication(id, legacySessionHistory, false, false);
+    return this.withApplication(id, (db) => legacySessionHistory(db), false, false);
   }
 
-  private sweepOperationalLogs() {
+  managedLegacyOperationalHistory(id: string, migrate = false) {
+    this.get(id);
+    const journal = this.journal(id);
+    if (!migrate) return journal.legacySnapshot();
+    this.assertAcceptingWork();
+    return this.withApplication(
+      id,
+      (db) => {
+        const active = activeApplication(db);
+        const tables = legacySessionHistory(db, true);
+        if (!tables.length || tables.some((table) => table.more))
+          throw new StorageError(
+            '旧制御表の履歴を移行できません（対象なし、または各表100件を超えています）。',
+            422,
+          );
+        return journal.saveLegacySnapshot({
+          revision: active.revision,
+          document: active.document.id,
+          tables,
+        });
+      },
+      false,
+      false,
+    );
+  }
+
+  operationalDefinition(id: string, revision: number, documentId: string) {
+    if (!Number.isSafeInteger(revision) || revision <= 0)
+      throw new StorageError('履歴の定義版が不正です。', 422);
+    return this.withApplication(
+      id,
+      (db) => {
+        if (
+          !db
+            .prepare(
+              "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='xtea_definition_versions'",
+            )
+            .get()
+        )
+          throw new StorageError('履歴の定義版は保存されていません。', 404);
+        const row = db
+          .prepare('SELECT definition, created FROM xtea_definition_versions WHERE revision=?')
+          .get(revision);
+        const document =
+          row &&
+          applicationSchema
+            .parse(JSON.parse(String(row.definition)))
+            .documents.find((item) => item.id === documentId);
+        if (!row || !document) throw new StorageError('履歴の定義版は保存されていません。', 404);
+        return {
+          revision,
+          created: String(row.created),
+          documentId,
+          name: document.name,
+          functions: document.functions.map(({ id, name, type, table }) => ({
+            id,
+            name,
+            type,
+            table,
+          })),
+        };
+      },
+      false,
+      false,
+    );
+  }
+
+  private sweepOperationalLogs(recover = false) {
     for (const entry of readdirSync(this.root, { withFileTypes: true })) {
       if (!entry.isDirectory() || !projectIdSchema.safeParse(entry.name).success) continue;
       try {
         this.get(entry.name);
-        this.journal(entry.name).sweep();
+        const journal = this.journal(entry.name);
+        journal.sweep();
+        if (recover) journal.recoverInterrupted();
       } catch (error) {
         // Damaged/inaccessible operational storage is not business data. Leave
         // it intact; an explicit log read or the next execution reports it.
@@ -1201,6 +1314,30 @@ export class ProjectStore {
     }
   }
 
+  private runDirectActivity<T>(
+    project: string,
+    session: RuntimeSession,
+    functionId: string,
+    phase: NonNullable<ActivityRecord['phase']>,
+    execute: () => T,
+  ) {
+    const journal = this.journal(project);
+    const executionId = randomUUID();
+    const activity = new ExecutionActivity(
+      {
+        actor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
+        sessionId: session.id,
+        documentId: session.document,
+        revision: session.revision,
+        executionId,
+        functionId,
+        phase,
+      },
+      (row) => journal.append(row, journal.policy().segmentKiB),
+    );
+    return activity.invokeSync({ frameId: executionId, functionId, depth: 0 }, execute);
+  }
+
   private beginExecutionActivity(
     id: string,
     session: RuntimeSession,
@@ -1219,7 +1356,10 @@ export class ProjectStore {
       },
       (row) => {
         const policy = journal.policy();
-        journal.append(row, policy.segmentKiB);
+        journal.append(
+          row,
+          operationalSegmentKiB(policy, entry.active.document.attributes.LoggingSize),
+        );
       },
     );
     try {
@@ -2283,7 +2423,10 @@ export class ProjectStore {
                 )
               : undefined;
             if (!registration) {
-              evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id));
+              if (loginScriptSources(active.document).length)
+                this.runDirectActivity(id, session, '', 'login-start', () =>
+                  evaluateLoginScript(db, active.document, this.ownerlessLoginProjects.has(id)),
+                );
             } else if (loginScriptSources(active.document).length) {
               // The request DB closes on return. This idle connection carries only
               // the retained LoginScript's Session context, not a workspace writer.
@@ -2298,15 +2441,22 @@ export class ProjectStore {
                 bindSession(loginDb, loginState, active.document, preparation);
                 bindTransactionGuard(loginDb, check);
                 this.bindStandaloneHostFeedback(loginDb, id, owner);
-                const lifecycle = new SessionLoginScriptLifecycle(
-                  loginDb,
-                  active.document,
-                  registration.independent(
-                    () => origin,
-                    check,
-                    check,
-                    identity.runtime ? undefined : { logicalReadIds: true },
-                  ),
+                const lifecycle = this.runDirectActivity(
+                  id,
+                  session,
+                  '',
+                  'login-start',
+                  () =>
+                    new SessionLoginScriptLifecycle(
+                      loginDb,
+                      active.document,
+                      registration.independent(
+                        () => origin,
+                        check,
+                        check,
+                        identity.runtime ? undefined : { logicalReadIds: true },
+                      ),
+                    ),
                 );
                 registration.login = {
                   lifecycle,
@@ -2314,6 +2464,8 @@ export class ProjectStore {
                     Object.assign(loginState, structuredClone(latest));
                     origin = ending;
                   },
+                  prepareForcedClose: (latest) =>
+                    Object.assign(loginState, structuredClone(latest)),
                   close: () => {
                     try {
                       lifecycle.discard();
@@ -2344,6 +2496,7 @@ export class ProjectStore {
               identity.runtime,
             );
           this.sessions.set(key, session);
+          this.observeUnlabelledClient(owner);
           if (!reusable) this.logSession(id, session, 'ACT');
           return result;
         } catch (error) {
@@ -2451,8 +2604,8 @@ export class ProjectStore {
     return this.sessions.get(client + ':' + id)?.id;
   }
 
-  /** Explicit host disposal, not W5 Session End: discard the private image
-   * without a checkpoint or a closing script. Only the exact idle client can use it. */
+  /** Explicit host disposal, not W5 Session End: discard without a checkpoint.
+   * Only the exact idle client can use it. */
   async discardApplicationSession(id: string, client: string, observedSessionId: string) {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
@@ -2482,6 +2635,7 @@ export class ProjectStore {
     )
       throw new StorageError('実行中の処理を中止してからセッションを終了してください。', 409);
     this.retireWorkspaceAggregate(key);
+    this.forceCloseLogin(id, session);
     this.retireApplicationSession(id, client);
     return { ended: true as const };
   }
@@ -2592,7 +2746,9 @@ export class ProjectStore {
           this.assertRuntimeClient(client);
           login?.prepareEnd(session, owner);
           if (login) {
-            const close = login.lifecycle.completeEnd(result.receipt);
+            const close = login.lifecycle.completeEnd(result.receipt, (evaluate) =>
+              this.runDirectActivity(id, session, '', 'login-end', evaluate),
+            );
             closingStatus = close.status;
             closingScriptFailed = !!close.diagnostic;
             closingScript = closingScriptFailed ? 'failed' : 'ran';
@@ -2819,6 +2975,19 @@ export class ProjectStore {
       throw new StorageError('ログアウトのため実行を停止しました。', 409);
   }
 
+  private forceCloseLogin(project: string, session: RuntimeSession) {
+    const login = this.sessionWorkspaces.lookup(session.id)?.login;
+    if (!login) return;
+    let failed = false;
+    try {
+      login.prepareForcedClose(session);
+      failed = !!login.lifecycle.forceClose()?.diagnostic;
+    } catch {
+      failed = true;
+    }
+    this.logSession(project, session, 'ERR', failed);
+  }
+
   private retireApplicationSession(id: string, client: string) {
     const key = client + ':' + id;
     this.evictWorkspaceList(id, client);
@@ -2877,6 +3046,49 @@ export class ProjectStore {
     },
     client: string = this.localClient,
     externalScript = false,
+  ): Promise<ExecutionState> {
+    try {
+      return this.startExecutionAdmitted(id, functionId, input, client, externalScript);
+    } catch (error) {
+      if (error instanceof StorageError && (error.status === 409 || error.status === 422)) {
+        try {
+          const session = this.sessions.get(client + ':' + id);
+          const active = this.authorizationDefinition(id);
+          const identity = this.authenticatedContext(id, client);
+          const at = new Date().toISOString();
+          const journal = this.journal(id);
+          journal.append(
+            {
+              actor: `${identity.principalRole ?? 'local'}:${identity.user?.ID ?? session?.id ?? 'unbound'}`,
+              sessionId: session?.id ?? '',
+              executionId: randomUUID(),
+              documentId: active.document.id,
+              revision: active.revision,
+              functionId: active.document.functions.some((fn) => fn.id === functionId)
+                ? functionId
+                : '',
+              phase: 'admission',
+              startedAt: at,
+              endedAt: at,
+              outcome: 'rejected',
+              error: '機能は開始されませんでした。',
+            },
+            journal.policy().segmentKiB,
+          );
+        } catch {
+          /* Refusal is authoritative even if its journal is unavailable. */
+        }
+      }
+      throw error;
+    }
+  }
+
+  private startExecutionAdmitted(
+    id: string,
+    functionId: string,
+    input: Parameters<ProjectStore['startExecution']>[2],
+    client: string,
+    externalScript: boolean,
   ): Promise<ExecutionState> {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
@@ -3256,7 +3468,7 @@ export class ProjectStore {
         try {
           const result = entry.execution.output(item.id);
           if (result.mime === 'application/pdf')
-            this.journal(entry.project).retainPdf(
+            this.journal(entry.project).retainOutput(
               owner,
               {
                 run: executionId,
@@ -3491,6 +3703,11 @@ export class ProjectStore {
       clearTimeout(lease.timer);
       this.tabPages.delete(client);
     }
+    for (const [client, timer] of this.unlabelledLeases) {
+      if (!client.startsWith(prefix)) continue;
+      clearTimeout(timer);
+      this.unlabelledLeases.delete(client);
+    }
     await Promise.allSettled(
       [...this.releasingTabs]
         .filter(([client]) => client.startsWith(prefix))
@@ -3542,6 +3759,7 @@ export class ProjectStore {
       if (!key.startsWith(prefix)) continue;
       this.sessions.delete(key);
       try {
+        this.forceCloseLogin(key.slice(key.lastIndexOf(':') + 1), session);
         this.sessionWorkspaces.discard(session.id);
       } catch (error) {
         failures.push(error);
@@ -3562,6 +3780,8 @@ export class ProjectStore {
     const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
     this.tabPages.clear();
+    for (const timer of this.unlabelledLeases.values()) clearTimeout(timer);
+    this.unlabelledLeases.clear();
     if (this.releasingTabs.size) await Promise.allSettled(this.releasingTabs.values());
     for (const project of new Set([...this.listingCache.values()].map((entry) => entry.project)))
       try {
@@ -3594,7 +3814,11 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
-    if (this.#workspaceEnabled) this.sessions.clear();
+    if (this.#workspaceEnabled) {
+      for (const [key, session] of this.sessions)
+        this.forceCloseLogin(key.slice(key.lastIndexOf(':') + 1), session);
+      this.sessions.clear();
+    }
     this.sweepOperationalLogs();
     try {
       this.sessionWorkspaces.close();
@@ -3626,20 +3850,15 @@ export class ProjectStore {
     }
     return execution.output(outputId);
   }
-  ownerExecutionProgress(id: string, token: string, by: 'request' | 'run', client: string) {
+  executionRunForRequest(id: string, token: string, client: string) {
     this.assertRuntimeClient(client);
-    if (this.authenticatedContext(id, client).principalRole !== 'owner')
-      throw new StorageError('実行中の処理が見つかりません。', 404);
-    const run =
-      by === 'run'
-        ? token
-        : [...this.executions].find(
-            ([, entry]) =>
-              entry.project === id && entry.client === client && entry.requestId === token,
-          )?.[0];
-    if (!run) return { progress: [] };
+    return [...this.executions].find(
+      ([, entry]) => entry.project === id && entry.client === client && entry.requestId === token,
+    )?.[0];
+  }
+  executionProgress(id: string, run: string, client: string) {
     const execution = this.execution(id, run, client);
-    return { progress: execution.activity?.presentation().progress ?? [] };
+    return execution.activity?.presentation().progress ?? [];
   }
   executionState(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).state;
@@ -4393,10 +4612,18 @@ export class ProjectStore {
     query: Parameters<typeof applicationList>[2],
     client?: string,
   ) {
-    return this.withRuntime(id, client, (db) => applicationPicker(db, functionId, query));
+    return this.withRuntime(id, client, (db, session) =>
+      this.runDirectActivity(id, session, functionId, 'direct', () =>
+        applicationPicker(db, functionId, query),
+      ),
+    );
   }
   applicationRecord(id: string, functionId: string, key: RecordValues, client?: string) {
-    return this.withRuntime(id, client, (db) => applicationRecord(db, functionId, key));
+    return this.withRuntime(id, client, (db, session) =>
+      this.runDirectActivity(id, session, functionId, 'direct', () =>
+        applicationRecord(db, functionId, key),
+      ),
+    );
   }
   /** Host-only 7c admission. The caller supplies an already registered Session
    * workspace, never a connection opened by a public read/write wrapper. */
@@ -5478,8 +5705,10 @@ export class ProjectStore {
     input: RecordWrite,
     client?: string,
   ) {
-    const result = this.withRuntime(id, client, (db) =>
-      writeApplicationRecord(db, functionId, operation, input),
+    const result = this.withRuntime(id, client, (db, session) =>
+      this.runDirectActivity(id, session, functionId, 'direct', () =>
+        writeApplicationRecord(db, functionId, operation, input),
+      ),
     );
     this.invalidateListingCache(id);
     return result;

@@ -70,6 +70,31 @@ test('only the authenticated owner can read or change operational settings and m
       .map((value) => value.split(';')[0])
       .join('; ');
     expect((await app.rawRequest(path, { headers: { cookie } })).status).toBe(403);
+    const requests = `/api/projects/${id}/execute`;
+    const requestId = randomUUID();
+    const executionHeaders = {
+      ...put.headers,
+      'x-xtea-runtime-lifetime': (await login.json()).runtimeLifetime as string,
+      cookie: `${cookie}; xtea-runtime=${randomUUID()}`,
+    };
+    const start = await app.rawRequest(`http://localhost${requests}/${f.root.id}/start`, {
+      method: 'POST',
+      headers: executionHeaders,
+      body: JSON.stringify({ requestId, definitionRevision: 1, parameters: {} }),
+    });
+    expect(start.status, await start.clone().text()).toBe(200);
+    const state = await start.json();
+    const progress = `${requests}/progress/request/${requestId}`;
+    expect(await (await app.rawRequest(progress, { headers: executionHeaders })).json()).toEqual({
+      progress: [],
+    });
+    expect(
+      (
+        await app.rawRequest(`${requests}/progress/run/${state.id}`, {
+          headers: { ...executionHeaders, cookie: `${cookie}; xtea-runtime=${randomUUID()}` },
+        })
+      ).status,
+    ).toBe(404);
     expect(
       (await app.rawRequest(path + '/retention', { ...put, headers: { ...put.headers, cookie } }))
         .status,
@@ -124,6 +149,42 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
   } finally {
     await store.closeExecutions();
     await reopened?.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an Asyncify progress call yields before the guest completes without opening a dialog', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-progress-yield-'));
+  const store = new ProjectStore(root);
+  try {
+    const f = executionFixture('ProgressYield');
+    f.root.scripts[0]!.text = `session.startProgress('Compute', 100); for (var i=0; i<10000; i++) Math.sqrt(i); session.endProgress();`;
+    const id = store.create({ name: 'Compute progress' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const client = 'local-progress';
+    const requestId = randomUUID();
+    let live: ReturnType<ProjectStore['executionProgress']> = [];
+    const observe = new Promise<void>((resolve) => {
+      const look = () => {
+        const run = store.executionRunForRequest(id, requestId, client);
+        if (run && (live = store.executionProgress(id, run, client)).length) return resolve();
+        if (run && store.executionState(id, run, client).status !== 'running') return resolve();
+        setImmediate(look);
+      };
+      setImmediate(look);
+    });
+    const result = await store.startExecution(
+      id,
+      f.root.id,
+      { requestId, definitionRevision: 1, parameters: {} },
+      client,
+    );
+    await observe;
+    expect(result.status, result.error).toBe('completed');
+    expect(live).toMatchObject([{ text: 'Compute', value: 0 }]);
+  } finally {
+    await store.closeExecutions();
     rmSync(root, { recursive: true, force: true });
   }
 });

@@ -7,6 +7,7 @@ import type { AuthEnvironment, AuthPrincipal } from './auth';
  * independently required after production runtime project admission. */
 export type RuntimeProjectRoute =
   | { kind: 'presentation'; operation: string }
+  | { kind: 'progress'; operation: 'request' | 'run' }
   | { kind: 'function'; functionId: string; operation: string }
   | { kind: 'retained'; runId: string; operation: string }
   | { kind: 'session'; operation: 'end' | 'tab-release' }
@@ -24,6 +25,7 @@ const presentation = new Set([
   'presentation/images',
   'presentation/images/resolve',
   'presentation/images/download',
+  'output-library',
 ]);
 const direct = new Set([
   'POST start',
@@ -93,6 +95,22 @@ export function classifyRuntimeProjectRoute(
   // unknown path into a different server operation after routing.
   const raw = tail.join('/');
   if (method === 'GET' && presentation.has(raw)) return { kind: 'presentation', operation: raw };
+  if (
+    method === 'GET' &&
+    tail.length === 3 &&
+    tail[0] === 'output-library' &&
+    uuid(segment(tail[1]) ?? '') &&
+    uuid(segment(tail[2]) ?? '')
+  )
+    return { kind: 'presentation', operation: 'output-library/download' };
+  if (
+    method === 'GET' &&
+    tail.length === 3 &&
+    tail[0] === 'progress' &&
+    (tail[1] === 'request' || tail[1] === 'run') &&
+    uuid(segment(tail[2]) ?? '')
+  )
+    return { kind: 'progress', operation: tail[1] };
   if (method === 'GET' && raw === 'host-feedback') return { kind: 'feedback', operation: 'list' };
   if (tail.length === 3 && tail[0] === 'host-feedback' && uuid(segment(tail[1]) ?? '')) {
     if (method === 'GET' && tail[2] === 'download')

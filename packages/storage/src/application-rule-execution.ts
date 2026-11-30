@@ -1,5 +1,10 @@
 import { observeUnportedOwnerClose } from './errors';
-import { executionActivityScope, progressControl, recordActivityLine } from './execution-activity';
+import {
+  executionActivityScope,
+  progressControl,
+  recordActivityLine,
+  yieldActivityProgress,
+} from './execution-activity';
 import {
   assembleScript,
   retainedOwnerProgram,
@@ -276,6 +281,20 @@ type ListReferEntry = {
   physicalFirst?: ListReferRow;
 };
 
+// These methods only access the retained guest's Session metadata, not the DB or host.
+const restrictedLoginSessionMethods = new Set([
+  'getStatus',
+  'getAttribute',
+  'setAttribute',
+  'getFunctionName',
+  'getSessionID',
+  'getUserID',
+  'getUserName',
+  'getUserAttribute',
+  'getUserEmployeeNo',
+  'getUserEmailAddress',
+]);
+
 // Shared API implementations, including the separately policy-bound host lane.
 export const borrowedRuleSessionMethods = [
   ...sessionSystemMethods,
@@ -292,6 +311,7 @@ export const borrowedRuleSessionMethods = [
   ...regulatedSessionMethods,
   'getUserID',
   'getUserName',
+  'getUserAttribute',
   'getUserEmployeeNo',
   'getUserEmailAddress',
   'existsFile',
@@ -914,6 +934,7 @@ export class RuleExecution {
 
   #ownerlessLogin = false;
   #loginStatus?: () => LoginScriptStatus;
+  #restrictedLoginClose: () => boolean = () => false;
 
   #independent?: {
     admission: ReturnType<IndependentOperators>;
@@ -937,10 +958,12 @@ export class RuleExecution {
     db: DatabaseSync,
     document: ModelDocument,
     loginStatus?: () => LoginScriptStatus,
+    restrictedLoginClose?: () => boolean,
   ) {
     const rules = new RuleExecution(db, document);
     rules.#ownerlessLogin = true;
     rules.#loginStatus = loginStatus;
+    if (restrictedLoginClose) rules.#restrictedLoginClose = restrictedLoginClose;
     return rules;
   }
 
@@ -1204,6 +1227,8 @@ export class RuleExecution {
         if (this.terminalHostFailure && !cleanup) throw this.terminalHostFailure;
         if (!cleanup) this.countApi();
         try {
+          if (this.#restrictedLoginClose() && name !== '__session')
+            throw terminalHostError(new Error('強制終了のLoginScriptでは外部操作はできません。'));
           return vm.newString(JSON.stringify(run(input) ?? null));
         } catch (error) {
           const failure = this.batchHostError(error);
@@ -1373,6 +1398,13 @@ export class RuleExecution {
       return { ...program, token: nextProgram };
     });
     bridge('__session', (input: { name: string; args: unknown[] }) => {
+      if (this.#restrictedLoginClose()) {
+        if (!restrictedLoginSessionMethods.has(input.name))
+          throw terminalHostError(
+            new Error('強制終了のLoginScriptではこのSession APIは使えません。'),
+          );
+        return methods![input.name]!(...input.args);
+      }
       guardProjected(input.name);
       if (borrowed) {
         if (!this.ruleBodyTurns || this.serializationTurns || !sessionMethods.includes(input.name))
@@ -1425,6 +1457,7 @@ export class RuleExecution {
               this.serializationTurns ||
               this.pendingHostControls ||
               this.registeredProjection?.serializing ||
+              this.#restrictedLoginClose() ||
               this.#independent?.admittedTurn?.() === false
             )
               throw new Error('Independent Session operator outside its rule turn.');
@@ -1770,7 +1803,9 @@ export class RuleExecution {
           this.timerPreviewFailure = undefined;
           let completed = false;
           try {
-            const value = progressControl(activity, input) ? null : await this.control!(input);
+            let value: unknown = null;
+            if (progressControl(activity, input)) await yieldActivityProgress(activity);
+            else value = await this.control!(input);
             recordActivityLine(activity, input.action, input.args);
             const response = vm.newString(JSON.stringify(value));
             completed = true;
@@ -1816,7 +1851,12 @@ export class RuleExecution {
         evaluators!.assertActive();
         if (isOfferProjection(db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
-        if (progressControl(activity, input)) return null;
+        const scope = this.#ownerlessLogin ? executionActivityScope() : activity;
+        if (progressControl(scope, input)) return null;
+        if (scope && !this.syncControl && (input.action === 'status' || input.action === 'log')) {
+          recordActivityLine(scope, input.action, input.args);
+          return null;
+        }
         if (this.syncControl) {
           if (['commit', 'rollback'].includes(input.action)) {
             assertTransactionCheckpointAllowed(db);
@@ -4022,7 +4062,7 @@ export class RuleExecution {
           ? ruleBody()
           : this.withSynchronousBudget(ruleBody)
         ).dispose();
-        this.evaluators?.assertActive();
+        if (!this.#restrictedLoginClose()) this.evaluators?.assertActive();
       } catch (error) {
         markRuleBodyError(error);
       } finally {

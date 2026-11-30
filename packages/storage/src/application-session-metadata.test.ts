@@ -127,6 +127,37 @@ test('session metadata stays logical and LoginScript attributes and shared funct
   }
 });
 
+test('an unlabelled cookie session expires after inactivity without replacing a tab session', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-unlabelled-'));
+  const store = new ProjectStore(directory);
+  store.enableSessionWorkspaceRoots();
+  vi.useFakeTimers();
+  try {
+    const f = executionFixture('Idle cookie');
+    const project = store.create({ name: 'Idle cookie' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const auth = 'xtea-auth:' + 'a'.repeat(64) + ':';
+    const cookie = randomUUID();
+    const client = auth + cookie;
+    const tab = auth + 'xtea-tab:' + randomUUID() + ':' + cookie;
+    const initial = store.activeApplication(project, client).session.id;
+    const separate = store.activeApplication(project, tab).session.id;
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
+    store.observeUnlabelledClient(client);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(store.observedApplicationSession(project, client)).toBe(initial);
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(store.observedApplicationSession(project, client)).toBeUndefined();
+    expect(store.observedApplicationSession(project, tab)).toBe(separate);
+    expect(store.activeApplication(project, client).session.id).not.toBe(initial);
+  } finally {
+    await store.closeExecutions();
+    vi.useRealTimers();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('closed tab reclamation ignores a stale page and discards only its own Session', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-tab-'));
   const store = new ProjectStore(directory);

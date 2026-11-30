@@ -21,6 +21,7 @@ const outcomes: Record<ActivityOutcome, string> = {
   rejected: '拒否',
   failed: '例外',
   unsupported: '未対応',
+  interrupted: 'プロセス中断（確定済みデータを確認）',
 };
 const settings = [
   { key: 'logDays', label: '履歴の保持日数', min: 1, max: 365 },
@@ -32,15 +33,51 @@ export function ProjectOperations({ id }: { id: string }) {
   const path = '/api/projects/' + encodeURIComponent(id) + '/operation-history';
   const [history, setHistory] = useState<OperationalHistory>();
   const [legacy, setLegacy] = useState<LegacyHistory>();
+  const [legacyLabel, setLegacyLabel] = useState('');
+  const [archive, setArchive] = useState<{
+    revision: number;
+    name: string;
+    function?: { id: string; name: string; type: string; table: string };
+  }>();
   const [focus, setFocus] = useState<string>();
-  async function loadLegacy() {
+  async function loadArchive(document: string, revision: number, functionId: string) {
+    setBusy(true);
+    setError('');
+    setArchive(undefined);
+    try {
+      const response = await trackedFetch(
+        `${path}/definition/${revision}?document=${encodeURIComponent(document)}`,
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? '履歴の定義を読み取れませんでした。');
+      setArchive({
+        revision: data.revision,
+        name: data.name,
+        function: data.functions.find((fn: { id: string }) => fn.id === functionId),
+      });
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function loadLegacy(mode: 'live' | 'migrate' | 'managed' = 'live') {
     setBusy(true);
     setError('');
     try {
-      const response = await trackedFetch(path + '/legacy');
+      const response = await trackedFetch(path + '/legacy' + (mode === 'live' ? '' : '/managed'), {
+        method: mode === 'migrate' ? 'POST' : 'GET',
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '旧制御表を読み取れませんでした。');
-      setLegacy(data);
+      setLegacy(data ?? undefined);
+      setLegacyLabel(
+        mode === 'live'
+          ? ''
+          : data
+            ? `移行済み履歴（定義版 ${data.revision}）`
+            : '移行済み履歴はありません。',
+      );
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -94,6 +131,22 @@ export function ProjectOperations({ id }: { id: string }) {
     <section aria-label="実行履歴と保持設定">
       <h2>実行履歴と保持設定</h2>
       {error && <Notice>{error}</Notice>}
+      {archive && (
+        <section aria-label="履歴の定義">
+          <h3>
+            {archive.name} — 定義版 {archive.revision}
+          </h3>
+          {archive.function && (
+            <p>
+              {archive.function.name} ({archive.function.id}, {archive.function.type}) —{' '}
+              {archive.function.table}
+            </p>
+          )}
+          <button type="button" className="button secondary" onClick={() => setArchive(undefined)}>
+            定義の確認を閉じる
+          </button>
+        </section>
+      )}
       <button
         type="button"
         className="button secondary"
@@ -106,7 +159,7 @@ export function ProjectOperations({ id }: { id: string }) {
         <>
           <p>プロジェクト: {id}</p>
           {!!history.downloads?.length && (
-            <ul aria-label="保持済みPDF">
+            <ul aria-label="保持済み出力">
               {history.downloads.map((file) => (
                 <li key={file.output}>
                   <button
@@ -141,8 +194,10 @@ export function ProjectOperations({ id }: { id: string }) {
                 <li key={segment}>
                   <details>
                     <summary>
-                      {record.sessionEvent ? `Session ${record.sessionEvent}` : record.functionId} —{' '}
-                      {outcomes[record.outcome]} — {record.endedAt ?? record.startedAt}
+                      {record.sessionEvent
+                        ? `Session ${record.sessionEvent}`
+                        : record.functionId || record.phase || '実行'}{' '}
+                      — {outcomes[record.outcome]} — {record.endedAt ?? record.startedAt}
                     </summary>
                     <dl>
                       <dt>実行者</dt>
@@ -155,6 +210,24 @@ export function ProjectOperations({ id }: { id: string }) {
                       <dd>
                         {record.functionId} / {record.documentId} / {record.revision}
                       </dd>
+                      {record.documentId && record.revision > 0 && (
+                        <dd>
+                          <button
+                            type="button"
+                            className="button secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              void loadArchive(
+                                record.documentId,
+                                record.revision,
+                                record.functionId,
+                              )
+                            }
+                          >
+                            この実行の定義版を確認
+                          </button>
+                        </dd>
+                      )}
                       <dt>呼出 / 親呼出 ID</dt>
                       <dd>
                         {record.frameId ?? '—'} / {record.parentFrameId ?? '—'}
@@ -215,6 +288,23 @@ export function ProjectOperations({ id }: { id: string }) {
       >
         旧制御表の履歴を表示
       </button>
+      <button
+        type="button"
+        className="button secondary"
+        disabled={busy}
+        onClick={() => void loadLegacy('migrate')}
+      >
+        旧履歴を管理領域へ移行
+      </button>
+      <button
+        type="button"
+        className="button secondary"
+        disabled={busy}
+        onClick={() => void loadLegacy('managed')}
+      >
+        移行済み履歴を表示
+      </button>
+      {legacyLabel && <p role="status">{legacyLabel}</p>}
       {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
       {legacy?.tables.map(({ role, table, columns, rows, more }) => (
         <details key={role}>
@@ -252,8 +342,8 @@ export function ProjectOperations({ id }: { id: string }) {
           <h3>保持設定</h3>
           <p>
             完了済みのダウンロードだけに出力の期限を適用します。ログの期限は起動・終了時に確認します。
-            旧定義の OutputFolder、LogFileFolder、LoggingSize
-            はこの保存先・分割設定には使用しません。
+            ファイルはプロジェクト内の非公開領域に保持します。旧定義の LoggingSize
+            は上限を小さくする場合に適用します。
           </p>
           {settings.map(({ key, label, min, max }) => (
             <label key={key}>

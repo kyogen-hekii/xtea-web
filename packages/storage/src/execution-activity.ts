@@ -17,6 +17,7 @@ type Scope = {
   lines: Line[];
   omitted: number;
   recorded: boolean;
+  lastYield?: number;
 };
 const scopes = new AsyncLocalStorage<Scope>();
 export const executionActivityScope = () => scopes.getStore();
@@ -110,6 +111,35 @@ export class ExecutionActivity {
     }
   }
 
+  /** Direct rules and LoginScript have no suspended browser turn. Their
+   * progress and notices still belong to the exact VM invocation. */
+  invokeSync<T>(frame: ActivityFrame, execute: () => T): T {
+    const scope: Scope = { activity: this, frame, lines: [], omitted: 0, recorded: false };
+    const row = { ...this.#base, frameId: frame.frameId, startedAt: new Date().toISOString() };
+    try {
+      const value = scopes.run(scope, execute);
+      this.#record({
+        ...row,
+        outcome: 'completed',
+        endedAt: new Date().toISOString(),
+        lines: scope.lines,
+        omitted: scope.omitted || undefined,
+      });
+      return value;
+    } catch (error) {
+      this.#record({
+        ...row,
+        ...errorOutcome(error),
+        endedAt: new Date().toISOString(),
+        lines: scope.lines,
+        omitted: scope.omitted || undefined,
+      });
+      throw error;
+    } finally {
+      scope.recorded = true;
+    }
+  }
+
   finish(state: ExecutionState) {
     // Detached consoles may update after their modal finishes; the run summary
     // is written once and frame records settle independently.
@@ -179,6 +209,16 @@ export function progressControl(
   else if (scope.progress && ++scope.progress.value >= scope.progress.max)
     scope.progress = undefined;
   return true;
+}
+
+/** Asyncify lanes can yield while the guest is otherwise doing CPU work.
+ * Throttle per frame so a tight loop cannot hold a server turn open via I/O. */
+export async function yieldActivityProgress(scope: Scope | undefined) {
+  if (!scope?.progress) return;
+  const now = performance.now();
+  if (scope.lastYield !== undefined && now - scope.lastYield < 25) return;
+  scope.lastYield = now;
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 export function recordActivityLine(scope: Scope | undefined, action: string, args: unknown[]) {

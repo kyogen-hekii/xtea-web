@@ -28,6 +28,7 @@ export class SessionLoginScriptLifecycle {
   #status: LoginScriptStatus = 'ACT';
   #lifecycle: Lifecycle = 'active';
   #errorJudgment = false;
+  #forcedClose = false;
   #ending?: Promise<LoginScriptEndResult<unknown>>;
   #endResult?: LoginScriptEndResult<unknown>;
   readonly #rules: RuleExecution;
@@ -37,7 +38,12 @@ export class SessionLoginScriptLifecycle {
     private readonly document: ModelDocument,
     independent?: Parameters<RuleExecution['bindIndependentOperators']>[0],
   ) {
-    this.#rules = RuleExecution.forOwnerlessLogin(db, document, () => this.#status);
+    this.#rules = RuleExecution.forOwnerlessLogin(
+      db,
+      document,
+      () => this.#status,
+      () => this.#forcedClose,
+    );
     if (independent) this.#rules.bindIndependentOperators(independent);
     try {
       this.#evaluate('LoginScript startup');
@@ -108,17 +114,31 @@ export class SessionLoginScriptLifecycle {
   }
 
   /** Synchronous host lane: the coordinator has already committed and rebound the ending turn. */
-  completeEnd<Receipt>(receipt: Receipt) {
+  completeEnd<Receipt>(receipt: Receipt, trace?: (run: () => void) => void) {
     if (this.#lifecycle !== 'active') throw new Error('LoginScript Session is no longer active.');
     this.#lifecycle = 'ending';
-    return this.#complete(receipt);
+    return this.#complete(receipt, trace);
   }
 
-  #complete<Receipt>(receipt: Receipt): Extract<LoginScriptEndResult<Receipt>, { kind: 'ended' }> {
-    this.#status = this.#errorJudgment ? 'ERR' : 'END';
+  /** No checkpoint or authority survives host-forced retirement. */
+  forceClose() {
+    if (this.#lifecycle !== 'active') return;
+    this.#forcedClose = true;
+    this.#lifecycle = 'ending';
+    return this.#complete(undefined);
+  }
+
+  #complete<Receipt>(
+    receipt: Receipt,
+    trace?: (run: () => void) => void,
+  ): Extract<LoginScriptEndResult<Receipt>, { kind: 'ended' }> {
+    this.#status = this.#forcedClose || this.#errorJudgment ? 'ERR' : 'END';
     let diagnostic: string | undefined;
     try {
-      this.#evaluate('LoginScript explicit end');
+      const evaluate = () =>
+        this.#evaluate(this.#forcedClose ? 'LoginScript forced close' : 'LoginScript explicit end');
+      if (trace) trace(evaluate);
+      else evaluate();
     } catch (error) {
       diagnostic = error instanceof Error ? error.message : String(error);
     } finally {

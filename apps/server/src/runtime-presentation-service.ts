@@ -902,6 +902,19 @@ export class RuntimePresentationService {
     return present(state, before.document, definitionSecrets(before.document));
   }
 
+  progress(principal: AuthPrincipal, project: string, client: string, runId: string) {
+    this.retainedScope(principal, project, client, runId);
+    // Only counters go over the polling channel; script-authored text and nested
+    // function names are not needed to convey the current count.
+    return this.store.executionProgress(project, runId, client).map(({ frameId, max, value }) => ({
+      frameId,
+      functionId: '',
+      text: '',
+      max,
+      value,
+    }));
+  }
+
   /** Own live/replayed reply and output IDs, separately from the owner raw run
    * API. Recheck the principal, root grant and applied bytes after any wait. */
   async retained(principal: AuthPrincipal, project: string, client: string, runId: string) {
@@ -1233,11 +1246,10 @@ export class RuntimePresentationService {
     if (!this.sameRetained(before, after)) throw missing();
     const secrets = definitionSecrets(before.document);
     if (containsSecret(Buffer.from(output.bytes), secrets)) throw missing();
-    return {
-      bytes: output.bytes,
-      filename: 'Output.xlsx',
-      warnings: output.warnings.map((warning) => runtimeDisplayText(warning, secrets)),
-    };
+    const warnings = output.warnings.map((warning) => runtimeDisplayText(warning, secrets));
+    if (!this.retainRuntimeOutput(principal, project, runId, before, 'Output.xlsx', output.bytes))
+      warnings.push('この出力は再ダウンロード用に保持できませんでした。');
+    return { bytes: output.bytes, filename: 'Output.xlsx', warnings };
   }
 
   output(
@@ -1253,7 +1265,91 @@ export class RuntimePresentationService {
     if (!this.sameRetained(before, after)) throw missing();
     const secrets = definitionSecrets(before.document);
     if (containsSecret(Buffer.from(output.bytes), secrets)) throw missing();
-    return { ...output, name: runtimeDisplayText(output.name, secrets) };
+    const retained =
+      output.mime === 'application/pdf' &&
+      this.retainRuntimeOutput(
+        principal,
+        project,
+        runId,
+        before,
+        output.name,
+        output.bytes,
+        outputId,
+      );
+    return { ...output, name: runtimeDisplayText(output.name, secrets), retained };
+  }
+
+  private retainRuntimeOutput(
+    principal: AuthPrincipal,
+    project: string,
+    run: string,
+    scope: ReturnType<RuntimePresentationService['retainedScope']>,
+    name: string,
+    bytes: Uint8Array,
+    output?: string,
+  ) {
+    if (principal.role !== 'runtime') return false;
+    try {
+      this.store.retainExecutionOutput(
+        project,
+        run,
+        JSON.stringify([principal.id, principal.revision]),
+        name,
+        bytes,
+        output,
+        {
+          revision: scope.revision,
+          definitionTag: scope.definitionTag,
+          functionId: scope.run.authorityRoot,
+        },
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private permittedLibrary(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    target?: { run: string; output: string },
+  ) {
+    if (principal.role !== 'runtime') throw missing();
+    const scope = this.authority.presentationScope(principal, project, client);
+    if (!scope) throw missing();
+    const permit = directlyLaunchableFunctions(scope.document, {
+      role: 'runtime',
+      menuGrant: scope.menuGrant,
+    });
+    return this.store
+      .runtimeOutputLibrary(project, JSON.stringify([principal.id, principal.revision]), target)
+      .filter(
+        ({ binding, bytes }) =>
+          binding &&
+          binding.revision === scope.revision &&
+          binding.definitionTag === scope.definitionTag &&
+          permit.has(binding.functionId) &&
+          (!bytes || !containsSecret(Buffer.from(bytes), definitionSecrets(scope.document))),
+      );
+  }
+
+  library(principal: AuthPrincipal, project: string, client: string) {
+    return this.permittedLibrary(principal, project, client).map(
+      ({ run, output, expiresAt, name }) => ({ run, output, expiresAt, name }),
+    );
+  }
+
+  libraryOutput(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    run: string,
+    output: string,
+  ) {
+    const file = this.permittedLibrary(principal, project, client, { run, output })[0];
+    if (!file?.bytes) throw missing();
+    return { ...file, bytes: file.bytes };
   }
 
   private menu(principal: AuthPrincipal, project: string, client: string, menuId: string) {
@@ -1508,6 +1604,32 @@ export function runtimePresentationRoutes(service: RuntimePresentationService) {
     .get('/api/projects/:id/execute/presentation', (c) =>
       c.json(service.view(c.get('principal'), c.req.param('id'), c.get('runtimeClient'))),
     )
+    .get('/api/projects/:id/execute/output-library', (c) => {
+      c.header('Cache-Control', 'no-store');
+      return c.json(service.library(c.get('principal'), c.req.param('id'), c.get('runtimeClient')));
+    })
+    .get('/api/projects/:id/execute/output-library/:run/:output', (c) => {
+      const file = service.libraryOutput(
+        c.get('principal'),
+        c.req.param('id'),
+        c.get('runtimeClient'),
+        c.req.param('run'),
+        c.req.param('output'),
+      );
+      c.header('Cache-Control', 'no-store');
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header(
+        'Content-Type',
+        file.name.endsWith('.xlsx')
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'application/pdf',
+      );
+      c.header(
+        'Content-Disposition',
+        `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      );
+      return c.body(new Uint8Array(file.bytes));
+    })
     .get('/api/projects/:id/execute/runs/:executionId/presentation', async (c, next) => {
       const principal = c.get('principal');
       if (isRuntimeDirectRoute(principal, c.req.method, c.req.url)) return next();

@@ -102,6 +102,20 @@ test('owned completed PDF and reply are retained, and copied tabs, users, projec
     } finally {
       spy.mockRestore();
     }
+    const reopened = new ProjectStore(root);
+    expect(
+      reopened.runtimeOutputLibrary(id, JSON.stringify([alice.id, alice.revision])),
+    ).toMatchObject([{ run: state.id, output: outputId }]);
+    expect(service.library(bob, id, other)).toEqual([]);
+    const freshToken = (await sessions.login(id, 'alice', 'password alice'))!;
+    const fresh = sessions.resolve(freshToken)!;
+    expect(
+      Buffer.from(
+        service.libraryOutput(fresh, id, clientOf(fresh.sessionKey), state.id, outputId).bytes,
+      )
+        .subarray(0, 4)
+        .toString(),
+    ).toBe('%PDF');
     expect(() => service.output(bob, id, other, state.id, outputId)).toThrow();
     expect(() =>
       service.output(alice, id, clientOf(alice.sessionKey), state.id, outputId),

@@ -16,6 +16,7 @@ import {
   type ModelDocument,
   type ModelFunction,
   type RecordValues,
+  type RetainedDownload,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
 import { errorMessage, readResponse } from './api';
@@ -113,8 +114,66 @@ export function RuntimeApplicationRunner({ id }: { id: string }) {
   return (
     <>
       <HostFeedback id={id} fetcher={provider?.fetch ?? runtimeFetch} session={feedback} />
+      <RuntimeOutputLibrary key={id} id={id} fetcher={provider?.fetch ?? runtimeFetch} />
       <RuntimeRunnerContent id={id} onSessionEnd={feedback.retire} />
     </>
+  );
+}
+function RuntimeOutputLibrary({ id, fetcher }: { id: string; fetcher: typeof fetch }) {
+  const [files, setFiles] = useState<RetainedDownload[]>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const base = `/api/projects/${encodeURIComponent(id)}/execute/output-library`;
+  async function load() {
+    setBusy(true);
+    setError('');
+    setFiles(undefined);
+    try {
+      setFiles(await readResponse(await fetcher(base)));
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section aria-label="再ダウンロード可能な出力">
+      <button
+        type="button"
+        className="button secondary"
+        disabled={busy}
+        onClick={() => void load()}
+      >
+        保持済み出力を取得
+      </button>
+      {error && <Notice>{error}</Notice>}
+      {files &&
+        (files.length ? (
+          <ul>
+            {files.map((file) => (
+              <li key={file.output}>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => {
+                    setError('');
+                    void downloadRuntimeFile(
+                      `${base}/${encodeURIComponent(file.run)}/${encodeURIComponent(file.output)}`,
+                      undefined,
+                      undefined,
+                      fetcher,
+                    ).catch((reason) => setError(errorMessage(reason)));
+                  }}
+                >
+                  {file.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>保持済み出力はありません。</p>
+        ))}
+    </section>
   );
 }
 function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: () => boolean }) {

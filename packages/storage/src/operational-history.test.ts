@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { utimesSync } from 'node:fs';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,10 +8,85 @@ import { expect, test, vi } from 'vitest';
 import { newField } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
-import { OperationalJournal } from './operational-journal';
+import { OperationalJournal, operationalSegmentKiB } from './operational-journal';
 import { ProjectStore } from './index';
 
 const retention = { logDays: 1, segmentKiB: 8, outputSeconds: 25 };
+
+test('retains XLSX in the owner namespace and reclaims only aged staging files from dead writers', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-output-lifetime-'));
+  try {
+    const id = randomUUID();
+    const project = join(root, id);
+    mkdirSync(project);
+    const journal = new OperationalJournal(project, id);
+    const run = randomUUID(),
+      output = randomUUID();
+    journal.retainOutput(
+      'owner',
+      { run, output, name: 'Output.xlsx', expiresAt: Date.now() + 60_000 },
+      Buffer.from('test-xlsx'),
+    );
+    const next = new OperationalJournal(project, id);
+    expect(next.downloads('owner', { run, output })[0]?.bytes?.toString()).toBe('test-xlsx');
+    expect(next.downloads('owner', { run, output }, true)).toEqual([]);
+    const dead = spawnSync(process.execPath, ['-e', '']);
+    expect(dead.status).toBe(0);
+    const dir = join(project, '.execution-history');
+    const orphan = join(dir, `.stage-${dead.pid}-${randomUUID()}`);
+    const live = join(dir, `.stage-${process.pid}-${randomUUID()}`);
+    const unrecognized = join(dir, randomUUID() + '.output-staging');
+    const old = new Date(Date.now() - 2 * 86_400_000);
+    for (const file of [orphan, live, unrecognized]) {
+      writeFileSync(file, 'staging');
+      utimesSync(file, old, old);
+    }
+    next.sweep();
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+    expect(existsSync(unrecognized)).toBe(true);
+    expect(operationalSegmentKiB({ ...retention, segmentKiB: 256 }, '22000')).toBe(22);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('reconciles only a run whose journal writer is known to be gone, once', () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-journal-recovery-'));
+  try {
+    const id = randomUUID();
+    const project = join(root, id);
+    mkdirSync(project);
+    const journal = new OperationalJournal(project, id);
+    const executionId = randomUUID();
+    const dead = spawnSync(process.execPath, ['-e', '']);
+    expect(dead.status).toBe(0);
+    const base = {
+      actor: 'local:test',
+      sessionId: 's',
+      documentId: 'd',
+      functionId: 'f',
+      revision: 1,
+      startedAt: new Date().toISOString(),
+      outcome: 'running' as const,
+    };
+    journal.append({ ...base, executionId: randomUUID() }, 8);
+    writeFileSync(
+      join(project, '.execution-history', `${Date.now()}-${randomUUID()}.jsonl`),
+      JSON.stringify({ ...base, executionId, v: 1, project: id, part: 0, writerPid: dead.pid }) +
+        '\n',
+    );
+    journal.recoverInterrupted();
+    journal.recoverInterrupted();
+    const entries = journal.list().entries.map((entry) => entry.record);
+    expect(entries.filter((entry) => entry.outcome === 'interrupted')).toMatchObject([
+      { executionId },
+    ]);
+    expect(entries.every((entry) => !Object.hasOwn(entry, 'writerPid'))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test.each([false, true])(
   'persists linked outcomes without replaying parked frames (workspace: %s)',
@@ -81,6 +158,74 @@ test.each([false, true])(
   },
 );
 
+test('records direct rule and LoginScript activity and a refused start without exposing request arguments', async () => {
+  const path = mkdtempSync(join(tmpdir(), 'xtea-direct-activity-'));
+  const store = new ProjectStore(path);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const f = executionFixture('DirectActivity');
+    const edit = f.document.functions.find((fn) => fn.type === 'XF200')!;
+    f.document.scripts = [
+      {
+        id: 'login',
+        name: 'login',
+        event: 'LoginScript',
+        phase: '',
+        attributes: {},
+        text: `session.startProgress(session.status, 2); session.incrementProgress(); session.endProgress(); session.setAttribute('phase', session.status);`,
+      },
+    ];
+    const project = store.create({ name: 'Direct activity' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const session = store.activeApplication(project).session;
+    expect(session.attributes.phase).toBe('ACT');
+    store.writeApplicationRecord(project, edit.id, 'create', {
+      definitionRevision: 1,
+      values: { ID: '42', COUNT: '1' },
+    });
+    expect(() =>
+      store.startExecution(project, f.root.id, {
+        requestId: randomUUID(),
+        definitionRevision: 99,
+        parameters: { secret: 'do-not-log-me' },
+      }),
+    ).toThrow();
+    expect(await store.endApplicationSession(project)).toEqual({ ended: true });
+    const records = store.operationalHistory(project).entries.map(({ record }) => record);
+    expect(records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: session.id,
+          phase: 'login-start',
+          outcome: 'completed',
+        }),
+        expect.objectContaining({
+          sessionId: session.id,
+          phase: 'login-end',
+          outcome: 'completed',
+        }),
+        expect.objectContaining({
+          sessionId: session.id,
+          phase: 'direct',
+          functionId: edit.id,
+          outcome: 'completed',
+        }),
+        expect.objectContaining({
+          sessionId: session.id,
+          phase: 'admission',
+          functionId: f.root.id,
+          outcome: 'rejected',
+        }),
+      ]),
+    );
+    expect(JSON.stringify(records)).not.toContain('do-not-log-me');
+  } finally {
+    await store.closeExecutions();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
 test('shows configured imported history without modifying control tables, and logs explicit Session end once', async () => {
   const path = mkdtempSync(join(tmpdir(), 'xtea-native-history-'));
   const store = new ProjectStore(path);
@@ -128,6 +273,24 @@ test('shows configured imported history without modifying control tables, and lo
       },
     ]);
     expect(JSON.stringify(legacy)).not.toContain('/private/');
+    expect(store.managedLegacyOperationalHistory(id, true)).toMatchObject({
+      revision: 1,
+      tables: legacy,
+    });
+    expect(store.managedLegacyOperationalHistory(id, true)).toEqual(
+      store.managedLegacyOperationalHistory(id),
+    );
+    const later = structuredClone(f.definition);
+    later.documents[0]!.functions[0]!.name = 'Changed label';
+    store.saveApplication(id, 1, later);
+    store.applyApplication(id, 2, f.document.id);
+    expect(store.operationalDefinition(id, 1, f.document.id).functions[0]?.name).toBe(f.root.name);
+    expect(store.operationalDefinition(id, 2, f.document.id).functions[0]?.name).toBe(
+      'Changed label',
+    );
+    expect(() => store.operationalDefinition(id, 1, 'unknown')).toThrow();
+    expect(() => store.managedLegacyOperationalHistory(id, true)).toThrow();
+    expect(new ProjectStore(path).managedLegacyOperationalHistory(id)?.tables).toEqual(legacy);
   } finally {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });

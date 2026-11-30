@@ -2569,6 +2569,11 @@ test('runtime retained PDF is usable only by its real owning user and tab until 
       'Uncommitted record / Reference party / computed',
     );
     expect(bytes.includes(Buffer.from('runtime-output-secret'))).toBe(false);
+    const library = user.getByRole('region', { name: '再ダウンロード可能な出力' });
+    await library.getByRole('button', { name: '保持済み出力を取得' }).click();
+    const recoveredDownload = user.waitForEvent('download');
+    await library.getByRole('button', { name: /\.pdf$/ }).click();
+    expect(readFileSync((await (await recoveredDownload).path())!)).toEqual(bytes);
     const presentation = await alice.context.request.get(project.base + '/execute/presentation', {
       headers: alice.headers,
     });
