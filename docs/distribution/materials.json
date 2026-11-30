@@ -5177,6 +5177,11 @@
     }
   },
   "modifications": {
+    "apps/server/src/modeler-import.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-only Web adapter for draft Modeler imports with no persistence or SQL execution."
+    },
     "apps/web/src/DesignRuntimeConversion.tsx": {
       "classification": "project-authored",
       "originals": ["XeadEditor/LICENSE"],
@@ -5827,6 +5832,11 @@
       "classification": "project-authored",
       "originals": ["XeadModeler/LICENSE"],
       "change": "M1 SQLite preview and disposable comparison UI extending native Modeler DDL preview."
+    },
+    "apps/web/src/ModelerImport.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modern Modeler import preview, confirmation and cancel controls referencing native list, SQL and XEAD import operations."
     },
     "apps/web/src/ModelerDdl.tsx": {
       "classification": "ported",
@@ -7038,6 +7048,26 @@
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
       "change": "Shared existing runtime SQLite affinity contract, extracted unchanged for Modeler DDL reuse."
+    },
+    "packages/model/src/modeler-bulk-list.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler bulk name/ID matching and list editing semantics, reimplemented in TypeScript."
+    },
+    "packages/model/src/modeler-import-common.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Shared Web design-import diagnostics, visible-ID and diagram insertion adapters."
+    },
+    "packages/model/src/modeler-merge.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Selective design merge by visible ID and composition, reimplemented from Modeler import semantics."
+    },
+    "packages/model/src/modeler-sql-import.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE"],
+      "change": "Modeler parse-only DDL to design definitions with domain reuse and audit field display options; no original parser code copied."
     },
     "packages/model/src/modeler-ddl.ts": {
       "classification": "ported",

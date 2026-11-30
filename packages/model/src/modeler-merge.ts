@@ -1,0 +1,673 @@
+import { z } from 'zod';
+import { modelDocumentSchema, type ModelDocument, type ModelTable } from './application';
+import type { XmlNode } from './legacy';
+import { hydrateDomainDictionary } from './modeler-domain-provenance';
+import { fieldWriteProblems, hydrateFieldIdentities } from './modeler-fields';
+import { relationshipWriteProblems } from './modeler-relationship-diagnostics';
+import { resolveDesignFunctionProvenance } from './modeler-design-functions';
+import { saveSubsystem } from './modeler-subsystems';
+import { nativeDefinitionsOf, type NativeDefinition } from './native-definitions';
+import {
+  appendImportTables,
+  importIds,
+  importMessage,
+  visibleFieldId,
+  visibleFunctionId,
+  visibleGroupId,
+  visibleTableId,
+  type ModelerImportPreview,
+} from './modeler-import-common';
+
+const kinds = ['subsystem', 'domain', 'table', 'function', 'relationship'] as const;
+const pickSchema = z.object({ kind: z.enum(kinds), index: z.number().int().min(0) }).strict();
+export const modelerMergeSelectionSchema = z.array(pickSchema).min(1).max(5000);
+type Pick = z.infer<typeof pickSchema>;
+type Relation = ModelDocument['relationships'][number];
+const domainCode = (domain: NonNullable<ModelDocument['domains']>['entries'][number]) =>
+  domain.attributes.SortKey ?? (domain.sourceId ? '' : domain.id);
+const codeDescription = (document: ModelDocument, relation: Relation) =>
+  [relation.from, relation.to]
+    .map(
+      (id) =>
+        document.tables
+          .filter((table) => table.id === id)
+          .map(visibleTableId)
+          .join('/') || '?',
+    )
+    .join(' → ');
+
+export function modelerMergeOptions(document: ModelDocument) {
+  const options = (kind: Pick['kind'], items: { code: string; name: string; group?: string }[]) =>
+    items.map((item, index) => ({ ...item, kind, index }));
+  const group = (id: string) => document.groups.find((entry) => entry.id === id)?.name || id;
+  return [
+    ...options(
+      'subsystem',
+      document.groups.map((item) => ({ code: visibleGroupId(item), name: item.name })),
+    ),
+    ...options(
+      'domain',
+      (document.domains?.entries ?? []).map((item) => ({
+        code: domainCode(item),
+        name: item.name,
+      })),
+    ),
+    ...options(
+      'table',
+      document.tables.map((item) => ({
+        code: visibleTableId(item),
+        name: item.name,
+        group: group(item.group),
+      })),
+    ),
+    ...options(
+      'function',
+      document.functions.map((item) => ({
+        code: visibleFunctionId(item),
+        name: item.name,
+        group: group(item.group),
+      })),
+    ),
+    ...options(
+      'relationship',
+      document.relationships.map((item) => ({
+        code: codeDescription(document, item),
+        name: item.type,
+      })),
+    ),
+  ];
+}
+
+function unique<T>(items: T[], test: (item: T) => boolean, label: string): T | undefined {
+  const matches = items.filter(test);
+  if (matches.length > 1) throw new Error(`${label}: 照合先が重複しています。`);
+  return matches[0];
+}
+function required<T>(value: T | undefined, label: string): T {
+  if (value === undefined)
+    throw new Error(`${label}: 参照先がありません。必要な定義を選択してください。`);
+  return value;
+}
+function integrate<T>(items: T[], old: T | undefined, value: T) {
+  return old ? items.map((item) => (item === old ? value : item)) : [...items, value];
+}
+function withoutSource<T extends { sourceNodeId?: string }>(item: T): T {
+  const next = { ...item };
+  delete next.sourceNodeId;
+  return next;
+}
+
+/** Build one candidate. Look up source IDs only on the source side, then bind by visible
+ * identifiers in the destination. Nothing writes a revision or carries source ownership across. */
+export function previewModelerMerge(
+  destination: ModelDocument,
+  source: ModelDocument,
+  selection: Pick[],
+): ModelerImportPreview {
+  const log: ModelerImportPreview['log'] = [];
+  const change = (kind: string, code: string, id: string, old?: unknown) =>
+    log.push({ level: 'change', message: `${old ? '更新' : '追加'} ${kind}: ${code} → ${id}` });
+  try {
+    if (destination.kind !== 'design' || source.kind !== 'design')
+      throw new Error('設計モデル間でのみ利用できます。');
+    selection = modelerMergeSelectionSchema.parse(selection);
+    const options = modelerMergeOptions(source);
+    const selected = new Set<string>();
+    for (const pick of selection) {
+      const id = `${pick.kind}:${pick.index}`;
+      if (
+        selected.has(id) ||
+        !options.some((item) => item.kind === pick.kind && item.index === pick.index)
+      )
+        throw new Error('選択対象が重複しているか見つかりません: ' + id);
+      selected.add(id);
+    }
+    const picked = <T>(kind: Pick['kind'], items: T[]) =>
+      items.filter((_item, index) => selected.has(`${kind}:${index}`));
+    let draft = resolveDesignFunctionProvenance(
+      hydrateFieldIdentities(hydrateDomainDictionary(destination, true)),
+    );
+    source = hydrateDomainDictionary(source, true);
+    const root = source.sourceTree ? (JSON.parse(source.sourceTree) as XmlNode) : undefined;
+    const originalNodes = new Map(root?.children.map((node) => [node.id, node]));
+    function checkChildren(node: XmlNode | undefined, allowed: readonly string[]) {
+      const unknown = node?.children.find((item) => !allowed.includes(item.name));
+      if (unknown) throw new Error('未対応の元定義を省略できません: ' + unknown.path);
+    }
+    const sourceDomains = source.domains?.entries ?? [];
+    let domains = draft.domains?.entries ?? [];
+    const native = nativeDefinitionsOf(source).entries;
+    let entries = nativeDefinitionsOf(draft).entries;
+    const allocateEntry = importIds(
+      entries.filter((entry) => entry.id.startsWith('merge:')).map((entry) => entry.id.slice(6)),
+    );
+    const byVisible = <T>(
+      from: T[],
+      into: T[],
+      item: T,
+      code: (value: T) => string,
+      label: string,
+    ) => {
+      const key = code(item);
+      if (!key) throw new Error(`${label}: 可視 ID がありません。`);
+      unique(from, (value) => code(value) === key, `${label} ${key} (元)`);
+      return unique(into, (value) => code(value) === key, `${label} ${key} (宛先)`);
+    };
+    const allocateGroup = importIds([...draft.groups, ...draft.diagrams].map((item) => item.id));
+    const allocateDomain = importIds(domains.map((item) => item.id));
+    for (const group of picked('subsystem', source.groups)) {
+      const old = byVisible(source.groups, draft.groups, group, visibleGroupId, 'サブシステム');
+      const id = old?.id ?? allocateGroup();
+      if (old) unique(draft.groups, (item) => item.id === id, 'サブシステム内部 ID');
+      const node = originalNodes.get(group.sourceNodeId ?? '');
+      checkChildren(node, ['SubsystemTable', 'SubsystemRelationship']);
+      if (node?.children.length)
+        log.push({
+          level: 'warning',
+          message: `サブシステム ${visibleGroupId(group)}: 元の図の配置と表示設定は取り込みません。`,
+        });
+      // Diagram geometry and membership are separate from subsystem metadata.
+      draft = saveSubsystem(
+        draft,
+        {
+          id,
+          name: group.name,
+          description: group.description ?? '',
+          sortKey: visibleGroupId(group),
+          attributes: group.attributes,
+        },
+        old?.id,
+      );
+      change('サブシステム', visibleGroupId(group), id, old);
+    }
+    for (const domain of picked('domain', sourceDomains)) {
+      checkChildren(originalNodes.get(domain.sourceId ?? ''), []);
+      const old = byVisible(sourceDomains, domains, domain, domainCode, 'データタイプ');
+      const id = old?.id ?? allocateDomain();
+      if (old) unique(domains, (item) => item.id === id, 'データタイプ内部 ID');
+      if (
+        old &&
+        draft.tables.some((table) => table.fields.some((field) => field.domainId === id)) &&
+        (old.type !== domain.type ||
+          old.size !== domain.size ||
+          old.scale !== domain.scale ||
+          old.sqlExpression !== domain.sqlExpression)
+      )
+        throw new Error('使用中のデータタイプの物理定義を変更できません: ' + domainCode(domain));
+      const { sourceId: _foreign, ...data } = domain;
+      domains = integrate(domains, old, {
+        ...data,
+        id,
+        ...(old?.sourceId ? { sourceId: old.sourceId } : {}),
+        attributes: { ...old?.attributes, ...data.attributes, ID: id },
+      });
+      change('データタイプ', domainCode(domain), id, old);
+    }
+    if (domains !== draft.domains?.entries && domains.length)
+      draft = { ...draft, domains: { format: 1, entries: domains } };
+    const groupId = (id: string) =>
+      id
+        ? required(
+            byVisible(
+              source.groups,
+              draft.groups,
+              required(
+                unique(source.groups, (item) => item.id === id, '元サブシステム ID'),
+                '元サブシステム',
+              ),
+              visibleGroupId,
+              'サブシステム',
+            ),
+            '宛先サブシステム',
+          ).id
+        : '';
+    function classificationId(kind: 'TableType' | 'FunctionType', id = '') {
+      if (!id) return '';
+      const from = required(
+        unique(native, (item) => item.kind === kind && item.attributes.ID === id, kind),
+        kind,
+      );
+      if (from.kind !== kind || !from.attributes.SortKey)
+        throw new Error(`${kind}: 可視 ID がありません。`);
+      const code = from.attributes.SortKey;
+      unique(
+        native,
+        (item) => item.kind === kind && item.attributes.SortKey === code,
+        `${kind} ${code} (元)`,
+      );
+      const target = required(
+        unique(
+          entries,
+          (item) => item.kind === kind && item.attributes.SortKey === code,
+          kind + ' ' + code,
+        ),
+        kind + ' ' + code,
+      );
+      if (target.kind !== kind || !target.attributes.ID)
+        throw new Error(`${kind}: 宛先 ID がありません。`);
+      unique(
+        entries,
+        (item) => item.kind === kind && item.attributes.ID === target.attributes.ID,
+        kind + ' 宛先 ID',
+      );
+      return target.attributes.ID;
+    }
+    const locateTable = (table: ModelTable) =>
+      byVisible(source.tables, draft.tables, table, visibleTableId, 'テーブル');
+    const allocateTable = importIds(draft.tables.map((item) => item.id));
+    const fromTable = (id: string) =>
+      required(
+        unique(source.tables, (item) => item.id === id, '元テーブル内部 ID'),
+        '元テーブル ' + id,
+      );
+    const toTable = (table: ModelTable) => {
+      const result = required(locateTable(table), '宛先テーブル ' + visibleTableId(table));
+      unique(draft.tables, (item) => item.id === result.id, '宛先テーブル内部 ID');
+      return result;
+    };
+    const keySignature = (key: ModelTable['keys'][number]) =>
+      JSON.stringify([key.type, key.fields]);
+    function fieldId(from: ModelTable, to: ModelTable, id: string) {
+      const field = required(
+        unique(from.fields, (item) => item.id === id, '元項目内部 ID'),
+        '元項目 ' + id,
+      );
+      const target = required(
+        byVisible(from.fields, to.fields, field, visibleFieldId, '項目'),
+        '宛先項目 ' + visibleFieldId(field),
+      );
+      unique(to.fields, (item) => item.id === target.id, '宛先項目内部 ID');
+      return target.id;
+    }
+    for (const table of picked('table', source.tables)) {
+      const node = originalNodes.get(table.sourceNodeId ?? '');
+      checkChildren(node, ['TableField', 'TableKey']);
+      for (const child of node?.children ?? []) {
+        checkChildren(child, child.name === 'TableKey' ? ['TableKeyField'] : []);
+        for (const component of child.children) checkChildren(component, []);
+      }
+      if (table.references.length || table.scripts.length || table.templateSourceNodeId)
+        throw new Error(
+          '参照・スクリプト・テンプレート付きテーブルの取り込みは未対応: ' + table.code,
+        );
+      fromTable(table.id);
+      const old = locateTable(table);
+      if (old) unique(draft.tables, (item) => item.id === old.id, '宛先テーブル内部 ID');
+      const id = old?.id ?? allocateTable();
+      const group = old?.group ?? groupId(table.group);
+      if (table.group && old && groupId(table.group) !== group)
+        throw new Error('同じ可視 ID が別の宛先サブシステムにあります: ' + table.code);
+      let fields = old?.fields ?? [];
+      const allocateField = importIds(fields.map((item) => item.id));
+      for (const field of table.fields) {
+        if (field.attributes.ByteaTypeField)
+          throw new Error(
+            'バイナリ項目の付帯参照は未対応です: ' + table.code + '.' + visibleFieldId(field),
+          );
+        const oldField = byVisible(
+          table.fields,
+          fields,
+          field,
+          visibleFieldId,
+          '項目 ' + table.code,
+        );
+        if (oldField) unique(fields, (item) => item.id === oldField.id, '宛先項目内部 ID');
+        const fieldId = oldField?.id ?? allocateField();
+        const domainId = field.domainId || field.attributes.DataTypeID;
+        const domain = domainId
+          ? required(
+              byVisible(
+                sourceDomains,
+                domains,
+                required(
+                  unique(sourceDomains, (item) => item.id === domainId, '元データタイプ'),
+                  '元データタイプ ' + domainId,
+                ),
+                domainCode,
+                'データタイプ',
+              ),
+              '宛先データタイプ',
+            )
+          : undefined;
+        if (domain) {
+          unique(domains, (item) => item.id === domain.id, '宛先データタイプ内部 ID');
+          const origin = sourceDomains.find((item) => item.id === domainId)!;
+          if (
+            domain.type !== field.type ||
+            domain.size !== field.size ||
+            domain.scale !== field.scale ||
+            domain.sqlExpression !== origin.sqlExpression
+          )
+            throw new Error('元と宛先でデータタイプの定義が一致しません: ' + domainCode(domain));
+        }
+        const data = withoutSource(field);
+        delete data.domainId;
+        fields = integrate(fields, oldField, {
+          ...data,
+          id: fieldId,
+          ...(oldField?.sourceNodeId ? { sourceNodeId: oldField.sourceNodeId } : {}),
+          ...(domain ? { domainId: domain.id } : {}),
+          attributes: {
+            ...oldField?.attributes,
+            ...field.attributes,
+            ID: fieldId,
+            DataTypeID: domain?.id ?? '',
+            Alias: visibleFieldId(field),
+          },
+        });
+        change('項目', `${table.code}.${visibleFieldId(field)}`, fieldId, oldField);
+      }
+      let keys = old?.keys ?? [];
+      const allocateKey = importIds(keys.flatMap((key) => (key.id ? [key.id] : [])));
+      const value = {
+        ...withoutSource(table),
+        id,
+        group,
+        fields,
+        keys,
+        references: old?.references ?? [],
+        scripts: old?.scripts ?? [],
+        ...(old?.sourceNodeId ? { sourceNodeId: old.sourceNodeId } : {}),
+        position: old?.position ?? table.position,
+        attributes: {
+          ...old?.attributes,
+          ...table.attributes,
+          ID: id,
+          SubsystemID: group,
+          TableTypeID: classificationId('TableType', table.attributes.TableTypeID),
+        },
+      };
+      for (const key of table.keys) {
+        if (
+          !['PK', 'SK', 'FK', 'XK'].includes(key.type) ||
+          !key.fields.length ||
+          new Set(key.fields).size !== key.fields.length ||
+          (key.components &&
+            (key.components.length !== key.fields.length ||
+              key.components.some((item, index) => item.field !== key.fields[index])))
+        )
+          throw new Error('未対応のキー種別または不正なキー構成: ' + table.code);
+        unique(table.keys, (item) => keySignature(item) === keySignature(key), '元キー構成');
+        const fields = key.fields.map((field) => fieldId(table, value, field));
+        const oldKey = unique(
+          keys,
+          (item) => keySignature(item) === keySignature({ ...key, fields }),
+          '宛先キー構成',
+        );
+        if (!oldKey && key.type === 'PK' && keys.some((item) => item.type === 'PK'))
+          throw new Error('一次キーの構成が宛先と異なります: ' + table.code);
+        const components = key.components?.map((component, index) => ({
+          ...component,
+          field: fields[index]!,
+        }));
+        keys = integrate(keys, oldKey, {
+          ...oldKey,
+          ...key,
+          fields,
+          id: oldKey?.id ?? allocateKey(),
+          ...(components ? { components } : {}),
+          attributes: { ...oldKey?.attributes, ...key.attributes },
+        });
+      }
+      value.keys = keys;
+      const pk = keys.find((key) => key.type === 'PK');
+      if (pk?.fields.some((id) => fields.find((item) => item.id === id)?.nullable))
+        throw new Error('一次キーの NULL 制約が宛先と競合します: ' + table.code);
+      draft = old
+        ? { ...draft, tables: integrate(draft.tables, old, value) }
+        : appendImportTables(draft, [value]);
+      change('テーブル', table.code, id, old);
+    }
+    const allocateFunction = importIds(draft.functions.map((item) => item.id));
+    const functions = draft.functions;
+    type Fn = ModelDocument['functions'][number];
+    const planned = new Map<Fn, { id: string; old?: Fn }>();
+    const lookupFn = (item: Fn) =>
+      byVisible(source.functions, functions, item, visibleFunctionId, '機能');
+    const fromFn = (id: string) =>
+      required(
+        unique(source.functions, (item) => item.id === id, '元機能内部 ID'),
+        '元機能 ' + id,
+      );
+    for (const fn of picked('function', source.functions)) {
+      fromFn(fn.id);
+      const old = lookupFn(fn);
+      if (old) unique(functions, (item) => item.id === old.id, '宛先機能内部 ID');
+      planned.set(fn, { id: old?.id ?? allocateFunction(), old });
+    }
+    for (const [fn, { id, old }] of planned) {
+      const group = old?.group ?? groupId(fn.group);
+      if (fn.group && old && groupId(fn.group) !== group)
+        throw new Error('同じ機能 ID が別サブシステムにあります: ' + visibleFunctionId(fn));
+      const sourceParent = fn.sourceNodeId
+        ? 'source-function:' + fn.sourceNodeId
+        : 'function:' + fn.id;
+      const parent = old?.sourceNodeId ? 'source-function:' + old.sourceNodeId : 'function:' + id;
+      const children = native.filter((entry) => entry.parentId === sourceParent);
+      const projections = [
+        fn.columns,
+        fn.fields,
+        fn.details,
+        fn.filters,
+        fn.buttons,
+        fn.scripts,
+        fn.headerKeys,
+        fn.batchFields,
+        fn.phrases,
+        fn.tabs,
+      ];
+      const primary = fn.attributes.PrimaryTable || fn.attributes.HeaderTable;
+      if (
+        primary ||
+        (fn.table &&
+          !children.some(
+            (entry) => entry.kind === 'IOTable' && entry.attributes.TableID === fn.table,
+          )) ||
+        fn.addRowList ||
+        projections.some((items) => items?.length)
+      )
+        throw new Error('実行定義を含む機能の取り込みは未対応: ' + visibleFunctionId(fn));
+      const node = originalNodes.get(fn.sourceNodeId ?? '');
+      checkChildren(node, ['FunctionUsedByThis', 'IOTable']);
+      for (const child of node?.children ?? []) {
+        checkChildren(child, child.name === 'IOTable' ? ['IOTableField'] : []);
+        for (const field of child.children) checkChildren(field, []);
+      }
+      function mergeChild(
+        entry: NativeDefinition,
+        parentId: string,
+        attrs: Record<string, string>,
+        match: (item: NativeDefinition) => boolean,
+      ) {
+        const old = unique(
+          entries,
+          (item) => item.parentId === parentId && item.kind === entry.kind && match(item),
+          entry.kind,
+        );
+        const { sourceId: _foreign, ...data } = entry;
+        const value = {
+          ...data,
+          id: old?.id ?? `merge:${allocateEntry()}`,
+          parentId,
+          ...(old?.sourceId ? { sourceId: old.sourceId } : {}),
+          attributes: { ...old?.attributes, ...entry.attributes, ...attrs },
+        } as NativeDefinition;
+        entries = integrate(entries, old, value);
+        return value;
+      }
+      const seen = new Set<string>();
+      const once = (key: string) => {
+        if (seen.has(key))
+          throw new Error('機能内の入出力・呼出の可視 ID が重複しています: ' + key);
+        seen.add(key);
+      };
+      for (const entry of children) {
+        if (entry.kind === 'FunctionUsedByThis') {
+          const target = fromFn(entry.attributes.FunctionID ?? '');
+          const mapped = required(
+            planned.get(target) ?? lookupFn(target),
+            '宛先機能 ' + visibleFunctionId(target),
+          );
+          once(`function:${mapped.id}`);
+          mergeChild(
+            entry,
+            parent,
+            { FunctionID: mapped.id },
+            (item) => item.kind === entry.kind && item.attributes.FunctionID === mapped.id,
+          );
+        } else if (entry.kind === 'IOTable') {
+          const from = fromTable(entry.attributes.TableID ?? '');
+          const to = toTable(from);
+          const code = entry.attributes.ID;
+          if (!code) throw new Error('機能の入出力に可視 ID がありません。');
+          once(`io:${code}`);
+          if (
+            entries.some(
+              (item) =>
+                item.kind === 'IOTable' &&
+                item.parentId === parent &&
+                item.attributes.ID === code &&
+                item.attributes.TableID !== to.id,
+            )
+          )
+            throw new Error('同じ入出力 ID が別のテーブルを参照しています: ' + code);
+          const io = mergeChild(
+            entry,
+            parent,
+            { TableID: to.id },
+            (item) => item.kind === 'IOTable' && item.attributes.ID === code,
+          );
+          for (const field of native.filter((item) => item.parentId === entry.id)) {
+            if (field.kind !== 'IOTableField')
+              throw new Error('未対応のテーブル入出力: ' + field.kind);
+            const id = fieldId(from, to, field.attributes.FieldID ?? '');
+            once(`io:${code}:${id}`);
+            mergeChild(
+              field,
+              io.id,
+              { FieldID: id },
+              (item) => item.kind === 'IOTableField' && item.attributes.FieldID === id,
+            );
+          }
+        } else throw new Error('未対応の機能定義: ' + entry.kind);
+      }
+      const value = {
+        ...withoutSource(fn),
+        ...old,
+        id,
+        group,
+        name: fn.name,
+        type: fn.type,
+        description: fn.description,
+        table: old?.table || (fn.table ? toTable(fromTable(fn.table)).id : ''),
+        attributes: {
+          ...old?.attributes,
+          ...fn.attributes,
+          ID: id,
+          SubsystemID: group,
+          FunctionTypeID: classificationId('FunctionType', fn.attributes.FunctionTypeID),
+        },
+      };
+      delete value.editorIdentity;
+      if (old?.editorIdentity) value.editorIdentity = old.editorIdentity;
+      draft = { ...draft, functions: integrate(draft.functions, old, value) };
+      change('機能', visibleFunctionId(fn), id, old);
+    }
+    if (planned.size) draft = { ...draft, nativeDefinitions: { format: 1, entries } };
+    const allocateRelation = importIds(draft.relationships.map((item) => item.id));
+    const relationPicks = new Set<string>();
+    for (const relation of picked('relationship', source.relationships)) {
+      if (!['FAMILY', 'REFFER', 'SUBTYPE'].includes(relation.type))
+        throw new Error('未対応の関連種別: ' + relation.type);
+      checkChildren(originalNodes.get(relation.sourceNodeId ?? ''), []);
+      const from = [fromTable(relation.from), fromTable(relation.to)] as const;
+      const to = [toTable(from[0]), toTable(from[1])] as const;
+      const key = (from: ModelTable, to: ModelTable, id: string | undefined) => {
+        if (!id) throw new Error('元の関連キー ID がありません。');
+        const sourceKey = required(
+          unique(from.keys, (item) => item.id === id, '元キー'),
+          '元キー ' + id,
+        );
+        const fields = sourceKey.fields.map((id) => fieldId(from, to, id));
+        const target = required(
+          unique(
+            to.keys,
+            (item) => keySignature(item) === keySignature({ ...sourceKey, fields }),
+            '宛先キー',
+          ),
+          '宛先キー ' + to.code,
+        );
+        if (!target.id) throw new Error('宛先の関連キー ID がありません。');
+        unique(to.keys, (item) => item.id === target.id, '宛先キー内部 ID');
+        return target.id;
+      };
+      const key1 = key(from[0], to[0], relation.attributes.TableKey1ID);
+      const key2 = key(from[1], to[1], relation.attributes.TableKey2ID);
+      const signature = JSON.stringify([to[0].id, key1, to[1].id, key2, relation.type]);
+      if (relationPicks.has(signature)) throw new Error('同じキーの関連が元定義で重複しています。');
+      relationPicks.add(signature);
+      const old = unique(
+        draft.relationships,
+        (item) =>
+          item.from === to[0].id &&
+          item.to === to[1].id &&
+          item.type === relation.type &&
+          item.attributes.TableKey1ID === key1 &&
+          item.attributes.TableKey2ID === key2,
+        '関連',
+      );
+      if (old) unique(draft.relationships, (item) => item.id === old.id, '宛先の関連 ID');
+      const id = old?.id ?? allocateRelation();
+      const mapping = relation.mapping
+        ? {
+            format: 1 as const,
+            pairs: relation.mapping.pairs.map((pair) => {
+              const a = fieldId(from[0], to[0], pair.from),
+                b = fieldId(from[1], to[1], pair.to);
+              const domainId = to[0].fields.find((field) => field.id === a)?.domainId;
+              if (
+                !domainId ||
+                from[0].fields.find((field) => field.id === pair.from)?.domainId !==
+                  pair.domainId ||
+                from[1].fields.find((field) => field.id === pair.to)?.domainId !== pair.domainId ||
+                to[1].fields.find((field) => field.id === b)?.domainId !== domainId
+              )
+                throw new Error('関連のデータタイプ対応が一致しません。');
+              return { from: a, to: b, domainId };
+            }),
+          }
+        : old?.mapping;
+      const value = {
+        ...withoutSource(relation),
+        ...(mapping ? { mapping } : {}),
+        id,
+        from: to[0].id,
+        to: to[1].id,
+        ...(old?.sourceNodeId ? { sourceNodeId: old.sourceNodeId } : {}),
+        attributes: {
+          ...old?.attributes,
+          ...relation.attributes,
+          ID: id,
+          Table1ID: to[0].id,
+          Table2ID: to[1].id,
+          TableKey1ID: key1,
+          TableKey2ID: key2,
+        },
+      };
+      draft = { ...draft, relationships: integrate(draft.relationships, old, value) };
+      change('関連', codeDescription(source, relation), id, old);
+    }
+    const candidate = modelDocumentSchema.parse(draft);
+    const problems = new Set([
+      ...fieldWriteProblems(destination, candidate),
+      ...relationshipWriteProblems(destination, candidate),
+    ]);
+    if (problems.size)
+      return {
+        log: [...log, ...[...problems].map((message) => ({ level: 'error' as const, message }))],
+      };
+    return { log, document: candidate };
+  } catch (error) {
+    return { log: [...log, { level: 'error', message: importMessage(error) }] };
+  }
+}

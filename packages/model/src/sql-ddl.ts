@@ -10,14 +10,18 @@ import {
 export * from './sql-predicate';
 import { sqlTypeFamily, sqlTypeBinary, sqlBinaryPlanRefusal } from './sql-predicate';
 
-/** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
-export function sqlTokens(sql: string): string[] {
-  if (!sql.trim() || sql.length > 100_000)
-    throw new Error('SQL: 1〜100000文字で指定してください。');
-  const result: string[] = [];
+export class SqlLexicalError extends Error {
+  constructor(public readonly offset: number) {
+    super('SQL: 閉じていない引用符・コメントです。');
+  }
+}
+/** Shared scanner, including statement delimiters (never delimiters inside literals/comments). */
+export function scanSqlTokens(sql: string): { text: string; start: number; end: number }[] {
+  if (sql.length > 100_000) throw new Error('SQL: 1〜100000文字で指定してください。');
+  const result: { text: string; start: number; end: number }[] = [];
   for (let at = 0; at < sql.length;) {
     const rest = sql.slice(at);
-    const space = /^(?:\s+|--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/)/.exec(rest);
+    const space = /^(?:\s+|--[^\r\n]*|\/\*[\s\S]*?\*\/)/.exec(rest);
     if (space) {
       at += space[0].length;
       continue;
@@ -26,41 +30,24 @@ export function sqlTokens(sql: string): string[] {
       /^(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[^\s'"`[])/u.exec(
         rest,
       );
-    if (!match || rest.startsWith('/*')) throw new Error('SQL: 閉じていない引用符・コメントです。');
-    result.push(match[0]);
+    if (!match || rest.startsWith('/*')) throw new SqlLexicalError(at);
+    result.push({ text: match[0], start: at, end: at + match[0].length });
     at += match[0].length;
   }
-  if (result.at(-1) === ';') result.pop();
-  if (!result.length || result.includes(';'))
+  return result;
+}
+/** Source spans for one statement, keeping the existing E18 single-statement boundary. */
+export function sqlTokenSpans(sql: string) {
+  if (!sql.trim()) throw new Error('SQL: 1〜100000文字で指定してください。');
+  const result = scanSqlTokens(sql);
+  if (result.at(-1)?.text === ';') result.pop();
+  if (!result.length || result.some((token) => token.text === ';'))
     throw new Error('SQL: 一度に1文だけ指定してください。');
   return result;
 }
-/** Source spans for the existing lexer, including multi-character operators
- * emitted as adjacent tokens. Consumers may replace a structural name without
- * changing expression text, quoting, comments, or token adjacency. */
-export function sqlTokenSpans(sql: string): { text: string; start: number; end: number }[] {
-  let at = 0;
-  const trivia = () => {
-    while (at < sql.length) {
-      if (/\s/.test(sql[at]!)) at++;
-      else if (sql.startsWith('--', at)) {
-        const end = sql.indexOf('\n', at + 2);
-        at = end < 0 ? sql.length : end + 1;
-      } else if (sql.startsWith('/*', at)) {
-        const end = sql.indexOf('*/', at + 2);
-        if (end < 0) throw new Error('SQL: 閉じていないコメントです。');
-        at = end + 2;
-      } else break;
-    }
-  };
-  return sqlTokens(sql).map((text) => {
-    trivia();
-    if (sql.slice(at, at + text.length) !== text)
-      throw new Error('SQL: token位置を復元できません。');
-    const start = at;
-    at += text.length;
-    return { text, start, end: at };
-  });
+/** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
+export function sqlTokens(sql: string): string[] {
+  return sqlTokenSpans(sql).map((token) => token.text);
 }
 const upper = (value: string | undefined) => value?.toUpperCase();
 const identifier = (value: string | undefined) =>
@@ -1969,13 +1956,31 @@ export function sqlIdentityDeclaration(text: string): boolean {
   }
 }
 export type ParsedCreateTable = { table: ModelTable; notices: string[] };
+export class CreateTableSyntaxError extends Error {
+  constructor(
+    message: string,
+    public readonly token: number,
+  ) {
+    super('CREATE TABLE: ' + message + '（位置 ' + (token + 1) + '）');
+  }
+}
+export type ParsedSqlForeignKey = {
+  token: number;
+  fields: string[];
+  target: string;
+  targetFields?: string[];
+  modifiers: boolean;
+};
 /** Deliberately finite CREATE TABLE grammar; unknown clauses never disappear. */
-export function parseCreateTable(sql: string): ParsedCreateTable {
+export function parseCreateTable(
+  sql: string,
+  onForeignKey?: (key: ParsedSqlForeignKey) => void,
+): ParsedCreateTable {
   const tokens = sqlTokens(sql);
   let at = 0;
   const notices: string[] = [];
   const fail = (message: string): never => {
-    throw new Error('CREATE TABLE: ' + message + '（位置 ' + (at + 1) + '）');
+    throw new CreateTableSyntaxError(message, at);
   };
   const take = (word: string) => upper(tokens[at]) === word && ++at > 0;
   const need = (word: string) => {
@@ -1997,9 +2002,10 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
     if (!text || !/^\d+$/.test(text)) return fail('整数の桁数が必要です。');
     return Number(text);
   };
-  const foreign = () => {
-    id();
-    if (tokens[at] === '(') ids();
+  const foreign = (fields: string[], token: number) => {
+    const target = id();
+    const targetFields = tokens[at] === '(' ? ids() : undefined;
+    const modifiersStart = at;
     if (take('MATCH')) {
       if (!take('SIMPLE') && !take('FULL') && !take('PARTIAL')) fail('未対応のMATCHです。');
     }
@@ -2016,7 +2022,9 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
     if (take('INITIALLY')) {
       if (!take('DEFERRED') && !take('IMMEDIATE')) fail('未対応の遅延指定です。');
     }
-    notices.push('外部キー制約は無視しました（定義に参照は作成しません）。');
+    if (onForeignKey)
+      onForeignKey({ token, fields, target, targetFields, modifiers: at !== modifiersStart });
+    else notices.push('外部キー制約は無視しました（定義に参照は作成しません）。');
   };
   need('CREATE');
   need('TABLE');
@@ -2038,13 +2046,14 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
     } else if (take('UNIQUE')) table.keys.push({ type: 'SK', fields: ids() });
     else if (take('FOREIGN')) {
       need('KEY');
-      ids();
+      const fields = ids();
       need('REFERENCES');
-      foreign();
+      foreign(fields, at - 1);
     } else {
       const field = newField(id(), '');
       field.name = field.id;
       field.size = 0;
+      const typeToken = at;
       let type = upper(tokens[at++]) ?? '';
       if (
         ['TIME', 'TIMESTAMP'].includes(type) &&
@@ -2075,7 +2084,7 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
           'TIMESTAMPTZ',
         ].includes(type)
       )
-        fail('未対応の型です: ' + type);
+        throw new CreateTableSyntaxError('未対応の型です: ' + type, typeToken);
       field.type = type === 'TEXT' ? 'LONG VARCHAR' : type;
       if (type === 'TEXT') field.size = 1_000_000;
       if (type === 'CHAR') field.size = 1;
@@ -2118,7 +2127,7 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
           need('KEY');
           table.keys.push({ type: 'PK', fields: [field.id] });
         } else if (take('UNIQUE')) table.keys.push({ type: 'SK', fields: [field.id] });
-        else if (take('REFERENCES')) foreign();
+        else if (take('REFERENCES')) foreign([field.id], at - 1);
         else if (take('DEFAULT')) {
           const parsed = readDefault(tokens, at);
           at = parsed.end;

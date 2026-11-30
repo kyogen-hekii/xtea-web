@@ -104,6 +104,7 @@ import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
 import { ModelerFieldCopy } from './ModelerFieldCopy';
+import { ModelerImport, modelerImportTitles } from './ModelerImport';
 
 type TableNode = Node<{ table: ModelTable; width?: number }>;
 function RelationTable({ data, selected }: NodeProps<TableNode>) {
@@ -258,6 +259,7 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [conditionsOpen, setConditionsOpen] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
+  const [importMode, setImportMode] = useState<keyof typeof modelerImportTitles>();
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [businessFlowOpen, setBusinessFlowOpen] = useState(false);
@@ -863,6 +865,16 @@ export function Modeler({
             <button className="button secondary" disabled={busy} onClick={() => setDdlOpen(true)}>
               DDLの設定と出力
             </button>
+            {(['bulk', 'sql', 'merge'] as const).map((mode) => (
+              <button
+                key={mode}
+                className="button secondary"
+                disabled={busy}
+                onClick={() => setImportMode(mode)}
+              >
+                {modelerImportTitles[mode]}
+              </button>
+            ))}
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
@@ -1462,6 +1474,17 @@ export function Modeler({
               setRolesOpen(true);
             }
           }}
+        />
+      )}
+      {importMode && document.kind === 'design' && (
+        <ModelerImport
+          key={`${document.id}:${externalRevision}:${importMode}`}
+          mode={importMode}
+          projectId={projectId}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setImportMode(undefined)}
         />
       )}
       {ddlOpen && (

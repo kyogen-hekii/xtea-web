@@ -396,7 +396,11 @@ function ordered(table: ModelTable): ModelTable {
     })),
   };
 }
-export function addTableField(document: ModelDocument, tableId: string): ModelDocument {
+export function addTableField(
+  document: ModelDocument,
+  tableId: string,
+  initial?: { id: string; name: string; alias: string; description: string },
+): ModelDocument {
   document = hydrateFieldIdentities(document);
   const tables = document.tables.filter((table) => table.id === tableId);
   if (tables.length !== 1) throw new Error('テーブルIDが不明または曖昧です。');
@@ -411,13 +415,14 @@ export function addTableField(document: ModelDocument, tableId: string): ModelDo
     return left < right ? -1 : left > right ? 1 : 0;
   })[0];
   const field: ModelField = {
-    ...newField(`FIELD_${n}`, '新しい項目'),
+    ...newField(initial?.id ?? `FIELD_${n}`, initial?.name ?? '新しい項目'),
+    description: initial?.description ?? '',
     nullable: false,
     ...(domain
       ? { domainId: domain.id, type: domain.type, size: domain.size, scale: domain.scale }
       : {}),
     attributes: {
-      Alias: '',
+      Alias: initial?.alias ?? '',
       AttributeType: 'NATIVE',
       NoUpdate: 'false',
       ShowOnModel: 'true',

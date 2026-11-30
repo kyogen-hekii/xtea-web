@@ -40,6 +40,7 @@ import {
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
+import { modelerImport, modelerImportSchema } from './modeler-import';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
@@ -870,7 +871,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
-            (/^\/api\/projects\/[^/]+\/modeler\/sqlite-(?:preview|compare)$/.test(c.req.path) &&
+            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|import-preview)$/.test(
+              c.req.path,
+            ) &&
               c.req.method === 'POST')
           ? importLimit(c, next)
           : /^\/api\/projects\/[^/]+\/legacy-data$/.test(c.req.path) && c.req.method === 'POST'
@@ -1282,6 +1285,12 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
       },
     )
+    .post('/api/projects/:id/modeler/import-preview', jsonBody(modelerImportSchema), (c) => {
+      if (c.get('principal').role !== 'owner')
+        throw new StorageError('設計モデルが見つかりません。', 404);
+      store.get(c.req.param('id'));
+      return c.json(modelerImport(c.req.valid('json')));
+    })
     .post('/api/projects/:id/modeler/sqlite-preview', jsonBody(modelerSqlitePreviewSchema), (c) => {
       store.get(c.req.param('id'));
       const input = c.req.valid('json');

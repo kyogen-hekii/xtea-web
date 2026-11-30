@@ -1,0 +1,240 @@
+import { expect, test } from 'vitest';
+import { newDocument, newField, newTable } from './application';
+import { previewModelerBulkList as bulk } from './modeler-bulk-list';
+import { previewModelerSqlImport as sql, defaultAuditFields } from './modeler-sql-import';
+import { previewModelerMerge as merge } from './modeler-merge';
+import { saveSubsystem } from './modeler-subsystems';
+import { parseCreateTable, sqlTokenSpans } from './sql-ddl';
+
+const design = () =>
+  saveSubsystem(newDocument('design', 'design', 'Design'), {
+    id: 'G',
+    sortKey: 'stock',
+    name: 'Stock',
+  });
+
+test('M15 updates by visible ID, falls back to name and preserves interior blanks and other lists', () => {
+  const doc = design();
+  doc.tables = [
+    { ...newTable('12', 'First'), code: 'ONE', description: 'retain', group: 'G' },
+    { ...newTable('13', 'Second'), code: 'TWO', group: 'G' },
+    { ...newTable('14', 'Elsewhere'), code: 'ONE' },
+  ];
+  const before = structuredClone(doc);
+  const result = bulk(doc, {
+    kind: 'table',
+    parent: 'G',
+    mode: 'update',
+    text: '\uFEFFONE\tRenamed\r\nTWO\t\tChanged\r\n\t\tNo target\r\nNEW\tBrand new\r\n\tName only',
+  });
+  expect(result.log.map(({ line, level }) => [line, level])).toEqual([
+    [1, 'change'],
+    [2, 'change'],
+    [3, 'warning'],
+    [4, 'change'],
+    [5, 'change'],
+  ]);
+  expect(
+    result.document?.tables.map((item) => [item.id, item.code, item.name, item.description]),
+  ).toEqual([
+    ['12', 'ONE', 'Renamed', 'retain'],
+    ['13', 'TWO', 'Second', 'Changed'],
+    ['14', 'ONE', 'Elsewhere', ''],
+    ['1', 'NEW', 'Brand new', ''],
+    ['2', '', 'Name only', ''],
+  ]);
+  const renamed = bulk(result.document!, {
+    kind: 'table',
+    parent: 'G',
+    mode: 'update',
+    text: 'ONE_NEW\tRenamed',
+  });
+  expect(renamed.document?.tables[0]).toMatchObject({ id: '12', code: 'ONE_NEW' });
+  expect(renamed.log[0]).toMatchObject({ line: 1, level: 'warning' });
+  expect(doc).toEqual(before);
+});
+
+test('M15 refuses cross-match collisions, ambiguous IDs and duplicate rows without a candidate', () => {
+  const doc = design();
+  doc.tables = [newTable('A', 'Alpha'), newTable('B', 'Beta')];
+  const bulkInput = { kind: 'table', parent: '', mode: 'update' } as const;
+  expect(bulk(doc, { ...bulkInput, text: 'C\tNew\nA\tBeta' })).toMatchObject({
+    log: [
+      { line: 1, level: 'change' },
+      { line: 2, level: 'error' },
+    ],
+  });
+  expect(bulk(doc, { ...bulkInput, text: 'C\tNew\nC\tNew' }).document).toBeUndefined();
+  expect(bulk(doc, { ...bulkInput, mode: 'add', text: 'Z\tBeta' }).document).toBeUndefined();
+  doc.tables.push({ ...newTable('foreign', 'Other'), code: 'A' });
+  expect(bulk(doc, { ...bulkInput, text: 'A\tAlpha' }).document).toBeUndefined();
+});
+
+test('M15 distinguishes empty names in list add from ID-only TXT rows', () => {
+  const doc = design();
+  const options = {
+    kind: 'table',
+    parent: 'G',
+    text: 'ID_ONLY\t\tDraft note\nNAMED\tNamed',
+  } as const;
+  const add = bulk(doc, { ...options, mode: 'add' });
+  expect(add.log[0]).toMatchObject({ line: 1, level: 'warning' });
+  expect(add.document?.tables.map((item) => item.code)).toEqual(['NAMED']);
+  const update = bulk(doc, { ...options, mode: 'update' });
+  expect(update.document?.tables[0]).toMatchObject({
+    code: 'ID_ONLY',
+    name: '新しいテーブル',
+    description: 'Draft note',
+    keys: [{ type: 'PK', fields: [] }],
+  });
+});
+
+test('M15 field aliases leave the native field/key ID intact; role and task use canonical owners', () => {
+  const doc = design();
+  doc.tables = [
+    {
+      ...newTable('T', 'Table'),
+      fields: [{ ...newField('10', 'First'), attributes: { Alias: 'A' } }],
+      keys: [{ id: '1', type: 'PK', fields: ['10'] }],
+    },
+  ];
+  const fields = bulk(doc, {
+    kind: 'field',
+    parent: 'T',
+    mode: 'update',
+    text: 'B\tFirst\tNote\nC\tNew',
+  }).document!;
+  expect(fields.tables[0]!.fields.map((item) => [item.id, item.attributes.Alias])).toEqual([
+    ['10', 'B'],
+    ['1', 'C'],
+  ]);
+  expect(fields.tables[0]!.keys).toEqual(doc.tables[0]!.keys);
+  const withRole = bulk(fields, {
+    kind: 'Role',
+    parent: '',
+    mode: 'add',
+    text: 'R\tPlanner',
+  }).document!;
+  const role = withRole.nativeDefinitions!.entries.find((item) => item.kind === 'Role')!;
+  const withTask = bulk(withRole, {
+    kind: 'Task',
+    parent: role.id,
+    mode: 'add',
+    text: 'T\tPlan',
+  }).document!;
+  expect(withTask.nativeDefinitions!.entries).toContainEqual(
+    expect.objectContaining({
+      kind: 'Task',
+      attributes: expect.objectContaining({ RoleID: role.attributes.ID, SortKey: 'T' }),
+    }),
+  );
+});
+
+test('M36 parses multiple statements with shared E18 quoting, type sizing, defaults and forward FK', () => {
+  const result = sql(design(), {
+    group: 'G',
+    domains: true,
+    hideFields: defaultAuditFields,
+    text: `-- ; comment\r\nCREATE TABLE Child (\n parent_id INTEGER REFERENCES Parent(id),\n RecordCreateDTTM TIMESTAMP, note VARCHAR(30) DEFAULT 'a;b');\nCREATE TABLE Parent (id INTEGER PRIMARY KEY, fee NUMERIC(12,3), UNIQUE(fee));`,
+  });
+  expect(result.log.filter((item) => item.level === 'error')).toEqual([]);
+  const doc = result.document!;
+  const [child, parent] = doc.tables;
+  expect(child?.fields[0]?.domainId).toBe(parent?.fields[0]?.domainId);
+  expect(child?.fields[1]?.attributes.ShowOnModel).toBe('false');
+  expect(child?.fields[2]?.attributes.Default).toBe("'a;b'");
+  expect(parent?.fields[1]).toMatchObject({ type: 'NUMERIC', size: 12, scale: 3 });
+  expect(doc.relationships[0]).toMatchObject({ from: 'Parent', to: 'Child', type: 'REFFER' });
+  expect(doc.diagrams[0]?.nodes.map((node) => node.table)).toEqual(['Child', 'Parent']);
+  expect(
+    parseCreateTable('CREATE TABLE Child (parent_id INTEGER REFERENCES Parent(id))').notices,
+  ).toHaveLength(1);
+  expect(() =>
+    parseCreateTable('CREATE TABLE A (id INTEGER); CREATE TABLE B (id INTEGER)'),
+  ).toThrow('1文');
+  expect(
+    sqlTokenSpans("-- comment\r A /* ; */ 'b;b';").map(({ text, start }) => [text, start]),
+  ).toEqual([
+    ['A', 12],
+    ["'b;b'", 22],
+  ]);
+});
+
+test('M36 diagnoses physical lines and refuses all additions on unknown SQL, modifiers or malformed lexemes', () => {
+  const doc = design();
+  const input = { group: 'G', domains: true, hideFields: '' };
+  const result = sql(doc, {
+    ...input,
+    text: 'CREATE TABLE Good (id INTEGER);\nCREATE TABLE Bad (\n value MYSTERY\n);\nCREATE VIEW NotADesign AS SELECT 1;',
+  });
+  expect(result.document).toBeUndefined();
+  expect(result.log.filter((item) => item.level === 'error').map((item) => item.line)).toEqual([
+    3, 5,
+  ]);
+  expect(
+    sql(doc, { ...input, text: 'CREATE TABLE Good (id INTEGER);\n/* unterminated' }).log[0]?.line,
+  ).toBe(2);
+  expect(
+    sql(doc, {
+      ...input,
+      text: 'CREATE TABLE Child (id INTEGER REFERENCES Parent(id) ON DELETE CASCADE);',
+    }).log.at(-1),
+  ).toMatchObject({ line: 1, level: 'error' });
+  expect(doc.tables).toEqual([]);
+});
+
+test('M37 merges by visible table and field IDs, remaps keys and preserves destination-only content', () => {
+  const from = design(),
+    to = design();
+  from.tables = [
+    {
+      ...newTable('9', 'Supplier source'),
+      code: 'SUP',
+      group: 'G',
+      fields: [
+        { ...newField('5', 'Shared incoming'), attributes: { Alias: 'shared' } },
+        { ...newField('6', 'Added'), attributes: { Alias: 'extra' } },
+      ],
+      keys: [{ id: '8', type: 'SK', fields: ['6'], components: [{ field: '6', ascDesc: 'D' }] }],
+    },
+    newTable('33', 'Unselected'),
+  ];
+  to.tables = [
+    newTable('9', 'Same internal ID only'),
+    {
+      ...newTable('42', 'Supplier dest'),
+      code: 'SUP',
+      group: 'G',
+      fields: [
+        { ...newField('6', 'Shared old'), attributes: { Alias: 'shared' } },
+        { ...newField('5', 'Local field'), attributes: { Alias: 'local' } },
+      ],
+    },
+  ];
+  const before = structuredClone(to);
+  const result = merge(to, from, [{ kind: 'table', index: 0 }]);
+  expect(result.document?.tables.map((table) => table.name)).toEqual([
+    'Same internal ID only',
+    'Supplier source',
+  ]);
+  const sup = result.document?.tables[1];
+  expect(sup?.id).toBe('42');
+  expect(sup?.fields.map((field) => [field.id, field.name])).toEqual([
+    ['6', 'Shared incoming'],
+    ['5', 'Local field'],
+    ['1', 'Added'],
+  ]);
+  expect(sup?.keys[0]).toMatchObject({
+    id: '1',
+    fields: ['1'],
+    components: [{ field: '1', ascDesc: 'D' }],
+  });
+  expect(to).toEqual(before);
+  expect(
+    merge({ ...to, groups: [] }, from, [{ kind: 'table', index: 0 }]).document,
+  ).toBeUndefined();
+  expect(merge(to, from, [{ kind: 'table', index: 1 }]).document?.tables.at(-1)).toMatchObject({
+    id: '1',
+    code: '33',
+  });
+});
