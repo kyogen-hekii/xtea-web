@@ -34,29 +34,40 @@ test('restores progress and lets the owner inspect the settled log and change re
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  // Delay only delivery of start; the progress endpoint must not consume its parked offer.
-  let send!: () => void;
-  const held = new Promise<void>((resolve) => (send = resolve));
-  const startRoute = `**${base}/execute/${f.root.id}/start`;
-  await page.route(startRoute, async (route) => {
+  // Hold start delivery; polling the live run must not consume its parked offer.
+  let releaseStart!: () => void;
+  const startHeld = new Promise<void>((resolve) => (releaseStart = resolve));
+  await page.route(`**${base}/execute/${f.root.id}/start`, async (route) => {
     const response = await route.fetch();
-    await held;
+    await startHeld;
     await route.fulfill({ response });
   });
+  // Observe the placeholder before allowing the first real progress response.
+  let releasePoll!: () => void;
+  const pollHeld = new Promise<void>((resolve) => (releasePoll = resolve));
+  await page.route(
+    `**${base}/execute/progress/request/*`,
+    async (route) => {
+      await pollHeld;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  const progress = page.getByRole('progressbar', { name: '取込進捗', exact: true });
   try {
-    const polled = page.waitForResponse(
-      (response) => response.url().includes('/progress/request/') && response.ok(),
-    );
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
     await expect(page.getByRole('progressbar', { name: '処理の応答待ち' })).toBeVisible();
-    expect(await (await polled).json()).toMatchObject({ progress: [{ value: 1, max: 3 }] });
-    await expect(page.locator('progress')).toHaveAttribute('value', '1');
+    releasePoll();
+    // The first snapshot may show 0/3 if the increment hasn't run yet.
+    await expect(progress).toHaveAttribute('max', '3');
+    await expect(progress).toHaveAttribute('value', '1');
   } finally {
-    send();
+    releasePoll();
+    releaseStart();
   }
   await expect(page.getByRole('dialog', { name: '履歴の入力待ち' })).toBeVisible();
   await reloadSettled(page);
-  await expect(page.locator('progress')).toHaveAttribute('value', '1');
+  await expect(progress).toHaveAttribute('value', '1');
   await page
     .getByRole('dialog', { name: '履歴の入力待ち' })
     .getByRole('button', { name: '続ける', exact: true })

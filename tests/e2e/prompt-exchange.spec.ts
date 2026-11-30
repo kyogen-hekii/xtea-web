@@ -338,15 +338,19 @@ for (const type of ['XF290', 'XF390'] as const) {
           exact: true,
         });
         const child = page.getByRole('dialog', { name: 'Report exchange', exact: true });
+        async function openPromptWith(draft: string) {
+          await value.fill(draft);
+          // The header detail's debounced query temporarily disables the prompt button.
+          if (caller === 'headerFilter') await settled(page);
+          await prompt.click();
+        }
         if (caller === 'detail')
           await parent.getByLabel('プロジェクト名', { exact: true }).fill('unsaved header');
-        await value.fill('explode');
-        await prompt.click();
+        await openPromptWith('explode');
         await expect(parent.getByText(/recoverable report prompt/).first()).toBeVisible();
         await expect(value).toHaveValue('explode');
         for (const scenario of ['cancel draft', 'code99']) {
-          await value.fill(scenario);
-          await prompt.click();
+          await openPromptWith(scenario);
           await settled(page);
           await expect(child).toBeVisible();
           await reloadSettled(page);
@@ -364,8 +368,7 @@ for (const type of ['XF290', 'XF390'] as const) {
               : 'should not apply',
           );
         }
-        await value.fill('normal');
-        await prompt.click();
+        await openPromptWith('normal');
         await settled(page);
         await expect(child).toContainText(
           'Report received normal / ' + (caller === 'input' ? f.report.id : target.id),
