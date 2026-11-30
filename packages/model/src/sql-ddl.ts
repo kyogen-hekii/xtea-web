@@ -68,6 +68,33 @@ const identifier = (value: string | undefined) =>
 const unquote = (value: string) =>
   /^["`[]/.test(value) ? value.slice(1, -1).replaceAll(value[0]! + value[0]!, value[0]!) : value;
 
+const qualifiedSqlName = (tokens: readonly string[], start: number) =>
+  identifier(tokens[start]) && tokens[start + 1] === '.' && identifier(tokens[start + 2])
+    ? tokens.slice(start, start + 3).join('')
+    : undefined;
+
+/** The native model keeps the original type text. Never map a Java object or
+ * a catalog-defined UDT to text/blob or infer its Derby binding from its name. */
+export function sqlCatalogTypeRefusal(text: string): string | undefined {
+  let tokens: string[];
+  try {
+    tokens = sqlTokens(text);
+  } catch {
+    return;
+  }
+  const name = qualifiedSqlName(tokens, 0);
+  const first = upper(tokens[0]);
+  if (tokens.length === 1 && (first === 'XML' || first === 'SQLXML'))
+    return 'D16(a)区分3: SQL XMLの値adapterは対象外です: ' + text;
+  const delimitedName = tokens.length === 1 && tokens[0]?.startsWith('"');
+  if (first === 'JAVA_OBJECT' || delimitedName || (name && tokens.length === 3))
+    return (
+      'D16(a)区分3: Java SQL UDTの型catalog・値adapterは対象外です: ' +
+      text +
+      '。使用が確認された型はcatalogと型定義を確認して対応します。'
+    );
+}
+
 /** DataDictionaryImpl:231–255. Unqualified calls fall back here only after
  * ordinary builtins; StaticMethodCallNode:270–279. No user-routine catalog is
  * currently published by this platform, so no current-schema routine is hidden. */
@@ -1011,6 +1038,9 @@ function readDefault(
     const operand = readDefaultArgument(tokens, at + 1, depth + 1);
     at = operand.end;
     need('AS');
+    const targetName = qualifiedSqlName(tokens, at) ?? tokens[at] ?? '';
+    const catalogRefusal = sqlCatalogTypeRefusal(targetName);
+    if (catalogRefusal) fail(catalogRefusal);
     let target = upper(tokens[at++]) ?? '';
     if (target === 'LONG') {
       need('VARCHAR');
@@ -1364,10 +1394,11 @@ function readDefault(
       ].includes(upper(value)!)
     )
       fail('native scalar builtinの共有adapterは未実装です: ' + value);
-    if (tokens[at] === '.')
+    const name = qualifiedSqlName(tokens, at - 1);
+    if (name && tokens[at + 2] === '(')
       fail(
         'D16(a)区分3（ADR 0008）の仕様差: schema/Java routineの実行ABI/catalog未提供の関数は拒否します: ' +
-          value +
+          name +
           '。標準関数は別の共有catalogで扱います。ヘルプ・サンプル・取込projectで使用が分かれば実装対象へ戻します。',
       );
     // Unqualified calls may resolve through SYSFUN (StaticMethodCallNode:270–279).
@@ -2045,6 +2076,10 @@ export function parseCreateTable(sql: string): ParsedCreateTable {
       const field = newField(id(), '');
       field.name = field.id;
       field.size = 0;
+      const catalogRefusal = sqlCatalogTypeRefusal(
+        qualifiedSqlName(tokens, at) ?? tokens[at] ?? '',
+      );
+      if (catalogRefusal) fail(field.id + ': ' + catalogRefusal);
       let type = upper(tokens[at++]) ?? '';
       if (
         ['TIME', 'TIMESTAMP'].includes(type) &&

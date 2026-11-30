@@ -1,7 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite';
 import {
   applicationTypeProblem,
-  dataTypeProblem,
   nativeBinaryType,
   parseFiniteFloat32,
   type ModelField,
@@ -77,7 +76,7 @@ export function applicationSqlValue(field: ModelField, value: string | null): SQ
       nullable: field.nullable,
     };
     // Reject unsupported type/shape outside the value-validation boundary.
-    const problem = dataTypeProblem(column);
+    const problem = applicationTypeProblem(field);
     if (problem) throw new StorageError(field.id + ': ' + problem, 422);
     try {
       return sqlValue(column, value);

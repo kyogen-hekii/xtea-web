@@ -152,9 +152,9 @@ function requireCompleteCopy(db: DatabaseSync, source: string, target: string) {
  * transaction so inspection and publication cannot observe mixed snapshots. */
 export function applicationPlanToken(db: DatabaseSync, revision: number, document: string): string {
   const schema = db
-    .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+    .prepare('SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name')
     .all();
-  const tables = db.prepare('PRAGMA table_list').all();
+  const tables = db.prepare('PRAGMA main.table_list').all();
   const rows = schema
     .filter(
       (item) =>
@@ -163,7 +163,7 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
     )
     .map((item) => {
       const name = String(item.name);
-      const columns = db.prepare('PRAGMA table_xinfo(' + q(name) + ')').all();
+      const columns = db.prepare('PRAGMA main.table_xinfo(' + q(name) + ')').all();
       const rowid = tables.some(
         (table) => table.schema === 'main' && table.name === name && !table.wr,
       )
@@ -173,7 +173,9 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
         : undefined;
       // SELECT * omits implicit identity. Use arrays to avoid collisions with
       // arbitrary user column names, and an unshadowed SQLite rowid alias.
-      const statement = db.prepare('SELECT ' + (rowid ? q(rowid) + ',' : '') + '* FROM ' + q(name));
+      const statement = db.prepare(
+        'SELECT ' + (rowid ? q(rowid) + ',' : '') + '* FROM main.' + q(name),
+      );
       statement.setReturnArrays(true);
       statement.setReadBigInts(true);
       return [

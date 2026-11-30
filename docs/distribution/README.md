@@ -25,10 +25,12 @@ node --test tools/gate-distribution.test.mjs
 
 `npm run build` validates the reviewed inventory and snapshots source/config inputs, performs the existing fresh Vite build and server pack, then stages and verifies:
 
-- `.scratch/distribution/current/`: `server/`, `web/`, `ATTRIBUTIONS.txt`, `STAGING-ONLY.txt`, `licenses/`, `manifest.json`;
+- `.scratch/distribution/current/`: `server/`, `web/`, `ATTRIBUTIONS.txt`, `THIRD-PARTY-NOTICES.txt`, `COMPONENTS.json`, `STAGING-ONLY.txt`, `licenses/`, `manifest.json`;
 - `.scratch/distribution/current.zip`: sorted ZIP32/store entries with fixed DOS date, no host timestamp/permissions;
 - `.scratch/distribution/extracted/`: verified extraction;
 - `.scratch/distribution/current.envelope.json`: archive and manifest SHA-256, exact entry count and extraction verdict.
+
+`COMPONENTS.json` joins the reviewed catalog to the lockfile's package identities/metadata and the actual build contributors. `includedIn` is separate from classification; an external DLL, an excluded fixture font, or a bundled dependency not used by this build does not become shipped by appearing in the inventory. `THIRD-PARTY-NOTICES.txt` points to the preserved texts and lists font, embedded data, native/WASM and unresolved obligations. Both files are hashed and checked as part of stage/extraction. The [Windows local install runbook](../handoff/issues/O06-windows-local.md) can materialize this stage with separately verified Windows runtime trees on the **same machine**. Its `LOCAL-INSTALL.json` records that wider local footprint separately; it is not an exportable profile.
 
 The staged local sub-DB command is `node server/subdb.mjs bind <project> <subdb-id> <sqlite-file> [--document <system-id>]`, with `list <project>` and `unbind <project> <subdb-id> [--document <system-id>]`. Set `XTEA_DATA_DIR` to the same project directory as the server. The checkout equivalent remains `npm run subdb -- ...`. The packaged command needs the same declared Node/locked dependency prerequisites, but not `tsx` or checkout sources; it exposes no HTTP path/upload endpoint. Windows parity is covered by `tests/e2e/subdb-binding.spec.ts`; Mac operation remains unverified (no runner). This does not approve a distribution profile or include external prerequisites in the archive.
 

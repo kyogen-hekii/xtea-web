@@ -66,6 +66,7 @@ function fixture(t) {
     'tsconfig.json',
     'tools/distribution.mjs',
     'tools/distribution-zip.mjs',
+    'tools/distribution-components.mjs',
     'tools/distribution-css.mjs',
     'tools/distribution-css.d.mts',
     'tools/distribution.d.mts',
@@ -549,6 +550,15 @@ test('local unresolved legal conditions are explicit, never upgraded to approval
   assert.ok(result.manifest.blockers.some((b) => b.includes('Missing version-correlated terms')));
   assert.match(result.files.get('ATTRIBUTIONS.txt').toString(), /NOT APPROVED FOR DISTRIBUTION/);
   assert.match(result.files.get('STAGING-ONLY.txt').toString(), /External prerequisites/);
+  const components = JSON.parse(result.files.get('COMPONENTS.json'));
+  assert.equal(components.distributionApproved, false);
+  assert.equal(components.packages[0].version, '1.0.0');
+  assert.ok(result.files.has(components.packages[0].notices[0].path));
+  assert.match(
+    result.files.get('THIRD-PARTY-NOTICES.txt').toString(),
+    /Missing version-correlated terms/,
+  );
+  assert.equal(verifyFiles(result.files, result.manifest), true);
 });
 for (const [name, mutate, pattern] of [
   [

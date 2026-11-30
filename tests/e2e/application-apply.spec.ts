@@ -53,6 +53,45 @@ async function confirm(page: Page) {
   if (await check.count()) await check.check();
   await dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }).click();
 }
+test('unsupported Java SQL declarations remain editable but cannot replace the active revision', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', {
+      data: { name: 'SQL 型の適用拒否' },
+    })
+  ).json();
+  const definition = authoredApplyDefinition();
+  const base = '/api/projects/' + project.id;
+  const doc = definition.documents[0]!;
+  expect(
+    (await page.request.put(base + '/application', { data: { revision: 0, definition } })).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/editor');
+  await inspect(page);
+  await confirm(page);
+  await expect(dialog(page)).toHaveCount(0);
+  const before = snapshot(project.id);
+  doc.tables[0]!.fields.push({
+    ...newField('OBJECT_VALUE', 'Object'),
+    type: '"Types"."BusinessDay"',
+  });
+  await importWeb(page, definition);
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
+  await reloadSettled(page);
+  await inspect(page);
+  await expect(dialog(page)).toContainText('D16(a)区分3: Java SQL UDT');
+  await expect(
+    dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
+  ).toBeDisabled();
+  expect(snapshot(project.id).schema).toEqual(before.schema);
+  expect(await (await page.request.get(base + '/application')).json()).toMatchObject({
+    revision: 2,
+    activeRevision: 1,
+  });
+});
+
 test('native default values: inspect/apply/copy/reload retain historical dates and end-of-day; DB identity refuses before apply', async ({
   page,
 }) => {

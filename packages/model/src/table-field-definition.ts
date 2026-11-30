@@ -1,6 +1,7 @@
 import { optionTokens, type ModelField, type ModelTable } from './application';
 import { dataTypeProblem, losslessDataTypes } from './legacy-data';
 import { recordInput } from './record-controls';
+import { sqlCatalogTypeRefusal } from './sql-ddl';
 
 const extendedTypes = [
   'REAL',
@@ -23,7 +24,11 @@ export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' |
     field.scale < 0
   )
     return '桁数定義が不正です。';
-  return (extendedTypes as readonly string[]).includes(field.type) ? null : dataTypeProblem(field);
+  if ((extendedTypes as readonly string[]).includes(field.type)) return null;
+  // O02: uncatalogued Java SQL routine types are refused visibly (D16), not as a shape error.
+  const problem = dataTypeProblem(field);
+  const refusal = problem ? sqlCatalogTypeRefusal(field.type) : undefined;
+  return refusal ? '未対応のデータ型: ' + refusal : problem;
 }
 
 export const tableFieldOptionFlags = [
