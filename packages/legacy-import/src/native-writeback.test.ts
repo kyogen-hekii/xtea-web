@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import {
   editSubsystemDiagramDescription,
+  newField,
+  newFunction,
+  newTable,
   saveSubsystem,
   subsystemDiagramDescription,
 } from '@xtea/model';
@@ -114,6 +117,36 @@ test('attribute edits preserve original runtime physical slots and lexical Order
   fn.description = 'Literal #EOL# cannot round-trip';
   expect(() => exportLegacyDocumentXml(document)).toThrow('literal #EOL#');
   expect(fn.description).toBe('Literal #EOL# cannot round-trip');
+});
+
+test('new runtime owners get an empty Remarks slot without changing imported presence', () => {
+  const { document } = imported(`<System Name="Remarks"><Subsystem ID="G"/>
+    <Table ID="T" SubsystemID="G"><Field ID="F" Remarks=""/></Table>
+    <Function ID="RUN" Type="XF000" SubsystemID="G" Script="// body"/>
+  </System>`);
+  const importedTable = document.tables[0]!;
+  importedTable.fields.push(newField('NEW_FIELD', 'New field'));
+  const table = { ...newTable('NEW_TABLE', 'New table'), group: 'G' };
+  table.fields = [newField('F', 'Field')];
+  document.tables.push(table);
+  const fn = newFunction('NEW_RUN', table, 'XF000');
+  document.functions.push({ ...fn, group: 'G', table: '', fields: [] });
+
+  const root = parseXml(exportLegacyDocumentXml(document));
+  const remarks = (nodes: typeof root.children) =>
+    Object.fromEntries(nodes.map((node) => [node.attributes.ID, node.attributes.Remarks]));
+  expect(remarks(root.children.filter((node) => node.name === 'Table'))).toEqual({
+    T: undefined,
+    NEW_TABLE: '',
+  });
+  expect(remarks(root.children.find((node) => node.attributes.ID === 'T')!.children)).toEqual({
+    F: '',
+    NEW_FIELD: '',
+  });
+  expect(remarks(root.children.filter((node) => node.name === 'Function'))).toEqual({
+    RUN: undefined,
+    NEW_RUN: '',
+  });
 });
 
 test('an opaque native-looking child is not deleted by an unrelated function edit', () => {

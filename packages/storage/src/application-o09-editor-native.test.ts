@@ -20,6 +20,7 @@ import { provenanceErrors } from '../../../tools/o09-comparison';
 import {
   editorInput,
   o09NativeEditorDefinition,
+  o09EditorWebCounterpart,
   importEditorXml,
 } from '../../../tests/fixtures/o09-editor-native';
 import {
@@ -79,6 +80,7 @@ for (const item of reference.binary.editorDefinitions)
   test(`W15 saved semantic Editor definition ${item.id}`, () => {
     const captured = input.cases.find((c) => c.id === item.id)!,
       definition = o09NativeEditorDefinition(item.imported),
+      sourceTree = definition.documents[0]!.sourceTree,
       store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-editor-native-'))),
       id = store.create({ name: 'Editor semantics' }).id;
     store.saveApplication(id, 0, definition);
@@ -108,7 +110,7 @@ for (const item of reference.binary.editorDefinitions)
         const source = captured.states.find((s) => s.kind === state.kind)!;
         expect(
           semantic(parseXml(exportLegacyDocumentXml(states[state.kind as keyof typeof states]))),
-        ).toEqual(semantic(parseXml(source.xml)));
+        ).toEqual(semantic(o09EditorWebCounterpart(source.xml, sourceTree)));
         expect(semantic(parseXml(state.xml))).toEqual(semantic(parseXml(source.xml)));
         expect(semantic(parseXml(state.parsedXml!))).toEqual(semantic(parseXml(source.xml)));
         expect(

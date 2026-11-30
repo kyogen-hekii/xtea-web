@@ -43,6 +43,11 @@ const make = (id: string, name: string): XmlNode => ({
 });
 const eol = (value: string) => value.replaceAll('\n', '#EOL#');
 
+function nativeRemarksBaseline(node: XmlNode, hasSource: boolean) {
+  // Preserve original presence on import; new owners use the Editor's empty slot.
+  return node.attributes.Remarks ?? (hasSource ? undefined : '');
+}
+
 /** Stable native identities are independent of visible/editable IDs. Never adopt a deleted
  * owner's unknown metadata by position. Old runtime field saves are hydrated only on a unique ID. */
 function collection<T>(
@@ -206,7 +211,7 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
     (table) =>
       table.sourceNodeId ?? originals.find((node) => node.id === `web-table:${table.id}`)?.id,
     (table, node) => {
-      const originalRemarks = node.attributes.Remarks;
+      const originalRemarks = nativeRemarksBaseline(node, table.sourceNodeId !== undefined);
       clearOmitted(node, table.attributes, [
         'DB',
         'ModuleID',
@@ -242,7 +247,10 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
           return matches[0]?.id;
         },
         (field, child) => {
-          const originalRemarks = child.attributes.Remarks;
+          const originalRemarks = nativeRemarksBaseline(
+            child,
+            table.sourceNodeId !== undefined && oldFields.includes(child),
+          );
           clearOmitted(child, field.attributes, [
             'ColumnName',
             'NoUpdate',
@@ -562,7 +570,12 @@ export function exportLegacyDocumentXml(input: ModelDocument): string {
           child.name === 'Function' &&
           (fn.sourceNodeId ? child.id === fn.sourceNodeId : child.attributes.ID === fn.id),
       );
-      if (node) writeNativeRemarks(node, node.attributes.Remarks, fn.description);
+      if (node)
+        writeNativeRemarks(
+          node,
+          nativeRemarksBaseline(node, fn.sourceNodeId !== undefined),
+          fn.description,
+        );
     }
   }
   // Editor owns subsystem Remarks in diagram metadata. Unchanged duplicate attributes

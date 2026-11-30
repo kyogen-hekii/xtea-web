@@ -6,7 +6,10 @@ import type { XmlNode } from '@xtea/model';
 import { exportLegacyDocumentXml } from '@xtea/legacy-import';
 import { parseXml } from '../../legacy-import/src/xml';
 import reference from '../../../docs/inventory/driver-operational-outcomes-1113b-reference.json';
-import { o09NativeEditorDefinition } from '../../../tests/fixtures/o09-editor-native';
+import {
+  o09EditorWebCounterpart,
+  o09NativeEditorDefinition,
+} from '../../../tests/fixtures/o09-editor-native';
 import { editO09Definition } from '../../../tests/fixtures/o09-editor-outcomes';
 import { provenanceErrors } from '../../../tools/o09-comparison';
 import { readO09CapturedInput } from '../../../tests/fixtures/o09-captured-input';
@@ -92,18 +95,19 @@ test('W18 original operational baseline retains owned child runtime and construc
 for (const item of reference.binary.definitionBackups)
   test(`W18 actual definition backup projection ${item.input} ${item.case}`, () => {
     const definition = o09NativeEditorDefinition(item.imported),
+      sourceTree = definition.documents[0]!.sourceTree,
       store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-backup-'))),
       id = store.create({ name: 'Native backup semantic counterpart' }).id;
     store.saveApplication(id, 0, definition);
     expect(xml(exportLegacyDocumentXml(store.application(id).definition.documents[0]!))).toEqual(
-      xml(item.beforeXml),
+      semantic(o09EditorWebCounterpart(item.beforeXml, sourceTree)),
     );
     // Web archive is taken before the edit; it is NOT the native automatic one-time BackupFolder mechanism.
     const snapshot = item.case === 'approve' ? store.exportBackup(id) : undefined;
     const changed = editO09Definition(definition.documents[0]!, 'E05');
     store.saveApplication(id, 1, { ...definition, documents: [changed] });
     expect(xml(exportLegacyDocumentXml(store.application(id).definition.documents[0]!))).toEqual(
-      xml(item.writtenXml),
+      semantic(o09EditorWebCounterpart(item.writtenXml, sourceTree)),
     );
     if (snapshot) {
       const target = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-backup-target-'))),
@@ -111,7 +115,7 @@ for (const item of reference.binary.definitionBackups)
         restored = target.confirmRestore(preview.id);
       expect(
         xml(exportLegacyDocumentXml(target.application(restored.id).definition.documents[0]!)),
-      ).toEqual(xml(item.backupFiles[0]!.xml));
+      ).toEqual(semantic(o09EditorWebCounterpart(item.backupFiles[0]!.xml, sourceTree)));
     }
     // Decline/failed Native folder cases compare saved-definition semantics only, not full backup failure/authority parity.
   });
