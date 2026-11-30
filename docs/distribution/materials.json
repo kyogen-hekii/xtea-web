@@ -5794,6 +5794,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerBusinessFlow.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "React job flow editor for native SubjectArea, node, and line metadata."
+    },
+    "apps/web/src/ModelerFlowCanvas.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "SVG job flow canvas with separately drawn Web symbols and native attachment point semantics."
+    },
+    "apps/web/src/ModelerFlowPresentation.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser page layout and print preview for Modeler job flows."
+    },
     "apps/web/src/ModelerClassifications.tsx": {
       "classification": "ported",
       "originals": [
@@ -6365,6 +6380,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/modeler-business-flow.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Styles for the Web business flow canvas and editing panel."
     },
     "apps/web/src/modeler-ddl.css": {
       "classification": "ported",
@@ -7153,6 +7173,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-business-flow.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Native job flow definition transactions, references, and cumulative slide sequencing in TypeScript."
     },
     "packages/model/src/modeler-subsystems.ts": {
       "classification": "ported",

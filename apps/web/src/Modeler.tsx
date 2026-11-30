@@ -87,6 +87,7 @@ import { ModelerDomains, FieldDomainSelector } from './ModelerDomains';
 import { ModelerFieldProperties } from './ModelerFieldProperties';
 import { ModelerClassifications } from './ModelerClassifications';
 import { ModelerRoles } from './ModelerRoles';
+import { ModelerBusinessFlow } from './ModelerBusinessFlow';
 import { ModelerDesignFunctions } from './ModelerDesignFunctions';
 import { ModelerTableUses } from './ModelerTableIO';
 import { ModelerRelationship } from './ModelerRelationship';
@@ -259,6 +260,7 @@ export function Modeler({
   const [ddlOpen, setDdlOpen] = useState(false);
   const [classificationsOpen, setClassificationsOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
+  const [businessFlowOpen, setBusinessFlowOpen] = useState(false);
   const [roleTarget, setRoleTarget] = useState<{
     kind: 'Role' | 'Task';
     id: string;
@@ -836,6 +838,13 @@ export function Modeler({
             <button
               className="button secondary"
               disabled={busy}
+              onClick={() => setBusinessFlowOpen(true)}
+            >
+              業務フロー
+            </button>
+            <button
+              className="button secondary"
+              disabled={busy}
               onClick={() => {
                 setFunctionTarget(undefined);
                 setIOTarget(undefined);
@@ -1364,6 +1373,21 @@ export function Modeler({
             onClose={() => setConnecting(undefined)}
           />
         ))}
+      {businessFlowOpen && (
+        <ModelerBusinessFlow
+          key={`business-flow:${document.id}:${externalRevision}:${historyRevision}`}
+          document={document}
+          busy={busy}
+          onChange={onChange}
+          onClose={() => setBusinessFlowOpen(false)}
+          onNavigateOwner={(kind, id) => {
+            setBusinessFlowOpen(false);
+            setRoleTarget({ kind, id });
+            setActionTarget(undefined);
+            setRolesOpen(true);
+          }}
+        />
+      )}
       {rolesOpen && (
         <ModelerRoles
           key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}

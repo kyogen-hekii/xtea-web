@@ -14,6 +14,7 @@ import {
   hydrateFieldIdentities,
   hydrateDomainDictionary,
   fieldWriteProblems,
+  businessFlowWriteProblems,
   keyDefinitionProblems,
   keyRelationshipProblems,
   modelRelationWriteProblems,
@@ -239,6 +240,10 @@ export function saveApplication(
           document,
         ),
         ...fieldWriteProblems(
+          current.definition.documents.find((old) => old.id === document.id),
+          document,
+        ),
+        ...businessFlowWriteProblems(
           current.definition.documents.find((old) => old.id === document.id),
           document,
         ),

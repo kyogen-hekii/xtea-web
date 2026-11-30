@@ -23,7 +23,7 @@ export const nativeDefinitionDescriptors = {
   SubjectArea: descriptor(
     'System/SubjectArea',
     ['ID'],
-    [...dictionary, 'BoundaryPosition', 'BoundarySize'],
+    [...dictionary, 'BoundaryPosition', 'BoundarySize', 'BoundarySetting'],
     dictionaryScan,
     ['DataflowNode', 'DataflowLine'],
   ),
@@ -349,7 +349,8 @@ export function nativeDefinitionsOf(document: {
 }): NativeDefinitions {
   if (document.nativeDefinitions) {
     nativeDefinitionsSchema.parse(document.nativeDefinitions);
-    const { entries } = document.nativeDefinitions;
+    const backfilled = backfillBoundarySetting(document.nativeDefinitions, document.sourceTree);
+    const { entries } = backfilled;
     if (
       document.kind !== 'design' ||
       !document.sourceTree ||
@@ -360,7 +361,7 @@ export function nativeDefinitionsOf(document: {
           (entry.sourceId || entry.templateSourceId),
       )
     )
-      return document.nativeDefinitions;
+      return backfilled;
     const original = projectNativeDefinitions(JSON.parse(document.sourceTree) as XmlNode).entries;
     const bySource = new Map(original.map((entry) => [entry.sourceId, entry]));
     const groupByParent = (definitions: NativeDefinition[]) => {
@@ -428,6 +429,40 @@ export function nativeDefinitionsOf(document: {
   }
   if (document.kind !== 'design' || !document.sourceTree) return { format: 1, entries: [] };
   return projectNativeDefinitions(JSON.parse(document.sourceTree) as XmlNode);
+}
+
+/**
+ * Early format-1 projections left BoundarySetting in the source. Backfill it
+ * before canonical editing or overlay export; an explicit value always wins.
+ */
+function backfillBoundarySetting(
+  definitions: NativeDefinitions,
+  sourceTree: string,
+): NativeDefinitions {
+  const needsBoundarySetting = definitions.entries.some(
+    (entry) =>
+      entry.kind === 'SubjectArea' &&
+      entry.attributes.BoundarySetting === undefined &&
+      (entry.sourceId || entry.templateSourceId),
+  );
+  if (!sourceTree || !needsBoundarySetting) return definitions;
+  const tree = JSON.parse(sourceTree) as XmlNode;
+  const settings = new Map(
+    tree.children
+      .filter((node) => node.name === 'SubjectArea')
+      .map((node) => [node.id, node.attributes.BoundarySetting]),
+  );
+  return {
+    ...definitions,
+    entries: definitions.entries.map((entry) => {
+      if (entry.kind !== 'SubjectArea' || entry.attributes.BoundarySetting !== undefined)
+        return entry;
+      const setting = settings.get(entry.sourceId ?? entry.templateSourceId ?? '');
+      return setting === undefined
+        ? entry
+        : { ...entry, attributes: { ...entry.attributes, BoundarySetting: setting } };
+    }),
+  };
 }
 
 export function newNativeDefinition<K extends NativeDefinitionKind>(

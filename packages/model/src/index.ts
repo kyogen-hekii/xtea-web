@@ -45,6 +45,7 @@ export * from './sqlite-affinity';
 export * from './modeler-domain-provenance';
 export * from './modeler-classifications';
 export * from './modeler-roles';
+export * from './modeler-business-flow';
 export * from './modeler-protocol';
 export * from './modeler-procedure-links';
 export * from './modeler-subsystems';
