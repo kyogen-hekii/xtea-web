@@ -777,18 +777,21 @@ export function overlaySubsystems(document: ModelDocument, root: XmlNode) {
       const originals = node.children.filter((child) => child.name === 'SubsystemTable');
       const taken = new Set<string>();
       const instances = diagram.nodes.map((instance, index) => {
-        const source =
-          originals.find(
-            (child) =>
-              !taken.has(child.id) &&
-              child.attributes.TableID === instance.table &&
-              Object.entries(instance.attributes).every(
-                ([key, value]) => child.attributes[key] === value,
-              ),
-          ) ??
-          originals.find(
-            (child) => !taken.has(child.id) && child.attributes.TableID === instance.table,
-          );
+        const source = instance.sourceNodeId
+          ? originals.find((child) => child.id === instance.sourceNodeId && !taken.has(child.id))
+          : (originals.find(
+              (child) =>
+                !taken.has(child.id) &&
+                child.attributes.TableID === instance.table &&
+                Object.entries(instance.attributes).every(
+                  ([key, value]) => child.attributes[key] === value,
+                ),
+            ) ??
+            originals.find(
+              (child) => !taken.has(child.id) && child.attributes.TableID === instance.table,
+            ));
+        if (instance.sourceNodeId && !source)
+          throw new Error('Missing or duplicate SubsystemTable source');
         if (source) taken.add(source.id);
         const child = source ?? {
           id: `subsystem-table:${group.id}:${index}`,
@@ -807,6 +810,34 @@ export function overlaySubsystems(document: ModelDocument, root: XmlNode) {
           child.attributes.ShowOnModel = String(instance.visible);
         if (!source || instance.instance !== (before.Instance ?? ''))
           child.attributes.Instance = instance.instance;
+        if (instance.samples !== undefined) {
+          const originals = new Map(
+            child.children.filter((row) => row.name === 'Instance').map((row) => [row.id, row]),
+          );
+          const managed = new Set(originals.keys());
+          const rows = instance.samples.map((sample, rowIndex): XmlNode => {
+            const original = sample.sourceId ? originals.get(sample.sourceId) : undefined;
+            if (sample.sourceId && !original)
+              throw new Error('Missing or duplicate Instance source');
+            if (original) originals.delete(original.id);
+            const row = original ?? {
+              id: `${child.id}:sample:${rowIndex}`,
+              name: 'Instance',
+              path: '',
+              attributes: {},
+              text: '',
+              children: [],
+            };
+            for (const [key, value] of [
+              ['SortKey', sample.sortKey],
+              ['Text', sample.text],
+            ] as const)
+              if (value !== undefined) row.attributes[key] = value;
+              else delete row.attributes[key];
+            return row;
+          });
+          reconcile(child, managed, rows);
+        }
         return child;
       });
       reconcile(node, new Set(originals.map((child) => child.id)), instances);

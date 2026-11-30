@@ -5823,6 +5823,14 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerERSamples.tsx": {
+      "classification": "ported",
+      "originals": [
+        "XeadModeler/src/xeadModeler/Modeler.java",
+        "XeadModeler/src/xeadModeler/DialogEditInstanceOnDatamodel.java"
+      ],
+      "change": "Web ER sample editing and synchronized playback controls."
+    },
     "apps/web/src/ModelerFieldCopy.tsx": {
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE"],
@@ -5896,6 +5904,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ModelerMatrices.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Web matrix preview and Excel download controls."
     },
     "apps/web/src/ModelerNameReplace.tsx": {
       "classification": "ported",
@@ -7078,6 +7091,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/modeler-crud-trace.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/Modeler.java"],
+      "change": "Derives internal and external CRUD/field usage from canonical table IO."
+    },
     "packages/model/src/modeler-design-functions.ts": {
       "classification": "ported",
       "originals": [
@@ -7104,6 +7122,14 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-er-samples.ts": {
+      "classification": "ported",
+      "originals": [
+        "XeadModeler/src/xeadModeler/Modeler.java",
+        "XeadModeler/src/xeadModeler/DialogEditInstanceOnDatamodel.java"
+      ],
+      "change": "Canonical ER instance snapshots and synchronized frame semantics."
     },
     "packages/model/src/modeler-field-order.ts": {
       "classification": "ported",
@@ -7140,6 +7166,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-matrices.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Shared relationship and CRUD matrix derivation for the five original views."
     },
     "packages/model/src/modeler-name-replace.ts": {
       "classification": "ported",
@@ -7685,6 +7716,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/modeler-matrix-export.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/src/xeadModeler/DialogMatrixList.java"],
+      "change": "Matrix output through the shared bounded XLSX writer."
     },
     "packages/storage/src/modeler-sqlite.ts": {
       "classification": "project-authored",

@@ -152,7 +152,8 @@ function list(document: ModelDocument, { kind, parent }: ModelerBulkList): Entry
           nativeDefinitions: {
             format: 1,
             entries: nativeDefinitionsOf(doc).entries.map((item) =>
-              item.id !== entry.id
+              item.id !== entry.id ||
+              (item.kind !== 'SubjectArea' && item.kind !== 'Role' && item.kind !== 'Task')
                 ? item
                 : {
                     ...item,

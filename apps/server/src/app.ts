@@ -18,6 +18,7 @@ import {
   saveApplicationSchema,
   modelDocumentSchema,
   modelerDdlSettingsSchema,
+  modelerMatrixKinds,
   applyApplicationSchema,
   executeQuerySchema,
   recordValuesSchema,
@@ -79,6 +80,7 @@ import {
   ProjectStore,
   applyModelerSqlitePreview,
   previewModelerSqlite,
+  exportModelerMatrix,
   StorageError,
   SqliteResourceRefusal,
   checkScriptSyntax,
@@ -871,7 +873,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
-            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|import-preview)$/.test(
+            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|matrix-export|import-preview)$/.test(
               c.req.path,
             ) &&
               c.req.method === 'POST')
@@ -1306,6 +1308,29 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         return c.json(
           applyModelerSqlitePreview(input.document, input.sql, input.settings, input.selected),
         );
+      },
+    )
+    .post(
+      '/api/projects/:id/modeler/matrix-export',
+      jsonBody(
+        z
+          .object({
+            document: modelDocumentSchema,
+            kind: z.enum(modelerMatrixKinds),
+          })
+          .strict(),
+      ),
+      (c) => {
+        store.get(c.req.param('id'));
+        const { document, kind } = c.req.valid('json');
+        const bytes = exportModelerMatrix(document, kind);
+        c.header('Cache-Control', 'no-store');
+        c.header('Content-Disposition', `attachment; filename="${kind}.xlsx"`);
+        c.header(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        return c.body(new Uint8Array(bytes));
       },
     )
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))

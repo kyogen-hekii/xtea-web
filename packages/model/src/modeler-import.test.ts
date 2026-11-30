@@ -128,6 +128,18 @@ test('M15 field aliases leave the native field/key ID intact; role and task use 
       attributes: expect.objectContaining({ RoleID: role.attributes.ID, SortKey: 'T' }),
     }),
   );
+  const updated = bulk(withTask, {
+    kind: 'Task',
+    parent: role.id,
+    mode: 'update',
+    text: 'T\tPlan revised\tNew description',
+  }).document!;
+  const task = withTask.nativeDefinitions!.entries.find((item) => item.kind === 'Task')!;
+  expect(updated.nativeDefinitions!.entries).toContainEqual({
+    ...task,
+    attributes: { ...task.attributes, Name: 'Plan revised', Descriptions: 'New description' },
+  });
+  expect(updated.nativeDefinitions!.entries.find((item) => item.id === role.id)).toEqual(role);
 });
 
 test('M36 parses multiple statements with shared E18 quoting, type sizing, defaults and forward FK', () => {

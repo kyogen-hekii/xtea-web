@@ -7,6 +7,7 @@ import {
   editorSystemFromTree,
   decodeLegacyEol,
   nativeDiagramPosition,
+  projectERSamples,
   nativeTerminalIndex,
   sortSystemTerms,
   sortMaintenanceLogs,
@@ -206,6 +207,8 @@ export function applicationFromLegacy(
               // Keep native ExtDivLoc in this instance's attributes, including malformed
               // values; the width adapter supplies a safe display fallback without rewriting XML.
               instance: item.attributes.Instance ?? '',
+              sourceNodeId: item.id,
+              samples: projectERSamples(item),
               attributes: item.attributes,
             };
           }),

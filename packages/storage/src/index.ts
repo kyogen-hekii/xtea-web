@@ -3,6 +3,7 @@ export {
   applyModelerSqlitePreview,
   compareModelerSqlite,
 } from './modeler-sqlite';
+export { exportModelerMatrix } from './modeler-matrix-export';
 import { createHash, randomUUID } from 'node:crypto';
 import { readSqlContext, writeSqlContext } from './sql-compatibility-context';
 import { sqlContextCandidates, type SqlCompatibilityContext } from '@xtea/model';

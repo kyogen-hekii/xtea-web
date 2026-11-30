@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { functionDefinitionProblems } from './function-definitions';
 import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
+import { erSampleSchema } from './modeler-er-samples';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
@@ -427,6 +428,8 @@ export const modelDocumentSchema = z
                   visible: z.boolean(),
                   // Box width is native SubsystemTable@ExtDivLoc in attributes; it is diagram-local.
                   instance: z.string().max(20000),
+                  sourceNodeId: z.string().optional(),
+                  samples: z.array(erSampleSchema).optional(),
                   attributes,
                 })
                 .strict(),

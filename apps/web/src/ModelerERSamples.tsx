@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import {
+  decodeLegacyEol,
+  editERSample,
+  erSampleBoxes,
+  sampleRows,
+  type ModelDocument,
+} from '@xtea/model';
+import { activityTimeout } from './activity';
+
+export function ERSlideControls({
+  last,
+  frame,
+  onFrame,
+  playable,
+}: {
+  last: number;
+  frame: number | undefined;
+  onFrame: (number: number | undefined) => void;
+  playable: boolean;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const advancing = playable && playing && frame !== undefined && frame < last;
+  useEffect(() => {
+    if (!playable || !playing || frame === undefined || frame >= last) return;
+    return activityTimeout(() => {
+      onFrame(frame + 1);
+      if (frame + 1 >= last) setPlaying(false);
+    }, 1200);
+  }, [playable, playing, frame, last, onFrame]);
+  return (
+    <div className="modeler-tools" aria-label="ER例データの再生">
+      <button
+        className="button secondary small"
+        disabled={!playable || advancing}
+        onClick={() => {
+          const start = frame !== undefined && frame < last ? frame : 0;
+          onFrame(start);
+          setPlaying(start < last);
+        }}
+      >
+        スライドを再生
+      </button>
+      <button
+        className="button secondary small"
+        disabled={!playable || frame === undefined || frame <= 0}
+        onClick={() => {
+          setPlaying(false);
+          onFrame((frame ?? 0) - 1);
+        }}
+      >
+        前のスライド
+      </button>
+      <button
+        className="button secondary small"
+        disabled={!playable || (frame !== undefined && frame >= last)}
+        onClick={() => {
+          setPlaying(false);
+          onFrame((frame ?? -1) + 1);
+        }}
+      >
+        次のスライド
+      </button>
+      <button
+        className="button secondary small"
+        disabled={!playable}
+        onClick={() => {
+          setPlaying(false);
+          onFrame(last);
+        }}
+      >
+        最新の例データ
+      </button>
+      <button
+        className="button secondary small"
+        disabled={frame === undefined}
+        onClick={() => {
+          setPlaying(false);
+          onFrame(undefined);
+        }}
+      >
+        スライドを停止
+      </button>
+      <output aria-label="現在のERスライド">
+        {frame === undefined ? '停止中' : `${frame} / ${last}`}
+      </output>
+    </div>
+  );
+}
+
+export function ERSampleEditor({
+  document,
+  diagram,
+  table,
+  busy,
+  onChange,
+}: {
+  document: ModelDocument;
+  diagram: ModelDocument['diagrams'][number];
+  table: string;
+  busy: boolean;
+  onChange: (next: ModelDocument) => void;
+}) {
+  const box = erSampleBoxes(document, diagram).find((node) => node.table === table);
+  const [index, setIndex] = useState<number>();
+  const [sortKey, setSortKey] = useState('0');
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  if (!box) return null;
+  const rows = sampleRows(box);
+  function choose(value: number | undefined) {
+    setIndex(value);
+    setSortKey(value === undefined ? '0' : (rows[value]?.sortKey ?? ''));
+    setText(value === undefined ? '' : decodeLegacyEol(rows[value]?.text ?? ''));
+    setError('');
+  }
+  function apply(remove: boolean) {
+    if (busy) return;
+    try {
+      onChange(
+        editERSample(document, diagram.id, table, index, remove ? undefined : { sortKey, text }),
+      );
+      choose(undefined);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+  return (
+    <details className="system-editor">
+      <summary>ER例データを編集</summary>
+      <p className="muted">
+        図のテーブルごとの例データです。同じスライド番号で複数テーブルを表示できます。
+      </p>
+      <label>
+        ER例データのスライド
+        <select
+          value={index ?? ''}
+          disabled={busy}
+          onChange={(event) =>
+            choose(event.target.value === '' ? undefined : Number(event.target.value))
+          }
+        >
+          <option value="">新しいスライド</option>
+          {rows.map((row, i) => (
+            <option key={row.sourceId ?? i} value={i}>
+              {row.sortKey || '番号なし'} —{' '}
+              {decodeLegacyEol(row.text ?? '')
+                .split('\n')[0]
+                ?.slice(0, 50)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        ERスライド番号
+        <input
+          value={sortKey}
+          inputMode="numeric"
+          disabled={busy}
+          onChange={(event) => setSortKey(event.target.value)}
+        />
+      </label>
+      <label>
+        ER例データ
+        <textarea value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
+      </label>
+      <button className="button secondary small" disabled={busy} onClick={() => apply(false)}>
+        ER例データを適用
+      </button>
+      <button
+        className="button secondary small"
+        disabled={busy || index === undefined}
+        onClick={() => apply(true)}
+      >
+        ER例データを削除
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </details>
+  );
+}

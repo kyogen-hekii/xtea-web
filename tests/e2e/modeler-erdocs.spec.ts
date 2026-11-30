@@ -1,0 +1,98 @@
+import { expect, test } from './support/owner-test';
+import { chooseFiles, reloadSettled } from './support/settle';
+import type { Page } from '@playwright/test';
+
+const design = `<System Name="ER definitions">
+<Subsystem ID="A" Name="Area"><SubsystemTable TableID="P" BoxPosition="10,10"><Instance SortKey="0" Text="p:1"/></SubsystemTable><SubsystemTable TableID="C" BoxPosition="250,10"><Instance SortKey="1" Text="c:1"/></SubsystemTable></Subsystem><Subsystem ID="B" Name="Other"/>
+<Table ID="P" Name="Parent" SubsystemID="A" SortKey="01"><TableField ID="NOTE" Name="Note"/></Table><Table ID="C" Name="Child" SubsystemID="A" SortKey="02"/>
+<Function ID="F" Name="Writer" SubsystemID="A"><IOTable ID="1" TableID="P" OpC="+"/><IOTable ID="2" TableID="P" OpU="+"><IOTableField FieldID="NOTE" Descriptions="write exact field"/></IOTable></Function>
+<Function ID="G" Name="Reader" SubsystemID="B"><IOTable ID="1" TableID="P" OpR="+"/></Function>
+<Task ID="T" Name="Task"><TaskAction><TaskFunctionIO FunctionID="F" IOID="0"/><TaskFunctionIO FunctionID="G" IOID="0"/></TaskAction></Task><SubjectArea ID="D" Name="Flow"><DataflowNode ID="1" Type="Process" TaskID="T"/></SubjectArea></System>`;
+
+async function openDesign(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'erdocs.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(design),
+  });
+  await page.getByRole('textbox', { name: 'プロジェクト名 必須' }).fill('ER docs');
+  await page.getByRole('button', { name: '取り込む', exact: true }).click();
+}
+
+async function selectParent(page: Page) {
+  const picker = page.getByLabel('テーブル定義を選ぶ');
+  await picker.selectOption(
+    (await picker.getByRole('option', { name: /^Parent \(P\)/ }).getAttribute('value')) ?? '',
+  );
+}
+
+test('ER examples edit, save and replay synchronized snapshots; stop cancels playback', async ({
+  page,
+}) => {
+  await openDesign(page);
+  await selectParent(page);
+  await page.getByText('ER例データを編集', { exact: true }).click();
+  await page.getByLabel('ERスライド番号').fill('2');
+  await page.getByLabel('ER例データ', { exact: true }).fill('p:2\nsecond row');
+  await page.getByRole('button', { name: 'ER例データを適用' }).click();
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await reloadSettled(page);
+  await page.getByLabel('編集中の定義').selectOption({ label: 'ER definitions / 設計モデル' });
+  await page.getByRole('button', { name: '次のスライド' }).click();
+  await expect(page.getByLabel('Parent のER例データ')).toHaveText('p:1');
+  await expect(page.getByLabel('Child のER例データ')).toHaveCount(0);
+  await page.getByRole('button', { name: '次のスライド' }).click();
+  await expect(page.getByLabel('Child のER例データ')).toHaveText('c:1');
+  await page.getByRole('button', { name: 'スライドを再生' }).click();
+  await expect(page.getByLabel('現在のERスライド')).toHaveText('2 / 2');
+  await expect(page.getByLabel('Parent のER例データ')).toContainText('second row');
+  await page.getByRole('button', { name: 'スライドを再生' }).click();
+  await page.getByRole('button', { name: 'スライドを停止' }).click();
+  await expect(page.getByLabel('現在のERスライド')).toHaveText('停止中');
+  await expect(page.getByLabel('Parent のER例データ')).toHaveCount(0);
+});
+
+test('internal and external field traces open the precise IO and return to the field', async ({
+  page,
+}) => {
+  await openDesign(page);
+  await selectParent(page);
+  await page.locator('.field-definition > summary').filter({ hasText: 'Note' }).click();
+  await page.getByText('項目 NOTE の利用機能と CRUD', { exact: true }).click();
+  const usage = page
+    .locator('details')
+    .filter({ has: page.getByText('項目 NOTE の利用機能と CRUD', { exact: true }) })
+    .last();
+  await expect(usage.getByText('CRUD集計（内部 / 外部）: CU / R')).toBeVisible();
+  await expect(usage.getByText(/write exact field/)).toBeVisible();
+  await usage.getByRole('button', { name: 'Writer (F) / IO 2' }).click();
+  await expect(page.getByLabel('入出力 ID')).toHaveValue('2');
+  await expect(page.getByLabel('項目操作 NOTE')).toHaveValue('write exact field');
+  await page.getByRole('button', { name: '項目 NOTE へ移動' }).click();
+  await expect(page.getByRole('textbox', { name: 'NOTE の項目名' })).toBeVisible();
+});
+
+test('all five design matrices render and the selected sheet downloads as XLSX', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await openDesign(page);
+  await page.getByRole('button', { name: 'マトリックスリスト', exact: true }).click();
+  const selector = page.getByLabel('マトリックスの種類');
+  for (const kind of [
+    '業務フロー＆業務',
+    '業務フロー＆機能',
+    '業務＆機能',
+    '業務＆テーブル',
+    'テーブル＆機能',
+  ]) {
+    await selector.selectOption({ label: kind });
+    await expect(page.getByRole('table', { name: kind, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('table', { name: 'テーブル＆機能' })).toContainText('CU');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'マトリックスをExcel出力' }).click();
+  expect((await pending).suggestedFilename()).toBe('table-function.xlsx');
+});

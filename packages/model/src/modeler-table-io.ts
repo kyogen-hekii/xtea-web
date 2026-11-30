@@ -331,34 +331,65 @@ export function setTableIOField(
       ])
     : document;
 }
+export type TableIOUse = {
+  io: IO;
+  owners: number[];
+  tableIndex?: number;
+  targetStatus: 'found' | 'missing' | 'ambiguous';
+  internal?: boolean;
+  operations: string;
+};
+
+/** Index by canonical identities. Raw business TableID resolves only when unique. */
+export function tableIOUseIndex(document: ModelDocument): Map<string, TableIOUse[]> {
+  const doc = resolveDesignFunctionProvenance(document);
+  const ownerIndex = new Map<string, number[]>();
+  const tableIndex = new Map<string, number[]>();
+  function add(map: Map<string, number[]>, key: string, index: number) {
+    const list = map.get(key);
+    if (list) list.push(index);
+    else map.set(key, [index]);
+  }
+  doc.functions.forEach((fn, index) =>
+    add(
+      ownerIndex,
+      fn.sourceNodeId ? `source-function:${fn.sourceNodeId}` : `function:${fn.id}`,
+      index,
+    ),
+  );
+  doc.tables.forEach((table, index) => add(tableIndex, table.id, index));
+  const byTable = new Map<string, TableIOUse[]>();
+  for (const io of entries(doc)) {
+    if (io.kind !== 'IOTable') continue;
+    const id = io.attributes.TableID ?? '';
+    const targets = id ? (tableIndex.get(id) ?? []) : [];
+    const index = targets.length === 1 ? targets[0] : undefined;
+    const table = index === undefined ? undefined : doc.tables[index];
+    const owners = ownerIndex.get(io.parentId) ?? [];
+    const fn = owners.length === 1 ? doc.functions[owners[0]!] : undefined;
+    const internal =
+      fn && table
+        ? (fn.group || fn.attributes.SubsystemID || '') ===
+          (table.group || table.attributes.SubsystemID || '')
+        : undefined;
+    const use: TableIOUse = {
+      io,
+      owners,
+      tableIndex: index,
+      targetStatus: table ? 'found' : targets.length ? 'ambiguous' : 'missing',
+      internal,
+      operations: flags
+        .filter((key) => io.attributes[key] === '+')
+        .map((key) => key.slice(2))
+        .join(''),
+    };
+    const list = byTable.get(id);
+    if (list) list.push(use);
+    else byTable.set(id, [use]);
+  }
+  return byTable;
+}
+
 export function tableIOUses(document: ModelDocument, tableId: string) {
-  const target = resolveIOTable(document, tableId);
-  return entries(document)
-    .filter(
-      (entry): entry is IO => entry.kind === 'IOTable' && entry.attributes.TableID === tableId,
-    )
-    .map((io) => {
-      const owners = document.functions.flatMap((fn, index) =>
-        (fn.sourceNodeId ? `source-function:${fn.sourceNodeId}` : `function:${fn.id}`) ===
-        io.parentId
-          ? [index]
-          : [],
-      );
-      const fn = owners.length === 1 ? document.functions[owners[0]!] : undefined;
-      const internal =
-        target.status === 'found' && fn
-          ? (fn.group || fn.attributes.SubsystemID || '') ===
-            (target.table.group || target.table.attributes.SubsystemID || '')
-          : undefined;
-      return {
-        io,
-        owners,
-        targetStatus: target.status,
-        internal,
-        operations: flags
-          .filter((key) => io.attributes[key] === '+')
-          .map((key) => key.slice(2))
-          .join(''),
-      };
-    });
+  return tableIOUseIndex(document).get(tableId) ?? [];
 }

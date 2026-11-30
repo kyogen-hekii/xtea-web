@@ -33,6 +33,7 @@ export function ModelerDesignFunctions({
   busy,
   initialIndex,
   initialIOId,
+  initialField,
   onNavigateTask,
   onNavigateTable,
 }: {
@@ -43,8 +44,9 @@ export function ModelerDesignFunctions({
   busy: boolean;
   initialIndex?: number;
   initialIOId?: string;
+  initialField?: string;
   onNavigateTask?: (taskId: string, actionId?: string) => void;
-  onNavigateTable?: (tableId: string) => void;
+  onNavigateTable?: (tableId: string, fieldId?: string) => void;
 }) {
   const [selected, select] = useState<number | undefined>(initialIndex);
   const [draft, setDraft] = useState<DesignFunctionValues | undefined>(() =>
@@ -295,12 +297,13 @@ export function ModelerDesignFunctions({
         {current && selected !== undefined && (
           <ModelerTableIO
             key={`table-io:${current.sourceNodeId ?? selected}`}
-            initialIO={initialIOId}
+            initialIO={selected === initialIndex ? initialIOId : undefined}
+            initialField={selected === initialIndex ? initialField : undefined}
             document={document}
             index={selected}
             busy={busy}
             onChange={onChange}
-            navigateTable={(id) => onNavigateTable?.(id)}
+            navigateTable={(id, field) => onNavigateTable?.(id, field)}
           />
         )}
         {current && selected !== undefined && (
