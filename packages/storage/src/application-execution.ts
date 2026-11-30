@@ -2184,13 +2184,23 @@ export class BorrowedXf000Execution {
         const workspaceScope = (view: DatabaseSync) =>
           (
             view as DatabaseSync & {
-              scope?: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+              scope?: (
+                operation: 'savepoint' | 'release' | 'rollback-to',
+                name: string,
+                external?: boolean,
+              ) => void;
             }
           ).scope;
         return {
           activate: (view) => {
             const scope = workspaceScope(view as DatabaseSync);
-            if (scope) scope.call(view, 'savepoint', name);
+            if (scope)
+              scope.call(
+                view,
+                'savepoint',
+                name,
+                purpose === 'root_execution' || purpose === 'attached_execution',
+              );
             else view.exec('SAVEPOINT ' + name);
           },
           finish: (view) => {

@@ -13,7 +13,11 @@ import {
   type RecordDialog,
 } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
-import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import {
+  externalReferenceRows,
+  referenceTable,
+  runtimeReadProjection,
+} from './application-reference-table';
 import { hasWorkspaceAccounting } from './sqlite-workspace-view';
 import { boundValue, fail, wire } from './application-record-values';
 
@@ -43,6 +47,7 @@ export function recordListCandidates(
   const local = ref.fields.map((name) => (name.includes('.') ? name : table.id + '.' + name));
   const where: string[] = [],
     params: SQLInputValue[] = [];
+  const externalKeys: [string, SQLInputValue][] = [];
   const blank: RecordValues = {};
   for (const [index, name] of local.entries()) {
     const field = sourceField(document, table, name);
@@ -77,20 +82,32 @@ export function recordListCandidates(
     if (constrained) {
       const value = scope[name] ?? null;
       where.push(quote(keys[index]!) + (value === null ? ' IS NULL' : ' = ?'));
-      if (value !== null) params.push(boundValue(target, keys[index]!, value));
+      const bound = value === null ? null : boundValue(target, keys[index]!, value);
+      externalKeys.push([keys[index]!, bound]);
+      if (bound !== null) params.push(bound);
     }
   }
-  const statement = db.prepare(
-    'SELECT ' +
-      runtimeReadProjection(db, document, target, [resolved.field.id, ...keys]) +
-      ' FROM ' +
-      referenceTable(db, document, target) +
-      (where.length ? ' WHERE ' + where.join(' AND ') : '') +
-      (hasWorkspaceAccounting(db) ? ' ORDER BY ' + keys.map(quote).join(', ') : '') +
-      ' LIMIT 1000',
-  );
-  statement.setReadBigInts(true);
-  const rows = statement.all(...params);
+  const external = externalReferenceRows(db, document, target, {
+    fields: [...new Set([resolved.field.id, ...keys])],
+    keys: externalKeys,
+    order: keys.map((field) => ({ field })),
+    limit: 1000,
+  });
+  const rows =
+    external ??
+    (() => {
+      const statement = db.prepare(
+        'SELECT ' +
+          runtimeReadProjection(db, document, target, [resolved.field.id, ...keys]) +
+          ' FROM ' +
+          referenceTable(db, document, target) +
+          (where.length ? ' WHERE ' + where.join(' AND ') : '') +
+          (hasWorkspaceAccounting(db) ? ' ORDER BY ' + keys.map(quote).join(', ') : '') +
+          ' LIMIT 1000',
+      );
+      statement.setReadBigInts(true);
+      return statement.all(...params);
+    })();
   if (rows.length === 1000) fail(RECORD_LIST_CANDIDATE_LIMIT_MESSAGE);
   return [
     { label: '', key: blank },

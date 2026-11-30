@@ -62,7 +62,7 @@ const secret = new Set<string>(credentialFields);
 type ChildKind = 'subDBs' | 'printFonts';
 const childFields: Record<ChildKind, { label: string; fields: string[] }> = {
   subDBs: {
-    label: 'サブDB（読み取り専用の定義）',
+    label: 'サブDB（接続の定義）',
     fields: ['ID', 'Name', 'Description', 'User', 'Password', 'DBCP'],
   },
   printFonts: { label: '印刷用フォント', fields: ['ID', 'FontName', 'PDFFontName', 'PDFEncoding'] },
@@ -125,8 +125,9 @@ export function EditorSystemInspector({
     >
       <h3>システム・サブシステムの定義</h3>
       <p className="muted">
-        設定は下書きに反映し、Studioの「設計を保存」で永続化します。JDBC接続、Java
-        VM、SMTP送信、PDF印刷、ファイル出力等の旧DriverアダプターはWeb未対応です。値を保存しても実行されません。パスワードは保存定義に含まれる平文です。共有・書き出し時に注意してください。
+        設定は下書きに反映し、Studioの「設計を保存」で永続化します。PostgreSQLの接続定義には
+        jdbc:postgresql:
+        を指定し、接続先と認証情報はサーバー側で割り当てます。ここに新しい接続情報を入力しないでください。旧定義に含まれるパスワードは平文のまま保持されます。共有・書き出し時に注意してください。
       </p>
       <p className="muted">
         採番制御テーブルとユーザ区分テーブルは上部の「採番の設定」「区分の設定」と同じ定義値を編集します。

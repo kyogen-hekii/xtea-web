@@ -604,7 +604,8 @@ test('sub-DB SQL uses uncommitted main separately, refuses stale/missing binding
     f.db.exec('ROLLBACK');
     expect(f.db.prepare('SELECT LABEL FROM ledger').get()!.LABEL).toBe('main lookalike');
     f.store.unbindSubDb(f.project.id, 'READ');
-    expect(() => f.run('SELECT ID FROM REMOTE_A')).toThrow(/割り当てられていません/);
+    // Unbinding reveals the retained JDBC dialect, not a fallback main table.
+    expect(() => f.run('SELECT ID FROM REMOTE_A')).toThrow(/READ: 対応していないDB方言/);
   } finally {
     f.close();
   }

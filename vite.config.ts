@@ -55,13 +55,14 @@ export default defineConfig({
       index: 'apps/server/src/index.ts',
       subdb: 'tools/subdb.ts',
       'script-syntax-worker': 'packages/storage/src/application-script-syntax-worker.ts',
+      'external-postgres-worker': 'packages/storage/src/external-postgres-worker.ts',
     },
     outDir: 'dist/server',
     format: 'esm',
     platform: 'node',
     sourcemap: 'hidden',
     deps: {
-      neverBundle: ['quickjs-emscripten', 'sharp'],
+      neverBundle: ['quickjs-emscripten', 'sharp', 'pg'],
       onlyBundle: [
         'hono',
         '@hono/node-server',

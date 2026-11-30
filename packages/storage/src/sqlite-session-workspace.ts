@@ -17,6 +17,12 @@ import {
   workspaceReservationCheckpoint,
 } from './numbering-journal';
 import { StorageError } from './errors';
+import {
+  assertExternalPublicationSettled,
+  recoverExternalPublication,
+} from './external-publication';
+import { externalDialect, externalTarget } from './external-database';
+import { ExternalOperatorEpoch } from './external-operator';
 import { assertMainWrite, physicalTable } from './application-store';
 import { setSystemVariant } from './application-system-variants';
 import { registerQueryFunctions } from './application-sql';
@@ -173,9 +179,12 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
       (state.image ??= new WorkspaceImage(this.#main, state.identity, state.runtime));
     const epoch = replacement ? token<WorkspaceEpoch>() : state.epoch;
     const use = Object.freeze({ right: token<WorkspaceUseRight>(), epoch });
-    const view = image.view(() => {
-      if (!this.#owned(use)) throw new Error('Expired workspace use-right.');
-    });
+    const view = image.view(
+      () => {
+        if (!this.#owned(use)) throw new Error('Expired workspace use-right.');
+      },
+      () => owners.length === 1,
+    );
     // Bind host metadata (not SQL) before publishing the new use-right.
     state.bindView?.(view);
     if (replacement) {
@@ -555,6 +564,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         return version;
       });
       const receipt = transaction(this.#main, true, () => {
+        assertExternalPublicationSettled(this.#main);
         if (validated !== dataVersion())
           throw new DependencyConflict('Committed data changed during validation.');
         const applyChangesets = () => {
@@ -585,6 +595,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
           outputIds: Object.freeze([...outputIds]),
         });
         this.#record(this.#main, receipt, { epoch: state.epochId }, null);
+        image.prepareExternal(this.#main);
         return receipt;
       });
       state.active!.receipt = receipt;
@@ -600,7 +611,15 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
 
   rebase({ use, receipt }: { use: WorkspaceUse; receipt: WorkspaceCommitReceipt }) {
     const state = this.#owned(use, true);
-    return state && state.active!.receipt === receipt ? this.#replace(state) : lost;
+    if (!state || state.active!.receipt !== receipt) return lost;
+    try {
+      if (state.image!.externalPrepared)
+        recoverExternalPublication(this.#main, state.image!.document);
+      return this.#replace(state);
+    } catch (error) {
+      // The coordinator carries the already durable receipt into the terminal outcome.
+      return failed(error);
+    }
   }
 
   trial<T>(use: WorkspaceUse, probe: (db: DatabaseSync) => T) {
@@ -680,11 +699,13 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
     const write = isWorkspaceWrite(command);
     // This connection owns its transaction and authorization for exactly this statement.
     let db: DatabaseSync | undefined;
+    let external: ExternalOperatorEpoch | undefined;
     try {
       db = new DatabaseSync(sqlitePath(this.path), { timeout: 5000 });
       const connection = db;
       registerQueryFunctions(connection);
       const execution = transaction(connection, write, () => {
+        assertExternalPublicationSettled(connection);
         const previous = connection
           .prepare('SELECT body FROM ' + receiptsTable + ' WHERE lifetime=? AND statement=?')
           .get(sessionKey(session), statementId);
@@ -722,10 +743,26 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
           Number(connection.prepare('SELECT count(*) AS n FROM xtea_app_history').get()!.n);
         const before = write ? countAudit() : 0;
         let changedRows: number | undefined;
-        const result = runOperator(connection, document, command, undefined, (count) => {
-          if (!write) throw new Error('Independent write requires the writer lease.');
-          changedRows = count;
-        });
+        const candidate =
+          !command.statement?.replay &&
+          document.tables.find(
+            (table) =>
+              table.id === command.input.table &&
+              externalDialect(document, table.attributes.DB ?? '') === 'postgresql',
+          );
+        const remote =
+          write && candidate ? externalTarget(connection, document, candidate) : undefined;
+        const result = remote
+          ? (changedRows = (external = new ExternalOperatorEpoch(connection, document)).write(
+              remote,
+              command.input,
+              command.functionId,
+              !!command.literalValues,
+            ))
+          : runOperator(connection, document, command, undefined, (count) => {
+              if (!write) throw new Error('Independent write requires the writer lease.');
+              changedRows = count;
+            });
         command.authorize?.();
         if (changedRows === undefined) return { kind: 'executed', result } as const;
         const id = randomUUID();
@@ -740,8 +777,11 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         });
         this.#record(connection, receipt, {}, statementId);
         command.authorizePersistence?.();
+        external?.prepare(connection);
+        if (external) command.authorizePersistence?.();
         return { kind: 'executed', result, receipt } as const;
       });
+      if (external?.prepared) recoverExternalPublication(connection);
       if (
         execution.kind === 'executed' &&
         !execution.receipt &&
@@ -757,6 +797,7 @@ export class SqliteSessionWorkspacePort implements SessionWorkspacePort<
         return { kind: 'native-exception', error: error.error };
       return failed(error);
     } finally {
+      external?.close();
       db?.close();
     }
   }

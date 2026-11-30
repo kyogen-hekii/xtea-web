@@ -18,6 +18,8 @@ import {
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   referenceTable,
+  externalReferenceRows,
+  resolveReferenceSource,
   runtimeReadProjection,
   runtimeTableFields,
   runtimeDeniedFieldBindings,
@@ -61,7 +63,15 @@ import type {
 import { fieldChoices, validateFieldChoices } from './application-field-options';
 import { beginNumberingPreview, recoverNumbering } from './numbering-journal';
 import { automaticNumbers } from './application-numbering';
-import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
+import { FIXED_WHERE_ALIAS } from './application-fixed-where';
+import { compileReferencePredicate } from './application-reference-predicate';
+import {
+  externalDialect,
+  externalFailure,
+  externalTarget,
+  hasSQLiteSubDbBinding,
+} from './external-database';
+import { inspectExternalSchema } from './external-schema';
 import { evaluatorDiagnostic } from './application-evaluator-diagnostic';
 import { evaluatorDetailRowNoID } from './application-evaluator-definition';
 import { onTransactionRollback } from './sqlite';
@@ -103,7 +113,7 @@ type Entry = {
   selected?: Pick<OperatorRequest, 'keys' | 'order'>;
   fetched?: boolean;
 };
-type WriteStart = { id: number; checkOnly: boolean; kind?: WriteKind };
+type WriteStart = { id: number; checkOnly: boolean; kind?: WriteKind; external?: boolean };
 type LegacyOperation = WriteStart & {
   mode: 'legacy';
   token: string;
@@ -413,6 +423,16 @@ export class TableEvaluators {
   }
   private row(table: ModelTable, key: RecordValues) {
     const where = keyCondition(table, key);
+    const external = externalReferenceRows(this.db, this.document, table, {
+      keys: primaryKey(table).map((id, i) => [id, where.params[i]!]),
+      limit: 2,
+    });
+    if (external) {
+      if (external.length > 1) externalFailure(table.id + ': 参照キーが一意ではありません。');
+      return external[0]
+        ? Object.fromEntries(Object.entries(external[0]).map(([id, value]) => [id, wire(value)]))
+        : null;
+    }
     return withWorkspaceReadDependency(this.db, table, ' WHERE ' + where.sql, where.params, () => {
       const statement = this.db.prepare(
         'SELECT ' +
@@ -495,7 +515,7 @@ export class TableEvaluators {
       ) => {
         try {
           const scope = (db as Partial<SqliteWorkspaceView>).scope;
-          if (scope) scope(operation, savepoint);
+          if (scope) scope(operation, savepoint, start.external);
           else db.exec(sql);
         } catch (cause) {
           // Rebase failures also reach the checkpoint caller, not just the
@@ -519,7 +539,8 @@ export class TableEvaluators {
           execute(db, 'release', 'RELEASE ' + savepoint);
         },
         abortOnRetire: true,
-        ...(this.discardCheckOnlyScope && start.checkOnly && { checkpointProhibited: true }),
+        ...((this.discardCheckOnlyScope || start.external) &&
+          start.checkOnly && { checkpointProhibited: true }),
       };
     });
     if (opened.kind === 'terminal') return this.#scopeFault(opened);
@@ -539,7 +560,7 @@ export class TableEvaluators {
     const state = coordinator.scopeState(owner, op.scope);
     if (state === 'busy' || state === 'foreign')
       throw new Error('TableEvaluatorの取引の復帰順序が不正です。');
-    const discard = abort || (this.discardCheckOnlyScope && op.checkOnly);
+    const discard = abort || ((this.discardCheckOnlyScope || op.external) && op.checkOnly);
     const closed =
       state === 'ended'
         ? undefined
@@ -666,7 +687,22 @@ export class TableEvaluators {
       kind !== 'delete'
     )
       throw new Error('更新操作を確認してください。');
-    assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
+    const target = externalTarget(this.db, this.document, table);
+    if (target) {
+      if (
+        !this.#transaction ||
+        !target.connection.writable ||
+        table.attributes.UpdateCounter !== '*NONE' ||
+        table.attributes.DetailRowNumberAuto === 'T' ||
+        table.fields.some((field) => autoNumberId(field))
+      )
+        return externalFailure(
+          'TableEvaluator: PostgreSQL更新には共有取引と書込可能で採番・更新カウンターを使用しない表が必要です。',
+        );
+      const schema = inspectExternalSchema(target);
+      if (schema.errors.length || schema.statements.length || schema.unmanagedColumns)
+        return externalFailure('TableEvaluator: PostgreSQL更新の物理表を確認してください。');
+    } else assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
     if (kind === 'delete') preflightDeleteGraph(this.db, this.document, table);
     if (!this.db.isTransaction)
       throw new Error('TableEvaluatorの更新には実行中のトランザクションが必要です。');
@@ -677,6 +713,7 @@ export class TableEvaluators {
       id: input.id!,
       checkOnly,
       kind: kind as WriteKind | undefined,
+      external: !!target,
     };
   }
 
@@ -694,21 +731,13 @@ export class TableEvaluators {
       const table = this.document.tables.find((table) => table.id === input.args[0]);
       if (!table) throw new Error('テーブルがありません: ' + String(input.args[0]));
       // Validate and attach before any guest read events or write attempts run.
-      if (table.attributes.DB) this.from(table);
+      if (table.attributes.DB) resolveReferenceSource(this.db, this.document, table);
       if (!primaryKey(table).length) throw new Error('TableEvaluatorには主キーが必要です。');
       const refs = table.references.map((ref) => {
         const target = this.document.tables.find((table) => table.id === ref.target);
         if (!target) throw new Error('TableEvaluatorの参照先・条件を確認してください。');
-        if (target.attributes.DB) this.from(target);
-        if (ref.attributes.FixedWhere)
-          compileFixedWhere(
-            this.db,
-            target,
-            ref.attributes.FixedWhere,
-            FIXED_WHERE_ALIAS,
-            undefined,
-            this.document,
-          );
+        if (target.attributes.DB) resolveReferenceSource(this.db, this.document, target);
+        compileReferencePredicate(this.db, target, ref, this.document);
         return {
           ...ref,
           alias: ref.alias || ref.target,
@@ -933,37 +962,48 @@ export class TableEvaluators {
       const keys = ref.targetFields.length ? ref.targetFields : primaryKey(target);
       if (keys.length !== ref.fields.length || !keys.length)
         throw new Error('参照キーの対応を確認してください。');
-      const predicates = [ref.attributes.FixedWhere]
-        .filter((text): text is string => !!text)
-        .map((text) =>
-          compileFixedWhere(this.db, target, text, FIXED_WHERE_ALIAS, undefined, this.document),
-        );
-      const statement = this.db.prepare(
-        'SELECT ' +
-          runtimeReadProjection(this.db, this.document, target, [
-            ...ref.displayFields,
-            ...referenceDependencyFields(table, ref),
-            ...keys,
-          ]) +
-          ' FROM ' +
-          this.from(target) +
-          ' AS ' +
-          quote(FIXED_WHERE_ALIAS) +
-          ' WHERE ' +
-          keys.map((id) => quote(id) + ' = ?').join(' AND ') +
-          predicates.map((predicate) => ' AND (' + predicate.sql + ')').join(''),
-      );
-      statement.setReadBigInts(true);
-      const row = statement.get(
-        ...ref.fields.map((id, index) => {
-          const value = values[id.includes('.') ? id : table.id + '.' + id] ?? null;
-          // A lookup is not a target write: actual SQL NULL yields no match,
-          // even for a NOT NULL target key. Do not use isNull() here: numeric
-          // zero is its sentinel but must still be queried after BR(alias).
-          return value === null ? null : boundValue(target, keys[index]!, value);
-        }),
-        ...predicates.flatMap((predicate) => predicate.params),
-      );
+      const predicate = compileReferencePredicate(this.db, target, ref, this.document);
+      const params = ref.fields.map((id, i) => {
+        const value = values[id.includes('.') ? id : table.id + '.' + id] ?? null;
+        return value === null ? null : boundValue(target, keys[i]!, value);
+      });
+      const requested = [...ref.displayFields, ...referenceDependencyFields(table, ref), ...keys];
+      const external =
+        target.attributes.DB &&
+        externalDialect(this.document, target.attributes.DB) === 'postgresql' &&
+        !hasSQLiteSubDbBinding(this.db, this.document.id, target.attributes.DB)
+          ? params.some((value) => value === null)
+            ? []
+            : externalReferenceRows(this.db, this.document, target, {
+                requested,
+                predicate,
+                keys: keys.map((id, i) => [id, params[i]!]),
+                limit: 2,
+              })
+          : undefined;
+      if (external && external.length > 1)
+        externalFailure(target.id + ': 参照キーが一意ではありません。');
+      const row = external
+        ? external[0]
+        : (() => {
+            const statement = this.db.prepare(
+              'SELECT ' +
+                runtimeReadProjection(this.db, this.document, target, [
+                  ...ref.displayFields,
+                  ...referenceDependencyFields(table, ref),
+                  ...keys,
+                ]) +
+                ' FROM ' +
+                this.from(target) +
+                ' AS ' +
+                quote(FIXED_WHERE_ALIAS) +
+                ' WHERE ' +
+                keys.map((id) => quote(id) + ' = ?').join(' AND ') +
+                (predicate.sql ? ' AND ' + predicate.sql : ''),
+            );
+            statement.setReadBigInts(true);
+            return statement.get(...params, ...predicate.params);
+          })();
       // The shared SQL row rule must not widen Evaluator's public reference
       // reply: it previously selected every defined physical field, not surplus
       // columns absent from the model (including remote private/counter columns).
@@ -1053,7 +1093,7 @@ export class TableEvaluators {
     }
     if (input.action !== 'persist')
       throw terminalHostError(new Error('未対応のTableEvaluator操作です: ' + input.action));
-    assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
+    if (!operation.external) assertMainWrite(this.db, this.document.id, table, 'TableEvaluator');
     const { kind, values: inputValues } = arg as {
       kind: 'insert' | 'update' | 'delete';
       values: RecordValues;
@@ -1123,6 +1163,53 @@ export class TableEvaluators {
       throw error;
     }
     if (operation.checkOnly) return { count: 0, values };
+    if (operation.external) {
+      const keys = primaryKey(table);
+      const request: OperatorRequest = {
+        operation: kind,
+        table: table.id,
+        keys:
+          kind === 'insert'
+            ? []
+            : keys.map((field, i) => ({
+                field,
+                value: before![field]!,
+                prefix: i ? 'AND' : '',
+                postfix: '',
+              })),
+        values: Object.fromEntries(
+          table.fields
+            .filter(
+              (field) =>
+                !field.virtual &&
+                (kind === 'insert' || (kind === 'update' && !keys.includes(field.id))),
+            )
+            .map((field) => [
+              field.id,
+              normalizeFieldValue(
+                field,
+                nativeFieldWriteValue(field, values[field.id] ?? null),
+                keys.includes(field.id),
+              ),
+            ]),
+        ),
+        order: '',
+        fields: '',
+        distinct: false,
+      };
+      const count = executeWorkspaceOperator(this.db, {
+        input: request,
+        functionId: this.functionId,
+        literalValues: true,
+        externalEvaluator: true,
+        ...(before && { externalExpected: before }),
+      });
+      if (typeof count !== 'number')
+        return externalFailure('TableEvaluator: PostgreSQL更新の共有取引がありません。');
+      if (kind === 'delete' && count !== 1)
+        throw new StorageError('取得後にデータが変更されています。再取得してください。', 409);
+      return { count, values };
+    }
     const generated =
       kind === 'insert'
         ? this.reserveEvaluatorNumbers &&

@@ -204,6 +204,14 @@ import {
   type PersistentDataScope,
 } from './connection-persistence';
 import { bindSubDb, unbindSubDb, subDbBindings, checkSubDbFile, subDbPath } from './subdb';
+import { externalDialect } from './external-database';
+import {
+  assertExternalPublicationSettled,
+  externalConfigured,
+  externalPublicationPending,
+  externalPublicationToken,
+  recoverExternalPublication,
+} from './external-publication';
 import { captureProjectBackup, ProjectRestores } from './project-backup';
 import { StorageError } from './errors';
 import type { RuntimeUser } from './application-filter-history';
@@ -338,6 +346,7 @@ export class ProjectStore {
         (db, initial) => {
           db.exec('BEGIN IMMEDIATE');
           try {
+            assertExternalPublicationSettled(db);
             return captureProjectBackup(this.directory(id), db, initial);
           } finally {
             if (db.isTransaction) db.exec('ROLLBACK');
@@ -396,6 +405,14 @@ export class ProjectStore {
             const binding = bindings.find(
               (item) => item.document === document.id && item.id === subId,
             );
+            if (!binding && externalDialect(document, subId) === 'postgresql')
+              return {
+                document: document.id,
+                id: subId,
+                status: externalConfigured(this.directory(id), document.id, subId)
+                  ? ('postgresql' as const)
+                  : ('postgresql-unconfigured' as const),
+              };
             if (binding) {
               try {
                 checkSubDbFile(this.directory(id), binding);
@@ -423,6 +440,30 @@ export class ProjectStore {
     } finally {
       closeDatabase(db);
     }
+  }
+  externalRecoveryPending(id: string) {
+    this.get(id);
+    const db = new DatabaseSync(sqlitePath(join(this.directory(id), 'data.sqlite3')), {
+      readOnly: true,
+    });
+    try {
+      return externalPublicationPending(db);
+    } finally {
+      db.close();
+    }
+  }
+  recoverExternalDatabase(id: string) {
+    return this.withApplication(
+      id,
+      (db) => {
+        recoverExternalPublication(db);
+        this.invalidateListingCache(id);
+        this.closeAggregateFrames(id);
+        return { recovered: true as const };
+      },
+      false,
+      false,
+    );
   }
   /** Resolve bind and unbind against the same consistent draft, not bound-row count. */
   private subDbTarget(id: string, subId: string, document?: string) {
@@ -2350,16 +2391,24 @@ export class ProjectStore {
           throw new StorageError('実行用の定義を選択してください。', 422);
         const blockingIssues = applicationPublicationIssues(db, state, document);
         const invalidSql = blockingIssues.some((issue) => issue.code === 'sql-predicate');
+        const changes = invalidSql ? [] : planApplication(db, document, initial);
         return {
           document,
           plan: {
             revision: state.revision,
             documentId,
             // Invalid SQL is inspectable, but no data fingerprint or schema rehearsal runs.
-            planToken: invalidSql ? '' : applicationPlanToken(db, state.revision, documentId),
+            planToken: invalidSql
+              ? ''
+              : externalPublicationToken(
+                  db,
+                  document,
+                  applicationPlanToken(db, state.revision, documentId),
+                  changes,
+                ),
             definitionChanges: applicationDefinitionDifferences(db, document),
             blockingIssues,
-            changes: invalidSql ? [] : planApplication(db, document, initial),
+            changes,
             issues: state.issues.filter((issue) => issue.document === documentId),
           },
         };
@@ -2410,6 +2459,7 @@ export class ProjectStore {
     return this.withApplication(
       id,
       (db) => {
+        assertExternalPublicationSettled(db);
         // Opening a connection may have committed recovery of an independent journal.
         this.invalidatePersistedListings(id, db);
         const active = this.cachedAppliedApplication(id, activeApplication(db));

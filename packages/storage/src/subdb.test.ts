@@ -89,12 +89,12 @@ test('unconfirmed helper exit retains the private sub-DB copy without publishing
     expect(() => f.store.bindSubDb(f.project.id, 'REMOTE', f.source)).toThrow(/読取元をSQLite/);
     const directory = join(f.store.root, f.project.id);
     expect(readdirSync(directory).filter((name) => name.startsWith('.subdb-'))).toHaveLength(1);
-    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('unsupported');
+    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('postgresql-unconfigured');
     expect(runBoundedOperatorRead(f.writer, 'SELECT count(*) AS n FROM records')).toEqual([
       { n: '1' },
     ]);
     expect(readdirSync(directory).filter((name) => name.startsWith('.subdb-'))).toEqual([]);
-    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('unsupported');
+    expect(f.store.subDbs(f.project.id)[0]!.status).toBe('postgresql-unconfigured');
   } finally {
     helper.reset();
     f.close();
@@ -137,7 +137,7 @@ test('local binding snapshots committed WAL, preserves JDBC metadata, and isolat
     expect(f.store.subDbs(f.project.id)[0]).toMatchObject({ file: subDbPath(first) });
     expect(f.store.subDbs(other.id)[0]).toMatchObject({ file: subDbPath(second) });
     expect(f.store.unbindSubDb(other.id, 'REMOTE')).toBe(true);
-    expect(f.store.subDbs(other.id)[0]!.status).toBe('unsupported');
+    expect(f.store.subDbs(other.id)[0]!.status).toBe('postgresql-unconfigured');
     expect(existsSync(join(f.store.root, other.id, subDbPath(second)))).toBe(true);
     expect(f.store.subDbs(f.project.id)[0]!.status).toBe('bound');
   } finally {
@@ -457,7 +457,7 @@ test('generated TableOperator select/count resolves managed sub-DB rather than a
           fields: '',
           distinct: false,
         }),
-      ).toThrow(/割り当てられていません/);
+      ).toThrow(/PostgreSQLのサーバー割当がありません: REMOTE/);
       expect(unbound.prepare('SELECT name FROM records').get()!.name).toBe('wrong main');
     } finally {
       unbound.close();

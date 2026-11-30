@@ -1,7 +1,7 @@
 {
   "version": 1,
   "profile": "current-build-local",
-  "lockSha256": "ef11c4ada6e26d9144fb80668ad93fe4697eb33fffe36fddbbab6116fbd47e1c",
+  "lockSha256": "63cad9d52f4c61e60ff8825cd745ec9874d8eb3eade76a3e6684aa874946501a",
   "blockers": [
     "Product owner must choose final distribution profiles and permissions for project-authored code; no owner license is selected or implied.",
     "Runtime-inclusive Windows/Mac packages are not implemented/approved by this local staging tool; Node/browser/native/WASM source and redistribution conditions require target-specific review.",
@@ -4482,6 +4482,245 @@
       "obligations": "Optional PDF.js Node-only/native dependency excluded from browser build and local staged distribution; no payload or license clearance asserted.",
       "treeSha256": null
     },
+    "node_modules/@types/pg": {
+      "version": "8.15.6",
+      "integrity": "sha512-NoaMtzhxOrubeL/7UZuNTrejB4MPAJ0RpxZqXQf2qXuVlTPuG6Y8p4u9dKRaue4yjmC7ZhzVO2/Yyyn25znrPQ==",
+      "resolved": "https://registry.npmjs.org/@types/pg/-/pg-8.15.6.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "excluded",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [],
+      "obligations": "Type-only dependency; no inclusion.",
+      "treeSha256": null
+    },
+    "node_modules/pg": {
+      "version": "8.16.3",
+      "integrity": "sha512-enxc1h0jA/aq5oSDMvqyW3q89ra6XIIDZgCX9vkMrnz5DFTw/Ny3Li2lFQ+pt3L6MCgm/5o2o8HW9hiJji+xvw==",
+      "resolved": "https://registry.npmjs.org/pg/-/pg-8.16.3.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-0-LICENSE",
+          "sha256": "192b8f5c96900f04a1271dec39688655d7416c1c6ea84a508e18b50d2b6751f3",
+          "source": "node_modules/pg/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-cloudflare": {
+      "version": "1.4.1",
+      "integrity": "sha512-6PQbsFWZcp9EmJEwy5cGQ2La+AMWpP46lgbb8X+U/XsHIUweYDNCpeuKck5RxL2MdVFi7krbbEi5nX4Zh7JhrQ==",
+      "resolved": "https://registry.npmjs.org/pg-cloudflare/-/pg-cloudflare-1.4.1.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-cloudflare-0-LICENSE",
+          "sha256": "192b8f5c96900f04a1271dec39688655d7416c1c6ea84a508e18b50d2b6751f3",
+          "source": "node_modules/pg-cloudflare/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-connection-string": {
+      "version": "2.14.1",
+      "integrity": "sha512-qR3kGNPBLpCNtz0evbKA0Y/MRFXwSSdT+pTJvYp/bXTcReZbvX1kzF0IyTc1QnxqF7AZbOeBhNL8R5mYQZV/MA==",
+      "resolved": "https://registry.npmjs.org/pg-connection-string/-/pg-connection-string-2.14.1.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-connection-string-0-LICENSE",
+          "sha256": "2244b5486c4427001b6756a87b9a297d427c111dcc3ba64a097492a8979c23d0",
+          "source": "node_modules/pg-connection-string/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-int8": {
+      "version": "1.0.1",
+      "integrity": "sha512-WCtabS6t3c8SkpDBUlb1kjOs7l66xsGdKpIPZsg4wR+B3+u9UAum2odSsF9tnvxg80h4ZxLWMy4pRjOsFIqQpw==",
+      "resolved": "https://registry.npmjs.org/pg-int8/-/pg-int8-1.0.1.tgz",
+      "licenseMetadata": "ISC",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-int8-0-LICENSE",
+          "sha256": "4e8e87ccdfc7e4b47fd89015f78468aa53b6bf43ab6e6e12d43e8f55294911de",
+          "source": "node_modules/pg-int8/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-pool": {
+      "version": "3.14.0",
+      "integrity": "sha512-gKtPkFdQPU3DksooVLi9LsjZxrsBUZIpa+7aVx+LV5pNh0KzP4Zleud2po+ConrxbuXGBJ6Hfer6hdgpIBpBaw==",
+      "resolved": "https://registry.npmjs.org/pg-pool/-/pg-pool-3.14.0.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-pool-0-LICENSE",
+          "sha256": "4f15ee7fc2a72082859d7e0d12dfa4bcdd70b1c744ad3850d07780730ac08557",
+          "source": "node_modules/pg-pool/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-protocol": {
+      "version": "1.16.1",
+      "integrity": "sha512-p9VOFMiHB/ZbJATetbg+99PxssTVSQRnyuPSQ67mN1+1KBOjZaZ83ZQzltnxPhJwSsC3nwVjJ10DVJlerbFzLg==",
+      "resolved": "https://registry.npmjs.org/pg-protocol/-/pg-protocol-1.16.1.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/pg-protocol-0-LICENSE",
+          "sha256": "192b8f5c96900f04a1271dec39688655d7416c1c6ea84a508e18b50d2b6751f3",
+          "source": "node_modules/pg-protocol/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/pg-types": {
+      "version": "2.2.0",
+      "integrity": "sha512-qTAAlrEsl8s4OiEQY69wDvcMIdQN6wdz5ojQiOy6YRMuynxenON0O5oCpJI6lshc6scgAY8qvJ2On/p+CXY0GA==",
+      "resolved": "https://registry.npmjs.org/pg-types/-/pg-types-2.2.0.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null,
+      "blocker": "Published package contains no separate license text; obtain source license evidence before redistribution."
+    },
+    "node_modules/pgpass": {
+      "version": "1.0.5",
+      "integrity": "sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==",
+      "resolved": "https://registry.npmjs.org/pgpass/-/pgpass-1.0.5.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null,
+      "blocker": "Published package contains no separate license text; obtain source license evidence before redistribution."
+    },
+    "node_modules/postgres-array": {
+      "version": "2.0.0",
+      "integrity": "sha512-VpZrUqU5A69eQyW2c5CA1jtLecCsN2U/bD6VilrFDWq5+5UIEVO7nazS3TEcHf1zuPYO/sqGvUvW62g86RXZuA==",
+      "resolved": "https://registry.npmjs.org/postgres-array/-/postgres-array-2.0.0.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/postgres-array-0-LICENSE",
+          "sha256": "f057f36739d53d228a746de4440c1e0c644ecde06d6beab45337d39c9d12a393",
+          "source": "node_modules/postgres-array/license"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/postgres-bytea": {
+      "version": "1.0.1",
+      "integrity": "sha512-5+5HqXnsZPE65IJZSMkZtURARZelel2oXUEO8rH83VS/hxH5vv1uHquPg5wZs8yMAfdv971IU+kcPUczi7NVBQ==",
+      "resolved": "https://registry.npmjs.org/postgres-bytea/-/postgres-bytea-1.0.1.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/postgres-bytea-0-LICENSE",
+          "sha256": "f057f36739d53d228a746de4440c1e0c644ecde06d6beab45337d39c9d12a393",
+          "source": "node_modules/postgres-bytea/license"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/postgres-date": {
+      "version": "1.0.7",
+      "integrity": "sha512-suDmjLVQg78nMK2UZ454hAG+OAW+HQPZ6n++TNDUX+L0+uUlLywnoxJKDou51Zm+zTCjrCl0Nq6J9C5hP9vK/Q==",
+      "resolved": "https://registry.npmjs.org/postgres-date/-/postgres-date-1.0.7.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/postgres-date-0-LICENSE",
+          "sha256": "f057f36739d53d228a746de4440c1e0c644ecde06d6beab45337d39c9d12a393",
+          "source": "node_modules/postgres-date/license"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/postgres-interval": {
+      "version": "1.2.0",
+      "integrity": "sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==",
+      "resolved": "https://registry.npmjs.org/postgres-interval/-/postgres-interval-1.2.0.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/postgres-interval-0-LICENSE",
+          "sha256": "f057f36739d53d228a746de4440c1e0c644ecde06d6beab45337d39c9d12a393",
+          "source": "node_modules/postgres-interval/license"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/split2": {
+      "version": "4.2.0",
+      "integrity": "sha512-UcjcJOWknrNkF6PLX83qcHM6KHgVKNkV62Y8a5uYDVv9ydGQVwAHMKqHdJje1VTWpljG0WYpCDhrCdAOYH4TWg==",
+      "resolved": "https://registry.npmjs.org/split2/-/split2-4.2.0.tgz",
+      "licenseMetadata": "ISC",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/split2-0-LICENSE",
+          "sha256": "c372ef2fa1dfcb124ed807609751e75e3a009f108c5724916b489288fcb88a0c",
+          "source": "node_modules/split2/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
+    "node_modules/xtend": {
+      "version": "4.0.2",
+      "integrity": "sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==",
+      "resolved": "https://registry.npmjs.org/xtend/-/xtend-4.0.2.tgz",
+      "licenseMetadata": "MIT",
+      "classification": "external",
+      "review": "text evidence inventoried; not legal approval",
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/xtend-0-LICENSE",
+          "sha256": "82e67379203d5794e7c44549847d8d64ae6904591381682360470898bd306821",
+          "source": "node_modules/xtend/LICENSE"
+        }
+      ],
+      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "treeSha256": null
+    },
     "node_modules/pdfjs-dist": {
       "version": "4.8.69",
       "integrity": "sha512-IHZsA4T7YElCKNNXtiLgqScw4zPd3pG9do8UrznC757gMd7UPeHSL2qwNNMJo4r79fl8oj1Xx+1nh2YkzdMpLQ==",
@@ -8617,6 +8856,51 @@
       "classification": "project-authored",
       "originals": ["XeadEditor/src/xeadEditor/Editor.java", "XeadDriver/src/xeadDriver/Session.java"],
       "change": "Project-authored read-only status for local SQLite snapshot bindings and retained native DB configuration; no verbatim Java or browser host-file access."
+    },
+    "packages/storage/src/external-database.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/System.HTML",
+        "driver/help/Table.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
+    },
+    "packages/storage/src/external-operator.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/Instance.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
+    },
+    "packages/storage/src/external-postgres-worker.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/Server.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
+    },
+    "packages/storage/src/external-postgres.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/Server.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
+    },
+    "packages/storage/src/external-publication.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/MainMenu.HTML",
+        "driver/help/System.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
+    },
+    "packages/storage/src/external-schema.ts": {
+      "classification": "project-authored",
+      "originals": [
+        "driver/help/Table.HTML",
+        "driver/help/MainMenu.HTML"
+      ],
+      "change": "Server-side PostgreSQL adapter and external database support; no verbatim original code."
     },
     "packages/storage/src/subdb-column-mapping.ts": {
       "classification": "project-authored",

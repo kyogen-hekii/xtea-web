@@ -113,11 +113,14 @@ import {
 import { assertMainWrite, physicalTable, quoteIdentifier as quote } from './application-store';
 import {
   referenceTable,
+  externalReferenceRows,
+  resolveReferenceSource,
   runtimeReadProjection,
   runtimeTableFields,
   assertRuntimeReadFields,
   referenceScopeFields,
 } from './application-reference-table';
+import { externalDialect, hasSQLiteSubDbBinding } from './external-database';
 import { comparableSqlValue } from './application-physical-values';
 import {
   readOne,
@@ -285,7 +288,7 @@ function context(db: DatabaseSync, functionId: string) {
           }
           if (visited.has(target.id)) continue;
           visited.add(target.id);
-          if (target.attributes.DB) referenceTable(db, active.document, target);
+          if (target.attributes.DB) resolveReferenceSource(db, active.document, target);
           if (fn.type === 'XF310') preflight(target);
         }
       };
@@ -297,7 +300,7 @@ function context(db: DatabaseSync, functionId: string) {
   if (referenceErrors.length) fail(referenceErrors.map((problem) => problem.message).join('\n'));
   for (const ref of table.references) {
     const target = active.document.tables.find((item) => item.id === ref.target)!;
-    if (target.attributes.DB) referenceTable(db, active.document, target);
+    if (target.attributes.DB) resolveReferenceSource(db, active.document, target);
     compileReferencePredicate(db, target, ref, active.document);
   }
   if (
@@ -925,6 +928,9 @@ function* referenceSteps(
     const nativeColumns = projected.length ? projected : keys;
     const nativeSql =
       rules.borrowedMainList &&
+      (!target.attributes.DB ||
+        externalDialect(document, target.attributes.DB) !== 'postgresql' ||
+        view((db) => hasSQLiteSubDbBinding(db, document.id, target.attributes.DB!))) &&
       !filter.sql &&
       referenceDependencyFields(table, reference).every((id) => nativeColumns.includes(id))
         ? nativeListReferText(
@@ -938,6 +944,16 @@ function* referenceSteps(
         : undefined;
     const read = () =>
       view((db) => {
+        const external = externalReferenceRows(db, document, target, {
+          requested: [...fetched],
+          predicate: filter,
+          keys: keys.map((id, i) => [id, params[i]!]),
+          limit: 2,
+        });
+        if (external) {
+          if (external.length > 1) fail(target.id + ': PostgreSQL参照キーが一意ではありません。');
+          return external;
+        }
         const projection = runtimeReadProjection(db, document, target, fetched);
         const from = referenceTable(db, document, target);
         const select = () => {

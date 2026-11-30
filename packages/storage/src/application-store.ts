@@ -32,6 +32,7 @@ import {
 import { StorageError } from './errors';
 import { documentStartIssues } from './application-script-source';
 import { transaction, backupCheckpointSync } from './sqlite';
+import { externalPublicationToken, publishWithExternal } from './external-publication';
 import { sqlitePath } from './sqlite-path';
 import { ensureNumberingJournal } from './numbering-journal';
 import { dataReport } from './legacy-data';
@@ -770,16 +771,18 @@ export function applyApplication(
       blockingIssues.map((issue) => issue.target + ': ' + issue.message).join('\n'),
       422,
     );
-  const { token, plan } = transaction(db, () => {
+  const { token, publicationToken, plan } = transaction(db, () => {
     if (applicationState(db, initial).revision !== expected)
       throw new StorageError('設計の版が変わっています。最新の差分を確認してください。', 409);
     const token = applicationPlanToken(db, expected, documentId);
-    if (options.planToken !== undefined && options.planToken !== token)
+    const plan = planApplication(db, document, initial);
+    const publicationToken = externalPublicationToken(db, document, token, plan);
+    if (options.planToken !== undefined && options.planToken !== publicationToken)
       throw new StorageError(
         '差分確認後に定義・DB構造・データが変更されました。差分を再確認してください。',
         409,
       );
-    return { token, plan: planApplication(db, document, initial) };
+    return { token, publicationToken, plan };
   });
   if (plan.some((change) => change.destructive) && options.confirmDestructive !== true)
     throw new StorageError(
@@ -791,7 +794,7 @@ export function applyApplication(
       plan.flatMap((change) => change.errors.map((error) => change.name + ': ' + error)).join('\n'),
       422,
     );
-  return transaction(db, () => {
+  return publishWithExternal(db, document, (stageExternal) => {
     if (applicationState(db, initial).revision !== expected)
       throw new StorageError('設計が変更されました。再確認してください。', 409);
     if (applicationPlanToken(db, expected, documentId) !== token) {
@@ -842,6 +845,11 @@ export function applyApplication(
       )
         throw new StorageError('採番記録の識別子がDBと一致しません。', 409);
     }
+    stageExternal({
+      local: token,
+      token: publicationToken,
+      confirmDestructive: options.planToken !== undefined && options.confirmDestructive === true,
+    });
     executeMigration(db, document, expected, (id) => existingTable(db, document, id, initial));
     db.prepare('UPDATE xtea_application SET active=?, document=? WHERE id=1').run(
       expected,

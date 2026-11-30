@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostOperation } from './host-access';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
+import { assertExternalPublicationSettled } from './external-publication';
 import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
 import { sessionMetadata, sessionTableApi } from './application-session-metadata';
 import type { DatabaseSync } from 'node:sqlite';
@@ -14,7 +15,11 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { assertMainWrite, controlKeyEquals, physicalTable } from './application-store';
-import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import {
+  externalReferenceRows,
+  referenceTable,
+  runtimeReadProjection,
+} from './application-reference-table';
 import { StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { hasNumberingPreview } from './numbering-journal';
@@ -91,6 +96,7 @@ export function boundRuntimePreparation(db: DatabaseSync) {
   return preparations.get(db);
 }
 export function runtimeApplication(db: DatabaseSync) {
+  assertExternalPublicationSettled(db);
   const state = runtimeSession(db);
   return { document: documents.get(db)!, revision: state.revision };
 }
@@ -107,12 +113,7 @@ export function restoreRuntimeSession(state: RuntimeSession, snapshot: RuntimeSe
 }
 
 // The column names are the Driver control-table contract. Table IDs come only from metadata.
-function controlTable(
-  db: DatabaseSync,
-  document: ModelDocument,
-  attribute: string,
-  fields: string[],
-) {
+function controlTable(document: ModelDocument, attribute: string, fields: string[]) {
   const id = document.attributes[attribute];
   if (!id) return undefined;
   const table = document.tables.find((item) => item.id === id);
@@ -121,7 +122,7 @@ function controlTable(
     fields.some((id) => !table.fields.some((field) => field.id === id && !field.virtual))
   )
     throw new StorageError(attribute + ' のテーブル定義を確認してください: ' + id, 422);
-  return { physical: referenceTable(db, document, table), definition: table };
+  return table;
 }
 export function newRuntimeSession(
   db: DatabaseSync,
@@ -135,9 +136,19 @@ export function newRuntimeSession(
     const table = document.tables.find((table) => table.id === document.attributes[attribute]);
     if (table) assertMainWrite(db, document.id, table, attribute);
   }
-  const calendar = controlTable(db, document, 'CalendarTable', ['KBCALENDAR', 'DTOFF']);
+  const calendar = controlTable(document, 'CalendarTable', ['KBCALENDAR', 'DTOFF']);
   const rows = calendar
-    ? db.prepare('SELECT KBCALENDAR, DTOFF FROM ' + calendar.physical + ' LIMIT 100001').all()
+    ? (externalReferenceRows(db, document, calendar, {
+        fields: ['KBCALENDAR', 'DTOFF'],
+        limit: 100001,
+      }) ??
+      db
+        .prepare(
+          'SELECT KBCALENDAR, DTOFF FROM ' +
+            referenceTable(db, document, calendar) +
+            ' LIMIT 100001',
+        )
+        .all())
     : [];
   if (rows.length > 100000) throw webLimitRefusal('休日カレンダーが10万件を超えています。', 422);
   return {

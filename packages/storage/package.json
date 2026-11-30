@@ -10,7 +10,11 @@
     "@xtea/model": "*",
     "node-sql-parser": "5.4.0",
     "pdf-lib": "1.17.1",
+    "pg": "8.16.3",
     "quickjs-emscripten": "0.32.0",
     "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/pg": "8.15.6"
   }
 }

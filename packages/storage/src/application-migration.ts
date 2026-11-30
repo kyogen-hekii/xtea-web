@@ -83,6 +83,8 @@ import { inspectReferencePredicate } from './application-reference-predicate';
 import { retainTableSQL, type RetainedTableSQL } from './application-migration-table-sql';
 import { validateStoredReferenceGraph, normalizeFieldValue } from './application-record-values';
 import { validateSubDbSchema, subDbTableBindingName } from './subdb';
+import { externalTarget } from './external-database';
+import { inspectExternalSchema, previewCatalogFingerprint } from './external-schema';
 
 const q = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const foldName = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
@@ -212,6 +214,7 @@ export type MigrationChange = {
   differences: string[];
   errors: string[];
   destructive: boolean;
+  externalRepairs?: { field: string; size?: number; nullable?: boolean }[];
 };
 type Binding = { table_id: string; physical: string; definition: string };
 type Entry = {
@@ -225,6 +228,7 @@ type Entry = {
   additive: boolean;
   indexChange: boolean;
   remote?: boolean;
+  pendingExternalDdl?: boolean;
   retained?: RetainedTableSQL;
 };
 const keyShape = (table: ModelTable) =>
@@ -2641,8 +2645,27 @@ function entries(
       )
         change.errors.push('サブDBの管理割当名が競合しています: ' + table.id);
       claimed.add(physical);
+      let pendingExternalDdl = false;
       try {
-        validateSubDbSchema(db, document, table);
+        const target = externalTarget(db, document, table);
+        if (target) {
+          if (old && old.attributes.DB !== table.attributes.DB)
+            change.errors.push('既存表のDB間移動は未対応です。');
+          const plan = inspectExternalSchema(target, old);
+          previewCatalogFingerprint.set(change, plan.fingerprint);
+          change.destructive = plan.destructive;
+          if (plan.repairs.length) change.externalRepairs = plan.repairs;
+          change.differences = [...plan.differences, ...plan.statements];
+          change.additions = plan.additions;
+          change.errors.push(...plan.errors);
+          if (plan.statements.length) {
+            pendingExternalDdl = true;
+            if (plan.existing)
+              change.differences.push('PostgreSQLの変更前データをサーバー側にバックアップします。');
+            change.action = binding ? 'alter' : 'create';
+            change.differences.push('参照データの検査はDDLを適用する取引内で行います。');
+          }
+        } else validateSubDbSchema(db, document, table);
       } catch (error) {
         change.errors.push(error instanceof Error ? error.message : String(error));
       }
@@ -2657,6 +2680,7 @@ function entries(
         additive: false,
         indexChange: false,
         remote: true,
+        pendingExternalDdl,
       };
     }
     const importedCandidate = imported(table.id);
@@ -3353,7 +3377,7 @@ export function inspectMigration(
     const all = entries(db, document, imported);
     const objects = inspectObjects(db, document.id, all);
     const staged = stage(db, document.id, all);
-    validateGraph(db, document, all, staged);
+    if (!all.some((entry) => entry.pendingExternalDdl)) validateGraph(db, document, all, staged);
     const changes = all.map((entry) => entry.change);
     for (const binding of bindings(db, document.id))
       if (!all.some((entry) => entry.physical === binding.physical)) {

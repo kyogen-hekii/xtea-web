@@ -490,7 +490,7 @@ export function createStageFiles(root, inventory, build) {
   put(
     'STAGING-ONLY.txt',
     'Local inspection artifact, not a standalone installer or authorized release.\n' +
-      'External prerequisites: supported Node 24.19.x (including SQLite), modern browser, and separately installed locked quickjs-emscripten/sharp dependency trees.\n' +
+      'External prerequisites: supported Node 24.19.x (including SQLite), modern browser, and separately installed locked quickjs-emscripten/sharp dependency trees (plus pg for PostgreSQL connections).\n' +
       'Reviewed PDF.js CMap and standard-font data are included with their separate notices. No Node/browser/JVM, whole node_modules trees, OS/test fonts, user projects, databases or attachments are included.\n' +
       'Future Windows/Mac runtime-inclusive packages require a separate profile, platform payload/terms review and product decision.\n' +
       'No permission to distribute project-authored code is asserted.\n',
@@ -515,7 +515,7 @@ export function createStageFiles(root, inventory, build) {
     externalPrerequisites: [
       'Node >=24.19.0 <25 with SQLite',
       'modern browser',
-      'locked quickjs-emscripten and sharp dependency trees',
+      'locked quickjs-emscripten and sharp dependency trees; pg for PostgreSQL connections',
     ],
     manifestSelfHash:
       'Manifest is covered by the archive envelope hash, not a recursive self-hash.',

@@ -1281,7 +1281,17 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         definition: store.definition(c.req.param('id')),
       }),
     )
-    .get('/api/projects/:id/subdb', (c) => c.json({ entries: store.subDbs(c.req.param('id')) }))
+    .get('/api/projects/:id/subdb', (c) => {
+      const id = c.req.param('id');
+      const entries = store.subDbs(id);
+      return c.json({
+        entries,
+        ...(store.externalRecoveryPending(id) ? { recoveryPending: true as const } : {}),
+      });
+    })
+    .post('/api/projects/:id/subdb/recover', (c) =>
+      c.json(store.recoverExternalDatabase(c.req.param('id'))),
+    )
     .put(
       '/api/projects/:id/content',
       jsonBody(

@@ -21,6 +21,10 @@ import {
   type OperatorRequest,
 } from './application-table-operator';
 import { isOperatorDml } from './application-operator-write-sql';
+import { externalDialect, externalFailure, externalTarget } from './external-database';
+import { ExternalOperatorEpoch } from './external-operator';
+import { externalReceiptsTable } from './external-publication';
+import { terminalHostError } from './errors';
 import { boundValue, wire } from './application-record-values';
 import { inheritQueryFunctions, registerQueryFunctions } from './application-sql';
 import {
@@ -61,6 +65,9 @@ export type WorkspaceOperator = Readonly<{
   retainResult?: boolean;
   literalValues?: true;
   rawRows?: true;
+  /** Host Evaluator's optimistic snapshot; only at generated persistence. */
+  externalExpected?: RecordValues;
+  externalEvaluator?: true;
 }>;
 
 export class IndependentNativeException extends Error {
@@ -123,7 +130,11 @@ export type SqliteWorkspaceView = DatabaseSync &
     ) => SQLOutputValue | undefined;
     [columnExists]: (physical: string, column: string) => boolean;
     withUncountedWorkspaceAccounting: <T>(operation: () => T) => T;
-    scope: (operation: 'savepoint' | 'release' | 'rollback-to', name: string) => void;
+    scope: (
+      operation: 'savepoint' | 'release' | 'rollback-to',
+      name: string,
+      rootExecution?: boolean,
+    ) => void;
   }>;
 export const receiptsTable = 'xtea_workspace_receipts';
 export class DependencyConflict extends Error {}
@@ -284,8 +295,13 @@ function selection(db: DatabaseSync, document: string, { table, where, params }:
 function schema(db: DatabaseSync) {
   return rows(
     db,
-    'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name<>? AND tbl_name<>? ORDER BY type,name',
-    [workspaceNumberingCheckpointTable, workspaceNumberingCheckpointTable],
+    'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT IN (?,?) AND tbl_name NOT IN (?,?) ORDER BY type,name',
+    [
+      workspaceNumberingCheckpointTable,
+      externalReceiptsTable,
+      workspaceNumberingCheckpointTable,
+      externalReceiptsTable,
+    ],
   );
 }
 
@@ -334,7 +350,12 @@ export class WorkspaceImage {
   readonly #segments: Uint8Array[] = [];
   readonly #savepointScopes = new Map<
     string,
-    { scope: { finish(): void; abort(): void }; aborting: boolean }
+    {
+      scope: { finish(): void; abort(): void };
+      aborting: boolean;
+      external: boolean;
+      existing?: ReturnType<ExternalOperatorEpoch['scope']>;
+    }
   >();
   readonly #scopes: {
     segments: number;
@@ -357,6 +378,7 @@ export class WorkspaceImage {
   readonly #triggerTargets: Set<string>;
   #triggerEffects?: WorkspaceTriggerEffects;
   #triggerDependency = false;
+  #external?: ExternalOperatorEpoch;
 
   constructor(
     main: DatabaseSync,
@@ -577,7 +599,7 @@ export class WorkspaceImage {
     }
   }
 
-  view(assertActive: () => void): SqliteWorkspaceView {
+  view(assertActive: () => void, root = () => false): SqliteWorkspaceView {
     this.#assertTransaction();
     let initialized = false;
     let target: string | undefined;
@@ -587,7 +609,7 @@ export class WorkspaceImage {
     };
     const execute = (command: WorkspaceOperator) => {
       check();
-      return this.execute(command, target);
+      return this.execute(command, target, root());
     };
     const withUncountedWorkspaceAccounting = <T>(operation: () => T) => {
       check();
@@ -640,7 +662,11 @@ export class WorkspaceImage {
           ].includes(code)
         )
           return deny;
-        if (a === receiptsTable || (schema === 'temp' && (!source || !this.#triggers.has(source))))
+        if (
+          a === receiptsTable ||
+          a === externalReceiptsTable ||
+          (schema === 'temp' && (!source || !this.#triggers.has(source)))
+        )
           return deny;
         if (this.#writePolicy(code, a, schema, source, target) !== ok) return deny;
         const counter = source ? this.#counterTriggers.get(source) : undefined;
@@ -748,9 +774,13 @@ export class WorkspaceImage {
             .some((field) => field.name === column);
         },
         withUncountedWorkspaceAccounting,
-        scope: (op: 'savepoint' | 'release' | 'rollback-to', name: string) => {
+        scope: (
+          op: 'savepoint' | 'release' | 'rollback-to',
+          name: string,
+          rootExecution?: boolean,
+        ) => {
           check();
-          this.scope(op, name);
+          this.scope(op, name, rootExecution);
         },
       },
       (work) => {
@@ -822,7 +852,42 @@ export class WorkspaceImage {
     return dependencies.length ? dependencies : undefined;
   }
 
-  execute(command: WorkspaceOperator, generatedTarget?: string) {
+  execute(command: WorkspaceOperator, generatedTarget?: string, root = false) {
+    const external =
+      isWorkspaceWrite(command) &&
+      this.document.tables.find(
+        ({ id, attributes }) =>
+          id === command.input.table &&
+          externalDialect(this.document, attributes.DB ?? '') === 'postgresql',
+      );
+    if (external) {
+      try {
+        const target = externalTarget(this.local, this.document, external);
+        if (target) {
+          if (
+            (!root && !this.#savepointScopes.size) ||
+            this.#scopes.length !== this.#savepointScopes.size ||
+            [...this.#savepointScopes.values()].some((scope) => !scope.external) ||
+            command.statement?.replay ||
+            generatedTarget
+          )
+            externalFailure(
+              'TableOperator: PostgreSQL更新には対応する実行の共有取引が必要です（未対応の保存点や独立取引では更新できません）。',
+            );
+          this.#full = true;
+          return (this.#external ??= new ExternalOperatorEpoch(this.local, this.document)).write(
+            target,
+            command.input,
+            command.functionId,
+            !!command.literalValues,
+            command.externalExpected,
+            !!command.externalEvaluator,
+          );
+        }
+      } catch (error) {
+        throw terminalHostError(error);
+      }
+    }
     let observed = false;
     const observedTables = new Set<string>();
     let insertValues: Record<string, SQLInputValue> | undefined;
@@ -878,28 +943,40 @@ export class WorkspaceImage {
     }
   }
 
-  scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string) {
+  scope(operation: 'savepoint' | 'release' | 'rollback-to', name: string, external = false) {
     const key = 'scope_' + name;
     if (operation === 'savepoint') {
+      const existing = external
+        ? this.#external?.scope('scope_' + randomUUID().replaceAll('-', ''))
+        : undefined;
       const scope = this.openScope();
       try {
         this.local.exec('SAVEPOINT ' + q(key));
-        this.#savepointScopes.set(name, { scope, aborting: false });
+        this.#savepointScopes.set(name, { scope, aborting: false, external, existing });
       } catch (error) {
         scope.abort();
+        existing?.release();
         throw error;
       }
       return;
     }
+    const scope = this.#savepointScopes.get(name);
     if (operation === 'rollback-to') {
       this.local.exec('ROLLBACK TO ' + q(key));
-      const scope = this.#savepointScopes.get(name);
       if (scope) scope.aborting = true;
+      if (scope?.external) {
+        if (scope.existing) scope.existing.rewind();
+        else {
+          // First enlistment was inside this scope; there is no earlier PG work.
+          this.#external?.close();
+          this.#external = undefined;
+        }
+      }
       return;
     }
     this.local.exec('RELEASE ' + q(key));
-    const scope = this.#savepointScopes.get(name);
     if (scope) {
+      scope.existing?.release();
       this.#savepointScopes.delete(name);
       if (scope.aborting) scope.scope.abort();
       else scope.scope.finish();
@@ -940,7 +1017,12 @@ export class WorkspaceImage {
     const metadata = rows(this.base, "SELECT name FROM sqlite_schema WHERE type='table'");
     for (const { name } of metadata) {
       const table = String(name);
-      if (table === receiptsTable || table === workspaceNumberingCheckpointTable) continue;
+      if (
+        table === receiptsTable ||
+        table === externalReceiptsTable ||
+        table === workspaceNumberingCheckpointTable
+      )
+        continue;
       // Editor saves append draft versions and move the draft pointer. A
       // runtime graph is bound only to the applied revision and document.
       if (table === 'xtea_application' || table === 'xtea_definition_versions') {
@@ -1158,14 +1240,27 @@ export class WorkspaceImage {
     }
     return {
       deltas: [...this.#segments, orderChangesetInserts(this.local, this.#changes.changeset())],
-      effects: { changedRows: changedRows + (triggers?.external.length ?? 0), auditRows },
+      effects: {
+        changedRows:
+          changedRows + (triggers?.external.length ?? 0) + (this.#external?.changed ?? 0),
+        auditRows,
+      },
       applyTriggers: triggers?.apply,
       triggerExternalTables: triggers?.externalTables,
     };
   }
 
+  prepareExternal(main: DatabaseSync) {
+    this.#external?.prepare(main);
+  }
+
+  get externalPrepared() {
+    return this.#external?.prepared ?? false;
+  }
+
   close() {
     try {
+      this.#external?.close();
       this.local.close();
     } finally {
       this.base.close();

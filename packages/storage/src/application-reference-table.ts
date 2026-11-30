@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import {
   referenceFetchedFields,
   type ModelDocument,
@@ -9,6 +9,7 @@ import { physicalTable, quoteIdentifier } from './application-store';
 import { credentialSqlRules, credentialSqlColumns } from './connection-sql-policy';
 import { StorageError } from './errors';
 import { resolveSubDbTable } from './subdb';
+import { externalRows, externalTarget } from './external-database';
 
 function protectedColumns(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
   return new Set(credentialSqlColumns(db, document.id, table.id));
@@ -122,6 +123,92 @@ export function referenceScopeFields(
   if (!target) return [];
   assertRuntimeReadFields(db, document, target, referenceFetchedFields(document, table, reference));
   return runtimeTableFields(db, document, target);
+}
+
+/** Preflight a relation used as a lookup, not as a local SQL FROM clause. */
+export function resolveReferenceSource(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+) {
+  return externalTarget(db, document, table) ?? referenceTable(db, document, table);
+}
+
+export function externalReferenceRows(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  options: Omit<Parameters<typeof externalRows>[1], 'fields'> & {
+    fields?: readonly string[];
+    requested?: readonly string[];
+    predicate?: {
+      sql: string;
+      params: readonly import('node:sqlite').SQLInputValue[];
+      alias?: string;
+    };
+  },
+) {
+  const target = externalTarget(db, document, table);
+  if (!target) return;
+  const fields =
+    options.fields ??
+    runtimeTableFields(db, document, table)
+      .filter((field) => !field.virtual)
+      .map((field) => field.id);
+  assertRuntimeReadFields(db, document, table, [
+    ...fields,
+    ...(options.requested ?? []),
+    ...(options.keys?.map(([id]) => id) ?? []),
+    ...(options.order?.map(({ field }) => field) ?? []),
+  ]);
+  const predicate = options.predicate;
+  const projection = predicate?.sql
+    ? runtimeTableFields(db, document, table).filter((field) => !field.virtual)
+    : [];
+  const selected = projection.length
+    ? [...new Set([...fields, ...projection.map(({ id }) => id)])]
+    : fields;
+  const rows = externalRows(target, {
+    ...options,
+    fields: selected,
+    limit: predicate?.sql ? 10001 : options.limit,
+  }).map((row): Record<string, SQLOutputValue> =>
+    Object.fromEntries(
+      Object.entries(row).map(([id, value]) => [
+        id,
+        typeof value === 'boolean'
+          ? Number(value)
+          : value instanceof Uint8Array
+            ? Uint8Array.from(value)
+            : value,
+      ]),
+    ),
+  );
+  if (!predicate?.sql) return rows;
+  if (rows.length > 10000)
+    throw new StorageError('外部参照の固定条件を検査できる行数（10000件）を超えました。', 422);
+  const alias = quoteIdentifier(predicate.alias ?? 'xtea_base');
+  const test = db.prepare(
+    'SELECT 1 FROM (SELECT ' +
+      (projection.map(({ id }) => '? AS ' + quoteIdentifier(id)).join(', ') || '1') +
+      ') AS ' +
+      alias +
+      ' WHERE ' +
+      predicate.sql,
+  );
+  return rows
+    .filter((row) =>
+      test.get(
+        ...projection.map(({ id, type }) => {
+          const value = row[id] ?? null;
+          // pg keeps BIGINT text exact; SQLite's Derby compiler needs an integer carrier, not IEEE conversion.
+          return type === 'BIGINT' && typeof value === 'string' ? BigInt(value) : value;
+        }),
+        ...predicate.params,
+      ),
+    )
+    .slice(0, options.limit)
+    .map((row) => Object.fromEntries(fields.map((id) => [id, row[id] ?? null])));
 }
 
 /** Read a table on its declared connection. Callers must route the entire read

@@ -44,7 +44,7 @@ test('system settings and subsystem structure survive save/reload; rejected chan
   // Import and inspector edits are still unsaved; the persisted native draft has no SubDB.
   expect(rejected.editorSystem.subDBs).toEqual([]);
   await editor.getByLabel('Proxy Port').fill('8080');
-  await editor.getByText('サブDB（読み取り専用の定義）').click();
+  await editor.getByText('サブDB（接続の定義）').click();
   await editor.getByLabel('subDBs R Name').fill('read-only');
   await editor.getByText('印刷用フォント').click();
   await editor.getByLabel('printFonts P PDFFontName').fill('Helvetica');
@@ -157,10 +157,10 @@ test('all original System settings, both scripts and child list CRUD roundtrip; 
     await inspector.locator('.system-script-definition').nth(index).locator('summary').click();
     await script.fill(`// ${id}\nvar example = 1;`);
   }
-  await inspector.getByText('サブDB（読み取り専用の定義）').click();
+  await inspector.getByText('サブDB（接続の定義）').click();
   page.once('dialog', (dialog) => dialog.accept('READ'));
   await inspector
-    .getByText('サブDB（読み取り専用の定義）')
+    .getByText('サブDB（接続の定義）')
     .locator('..')
     .getByRole('button', { name: '追加' })
     .click();
@@ -237,7 +237,7 @@ test('all original System settings, both scripts and child list CRUD roundtrip; 
   await history.getByRole('button', { name: '履歴を追加' }).click();
   await expect(history.getByLabel('保守履歴の見出し')).toHaveValue('v2.1');
   await expect(history.getByLabel('保守履歴の説明')).toHaveValue('');
-  await inspector.getByText('サブDB（読み取り専用の定義）').click();
+  await inspector.getByText('サブDB（接続の定義）').click();
   await inspector.getByText('印刷用フォント').click();
   await inspector
     .getByLabel('subDBs READ Name')
@@ -290,7 +290,7 @@ test('imported xeaf edits through the same inspector without changing unknown na
   await inspector.getByLabel('システムのバージョン').fill('2');
   await inspector.getByLabel('BASE サブシステム名').fill('Reorganized');
   await inspector.getByLabel('BASE サブシステムの説明').fill('updated');
-  await inspector.getByText('サブDB（読み取り専用の定義）').click();
+  await inspector.getByText('サブDB（接続の定義）').click();
   await inspector.getByLabel('subDBs READ Name').fill('jdbc:h2:tcp://localhost/new');
   await inspector.getByText('印刷用フォント').click();
   await inspector.getByLabel('printFonts PDF PDFEncoding').fill('UTF-8');

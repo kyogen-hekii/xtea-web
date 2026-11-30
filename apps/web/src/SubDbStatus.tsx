@@ -5,7 +5,7 @@ import { LiveStatus } from './components';
 type Entry = {
   document: string;
   id: string;
-  status: 'bound' | 'missing' | 'unsupported';
+  status: 'bound' | 'missing' | 'unsupported' | 'postgresql' | 'postgresql-unconfigured';
   file?: string;
   size?: number;
 };
@@ -16,6 +16,20 @@ export function SubDbStatus({ id }: { id: string }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
+  const [recoveryPending, setRecoveryPending] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  async function recover() {
+    setRecovering(true);
+    setError('');
+    try {
+      await readResponse(await api.api.projects[':id'].subdb.recover.$post({ param: { id } }));
+      setRefresh((value) => value + 1);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setRecovering(false);
+    }
+  }
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -26,6 +40,7 @@ export function SubDbStatus({ id }: { id: string }) {
       .then((data) => {
         if (active) {
           setEntries(data.entries);
+          setRecoveryPending(!!data.recoveryPending);
           setLoading(false);
         }
       })
@@ -43,7 +58,7 @@ export function SubDbStatus({ id }: { id: string }) {
     <details className="project-assets">
       <summary>サブDB接続状態</summary>
       <p>
-        SQLiteファイルの割当はサーバー上のローカルコマンドで行います。旧JDBC設定は保持されますが実行されません。現在、サブDBを使った実行は未対応です。
+        SQLiteの割当は読取専用です。PostgreSQLはサーバー割当を使用し、定義に記載された接続先や認証情報は使用しません。その他のJDBC方言は未対応です。
       </p>
       <p>
         サーバーと同じデータ保存先で <code>npm run subdb -- list {id}</code>{' '}
@@ -83,10 +98,22 @@ export function SubDbStatus({ id }: { id: string }) {
                 ? `割当済み ${entry.file} (${entry.size} bytes)`
                 : entry.status === 'unsupported'
                   ? '未対応の接続設定'
-                  : 'ファイル未割当または欠損'}
+                  : entry.status === 'postgresql'
+                    ? 'PostgreSQL サーバー割当済み（疎通未確認）'
+                    : entry.status === 'postgresql-unconfigured'
+                      ? 'PostgreSQL サーバー未割当または設定不正'
+                      : 'ファイル未割当または欠損'}
             </li>
           ))}
       </ul>
+      {recoveryPending && (
+        <div>
+          <p role="alert">未解決の外部DB取引があります。</p>
+          <button type="button" disabled={recovering} onClick={() => void recover()}>
+            外部DB取引を復旧
+          </button>
+        </div>
+      )}
     </details>
   );
 }

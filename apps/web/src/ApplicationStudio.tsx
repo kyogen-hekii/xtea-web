@@ -60,6 +60,7 @@ type Change = {
   differences: string[];
   destructive: boolean;
   errors: string[];
+  externalRepairs?: { field: string; size?: number; nullable?: boolean }[];
 };
 export function ApplicationStudio({
   project,
@@ -1129,6 +1130,45 @@ export function ApplicationStudio({
                   <p className="field-error" key={error}>
                     {error}
                   </p>
+                ))}
+                {change.externalRepairs?.map(({ field, size, nullable }) => (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    key={field}
+                    disabled={busy || dirty || document?.id !== plan.documentId}
+                    onClick={() => {
+                      if (busy || dirty || !document || document.id !== plan.documentId) return;
+                      update({
+                        ...document,
+                        tables: document.tables.map((table) =>
+                          table.id !== change.table
+                            ? table
+                            : {
+                                ...table,
+                                fields: table.fields.map((item) =>
+                                  item.id !== field
+                                    ? item
+                                    : {
+                                        ...item,
+                                        ...(size !== undefined && { size }),
+                                        ...(nullable !== undefined && { nullable }),
+                                      },
+                                ),
+                              },
+                        ),
+                      });
+                      setPlan(undefined);
+                      setConfirmDestructive(false);
+                      setMessage(
+                        '下書きのみ変更しました。設計を保存し、差分を再確認してください。',
+                      );
+                    }}
+                  >
+                    {field}: PostgreSQL実体に下書きを合わせる
+                    {size !== undefined ? `（桁数 ${size}）` : ''}
+                    {nullable !== undefined ? (nullable ? '（NULL可）' : '（必須）') : ''}
+                  </button>
                 ))}
               </div>
             ))}

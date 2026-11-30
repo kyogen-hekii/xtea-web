@@ -66,6 +66,27 @@ export function ApplicationMigrationOptions({
           ))}
         </select>
       </label>
+      {table.attributes.DB &&
+        /^jdbc:postgresql:/i.test(
+          document.editorSystem?.subDBs.find(
+            (entry) => (entry.attributes.ID ?? entry.id) === table.attributes.DB,
+          )?.attributes.Name ?? '',
+        ) && (
+          <label>
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={table.attributes.WebExternalAlter === 'true'}
+              onChange={(event) => {
+                const attributes = { ...table.attributes };
+                if (event.target.checked) attributes.WebExternalAlter = 'true';
+                else delete attributes.WebExternalAlter;
+                changeTableAttributes(attributes);
+              }}
+            />
+            PostgreSQLの既存物理列の変更・削除を差分に含める
+          </label>
+        )}
       <label>
         改名前のテーブルID
         <input

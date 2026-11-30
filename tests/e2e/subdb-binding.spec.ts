@@ -51,7 +51,7 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
     await page.goto('/#/projects/' + project.id);
     await page.getByText('サブDB接続状態', { exact: true }).click();
     const list = page.getByLabel('サブDB状態一覧');
-    await expect(list).toContainText('LOOKUP: 未対応の接続設定');
+    await expect(list).toContainText('LOOKUP: PostgreSQL サーバー未割当または設定不正');
     const command = (args: string[]) =>
       execFileSync(
         process.execPath,

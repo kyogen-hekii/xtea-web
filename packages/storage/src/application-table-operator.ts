@@ -21,6 +21,8 @@ import {
   withOperatorBusinessWrite,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
+import { externalDialect, externalTarget } from './external-database';
+import { readExternalOperator } from './external-operator';
 import { sqliteIdentifierKey, subDbPhysicalColumn } from './subdb-column-mapping';
 import { probeCredentialRead } from './connection-sql-policy';
 import {
@@ -532,6 +534,35 @@ export function executeTableOperator(
   const writeOperation = isOperatorDml(declared);
   const text = input.sqlText || undefined;
   const hasReplacement = !!attempt && (text !== undefined || replay !== undefined);
+  const externalTable =
+    !input.sqlConstructor && document.tables.find((table) => table.id === input.table);
+  if (externalTable && externalDialect(document, externalTable.attributes.DB ?? '')) {
+    try {
+      const target = externalTarget(db, document, externalTable);
+      if (target) {
+        if (replay || (writeOperation && options.independentWrite))
+          throw new Error('TableOperator: PostgreSQLでは独立取引とSQL再実行は未対応です。');
+        const result = readExternalOperator(db, document, target, input, !!options.literalValues);
+        return typeof result === 'number' || options.rawRows
+          ? result
+          : result.map((row) =>
+              Object.fromEntries(
+                Object.entries(row).map(([id, value]) => [
+                  id,
+                  value === null
+                    ? ''
+                    : scriptOperatorValue(
+                        value,
+                        externalTable.fields.find((field) => field.id === id)?.type,
+                      ),
+                ]),
+              ),
+            );
+      }
+    } catch (error) {
+      throw terminalHostError(error);
+    }
+  }
   if (attempt && (writeOperation || hasReplacement)) {
     // Check the original builder's limits before discarding stale controls.
     // Verified replay transports their lengths, never the discarded values.

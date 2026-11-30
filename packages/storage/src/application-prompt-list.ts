@@ -4,18 +4,16 @@ import {
   unpadChar,
   driverPromptTrim,
   sourceField,
-  editorSystemOf,
   type ModelDocument,
   type ModelTable,
   type ModelFunction,
   type PromptListMap,
 } from '@xtea/model';
 import { quoteIdentifier as quote } from './application-store';
-import { referenceTable } from './application-reference-table';
+import { externalReferenceRows, referenceTable } from './application-reference-table';
 import { normalizeFieldValue } from './application-record-values';
 import { userVariantChoices } from './application-field-options';
 import { StorageError } from './errors';
-import { subDbBindings } from './subdb';
 
 function fail(message: string): never {
   throw new StorageError(message, 422);
@@ -59,37 +57,29 @@ export function filterPromptLists(
         fail('候補一覧の仮想項目（仮想SQL、D8）は未対応です: ' + filter.source);
       if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
         fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
-      const database = resolved.table.attributes.DB;
-      // An explicitly installed read-only SQLite image replaces the original
-      // connection, even when the imported Name describes a remote database.
-      if (
-        database &&
-        editorSystemOf(document).subDBs.some(
-          (child) =>
-            (child.attributes.ID ?? child.id) === database &&
-            /^jdbc:(?!sqlite:)/i.test(child.attributes.Name ?? ''),
-        ) &&
-        !subDbBindings(db).some(
-          ({ document: owner, id }) => owner === document.id && id === database,
-        )
-      )
-        fail(
-          '外部DB（D2）のサブDB候補は未対応です。読取専用SQLiteを割り当ててください: ' +
-            filter.source,
-        );
       const column = quote(resolved.field.id);
-      const statement = db.prepare(
-        'SELECT ' +
-          (definition.mode === 'assist' ? 'DISTINCT ' : '') +
-          column +
-          ' AS value FROM ' +
-          referenceTable(db, document, resolved.table) +
-          ' ORDER BY ' +
-          column +
-          ' LIMIT 1001',
-      );
-      statement.setReadBigInts(true);
-      const rows = statement.all();
+      const external = externalReferenceRows(db, document, resolved.table, {
+        fields: [resolved.field.id],
+        order: [{ field: resolved.field.id }],
+        distinct: definition.mode === 'assist',
+        limit: 1001,
+      });
+      const rows =
+        external?.map((row) => ({ value: row[resolved.field.id] })) ??
+        (() => {
+          const statement = db.prepare(
+            'SELECT ' +
+              (definition.mode === 'assist' ? 'DISTINCT ' : '') +
+              column +
+              ' AS value FROM ' +
+              referenceTable(db, document, resolved.table) +
+              ' ORDER BY ' +
+              column +
+              ' LIMIT 1001',
+          );
+          statement.setReadBigInts(true);
+          return statement.all();
+        })();
       if (rows.length > 1000)
         fail('候補は1000件までです。候補を省略せず処理を中止しました: ' + filter.source);
       // XFTableOperator.getValueOf maps SQL NULL to ""; labels use Java String.trim().

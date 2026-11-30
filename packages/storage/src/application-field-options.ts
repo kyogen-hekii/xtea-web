@@ -11,11 +11,15 @@ import {
   type RecordValues,
 } from '@xtea/model';
 import { controlKeyEquals } from './application-store';
-import { referenceTable } from './application-reference-table';
+import {
+  externalReferenceRows,
+  referenceTable,
+  resolveReferenceSource,
+} from './application-reference-table';
 import { FieldValidationError, StorageError, terminalHostError, webLimitRefusal } from './errors';
 import { normalizeFieldValue } from './application-record-values';
 
-function userVariantTable(db: DatabaseSync, document: ModelDocument) {
+function userVariantTable(document: ModelDocument) {
   const id = document.attributes.UserVariantsTable;
   const table = document.tables.find((table) => table.id === id);
   if (
@@ -25,7 +29,7 @@ function userVariantTable(db: DatabaseSync, document: ModelDocument) {
     )
   )
     throw new StorageError('UserVariantsTableの定義を確認してください。', 422);
-  return { physical: referenceTable(db, document, table), definition: table };
+  return table;
 }
 
 export function userVariantChoices(
@@ -34,16 +38,23 @@ export function userVariantChoices(
   id: string,
   preserveDuplicates = false,
 ) {
-  const table = userVariantTable(db, document);
-  const rows = db
-    .prepare(
-      'SELECT KBUSERKUBUN,TXUSERKUBUN FROM ' +
-        table.physical +
-        ' WHERE ' +
-        controlKeyEquals(table.definition, 'IDUSERKUBUN') +
-        ' ORDER BY SQLIST LIMIT 1001',
-    )
-    .all(id);
+  const table = userVariantTable(document);
+  const rows =
+    externalReferenceRows(db, document, table, {
+      fields: ['KBUSERKUBUN', 'TXUSERKUBUN'],
+      keys: [['IDUSERKUBUN', id]],
+      order: [{ field: 'SQLIST' }],
+      limit: 1001,
+    }) ??
+    db
+      .prepare(
+        'SELECT KBUSERKUBUN,TXUSERKUBUN FROM ' +
+          referenceTable(db, document, table) +
+          ' WHERE ' +
+          controlKeyEquals(table, 'IDUSERKUBUN') +
+          ' ORDER BY SQLIST LIMIT 1001',
+      )
+      .all(id);
   if (rows.length > 1000) throw webLimitRefusal('区分の候補が1000件を超えています: ' + id, 422);
   const items = rows.map((row) => {
     if (!preserveDuplicates && (row.KBUSERKUBUN == null || row.TXUSERKUBUN == null))
@@ -80,19 +91,31 @@ export function userVariantDescription(
     )
   )
     return '';
-  const table = userVariantTable(db, document);
-  if (id == null || value == null || id === '' || value === '') return '';
-  const rows = db
-    .prepare(
-      'SELECT TXUSERKUBUN FROM ' +
-        table.physical +
-        ' WHERE ' +
-        controlKeyEquals(table.definition, 'IDUSERKUBUN') +
-        ' AND ' +
-        controlKeyEquals(table.definition, 'KBUSERKUBUN') +
-        ' LIMIT 2',
-    )
-    .all(String(id), String(value));
+  const table = userVariantTable(document);
+  if (id == null || value == null || id === '' || value === '') {
+    resolveReferenceSource(db, document, table);
+    return '';
+  }
+  const rows =
+    externalReferenceRows(db, document, table, {
+      fields: ['TXUSERKUBUN'],
+      keys: [
+        ['IDUSERKUBUN', String(id)],
+        ['KBUSERKUBUN', String(value)],
+      ],
+      limit: 2,
+    }) ??
+    db
+      .prepare(
+        'SELECT TXUSERKUBUN FROM ' +
+          referenceTable(db, document, table) +
+          ' WHERE ' +
+          controlKeyEquals(table, 'IDUSERKUBUN') +
+          ' AND ' +
+          controlKeyEquals(table, 'KBUSERKUBUN') +
+          ' LIMIT 2',
+      )
+      .all(String(id), String(value));
   if (rows.length > 1)
     throw terminalHostError(
       new StorageError('Webでは順序未指定の重複区分選択は未対応です: ' + String(id), 422),

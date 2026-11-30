@@ -18,7 +18,13 @@ import {
 } from '@xtea/model';
 import { FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
-import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import {
+  externalReferenceRows,
+  resolveReferenceSource,
+  referenceTable,
+  runtimeReadProjection,
+} from './application-reference-table';
+import { externalDialect, externalFailure, hasSQLiteSubDbBinding } from './external-database';
 import { FieldValidationError, StorageError } from './errors';
 import {
   applicationSqlValue,
@@ -201,7 +207,11 @@ export function validateUniqueKeys(
   skip: string[] = [],
   bind: typeof boundValue = boundValue,
 ) {
-  const from = quote(physicalTable(db, document.id, table.id));
+  const external =
+    table.attributes.DB &&
+    externalDialect(document, table.attributes.DB) === 'postgresql' &&
+    !hasSQLiteSubDbBinding(db, document.id, table.attributes.DB);
+  const from = external ? '' : quote(physicalTable(db, document.id, table.id));
   for (const key of table.keys.filter((key) => ['PK', 'SK'].includes(key.type))) {
     if (key.fields.some((id) => values[id] == null || skip.includes(id))) continue;
     const where = key.fields.map((id) => quote(id) + ' = ?').join(' AND ');
@@ -216,9 +226,19 @@ export function validateUniqueKeys(
       ...(exclude?.params ?? []),
     ];
     const predicate = ' WHERE ' + where + (exclude ? ' AND NOT (' + exclude.sql + ')' : '');
-    const duplicate = withWorkspaceReadDependency(db, table, predicate, params, () =>
-      db.prepare('SELECT 1 FROM ' + from + predicate).get(...params),
-    );
+    // External mutable schema only admits the declared PK, and persisted PKs are immutable.
+    if (external && key.type !== 'PK')
+      externalFailure(table.id + ': PostgreSQLの副キー検査は未対応です。');
+    const duplicate = external
+      ? !before &&
+        externalReferenceRows(db, document, table, {
+          fields: [],
+          keys: key.fields.map((id, i) => [id, params[i]!]),
+          limit: 1,
+        })?.[0]
+      : withWorkspaceReadDependency(db, table, predicate, params, () =>
+          db.prepare('SELECT 1 FROM ' + from + predicate).get(...params),
+        );
     if (duplicate) throw new FieldValidationError('キーが重複しています。', key.fields[0]);
   }
 }
@@ -324,12 +344,20 @@ export function validateReferences(
     });
     const local = fields.map((field) => field.id);
     if (reference.attributes.Acyclic === 'true' && target.id === table.id) {
+      const remoteCycle =
+        target.attributes.DB &&
+        externalDialect(document, target.attributes.DB) === 'postgresql' &&
+        !hasSQLiteSubDbBinding(db, document.id, target.attributes.DB);
+      if (remoteCycle && sources.some((source) => !source.startsWith(table.id + '.')))
+        externalFailure(target.id + ': PostgreSQLの循環検査には同じ表の親キーを指定してください。');
       const visited = new Set([
         JSON.stringify(targetKeys.map((id) => sourceValue(values, table.id + '.' + id))),
       ]);
       let next = referenceValues;
       while (next.every((value, index) => !missingReferenceValue(fields[index]!, value))) {
         const key = JSON.stringify(next);
+        if (remoteCycle && visited.size > 1000)
+          externalFailure(target.id + ': 外部参照の循環検査が1000行を超えました。');
         if (visited.has(key))
           throw new FieldValidationError('参照関係が循環しています。', reference.fields[0]);
         visited.add(key);
@@ -346,18 +374,30 @@ export function validateReferences(
           next = sources.map((source) => sourceValue(projected, source));
           continue;
         }
-        const statement = db.prepare(
-          'SELECT ' +
-            local.map(quote).join(',') +
-            ' FROM ' +
-            referenceTable(db, document, table) +
-            ' WHERE ' +
-            targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
-        );
-        statement.setReadBigInts(true);
-        const row = statement.get(
-          ...next.map((value, index) => bind(table, targetKeys[index]!, value)),
-        );
+        const bound = next.map((value, index) => bind(table, targetKeys[index]!, value));
+        const remote = remoteCycle
+          ? externalReferenceRows(db, document, table, {
+              fields: [...new Set(local)],
+              keys: targetKeys.map((id, index) => [id, bound[index]!]),
+              limit: 2,
+            })
+          : undefined;
+        if (remote && remote.length > 1)
+          externalFailure(target.id + ': 参照キーが一意ではありません。');
+        const row = remote
+          ? remote[0]
+          : (() => {
+              const statement = db.prepare(
+                'SELECT ' +
+                  local.map(quote).join(',') +
+                  ' FROM ' +
+                  referenceTable(db, document, table) +
+                  ' WHERE ' +
+                  targetKeys.map((id) => quote(id) + ' = ?').join(' AND '),
+              );
+              statement.setReadBigInts(true);
+              return statement.get(...bound);
+            })();
         if (!row) break;
         next = local.map((id) =>
           wire(row[id], table.fields.find((field) => field.id === id)?.type === 'CHAR'),
@@ -379,9 +419,19 @@ export function validateReferences(
               (predicate.sql ? ' AND ' + predicate.sql : ''),
           )
           .get(...params, ...predicate.params);
-      const found = target.attributes.DB
-        ? read()
-        : withWorkspaceReadDependency(db, target, ' WHERE ' + where, params, read);
+      const remote = externalReferenceRows(db, document, target, {
+        fields: [],
+        predicate,
+        keys: targetKeys.map((id, i) => [id, params[i]!]),
+        limit: 2,
+      });
+      if (remote && remote.length > 1)
+        externalFailure(target.id + ': 参照キーが一意ではありません。');
+      const found = remote
+        ? remote[0]
+        : target.attributes.DB
+          ? read()
+          : withWorkspaceReadDependency(db, target, ' WHERE ' + where, params, read);
       if (!found)
         throw new FieldValidationError(
           '参照先の' + target.name + 'が見つかりません。',
@@ -466,14 +516,29 @@ export function validateStoredReferenceGraph(
         for (const problem of referenceKeyShapeProblems(document, table, reference))
           fail(table.id + '/' + reference.id + ': D11(c) 公開キー形: ' + problem.message);
     }
-    const statement = db.prepare(
-      'SELECT ' +
-        runtimeReadProjection(db, document, table) +
-        ' FROM ' +
-        referenceTable(db, document, table),
-    );
-    statement.setReadBigInts(true);
-    for (const record of statement.iterate()) {
+    if (
+      !table.references.length &&
+      table.attributes.DB &&
+      externalDialect(document, table.attributes.DB) === 'postgresql' &&
+      !hasSQLiteSubDbBinding(db, document.id, table.attributes.DB)
+    )
+      continue;
+    const remote = externalReferenceRows(db, document, table, { limit: 10001 });
+    if (remote && remote.length > 10000)
+      externalFailure(table.id + ': 公開時の外部参照検査上限（10000件）を超えました。');
+    const records =
+      remote ??
+      (() => {
+        const statement = db.prepare(
+          'SELECT ' +
+            runtimeReadProjection(db, document, table) +
+            ' FROM ' +
+            referenceTable(db, document, table),
+        );
+        statement.setReadBigInts(true);
+        return statement.iterate();
+      })();
+    for (const record of records) {
       const scope: RecordValues = Object.fromEntries(
         table.fields
           .filter((field) => !field.virtual)
@@ -504,27 +569,37 @@ export function validateStoredReferenceGraph(
         )
           continue;
         const predicate = compileReferencePredicate(db, target, reference, document);
-        const query = db.prepare(
-          'SELECT ' +
-            runtimeReadProjection(
-              db,
-              document,
-              target,
-              referenceFetchedFields(document, table, reference),
-            ) +
-            ' FROM ' +
-            referenceTable(db, document, target) +
-            ' AS ' +
-            quote(FIXED_WHERE_ALIAS) +
-            ' WHERE ' +
-            keys.map((key) => quote(key) + '=?').join(' AND ') +
-            (predicate.sql ? ' AND ' + predicate.sql : ''),
-        );
-        query.setReadBigInts(true);
-        const row = query.get(
-          ...values.map((value, i) => boundValue(target, keys[i]!, value)),
-          ...predicate.params,
-        );
+        const params = values.map((value, i) => boundValue(target, keys[i]!, value));
+        const external = externalReferenceRows(db, document, target, {
+          requested: referenceFetchedFields(document, table, reference),
+          predicate,
+          keys: keys.map((id, i) => [id, params[i]!]),
+          limit: 2,
+        });
+        if (external && external.length > 1)
+          externalFailure(target.id + ': 参照キーが一意ではありません。');
+        const row = external
+          ? external[0]
+          : (() => {
+              const query = db.prepare(
+                'SELECT ' +
+                  runtimeReadProjection(
+                    db,
+                    document,
+                    target,
+                    referenceFetchedFields(document, table, reference),
+                  ) +
+                  ' FROM ' +
+                  referenceTable(db, document, target) +
+                  ' AS ' +
+                  quote(FIXED_WHERE_ALIAS) +
+                  ' WHERE ' +
+                  keys.map((key) => quote(key) + '=?').join(' AND ') +
+                  (predicate.sql ? ' AND ' + predicate.sql : ''),
+              );
+              query.setReadBigInts(true);
+              return query.get(...params, ...predicate.params);
+            })();
         if (!row) continue;
         for (const id of referenceFetchedFields(document, table, reference)) {
           const field = target.fields.find((field) => field.id === id);
@@ -543,11 +618,17 @@ export function validateStoredReferenceGraph(
 export function preflightDeleteGraph(db: DatabaseSync, document: ModelDocument, table: ModelTable) {
   for (const source of document.tables) {
     if (!source.references.some((ref) => ref.enforce && ref.target === table.id)) continue;
-    referenceTable(db, document, source);
+    resolveReferenceSource(db, document, source);
     for (const ref of source.references) {
       const target = document.tables.find((item) => item.id === ref.target);
       if (!target) fail('参照先がありません: ' + ref.target);
-      referenceTable(db, document, target);
+      resolveReferenceSource(db, document, target);
+      if (
+        target.attributes.DB &&
+        externalDialect(document, target.attributes.DB) === 'postgresql' &&
+        !hasSQLiteSubDbBinding(db, document.id, target.attributes.DB)
+      )
+        compileReferencePredicate(db, target, ref, document);
     }
   }
 }
@@ -571,14 +652,25 @@ export function guardDelete(
             : [source],
       ),
     );
-    const statement = db.prepare(
-      'SELECT ' +
-        runtimeReadProjection(db, document, from, primarySources) +
-        ' FROM ' +
-        referenceTable(db, document, from),
-    );
-    statement.setReadBigInts(true);
-    for (const record of statement.all()) {
+    const remote = externalReferenceRows(db, document, from, {
+      requested: primarySources,
+      limit: 10001,
+    });
+    if (remote && remote.length > 10000)
+      externalFailure(from.id + ': 削除時の外部参照検査が10000行を超えました。');
+    const records =
+      remote ??
+      (() => {
+        const statement = db.prepare(
+          'SELECT ' +
+            runtimeReadProjection(db, document, from, primarySources) +
+            ' FROM ' +
+            referenceTable(db, document, from),
+        );
+        statement.setReadBigInts(true);
+        return statement.all();
+      })();
+    for (const record of records) {
       const scope: RecordValues = Object.fromEntries(
         from.fields
           .filter((field) => !field.virtual)
@@ -605,24 +697,32 @@ export function guardDelete(
           continue;
         const predicate = compileReferencePredicate(db, target, ref, document);
         const params = keyValues.map((value, i) => boundValue(target, keys[i]!, value));
-        const select = db.prepare(
-          'SELECT ' +
-            runtimeReadProjection(
-              db,
-              document,
-              target,
-              referenceFetchedFields(document, from, ref),
-            ) +
-            ' FROM ' +
-            referenceTable(db, document, target) +
-            ' AS ' +
-            quote(FIXED_WHERE_ALIAS) +
-            ' WHERE ' +
-            keys.map((key) => quote(key) + ' = ?').join(' AND ') +
-            (predicate.sql ? ' AND ' + predicate.sql : ''),
-        );
-        select.setReadBigInts(true);
-        const row = select.get(...params, ...predicate.params);
+        const requested = referenceFetchedFields(document, from, ref);
+        const external = externalReferenceRows(db, document, target, {
+          requested,
+          predicate,
+          keys: keys.map((id, i) => [id, params[i]!]),
+          limit: 2,
+        });
+        if (external && external.length > 1)
+          externalFailure(target.id + ': 参照キーが一意ではありません。');
+        const row = external
+          ? external[0]
+          : (() => {
+              const select = db.prepare(
+                'SELECT ' +
+                  runtimeReadProjection(db, document, target, requested) +
+                  ' FROM ' +
+                  referenceTable(db, document, target) +
+                  ' AS ' +
+                  quote(FIXED_WHERE_ALIAS) +
+                  ' WHERE ' +
+                  keys.map((key) => quote(key) + ' = ?').join(' AND ') +
+                  (predicate.sql ? ' AND ' + predicate.sql : ''),
+              );
+              select.setReadBigInts(true);
+              return select.get(...params, ...predicate.params);
+            })();
         if (!row) continue;
         if (
           ref.enforce &&

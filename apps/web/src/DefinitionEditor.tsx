@@ -142,7 +142,8 @@ export function DefinitionEditor({
   const [tableId, setTableId] = useState(document.tables[0]?.id ?? '');
   const matchingTables = document.tables.filter((table) => table.id === tableId);
   const selectedTable = matchingTables[0];
-  const subDbIds = editorSystemOf(document).subDBs.map((entry) => entry.attributes.ID ?? entry.id);
+  const subDbDefinitions = editorSystemOf(document).subDBs;
+  const subDbIds = subDbDefinitions.map((entry) => entry.attributes.ID ?? entry.id);
   // This editor stays mounted during Modeler/runtime navigation. A table may have
   // been added or removed there; retain a valid selection, otherwise repair it.
   useEffect(() => {
@@ -697,9 +698,17 @@ export function DefinitionEditor({
                 const invalid =
                   !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
                   subDbIds.filter((item) => item === id).length !== 1;
+                const name =
+                  subDbDefinitions.find((entry) => (entry.attributes.ID ?? entry.id) === id)
+                    ?.attributes.Name ?? '';
+                const kind = /^jdbc:postgresql:/i.test(name)
+                  ? 'PostgreSQL'
+                  : name && !/^jdbc:sqlite:/i.test(name)
+                    ? '未対応DB方言'
+                    : '読み取り専用';
                 return (
                   <option key={id} value={id} disabled={invalid}>
-                    {id}（{invalid ? 'ID不正・重複' : '読み取り専用'}）
+                    {id}（{invalid ? 'ID不正・重複' : kind}）
                   </option>
                 );
               })}
@@ -707,7 +716,7 @@ export function DefinitionEditor({
             <small>
               {matchingTables.length !== 1
                 ? '同じテーブルIDが複数あるため接続先を変更できません。'
-                : 'サブDBには読み取り専用のSQLiteスナップショットを割り当てます。外部DBサーバーへの接続は未対応です。'}
+                : 'SQLiteスナップショットは読み取り専用です。PostgreSQLにはサーバー割当が必要です。未定義の接続先は変更するまで保持します。'}
             </small>
           </label>
         )}

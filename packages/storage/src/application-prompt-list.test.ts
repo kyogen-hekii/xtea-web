@@ -194,7 +194,13 @@ test('empty optional and required candidates, aliases, precedence, types, NULLs 
         },
       ],
     };
-    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(/外部DB（D2）.*names.ID/);
+    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(
+      /PostgreSQLのサーバー割当がありません: external/,
+    );
+    f.document.editorSystem.subDBs[0]!.attributes.Name = 'jdbc:oracle:other';
+    expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(
+      /external: 対応していないDB方言/,
+    );
     lookup.fields.find(({ id }) => id === 'ID')!.virtual = true;
     expect(() => filterPromptLists(f.db, f.document, rows, list)).toThrow(/仮想SQL、D8.*names.ID/);
     expect(filterPromptLists(f.db, f.document, rows, { ...list, filters: [] })).toEqual({});

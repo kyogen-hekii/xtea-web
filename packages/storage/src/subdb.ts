@@ -39,6 +39,13 @@ import { withOperatorReadAuthorization } from './application-operator-sql';
 import { validateStoredReferenceGraph } from './application-record-values';
 import { activeApplication } from './application-store';
 import { attachVerifiedReadOnlyDatabase } from './connection-sql-policy';
+import {
+  bindExternalDirectory,
+  inheritExternalDirectory,
+  externalDialect,
+  externalFailure,
+  hasSQLiteSubDbBinding,
+} from './external-database';
 import { mapSubDbColumns } from './subdb-column-mapping';
 
 export const subDbDDL = `CREATE TABLE xtea_subdb_bindings (document TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(document,id)) STRICT`;
@@ -312,6 +319,7 @@ const imageAttachments = new WeakMap<
 >();
 export function bindSubDbImageDirectory(db: DatabaseSync, directory: string) {
   imageDirectories.set(db, directory);
+  bindExternalDirectory(db, directory);
 }
 
 /** The verified host resolver follows the active borrow, not general SQL. */
@@ -319,6 +327,7 @@ export function inheritSubDbImage(view: DatabaseSync, backing: DatabaseSync, che
   const directory = imageDirectories.get(backing);
   if (!directory) throw new Error('Missing workspace sub-DB directory.');
   bindSubDbImageDirectory(view, directory);
+  inheritExternalDirectory(view, backing, check);
   imageAttachments.set(view, (document, id) => {
     check();
     return ensureSubDb(backing, directory, document, id);
@@ -365,6 +374,14 @@ function resolveSubDbTableRaw(
 ) {
   const id = table.attributes.DB;
   if (!id) return fail(table.id + ': サブDBが指定されていません。');
+  const dialect = externalDialect(document, id);
+  if (dialect && !hasSQLiteSubDbBinding(db, document.id, id)) {
+    if (dialect === 'unsupported')
+      return externalFailure(id + ': 対応していないDB方言です（PostgreSQLのみ）。');
+    return externalFailure(
+      id + ' / ' + table.id + ': この操作のPostgreSQL接続には対応していません。',
+    );
+  }
   const definitions = editorSystemOf(document).subDBs.filter(
     (item) => (item.attributes.ID ?? item.id) === id,
   );

@@ -8,7 +8,11 @@ import {
   physicalTable,
   quoteIdentifier as quote,
 } from './application-store';
-import { referenceTable, runtimeReadProjection } from './application-reference-table';
+import {
+  externalReferenceRows,
+  referenceTable,
+  runtimeReadProjection,
+} from './application-reference-table';
 import { boundValue, normalizeFieldValue } from './application-record-values';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
@@ -22,11 +26,9 @@ function target(db: DatabaseSync, document: ModelDocument, write = false) {
   if (table && write) assertMainWrite(db, document.id, table, 'VariantsTable');
   if (!table || fields.some((id) => !table.fields.some((f) => f.id === id && !f.virtual)))
     throw new StorageError('VariantsTableの定義を確認してください。', 422);
-  const physical = write
-    ? quote(physicalTable(db, document.id, table.id))
-    : referenceTable(db, document, table);
+  const physical = write ? quote(physicalTable(db, document.id, table.id)) : undefined;
   if (
-    write &&
+    physical &&
     !db
       .prepare(`PRAGMA table_info(${physical})`)
       .all()
@@ -37,7 +39,7 @@ function target(db: DatabaseSync, document: ModelDocument, write = false) {
 }
 
 export function systemVariant(db: DatabaseSync, document: ModelDocument, id: unknown) {
-  const { physical, table } = target(db, document);
+  const { table } = target(db, document);
   // Session getters retain their initialized default when the configured SQL
   // table is absent. Do not swallow metadata, authorization or sub-DB failures.
   if (
@@ -47,11 +49,17 @@ export function systemVariant(db: DatabaseSync, document: ModelDocument, id: unk
       .get(physicalTable(db, document.id, table.id))
   )
     return undefined;
-  const rows = db
-    .prepare(
-      `SELECT TXTYPE, TXVALUE FROM ${physical} WHERE ${controlKeyEquals(table, 'IDVARIANT')} LIMIT 2`,
-    )
-    .all(String(id));
+  const rows =
+    externalReferenceRows(db, document, table, {
+      fields: ['TXTYPE', 'TXVALUE'],
+      keys: [['IDVARIANT', String(id)]],
+      limit: 2,
+    }) ??
+    db
+      .prepare(
+        `SELECT TXTYPE, TXVALUE FROM ${referenceTable(db, document, table)} WHERE ${controlKeyEquals(table, 'IDVARIANT')} LIMIT 2`,
+      )
+      .all(String(id));
   if (rows.length > 1)
     throw new StorageError('システム変数のIDが重複しています: ' + String(id), 422);
   return rows[0];
@@ -74,6 +82,7 @@ export function setSystemVariant(
   )
     throw new StorageError('システム変数のIDと値は文字列で指定してください。', 422);
   const { table, physical } = target(db, document, true);
+  if (!physical) throw new StorageError('VariantsTableの割当を確認してください。', 422);
   if (!primaryKey(table).length)
     throw new StorageError('VariantsTableの主キーを確認してください。', 422);
   const checked = (field: string, input: string) =>
