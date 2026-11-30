@@ -323,8 +323,11 @@ export class HeaderTree {
       selectedKey ??
       Object.fromEntries(
         this.keys.map(({ id }) => {
+          // Native tree setup (XF300.java:7889–7896, 7948–7956) reads bare keys
+          // first. A qualified NULL aborts header fetch before it is copied to
+          // the bare slot, so the tree can still use that slot without loading a header.
           const source = this.header.id + '.' + id;
-          const value = Object.hasOwn(parameters, source) ? parameters[source] : parameters[id];
+          const value = Object.hasOwn(parameters, id) ? parameters[id] : parameters[source];
           return [
             id,
             value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value),
