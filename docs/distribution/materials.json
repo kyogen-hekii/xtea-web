@@ -5225,6 +5225,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/modeler-external-model.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Inspect owner-authorized external design model attachments through the shared native importer."
+    },
+    "apps/server/src/modeler-manual.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Generate a static procedure manual from the Modeler projection and publish it to the project workspace."
+    },
+    "apps/server/src/modeler-project.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-only web routes for model inspection and manual publication."
+    },
     "apps/server/src/owner-cli.ts": {
       "classification": "project-authored",
       "originals": [
@@ -5384,6 +5399,11 @@
       "classification": "project-authored",
       "originals": ["XeadDriver/src/xeadDriver/Session.java"],
       "change": "Grant-scoped web menu-help selection and inert downloads; no verbatim Java."
+    },
+    "apps/server/src/project-resource.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Read project-scoped document and image references without using host paths."
     },
     "apps/server/src/runtime-auth.ts": {
       "classification": "project-authored",
@@ -5823,6 +5843,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerExternalModels.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Inspect external design references and preview a table synchronization draft."
+    },
     "apps/web/src/ModelerERSamples.tsx": {
       "classification": "ported",
       "originals": [
@@ -5982,6 +6007,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerManual.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Publish a saved design as a browsable manual."
+    },
     "apps/web/src/ModelerRelationDetails.tsx": {
       "classification": "ported",
       "originals": [
@@ -6017,6 +6047,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ModelerResourceLink.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Use the owner project attachment resolver and inert download in Modeler."
     },
     "apps/web/src/ModelerRoles.tsx": {
       "classification": "ported",
@@ -7158,6 +7193,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-external-sync.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Merge a same-ID table from an external design projection without replacing local relationships or additions."
     },
     "packages/model/src/modeler-domains.ts": {
       "classification": "ported",

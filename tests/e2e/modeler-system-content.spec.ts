@@ -155,11 +155,35 @@ test('imported design file: projects system attributes and SortKey-ordered terms
     '重複IDの乙',
     longHeader,
   ]);
-  // URLだけがリンク。パス様式・ftp・file:は原文のまま診断を添えて示し、開けるリンクにしない。
-  await expect(termRow(page, '用語A').locator('a')).toHaveCount(0);
-  await expect(termRow(page, '用語A')).toContainText('<CURRENT>\\a.html（リンク未解決）');
-  await expect(termRow(page, '用語A')).toContainText(
-    'ftp://files.example.com/x.html（リンク未解決）',
+  // Resolve a saved CURRENT link against project attachments, not the host filesystem.
+  const sourceRow = termRow(page, '用語A');
+  await expect(sourceRow.locator('a')).toHaveCount(0);
+  const current = sourceRow.getByRole('button', { name: '資料を確認: <CURRENT>\\a.html' });
+  await current.click();
+  await expect(sourceRow.getByRole('status')).toContainText('ファイルがありません');
+  await sourceRow
+    .getByRole('button', { name: '資料を確認: ftp://files.example.com/x.html' })
+    .click();
+  await expect(sourceRow.getByText(/安全でないパス/)).toBeVisible();
+  const id = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
+  const upload = await page.request.put(`/api/projects/${id}/assets`, {
+    data: {
+      revision: 0,
+      asset: {
+        path: 'a.html',
+        name: 'a.html',
+        mime: 'text/html',
+        kind: 'attachment',
+        metadata: {},
+        base64: Buffer.from('<p>用語</p>').toString('base64'),
+      },
+    },
+  });
+  expect(upload.ok()).toBeTruthy();
+  await current.click();
+  await expect(sourceRow.getByRole('link', { name: /^資料を取得/ })).toHaveAttribute(
+    'href',
+    `/api/projects/${id}/assets/download?path=a.html`,
   );
   await expect(termRow(page, 'fileの用語')).toContainText(
     'file:///C:/tmp/private.html（file:は開けません）',
@@ -171,8 +195,7 @@ test('imported design file: projects system attributes and SortKey-ordered terms
   // 欠損フィールドは空欄のまま他の説明を消さない。
   await expect(termRow(page, '用語C')).toContainText('（空欄）');
   await expect(termRow(page, '用語B')).toContainText('説明1行目…');
-  // リンク不明・様式の診断（<CURRENT>とftpの2件＋file:の1件＋外部資料Path様式の1件）。
-  await expect(page.getByText('リンクの確認事項 4件')).toBeVisible();
+  await expect(page.getByLabel('外部資料Path様式')).toHaveValue(/<CURRENT>/);
 
   // 編集1: 用語Cに説明を追記し、一覧順を0005へ変えると先頭へ移動する。
   await termRow(page, '用語C').click();

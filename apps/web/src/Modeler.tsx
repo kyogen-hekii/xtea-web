@@ -44,7 +44,7 @@ import {
   moveKeyComponent,
   setPrimaryKeyFields,
   toggleKeyComponentDirection,
-  semicolonTokens,
+  designDocumentUrl,
   sortSystemTerms,
   systemContentOf,
   systemSourceLinks,
@@ -106,6 +106,13 @@ import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
 import { ModelerFieldCopy } from './ModelerFieldCopy';
+import { ModelerResourceLink } from './ModelerResourceLink';
+import {
+  ModelerExternalModels,
+  ModelerExternalTableUses,
+  ModelerTableSync,
+} from './ModelerExternalModels';
+import { ModelerManual } from './ModelerManual';
 import { ModelerDesignOutput } from './ModelerDesignOutput';
 import { ModelerDiagramOutput } from './ModelerDiagramOutput';
 import { ERSampleEditor, ERSlideControls } from './ModelerERSamples';
@@ -253,6 +260,8 @@ export function Modeler({
   document,
   maintenanceActions,
   externalRevision,
+  draftRevision,
+  dirty,
   historyRevision = 0,
   onChange,
   busy = false,
@@ -261,6 +270,8 @@ export function Modeler({
   projectId: string;
   maintenanceActions: readonly MaintenanceAction[];
   externalRevision: number;
+  draftRevision: number;
+  dirty: boolean;
   /** Successful Modeler persistence clears inverse-operation buffers, not editable drafts. */
   historyRevision?: number;
   onChange: (document: ModelDocument) => void;
@@ -892,6 +903,12 @@ export function Modeler({
             >
               共有データタイプ
             </button>
+            <ModelerManual
+              projectId={projectId}
+              documentId={document.id}
+              revision={draftRevision}
+              disabled={busy || dirty || !draftRevision}
+            />
             <button className="button secondary" disabled={busy} onClick={() => setDdlOpen(true)}>
               DDLの設定と出力
             </button>
@@ -1335,6 +1352,7 @@ export function Modeler({
           {activeTable ? (
             <TableEditor
               key={`${tableIdentity(activeTable)}:${externalRevision}`}
+              projectId={projectId}
               table={activeTable}
               externalRevision={externalRevision}
               documentKind={document.kind}
@@ -1622,6 +1640,7 @@ export function Modeler({
       {systemOpen && (
         <SystemEditor
           key={`system:${document.id}:${externalRevision}`}
+          projectId={projectId}
           document={document}
           externalRevision={externalRevision}
           maintenanceActions={maintenanceActions}
@@ -1641,6 +1660,7 @@ export function Modeler({
   );
 }
 function SystemEditor({
+  projectId,
   document,
   externalRevision,
   maintenanceActions,
@@ -1649,6 +1669,7 @@ function SystemEditor({
   onClose,
   searchTarget,
 }: {
+  projectId: string;
   document: ModelDocument;
   externalRevision: number;
   maintenanceActions: readonly MaintenanceAction[];
@@ -1689,29 +1710,6 @@ function SystemEditor({
     });
     setSelectedTermId(term.id);
   }
-  // リンク不明・資料欠損は他の説明を消さず診断として見せる。ファイル配信の契約は未実装。
-  const diagnostics = [
-    ...system.terms.flatMap((term) =>
-      systemSourceLinks(term.htmlFileName)
-        .filter((link) => !link.linkable)
-        .map(
-          (link) =>
-            '用語「' +
-            (term.header || term.id) +
-            '」のリンク ' +
-            link.text +
-            (link.kind === 'file-uri'
-              ? ' はfile:形式のため開けません。'
-              : ' は開けません（資料ファイルの配信は未対応）。'),
-        ),
-    ),
-    ...semicolonTokens(system.docFileFormat).map(
-      (token) =>
-        '外部資料Path様式 ' +
-        token +
-        ' はプロジェクト相対の目印として保持中です（ファイルの探索は未対応）。',
-    ),
-  ];
   return (
     <Modal title="システム定義" onClose={onClose}>
       <div className="system-editor">
@@ -1778,6 +1776,9 @@ function SystemEditor({
           参照元ファイルはこの定義を参照するコンテンツファイル名（;区切り）。外部資料Path様式は
           &lt;CURRENT&gt;（定義と同じ場所）に機能ID・機能名を組み合わせた資料パスの様式（;区切り）。
         </p>
+        {document.kind === 'design' && (
+          <ModelerExternalModels projectId={projectId} references={system.refFiles} />
+        )}
         <h3>ログインスクリプト・共用関数</h3>
         {(['LoginScript', 'ScriptFunctions'] as const).map((kind) => {
           const existing = document.scripts.find(
@@ -1846,7 +1847,7 @@ function SystemEditor({
                   {term.description.includes('\n') && '…'}
                 </td>
                 <td>
-                  <TermSourceLinks htmlFileName={term.htmlFileName} />
+                  <TermSourceLinks projectId={projectId} htmlFileName={term.htmlFileName} />
                 </td>
               </tr>
             ))}
@@ -1951,46 +1952,29 @@ function SystemEditor({
           onChange={onChange}
           searchTarget={searchTarget?.owner.kind === 'maintenance' ? searchTarget : undefined}
         />
-        {diagnostics.length > 0 && (
-          <details className="definition-issues">
-            <summary>リンクの確認事項 {diagnostics.length}件</summary>
-            <ul>
-              {diagnostics.map((text, index) => (
-                <li key={index}>{text}</li>
-              ))}
-            </ul>
-          </details>
-        )}
       </div>
     </Modal>
   );
 }
 
-/** Terms@HtmlFileNameの各トークンを安全に提示する。URLだけをアンカーにし、HTMLは実行しない。 */
-function TermSourceLinks({ htmlFileName }: { htmlFileName: string }) {
+function TermSourceLinks({ projectId, htmlFileName }: { projectId: string; htmlFileName: string }) {
   const links = systemSourceLinks(htmlFileName);
   if (!links.length) return <span className="muted">なし</span>;
-  return (
-    <>
-      {links.map((link, index) =>
-        link.kind === 'url' ? (
-          <a key={index} href={link.text} target="_blank" rel="noopener noreferrer">
-            {link.text}
-          </a>
-        ) : (
-          <span
-            key={index}
-            className="muted system-link-unresolved"
-            title="このアプリでは資料ファイルを配信していないため、リンクは未解決です。"
-          >
-            {link.text}（{link.kind === 'file-uri' ? 'file:は開けません' : 'リンク未解決'}）
-          </span>
-        ),
-      )}
-    </>
-  );
+  return links.map((link, index) => {
+    const url = link.kind === 'url' ? designDocumentUrl(link.text) : undefined;
+    const key = link.text + index;
+    if (url)
+      return (
+        <a key={key} href={url} target="_blank" rel="noopener noreferrer">
+          {link.text}
+        </a>
+      );
+    if (link.kind === 'file-uri') return <small key={key}>{link.text}（file:は開けません）</small>;
+    return <ModelerResourceLink key={key} projectId={projectId} reference={link.text} />;
+  });
 }
 function TableEditor({
+  projectId,
   table,
   externalRevision,
   documentKind,
@@ -2006,6 +1990,7 @@ function TableEditor({
   onCopy,
   onDelete,
 }: {
+  projectId: string;
   table: ModelTable;
   externalRevision: number;
   documentKind: ModelDocument['kind'];
@@ -2157,6 +2142,18 @@ function TableEditor({
           }
         />
       </label>
+      {documentKind === 'design' &&
+        !!table.attributes.SynchFile &&
+        table.attributes.SynchFile.toUpperCase() !== '*NONE' && (
+          <ModelerTableSync
+            key={table.attributes.SynchFile}
+            projectId={projectId}
+            document={document}
+            table={table}
+            busy={busy}
+            onChange={onDocumentChange}
+          />
+        )}
       <label>
         説明
         <textarea
@@ -2171,11 +2168,20 @@ function TableEditor({
         />
       </label>
       {documentKind === 'design' && (
-        <ModelerTableUses
-          document={document}
-          tableId={table.id}
-          navigateFunction={onNavigateFunction}
-        />
+        <>
+          <ModelerTableUses
+            document={document}
+            tableId={table.id}
+            navigateFunction={onNavigateFunction}
+          />
+          {systemContentOf(document).refFiles && (
+            <ModelerExternalTableUses
+              projectId={projectId}
+              documentId={document.id}
+              tableId={table.id}
+            />
+          )}
+        </>
       )}
       <p>
         所属:{' '}

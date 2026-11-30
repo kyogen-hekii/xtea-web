@@ -41,6 +41,7 @@ import {
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
+import { modelerProjectRoutes } from './modeler-project';
 import { modelerImport, modelerImportSchema } from './modeler-import';
 import { modelerOutputRoutes } from './modeler-output-routes';
 import { projectBackupRoutes } from './project-backup';
@@ -949,6 +950,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       );
     },
   );
+  app.route('/', modelerProjectRoutes(store, ownerSessions));
   app.route('/', modelerOutputRoutes(store, ownerSessions));
   // Assets have a separate typed client to keep Hono's combined route type bounded.
   app.route(

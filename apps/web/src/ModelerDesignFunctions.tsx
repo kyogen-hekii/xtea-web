@@ -4,6 +4,8 @@ import {
   copyDesignFunction,
   deleteDesignFunction,
   designDocumentEntries,
+  functionDocumentReferences,
+  systemContentOf,
   designFunctionValues,
   saveDesignFunction,
   procedureIOs,
@@ -16,6 +18,7 @@ import { ModelerFunctionLinks } from './ModelerFunctionLinks';
 import { ModelerIOCanvas } from './ModelerIOCanvas';
 import { ModelerTableIO } from './ModelerTableIO';
 import { ModelerWebPageIO } from './ModelerWebPageIO';
+import { ModelerResourceLink } from './ModelerResourceLink';
 import { ModelerIOPresentation } from './ModelerIOPresentation';
 import { ModelerIOPrint } from './ModelerPrintScenes';
 
@@ -83,6 +86,9 @@ export function ModelerDesignFunctions({
     setIOId('');
   }
   const documents = draft ? designDocumentEntries(draft.DocFile) : [];
+  const candidates = current
+    ? functionDocumentReferences(systemContentOf(document).docFileFormat, current.id, current.name)
+    : [];
   return (
     <Modal title="設計機能" onClose={onClose}>
       <div className="system-editor" aria-label="設計機能インスペクター">
@@ -185,11 +191,20 @@ export function ModelerDesignFunctions({
                     : `資料を開く ${index + 1}/${documents.length}`}
                 </a>
               ) : (
-                <small key={index}>
-                  {entry.path} —
-                  Web閲覧不可（相対パス、&lt;CURRENT&gt;、ローカルファイルまたは安全でないURL）。
-                </small>
+                <ModelerResourceLink
+                  key={entry.path + index}
+                  projectId={projectId}
+                  reference={entry.path}
+                />
               ),
+            )}
+            {candidates.length > 0 && (
+              <details>
+                <summary>システムの外部資料Path様式から探す</summary>
+                {candidates.map((path, index) => (
+                  <ModelerResourceLink key={path + index} projectId={projectId} reference={path} />
+                ))}
+              </details>
             )}
             <div className="studio-toolbar">
               <button

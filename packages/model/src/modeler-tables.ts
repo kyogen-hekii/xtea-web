@@ -186,6 +186,7 @@ export function copyTable(
   table.name += ' (コピー)';
   table.code = id;
   delete table.sourceNodeId;
+  delete table.externalSync;
   if (original.sourceNodeId) table.templateSourceNodeId = original.sourceNodeId;
   table.position = { x: original.position.x + 40, y: original.position.y + 40 };
   table.attributes = { ...table.attributes, ID: id, Name: table.name, SubsystemID: table.group };

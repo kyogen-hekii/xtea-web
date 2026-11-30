@@ -153,6 +153,11 @@ export const modelTableSchema = z
     sourceNodeId: z.string().max(256).optional(),
     /** Native owner used as a copy template; not an identity of this table. */
     templateSourceNodeId: z.string().max(256).optional(),
+    /** Last accepted external model snapshot; not part of the native Table attributes. */
+    externalSync: z
+      .object({ path: z.string().min(1).max(1024), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+      .strict()
+      .optional(),
     name: z.string().max(240),
     code: z.string().max(128),
     group: z.string().max(128),

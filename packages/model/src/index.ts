@@ -30,6 +30,7 @@ export * from './filter-operands';
 export * from './filter-time';
 export * from './prompt-list';
 export * from './system-content';
+export * from './modeler-external-sync';
 export * from './editor-system';
 export * from './editor-launch';
 export * from './model-maintenance';

@@ -836,6 +836,8 @@ export function ApplicationStudio({
             projectId={project.id}
             document={document}
             maintenanceActions={journal.current.get(document.id) ?? []}
+            draftRevision={state.revision}
+            dirty={dirty}
             externalRevision={externalRevision}
             historyRevision={historyRevision}
             onChange={update}
