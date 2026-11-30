@@ -7983,7 +7983,12 @@
     "packages/model/src/native-script-syntax.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
-      "change": "Parse-only Java 8 Nashorn compatibility profile implemented with the existing MIT Acorn plugin API; source-backed syntax inventory from Adoptium jdk8u 1358e1b273e2, no Java source text copied or JDK shipped. Runtime execution unchanged."
+      "change": "Java 8 Nashorn compatibility profile implemented with the existing MIT Acorn plugin API; source-backed syntax inventory from Adoptium jdk8u 1358e1b273e2. Supplies parser ranges for selective QuickJS lowering; no Java source text copied or JDK shipped."
+    },
+    "packages/model/src/native-script-lowering.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored QuickJS lowering for selected Nashorn statements and expression closures, with original source coordinate mapping; no original parser or engine code copied."
     },
     "packages/model/src/definition-sql.ts": {
       "classification": "ported",
@@ -8549,7 +8554,22 @@
     "packages/storage/src/application-java-imports.ts": {
       "classification": "project-authored",
       "originals": ["driver/help/Table.HTML", "driver/help/Function000.HTML"],
-      "change": "Bounded guest-only Nashorn import facade using the existing Web Map. No JVM or copied Java."
+      "change": "Bounded guest-only Nashorn import facade, native String projections and shared Web Map bindings. No JVM or copied Java."
+    },
+    "packages/storage/src/application-java-lists.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "VM-local implementation of the public ArrayList and Iterator operations; no Java or sample source copied."
+    },
+    "packages/storage/src/application-java-dates.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE", "driver/help/Session.HTML"],
+      "change": "VM-local Date and GregorianCalendar projections and an XFUtility date formatter using the existing Session adapter; no Java source copied."
+    },
+    "packages/storage/src/application-java-decimals.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Bounded BigDecimal arithmetic and Java rounding/exception semantics using guest BigInt; no JDK source copied."
     },
     "packages/storage/src/application-json-environment.ts": {
       "classification": "project-authored",

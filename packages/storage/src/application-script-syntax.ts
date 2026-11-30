@@ -13,6 +13,7 @@ import {
 } from '@xtea/model';
 import type { QuickJSContext, QuickJSWASMModule } from 'quickjs-emscripten';
 import { parse, tokenizer, tokTypes } from 'acorn';
+import { terminalHostError } from './errors';
 
 /** Matches the largest script text the definition schema accepts (modelScriptSchema.text). */
 export const SCRIPT_SYNTAX_MAX_TEXT = 2_000_000;
@@ -96,41 +97,44 @@ export function syntaxSelection(
 export const xf000TimerProgram = (source: string) =>
   retainedScriptBindings(source, { preserveStrict: true });
 
-/** Lower only the Nashorn forms parsed completely by the native grammar.
- * Insertions contain no line breaks, and the original text stays editable. */
-export function lowerExpressionClosures(text: string, native = parseNativeScript(text)) {
-  if (native.status !== 'valid' || !native.expressionClosures.length) return text;
-  if (native.extensions.some(({ name }) => name !== 'expression closure')) return text;
-  const edits = native.expressionClosures.flatMap(({ start, end }) => [
-    { at: start, text: '{return (' },
-    { at: end, text: ');}' },
-  ]);
-  edits.sort((a, b) => a.at - b.at);
-  let from = 0;
-  const fragments: string[] = [];
-  for (const edit of edits) {
-    fragments.push(text.slice(from, edit.at), edit.text);
-    from = edit.at;
+type NativeLowering = Extract<ReturnType<typeof parseNativeScript>, { status: 'valid' }>['lowered'];
+const compatibilityCache = new Map<string, NativeLowering | ScriptPosition>();
+
+export function compatibleScriptProgram(text: string, label = 'Script') {
+  // No grammar or bridge allocation for ordinary per-row business rules. A
+  // false positive costs one bounded, cached parser pass, not another VM eval.
+  if (
+    !text.includes('function') &&
+    !text.includes('yield') &&
+    !(text.includes('for') && text.includes('each')) &&
+    !(text.includes('catch') && text.includes('if')) &&
+    !(text.includes('new') && text.includes('{')) &&
+    !text.includes('\\')
+  )
+    return undefined;
+  let prepared = compatibilityCache.get(text);
+  if (!compatibilityCache.has(text)) {
+    const native = parseNativeScript(text, true);
+    prepared = native.status === 'valid' ? (native.unlowered ?? native.lowered) : undefined;
+    // Many rule invocations append the same ScriptFunctions suffix. Do not
+    // repeat the grammar pass on each row or retain unbounded authored source.
+    if (text.length <= 8192) {
+      if (compatibilityCache.size >= 256)
+        compatibilityCache.delete(compatibilityCache.keys().next().value!);
+      compatibilityCache.set(text, prepared);
+    }
   }
-  fragments.push(text.slice(from));
-  return fragments.join('');
+  if (prepared && 'line' in prepared)
+    throw terminalHostError(
+      new Error(
+        `${label} ${prepared.line}:${prepared.column}: D16(a): Web未対応のNashorn構文: yield statement at script scope`,
+      ),
+    );
+  return prepared;
 }
 
-const compatibilityCache = new Map<string, string>();
-
 export function compatibleScript(text: string) {
-  if (!text.includes('function')) return text;
-  const cached = compatibilityCache.get(text);
-  if (cached !== undefined) return cached;
-  const lowered = lowerExpressionClosures(text);
-  // Many rule invocations append the same ScriptFunctions suffix. Do not
-  // repeat the grammar pass on each row or retain unbounded authored source.
-  if (text.length <= 8192) {
-    if (compatibilityCache.size >= 256)
-      compatibilityCache.delete(compatibilityCache.keys().next().value!);
-    compatibilityCache.set(text, lowered);
-  }
-  return lowered;
+  return compatibleScriptProgram(text)?.text ?? text;
 }
 
 export function compileScriptSyntax(
@@ -141,9 +145,17 @@ export function compileScriptSyntax(
   scope?: 'start' | 'report',
 ): ScriptSyntaxResult {
   let vm: QuickJSContext | undefined;
+  let lowered: NativeLowering;
   try {
-    const native = parseNativeScript(text);
-    const source = lowerExpressionClosures(text, native);
+    const native = parseNativeScript(text, true);
+    if (native.status === 'valid' && native.unlowered)
+      return {
+        status: 'unsupported',
+        message: '原版Nashornの構文は有効ですが、Webランタイムでは実行できません。',
+        ...native.unlowered,
+      };
+    lowered = native.status === 'valid' ? native.lowered : undefined;
+    const source = lowered?.text ?? text;
     if (scope) checkRetainedScope(source, scope === 'start');
     if (scope === 'report')
       return { status: 'valid', line: 1, column: 1, selectionStart: 0, selectionEnd: 0 };
@@ -262,7 +274,7 @@ export function compileScriptSyntax(
       return {
         status: 'unsupported',
         message: retainedScopeMessage(error.form),
-        ...scriptPosition(text, error.offset),
+        ...scriptPosition(text, lowered?.originalOffset(error.offset) ?? error.offset),
       };
     return {
       status: 'unavailable',

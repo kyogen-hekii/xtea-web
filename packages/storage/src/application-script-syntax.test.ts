@@ -126,16 +126,12 @@ describe('checkScriptSyntax diagnostics and positions', () => {
 });
 
 describe('original grammar versus Web compile classification', () => {
-  test.each([
-    ['for each (var x in y) {}', 4],
-    ['try {} catch(e if e) {} catch(e) {}', 7],
-    ['function() {}', 0],
-    ['new java.lang.Runnable() {run:function(){}};', 25],
-  ])('original-valid but Web-unsupported: %s', async (text, start) => {
+  test('original-valid but Web-unsupported: a script-level yield', async () => {
+    const text = 'yield 1;';
     expect(await checkScriptSyntax(text)).toMatchObject({
       status: 'unsupported',
       message: expect.stringContaining('原版Nashornの構文は有効'),
-      selectionStart: start,
+      selectionStart: 0,
       line: 1,
     });
   });
@@ -160,6 +156,21 @@ describe('original grammar versus Web compile classification', () => {
   );
   test('valid in both has an explicit start position', async () => {
     expect(await checkScriptSyntax('var x="😀";')).toEqual(validResult);
+  });
+  test.each([
+    'for each (var x = 1 in (f(), y)) {}',
+    'try {} catch(e if ((e, true))) {} catch(e) {}',
+    'function() { if (true) yield 1; }',
+    'new java.lang.Runnable() {run:function(){}};',
+  ])('Editor accepts a lowered extension: %s', async (text) => {
+    expect(await checkScriptSyntax(text)).toEqual(validResult);
+  });
+  test('retained scope diagnostic maps back across inserted syntax', async () => {
+    const text = 'for each (var x in y) {} this;';
+    expect(await checkScriptSyntax(text, { scope: 'start' })).toMatchObject({
+      status: 'unsupported',
+      selectionStart: text.indexOf('this'),
+    });
   });
   test('Editor accepts expression closures including a parenthesized body', async () => {
     expect(await checkScriptSyntax('function /* () */ square(x) (x*x);')).toEqual(validResult);

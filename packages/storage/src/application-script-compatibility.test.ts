@@ -215,6 +215,224 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'Nashorn statements compose across a retained wait (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root, child }) => {
+        root.scripts[0]!.text = `
+      var seen=[], target={}, base={inherited:3};
+      var object=Object.create(base); object.own=2;
+      function twice(x) (x*2);
+      function returned() { if (true) yield 'returned'; }
+      function() { throw Error('anonymous body executed'); }
+      var runnable = new java.lang.Runnable() { run:function() { seen.push('ran'); } };
+      runnable.run();
+      outer: for each (var value=1 in (seen.push(value), object)) {
+        for each (target.key in [twice(value)]) { seen.push(target.key); continue outer; }
+      }
+      try {
+        var result=session.executeFunction('${child.id}');
+        throw result.get('choice');
+      } catch (first if ((seen.push(first), first===4))) {
+        seen.push('missed');
+      } catch (other if other===0) {
+        seen.push('yes');
+      } catch (fallback) { throw fallback; }
+      finally { seen.push(returned()); }
+      instance.executeScript("for each (var letter in ['d','e']) seen.push(letter);");
+      instance.returnMap.put('seen',seen);`;
+        child.scripts[0]!.text = `with (new JavaImporter(javax.swing)) {
+      instance.returnMap.put('choice',JOptionPane.showConfirmDialog(null,'Proceed?'));
+    }`;
+      },
+      async (store, id, { root }) => {
+        const first = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(first.status, first.error).toBe('waiting');
+        const result = await store.replyExecution(id, first.id, {
+          stepId: first.pending!.stepId,
+          cancel: false,
+          choice: 0,
+          values: {},
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.seen).toEqual(['ran', 1, 4, 6, 0, 'yes', 'returned', 'd', 'e']);
+      },
+    );
+  },
+);
+
+test.each([false, true])(
+  'the bundled List/String idioms share typed Java errors (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root }) => {
+        root.scripts[0]!.text = `
+      var list, seen=[];
+      with(new JavaImporter(java.util,java.lang)) {
+        list=new ArrayList();
+        list.add('001'); list.add('002');
+        for each (var item in list) seen.push(item);
+        var iterator=list.iterator();
+        seen.push(list.size(), list.get(1), iterator.next());
+        list.add('003');
+        try { iterator.next(); }
+        catch (ex if ex instanceof ConcurrentModificationException) { seen.push('modified'); }
+        try { list.get(9); }
+        catch (ex if ex instanceof IndexOutOfBoundsException) { seen.push(ex instanceof RuntimeException); }
+        seen.push('001.txt'.contains(list.get(0)), '001'.equals(list.get(0)), '1'.equals(1));
+        try { 'message'.contains(null); }
+        catch (ex if ex instanceof NullPointerException) { seen.push('null'); }
+      }
+      instance.returnMap.put('seen',seen);`;
+      },
+      async (store, id, { root }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.seen).toEqual([
+          '001',
+          '002',
+          2,
+          '002',
+          '001',
+          'modified',
+          true,
+          true,
+          true,
+          false,
+          'null',
+        ]);
+      },
+    );
+  },
+);
+
+test.each([false, true])(
+  'GregorianCalendar supplies the Driver date formatter (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root }) => {
+        root.scripts[0]!.text = `
+      var format=Java.type('xeadDriver.XFUtility').getUserExpressionOfUtilDate;
+      var Feb=new java.util.GregorianCalendar(2028,1,29).getTime();
+      var normalized=new java.util.GregorianCalendar(2027,1,29).getTime();
+      instance.returnMap.put('dates',[format(Feb,'en00',false),format(Feb,'jp51',false),
+        format(normalized,'jp10',false),Feb instanceof java.util.Date]);`;
+      },
+      async (store, id, { root }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.dates).toEqual([
+          '02/29/28',
+          '令和10年02月29日(火)',
+          '2027/03/01',
+          true,
+        ]);
+      },
+    );
+  },
+);
+
+test.each([false, true])(
+  'BigDecimal preserves scale, rounding and Java error types (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root }) => {
+        root.scripts[0]!.text = `
+      var out=[];
+      with (new JavaImporter(java.math,java.lang)) {
+        var a=new BigDecimal('9007199254740993.1200');
+        out.push(a.add(new BigDecimal('.88')).toString(),a.scale(),a.precision());
+        var two=new BigDecimal('2');
+        out.push(new BigDecimal('1.00').divide(two).toString());
+        var exact=new BigDecimal('1E+3').divide(two);
+        out.push(exact.toString(),exact.toPlainString(),new BigDecimal('0e-7').toString());
+        var half=new BigDecimal('-1.25');
+        out.push(half.setScale(1,RoundingMode.HALF_EVEN).toString(),half.setScale(1,BigDecimal.ROUND_FLOOR).toString());
+        out.push(new BigDecimal('1.0').equals(new BigDecimal('1')),new BigDecimal('1.0').compareTo(new BigDecimal('1')));
+        try{new BigDecimal('1').divide(new BigDecimal('3'));}
+        catch(e if e instanceof ArithmeticException){out.push(e instanceof RuntimeException);}
+        try{new BigDecimal('not a number');}
+        catch(e if e instanceof NumberFormatException){out.push(e instanceof IllegalArgumentException);}
+      }
+      instance.returnMap.put('out',out);`;
+      },
+      async (store, id, { root }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.out).toEqual([
+          '9007199254740994.0000',
+          4,
+          20,
+          '0.50',
+          '5E+2',
+          '500',
+          '0E-7',
+          '-1.2',
+          '-1.3',
+          false,
+          0,
+          true,
+          true,
+        ]);
+      },
+    );
+  },
+);
+
+test('ordinary synchronous table rules use List/String and lowered statements on every row', async () => {
+  await withScript(
+    false,
+    ({ table, root }) => {
+      root.scripts[0]!.text = `
+      var op=instance.createTableOperator('Insert','${table.id}');
+      for(var i=1;i<=100;i++) {
+        op.setValueOf('ID',i);op.setValueOf('COUNT',2);op.setValueOf('NOTE','notes-'+i);op.execute();
+      }
+      instance.commit();`;
+      table.scripts.push({
+        id: 'after-row',
+        name: 'after-row',
+        event: 'AR',
+        phase: 'AR()',
+        attributes: {},
+        text: `var list;
+        with(new JavaImporter(java.util)) {list=new ArrayList();}
+        if (${table.id}_NOTE.value.contains('notes-')) list.add('loaded');
+        for each (var part in list) ${table.id}_NOTE.value=part;`,
+      });
+    },
+    async (store, id, { root, document, table }) => {
+      const result = await store.startExecution(id, root.id, {
+        ...launch,
+        requestId: randomUUID(),
+      });
+      expect(result.status, result.error).toBe('completed');
+      const list = document.functions.find((fn) => fn.type === 'XF100')!;
+      const page = store.applicationList(id, list.id, {});
+      expect(page.total).toBe(100);
+      expect(page.records.length).toBeGreaterThan(0);
+      for (const row of page.records) expect(row.values[table.id + '.NOTE']).toBe('loaded');
+    },
+  );
+});
+
 test('R02 NOW console shares Session APIs, and dynamic script shares startup functions', async () => {
   await withScript(
     true,
@@ -260,8 +478,9 @@ test.each([
   ["session.executeFunction({toString(){throw Error('hook ran');}})", 'requires a string ID'],
   ["session.executeFunction('child',null,'extra')", 'requires a string ID'],
   ["instance.executeScript('\\nthis')", 'executeScript 2:1: D16(a)'],
-  ["instance.executeScript('for each(var item in []) { }')", 'Web未対応のNashorn構文: for each'],
-  ["with (new JavaImporter(java.math)) { new BigDecimal('1.1'); }", 'java.math.BigDecimal'],
+  ["instance.executeScript('yield 1')", 'Web未対応のNashorn構文: yield statement'],
+  ['with (new JavaImporter(java.math)) { new BigDecimal(1.1); }', 'BigDecimal constructor'],
+  ["with (new JavaImporter(java.math)) { new BigDecimal('1e10000'); }", 'BigDecimal scale limit'],
 ])('unsupported Java form is terminal even when caught: %s', async (source, detail) => {
   await withScript(
     true,

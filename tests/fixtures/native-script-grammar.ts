@@ -318,7 +318,7 @@ export const nativeGrammarCases = [
     source: 'Parser.java:910-911,1583-1609; TokenType.java:170',
     text: 'function f(){ yield 1; }',
     native: true,
-    web: false,
+    web: true,
   },
   {
     name: 'strict yield statement',

@@ -102,7 +102,7 @@ test('direct script unsupported verdict is distinct, and a later valid check pub
   const { view, props, select } = fixture();
   select('var old', 'script:S');
   const text = view.getByLabelText('走査結果の本文');
-  fireEvent.change(text, { target: { value: 'for each(var x in y) {}' } });
+  fireEvent.change(text, { target: { value: 'yield 1;' } });
   fireEvent.click(view.getByRole('button', { name: '本文の編集を確認' }));
   await act(async () => {
     mocks.resolvers[0]!({ kind: 'unsupported', message: 'original-valid', line: 1, column: 5 });

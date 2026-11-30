@@ -361,7 +361,6 @@ export function scriptHostEnvironment(
     function __guardFieldBinding(id) {
       if(Object.hasOwn(__deniedFieldBindings,id)) throw __deniedFieldError(__deniedFieldBindings[id]);
     }
-    String.prototype.equals = function(value) { return String(this) === String(value); };
     String.prototype.equalsIgnoreCase = function(value) { return String(this).toLowerCase() === String(value).toLowerCase(); };
     // SQL keeps invalid Dates as text, unlike public JSON. Never invoke guest Date hooks.
     const __operatorDate=(()=>{

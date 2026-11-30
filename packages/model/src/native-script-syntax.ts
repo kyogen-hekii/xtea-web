@@ -1,5 +1,6 @@
 import { Parser, tokTypes as tt, type Node, type Options, type TokenType, type Token } from 'acorn';
 import { nativeIdentifierStart, nativeIdentifierPart } from './native-script-identifiers';
+import { lowerNativeScript } from './native-script-lowering';
 
 export type ScriptPosition = {
   line: number;
@@ -53,7 +54,8 @@ export type NativeScriptSyntax =
   | {
       status: 'valid';
       extensions: { name: string; position: ScriptPosition }[];
-      expressionClosures: readonly { start: number; end: number }[];
+      lowered?: ReturnType<typeof lowerNativeScript>;
+      unlowered?: ScriptPosition;
       position: ScriptPosition;
     }
   | { status: 'invalid'; message: string; position: ScriptPosition };
@@ -427,7 +429,10 @@ class NativeParser extends NativeLexer {
         const saved = this.options.allowReturnOutsideFunction;
         this.options.allowReturnOutsideFunction = true;
         try {
-          return this.parseReturnStatement(this.startNode());
+          const node = this.startNode();
+          node.nativeYield = true;
+          if (!this.functionDepth) this.unlowered ??= this.positionAt(node.start, this.end);
+          return this.parseReturnStatement(node);
         } finally {
           this.options.allowReturnOutsideFunction = saved;
         }
@@ -458,6 +463,7 @@ class NativeParser extends NativeLexer {
     const each = this.type === tt.name && this.value === 'each';
     if (each) {
       this.extension('for each');
+      node.nativeEach = { start: this.start, end: this.end };
       this.next();
     }
     this.labels.push({ kind: 'loop' });
@@ -485,9 +491,11 @@ class NativeParser extends NativeLexer {
   }
   override parseForIn(node: N, init: N): N {
     // Parser.java:1286–1298 permits a single var initializer in for-in even in ES5.
+    node.nativeIn = { start: this.start, end: this.end };
     this.next();
     node.left = init;
     node.right = this.parseExpression();
+    node.nativeForClose = this.start;
     this.expect(tt.parenR);
     node.body = this.parseStatement('for');
     this.exitScope();
@@ -507,7 +515,8 @@ class NativeParser extends NativeLexer {
     }
     return super.parseFunction(node, statement, expressionBody, async, forInit);
   }
-  readonly expressionClosures: { start: number; end: number }[] = [];
+  unlowered?: ScriptPosition;
+  private functionDepth = 0;
 
   override parseFunctionBody(
     node: N,
@@ -518,16 +527,18 @@ class NativeParser extends NativeLexer {
     if (this.type === tt.braceL) {
       const saved = this.sourceBlock;
       this.sourceBlock = true;
+      this.functionDepth++;
       try {
         return super.parseFunctionBody(node, expressionBody, method, forInit);
       } finally {
+        this.functionDepth--;
         this.sourceBlock = saved;
       }
     }
     this.extension('expression closure');
     const start = this.start;
     node.body = this.parseMaybeAssign(true);
-    this.expressionClosures.push({ start, end: this.lastTokEnd });
+    node.nativeExpressionBody = { start, end: this.lastTokEnd };
     node.expression = true;
     this.checkParams(node, !this.strict);
     if (this.strict && node.id) this.checkLValSimple(node.id as N, 5);
@@ -546,10 +557,13 @@ class NativeParser extends NativeLexer {
       clause.param = this.parseIdent();
       this.enterScope(32);
       this.checkLValPattern(clause.param as N, 4);
+      const keyword = { start: this.start, end: this.end };
       if (this.eat(tt._if)) {
+        clause.nativeGuard = keyword;
         this.extension('conditional catch', clause.start, this.start);
         clause.guard = this.parseExpression();
       } else unconditional = true;
+      clause.nativeCatchClose = this.start;
       this.expect(tt.parenR);
       clause.body = this.parseBlock(false);
       this.exitScope();
@@ -565,6 +579,7 @@ class NativeParser extends NativeLexer {
     const node = super.parseNew();
     if (this.type === tt.braceL) {
       this.extension('Java anonymous implementation');
+      node.nativeImplementation = true;
       (node.arguments as N[]).push(this.parseObj(false));
       node.end = (node.arguments as N[]).at(-1)!.end;
     }
@@ -572,7 +587,7 @@ class NativeParser extends NativeLexer {
   }
 }
 
-export function parseNativeScript(text: string): NativeScriptSyntax {
+export function parseNativeScript(text: string, lower = false): NativeScriptSyntax {
   const positionAt = scriptPositions(text);
   try {
     const parser = new NativeParser(
@@ -580,13 +595,17 @@ export function parseNativeScript(text: string): NativeScriptSyntax {
       text,
       positionAt,
     );
-    parser.parse();
+    const root = parser.parse() as unknown as N;
     return {
       status: 'valid',
       extensions: parser.extensions.sort(
         (a, b) => a.position.selectionStart - b.position.selectionStart,
       ),
-      expressionClosures: parser.expressionClosures,
+      lowered:
+        lower && !parser.unlowered && parser.extensions.length
+          ? lowerNativeScript(text, root)
+          : undefined,
+      unlowered: parser.unlowered,
       position: positionAt(0),
     };
   } catch (error) {

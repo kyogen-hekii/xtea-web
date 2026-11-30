@@ -151,7 +151,7 @@ test('E14 script replacement and direct confirmation distinguish native grammar 
   const text = scan(page).getByLabel('走査結果の本文');
   for (const [code, message] of [
     ['var broken = ;', 'ECMAScript構文エラー'],
-    ['for each(var x in values) {}', 'Web実行未対応'],
+    ['yield 1;', 'Web実行未対応'],
     ['for each(var x in values) {} var broken=;', 'ECMAScript構文エラー'],
   ] as const) {
     await text.fill(code);
@@ -160,7 +160,7 @@ test('E14 script replacement and direct confirmation distinguish native grammar 
     await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
   }
   await scan(page).getByRole('button', { name: '本文の編集をキャンセル' }).click();
-  await preview(page, 'var message = "Needle";', 'function closure(x) x;');
+  await preview(page, 'var message = "Needle";', 'yield 1;');
   await expect(scan(page).getByRole('alert')).toContainText('Web実行未対応');
   await expect(page.getByRole('button', { name: '設計を保存' })).toBeDisabled();
   await select(page, 'var message', 'script:RULE');

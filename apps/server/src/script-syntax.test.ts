@@ -92,7 +92,7 @@ test('reports the engine position and UTF-16 selection for invalid scripts', asy
 test('route distinguishes native-valid unsupported syntax from native-invalid modern syntax without state changes', async () => {
   const { app, store } = fixture();
   for (const [text, classification] of [
-    ['for each(var x in y) {}', 'unsupported'],
+    ['yield 1;', 'unsupported'],
     ['const x=1;', 'web-only'],
   ] as const) {
     const response = await app.request('/api/script-syntax', json({ text }));
@@ -182,7 +182,7 @@ test('RV-02 another HTTP request is answered while a within-limit repetitive che
   expect(completed).toBe(false);
   const response = await checking;
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ classification: 'unsupported', selectionStart: 0 });
+  expect(await response.json()).toMatchObject({ ok: true, selectionStart: 0 });
   expect(scriptSyntaxActivity()).toEqual({ active: 0, running: 0 });
 });
 

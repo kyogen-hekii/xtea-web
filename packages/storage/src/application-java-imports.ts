@@ -1,3 +1,7 @@
+import { javaListsEnvironment } from './application-java-lists';
+import { javaDatesEnvironment } from './application-java-dates';
+import { javaDecimalsEnvironment } from './application-java-decimals';
+
 /** Small Nashorn import facade over the existing, registered guest Map. No JVM,
  * reflection, filesystem or secondary VM; bindings are built only on first use. */
 export const javaImportsEnvironment = `
@@ -5,7 +9,7 @@ export const javaImportsEnvironment = `
     let installed;
     const imports=()=>installed??=(function(){
       const create=Object.create, own=Object.hasOwn;
-      const refuse=feature=>__transportRefusal('D16(a): Web Java interop is not available for '+feature);
+      const refuse=feature=>__transportRefusal('Web Java interop is not available for '+feature);
       const integer=Number.isInteger;
       class Throwable extends Error {
         constructor(message='') { super(String(message)); this.name=new.target.name; }
@@ -17,7 +21,11 @@ export const javaImportsEnvironment = `
       class IndexOutOfBoundsException extends RuntimeException {}
       class NumberFormatException extends IllegalArgumentException {}
       class ArithmeticException extends RuntimeException {}
+      class NullPointerException extends RuntimeException {}
+      ${javaListsEnvironment}
+      ${javaDatesEnvironment}
       const nativeInteger=BigInt, integerText=Function.prototype.call.bind(BigInt.prototype.toString);
+      ${javaDecimalsEnvironment}
       const exactValues=new WeakMap(), exactToken={};
       const exactNumber=value=>{
         const n=__weakMapGet(exactValues,value);
@@ -164,14 +172,40 @@ export const javaImportsEnvironment = `
           option(title,message,['OK']);
         },
       },{get(target,key){return own(target,key)?target[key]:refuse('JOptionPane.'+String(key));}});
-      const classes={'java.util.HashMap':HashMap,'javax.swing.JOptionPane':JOptionPane,
+      class Runnable {
+        #run;
+        constructor(implementation,...extra) {
+          if(new.target!==Runnable || extra.length) return refuse('Runnable constructor overload');
+          if(typeof implementation==='function' && !__isGuestProxy(implementation)) this.#run=implementation;
+          else {
+            if(!implementation || typeof implementation!=='object' || __isGuestProxy(implementation))
+              return refuse('Runnable implementation');
+            const descriptor=Object.getOwnPropertyDescriptor(implementation,'run');
+            if(Reflect.ownKeys(implementation).length!==1 || !descriptor ||
+              typeof descriptor.value!=='function' || __isGuestProxy(descriptor.value))
+              return refuse('Runnable requires one run implementation');
+            this.#run=descriptor.value;
+          }
+        }
+        run(...args) {
+          if(args.length) return refuse('Runnable.run overload');
+          __apply(this.#run,this,[]);
+        }
+      }
+      const classes={'java.util.HashMap':HashMap,'java.util.ArrayList':ArrayList,'javax.swing.JOptionPane':JOptionPane,
+        'java.lang.Runnable':Runnable,'java.util.Date':JavaDate,'java.util.GregorianCalendar':GregorianCalendar,
+        'xeadDriver.XFUtility':XFUtility,
+        'java.util.ConcurrentModificationException':ConcurrentModificationException,
+        'java.util.NoSuchElementException':NoSuchElementException,
         'java.lang.StringBuilder':StringBuilder,'java.lang.Integer':Integer,
         'java.lang.Throwable':Throwable,'java.lang.Exception':Exception,
         'java.lang.RuntimeException':RuntimeException,'java.lang.IllegalArgumentException':IllegalArgumentException,
         'java.lang.IndexOutOfBoundsException':IndexOutOfBoundsException,
         'java.lang.NumberFormatException':NumberFormatException,
         'java.lang.ArithmeticException':ArithmeticException,
-        'java.math.BigInteger':BigInteger};
+        'java.lang.IllegalStateException':IllegalStateException,
+        'java.lang.NullPointerException':NullPointerException,
+        'java.math.BigInteger':BigInteger,'java.math.BigDecimal':BigDecimal,'java.math.RoundingMode':roundingModes};
       const className=new WeakMap();
       for(const name of Object.keys(classes)) __weakMapSet(className,classes[name],name.slice(name.lastIndexOf('.')+1));
       const packages=new WeakMap();
@@ -219,9 +253,24 @@ export const javaImportsEnvironment = `
           get(_target,key){const value=resolve(key); return typeof value==='string'?refuse(value):value;},
         });
       }
-      return {Java:api,JavaImporter,Packages:packageOf(''),...__fromEntries(roots.map(name=>[name,packageOf(name)]))};
+      const chars=value=>{
+        if(typeof value==='string') return value;
+        if(value===null) throw new NullPointerException();
+        const builder=__weakMapGet(builders,value);
+        if(builder!==undefined) return builder;
+        return refuse('String.contains CharSequence overload');
+      };
+      return {Java:api,JavaImporter,Packages:packageOf(''),chars,...__fromEntries(roots.map(name=>[name,packageOf(name)]))};
     })();
     const define=Object.defineProperty;
+    const unbox=Function.call.bind(String.prototype.valueOf);
+    define(String.prototype,'equals',{configurable:true,writable:true,value:function(value){
+      return typeof value==='string' && unbox(this)===value;
+    }});
+    define(String.prototype,'contains',{configurable:true,writable:true,value:function(value){
+      const query=typeof value==='string'?value:imports().chars(value);
+      return __stringIncludes(unbox(this),query);
+    }});
     for(const name of ['Java','JavaImporter','Packages','java','javax','org','com','edu','net'])
       define(globalThis,name,{configurable:true,get:()=>imports()[name],set:value=>define(globalThis,name,{value,writable:true,configurable:true})});
     // Nashorn load can read files/URLs and execute in another global. Do not

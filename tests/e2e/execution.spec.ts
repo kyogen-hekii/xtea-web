@@ -21,11 +21,14 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
   `;
   f.child.scripts[0]!.text = `
     function message(label) ('完了: '+label);
-    var label=instance.parmMap.get('label');
+    var label=instance.parmMap.get('label'), parts;
+    with (new JavaImporter(java.util)) { parts=new ArrayList(); }
+    parts.add(label);
+    for each (var part in parts) { if (!part.contains('記')) throw Error('String projection'); }
     with (new JavaImporter(javax.swing)) {
       JOptionPane.showMessageDialog(null,'確認してください','Java Map の子処理');
     }
-    instance.returnMap.put('message',new java.lang.StringBuilder(message(label)).toString());
+    instance.returnMap.put('message',new java.lang.StringBuilder(message(parts.get(0))).toString());
     instance.returnMap.put('binary',session.decodeBase64StringToByteArray('/wA='));
   `;
   expect(

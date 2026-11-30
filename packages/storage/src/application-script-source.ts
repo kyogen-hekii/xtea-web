@@ -15,7 +15,7 @@ import { getQuickJS } from 'quickjs-emscripten';
 import {
   checkScriptSyntax,
   compileScriptSyntax,
-  compatibleScript,
+  compatibleScriptProgram,
   SCRIPT_SYNTAX_BUDGET_MS,
   SCRIPT_SYNTAX_MAX_TEXT,
   type ScriptSyntaxResult,
@@ -29,7 +29,9 @@ import { terminalHostError, webLimitRefusal } from './errors';
 export function xf000DynamicProgram(body: string, shared: string, functionId: string) {
   if (body.length + shared.length > SCRIPT_SYNTAX_MAX_TEXT)
     throw webLimitRefusal('XF000 executeScript のスクリプトが大きすぎます。');
-  const text = compatibleScript(body + shared);
+  const original = body + shared;
+  const lowered = compatibleScriptProgram(original, `${functionId} / executeScript`);
+  const text = lowered?.text ?? original;
   try {
     if (!checkRetainedScope(text, true)) {
       // Only consult the Nashorn grammar on a failed Web parser pass. Native
@@ -45,7 +47,10 @@ export function xf000DynamicProgram(body: string, shared: string, functionId: st
     }
   } catch (error) {
     if (!(error instanceof RetainedScopeError)) throw error;
-    throw terminalHostError(new Error(`${functionId} / executeScript ${error.message}`));
+    const originalError = lowered
+      ? new RetainedScopeError(error.form, lowered.originalOffset(error.offset), original)
+      : error;
+    throw terminalHostError(new Error(`${functionId} / executeScript ${originalError.message}`));
   }
   return { text };
 }
@@ -56,11 +61,16 @@ export function retainedOwnerProgram(
   label: string,
   options?: { guardTypeof?: boolean },
 ) {
+  const lowered = compatibleScriptProgram(text, label);
   try {
-    return retainedScriptBindings(compatibleScript(text), options);
+    return retainedScriptBindings(lowered?.text ?? text, options);
   } catch (error) {
-    if (error instanceof RetainedScopeError)
-      throw terminalHostError(new Error(`${label} ${error.message}`));
+    if (error instanceof RetainedScopeError) {
+      const originalError = lowered
+        ? new RetainedScopeError(error.form, lowered.originalOffset(error.offset), text)
+        : error;
+      throw terminalHostError(new Error(`${label} ${originalError.message}`));
+    }
     throw error;
   }
 }

@@ -67,7 +67,7 @@ test('E14 classifies all four native/Web grammar outcomes without executing', as
   const panel = scriptPanel(page, 0);
   await openPanel(panel);
   const text = textareaOf(panel);
-  await text.fill('//😀\r\nfor each (var value in values) {}');
+  await text.fill('//😀\r\n    yield 1;');
   await panel.getByRole('button', { name: '構文を検査' }).click();
   await expect(panel.getByRole('status')).toContainText('Web実行未対応');
   await expect(panel.getByRole('status')).toContainText('原版Nashornの構文は有効');
@@ -78,7 +78,10 @@ test('E14 classifies all four native/Web grammar outcomes without executing', as
       element.selectionStart,
       element.selectionEnd,
     ]),
-  ).toEqual([9, 13]);
+  ).toEqual([9, 14]);
+  await text.fill('for each (var value in [1, 2]) { void value; }');
+  await panel.getByRole('button', { name: '構文を検査' }).click();
+  await expect(panel.getByRole('status')).toContainText('構文エラーは見つかりませんでした');
   await text.fill('const modern = 1;');
   await panel.getByRole('button', { name: '構文を検査' }).click();
   await expect(panel.getByRole('status')).toContainText('互換性の注意');
