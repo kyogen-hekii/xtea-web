@@ -19,6 +19,26 @@ const normalize = (value: unknown) =>
       typeof v === 'number' && !Number.isFinite(v) ? { $o09NonFiniteNumber: String(v) } : v,
     ),
   );
+// Keep the November 18 evidence frozen. For exact comparisons with today's helpers, add
+// only the M2 bookmark marker and the imported fixture's one native box (no sample rows).
+function withM2Provenance(
+  snapshot: { diagrams: { id: string; nodes: { table: string }[] }[] },
+  imported: boolean,
+) {
+  return {
+    ...snapshot,
+    modelerBookmarkProvenanceVersion: 1,
+    diagrams: snapshot.diagrams.map((diagram) => ({
+      ...diagram,
+      nodes: diagram.nodes.map((box) =>
+        imported && diagram.id === 'A' && box.table === 'P'
+          ? { ...box, sourceNodeId: 'n17', samples: [] }
+          : box,
+      ),
+    })),
+  };
+}
+
 test('W16 exactly nine static Modeler entries retain source pin, NFCK denominator and X2 native release boundary', () => {
   expect(prepared.entries.map((e) => e.item)).toEqual([
     'M04',
@@ -59,7 +79,7 @@ for (const entry of prepared.entries)
         before = definition.documents[0]!;
       // Import assigns a fresh container UUID; bind only that container, never model identities.
       if (item.imported) before.id = item.before.id;
-      expect(normalize(before)).toEqual(item.before);
+      expect(normalize(before)).toEqual(withM2Provenance(item.before, item.imported));
       if (entry.item === 'M35') {
         const result = generateModelerDdl(before),
           invalid = structuredClone(before);
@@ -75,11 +95,14 @@ for (const entry of prepared.entries)
           history = recordDefinition(definitionHistory(before), edited),
           undo = travelDefinition(history, 'undo'),
           redo = travelDefinition(undo, 'redo');
-        expect('edited' in item && item.edited).toEqual(normalize(edited));
+        if (!('edited' in item)) throw new Error('Missing archived edit and history fixtures');
+        expect(normalize(edited)).toEqual(withM2Provenance(item.edited, item.imported));
         expect('projection' in item && item.projection).toEqual(o09ModelerProjection(edited, id));
-        expect('invalid' in item && item.invalid).toEqual(normalize(invalidO09Modeler(edited, id)));
-        expect('undo' in item && item.undo).toEqual(normalize(undo.present));
-        expect('redo' in item && item.redo).toEqual(normalize(redo.present));
+        expect(normalize(invalidO09Modeler(edited, id))).toEqual(
+          withM2Provenance(item.invalid, item.imported),
+        );
+        expect(normalize(undo.present)).toEqual(withM2Provenance(item.undo, item.imported));
+        expect(normalize(redo.present)).toEqual(withM2Provenance(item.redo, item.imported));
       }
       expect(item.observedSide).toBe('actual-Web-helper-fixture-only-not-original-oracle');
     });

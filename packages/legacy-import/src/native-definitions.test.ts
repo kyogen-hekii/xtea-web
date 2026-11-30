@@ -212,8 +212,10 @@ test('web-created entries, nested functions, optional attribute removal, and del
 test('pre-projection saves migrate on first scan edit, and invalid identities/parentage fail closed', () => {
   const document = imported(fixture);
   delete document.nativeDefinitions;
+  // M17 also lists blank editable attributes (including the earlier SortKey).
   const address = scanEntries(document).find(
-    (entry) => entry.address.native === 'Department',
+    ({ address, text }) =>
+      address.native === 'Department' && address.attribute === '@Name' && text === 'needle',
   )!.address;
   const edited = editScanText(document, address, 'migrated')!;
   expect(edited.nativeDefinitions).toBeDefined();
@@ -231,6 +233,35 @@ test('pre-projection saves migrate on first scan edit, and invalid identities/pa
   const forged = imported(fixture);
   forged.nativeDefinitions!.entries[0]!.sourceId = 'missing';
   expect(() => exportNativeDefinitionsXml(forged)).toThrow(/source identity/);
+});
+
+test('scan edits persist alongside older canvas and flow projection backfills', () => {
+  const document = imported(`<System><SubjectArea ID="A" Name="Flow" BoundarySetting="T"/>
+    <Function ID="F"><IOPanel ID="P" Name="Panel" FormID="FORM" ImageText="form">
+    <IOPanelStyle Value="0,1,UL"/></IOPanel></Function></System>`);
+  document.nativeDefinitions!.entries = document.nativeDefinitions!.entries.filter((entry) => {
+    if (entry.kind === 'SubjectArea') delete entry.attributes.BoundarySetting;
+    if (entry.kind === 'IOPanel') {
+      delete entry.ioCanvasVersion;
+      delete entry.attributes.FormID;
+    }
+    return entry.kind !== 'IOPanelStyle';
+  });
+  const before = structuredClone(document);
+  const address = scanEntries(document).find(
+    ({ address, text }) => address.attribute === '@Name' && text === 'Flow',
+  )!.address;
+  const edited = editScanText(document, address, 'New flow')!;
+  expect(edited.nativeDefinitions!.entries).toEqual([
+    expect.objectContaining({ attributes: { ID: 'A', Name: 'New flow', BoundarySetting: 'T' } }),
+    expect.objectContaining({ kind: 'IOPanel', ioCanvasVersion: 1 }),
+    expect.objectContaining({ kind: 'IOPanelStyle' }),
+  ]);
+  const root = exportNativeDefinitionTree(edited);
+  expect(root.children[0]!.attributes).toMatchObject({ Name: 'New flow', BoundarySetting: 'T' });
+  expect(root.children[1]!.children[0]!.attributes.FormID).toBe('FORM');
+  expect(edited.sourceTree).toBe(before.sourceTree);
+  expect(document).toEqual(before);
 });
 
 test('DataType optional metadata remains editable and missing native ID is not synthesized on export', () => {

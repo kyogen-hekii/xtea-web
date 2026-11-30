@@ -95,7 +95,16 @@ const nativeSubsystem = (document: ModelDocument, group: ModelDocument['groups']
   (!!group.attributes ||
     !!group.sourceNodeId ||
     document.diagrams.some((diagram) => diagram.id === group.id));
-type Box = ModelDocument['diagrams'][number]['nodes'][number];
+type Diagram = ModelDocument['diagrams'][number];
+type Box = Diagram['nodes'][number];
+function scanDiagramBoxes(document: ModelDocument, diagram: Diagram): Box[] {
+  try {
+    return erSampleBoxes(document, diagram);
+  } catch {
+    // No recoverable source addresses; canonical box fields are still editable.
+    return diagram.nodes;
+  }
+}
 const addressedSamples = (node: Box) =>
   unique(
     (node.samples ?? []).flatMap((row, index) => {
@@ -391,13 +400,7 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
         },
         'Subsystem',
       );
-    let boxes = diagram.nodes;
-    try {
-      boxes = erSampleBoxes(document, diagram);
-    } catch {
-      /* No recoverable source addresses. */
-    }
-    for (const { id, item: node } of addressedInstances(boxes)) {
+    for (const { id, item: node } of addressedInstances(scanDiagramBoxes(document, diagram))) {
       add(
         'diagramNodes',
         [diagram.id, id],
@@ -543,7 +546,9 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
   const diagram = one(document.diagrams, a);
   switch (address.collection) {
     case 'nativeDefinitions':
-      return one(nativeDefinitionsOf(document).entries, a) as Node | undefined;
+      // The edit draft already contains the migrated projection. Looking it up through
+      // nativeDefinitionsOf again could return a detached entry from a backfill.
+      return one(document.nativeDefinitions?.entries ?? [], a) as Node | undefined;
     case 'system':
       return document as Node;
     case 'terms':
@@ -686,7 +691,7 @@ function editText(
       ...next,
       diagrams: next.diagrams.map((diagram) =>
         diagram.id === address.ids[0]
-          ? { ...diagram, nodes: erSampleBoxes(next, diagram) }
+          ? { ...diagram, nodes: scanDiagramBoxes(next, diagram) }
           : diagram,
       ),
     };

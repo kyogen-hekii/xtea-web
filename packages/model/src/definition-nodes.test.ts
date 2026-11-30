@@ -54,6 +54,28 @@ test('new definitions copy Menu/Function/Table with scoped identity and retained
   expect(() => copyDefinitionNode(document, key(['menus', 0]), 'LONG')).toThrow('1〜2');
 });
 
+test('bulk menu nodes retain raw positions when slot order and legacy captions are projected', () => {
+  const document = fixture();
+  const menu = document.menus[0]!;
+  menu.options = [
+    { functionId: 'LIST', index: '10', sourceNodeId: 'a', attributes: { Name: 'Older caption' } },
+    { functionId: 'LIST', index: '2', sourceNodeId: 'b', attributes: {} },
+  ];
+  const later = key(['menus', 0, 'options', 0]);
+  const earlier = key(['menus', 0, 'options', 1]);
+  expect(
+    definitionNodes(document)
+      .filter((node) => node.kind === 'options')
+      .map((node) => node.key),
+  ).toEqual([earlier, later]);
+  const moved = changeDefinitionNodes(document, [later], 'up');
+  expect(moved.menus[0]!.options).toMatchObject([
+    { sourceNodeId: 'a', index: '2', optionName: 'Older caption' },
+    { sourceNodeId: 'b', index: '10' },
+  ]);
+  expect(menu.options[0]!.index).toBe('10');
+});
+
 test('field/script copying; failed dependency deletion and bulk edits are atomic; selection guards', () => {
   const document = fixture();
   const before = JSON.stringify(document);

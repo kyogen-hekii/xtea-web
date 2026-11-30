@@ -11,24 +11,26 @@ export function nativeMenuCaption(attributes: Record<string, string>) {
   return optionName === undefined || optionName.length > 240 ? {} : { optionName };
 }
 
-/** Old Web definitions only carried the ordered function IDs. Do not mutate them on read. */
-export function menuEntries(menu: ModelMenu): MenuEntry[] {
+/** Native slot order, with each entry's position in the underlying array. */
+export function orderedMenuEntries(menu: ModelMenu) {
   const entries: MenuEntry[] = menu.options ?? menu.functions.map((functionId) => ({ functionId }));
+  const number = (value?: string) =>
+    value !== undefined && /^\d+$/.test(value) ? Number(value) : Infinity;
   return entries
     .map((entry, position) => ({ entry, position }))
-    .sort((a, b) => {
-      const number = (value?: string) =>
-        value !== undefined && /^\d+$/.test(value) ? Number(value) : Infinity;
-      return number(a.entry.index) - number(b.entry.index) || a.position - b.position;
-    })
-    .map(({ entry }) =>
-      entry.optionName === undefined &&
-      entry.sourceNodeId &&
-      entry.attributes &&
-      entry.attributes.OptionName === undefined
-        ? { ...entry, ...nativeMenuCaption(entry.attributes) }
-        : entry,
-    );
+    .sort((a, b) => number(a.entry.index) - number(b.entry.index) || a.position - b.position);
+}
+
+/** Old Web definitions only carried the ordered function IDs. Do not mutate them on read. */
+export function menuEntries(menu: ModelMenu): MenuEntry[] {
+  return orderedMenuEntries(menu).map(({ entry }) =>
+    entry.optionName === undefined &&
+    entry.sourceNodeId &&
+    entry.attributes &&
+    entry.attributes.OptionName === undefined
+      ? { ...entry, ...nativeMenuCaption(entry.attributes) }
+      : entry,
+  );
 }
 
 /** Promote legacy Web entries only on edit. Every option, including an empty/duplicate link,

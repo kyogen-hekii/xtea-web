@@ -146,11 +146,13 @@ export function tableFieldOptionWarnings(table: ModelTable, field: ModelField): 
   const companion = field.attributes.ByteaTypeField;
   if (companion && field.type !== 'BYTEA')
     warnings.push('BYTEA型項目はBYTEA以外では参照されません: ' + companion);
-  else if (
-    companion &&
-    !byteaTypeFields(table, field).some((candidate) => candidate.id === companion)
-  )
-    warnings.push('BYTEA型項目には同じテーブルの別の文字項目を指定してください: ' + companion);
+  else if (companion) {
+    const matches = table.fields.filter((candidate) => candidate.id === companion);
+    if (matches.length > 1) warnings.push('BYTEA型項目の参照先が曖昧です: ' + companion);
+    else if (matches.length === 0) warnings.push('BYTEA型項目が見つかりません: ' + companion);
+    else if (!byteaTypeFields(table, field).some((candidate) => candidate.id === companion))
+      warnings.push('BYTEA型項目には同じテーブルの別の文字項目を指定してください: ' + companion);
+  }
   return warnings;
 }
 

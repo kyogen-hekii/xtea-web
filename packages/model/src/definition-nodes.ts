@@ -9,7 +9,7 @@ import type { XmlNode } from './legacy';
 import { assertNativeXmlTree } from './native-xml';
 import { liveDefinitionSourceTree, recordDeletedDefinitionSources } from './definition-source';
 import { canRemoveSystemChild, editorSystemOf } from './editor-system';
-import { menuEntries, moveMenuEntry, withMenuEntries } from './menu';
+import { moveMenuEntry, orderedMenuEntries, withMenuEntries } from './menu';
 import { moveReference } from './reference-editing';
 
 type Path = (string | number)[];
@@ -100,7 +100,7 @@ export function definitionNodes(document: ModelDocument): DefinitionNode[] {
         if (!Array.isArray(values)) continue;
         const indices =
           child === 'options' && collection === 'menus'
-            ? menuEntries(document.menus[i]!).map((entry) => values.indexOf(entry))
+            ? orderedMenuEntries(document.menus[i]!).map(({ position }) => position)
             : values.map((_value, index) => index);
         indices.forEach((index) => {
           const childPath = [...path, child, index];
@@ -576,7 +576,7 @@ export function changeDefinitionNodes(
       if (operation !== 'delete' && node.path[0] === 'menus' && node.kind === 'options') {
         const ownerIndex = Number(node.path[1]);
         const menu = next.menus[ownerIndex]!;
-        const position = menuEntries(menu).indexOf(menu.options![index]!);
+        const position = orderedMenuEntries(menu).findIndex((item) => item.position === index);
         if (position + direction < 0 || position + direction >= list.length)
           throw new Error('これ以上移動できません。');
         next.menus[ownerIndex] = moveMenuEntry(menu, position, direction);
