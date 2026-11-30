@@ -10,6 +10,7 @@ import {
   setTableFieldOption,
   sqliteFieldTypeAlias,
   sqliteFieldTypeConversion,
+  sqliteJdbcFieldConversion,
   tableFieldOptionWarnings,
 } from './table-field-definition';
 
@@ -62,6 +63,18 @@ test('explicit JDBC-style lengths and precision preserve dimensions and reject c
   expect(
     sqliteFieldTypeConversion({ type: 'character varying(64) for bit data', size: 64, scale: 0 }),
   ).toEqual({ type: 'VARCHAR FOR BIT DATA', size: 64, scale: 0 });
+  expect(sqliteFieldTypeConversion({ type: 'bpchar(36)', size: 0, scale: 0 })).toEqual({
+    type: 'CHAR',
+    size: 36,
+    scale: 0,
+  });
+  expect(
+    sqliteFieldTypeConversion({ type: 'CHARACTER LARGE OBJECT(2048)', size: 0, scale: 0 }),
+  ).toEqual({
+    type: 'CLOB',
+    size: 2048,
+    scale: 0,
+  });
   expect(sqliteFieldTypeConversion({ type: 'BINARY VARYING(20)', size: 0, scale: 0 })).toEqual({
     type: 'VARBINARY',
     size: 20,
@@ -73,6 +86,9 @@ test('explicit JDBC-style lengths and precision preserve dimensions and reject c
     ['DECIMAL(5,9)', 0, 0],
     ['VARCHAR(10,2)', 0, 0],
     ['VARCHAR2(100 BYTE)', 0, 0],
+    ['bpchar', 0, 0],
+    ['bpchar(36) FOR BIT DATA', 0, 0],
+    ['BINARY LARGE OBJECT(2048)', 0, 0],
     ['NUMBER(10)', 0, 0],
     ['NUMBER(10,-2)', 0, 0],
     ['NUMBER(39,2)', 0, 0],
@@ -80,6 +96,30 @@ test('explicit JDBC-style lengths and precision preserve dimensions and reject c
     ['CHAR(12) FOR BIT DATA', 10, 0],
   ] as const)
     expect(sqliteFieldTypeConversion({ type, size, scale }), type).toBeUndefined();
+});
+
+test('offline JDBC metadata accepts only known type-code and name pairs with exact dimensions', () => {
+  const jdbc = (shape: Record<string, unknown>, dimensions = { size: 0, scale: 0 }) =>
+    sqliteJdbcFieldConversion(JSON.stringify(shape), dimensions);
+  const number = { DATA_TYPE: 2, TYPE_NAME: 'NUMBER', COLUMN_SIZE: 24, DECIMAL_DIGITS: 4 };
+  expect(jdbc(number)).toEqual({ type: 'DECIMAL', size: 24, scale: 4 });
+  expect(jdbc({ DATA_TYPE: 1, TYPE_NAME: 'bpchar', COLUMN_SIZE: 5, DECIMAL_DIGITS: null })).toEqual(
+    { type: 'CHAR', size: 5, scale: 0 },
+  );
+  expect(jdbc({ DATA_TYPE: -3, TYPE_NAME: 'VARCHAR FOR BIT DATA', COLUMN_SIZE: 64 })).toEqual({
+    type: 'VARCHAR FOR BIT DATA',
+    size: 64,
+    scale: 0,
+  });
+  for (const input of [
+    { ...number, DATA_TYPE: 8 },
+    { ...number, DECIMAL_DIGITS: -1 },
+    { ...number, COLUMN_SIZE: 39 },
+    { ...number, TYPE_NAME: 'VARCHAR2' },
+    { ...number, CHAR_OCTET_LENGTH: 40 },
+  ])
+    expect(jdbc(input)).toBeUndefined();
+  expect(jdbc(number, { size: 23, scale: 4 })).toBeUndefined();
 });
 
 test('typed option edits preserve opaque arguments and keep canonical virtual state in sync', () => {

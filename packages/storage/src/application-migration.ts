@@ -2540,7 +2540,7 @@ export function defaultSQL(
  * already normalized it. Probe only the finite shared native grammar in an
  * isolated SQLite connection: no project tables, functions, triggers or effects.
  * Unmanaged defaults never call this helper. */
-function defaultMatches(
+export function defaultMatches(
   field: ModelField,
   physicalSQL: string,
   context?: SqlCompatibilityContext | null,

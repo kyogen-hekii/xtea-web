@@ -49,6 +49,8 @@ export function EditorSchemaComparison({
     table: string;
     physical: string;
     deactivates: boolean;
+    mode: 'archive' | 'drop';
+    count: number | null;
   }>();
   const [deactivate, setDeactivate] = useState(false);
   const [archivedAction, setArchivedAction] = useState<{
@@ -201,7 +203,11 @@ export function EditorSchemaComparison({
     onChange(next);
     setOpened(false);
   }
-  async function requestArchive(table: string, token?: string) {
+  async function requestArchive(
+    table: string,
+    token?: string,
+    mode: 'archive' | 'drop' = 'archive',
+  ) {
     const result = await readResponse(
       await application['module-archive'].$post({
         param: { id: project },
@@ -211,6 +217,7 @@ export function EditorSchemaComparison({
           revision,
           token,
           deactivate: !!token && deactivate,
+          mode,
         },
       }),
     );
@@ -223,7 +230,11 @@ export function EditorSchemaComparison({
     setArchive(undefined);
     setSelected([]);
     setData(undefined);
-    setMessage(`${result.table} の割当を除去しました。定義と物理データは保持しました。`);
+    setMessage(
+      result.mode === 'drop'
+        ? `${result.table} の物理表を削除しました。定義は保持しました。`
+        : `${result.table} の割当を除去しました。定義と物理データは保持しました。`,
+    );
     setData(await compare(project, document.id, revision));
   }
   async function requestArchived(id: string, action: 'restore' | 'drop', token?: string) {
@@ -318,10 +329,13 @@ export function EditorSchemaComparison({
               {data.archives.map((row) => (
                 <div key={row.id}>
                   {row.tableId} / {row.physical} / 保存版 {row.revision}{' '}
+                  {(!row.restorable || activeDocument === document.id) && (
+                    <span>復元には同じIDの未割当の主DB定義と停止済みのDriverが必要です。 </span>
+                  )}
                   <button
                     type="button"
                     className="button secondary"
-                    disabled={activeDocument === document.id}
+                    disabled={!row.restorable || activeDocument === document.id}
                     onClick={() => preview(() => requestArchived(row.id, 'restore'))}
                   >
                     割当復元を確認
@@ -477,6 +491,16 @@ export function EditorSchemaComparison({
                   モジュール除去を確認: {table.table}
                 </button>
               )}
+              {revision > 0 && activeDocument !== document.id && table.archivable && (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={stale || busy || !!archive || !!creation || !!archivedAction}
+                  onClick={() => preview(() => requestArchive(table.table, undefined, 'drop'))}
+                >
+                  モジュール物理削除を確認: {table.table}
+                </button>
+              )}
             </details>
           ))}
           {creation && (
@@ -520,8 +544,10 @@ export function EditorSchemaComparison({
           {archive && (
             <section aria-label="モジュール除去の差分" tabIndex={-1} data-modal-initial-focus>
               <p>
-                {archive.table} の割当だけを除去します。定義、物理表 {archive.physical}
-                、制約・関連オブジェクトと全データは残します。先に復旧用バックアップを作成します。
+                {archive.mode === 'drop'
+                  ? `${archive.table} の物理表 ${archive.physical} と全 ${archive.count} 行を削除します。定義は残ります。`
+                  : `${archive.table} の割当だけを除去します。定義、物理表 ${archive.physical}、制約・関連オブジェクトと全データは残します。`}
+                先に復旧用バックアップを作成します。
               </p>
               {archive.deactivates && (
                 <label>
@@ -546,9 +572,11 @@ export function EditorSchemaComparison({
                 type="button"
                 className="button"
                 disabled={stale || busy || (archive.deactivates && !deactivate)}
-                onClick={() => request(() => requestArchive(archive.table, archive.token))}
+                onClick={() =>
+                  request(() => requestArchive(archive.table, archive.token, archive.mode))
+                }
               >
-                バックアップしてモジュール除去
+                バックアップしてモジュール{archive.mode === 'drop' ? '物理削除' : '除去'}
               </button>
             </section>
           )}

@@ -2353,6 +2353,7 @@ export class ProjectStore {
     revision: number,
     token?: string,
     deactivate = false,
+    mode: 'archive' | 'drop' = 'archive',
   ) {
     const result = this.withApplication(
       id,
@@ -2377,6 +2378,7 @@ export class ProjectStore {
                 409,
               );
           },
+          mode,
         ),
       false,
       false,

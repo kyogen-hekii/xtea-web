@@ -64,8 +64,11 @@ export function RecordBinaryInput({
   props,
   onChange,
   binaryReads,
+  storedBytes = false,
 }: {
   type: string;
+  /** Editor maintenance transfers exact stored bytes, even for a BYTEA field. */
+  storedBytes?: boolean;
   value: string | null;
   typeValue?: string | null;
   props: Pick<
@@ -75,6 +78,7 @@ export function RecordBinaryInput({
   onChange: (value: string | null, extension: string) => void;
   binaryReads?: BinaryReadTracker;
 }) {
+  const wrapped = type === 'BYTEA' && !storedBytes;
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
   const sequence = useRef(0);
@@ -96,7 +100,7 @@ export function RecordBinaryInput({
     const token = ++sequence.current;
     if (!file || disabled.current) return;
     const point = file.name.lastIndexOf('.');
-    if (type === 'BYTEA' && point < 0) {
+    if (wrapped && point < 0) {
       setError('BYTEAファイルには拡張子が必要です。');
       return;
     }
@@ -106,7 +110,7 @@ export function RecordBinaryInput({
       return;
     }
     const innerLength = Math.ceil(file.size / 3) * 4;
-    const wireLength = type === 'BYTEA' ? Math.ceil(innerLength / 3) * 4 : innerLength;
+    const wireLength = wrapped ? Math.ceil(innerLength / 3) * 4 : innerLength;
     if (wireLength > MAX_WIRE_LENGTH) {
       setError('この項目で扱えるファイルサイズを超えています。');
       return;
@@ -123,7 +127,7 @@ export function RecordBinaryInput({
       if (token !== sequence.current || disabled.current || (ticket && !ticket.valid())) return;
       const encoded = encode(bytes);
       setError('');
-      latestChange.current(type === 'BYTEA' ? btoa(encoded) : encoded, extension);
+      latestChange.current(wrapped ? btoa(encoded) : encoded, extension);
     } catch {
       if (token === sequence.current && !disabled.current && (!ticket || ticket.valid()))
         setError('ファイルを読み取れませんでした。');
@@ -137,10 +141,9 @@ export function RecordBinaryInput({
     if (value === null) return;
     try {
       const stored = decode(value);
-      const bytes =
-        type === 'BYTEA'
-          ? decode(new TextDecoder('utf-8', { fatal: true }).decode(stored))
-          : stored;
+      const bytes = wrapped
+        ? decode(new TextDecoder('utf-8', { fatal: true }).decode(stored))
+        : stored;
       const suffix = typeValue && /^[A-Za-z0-9_-]{1,32}$/.test(typeValue) ? typeValue : 'bin';
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       try {

@@ -11,6 +11,8 @@ import { api, errorMessage, readResponse } from './api';
 import { downloadRuntimeFile } from './runtime-download';
 import { trackedFetch } from './activity';
 import { LiveStatus, ScrollRegion } from './components';
+import { RecordBinaryInput, useBinaryReadTracker } from './RecordBinaryInput';
+import { RecordImageInput } from './RecordImageInput';
 
 const routes = api.api.projects[':id'].maintenance;
 const listTables = (id: string) => routes.tables.$get({ param: { id } }).then(readResponse);
@@ -160,6 +162,8 @@ function MaintenanceRows({
   const [history, setHistory] = useState(false);
   const [exportCharset, setExportCharset] = useState('UTF-8');
   const [exportDialect, setExportDialect] = useState<'quoted' | 'raw'>('quoted');
+  const [excludedExportFields, setExcludedExportFields] = useState<string[]>([]);
+  const binaryReads = useBinaryReadTracker();
   const browseButton = useRef<HTMLButtonElement>(null);
   const draftPanel = useRef<HTMLFieldSetElement>(null);
   const compactPanel = useRef<HTMLParagraphElement>(null);
@@ -233,7 +237,7 @@ function MaintenanceRows({
     setNotice(
       result.reclaimedBytes === null
         ? `${result.changed} 件を確定しました。`
-        : `圧縮しました。解放: ${result.reclaimedBytes} bytes`,
+        : `圧縮しました。${input.operation === 'compact' && input.scope === 'table' ? '再利用可能ページの増加' : '解放'}: ${result.reclaimedBytes} bytes`,
     );
     try {
       await browse(offset, applied);
@@ -243,7 +247,7 @@ function MaintenanceRows({
     }
   }
   function save() {
-    if (!draft) return;
+    if (!draft || binaryReads.isPending()) return;
     if (draft.operation === 'create')
       return commit({
         ...target,
@@ -402,11 +406,38 @@ function MaintenanceRows({
                 ))}
               </select>
             </label>
+            <details>
+              <summary>一覧出力の項目を選択</summary>
+              <p>再取り込みに使うファイルにはすべての主キー項目を含めてください。</p>
+              {data.fields
+                .filter((f) => !f.binary && f.editable)
+                .map((f) => (
+                  <label key={f.id}>
+                    <input
+                      type="checkbox"
+                      checked={!excludedExportFields.includes(f.id)}
+                      onChange={(e) =>
+                        setExcludedExportFields(
+                          e.target.checked
+                            ? excludedExportFields.filter((id) => id !== f.id)
+                            : [...excludedExportFields, f.id],
+                        )
+                      }
+                    />
+                    {name(f)}（{f.id}）
+                  </label>
+                ))}
+            </details>
             {(['xlsx', 'tsv'] as const).map((format) => (
               <button
                 key={format}
                 type="button"
                 className="button secondary"
+                disabled={
+                  !data.fields.some(
+                    (f) => !f.binary && f.editable && !excludedExportFields.includes(f.id),
+                  )
+                }
                 onClick={() =>
                   void run(async () => {
                     await downloadRuntimeFile(
@@ -418,6 +449,14 @@ function MaintenanceRows({
                         charset: format === 'tsv' ? exportCharset : '',
                         dialect: format === 'tsv' ? exportDialect : undefined,
                         headings: ids ? 'id' : 'name',
+                        fields: excludedExportFields.length
+                          ? data.fields
+                              .filter(
+                                (f) =>
+                                  !f.binary && f.editable && !excludedExportFields.includes(f.id),
+                              )
+                              .map((f) => f.id)
+                          : undefined,
                       },
                       undefined,
                       trackedFetch,
@@ -559,31 +598,59 @@ function MaintenanceRows({
               const locked = !f.editable || (f.key && draft.operation !== 'create');
               const useDefault = draft.defaults.includes(f.id);
               const change = (next: string | null) =>
-                setDraft({
-                  ...draft,
-                  defaults: draft.defaults.filter((id) => id !== f.id),
-                  values: { ...draft.values, [f.id]: next },
-                });
+                setDraft(
+                  (current) =>
+                    current && {
+                      ...current,
+                      defaults: current.defaults.filter((id) => id !== f.id),
+                      values: { ...current.values, [f.id]: next },
+                    },
+                );
               return (
                 <div key={f.id}>
                   <label>
                     {name(f)} ({f.type}){' '}
-                    <textarea
-                      aria-label={`入力 ${f.id}`}
-                      rows={1}
-                      placeholder={f.binary ? '格納バイトのBase64' : undefined}
-                      disabled={locked || value === null || useDefault}
-                      value={value ?? ''}
-                      onChange={(e) => change(e.target.value)}
-                    />
+                    {f.imageRows === null && (
+                      <textarea
+                        aria-label={`入力 ${f.id}`}
+                        rows={1}
+                        placeholder={f.binary ? '格納バイトのBase64' : undefined}
+                        disabled={locked || value === null || useDefault || binaryReads.pending}
+                        value={value ?? ''}
+                        onChange={(e) => change(e.target.value)}
+                      />
+                    )}
                   </label>
+                  {f.imageRows !== null && !useDefault && (
+                    <RecordImageInput
+                      projectId={project}
+                      folder={data.imageFolder}
+                      rows={f.imageRows}
+                      value={value}
+                      props={{
+                        'aria-label': `入力 ${f.id}`,
+                        disabled: locked || binaryReads.pending,
+                      }}
+                      onChange={change}
+                    />
+                  )}
+                  {f.binary && !useDefault && (
+                    <RecordBinaryInput
+                      storedBytes
+                      type={f.type}
+                      value={value}
+                      props={{ 'aria-label': `${f.id} 格納バイト`, disabled: locked }}
+                      binaryReads={binaryReads}
+                      onChange={(next) => change(next === null && !f.nullable ? '' : next)}
+                    />
+                  )}
                   {f.nullable && !f.key && (
                     <label>
                       <input
                         type="checkbox"
                         aria-label={`${f.id} をNULLにする`}
                         checked={value === null && !useDefault}
-                        disabled={locked || useDefault}
+                        disabled={locked || useDefault || binaryReads.pending}
                         onChange={(e) => change(e.target.checked ? null : '')}
                       />{' '}
                       NULL
@@ -595,6 +662,7 @@ function MaintenanceRows({
                         type="checkbox"
                         aria-label={`${f.id} をDEFAULTにする`}
                         checked={useDefault}
+                        disabled={binaryReads.pending}
                         onChange={(e) => {
                           if (!e.target.checked) {
                             if (draft.operation === 'create') change(f.nullable ? null : '');
@@ -620,9 +688,10 @@ function MaintenanceRows({
           <button
             className="button primary"
             disabled={
-              draft.operation === 'update' &&
-              !Object.keys(draft.values).length &&
-              !draft.defaults.length
+              binaryReads.pending ||
+              (draft.operation === 'update' &&
+                !Object.keys(draft.values).length &&
+                !draft.defaults.length)
             }
             onClick={() =>
               void run(async () => {
@@ -635,6 +704,7 @@ function MaintenanceRows({
           <button
             className="button secondary"
             onClick={() => {
+              binaryReads.cancel();
               pendingFocus.current = 'return';
               setDraft(undefined);
               setError('');
@@ -692,7 +762,7 @@ function MaintenanceRows({
             <select value={numberField} onChange={(e) => setNumberField(e.target.value)}>
               <option value="">なし（表示順のみ）</option>
               {data.fields
-                .filter((f) => f.key && ['SMALLINT', 'INTEGER', 'BIGINT'].includes(f.type))
+                .filter((f) => f.renumberable)
                 .map((f) => (
                   <option key={f.id} value={f.id}>
                     {name(f)}
@@ -728,6 +798,7 @@ function MaintenanceRows({
                       <th>行番号</th>
                       <th>現在のキー</th>
                       <th>提案キー</th>
+                      {plan.input.numbering && <th>現在値 → 提案値</th>}
                       <th>競合</th>
                     </tr>
                   </thead>
@@ -737,6 +808,11 @@ function MaintenanceRows({
                         <td>{entry.position}</td>
                         <td>{showKey(entry.before)}</td>
                         <td>{showKey(entry.after)}</td>
+                        {entry.numbering && (
+                          <td>
+                            {show(entry.numbering.before)} → {entry.numbering.after}
+                          </td>
+                        )}
                         <td>{entry.conflict ? '既存キーと競合' : '—'}</td>
                       </tr>
                     ))}
@@ -797,7 +873,17 @@ function MaintenanceRows({
           </button>
           {compact && (
             <p ref={compactPanel} tabIndex={-1}>
-              SQLiteでは選択表だけでなく主DB全体を圧縮します（32MiBまで）。論理データは変更しません。{' '}
+              選択表を圧縮すると主DB内に再利用可能なページを作ります。ファイルの縮小には主DB全体を圧縮してください（32MiBまで）。{' '}
+              <button
+                className="button primary"
+                onClick={() =>
+                  void run(() =>
+                    commit({ ...target, operation: 'compact', confirmed: true, scope: 'table' }),
+                  )
+                }
+              >
+                選択表を圧縮
+              </button>{' '}
               <button
                 className="button primary"
                 onClick={() =>
@@ -833,6 +919,16 @@ function MaintenanceRows({
                 {data.history.map((item, i) => (
                   <li key={i}>
                     {item.at} {item.operation}: {showKey(item.before)} → {showKey(item.after)}
+                    {!!item.statements.length && (
+                      <details>
+                        <summary>実行したSQL（値は非表示）</summary>
+                        {item.statements.map((sql, index) => (
+                          <p key={index}>
+                            <code>{sql}</code>
+                          </p>
+                        ))}
+                      </details>
+                    )}
                   </li>
                 ))}
               </ul>

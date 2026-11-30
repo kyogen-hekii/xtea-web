@@ -107,6 +107,30 @@ test('Editor exchange uses applied model types and rolls back earlier updates on
       decodeExchange(new Uint8Array(await filtered.arrayBuffer()), 'Shift_JIS'),
     );
     expect(sorted.map((r) => r[0])).toEqual(['番号', '3', '2', '1']);
+    const projectColumns = (fields: string[]) =>
+      app.request(endpoint(id).replace(/exchange$/, 'export-list'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...options,
+          charset: 'EUC-JP',
+          dialect: 'raw',
+          definitionRevision: 1,
+          headings: 'name',
+          fields,
+          order: [],
+          filter: [],
+          whereText: 'ID < 3',
+          orderText: 'ID DESC',
+        }),
+      });
+    const projected = await projectColumns(['ID', 'COUNT']);
+    expect(projected.status, await projected.clone().text()).toBe(200);
+    expect(decodeExchange(new Uint8Array(await projected.arrayBuffer()), 'EUC-JP')).toMatch(
+      /番号\t[^\r\n]+\r?\n2\t0\r?\n1\t1200/,
+    );
+    expect((await projectColumns(['ID', 'ID'])).status).toBe(422);
+    expect((await projectColumns(['ID', 'NOTE'])).status).toBe(422);
     expect(
       await (
         await app.request(endpoint(other), {

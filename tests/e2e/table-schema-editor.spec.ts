@@ -44,9 +44,18 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   let schema = await openSchema(page);
   const select = () => schema.getByLabel('編集する項目', { exact: true });
   await select().selectOption('2');
-  await schema.getByLabel('データ型', { exact: true }).selectOption('DECIMAL');
-  await schema.getByLabel('桁数', { exact: true }).fill('20');
-  await schema.getByLabel('小数桁数', { exact: true }).fill('2');
+  const declaration = schema.getByLabel(/DB型宣言から変換/);
+  await declaration.fill('NUMBER(20,-2)');
+  await expect(schema.getByText(/未対応の型宣言/)).toBeVisible();
+  await schema.getByLabel('桁数', { exact: true }).fill('0');
+  await declaration.fill(
+    JSON.stringify({ DATA_TYPE: 2, TYPE_NAME: 'NUMBER', COLUMN_SIZE: 20, DECIMAL_DIGITS: 2 }),
+  );
+  await schema
+    .getByRole('button', { name: 'DECIMAL に変換（20,2・制約を維持）', exact: true })
+    .click();
+  await expect(schema.getByLabel('桁数', { exact: true })).toHaveValue('20');
+  await expect(schema.getByLabel('小数桁数', { exact: true })).toHaveValue('2');
   await schema.getByLabel('必須（NULL不可）', { exact: true }).check();
   await schema.getByLabel('更新不可（NoUpdate）', { exact: true }).check();
   await select().selectOption('3');

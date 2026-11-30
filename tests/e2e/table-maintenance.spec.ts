@@ -2,7 +2,7 @@ import { expect, test } from './support/owner-test';
 import { maintenanceFixture } from '../fixtures/table-maintenance';
 import { importedApplyXml } from '../fixtures/application-apply';
 import { newField, type ApplicationDefinition } from '@xtea/model';
-import { pressKey } from './support/settle';
+import { chooseFiles, pressKey } from './support/settle';
 
 const price = '12345678901234567890.0001';
 test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and records only commits', async ({
@@ -11,18 +11,42 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await page.setViewportSize({ width: 390, height: 820 });
   const f = maintenanceFixture('Browser');
   f.table.fields.find((field) => field.id === 'MEMO')!.attributes.Default = "'初期値'";
-  f.table.fields.push({
-    ...newField('BINARY_NOTE', 'Binary note'),
-    type: 'BLOB',
-    size: 0,
-    nullable: true,
-  });
+  f.document.attributes.ImageFileFolder = 'photos';
+  f.table.fields.push(
+    {
+      ...newField('BINARY_NOTE', 'Binary note'),
+      type: 'BYTEA',
+      size: 0,
+      nullable: true,
+    },
+    {
+      ...newField('PICTURE', 'Picture'),
+      type: 'CHAR',
+      size: 30,
+      attributes: { TypeOptions: 'IMAGE' },
+    },
+  );
   const created = await page.request.post('/api/projects', {
     data: { name: 'Editor maintenance rows' },
   });
   expect(created.ok()).toBe(true);
   const { project } = await created.json();
   const base = `/api/projects/${project.id}`;
+  const asset = await page.request.put(base + '/assets', {
+    data: {
+      revision: 0,
+      asset: {
+        path: 'photos/pixel.png',
+        name: 'pixel.png',
+        mime: 'image/png',
+        kind: 'image',
+        metadata: {},
+        base64:
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==',
+      },
+    },
+  });
+  expect(asset.ok(), await asset.text()).toBe(true);
   expect(
     (
       await page.request.put(base + '/application', {
@@ -55,15 +79,26 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByLabel('PRICE をNULLにする').uncheck();
   await panel.getByLabel('入力 PRICE', { exact: true }).fill(price);
   await panel.getByLabel('MEMO をDEFAULTにする').check();
-  await panel.getByLabel('BINARY_NOTE をNULLにする').uncheck();
-  await panel.getByLabel('入力 BINARY_NOTE', { exact: true }).fill('AP8=');
+  await chooseFiles(panel.getByLabel('BINARY_NOTE 格納バイトを選択', { exact: true }), {
+    name: 'stored-bytes.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from([0, 255]),
+  });
+  await expect(panel.getByLabel('入力 BINARY_NOTE', { exact: true })).toHaveValue('AP8=');
+  await panel.getByRole('textbox', { name: '入力 PICTURE', exact: true }).fill('pixel.png');
+  await expect(
+    panel.getByRole('img', { name: '入力 PICTUREのプレビュー', exact: true }),
+  ).toBeVisible();
   expect((await browse()).rows).toHaveLength(0);
   await panel.getByRole('button', { name: '保守をコミット', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('1 件を確定しました。');
   const rows = panel.getByRole('table', { name: '保守データ一覧', exact: true });
   await expect(rows).toContainText(price);
   await expect(rows).toContainText('バイナリあり');
-  expect((await browse()).rows[0].values.BINARY_NOTE).toBe('AP8=');
+  expect((await browse()).rows[0].values).toMatchObject({
+    BINARY_NOTE: 'AP8=',
+    PICTURE: 'pixel.png',
+  });
   await expect(rows).toContainText('初期値');
   await expect(rows).toContainText('9007199254740993');
   await expect(panel.getByRole('button', { name: '保守データを一覧', exact: true })).toBeFocused();
@@ -117,6 +152,8 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await expect(
     panel.getByRole('list', { name: '保守操作ログ', exact: true }).getByRole('listitem'),
   ).toHaveCount(3);
+  await panel.getByText('実行したSQL（値は非表示）', { exact: true }).first().click();
+  await expect(panel.locator('code').filter({ hasText: 'DELETE FROM' })).toBeVisible();
   expect((await browse()).rows).toHaveLength(0);
 });
 
@@ -136,6 +173,9 @@ test('E20 previews sorted ranges and proposed keys on an imported table, then ap
   const state = await (await page.request.get(base + '/application')).json();
   const definition: ApplicationDefinition = state.definition;
   const document = definition.documents.find((d) => d.kind === 'runtime')!;
+  document.tables
+    .find((table) => table.id === 'STOCK')!
+    .fields.push({ ...newField('RANK', 'Rank'), type: 'INTEGER', size: 9 });
   expect(
     (
       await page.request.put(base + '/application', {
@@ -191,9 +231,16 @@ test('E20 previews sorted ranges and proposed keys on an imported table, then ap
   await expect(
     rows.getByRole('row').filter({ has: page.getByRole('cell', { name: '10', exact: true }) }),
   ).toContainText('2.10');
+  await panel.getByLabel('再採番項目', { exact: true }).selectOption('RANK');
+  await panel.getByLabel('開始番号', { exact: true }).fill('100');
+  await verify.click();
+  await expect(preview.getByRole('row').nth(1)).toContainText('NULL → 100');
+  await apply.click();
+  await expect(panel.getByRole('status')).toHaveText('2 件を確定しました。');
+  await expect(rows.getByRole('cell', { name: '100', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: '圧縮を確認', exact: true }).click();
-  await panel.getByRole('button', { name: '主DBを圧縮', exact: true }).click();
-  await expect(panel.getByRole('status')).toContainText('圧縮しました');
+  await panel.getByRole('button', { name: '選択表を圧縮', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('再利用可能ページの増加');
   await expect(
     rows.getByRole('row').filter({ has: page.getByRole('cell', { name: '10', exact: true }) }),
   ).toContainText('2.10');

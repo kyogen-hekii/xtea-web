@@ -60,7 +60,7 @@ test('read-only schema comparison reports distinct differences and offers only p
   try {
     f.db.exec(
       `DROP TABLE ${q(f.name)};
-       CREATE TABLE ${q(f.name)} (ID TEXT NOT NULL PRIMARY KEY, VALUE TEXT, DROP_ME VARCHAR(8), EXTRA VARCHAR(8), BAD VARCHAR(1), DEFAULTED INTEGER DEFAULT 1, FOREIGN KEY(ID) REFERENCES ${q(f.name)}(ID));
+       CREATE TABLE ${q(f.name)} (ID TEXT NOT NULL PRIMARY KEY, VALUE TEXT, DROP_ME VARCHAR(8), EXTRA VARCHAR(8), BAD VARCHAR(1), DEFAULTED INTEGER DEFAULT 1 CHECK (DEFAULTED IN (1, 2)), FOREIGN KEY(ID) REFERENCES ${q(f.name)}(ID));
        INSERT INTO ${q(f.name)} (ID, VALUE, DROP_ME, EXTRA, BAD) VALUES ('X','123','archive','keep','long');
        CREATE INDEX local_expression ON ${q(f.name)}(length(VALUE)) WHERE VALUE IS NOT NULL;`,
     );
@@ -85,9 +85,11 @@ test('read-only schema comparison reports distinct differences and offers only p
         expect.objectContaining({ kind: '索引不足・不一致' }),
         expect.objectContaining({
           kind: '定義外の物理索引',
-          actual: expect.stringMatching(/local_expression.*PARTIAL/),
+          actual: expect.stringMatching(/local_expression.*PARTIAL[\s\S]*WHERE VALUE IS NOT NULL/),
         }),
         expect.objectContaining({ kind: '物理外部キー', actual: expect.stringContaining('ID → ') }),
+        expect.objectContaining({ kind: 'DEFAULT不一致', field: 'DEFAULTED', actual: '1' }),
+        expect.objectContaining({ kind: '物理CHECK制約', actual: 'CHECK (DEFAULTED IN (1, 2))' }),
         expect.objectContaining({ kind: '自動補完不可', field: 'BAD' }),
       ]),
     );
@@ -267,12 +269,19 @@ test('standalone nullable column append previews, rejects stale tokens and prese
   const f = fixture();
   try {
     f.store.applyApplication(f.id, 1, f.spare.id);
-    f.table.fields.push(newField('ADDED', 'Added'));
+    f.table.fields.push(newField('ADDED', 'Added'), {
+      ...newField('FILLED', 'Filled'),
+      nullable: false,
+      attributes: { WebDefault: 'backfill' },
+    });
     f.store.saveApplication(f.id, 1, f.definition);
     const alter = (token?: string) =>
       f.store.createEditorModule(f.id, f.document.id, f.table.id, 2, token, 'alter');
     const preview = alter();
-    expect(preview.differences).toEqual(['追加: ADDED TEXT (NULL)']);
+    expect(preview.differences).toEqual([
+      '追加: ADDED TEXT (NULL)',
+      "追加: FILLED TEXT NOT NULL DEFAULT 'backfill'",
+    ]);
     expect(f.db.prepare(`SELECT * FROM ${q(f.name)}`).get()).not.toHaveProperty('ADDED');
     f.db.exec(`UPDATE ${q(f.name)} SET VALUE='preserved'`);
     expect(() => alter(preview.token)).toThrow('差分確認後');
@@ -280,9 +289,41 @@ test('standalone nullable column append previews, rejects stale tokens and prese
     expect(f.db.prepare(`SELECT * FROM ${q(f.name)}`).get()).toMatchObject({
       VALUE: 'preserved',
       ADDED: null,
+      FILLED: 'backfill',
     });
+    expect(f.store.inspectEditorSchema(f.id, f.document.id, 2).tables[0]?.differences).toEqual([]);
     expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
     expect(() => alter()).toThrow('単独変更');
+  } finally {
+    f.close();
+  }
+});
+
+test('direct physical drop is restricted to inactive managed bindings and preserves a verified checkpoint', () => {
+  const f = fixture();
+  try {
+    const drop = (token?: string) =>
+      f.store.archiveEditorModule(f.id, f.document.id, f.table.id, 1, token, false, 'drop');
+    expect(() => drop()).toThrow('有効な実行定義');
+    f.store.applyApplication(f.id, 1, f.spare.id);
+    const before = drop();
+    expect(before).toMatchObject({ physical: f.name, mode: 'drop', count: 1 });
+    f.db.exec(`UPDATE ${q(f.name)} SET VALUE='new'`);
+    expect(() => drop(before.token)).toThrow('差分確認後');
+    f.db.exec(`CREATE VIEW dependent AS SELECT VALUE FROM ${q(f.name)}`);
+    expect(() => drop()).toThrow('ビュー');
+    f.db.exec('DROP VIEW dependent');
+    drop(drop().token);
+    expect(
+      f.db.prepare(`SELECT 1 FROM main.sqlite_schema WHERE name=?`).get(f.name),
+    ).toBeUndefined();
+    expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
+    expect(f.store.inspectEditorSchema(f.id, f.document.id, 1).tables[0]?.creatable).toBe(true);
+    expect(
+      readdirSync(join(f.root, f.id, 'backups')).some((name) =>
+        name.startsWith('before-module-drop-'),
+      ),
+    ).toBe(true);
   } finally {
     f.close();
   }

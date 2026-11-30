@@ -28,6 +28,7 @@ export type MaintenanceOptions = {
   charset: string;
   dialect?: 'quoted' | 'raw';
   headings?: 'id' | 'name';
+  fields?: string[];
 };
 const fail = (message: string) => new StorageError(message, 422);
 const integers = ['SMALLINT', 'INTEGER', 'BIGINT'];
@@ -91,7 +92,19 @@ function encodeMaintenance(
   options: MaintenanceOptions,
   selection?: Omit<MaintenanceBrowse, 'offset'>,
 ) {
-  const { fields, key, physical, table } = resolveTable(db, options);
+  const { fields: available, key, physical, table } = resolveTable(db, options);
+  const requested = options.fields;
+  if (
+    requested &&
+    (!selection || !requested.length || new Set(requested).size !== requested.length)
+  )
+    throw fail('選択した出力項目を一意に指定してください。');
+  const fields =
+    requested?.map((id) => {
+      const field = available.find((f) => f.id === id);
+      if (!field) throw fail('出力できない項目です: ' + id);
+      return field;
+    }) ?? available;
   const ids = fields.map((f) => f.id);
   const selected = () => {
     if (selection) return maintenanceExportRows(db, selection, ids, exchangeRowLimit);

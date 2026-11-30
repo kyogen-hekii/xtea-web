@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
-import type { MaintenanceCommand, RecordValues } from '@xtea/model';
+import { newField, type MaintenanceCommand, type RecordValues } from '@xtea/model';
 import { ProjectStore } from './index';
 import { physicalTable, quoteIdentifier } from './application-store';
 import { maintenanceFixture } from '../../../tests/fixtures/table-maintenance';
@@ -59,8 +59,28 @@ test('per-field DEFAULT evaluates the physical clause on create and update, sepa
     expect(() => f.command({ ...update, values: {}, defaults: ['MEMO'] })).toThrow('変更');
     f.command({ ...update, revision: second.revision, values: {}, defaults: ['MEMO'] });
     expect(f.browse().rows[0]!.values.MEMO).toBe('初期値');
-    expect(f.browse().history).toHaveLength(3);
+    const history = f.browse().history;
+    expect(history).toHaveLength(3);
+    expect(history[0]?.statements).toEqual([
+      expect.stringMatching(/^UPDATE OR ABORT .* SET "MEMO"=\?.* WHERE/),
+    ]);
+    expect(history[0]?.statements.join('')).not.toContain('初期値');
   }, true));
+
+test('modeled defaults refuse malformed stored values rather than silently padding them', () =>
+  withProject((f) => {
+    f.db.exec(`DROP TABLE ${f.physical}; CREATE TABLE ${f.physical} (
+      GROUP_ID TEXT NOT NULL, SEQ INTEGER NOT NULL, PRICE TEXT DEFAULT '5', MEMO TEXT,
+      UPDCOUNTER INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (GROUP_ID, SEQ)) STRICT;`);
+    const values = { GROUP_ID: 'a', SEQ: '1' };
+    for (const defaults of [[], ['PRICE']])
+      expect(() => f.command({ ...f.target, operation: 'create', values, defaults })).toThrow(
+        'DEFAULTの値',
+      );
+    expect(f.browse()).toMatchObject({ rows: [], history: [] });
+    f.create({ ...values, PRICE: null });
+    expect(f.browse().rows[0]?.values.PRICE).toBeNull();
+  }));
 
 test('maintenance SQL predicates use typed comparisons and refuse statements and subqueries', async () => {
   await withProject(({ store, project, command, target, query, browse }) => {
@@ -294,12 +314,14 @@ test('exact range order, out-of-range refusal, stale previews, conflicts, and ov
         before: { GROUP_ID: 'a', SEQ: '2' },
         after: { GROUP_ID: 'a', SEQ: '1' },
         conflict: false,
+        numbering: { field: 'SEQ', before: '2', after: '1' },
       },
       {
         position: 3,
         before: { GROUP_ID: 'a', SEQ: '1' },
         after: { GROUP_ID: 'a', SEQ: '2' },
         conflict: false,
+        numbering: { field: 'SEQ', before: '1', after: '2' },
       },
     ]);
     expect(() => preview({ ...plan, range: { offset: 1, count: 3 } })).toThrow(/範囲/);
@@ -325,6 +347,70 @@ test('exact range order, out-of-range refusal, stale previews, conflicts, and ov
         .maintenanceBrowse(f.project, { ...f.query, filter: [{ field: 'PRICE', value: '2' }] })
         .rows.map((r) => r.key.SEQ),
     ).toEqual(['1']);
+  }));
+
+test('integer non-key renumber uses in-place updates and rolls back on a late constraint', () =>
+  withProject((f) => {
+    f.table.fields.push({ ...newField('RANK', 'Rank'), type: 'INTEGER', size: 9 });
+    f.store.saveApplication(f.project, 1, f.definition);
+    f.store.applyApplication(f.project, 2, f.document.id);
+    const target = { ...f.target, definitionRevision: 2 };
+    for (const seq of ['1', '2', '3'])
+      f.command({ ...target, operation: 'create', values: { GROUP_ID: 'a', SEQ: seq, RANK: seq } });
+    f.db.exec(`CREATE UNIQUE INDEX unique_rank ON ${f.physical}(RANK)`);
+    const input = {
+      ...f.query,
+      ...target,
+      range: { offset: 0, count: 2 },
+      numbering: { field: 'RANK', start: '4', step: '-1' },
+    };
+    const browse = () => f.store.maintenanceBrowse(f.project, { ...f.query, ...target });
+    const before = browse();
+    const preview = () => f.store.maintenancePreview(f.project, input);
+    const apply = (token: string) => f.command({ ...input, operation: 'renumber', preview: token });
+    expect(preview().entries[0]).toMatchObject({
+      before: { SEQ: '1' },
+      after: { SEQ: '1' },
+      numbering: { before: '1', after: '4' },
+    });
+    expect(() => apply(preview().token)).toThrow(/物理制約/);
+    expect(browse()).toEqual(before);
+    input.numbering.start = '6';
+    expect(apply(preview().token).changed).toBe(2);
+    expect(browse().rows.map(({ key, values }) => [key.SEQ, values.RANK])).toEqual([
+      ['1', '6'],
+      ['2', '5'],
+      ['3', '3'],
+    ]);
+  }));
+
+test('table-local repacking retains rowids, unmanaged indexes and unrelated pages, and refuses a dependent view', () =>
+  withProject((f) => {
+    f.create({ GROUP_ID: 'a', SEQ: '1', MEMO: 'kept' });
+    f.db.exec(`UPDATE ${f.physical} SET rowid=74;
+      CREATE INDEX preserve_index ON ${f.physical}(length(MEMO)) WHERE MEMO IS NOT NULL;
+      CREATE TABLE unrelated (TXT TEXT); INSERT INTO unrelated(rowid, TXT) VALUES (9,'elsewhere');`);
+    const unrelated = () =>
+      f.db.prepare("SELECT rootpage,sql FROM sqlite_schema WHERE name='unrelated'").get();
+    const expected = unrelated();
+    const before = f.browse();
+    const compact = () =>
+      f.command({ ...f.target, operation: 'compact', confirmed: true, scope: 'table' });
+    f.db.exec(`CREATE VIEW watching AS SELECT MEMO FROM ${f.physical}`);
+    expect(compact).toThrow('ビュー');
+    expect(f.browse()).toEqual(before);
+    f.db.exec('DROP VIEW watching');
+    expect(compact().reclaimedBytes).toBeGreaterThanOrEqual(0);
+    expect(unrelated()).toEqual(expected);
+    expect(f.db.prepare('SELECT rowid, TXT FROM unrelated').get()).toMatchObject({
+      rowid: 9,
+      TXT: 'elsewhere',
+    });
+    expect(f.db.prepare(`SELECT rowid FROM ${f.physical}`).get()?.rowid).toBe(74);
+    expect(
+      f.db.prepare("SELECT sql FROM sqlite_schema WHERE name='preserve_index'").get()?.sql,
+    ).toContain('WHERE MEMO IS NOT NULL');
+    expect(f.browse()).toEqual(before);
   }));
 
 test('late alternate constraint failure rolls back deletes, rows, versions and history; compaction preserves logical values', () =>

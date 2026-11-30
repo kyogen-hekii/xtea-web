@@ -8987,6 +8987,11 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Shared SQLite console transaction and resolved-operation authorizer program embedded in a killable subprocess, including archive protection. No original dialog implementation copied."
     },
+    "packages/storage/src/maintenance-compact.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML"],
+      "change": "Guarded SQLite table-local repacking, not Derby engine code."
+    },
     "packages/storage/src/table-maintenance.ts": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],

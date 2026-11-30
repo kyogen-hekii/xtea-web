@@ -3,6 +3,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   autoNumberId,
   primaryKey,
+  recordInput,
   parseSqlPredicate,
   sqlTokenSpans,
   sqliteRuntimeAffinity,
@@ -21,6 +22,7 @@ import { transaction } from './sqlite';
 import { registerQueryFunctions } from './application-sql';
 import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { StorageError } from './errors';
+import { repackMaintenanceTable } from './maintenance-compact';
 
 const pageSize = 20;
 const integer = new Set(['SMALLINT', 'INTEGER', 'BIGINT']);
@@ -300,6 +302,12 @@ export function maintenanceBrowse(db: DatabaseSync, input: MaintenanceBrowse) {
         .map((row) => ({
           at: String(row.at),
           operation: String(row.operation),
+          statements:
+            (
+              JSON.parse(String(row.after_json ?? row.before_json ?? '{}')) as {
+                statements?: string[];
+              }
+            ).statements ?? [],
           before:
             row.before_json == null
               ? null
@@ -310,19 +318,26 @@ export function maintenanceBrowse(db: DatabaseSync, input: MaintenanceBrowse) {
               : (JSON.parse(String(row.after_json)) as { key: RecordValues }).key,
         }));
       return {
-        fields: ctx.visible.map(({ id, name, type, nullable, scale }) => ({
-          id,
-          name,
-          type,
-          nullable,
-          scale,
-          binary: sqlTypeBinary(type),
-          key: ctx.keys.includes(id),
-          editable: ctx.editable.some((f) => f.id === id),
-          hasDefault:
-            !ctx.keys.includes(id) &&
-            ctx.columns.some((c) => c.name === id && c.dflt_value !== null),
-        })),
+        imageFolder: ctx.document.attributes.ImageFileFolder ?? '',
+        fields: ctx.visible.map((field) => {
+          const { id, name, type, nullable, scale } = field;
+          const input = recordInput(field, { source: id, caption: '', options: '', visible: true });
+          return {
+            id,
+            name,
+            type,
+            nullable,
+            scale,
+            binary: sqlTypeBinary(type),
+            imageRows: input.kind === 'image' ? input.rows : null,
+            key: ctx.keys.includes(id),
+            editable: ctx.editable.some((f) => f.id === id),
+            renumberable: canRenumber(ctx, field),
+            hasDefault:
+              !ctx.keys.includes(id) &&
+              ctx.columns.some((c) => c.name === id && c.dflt_value !== null),
+          };
+        }),
         omitted: ctx.table.fields.filter((f) => f.virtual).map((f) => f.id),
         rows: rows.slice(0, pageSize).map((row) => row.offer),
         more: rows.length > pageSize,
@@ -365,6 +380,7 @@ function log(
   operation: string,
   before: RecordValues | null,
   after: RecordValues | null,
+  statements: string[],
 ) {
   ctx.db
     .prepare('INSERT INTO xtea_app_history VALUES (?,?,?,?,?,?,?)')
@@ -374,8 +390,9 @@ function log(
       ctx.table.id,
       'maintenance-' + operation,
       new Date().toISOString(),
-      before && JSON.stringify({ table: ctx.table.id, key: before }),
-      after && JSON.stringify({ table: ctx.table.id, key: after }),
+      before &&
+        JSON.stringify({ table: ctx.table.id, key: before, ...(after ? {} : { statements }) }),
+      after && JSON.stringify({ table: ctx.table.id, key: after, statements }),
     );
 }
 function noTriggers(ctx: Context) {
@@ -403,10 +420,15 @@ function nextCounter(ctx: Context, row: Raw) {
     return invalid('更新カウンターがNULLまたは上限に達しています。');
   return old + 1n;
 }
-function readBack(ctx: Context, key: RecordValues) {
-  const row = find(ctx, key);
-  if (!row) return invalid('確定後の一次キーを照合できません。');
-  return ctx.offer(row);
+function canRenumber(ctx: Context, field: ModelField) {
+  return (
+    integer.has(field.type) &&
+    ctx.editable.includes(field) &&
+    !autoNumberId(field) &&
+    field.attributes.NoUpdate !== 'T' &&
+    ctx.document.attributes.NumberingTable !== ctx.table.id &&
+    !(ctx.keys.includes(field.id) && ctx.table.attributes.DetailRowNumberAuto === 'T')
+  );
 }
 
 function preview(ctx: Context, input: MaintenancePlan, applying = false) {
@@ -416,12 +438,9 @@ function preview(ctx: Context, input: MaintenancePlan, applying = false) {
     invalid('選択範囲が検索結果を超えています。');
   }
   const n = input.numbering;
-  const field =
-    n &&
-    ctx.editable.find((f) => f.id === n.field && ctx.keys.includes(f.id) && integer.has(f.type));
-  if (n && !field) invalid('再採番には整数型の一次キー項目を選択してください。');
-  if (field && (autoNumberId(field) || ctx.document.attributes.NumberingTable === ctx.table.id))
-    invalid('自動採番で管理される一次キーは再採番できません。');
+  const field = n && ctx.editable.find((f) => f.id === n.field && canRenumber(ctx, f));
+  const keyField = field && ctx.keys.includes(field.id);
+  if (n && !field) invalid('再採番には自動採番や更新不可でない整数型項目を選択してください。');
   if (n) {
     noTriggers(ctx);
     noForeignKeys(ctx, true);
@@ -437,18 +456,24 @@ function preview(ctx: Context, input: MaintenancePlan, applying = false) {
   const proposed = new Set<string>();
   const entries = rows.map((row, i) => {
     const { offer } = row;
-    const key =
-      field && n
-        ? { ...offer.key, [field.id]: String(BigInt(n.start) + BigInt(n.step) * BigInt(i)) }
-        : offer.key;
+    const previous = field ? offer.values[field.id]! : null;
+    const number = field && n ? String(BigInt(n.start) + BigInt(n.step) * BigInt(i)) : null;
+    if (field) bound(field, number, keyField || false);
+    const key = keyField && number !== null ? { ...offer.key, [field.id]: number } : offer.key;
     const id = ctx.keyText(key);
-    if (id !== ctx.keyText(offer.key)) nextCounter(ctx, row.raw);
+    if (previous !== number) nextCounter(ctx, row.raw);
     // Identify occupied keys by their actual PK (which can differ from the typed input's collation).
-    const occupied = field && find(ctx, key);
+    const occupied = keyField && find(ctx, key);
     const conflict =
       proposed.has(id) || Boolean(occupied && !selected.has(ctx.keyText(ctx.offer(occupied).key)));
     proposed.add(id);
-    return { position: input.range.offset + i + 1, before: offer.key, after: key, conflict };
+    return {
+      position: input.range.offset + i + 1,
+      before: offer.key,
+      after: key,
+      conflict,
+      numbering: field ? { field: field.id, before: previous, after: number! } : null,
+    };
   });
   const token = digest([
     input.document,
@@ -482,10 +507,28 @@ function renumber(ctx: Context, input: Extract<MaintenanceCommand, { operation: 
   if (input.preview !== plan.token) stale();
   if (plan.entries.some((entry) => entry.conflict)) invalid('再採番先のキーが重複しています。');
   const changed = plan.entries.flatMap((entry, i) =>
-    ctx.keyText(entry.before) === ctx.keyText(entry.after)
-      ? []
-      : [{ entry, raw: plan.rows[i]!.raw }],
+    entry.numbering?.before === entry.numbering?.after ? [] : [{ entry, raw: plan.rows[i]!.raw }],
   );
+  const { field } = input.numbering;
+  if (!ctx.keys.includes(field)) {
+    for (const { entry, raw } of changed) {
+      const { where, params } = condition(ctx, entry.before);
+      const set = [`${q(field)}=?`];
+      const values = [BigInt(entry.numbering!.after)];
+      const counter = nextCounter(ctx, raw);
+      if (counter !== undefined) {
+        set.push(`${q(String(ctx.counter!.name))}=?`);
+        values.push(counter);
+      }
+      const sql = `UPDATE OR ABORT ${ctx.physical} SET ${set.join(',')} WHERE ${where}`;
+      requireOne(ctx.db.prepare(sql).run(...values, ...params).changes);
+      const saved = find(ctx, entry.before);
+      if (!saved || saved[field] !== values[0]) invalid('再採番後の値が確認結果と一致しません。');
+      version(ctx, entry.before);
+      log(ctx, input.operation, entry.before, entry.after, [sql]);
+    }
+    return changed.length;
+  }
   // Snapshot every physical value, including omitted binary values and extensions. All
   // changed old keys are freed together, so overlaps and cycles are safe under the lock.
   for (const { entry } of changed) {
@@ -494,26 +537,48 @@ function renumber(ctx: Context, input: Extract<MaintenanceCommand, { operation: 
   }
   const names = ctx.columns.map((col) => String(col.name));
   for (const { entry, raw } of changed) {
-    const { field } = input.numbering;
     const counter = nextCounter(ctx, raw);
     // Preview has already validated the proposed integer through the field adapter.
     const physicalValues: Raw = { ...raw, [field]: BigInt(entry.after[field]!) };
     if (counter !== undefined) physicalValues[String(ctx.counter!.name)] = counter;
-    requireOne(
-      ctx.db
-        .prepare(
-          `INSERT OR ABORT INTO ${ctx.physical} (${ctx.projection}) VALUES (${names.map(() => '?').join(',')})`,
-        )
-        .run(...names.map((id) => physicalValues[id]!)).changes,
-    );
+    const insert = `INSERT OR ABORT INTO ${ctx.physical} (${ctx.projection}) VALUES (${names.map(() => '?').join(',')})`;
+    requireOne(ctx.db.prepare(insert).run(...names.map((id) => physicalValues[id]!)).changes);
     const saved = find(ctx, entry.after);
     if (!saved || names.some((id) => wire(saved[id]) !== wire(physicalValues[id])))
       invalid('再採番後の値が確認結果と一致しません。');
     version(ctx, entry.before);
     version(ctx, entry.after);
-    log(ctx, input.operation, entry.before, entry.after);
+    log(ctx, input.operation, entry.before, entry.after, [
+      `DELETE FROM ${ctx.physical} WHERE ${condition(ctx, entry.before).where}`,
+      insert,
+    ]);
   }
   return changed.length;
+}
+
+function checkedDefault(field: ModelField, value: SQLOutputValue) {
+  const affinity = sqliteRuntimeAffinity(field.type);
+  if (
+    value !== null &&
+    !(
+      (affinity === 'TEXT' && typeof value === 'string') ||
+      (affinity === 'INTEGER' && typeof value === 'bigint') ||
+      (affinity === 'REAL' && (typeof value === 'number' || typeof value === 'bigint')) ||
+      (affinity === 'BLOB' && value instanceof Uint8Array)
+    )
+  )
+    invalid('DEFAULTの保存形式が項目と一致しません: ' + field.id);
+  const converted = bound(field, wire(value));
+  if (
+    wire(value) !==
+    (converted instanceof Uint8Array
+      ? Buffer.from(converted).toString('base64')
+      : converted == null
+        ? null
+        : String(converted))
+  )
+    invalid('DEFAULTの値をそのまま保存できません: ' + field.id);
+  return converted;
 }
 
 function defaultAssignments(ctx: Context, values: RecordValues, defaults: string[]) {
@@ -528,7 +593,7 @@ function defaultAssignments(ctx: Context, values: RecordValues, defaults: string
     const read = ctx.db.prepare(`SELECT (${expression}) AS value`);
     read.setReadBigInts(true);
     const value = read.get()!.value!;
-    result.set(id, bound(field!, wire(value)));
+    result.set(id, checkedDefault(field!, value));
   }
   return result;
 }
@@ -557,16 +622,19 @@ function editRecord(
       names.push(String(ctx.counter.name));
       params.push(0);
     }
-    requireOne(
-      ctx.db
-        .prepare(
-          `INSERT OR ABORT INTO ${ctx.physical} (${names.map(q).join(',')}) VALUES (${names.map(() => '?').join(',')})`,
-        )
-        .run(...params).changes,
-    );
-    const saved = readBack(ctx, key);
+    const sql = `INSERT OR ABORT INTO ${ctx.physical} (${names.map(q).join(',')}) VALUES (${names.map(() => '?').join(',')})`;
+    requireOne(ctx.db.prepare(sql).run(...params).changes);
+    const raw = find(ctx, key) ?? invalid('確定後の一次キーを照合できません。');
+    for (const field of ctx.editable) {
+      if (
+        !names.includes(field.id) &&
+        ctx.columns.some((col) => col.name === field.id && col.dflt_value != null)
+      )
+        checkedDefault(field, raw[field.id]!);
+    }
+    const saved = ctx.offer(raw);
     version(ctx, saved.key);
-    log(ctx, input.operation, null, saved.key);
+    log(ctx, input.operation, null, saved.key, [sql]);
   } else {
     const raw = find(ctx, input.key) ?? stale();
     const before = ctx.offer(raw);
@@ -574,10 +642,9 @@ function editRecord(
     const { where, params } = condition(ctx, before.key);
     noForeignKeys(ctx, false);
     if (input.operation === 'delete') {
-      requireOne(
-        ctx.db.prepare(`DELETE FROM ${ctx.physical} WHERE ${where}`).run(...params).changes,
-      );
-      log(ctx, input.operation, before.key, null);
+      const sql = `DELETE FROM ${ctx.physical} WHERE ${where}`;
+      requireOne(ctx.db.prepare(sql).run(...params).changes);
+      log(ctx, input.operation, before.key, null, [sql]);
     } else {
       const fields = Object.keys(input.values).map(
         (id) =>
@@ -592,14 +659,9 @@ function editRecord(
         names.push(String(ctx.counter!.name));
         values.push(counter);
       }
-      requireOne(
-        ctx.db
-          .prepare(
-            `UPDATE OR ABORT ${ctx.physical} SET ${names.map((id) => q(id) + '=?').join(',')} WHERE ${where}`,
-          )
-          .run(...values, ...params).changes,
-      );
-      log(ctx, input.operation, before.key, before.key);
+      const sql = `UPDATE OR ABORT ${ctx.physical} SET ${names.map((id) => q(id) + '=?').join(',')} WHERE ${where}`;
+      requireOne(ctx.db.prepare(sql).run(...values, ...params).changes);
+      log(ctx, input.operation, before.key, before.key, [sql]);
     }
     version(ctx, before.key);
   }
@@ -617,8 +679,20 @@ export function maintenanceCommand(db: DatabaseSync, input: MaintenanceCommand) 
       const before = pageCount();
       const size = Number(db.prepare('PRAGMA main.page_size').get()!.page_size);
       if (before * size > 32 * 1024 * 1024) invalid('画面から圧縮できるDBは32MiBまでです。');
-      // SQLite has no table-scoped compaction. VACUUM is itself atomic and must
-      // stay outside a transaction. Only logical values/keys are public here.
+      if (input.scope === 'table') {
+        const reclaimedBytes = transaction(db, () => {
+          const ctx = tableContext(db, input);
+          noForeignKeys(ctx, true);
+          try {
+            return repackMaintenanceTable(db, ctx.name);
+          } catch (error) {
+            if (error instanceof StorageError) throw error;
+            return invalid('選択表の圧縮に失敗しました: ' + String(error));
+          }
+        });
+        return { changed: 0, reclaimedBytes };
+      }
+      // Database-wide VACUUM is atomic and must remain outside a transaction.
       db.exec('VACUUM main');
       return { changed: 0, reclaimedBytes: Math.max(0, before - pageCount()) * size };
     }

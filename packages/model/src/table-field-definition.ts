@@ -37,11 +37,15 @@ export function sqliteFieldTypeAlias(raw: string): string | undefined {
       return 'DECIMAL';
     case 'CHARACTER':
       return 'CHAR';
+    case 'CHARACTER LARGE OBJECT':
+      return 'CLOB';
     case 'CHARACTER VARYING':
     case 'CHAR VARYING':
       return 'VARCHAR';
     case 'BINARY VARYING':
       return 'VARBINARY';
+    case 'BINARY LARGE OBJECT':
+      return 'BLOB';
     case 'FLOAT4':
       return 'REAL';
     case 'FLOAT8':
@@ -62,9 +66,12 @@ export function sqliteFieldTypeConversion(field: Pick<ModelField, 'type' | 'size
     /^([A-Z]+(?: [A-Z]+)*)\s*\(\s*(\d{1,7})(?:\s*,\s*(\d{1,3}))?\s*\)( FOR BIT DATA)?$/.exec(raw);
   if (!declaration) return;
   const source = declaration[1]!;
-  let type = sqliteFieldTypeAlias(source) ?? source;
+  // PostgreSQL reports the fixed-width CHAR family as bpchar. Only accept it
+  // with an explicit length; unqualified bpchar is a different declaration.
+  let type = source === 'BPCHAR' ? 'CHAR' : (sqliteFieldTypeAlias(source) ?? source);
   if (declaration[4]) {
-    if (!['CHAR', 'VARCHAR'].includes(type) || declaration[3] !== undefined) return;
+    if (source === 'BPCHAR' || !['CHAR', 'VARCHAR'].includes(type) || declaration[3] !== undefined)
+      return;
     type += declaration[4];
   } else if (source === 'NUMBER') {
     // Only the explicit bounded, nonnegative-scale Oracle decimal shape.
@@ -77,6 +84,7 @@ export function sqliteFieldTypeConversion(field: Pick<ModelField, 'type' | 'size
     (![
       'CHAR',
       'VARCHAR',
+      'CLOB',
       'BINARY',
       'VARBINARY',
       'CHAR FOR BIT DATA',
@@ -97,6 +105,59 @@ export function sqliteFieldTypeConversion(field: Pick<ModelField, 'type' | 'size
   )
     return;
   return { type, size, scale };
+}
+
+/** Offline JDBC DatabaseMetaData.getColumns profile. Confirm the standardized
+ * type code and declaration agree; never treat COLUMN_SIZE as a byte count for
+ * text or as decimal precision for approximate-number types. */
+export function sqliteJdbcFieldConversion(raw: string, field: Pick<ModelField, 'size' | 'scale'>) {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  const { DATA_TYPE, TYPE_NAME, COLUMN_SIZE, DECIMAL_DIGITS, ...extra } = data as Record<
+    string,
+    unknown
+  >;
+  if (
+    Object.keys(extra).length ||
+    typeof TYPE_NAME !== 'string' ||
+    typeof COLUMN_SIZE !== 'number' ||
+    !Number.isSafeInteger(COLUMN_SIZE) ||
+    COLUMN_SIZE < 1 ||
+    COLUMN_SIZE > 1_000_000
+  )
+    return;
+  const name = TYPE_NAME.trim().toUpperCase().replace(/\s+/g, ' ');
+  const alias = sqliteFieldTypeAlias(name) ?? name;
+  let type: string;
+  if (DATA_TYPE === 2 || DATA_TYPE === 3) {
+    if (
+      typeof DECIMAL_DIGITS !== 'number' ||
+      !Number.isSafeInteger(DECIMAL_DIGITS) ||
+      DECIMAL_DIGITS < 0 ||
+      (alias !== (DATA_TYPE === 2 ? 'NUMERIC' : 'DECIMAL') && name !== 'NUMBER')
+    )
+      return;
+    return sqliteFieldTypeConversion({
+      ...field,
+      type: `${name}(${COLUMN_SIZE},${DECIMAL_DIGITS})`,
+    });
+  }
+  if (DECIMAL_DIGITS != null && DECIMAL_DIGITS !== 0) return;
+  if (DATA_TYPE === 1 && (alias === 'CHAR' || name === 'BPCHAR')) type = `${name}(${COLUMN_SIZE})`;
+  else if (DATA_TYPE === 12 && alias === 'VARCHAR') type = `VARCHAR(${COLUMN_SIZE})`;
+  else if (DATA_TYPE === 2005 && alias === 'CLOB') type = `CLOB(${COLUMN_SIZE})`;
+  else if (DATA_TYPE === -2 && name === 'CHAR FOR BIT DATA')
+    type = `CHAR(${COLUMN_SIZE}) FOR BIT DATA`;
+  else if (DATA_TYPE === -3 && name === 'VARCHAR FOR BIT DATA')
+    type = `VARCHAR(${COLUMN_SIZE}) FOR BIT DATA`;
+  else if (DATA_TYPE === -3 && alias === 'VARBINARY') type = `VARBINARY(${COLUMN_SIZE})`;
+  else return;
+  return sqliteFieldTypeConversion({ ...field, type });
 }
 
 export const tableFieldOptionFlags = [

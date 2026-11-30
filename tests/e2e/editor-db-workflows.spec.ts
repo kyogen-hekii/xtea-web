@@ -65,13 +65,21 @@ test('authors an empty definition, exports the active revision and compares and 
         .prepare('SELECT physical FROM xtea_table_bindings WHERE document=? AND table_id=?')
         .get(activeDocument, 'TABLE_1')?.physical,
     );
-    db.exec(`ALTER TABLE "${physical.replaceAll('"', '""')}" ADD COLUMN Extra TEXT`);
+    const quoted = '"' + physical.replaceAll('"', '""') + '"';
+    db.exec(`ALTER TABLE ${quoted} ADD COLUMN Extra TEXT CHECK (length(Extra) <= 10);
+      CREATE INDEX local_extra ON ${quoted}(length(Extra)) WHERE Extra IS NOT NULL`);
   } finally {
     db.close();
   }
   await page.getByRole('button', exact('DB構造を照合')).click();
   const comparison = page.getByRole('dialog', exact('保存版とSQLiteの照合'));
   await expect(comparison.getByText(/定義外の物理項目 Extra/)).toBeVisible();
+  await expect(
+    comparison.getByText(/物理CHECK制約.*CHECK \(length\(Extra\) <= 10\)/),
+  ).toBeVisible();
+  await expect(
+    comparison.getByText(/CREATE INDEX local_extra.*WHERE Extra IS NOT NULL/),
+  ).toBeVisible();
   await comparison.getByRole('checkbox', { name: /TABLE_1\.Extra を補完/ }).check();
   await comparison.getByRole('button', exact('選んだ物理項目を下書きに補完')).click();
   await expect(page.getByText('未保存の変更あり', { exact: true })).toBeVisible();
@@ -221,7 +229,11 @@ test('previews and cancels module removal, then archives only an inactive SQLite
       documents: [{ id: archived.id, tables: [{ id: table.id }] }, { id: current.id }],
     },
   });
-  state.definition.documents[0].tables[0].fields.push(newField('EXTRA_NOTE', 'New note'));
+  state.definition.documents[0].tables[0].fields.push({
+    ...newField('EXTRA_NOTE', 'New note'),
+    nullable: false,
+    attributes: { WebDefault: 'backfill' },
+  });
   const savedAppend = await page.request.put(base + '/application', {
     data: { revision: 1, definition: state.definition },
   });
@@ -232,12 +244,17 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   const alter = comparison.getByRole('button', exact('モジュール単独変更を確認: MODULE'));
   await alter.click();
   await expect(comparison.getByRole('region', { name: 'モジュール変更の差分' })).toContainText(
-    'EXTRA_NOTE',
+    "EXTRA_NOTE TEXT NOT NULL DEFAULT 'backfill'",
   );
   await comparison.getByRole('button', exact('変更を取消')).click();
   await alter.click();
   await comparison.getByRole('button', exact('バックアップしてモジュール変更')).click();
   await expect(comparison.getByRole('status')).toContainText('MODULE のモジュールを変更しました');
   await expect(comparison.getByText(/DB項目不足 EXTRA_NOTE/)).toHaveCount(0);
+  await comparison.getByRole('button', exact('モジュール物理削除を確認: MODULE')).click();
+  const drop = comparison.getByRole('region', { name: 'モジュール除去の差分' });
+  await expect(drop).toContainText(/物理表 .*全 \d+ 行を削除/);
+  await drop.getByRole('button', exact('バックアップしてモジュール物理削除')).click();
+  await expect(comparison.getByRole('status')).toContainText('MODULE の物理表を削除');
   await settled(page);
 });

@@ -10,6 +10,7 @@ import {
   recordInput,
   setTableFieldOption,
   sqliteFieldTypeConversion,
+  sqliteJdbcFieldConversion,
   tableFieldOptionArguments,
   tableFieldOptionFlags,
   tableFieldOptionsBalanced,
@@ -28,6 +29,7 @@ export function TableSchemaEditor({
   onChange: (table: ModelTable) => void;
 }) {
   const [selected, setSelected] = useState(0);
+  const [declaration, setDeclaration] = useState({ owner: '', type: '' });
   const index = selected < table.fields.length ? selected : 0;
   const field = table.fields[index];
   const attrs = field?.attributes;
@@ -45,9 +47,13 @@ export function TableSchemaEditor({
         ...tableFieldOptionWarnings(table, field),
       ].filter(Boolean)
     : [];
+  const owner = JSON.stringify([table.id, field?.id]);
+  const declarationText = declaration.owner === owner ? declaration.type : '';
   const mappedType =
-    field && !field.domainId && applicationTypeProblem(field)
-      ? sqliteFieldTypeConversion(field)
+    field && !field.domainId && (declarationText || applicationTypeProblem(field))
+      ? declarationText.trimStart().startsWith('{')
+        ? sqliteJdbcFieldConversion(declarationText, field)
+        : sqliteFieldTypeConversion({ ...field, type: declarationText || field.type })
       : undefined;
   const companions = field ? byteaTypeFields(table, field) : [];
   const isKey = field !== undefined && primaryKey(table).includes(field.id);
@@ -130,11 +136,29 @@ export function TableSchemaEditor({
               ))}
             </select>
           </label>
+          {!field.domainId && (
+            <label>
+              DB型宣言から変換（任意）
+              <input
+                maxLength={512}
+                value={declarationText}
+                placeholder="DECIMAL(24,4)"
+                onChange={(event) => setDeclaration({ owner, type: event.target.value })}
+              />
+              <small>JDBCのJSONも可: DATA_TYPE, TYPE_NAME, COLUMN_SIZE, DECIMAL_DIGITS</small>
+            </label>
+          )}
+          {declarationText && !mappedType && (
+            <p className="field-error">未対応の型宣言、または定義済みの桁数と一致しません。</p>
+          )}
           {mappedType && (
             <button
               type="button"
               className="button secondary small"
-              onClick={() => replace(fieldWithDefinitionDimensions(field, mappedType))}
+              onClick={() => {
+                replace(fieldWithDefinitionDimensions(field, mappedType));
+                setDeclaration({ owner, type: '' });
+              }}
             >
               {mappedType.type} に変換（
               {mappedType.size === undefined

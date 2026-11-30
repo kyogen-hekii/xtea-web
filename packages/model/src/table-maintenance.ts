@@ -59,7 +59,11 @@ export const maintenanceCommandSchema = z.discriminatedUnion('operation', [
     numbering: maintenancePlanSchema.shape.numbering.unwrap(),
     preview: token,
   }),
-  maintenanceTargetSchema.extend({ operation: z.literal('compact'), confirmed: z.literal(true) }),
+  maintenanceTargetSchema.extend({
+    operation: z.literal('compact'),
+    confirmed: z.literal(true),
+    scope: z.enum(['table', 'database']).optional(),
+  }),
 ]);
 export type MaintenanceTarget = z.infer<typeof maintenanceTargetSchema>;
 export type MaintenanceBrowse = z.infer<typeof maintenanceBrowseSchema>;

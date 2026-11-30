@@ -11,6 +11,7 @@ import {
   newField,
   primaryKey,
   sqliteRuntimeAffinity,
+  sqlTokenSpans,
   type ApplicationDefinition,
   type ModelDocument,
   type ModelTable,
@@ -21,7 +22,13 @@ import {
   hasTable,
   quoteIdentifier as q,
 } from './application-store';
-import { applicationPlanToken, createIndependentModule } from './application-migration';
+import {
+  applicationPlanToken,
+  createIndependentModule,
+  defaultMatches,
+  defaultSQL,
+} from './application-migration';
+import { readSqlContext } from './sql-compatibility-context';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
 import { backupCheckpointSync, transaction } from './sqlite';
 import { ensureSubDb } from './subdb';
@@ -216,6 +223,20 @@ function inspectTable(
         .all()
         .filter((column) => column.key);
     const pkIndex = indexes.find((index) => index.origin === 'pk');
+    const pkParts = pkIndex ? indexColumns(String(pkIndex.name)) : [];
+    const unusualPk = pkParts.some((item) => item.desc || item.coll !== 'BINARY');
+    const catalogSQL = (name: string, type: 'table' | 'index') =>
+      db
+        .prepare(`SELECT sql FROM ${q(schema)}.sqlite_schema WHERE name=? AND type=?`)
+        .get(name, type)?.sql;
+    if (unusualPk)
+      differences.push({
+        kind: '主キーの照合順序・方向',
+        expected: 'ASC BINARY',
+        actual: pkParts
+          .map((part) => `${part.name} ${part.desc ? 'DESC' : 'ASC'} ${part.coll}`)
+          .join('; '),
+      });
     const notNull = (column: Column) =>
       Boolean(column.notnull) ||
       (key.length === 1 &&
@@ -240,8 +261,7 @@ function inspectTable(
       table.keys.filter((item) => item.type === 'PK').length <= 1 &&
       (!expectedKey.length ||
         JSON.stringify([...logicalKey].sort()) === JSON.stringify([...expectedKey].sort())) &&
-      (!pkIndex ||
-        indexColumns(String(pkIndex.name)).every((item) => !item.desc && item.coll === 'BINARY')) &&
+      !unusualPk &&
       key.every((name) => columns.some((column) => column.name === name && notNull(column))) &&
       !table.attributes.DetailRowNumberAuto?.includes('T') &&
       !table.scripts.length &&
@@ -263,8 +283,9 @@ function inspectTable(
         name,
         wanted.type === 'XK' && wanted.components?.[index]?.ascDesc === 'D',
       ]);
-      const matching = indexes.filter(
+      const matching = indexes.find(
         (index) =>
+          !matchedIndexes.has(String(index.name)) &&
           !index.partial &&
           index.origin !== 'pk' &&
           Boolean(index.unique) === (wanted.type === 'SK') &&
@@ -276,8 +297,8 @@ function inspectTable(
             ]),
           ) === JSON.stringify(shape.map(([name, descending]) => [name, descending, 'BINARY'])),
       );
-      matching.forEach((index) => matchedIndexes.add(String(index.name)));
-      if (!matching.length)
+      if (matching) matchedIndexes.add(String(matching.name));
+      else
         differences.push({
           kind: '索引不足・不一致',
           expected:
@@ -291,13 +312,50 @@ function inspectTable(
       const parts = indexColumns(name).map((column) =>
         `${column.name ?? '（式）'} ${column.desc ? 'DESC' : 'ASC'} ${column.coll ?? ''}`.trim(),
       );
+      const sql = catalogSQL(name, 'index');
       differences.push({
         kind: '定義外の物理索引',
         expected: '保持（自動補正なし）',
-        actual: `${name} (${parts.join('; ')})${index.unique ? ' UNIQUE' : ''}${index.partial ? ' PARTIAL' : ''}`,
+        actual: `${name} (${parts.join('; ')})${index.unique ? ' UNIQUE' : ''}${index.partial ? ' PARTIAL' : ''}${index.origin === 'u' ? ' (UNIQUE制約)' : ''}${typeof sql === 'string' ? '\n' + sql : ''}`,
       });
     }
     if (!view) {
+      const ddl = catalogSQL(physical, 'table');
+      if (typeof ddl === 'string') {
+        try {
+          const tokens = sqlTokenSpans(ddl);
+          let level = 0;
+          for (const [i, token] of tokens.entries()) {
+            if (token.text === '(') level++;
+            if (token.text === ')') level--;
+            if (level !== 1 || token.text.toUpperCase() !== 'CHECK' || tokens[i + 1]?.text !== '(')
+              continue;
+            let depth = 0;
+            for (const end of tokens.slice(i + 1)) {
+              if (end.text === '(') depth++;
+              if (end.text !== ')' || --depth !== 0) continue;
+              differences.push({
+                kind: '物理CHECK制約',
+                expected: '保持（自動補正なし）',
+                actual: ddl.slice(token.start, end.end),
+              });
+              break;
+            }
+          }
+          if (
+            tokens.some(({ text }) =>
+              ['DEFERRABLE', 'CONFLICT', 'AUTOINCREMENT'].includes(text.toUpperCase()),
+            )
+          )
+            differences.push({
+              kind: '物理DDLオプション',
+              expected: '保持（自動補正なし）',
+              actual: ddl,
+            });
+        } catch {
+          differences.push({ kind: '物理DDL未解析', expected: '自動補正なし', actual: ddl });
+        }
+      }
       const fk = db.prepare(`PRAGMA ${q(schema)}.foreign_key_list(${q(physical)})`).all();
       const groups = new Map<SQLOutputValue, typeof fk>();
       for (const part of fk) groups.set(part.id!, [...(groups.get(part.id!) ?? []), part]);
@@ -336,6 +394,31 @@ function inspectTable(
           expected: !field.nullable || expectedKey.includes(field.id) ? '必須' : 'NULL可',
           actual: nullable ? 'NULL可' : '必須',
         });
+      if (!view) {
+        try {
+          const context = readSqlContext(db).context;
+          const wanted = defaultSQL(field, context);
+          const actualDefault = column.dflt_value;
+          if (
+            actualDefault == null
+              ? wanted !== undefined
+              : wanted === undefined || !defaultMatches(field, String(actualDefault), context)
+          )
+            differences.push({
+              kind: 'DEFAULT不一致',
+              field: field.id,
+              expected: wanted ?? '（なし）',
+              actual: String(actualDefault ?? '（なし）'),
+            });
+        } catch (error) {
+          differences.push({
+            kind: 'DEFAULT比較不可',
+            field: field.id,
+            expected: field.attributes.Default ?? field.attributes.WebDefault ?? '',
+            actual: String(error),
+          });
+        }
+      }
       if (
         !(wrongType || wrongSize || wrongNull) ||
         view ||
@@ -455,7 +538,12 @@ export function inspectEditorSchema(
   return {
     revision,
     tables: document.tables.map((table) => inspectTable(db, document, table, initial, directory)),
-    archives: editorArchives(db, documentId),
+    archives: editorArchives(db, documentId).map((row) => ({
+      ...row,
+      restorable:
+        document.tables.some((table) => table.id === row.tableId && !table.attributes.DB) &&
+        !mainBinding(db, documentId, row.tableId),
+    })),
   };
 }
 
@@ -542,8 +630,7 @@ export function createEditorModule(
         added.some(
           (field) =>
             field.virtual ||
-            !field.nullable ||
-            field.attributes.Default ||
+            field.id === (after.attributes.UpdateCounter || 'UPDCOUNTER') ||
             applicationTypeProblem(field) ||
             extensions.some(
               (item) => sqliteIdentifierKey(String(item.name)) === sqliteIdentifierKey(field.id),
@@ -561,22 +648,45 @@ export function createEditorModule(
           )
       )
         throw new StorageError(
-          '単独変更では、既存定義を変更せずNULL可・既定値なしの物理項目だけを末尾に追加できます。',
+          '単独変更では、既存定義を変更せず物理項目だけを末尾に追加できます。',
           422,
         );
+      const statements = added.map((field) => {
+        const value = defaultSQL(field, readSqlContext(db).context);
+        // SQLite ADD COLUMN does not backfill a volatile or expression default.
+        if (
+          (!field.nullable && (value === undefined || value === 'NULL')) ||
+          (value !== undefined &&
+            !/^(?:NULL|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|'(?:[^']|'')*'|X'[0-9a-f]*')$/i.test(
+              value,
+            ))
+        )
+          throw new StorageError(
+            '単独追加には定数DEFAULTが必要です（必須列ではNULL以外）: ' + field.id,
+            422,
+          );
+        const shape = sqliteRuntimeAffinity(field.type) + (field.nullable ? '' : ' NOT NULL');
+        return {
+          sql: `ALTER TABLE main.${q(before.physical)} ADD COLUMN ${q(field.id)} ${shape}${value === undefined ? '' : ' DEFAULT ' + value}`,
+          difference: `追加: ${field.id} ${shape}${value === undefined ? ' (NULL)' : ' DEFAULT ' + value}`,
+        };
+      });
       const scope = JSON.stringify([documentId, tableId, 'editor-append-columns']);
       const token = applicationPlanToken(db, revision, scope);
-      const differences = added.map(
-        (field) => `追加: ${field.id} ${sqliteRuntimeAffinity(field.type)} (NULL)`,
-      );
+      const differences = statements.map((entry) => entry.difference);
+      if (expected !== undefined && expected !== token)
+        throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
+      db.exec('SAVEPOINT editor_append_preview');
+      try {
+        for (const entry of statements) db.exec(entry.sql);
+      } catch (error) {
+        throw new StorageError('単独追加を検証できません: ' + String(error), 422);
+      } finally {
+        db.exec('ROLLBACK TO editor_append_preview; RELEASE editor_append_preview');
+      }
       if (expected !== undefined) {
-        if (expected !== token)
-          throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
         checkpoint(db, directory, revision, scope, token, 'alter');
-        for (const field of added)
-          db.exec(
-            `ALTER TABLE main.${q(before.physical)} ADD COLUMN ${q(field.id)} ${sqliteRuntimeAffinity(field.type)}`,
-          );
+        for (const entry of statements) db.exec(entry.sql);
         db.prepare(
           'UPDATE xtea_table_bindings SET definition=? WHERE document=? AND table_id=?',
         ).run(JSON.stringify(after), documentId, tableId);
@@ -634,6 +744,38 @@ function editorArchives(db: DatabaseSync, document: string) {
     .all(document) as { id: string; tableId: string; physical: string; revision: number }[];
 }
 
+function assertEditorDrop(db: DatabaseSync, physical: string, archiveId = '') {
+  if (
+    !/^app_[a-f0-9]{24}$/.test(physical) ||
+    !db
+      .prepare(
+        `SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table' AND strict=1`,
+      )
+      .get(physical)
+  )
+    throw new StorageError('Webで作成した管理表のみ物理削除できます。', 422);
+  // Conservatively keep all unmanaged views/triggers; never cascade DROP.
+  if (
+    db.prepare(`SELECT 1 FROM main.sqlite_schema WHERE type IN ('view','trigger') LIMIT 1`).get() ||
+    db
+      .prepare(`SELECT 1 FROM pragma_table_list t JOIN pragma_foreign_key_list(t.name,'main') f
+      WHERE t.schema='main' AND t.type='table' AND (f."table"=? COLLATE NOCASE OR t.name=?) LIMIT 1`)
+      .get(physical, physical) ||
+    (hasTable(db, 'xtea_schema_archives') &&
+      db
+        .prepare('SELECT 1 FROM xtea_schema_archives WHERE physical=? COLLATE NOCASE AND id<>?')
+        .get(physical, archiveId))
+  )
+    throw new StorageError(
+      'ビュー・トリガー・外部キーまたは別の退避があるDBではこの表を削除できません。',
+      422,
+    );
+}
+
+function editorRowCount(db: DatabaseSync, physical: string) {
+  return Number(db.prepare(`SELECT count(*) AS rows FROM main.${q(physical)}`).get()!.rows);
+}
+
 /** Operate only on a previously archived local physical table. Never publish a Driver revision. */
 export function changeEditorArchive(
   db: DatabaseSync,
@@ -673,33 +815,10 @@ export function changeEditorArchive(
         mainBinding(db, documentId, row.tableId)
       )
         throw new StorageError('復元には未割当の主DB定義と停止済みのDriverが必要です。', 422);
-    } else {
-      if (!/^app_[a-f0-9]{24}$/.test(row.physical))
-        throw new StorageError('Webで作成した退避表のみ物理削除できます。', 422);
-      // No dependency inference for unmanaged views/triggers; conservatively keep
-      // even unrelated ones. This also rules out trigger/cascade effects on DROP.
-      if (
-        db
-          .prepare(`SELECT 1 FROM main.sqlite_schema WHERE type IN ('view','trigger') LIMIT 1`)
-          .get() ||
-        db
-          .prepare(`SELECT 1 FROM pragma_table_list t JOIN pragma_foreign_key_list(t.name,'main') f
-            WHERE t.schema='main' AND t.type='table' AND (f."table"=? COLLATE NOCASE OR t.name=?) LIMIT 1`)
-          .get(row.physical, row.physical) ||
-        db
-          .prepare('SELECT 1 FROM xtea_schema_archives WHERE physical=? COLLATE NOCASE AND id<>?')
-          .get(row.physical, archive)
-      )
-        throw new StorageError(
-          'ビュー・トリガー・外部キーまたは別の退避があるDBではこの表を削除できません。',
-          422,
-        );
-    }
+    } else assertEditorDrop(db, row.physical, archive);
     const scope = JSON.stringify([documentId, archive, action]);
     const token = applicationPlanToken(db, revision, scope);
-    const count = Number(
-      db.prepare(`SELECT count(*) AS rows FROM main.${q(row.physical)}`).get()!.rows,
-    );
+    const count = editorRowCount(db, row.physical);
     if (expected !== undefined) {
       if (expected !== token)
         throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
@@ -729,6 +848,7 @@ export function archiveEditorModule(
   expected: string | undefined,
   allowDeactivate: boolean,
   assertNoDriver: () => void,
+  mode: 'archive' | 'drop' = 'archive',
 ) {
   return transaction(db, () => {
     const { state, document } = target(db, initial, documentId, revision);
@@ -745,30 +865,46 @@ export function archiveEditorModule(
       !hasTable(db, binding.physical)
     )
       throw new StorageError('退避できる既存のメインDBモジュールがありません。', 422);
-    const scope = JSON.stringify([documentId, tableId, 'editor-archive']);
+    if (mode === 'drop') {
+      if (deactivates) throw new StorageError('有効な実行定義の管理表は直接削除できません。', 422);
+      if (
+        db
+          .prepare(
+            `SELECT 1 FROM xtea_table_bindings WHERE physical=? COLLATE NOCASE AND NOT(document=? AND table_id=?)`,
+          )
+          .get(binding.physical, documentId, tableId)
+      )
+        throw new StorageError('別のモジュールに割り当てられている物理表は削除できません。', 422);
+      assertEditorDrop(db, binding.physical);
+    }
+    const scope = JSON.stringify([documentId, tableId, 'editor-' + mode]);
     const token = applicationPlanToken(db, revision, scope);
+    const count = mode === 'drop' ? editorRowCount(db, binding.physical) : null;
     if (expected !== undefined) {
       if (expected !== token)
         throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
       if (deactivates) assertNoDriver();
-      checkpoint(db, directory, revision, scope, token, 'archive');
-      db.exec(
-        'CREATE TABLE IF NOT EXISTS xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, table_id TEXT NOT NULL, revision INTEGER NOT NULL, physical TEXT NOT NULL, definition TEXT NOT NULL) STRICT',
-      );
-      db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
-        randomUUID(),
-        documentId,
-        tableId,
-        revision,
-        binding.physical,
-        binding.definition,
-      );
+      checkpoint(db, directory, revision, scope, token, mode);
+      if (mode === 'drop') db.exec(`DROP TABLE main.${q(binding.physical)}`);
+      else {
+        db.exec(
+          'CREATE TABLE IF NOT EXISTS xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, table_id TEXT NOT NULL, revision INTEGER NOT NULL, physical TEXT NOT NULL, definition TEXT NOT NULL) STRICT',
+        );
+        db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
+          randomUUID(),
+          documentId,
+          tableId,
+          revision,
+          binding.physical,
+          binding.definition,
+        );
+      }
       db.prepare('DELETE FROM xtea_table_bindings WHERE document=? AND table_id=?').run(
         documentId,
         tableId,
       );
       if (deactivates) db.exec('UPDATE xtea_application SET active=NULL, document=NULL WHERE id=1');
     }
-    return { token, physical: binding.physical, table: tableId, deactivates };
+    return { token, physical: binding.physical, table: tableId, deactivates, mode, count };
   });
 }

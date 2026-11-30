@@ -1414,9 +1414,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     })
     .post(
       '/api/projects/:id/maintenance/export-list',
-      jsonBody(maintenanceSelectionSchema.extend(exchangeOptions.shape)),
+      jsonBody(
+        maintenanceSelectionSchema.extend({
+          ...exchangeOptions.shape,
+          fields: z.array(z.string().min(1).max(256)).min(1).max(256).optional(),
+        }),
+      ),
       (c) => {
-        const { format, charset, dialect, headings, ...selection } = c.req.valid('json');
+        const { format, charset, dialect, headings, fields, ...selection } = c.req.valid('json');
         const bytes = store.exportMaintenance(
           c.req.param('id'),
           {
@@ -1426,6 +1431,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             charset,
             dialect,
             headings,
+            fields,
           },
           selection,
         );
@@ -1717,11 +1723,12 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
               .regex(/^[0-9a-f]{64}$/)
               .optional(),
             deactivate: z.boolean().optional(),
+            mode: z.enum(['archive', 'drop']).optional(),
           })
           .strict(),
       ),
       (c) => {
-        const { documentId, table, revision, token, deactivate } = c.req.valid('json');
+        const { documentId, table, revision, token, deactivate, mode } = c.req.valid('json');
         c.header('Cache-Control', 'no-store');
         return c.json(
           store.archiveEditorModule(
@@ -1731,6 +1738,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             revision,
             token,
             deactivate,
+            mode,
           ),
         );
       },

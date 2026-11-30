@@ -10,8 +10,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARCHAR FOR BIT DATA']) {
-  test(`${type} upload, cancelled picker, empty bytes, download and clear use the S03 envelope`, async () => {
+for (const [type, storedBytes] of [
+  ['BYTEA', false],
+  ['BYTEA', true],
+  ['BINARY', false],
+  ['BLOB', false],
+  ['VARCHAR FOR BIT DATA', false],
+] as const) {
+  test(`${type} (stored bytes: ${storedBytes}) uploads, downloads and clears without conflating NULL and empty bytes`, async () => {
     const onChange = vi.fn();
     const create = vi.fn((_blob: Blob) => 'blob:binary');
     const revoke = vi.fn();
@@ -26,6 +32,7 @@ for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARCHAR FOR BIT DATA']) {
     const control = (value: string | null, disabled = false) => (
       <RecordBinaryInput
         type={type}
+        storedBytes={storedBytes}
         value={value}
         typeValue="dat"
         props={{ 'aria-label': 'Payload', disabled }}
@@ -42,7 +49,7 @@ for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARCHAR FOR BIT DATA']) {
       Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer });
       fireEvent.change(chooser, { target: { files: [file] } });
       const encoded = btoa(String.fromCharCode(...bytes));
-      const wire = type === 'BYTEA' ? btoa(encoded) : encoded;
+      const wire = type === 'BYTEA' && !storedBytes ? btoa(encoded) : encoded;
       await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(wire, 'dat'));
       view.rerender(control(wire));
       fireEvent.click(view.getByLabelText('Payloadをダウンロード'));
