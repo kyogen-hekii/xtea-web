@@ -1,0 +1,150 @@
+import { optionTokens, type ModelField, type ModelTable } from './application';
+import { dataTypeProblem, losslessDataTypes } from './legacy-data';
+import { recordInput } from './record-controls';
+
+const extendedTypes = [
+  'REAL',
+  'DOUBLE',
+  'TIMETZ',
+  'TIMESTAMPTZ',
+  'CLOB',
+  'BYTEA',
+  'BINARY',
+  'VARBINARY',
+] as const;
+export const applicationFieldTypes = [...losslessDataTypes, ...extendedTypes];
+
+/** Same definition shape check in the editor, migration and value adapter. */
+export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' | 'scale'>) {
+  if (
+    !Number.isSafeInteger(field.size) ||
+    field.size < 0 ||
+    !Number.isSafeInteger(field.scale) ||
+    field.scale < 0
+  )
+    return '桁数定義が不正です。';
+  return (extendedTypes as readonly string[]).includes(field.type) ? null : dataTypeProblem(field);
+}
+
+export const tableFieldOptionFlags = [
+  'VIRTUAL',
+  'IMAGE',
+  'URL',
+  'YMONTH',
+  'MSEQ',
+  'FYEAR',
+  'KANJI',
+  'KATAKANA',
+  'ZIPNO',
+  'ZIPADRS',
+  'DIAL',
+  'ACCEPT_MINUS',
+  'NO_EDIT',
+  'ZERO_SUPPRESS',
+  'HH_MM',
+  'PERCENT',
+] as const;
+export const tableFieldOptionArguments = ['AUTO_NUMBER', 'KUBUN', 'VALUES', 'BOOLEAN'] as const;
+
+export function tableFieldOptionsBalanced(value: string) {
+  let depth = 0;
+  for (const char of value) {
+    if (char === '(') depth++;
+    else if (char === ')' && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+export function fieldWithTypeOptions(field: ModelField, value: string): ModelField {
+  return {
+    ...field,
+    virtual: tableFieldOptionsBalanced(value)
+      ? optionTokens(value).includes('VIRTUAL')
+      : field.virtual,
+    attributes: { ...field.attributes, TypeOptions: value },
+  };
+}
+
+/** Edit just the named, valid option; keep unknown or malformed tokens editable in the raw field. */
+export function setTableFieldOption(field: ModelField, name: string, value: boolean | string) {
+  const raw = field.attributes.TypeOptions ?? '';
+  if (!tableFieldOptionsBalanced(raw)) return field;
+  const tokens = optionTokens(raw);
+  // Older canonical Web drafts could have virtual=true independently of TypeOptions.
+  if (field.virtual && !tokens.includes('VIRTUAL')) tokens.push('VIRTUAL');
+  const matches = (token: string) =>
+    typeof value === 'boolean'
+      ? token === name
+      : token.startsWith(name + '(') && token.endsWith(')');
+  const next: string[] = [];
+  const token = value ? (typeof value === 'boolean' ? name : `${name}(${value})`) : '';
+  let replaced = false;
+  for (const current of tokens) {
+    if (!matches(current)) next.push(current);
+    else if (!replaced && token) {
+      next.push(token);
+      replaced = true;
+    }
+  }
+  if (token && !replaced) next.push(token);
+  return fieldWithTypeOptions(field, next.join(','));
+}
+
+export function byteaTypeFields(table: ModelTable, field: ModelField) {
+  return table.fields.filter(
+    (candidate) =>
+      candidate.id !== field.id &&
+      (!candidate.virtual || field.virtual) &&
+      ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(candidate.type) &&
+      table.fields.filter((item) => item.id === candidate.id).length === 1,
+  );
+}
+
+export function tableFieldOptionWarnings(table: ModelTable, field: ModelField): string[] {
+  const warnings: string[] = [];
+  const raw = field.attributes.TypeOptions ?? '';
+  if (!tableFieldOptionsBalanced(raw))
+    warnings.push('型オプションの括弧が対応していません。原文を修正してください。');
+  const tokens = optionTokens(raw);
+  for (const token of tokens) {
+    if (
+      !(tableFieldOptionFlags as readonly string[]).includes(token) &&
+      !tableFieldOptionArguments.some((name) => token.startsWith(name + '(') && token.endsWith(')'))
+    )
+      warnings.push('未認識の型オプション（保持）: ' + token);
+  }
+  if (tokens.includes('IMAGE')) {
+    const input = recordInput(field, { source: field.id, caption: '', options: '', visible: true });
+    if (input.kind !== 'image')
+      warnings.push(
+        'IMAGE は単票の既定入力では使われません。型・URL・候補指定の優先順を確認してください。',
+      );
+  }
+  const companion = field.attributes.ByteaTypeField;
+  if (companion && field.type !== 'BYTEA')
+    warnings.push('BYTEA型項目はBYTEA以外では参照されません: ' + companion);
+  else if (
+    companion &&
+    !byteaTypeFields(table, field).some((candidate) => candidate.id === companion)
+  )
+    warnings.push('BYTEA型項目には同じテーブルの別の文字項目を指定してください: ' + companion);
+  return warnings;
+}
+
+export function fieldWithDefinitionDimensions(
+  field: ModelField,
+  dimensions: Partial<Pick<ModelField, 'type' | 'size' | 'scale' | 'nullable'>>,
+): ModelField {
+  const { type, size, scale, nullable } = dimensions;
+  return {
+    ...field,
+    ...dimensions,
+    attributes: {
+      ...field.attributes,
+      ...(type === undefined ? {} : { Type: type === 'TIMESTAMP' ? 'DATETIME' : type }),
+      ...(size === undefined ? {} : { Size: String(size) }),
+      ...(scale === undefined ? {} : { Decimal: String(scale) }),
+      ...(nullable === undefined ? {} : { Nullable: nullable ? 'T' : 'F' }),
+    },
+  };
+}

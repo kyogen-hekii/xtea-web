@@ -6122,6 +6122,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/TableSchemaEditor.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "React controls for canonical runtime table and field attributes."
+    },
     "apps/web/src/ReferenceEditor.tsx": {
       "classification": "ported",
       "originals": [
@@ -7304,6 +7309,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/table-field-definition.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "Shared editing and validation of runtime field types and options."
+    },
     "packages/model/src/record-controls.ts": {
       "classification": "ported",
       "originals": [
@@ -8198,6 +8208,11 @@
       "classification": "project-authored",
       "originals": ["XeadEditor/src/xeadEditor/Editor.java", "XeadDriver/src/xeadDriver/Session.java"],
       "change": "Project-authored read-only status for local SQLite snapshot bindings and retained native DB configuration; no verbatim Java or browser host-file access."
+    },
+    "packages/storage/src/subdb-column-mapping.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
+      "change": "Project-authored resolution of declared logical field IDs against a managed SQLite snapshot."
     },
     "packages/storage/src/subdb.ts": {
       "classification": "ported",

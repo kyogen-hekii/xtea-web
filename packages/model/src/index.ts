@@ -5,6 +5,7 @@ export * from './native-data-types';
 export * from './native-binary';
 export * from './native-xml';
 export * from './legacy-data';
+export * from './table-field-definition';
 export * from './application';
 export * from './design-runtime-conversion';
 export { designFunctionRuntimeId } from './design-function-conversion';

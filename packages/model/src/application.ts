@@ -3,6 +3,7 @@ import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { functionDefinitionProblems } from './function-definitions';
 import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
+import { applicationTypeProblem, tableFieldOptionWarnings } from './table-field-definition';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
 import { maintenanceLogSchema } from './model-maintenance';
@@ -1038,23 +1039,11 @@ export function validateApplication(
           issue(table.id, '明細内連番には複合主キーの末尾に物理整数項目が必要です。');
       }
       for (const field of table.fields) {
-        // Driver's BYTEA companion is a same-table field ID (not a MIME value or
-        // datasource alias). Preserve even malformed imported metadata; diagnose
-        // rather than clearing it when a field is edited or its type is changed.
-        const byteaType = field.attributes.ByteaTypeField ?? '';
-        if (document.kind === 'runtime' && byteaType) {
-          if (field.type !== 'BYTEA')
-            issue(
-              table.id,
-              field.id + ': BYTEA型項目はBYTEA以外では参照されません: ' + byteaType,
-              'warning',
-            );
-          else if (table.fields.filter((item) => item.id === byteaType).length !== 1)
-            issue(
-              table.id,
-              field.id + ': BYTEA型項目が見つからないか曖昧です: ' + byteaType,
-              'warning',
-            );
+        if (document.kind === 'runtime') {
+          const typeProblem = !field.virtual && applicationTypeProblem(field);
+          if (typeProblem) issue(table.id, field.id + ': ' + typeProblem);
+          for (const warning of tableFieldOptionWarnings(table, field))
+            issue(table.id, field.id + ': ' + warning, 'warning');
         }
         if (field.domainId !== undefined) {
           const matches =

@@ -4,6 +4,7 @@ import type { ModelDocument, ModelTable } from '@xtea/model';
 import { physicalTable, quoteIdentifier as quote } from './application-store';
 import { terminalHostError } from './errors';
 import { resolveSubDbTable, subDbSchema } from './subdb';
+import { sqliteIdentifierKey, subDbPhysicalColumn } from './subdb-column-mapping';
 import {
   operatorReadRelationOffsets,
   compileTypedOperatorLayout,
@@ -540,7 +541,11 @@ function authorizeOperatorConstruction(
       );
       const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
       if (counter !== '*NONE') visible.add(counter.toLowerCase());
-      const installed = new Set(columns.map((column) => String(column.name).toLowerCase()));
+      const installed = new Set(
+        remote?.mapped
+          ? remote.columns.map((column) => column.toLowerCase())
+          : columns.map((column) => String(column.name).toLowerCase()),
+      );
       if (
         !installed.size ||
         table.fields.some((field) => !field.virtual && !installed.has(field.id.toLowerCase()))
@@ -854,6 +859,7 @@ function operatorReadRoutes(
 ) {
   const sources: string[] = [];
   const remote: ResolvedRemoteRead[] = [];
+  const mappedRoots = new Map<string, ReturnType<typeof resolveSubDbTable>>();
   let connection: string | undefined;
   const resolve = (name: string) => {
     const table = tables.get(name.toUpperCase());
@@ -880,15 +886,14 @@ function operatorReadRoutes(
         throw new Error(
           'TableOperator SQL: 複数のテーブル定義が同じ物理表を指定しています: ' + table.id,
         );
-      const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
-      const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-      if (counter !== '*NONE' && ref.columns.includes(counter) && !fields.includes(counter))
-        fields.push(counter);
-      resolved = { schema: ref.schema, physical: ref.physical, fields, table };
+      if (ref.mapped) mappedRoots.set(table.id, ref);
+      resolved = { schema: ref.schema, physical: ref.physical, fields: ref.fields, table };
       remote.push(resolved);
     }
+    const mapped = mappedRoots.get(table.id);
     return {
-      root: quote(resolved.schema) + '.' + quote(resolved.physical),
+      root: mapped?.from ?? quote(resolved.schema) + '.' + quote(resolved.physical),
+      projectedColumns: mapped?.columns,
       implicitQualifier: quote(table.id),
       schema: resolved.schema,
       physical: resolved.physical,
@@ -933,11 +938,13 @@ export function compileDerbyOperatorRead(
     const known = table && physical.get(table);
     if (known) return known;
     const target = routes.resolve(name);
-    const columns = db
-      .prepare(`PRAGMA ${quote(target.schema)}.table_xinfo(${quote(target.physical)})`)
-      .all()
-      .filter((column) => Number(column.hidden) !== 1)
-      .map((column) => String(column.name));
+    const columns =
+      target.projectedColumns ??
+      db
+        .prepare(`PRAGMA ${quote(target.schema)}.table_xinfo(${quote(target.physical)})`)
+        .all()
+        .filter((column) => Number(column.hidden) !== 1)
+        .map((column) => String(column.name));
     if (!columns.length) throw Error('TableOperator SQL: 読取りスキーマを解決できません。');
     const installed = { ...target, columns };
     physical.set(table!, installed);
@@ -1097,7 +1104,9 @@ export function observeUnparsedDecimalReads(
                 : []),
             ].includes(field.type),
           )
-          .map((field) => field.id.toLowerCase()),
+          .map((field) =>
+            (schema === 'main' ? field.id : subDbPhysicalColumn(field)).toLowerCase(),
+          ),
       ),
     ]),
   );
@@ -1140,37 +1149,46 @@ export function withOperatorReadAuthorization<T>(
       (table) =>
         table.attributes.DB &&
         subDbSchema(document.id, table.attributes.DB) === source.schema &&
-        (table.attributes.ModuleID || table.id) === source.physical,
+        sqliteIdentifierKey(table.attributes.ModuleID || table.id) ===
+          sqliteIdentifierKey(source.physical),
     );
     if (!owner) continue;
     const relations = new Map(
       db
         .prepare('PRAGMA ' + quote(source.schema) + '.table_list')
         .all()
-        .map((row) => [String(row.name).toLowerCase(), String(row.type)]),
+        .map((row) => [sqliteIdentifierKey(String(row.name)), String(row.type)]),
     );
-    for (const table of document.tables.filter(
+    const sameDatabase = document.tables.filter(
       (table) => table.attributes.DB === owner.attributes.DB,
-    )) {
+    );
+    for (const table of sameDatabase) {
       const physical = table.attributes.ModuleID || table.id;
+      const key = sqliteIdentifierKey(physical);
       // A view cannot smuggle an internal, virtual or shadow object past the
       // resolver's ordinary-table/view boundary merely by declaring its name.
       if (
         /^sqlite_/i.test(physical) ||
-        !['table', 'view'].includes(relations.get(physical.toLowerCase()) ?? '')
+        !['table', 'view'].includes(relations.get(key) ?? '') ||
+        sameDatabase.filter(
+          (item) => sqliteIdentifierKey(item.attributes.ModuleID || item.id) === key,
+        ).length !== 1
       )
         continue;
-      if (remotes.some((item) => item.schema === source.schema && item.physical === physical))
-        continue;
-      const fields = table.fields
-        .filter(
-          (field) =>
-            !field.virtual &&
-            (!field.attributes.PhysicalID || field.attributes.PhysicalID === field.id),
+      if (
+        remotes.some(
+          (item) => item.schema === source.schema && sqliteIdentifierKey(item.physical) === key,
         )
-        .map((field) => field.id);
+      )
+        continue;
+      const fields = table.fields.filter((field) => !field.virtual).map(subDbPhysicalColumn);
       const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-      if (counter !== '*NONE' && !fields.includes(counter)) fields.push(counter);
+      if (
+        counter !== '*NONE' &&
+        !table.fields.some((field) => !field.virtual && field.id === counter) &&
+        !fields.includes(counter)
+      )
+        fields.push(counter);
       remotes.push({ schema: source.schema, physical, fields });
     }
   }
@@ -1278,10 +1296,15 @@ export function withOperatorReadAuthorization<T>(
         return constants.SQLITE_OK;
       if (code === constants.SQLITE_READ && schema && arg1) {
         const target = remotes.find(
-          (item) => schema === item.schema && arg1.toLowerCase() === item.physical.toLowerCase(),
+          (item) =>
+            schema === item.schema &&
+            sqliteIdentifierKey(arg1) === sqliteIdentifierKey(item.physical),
         );
         if (target) {
-          if (!arg2 || target.fields.some((field) => field.toLowerCase() === arg2.toLowerCase())) {
+          if (
+            !arg2 ||
+            target.fields.some((field) => sqliteIdentifierKey(field) === sqliteIdentifierKey(arg2))
+          ) {
             if (arg2) onRead?.(arg1, arg2, schema);
             return constants.SQLITE_OK;
           }

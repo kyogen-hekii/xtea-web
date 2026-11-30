@@ -216,7 +216,12 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
           return matches[0]?.id;
         },
         (field, child, index) => {
-          clearOmitted(child, field.attributes, ['ColumnName', 'NoUpdate', 'ByteaTypeField']);
+          clearOmitted(child, field.attributes, [
+            'ColumnName',
+            'NoUpdate',
+            'ByteaTypeField',
+            'PhysicalID',
+          ]);
           const options = optionTokens(field.attributes.TypeOptions ?? '').filter(
             (token) => token !== 'VIRTUAL',
           );
