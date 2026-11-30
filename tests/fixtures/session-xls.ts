@@ -50,6 +50,7 @@ export function sessionXlsFixture(mini: boolean, corrupt?: 'cycle' | 'encrypted'
       0x0006,
       Buffer.concat([words(0, 4, 0), numeric, words(0, 0, 0, 3), Buffer.from([0x1e, 12, 0])]),
     ),
+    record(0x027e, words(1, 0, 0, 30, 0)), // RK integer 7
     record(0x0208, words(4, 0, 0, 0, 0, 0, 0, 0)),
     record(0x000a),
   ];

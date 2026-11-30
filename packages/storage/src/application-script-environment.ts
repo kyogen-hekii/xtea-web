@@ -599,6 +599,15 @@ export function scriptHostEnvironment(
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
     const __transportRefusal = __refuseGuestTransport;
+    const __encodeJavaString=${
+      methods.includes('__encodeJavaString')
+        ? `(text,charset)=>{
+      const reply=__adapterBridge(__session,()=>__hostWireJSON({name:'__encodeJavaString',args:[text,charset]}),__nativeParse);
+      if(reply.unsupported) throw __javaImports().exception('UnsupportedEncodingException','Unknown charset: '+charset);
+      return __bytesFromWire(reply.bytes);
+    }`
+        : 'undefined'
+    };
     ${javaImportsEnvironment}
     const __jsonCompatibilityRefusal = __transportRefusal;
     ${exactLongJsonEnvironment()}
@@ -1062,7 +1071,7 @@ export function scriptHostEnvironment(
           : null;
         continue;
       }
-      if (name==='__fileOperatorCall') continue;
+      if (name==='__fileOperatorCall' || name==='__encodeJavaString') continue;
       if (name==='createTextFileOperator' || name==='createExcelFileOperator') {
         session[name]=(...args)=>{
           const id=__fileRequest(name,args);

@@ -1712,6 +1712,17 @@ export class BorrowedXf000Execution {
       throw terminalHostError(new Error('Owner close: changed XF000 statement policy.'));
   }
 
+  #sessionLookupFailure(action: string, args: unknown[]) {
+    if (
+      action !== 'sessionCall' ||
+      this.#options.document.functions.some(({ id }) => id === args[0])
+    )
+      return;
+    this.#authorize('dispatch', String(args[0]));
+    readCallWireParameters(args[1]);
+    return { dispatchFailure: '呼び出す機能がありません。' };
+  }
+
   async #invoke(
     functionId: string,
     parameters: () => ScriptParameters,
@@ -2441,11 +2452,14 @@ export class BorrowedXf000Execution {
           switch (action) {
             case 'call':
             case 'sessionCall':
-              return await this.#invoke(
-                String(args[0]),
-                () => readCallWireParameters(args[1]),
-                frame,
-                args[2] as MapTransfer,
+              return (
+                this.#sessionLookupFailure(action, args) ??
+                (await this.#invoke(
+                  String(args[0]),
+                  () => readCallWireParameters(args[1]),
+                  frame,
+                  args[2] as MapTransfer,
+                ))
               );
             case 'commit':
               readResult();
@@ -4143,10 +4157,13 @@ export class BorrowedXf000Execution {
           case 'call':
           case 'sessionCall':
             try {
-              return await child(
-                String(args[0]),
-                readCallWireParameters(args[1]),
-                args[2] as MapTransfer,
+              return (
+                this.#sessionLookupFailure(action, args) ??
+                (await child(
+                  String(args[0]),
+                  readCallWireParameters(args[1]),
+                  args[2] as MapTransfer,
+                ))
               );
             } catch (error) {
               if (action !== 'call' || !(error instanceof NativeFunctionDispatchError)) throw error;
@@ -4544,6 +4561,8 @@ export class BorrowedXf000Execution {
           switch (action) {
             case 'call':
             case 'sessionCall':
+              const missing = this.#sessionLookupFailure(action, args);
+              if (missing) return missing;
               const insideWrite = rules.hasActiveEvaluatorWrite;
               if (insideWrite) this.#evaluatorChildDepth++;
               try {
@@ -5006,10 +5025,13 @@ export class BorrowedXf000Execution {
             case 'call':
             case 'sessionCall':
               try {
-                return await child(
-                  String(args[0]),
-                  readCallWireParameters(args[1]),
-                  args[2] as MapTransfer,
+                return (
+                  this.#sessionLookupFailure(action, args) ??
+                  (await child(
+                    String(args[0]),
+                    readCallWireParameters(args[1]),
+                    args[2] as MapTransfer,
+                  ))
                 );
               } catch (error) {
                 if (action !== 'call' || !(error instanceof NativeFunctionDispatchError))
@@ -5348,6 +5370,8 @@ export class BorrowedXf000Execution {
         switch (action) {
           case 'call':
           case 'sessionCall': {
+            const missing = this.#sessionLookupFailure(action, args);
+            if (missing) return missing;
             const atomic = rules.hasActiveEvaluatorWrite;
             if (atomic) this.#evaluatorChildDepth++;
             try {
@@ -11637,6 +11661,14 @@ export class ScriptExecution {
         },
         () => this.markWrite(),
       );
+      // The legacy interactive record owner already owns the same Session
+      // control/checkpoint lane as its XF000 caller. Synchronous and preview
+      // record paths do not acquire that authority through this registration.
+      frame.rules.enableSessionTableCopy(async (args) => {
+        const copied = await this.control({ action: 'copyTableRecords', args }, depth, functionId);
+        if (typeof copied !== 'number') throw new Error('Invalid Session copy result.');
+        return copied;
+      });
       await frame.open();
       if (frame.isClosing) {
         this.endBoundary(boundary, !depth);

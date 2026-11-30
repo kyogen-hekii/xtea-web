@@ -207,6 +207,7 @@ test('Driver saves a styled workbook edit without replacing formula and error ce
     `
     const xls=session.createExcelFileOperator('legacy.xls');
     if(xls.getLastRowIndex(0)!==4 || xls.getValueAt(0,0,0)!=='日本') throw Error('legacy read');
+    if(!xls.setValueAt(0,0,1,99.25) || !xls.commit()) throw Error('legacy save');
     const book=session.createExcelFileOperator('styled.xlsx');
     if(book.getValueAt(0,0,0)!=='' || book.getValueAt(0,0,1)!=='') throw Error('formula/error');
     if(!book.setValueAt(0,0,2,'WXYZ') || !book.commit()) throw Error('save');
@@ -226,6 +227,11 @@ test('Driver saves a styled workbook edit without replacing formula and error ce
   const download = await page.request.get(base + '/workspace/download?path=styled.xlsx');
   expect(download.ok(), await download.text()).toBe(true);
   const bytes = await download.body();
+  const xls = await page.request.get(base + '/workspace/download?path=legacy.xls');
+  expect(xls.ok(), await xls.text()).toBe(true);
+  const value = Buffer.alloc(8);
+  value.writeDoubleLE(99.25);
+  expect((await xls.body()).includes(value)).toBe(true);
   expect(bytes.includes('<f>SUM(A2,2)</f>')).toBe(true);
   expect(bytes.includes('<v>#DIV/0!</v>')).toBe(true);
   expect(bytes.includes('>WX</t>')).toBe(true);

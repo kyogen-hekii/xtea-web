@@ -44,12 +44,27 @@ export const sessionDataEnvironment = String.raw`
         (!attr&&uri===xmlnsUri)) bad();
       return [prefix,local];
     };
+    class XmlAttributes {
+      #element;
+      constructor(element) { this.#element=element; }
+      get length() { return this.getLength(); }
+      getLength() { return this.#element.attributeCount(); }
+      item(index) { return this.#element.attributeAt(index); }
+      getNamedItem(name) { return this.#element.getAttributeNode(name); }
+      getNamedItemNS(uri,local) { return this.#element.getAttributeNodeNS(uri,local); }
+      setNamedItem(attr) { return this.#element.setAttributeNode(attr); }
+      setNamedItemNS(attr) { return this.#element.setAttributeNodeNS(attr); }
+      removeNamedItem(name) { return this.#element.removeAttributeNode(this.getNamedItem(name)); }
+      removeNamedItemNS(uri,local) { return this.#element.removeAttributeNode(this.getNamedItemNS(uri,local)); }
+    }
     class XmlNode {
-      #kind; #doc; #name; #value; #attributes; #qualifiedAttrs; #uri; #children=[]; #parent=null;
+      #kind; #doc; #name; #value; #attributes=new Map(); #attributeView; #owner=null; #uri; #children=[]; #parent=null;
       constructor(kind,doc,name,value,attributes,uri,attributeNamespaces) {
         this.#kind=kind;this.#doc=doc;this.#name=name;this.#value=value??'';this.#uri=uri;
-        this.#attributes=Object.assign(Object.create(null),attributes);
-        this.#qualifiedAttrs=Object.assign(Object.create(null),attributeNamespaces);
+        if(attributes) for(const [key,text] of Object.entries(attributes)) {
+          const attr=new XmlNode('attribute',doc,key,text,undefined,own(attributeNamespaces??{},key)?attributeNamespaces[key]:undefined);
+          attr.#owner=this;this.#attributes.set(key,attr);
+        }
       }
       get nodeName() { return this.getNodeName(); }
       get tagName() { return this.#name; }
@@ -64,10 +79,10 @@ export const sessionDataEnvironment = String.raw`
         prefix=prefix==null?'':String(prefix);
         if(prefix==='xml') return xmlUri;
         if(prefix==='xmlns') return xmlnsUri;
-        for(let node=this.#kind==='document'?this.getDocumentElement():this;node;node=node.#parent) {
+        for(let node=this.#kind==='document'?this.getDocumentElement():this.#kind==='attribute'?this.#owner:this;node;node=node.#parent) {
           if(node.getNamespaceURI() && (node.getPrefix()??'')===prefix) return node.getNamespaceURI();
           const name=prefix?'xmlns:'+prefix:'xmlns';
-          if(own(node.#attributes,name)) return uriOf(node.#attributes[name]);
+          if(node.#attributes.has(name)) return uriOf(node.#attributes.get(name).#value);
         }
         return null;
       }
@@ -75,37 +90,87 @@ export const sessionDataEnvironment = String.raw`
       getDocumentElement() { return this.#children.find(node=>node.#kind==='element')??null; }
       getOwnerDocument() { return this.#doc; }
       getParentNode() { return this.#parent; }
-      getChildNodes() { return new XmlList(()=>this.#children); }
-      getFirstChild() { return this.#children[0]??null; }
-      getLastChild() { return this.#children[this.#children.length-1]??null; }
+      #admitChildRead() { if(this.#kind==='attribute') __transportRefusal('DOM Attr child text nodes are not supported; use getValue()'); }
+      getChildNodes() { this.#admitChildRead();return new XmlList(()=>this.#children); }
+      getFirstChild() { this.#admitChildRead();return this.#children[0]??null; }
+      getLastChild() { this.#admitChildRead();return this.#children[this.#children.length-1]??null; }
       getNextSibling() { return this.#parent?.#children[this.#parent.#children.indexOf(this)+1]??null; }
       getPreviousSibling() { return this.#parent?.#children[this.#parent.#children.indexOf(this)-1]??null; }
-      hasChildNodes() { return this.#children.length>0; }
-      hasAttributes() { return Object.keys(this.#attributes).length>0; }
-      getNodeType() { return {element:1,text:3,cdata:4,pi:7,comment:8,document:9,fragment:11}[this.#kind]; }
-      getNodeValue() { return characterData.includes(this.#kind)?this.#value:null; }
-      setNodeValue(value) { if(characterData.includes(this.#kind)) this.setData(value); }
+      hasChildNodes() { this.#admitChildRead();return this.#children.length>0; }
+      hasAttributes() { return this.#attributes.size>0; }
+      getNodeType() { return {element:1,attribute:2,text:3,cdata:4,pi:7,comment:8,document:9,fragment:11}[this.#kind]; }
+      getNodeValue() { return this.#kind==='attribute'||characterData.includes(this.#kind)?this.#value:null; }
+      setNodeValue(value) { if(this.#kind==='attribute') this.setValue(value);else if(characterData.includes(this.#kind)) this.setData(value); }
       getData() { if(!characterData.includes(this.#kind)) bad(); return this.#value; }
       setData(value) { if(!characterData.includes(this.#kind)) bad();this.#value=checkedXmlData(this.#kind,value??''); }
       getLength() { return this.getData().length; }
       appendData(value) { this.setData(this.getData()+xmlText(value)); }
       getTarget() { return this.#kind==='pi'?this.#name:bad(); }
-      getAttribute(name) { return this.#attributes[String(name)]??''; }
-      hasAttribute(name) { return own(this.#attributes,String(name)); }
-      setAttribute(name,value) { if(this.#kind!=='element') bad(); this.#attributes[nameOf(name)]=xmlText(value); }
-      removeAttribute(name) { delete this.#attributes[String(name)];delete this.#qualifiedAttrs[String(name)]; }
-      #attrName(uri,local) {
+      get attributes() { return this.getAttributes(); }
+      getAttributes() { return this.#kind==='element'?(this.#attributeView??=new XmlAttributes(this)):null; }
+      attributeCount() { return this.#attributes.size; }
+      attributeAt(index) { return Number.isInteger(index)&&index>=0?[...this.#attributes.values()][index]??null:null; }
+      getAttributeNode(name) { return this.#attributes.get(String(name))??null; }
+      getAttributeNodeNS(uri,local) {
         uri=uriOf(uri);
-        return Object.keys(this.#attributes).find(key=>uriOf(this.#qualifiedAttrs[key])===uri && (own(this.#qualifiedAttrs,key)?splitName(key)[1]:key)===local);
+        for(const attr of this.#attributes.values())
+          if(attr.getNamespaceURI()===uri&&(attr.getLocalName()??attr.#name)===local) return attr;
+        return null;
       }
-      getAttributeNS(uri,local) { const key=this.#attrName(uri,local);return key===undefined?'':this.#attributes[key]; }
-      hasAttributeNS(uri,local) { return this.#attrName(uri,local)!==undefined; }
-      removeAttributeNS(uri,local) { const key=this.#attrName(uri,local);if(key!==undefined) this.removeAttribute(key); }
+      getAttribute(name) { return this.getAttributeNode(name)?.#value??''; }
+      hasAttribute(name) { return this.getAttributeNode(name)!==null; }
+      setAttribute(name,value) {
+        if(this.#kind!=='element') bad();
+        const attr=this.getAttributeNode(nameOf(name)), text=xmlText(value);
+        if(attr) attr.setValue(text);else this.setAttributeNode(new XmlNode('attribute',this.#doc,name,text));
+      }
+      removeAttribute(name) { const attr=this.getAttributeNode(name);if(attr) this.removeAttributeNode(attr); }
+      getAttributeNS(uri,local) { return this.getAttributeNodeNS(uri,local)?.#value??''; }
+      hasAttributeNS(uri,local) { return this.getAttributeNodeNS(uri,local)!==null; }
+      removeAttributeNS(uri,local) { const attr=this.getAttributeNodeNS(uri,local);if(attr) this.removeAttributeNode(attr); }
       setAttributeNS(uri,name,value) {
         if(this.#kind!=='element') bad();uri=uriOf(uri);
-        const [,local]=qualified(uri,name,true), text=xmlText(value), old=this.#attrName(uri,local);
-        if(old!==undefined&&old!==name) this.removeAttribute(old);
-        this.#attributes[name]=text;this.#qualifiedAttrs[name]=uri;
+        const [,local]=qualified(uri,name,true), text=xmlText(value), old=this.getAttributeNodeNS(uri,local);
+        if(old&&old.#uri!==undefined) {
+          const conflict=this.getAttributeNode(name);
+          if(conflict&&conflict!==old) bad();
+          if(old.#name!==name) {this.#attributes.delete(old.#name);old.#name=name;this.#attributes.set(name,old);}
+          old.#value=text;
+        } else this.setAttributeNodeNS(new XmlNode('attribute',this.#doc,name,text,undefined,uri));
+      }
+      #attachAttribute(attr,namespaced) {
+        if(this.#kind!=='element'||!(attr instanceof XmlNode)||attr.#kind!=='attribute'||
+          attr.#doc!==this.#doc||(attr.#owner&&attr.#owner!==this)) bad();
+        const sameName=this.getAttributeNode(attr.#name);
+        const old=namespaced?this.getAttributeNodeNS(attr.getNamespaceURI(),attr.getLocalName()??attr.#name):sameName;
+        if(sameName&&sameName!==old) bad(); // ambiguous qualified name
+        if(!namespaced && attr.#uri!==undefined) {
+          const expanded=this.getAttributeNodeNS(attr.getNamespaceURI(),attr.getLocalName());
+          if(expanded&&expanded!==old) bad();
+        }
+        if(old===attr) return attr;
+        if(!old && this.#attributes.size>=16384) limit();
+        if(old) this.removeAttributeNode(old);
+        attr.#owner=this;this.#attributes.set(attr.#name,attr);return old;
+      }
+      setAttributeNode(attr) { return this.#attachAttribute(attr,false); }
+      setAttributeNodeNS(attr) { return this.#attachAttribute(attr,true); }
+      removeAttributeNode(attr) {
+        if(!(attr instanceof XmlNode)||attr.#owner!==this) bad();
+        this.#attributes.delete(attr.#name);attr.#owner=null;return attr;
+      }
+      getOwnerElement() { return this.#kind==='attribute'?this.#owner:bad(); }
+      getName() { return this.#kind==='attribute'?this.#name:bad(); }
+      getSpecified() { return this.#kind==='attribute'?true:bad(); }
+      isId() { if(this.#kind!=='attribute') bad();return false; }
+      getValue() { return this.#kind==='attribute'?this.#value:bad(); }
+      setValue(value) { if(this.#kind!=='attribute') bad();this.#value=xmlText(value??''); }
+      createAttribute(name) {
+        if(this.#kind!=='document') bad();return new XmlNode('attribute',this,nameOf(name));
+      }
+      createAttributeNS(uri,name) {
+        if(this.#kind!=='document') bad();uri=uriOf(uri);qualified(uri,name,true);
+        return new XmlNode('attribute',this,name,undefined,undefined,uri);
       }
       createElement(name) { if(this.#kind!=='document') bad(); return new XmlNode('element',this,nameOf(name)); }
       createElementNS(uri,name) {
@@ -125,7 +190,7 @@ export const sessionDataEnvironment = String.raw`
         if(nameOf(target).toLowerCase()==='xml') bad();return this.#createData('pi',target,data);
       }
       #admitChildren(child,replaced=null) {
-        if(!(child instanceof XmlNode) || child.#doc!==(this.#doc??this) || !['element','document','fragment'].includes(this.#kind)) bad();
+        if(!(child instanceof XmlNode) || child.#kind==='attribute' || child.#doc!==(this.#doc??this) || !['element','document','fragment'].includes(this.#kind)) bad();
         const fragment=child.#kind==='fragment', items=fragment?child.#children:[child];
         // Check all candidates first; an invalid fragment stays entirely attached to its old parent.
         const moves=new Set(items);
@@ -169,7 +234,8 @@ export const sessionDataEnvironment = String.raw`
       }
       #clone(owner,deep,depth) {
         if(depth>64) limit();
-        const node=new XmlNode(this.#kind,owner,this.#name,this.#value,this.#attributes,this.#uri,this.#qualifiedAttrs);
+        const node=new XmlNode(this.#kind,owner,this.#name,this.#value,undefined,this.#uri);
+        for(const attr of this.#attributes.values()) node.setAttributeNode(attr.#clone(owner,false,depth+1));
         if(deep) for(const child of this.#children) node.appendChild(child.#clone(owner??node,true,depth+1));
         return node;
       }
@@ -191,6 +257,7 @@ export const sessionDataEnvironment = String.raw`
       }
       setTextContent(value) {
         if(this.#kind==='document') return;
+        if(this.#kind==='attribute') {this.setValue(value);return;}
         if(this.#kind!=='element'&&this.#kind!=='fragment') {this.setData(value);return;}
         const text=value===null?'':xmlText(value);
         for (const child of this.#children) child.#parent=null;
@@ -233,7 +300,8 @@ export const sessionDataEnvironment = String.raw`
           if(depth>64) limit();
           const value=node.#value;
           if(node.#kind==='element') {
-            const bindings=new Map(inherited), attrs=new Map(Object.entries(node.#attributes)), used=new Map();
+            const bindings=new Map(inherited), attrs=new Map(), used=new Map();
+            for(const [key,attr] of node.#attributes) attrs.set(key,attr.#value);
             for(const [key,v] of attrs) {
               if(key==='xmlns') bindings.set('',uriOf(v));
               else if(key.startsWith('xmlns:')) {
@@ -253,12 +321,12 @@ export const sessionDataEnvironment = String.raw`
             if(node.#uri!==undefined) bind(prefix??'',node.getNamespaceURI());
             else if(prefix) {if(!bindings.has(prefix)) bad();used.set(prefix,bindings.get(prefix));}
             let seq=1;
-            for(const [key,uriValue] of Object.entries(node.#qualifiedAttrs)) {
-              const uri=uriOf(uriValue);
+            for(const [key,attr] of node.#attributes) {
+              const uri=attr.getNamespaceURI();
               if(!uri||uri===xmlnsUri) continue;
               let [p,local]=splitName(key);
               if(!p) {
-                do {p='ns'+seq++;} while(bindings.has(p)||own(node.#attributes,p+':'+local));
+                do {p='ns'+seq++;} while(bindings.has(p)||node.#attributes.has(p+':'+local));
                 const v=attrs.get(key);attrs.delete(key);attrs.set(p+':'+local,v);
               }
               bind(p,uri);
@@ -316,7 +384,11 @@ export const sessionDataEnvironment = String.raw`
         if(!this.#array) return key===null?bad():String(key);
         if(!Number.isSafeInteger(key)) bad();return key;
       }
-      #required(key) { key=this.#key(key);if(!own(this.#values,key)) bad();return this.#values[key]; }
+      #required(key) {
+        key=this.#key(key);
+        if(!own(this.#values,key)) throw __javaImports().exception('JSONException','JSON value not found');
+        return this.#values[key];
+      }
       get(key) { return exposed(this.#required(key)); }
       opt(key) { return key===null?null:exposed(this.#values[this.#key(key)]??null); }
       has(key) { return key!==null && own(this.#values,this.#key(key)); }
@@ -418,6 +490,29 @@ export const sessionDataEnvironment = String.raw`
         if(prior instanceof JsonContainer&&prior.#array) {prior.put(value);return this;}
         const array=new JsonContainer(true);array.#values=[prior];array.put(value);return this.put(key,array);
       }
+      static #wrap(value, seen, depth, budget) {
+        if(depth>64 || --budget.left<0) limit();
+        if(value===null) return jsonNull;
+        if(value===jsonNull || __isLongBox(value) || value instanceof JsonContainer ||
+          typeof value==='string' || typeof value==='boolean' || (typeof value==='number'&&Number.isFinite(value))) return value;
+        if(!value || typeof value!=='object')
+          return __transportRefusal('Unsupported Session JSON collection value');
+        const map=__isScriptMap(value);
+        if(!map && !__javaImports().isCollection(value))
+          return __transportRefusal('Unsupported Session JSON collection value');
+        if(seen.has(value)) return __transportRefusal('Cyclic Session JSON collection');
+        seen.add(value);
+        const result=new JsonContainer(!map);
+        if(map) {
+          if(__mapExtraSize(value)) return __transportRefusal('Session JSON Map requires String keys');
+          for(const [key,item] of Object.entries(__mapBacking(value)))
+            if(item!==null) result.#values[key]=JsonContainer.#wrap(item,seen,depth+1,budget);
+        } else {
+          const items=__javaImports().collectionCopy(value,'Session JSON requires a Java Collection');
+          for(const item of items) result.#values.push(JsonContainer.#wrap(item,seen,depth+1,budget));
+        }
+        seen.delete(value);return result;
+      }
       put(...args) {
         if(args.length!==2 && !(this.#array&&args.length===1)) bad();
         let [key,value]=args;if(this.#array&&args.length===1) {value=key;key=this.#values.length;}
@@ -426,7 +521,8 @@ export const sessionDataEnvironment = String.raw`
         if(this.#array&&key>16384) limit();
         if(!this.#array&&value===null) {delete this.#values[key];return this;}
         if(value!==null && value!==jsonNull && !__isLongBox(value) && !(value instanceof JsonContainer) &&
-           !['boolean','string','number'].includes(typeof value)) bad();
+           !['boolean','string','number'].includes(typeof value))
+          value=JsonContainer.#wrap(value,new Set(),0,{left:16384});
         if(typeof value==='number'&&!Number.isFinite(value)) bad();
         if(this.#array) while(this.#values.length<key) this.#values.push(jsonNull);
         this.#values[key]=value??jsonNull;return this;

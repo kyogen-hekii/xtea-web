@@ -25,6 +25,9 @@ const javaInstaller = `(function(
       class NumberFormatException extends IllegalArgumentException {}
       class ArithmeticException extends RuntimeException {}
       class NullPointerException extends RuntimeException {}
+      class IOException extends Exception {}
+      class UnsupportedEncodingException extends IOException {}
+      class JSONException extends Exception {}
       ${javaListsEnvironment}
       ${javaDatesEnvironment}
       const nativeInteger=BigInt, integerText=Function.prototype.call.bind(BigInt.prototype.toString);
@@ -196,9 +199,28 @@ const javaInstaller = `(function(
         }
       }
       const MapInterface=javaInterface('Map',__isScriptMap);
-      const errors={ConcurrentModificationException,NoSuchElementException,IllegalStateException,UnsupportedOperationException};
+      const standards=new WeakMap();
+      const StandardCharsets=Object.freeze(__fromEntries(__arrayMap(
+        ['UTF-8','UTF-16','UTF-16BE','UTF-16LE','US-ASCII','ISO-8859-1'],name=>{
+          const charset=Object.freeze({name:()=>name,toString:()=>name});
+          __weakMapSet(standards,charset,name);return [name.replace(/-/g,'_'),charset];
+        })));
+      const Objects=Object.freeze({
+        requireNonNull(value,...args) {
+          if(args.length>1||(args.length && args[0]!==null && typeof args[0]!=='string'))
+            return refuse('Objects.requireNonNull overload');
+          if(value==null) throw new NullPointerException(args[0]);
+          return value;
+        },
+        isNull(value) {return value===null;}, nonNull(value) {return value!==null;},
+      });
+      const errors={ConcurrentModificationException,NoSuchElementException,IllegalStateException,UnsupportedOperationException,
+        NullPointerException,UnsupportedEncodingException,JSONException};
       const classes={'java.util.HashMap':HashMap,'java.util.ArrayList':ArrayList,'javax.swing.JOptionPane':JOptionPane,
         'java.util.HashSet':HashSet,'java.util.Set':SetInterface,'java.util.Map':MapInterface,
+        'java.util.Objects':Objects,'java.nio.charset.StandardCharsets':StandardCharsets,
+        'java.io.IOException':IOException,'java.io.UnsupportedEncodingException':UnsupportedEncodingException,
+        'org.json.JSONException':JSONException,
         'java.util.List':List,'java.util.Collection':Collection,'java.util.Iterator':Iterator,
         'java.lang.Runnable':Runnable,'java.util.Date':JavaDate,'java.util.GregorianCalendar':GregorianCalendar,
         'xeadDriver.XFUtility':XFUtility,
@@ -272,6 +294,8 @@ const javaInstaller = `(function(
         return refuse('String.contains CharSequence overload');
       };
       return {Java:api,JavaImporter,Packages:packageOf(''),chars,
+        isCollection:value=>value instanceof Collection, collectionCopy,
+        charset:value=>__weakMapGet(standards,value),
         exception:(type,message)=>new errors[type](message),
         ...__fromEntries(__arrayMap(roots,name=>[name,packageOf(name)]))};
     })`;
@@ -295,6 +319,16 @@ export const javaImportsEnvironment = `
       const query=typeof value==='string'?value:__javaImports().chars(value);
       return __stringIncludes(unbox(this),query);
     }});
+    if(typeof __encodeJavaString==='function') define(String.prototype,'getBytes',{
+      configurable:true,writable:true,value:function(...args){
+        if(args.length>1) return __transportRefusal('Web Java interop is not available for String.getBytes overload');
+        const text=unbox(this), input=args.length?args[0]:'UTF-8';
+        if(input===null) throw __javaImports().exception('NullPointerException','charset');
+        const charset=typeof input==='string'?input:__javaImports().charset(input);
+        if(charset===undefined) return __transportRefusal('String.getBytes requires a charset name or StandardCharsets value');
+        return __encodeJavaString(text,charset);
+      }
+    });
     for(const name of ['Java','JavaImporter','Packages','java','javax','org','com','edu','net'])
       define(globalThis,name,{configurable:true,get:()=>__javaImports()[name],set:value=>define(globalThis,name,{value,writable:true,configurable:true})});
     // Nashorn load can read files/URLs and execute in another global. Do not

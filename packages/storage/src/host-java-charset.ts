@@ -47,6 +47,33 @@ export function canonicalJavaCharset(name: string): string | undefined {
   const aliases: Record<string, string> = decoderObservations.aliases;
   return Object.hasOwn(aliases, key) ? aliases[key] : undefined;
 }
+/** String.getBytes uses Java replacement for the common stateless encoders.
+ * Do not guess the state-dependent replacement of legacy Japanese encoders. */
+export function javaStringBytes(text: string, charset: string): Buffer | undefined {
+  const name = canonicalJavaCharset(charset);
+  if (!name) return undefined;
+  switch (name) {
+    case 'UTF-8':
+      return Buffer.from(text.replace(/[\uD800-\uDFFF]/gu, '?'));
+    case 'UTF-16':
+    case 'UTF-16BE':
+    case 'UTF-16LE': {
+      const clean = text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
+      const bytes = Buffer.from(name === 'UTF-16' && clean ? '\uFEFF' + clean : clean, 'utf16le');
+      return name === 'UTF-16LE' ? bytes : bytes.swap16();
+    }
+    case 'US-ASCII':
+    case 'ISO-8859-1':
+      return Buffer.from(
+        text.replace(name === 'US-ASCII' ? /[\u0080-\u{10FFFF}]/gu : /[\u0100-\u{10FFFF}]/gu, '?'),
+        'latin1',
+      );
+  }
+  return Object.hasOwn(observations.tables, name)
+    ? encodeJavaCharset(text, name as Charset)
+    : undefined;
+}
+
 const decoders = new Map<Charset, Map<string, string>>();
 /** Actual Java decoder observations: duplicate byte spellings and decode-side
  * Unicode choices are independent of the unchanged S26 encoder observations. */

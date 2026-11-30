@@ -5,14 +5,15 @@ import {
   exchangeLimit,
   exchangeRowLimit,
 } from './exchange-text';
-import { numberFormat, serialDate } from './exchange-xlsx';
+import { excelDateSerial, numberFormat, serialDate } from './exchange-xlsx';
 
 const invalid = () => new StorageError('Excel XLS: 不正または未対応のBIFF8ブックです。', 422);
 const end = 0xfffffffe;
 const free = 0xffffffff;
 const fatSector = 0xfffffffd;
 
-/** MS-CFB v3: only read the Workbook stream. Never expose directory names as paths. */
+/** MS-CFB v3: locate the Workbook stream without exposing directory names as paths.
+ * An admitted write scatters the same-length stream back into its original sectors. */
 function workbookStream(input: Uint8Array) {
   const file = Buffer.from(input);
   const size = 512;
@@ -57,18 +58,24 @@ function workbookStream(input: Uint8Array) {
       seen.add(id);
       parts.push(mini ? mini.subarray(offset, offset + 64) : sector(id));
     }
-    return Buffer.concat(parts);
+    return { bytes: Buffer.concat(parts), parts };
   };
-  const dir = chain(file.readUInt32LE(48), 64);
+  const dir = chain(file.readUInt32LE(48), 64).bytes;
   const root = dir.subarray(0, 128);
   if (root[66] !== 5) throw invalid();
   const stream = (entry: Buffer, unit: number, allocation?: Buffer, mini?: Buffer) => {
     const length = entry.readUInt32LE(120);
     if (entry.readUInt32LE(124) || length > exchangeLimit) throw invalid();
     const count = Math.ceil(length / unit);
-    const bytes = chain(entry.readUInt32LE(116), count, allocation, mini);
+    const { bytes, parts } = chain(entry.readUInt32LE(116), count, allocation, mini);
     if (bytes.length !== count * unit) throw invalid();
-    return bytes.subarray(0, length);
+    const data = bytes.subarray(0, length);
+    return {
+      data,
+      flush() {
+        for (const [index, part] of parts.entries()) data.copy(part, 0, index * unit);
+      },
+    };
   };
   let book: Buffer | undefined;
   const scan = [root.readUInt32LE(76)];
@@ -89,12 +96,35 @@ function workbookStream(input: Uint8Array) {
     book = entry;
   }
   if (!book) throw invalid();
-  if (book.readUInt32LE(120) >= 4096) return stream(book, size);
+  // Additional streams can carry signatures/macros or overlap with Workbook
+  // in a malformed container. Keep these containers in the read-only profile.
+  const writable = entries.size === 1;
+  if (book.readUInt32LE(120) >= 4096) {
+    const workbook = stream(book, size);
+    return {
+      book: workbook.data,
+      writable,
+      save: () => {
+        workbook.flush();
+        return file;
+      },
+    };
+  }
   const count = file.readUInt32LE(64);
   if (!count || count > 256) throw invalid();
-  const minifat = chain(file.readUInt32LE(60), count);
+  const minifat = chain(file.readUInt32LE(60), count).bytes;
   if (minifat.length !== count * size) throw invalid();
-  return stream(book, 64, minifat, stream(root, size));
+  const mini = stream(root, size);
+  const workbook = stream(book, 64, minifat, mini.data);
+  return {
+    book: workbook.data,
+    writable,
+    save: () => {
+      workbook.flush();
+      mini.flush();
+      return file;
+    },
+  };
 }
 
 const worksheetMetadata = new Set([
@@ -123,11 +153,15 @@ function str(bytes: Buffer, start: number, length: number, rich: boolean) {
 }
 
 type Cell = string | number | boolean;
-/** MS-XLS BIFF8 reader. No legacy-byte writes, formula evaluation, transcription
- * to XLSX, or lossy guessing of values from unsupported worksheet records. */
+const unavailable = (detail: string) => new StorageError('Excel XLS: ' + detail, 422);
+/** Bounded BIFF8 worksheet reads and fixed-width edits of existing values.
+ * No record relocation, formula evaluation, or transplantation to XLSX. */
 export function openExchangeXls(input: Uint8Array) {
   try {
-    const book = workbookStream(input);
+    const container = workbookStream(input);
+    const { book } = container;
+    const formulas: Buffer[] = [];
+    let dirty = false;
     let at = 0;
     let records = 0;
     const read = () => {
@@ -198,12 +232,28 @@ export function openExchangeXls(input: Uint8Array) {
       fraction.writeInt32LE(v & ~3, 4);
       return (v & 2 ? v >> 2 : fraction.readDoubleLE()) / (v & 1 ? 100 : 1);
     };
+    const exactRk = (value: number) => {
+      const double = Buffer.alloc(8);
+      for (const multiplier of [1, 100]) {
+        const n = value * multiplier;
+        const scale = Number(multiplier === 100);
+        if (Number.isInteger(n) && n >= -(2 ** 29) && n < 2 ** 29) {
+          const encoded = (n << 2) | 2 | scale;
+          if (Object.is(rk(encoded), value)) return encoded;
+        }
+        double.writeDoubleLE(n);
+        const encoded = (double.readInt32LE(4) & ~3) | scale;
+        if (Object.is(rk(encoded), value)) return encoded;
+      }
+      throw unavailable('精度を維持できないRKセル値です。');
+    };
     const sheets = starts.map((start) => {
       at = start;
       bof(0x0010);
       const next = sorted[sorted.indexOf(start) + 1] ?? book.length;
       let lastRow = 0;
       const values = new Map<number, Cell | null>(); // null is an unsupported time-only value
+      const patches = new Map<number, { type: number; bytes: Buffer; offset?: number }>();
       const save = (row: number, col: number, value: Cell | null) => {
         const key = row * exchangeColumnLimit + col;
         if (row >= exchangeRowLimit || col >= 256 || values.has(key) || ++cells > exchangeCellLimit)
@@ -260,6 +310,12 @@ export function openExchangeXls(input: Uint8Array) {
               col + i,
               width === 6 ? num(rk(bytes.readInt32LE(offset + 2)), bytes.readUInt16LE(offset)) : '',
             );
+            if (type === 0x00bd)
+              patches.set(row * exchangeColumnLimit + col + i, {
+                type: 0x027e,
+                bytes,
+                offset: offset + 2,
+              });
           }
           continue;
         }
@@ -267,7 +323,8 @@ export function openExchangeXls(input: Uint8Array) {
         let value: Cell | null = '';
         switch (type) {
           case 0x0006:
-            if (bytes.length < 22) throw invalid();
+            if (bytes.length < 22 || 22 + bytes.readUInt16LE(20) > bytes.length) throw invalid();
+            formulas.push(bytes);
             break; // native dispatch treats a formula as empty
           case 0x0201:
             if (bytes.length !== 6) throw invalid();
@@ -298,8 +355,9 @@ export function openExchangeXls(input: Uint8Array) {
           }
         }
         save(row, col, value);
+        patches.set(row * exchangeColumnLimit + col, { type, bytes });
       }
-      return { lastRow, values };
+      return { lastRow, values, patches };
     });
     return {
       lastRow: (sheet: number) => sheets[sheet]?.lastRow ?? -1,
@@ -312,6 +370,68 @@ export function openExchangeXls(input: Uint8Array) {
             422,
           );
         return value ?? '';
+      },
+      set(sheet: number, row: number, col: number, value: unknown) {
+        if (!container.writable)
+          throw unavailable('複数のCFBストリームを含むブックは読み取り専用です。');
+        if (row < 0 || row >= exchangeRowLimit || col < 0 || col >= 256) return false;
+        const tab = sheets[sheet];
+        const key = row * exchangeColumnLimit + col;
+        if (!tab?.values.has(key)) return false;
+        const cell = tab.patches.get(key);
+        const old = tab.values.get(key);
+        let replacement: Cell;
+        if ((cell?.type === 0x0203 || cell?.type === 0x027e) && old !== null) {
+          const offset = cell.offset ?? 6;
+          let numeric: number;
+          if (typeof old === 'string') {
+            if (typeof value !== 'string') return false;
+            const previous =
+              cell.type === 0x0203
+                ? cell.bytes.readDoubleLE(offset)
+                : rk(cell.bytes.readInt32LE(offset));
+            try {
+              numeric = excelDateSerial(value, date1904) + (previous - Math.floor(previous));
+              replacement = serialDate(numeric, date1904).replaceAll('-', '/');
+            } catch (error) {
+              if (error instanceof StorageError) return false;
+              throw error;
+            }
+          } else {
+            if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+            numeric = replacement = value;
+          }
+          if (cell.type === 0x0203) cell.bytes.writeDoubleLE(numeric, offset);
+          else cell.bytes.writeInt32LE(exactRk(numeric), offset);
+        } else if (cell?.type === 0x0205 && typeof old === 'boolean') {
+          if (typeof value !== 'boolean') return false;
+          replacement = value;
+          cell.bytes[6] = Number(value);
+        } else if (cell?.type === 0x0204) {
+          if (typeof value !== 'string') return false;
+          const wide = cell.bytes[8] === 1;
+          if (
+            value.length !== cell.bytes.readUInt16LE(6) ||
+            (wide ? /[\uD800-\uDFFF]/u.test(value) : /[\u0100-\uFFFF]/.test(value))
+          )
+            throw unavailable('同じ長さと符号化のラベルのみ変更できます。');
+          replacement = value;
+          Buffer.from(value, wide ? 'utf16le' : 'latin1').copy(cell.bytes, 9);
+        } else {
+          throw unavailable('このセル形式の編集には対応していません。');
+        }
+        tab.values.set(key, replacement);
+        dirty = true;
+        return true;
+      },
+      save() {
+        if (!container.writable)
+          throw unavailable('複数のCFBストリームを含むブックは読み取り専用です。');
+        // BIFF8 Formula grbit: request recalculation on load, retain the
+        // parsed token stream and cached value byte-for-byte.
+        if (dirty)
+          for (const formula of formulas) formula.writeUInt16LE(formula.readUInt16LE(14) | 2, 14);
+        return container.save();
       },
     };
   } catch (error) {

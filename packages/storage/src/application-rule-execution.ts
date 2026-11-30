@@ -1014,9 +1014,8 @@ export class RuleExecution {
     if (
       this.vm ||
       this.closed ||
-      !this.registeredProjection ||
-      !this.borrowedRules ||
-      this.syncRead
+      this.syncRead ||
+      !(this.borrowedRules ? this.registeredProjection : this.asyncVm && this.control)
     )
       throw terminalHostError(new Error('Unregistered retained Session table copy.'));
     this.sessionTableCopy = copy;

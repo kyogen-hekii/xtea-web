@@ -97,6 +97,67 @@ test('DOM NodeLists stay live while Session list results are snapshots; clone/im
   );
 });
 
+test('Attr and live NamedNodeMap retain identity, detach ownership, and import safely', () => {
+  expect(
+    run(`
+    const doc=session.parseStringToGetXmlDocument('<r xmlns:p="urn:one" p:a="old"/>'), r=doc.documentElement;
+    const attrs=r.getAttributes(), a=attrs.getNamedItemNS('urn:one','a');
+    if(attrs!==r.attributes || attrs.getLength()!==2 || a.getNodeType()!==2 || a.getOwnerElement()!==r || a.getParentNode()!==null) throw Error('ownership');
+    r.setAttributeNS('urn:one','q:a','next');
+    if(attrs.getNamedItem('q:a')!==a || a.getNodeValue()!=='next') throw Error('rename');
+    a.setNodeValue('last');
+    if(r.getAttributeNS('urn:one','a')!=='last') throw Error('live value');
+    const copy=doc.createElement('copy');
+    try {copy.setAttributeNode(a);throw Error('not refused');}catch(e){if(e.message==='not refused')throw e;}
+    if(attrs.removeNamedItemNS('urn:one','a')!==a || a.getOwnerElement()!==null || attrs.item(1)!==null) throw Error('detach');
+    const clone=a.cloneNode(true);copy.setAttributeNodeNS(a);
+    if(copy.getAttributes().setNamedItemNS(clone)!==a || a.getOwnerElement()!==null) throw Error('replace');
+    const foreign=session.createXmlDocument('foreign'), target=foreign.documentElement;
+    try {target.setAttributeNode(clone);throw Error('not refused');}catch(e){if(e.message==='not refused')throw e;}
+    target.setAttributeNodeNS(foreign.importNode(clone,false));
+    session.setAttribute('RESULT',session.parseXmlDocumentToGetString(foreign));
+  `),
+  ).toContain('<foreign q:a="last" xmlns:q="urn:one"/>');
+});
+
+test('JSON put snapshots a nested Java Map/Collection and keeps JSON access errors typed', () => {
+  expect(
+    run(`
+    const m=new java.util.HashMap(), l=new java.util.ArrayList(), s=new java.util.HashSet();
+    const o=session.createJsonObject(), a=session.createJsonArray();
+    l.add(null); l.add('日本'); m.put('list',l); m.put('omit',null); s.add('one');
+    o.put('map',m); a.put(s); l.add('later');
+    try {o.get('missing');throw Error('not typed');}
+    catch(e) {if(!(e instanceof org.json.JSONException) || !(e instanceof java.lang.Exception)) throw e;}
+    session.setAttribute('RESULT',o.toString()+'|'+a.toString());
+  `),
+  ).toBe('{"map":{"list":[null,"日本"]}}|[["one"]]');
+  expect(() =>
+    run(`
+    const m=new java.util.HashMap(); m.put('cycle',m);
+    try {session.createJsonObject().put('m',m);}catch(e){}
+  `),
+  ).toThrow(/Cyclic Session JSON collection/);
+});
+
+test('Java String encoding, signed bytes and Session digest share the default charset', () => {
+  expect(
+    run(String.raw`
+    const b=value=>session.encodeByteArrayToBase64String(value);
+    const std=java.nio.charset.StandardCharsets;
+    const require=java.util.Objects;
+    let checked=false;
+    try {'x'.getBytes('not-a-real-charset');}catch(e){checked=e instanceof java.io.UnsupportedEncodingException && e instanceof java.io.IOException && e instanceof java.lang.Exception;}
+    if(!checked || !require.nonNull(std.UTF_8) || require.requireNonNull(std.UTF_8).name()!=='UTF-8') throw Error('interop');
+    session.setAttribute('RESULT',[
+      b('街'.getBytes()), b('街'.getBytes('sjis')), b('©😀'.getBytes(std.ISO_8859_1)),
+      b('A'.getBytes(std.UTF_16)), b('A'.getBytes(std.UTF_16LE)),
+      b('\uD800'.getBytes()), session.getDigestedValue('\uD800','MD5')===session.getDigestedValue('?','MD5')
+    ].join('|'));
+  `),
+  ).toBe('6KGX|ilg=|qT8=|/v8AQQ==|QQA=|Pw==|true');
+});
+
 test('namespace lookup, live matching, attribute replacement and namespace fixup survive a DOM round trip', () => {
   expect(
     run(`

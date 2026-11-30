@@ -2,13 +2,17 @@ import { createHash, getHashes, randomInt } from 'node:crypto';
 import type { ModelDocument } from '@xtea/model';
 import { terminalHostError, webLimitRefusal } from './errors';
 import { md2 } from './application-md2';
+import { canonicalJavaCharset, javaStringBytes } from './host-java-charset';
 
 export const sessionSystemMethods = [
   'getDigestedValue',
   'getDigestedValueForUser',
   'getRandomString',
   'getSystemProperty',
+  '__encodeJavaString',
 ];
+
+const defaultCharset = 'UTF-8';
 
 // A public compatibility view, not a filter over process.env or the imported
 // System attributes. Paths, JDBC URLs, accounts and passwords never enter it.
@@ -19,7 +23,7 @@ const publicProperties = {
   'user.country': hostLocale.region ?? '',
   'user.script': hostLocale.script ?? '',
   'user.timezone': hostFormat.timeZone,
-  'file.encoding': 'UTF-8',
+  'file.encoding': defaultCharset,
   'line.separator': process.platform === 'win32' ? '\r\n' : '\n',
   'file.separator': process.platform === 'win32' ? '\\' : '/',
   'path.separator': process.platform === 'win32' ? ';' : ':',
@@ -92,13 +96,9 @@ function digest(value: unknown, name: unknown, expand: unknown = 1, salt: unknow
   const count = rounds === -2147483648 ? 2147483648 : Math.max(1, rounds);
   if (count > 10000 || (Math.max(result.length, 128) + suffix.length) * count > 4 * 1024 * 1024)
     throw webLimitRefusal('ダイジェストの入力・反復回数が上限を超えています。');
-  // Java's UTF-8 encoder replaces malformed UTF-16 with '?', not U+FFFD.
   for (let i = 0; i < count; i++) {
-    const input = (result + suffix).replace(/[\uD800-\uDFFF]/gu, '?');
-    result =
-      algorithm === 'md2'
-        ? md2(Buffer.from(input))
-        : createHash(algorithm).update(input, 'utf8').digest('hex');
+    const bytes = javaStringBytes(result + suffix, defaultCharset)!;
+    result = algorithm === 'md2' ? md2(bytes) : createHash(algorithm).update(bytes).digest('hex');
   }
   return result;
 }
@@ -120,6 +120,22 @@ export function sessionSystemApi(document: ModelDocument, userId: string) {
     );
   }
   return {
+    __encodeJavaString: (value: unknown, charset: unknown) => {
+      if (typeof value !== 'string' || typeof charset !== 'string')
+        throw terminalHostError(new Error('String.getBytes requires a string and charset name.'));
+      if (value.length > 256 * 1024 || charset.length > 128)
+        throw webLimitRefusal('String.getBytes input limit.');
+      if (!canonicalJavaCharset(charset)) return { unsupported: true };
+      try {
+        const bytes = javaStringBytes(value, charset);
+        if (bytes) return { bytes: bytes.toString('base64') };
+      } catch {
+        throw terminalHostError(
+          new Error('String.getBytes: unavailable Java charset replacement.'),
+        );
+      }
+      throw terminalHostError(new Error('String.getBytes: Java charset provider is unavailable.'));
+    },
     getDigestedValue: (value: unknown, ...args: unknown[]) => {
       if (!args.length) return userDigest(userId, value);
       if (args.length !== 1 && args.length !== 3)

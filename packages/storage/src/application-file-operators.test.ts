@@ -205,7 +205,7 @@ test('Excel operator protects shared and array groups without blocking unrelated
 });
 
 test.each([false, true])(
-  'legacy BIFF8 workbooks are typed and read only (mini stream=%s)',
+  'legacy BIFF8 fixed-width edits preserve CFB, formulas and styles (mini stream=%s)',
   (mini) => {
     using db = new DatabaseSync(':memory:');
     const call = scriptFileOperators();
@@ -224,16 +224,46 @@ test.each([false, true])(
       '',
       '',
     ]);
-    for (const method of [
-      'cloneSheet',
-      'setSheetNameAt',
-      'setValueAt',
-      'removeRowAt',
-      'removeRowsBetween',
-      'commit',
-    ])
-      expect(() => run(method, 0, 0, 0, 'new')).toThrow(/読み取り専用/);
+    for (const method of ['cloneSheet', 'setSheetNameAt', 'removeRowAt', 'removeRowsBetween'])
+      expect(() => run(method, 0, 0, 0, 'new')).toThrow(/構造/);
+    expect(() => run('setValueAt', 0, 0, 4, 55)).toThrow(/セル形式/);
+    expect(() => run('setValueAt', 0, 0, 0, 'text')).toThrow(/セル形式/);
+    expect(run('setValueAt', 0, 0, 1, 'not a number')).toBe(false);
+    expect(run('setValueAt', 0, 0, 1, 99.25)).toBe(true);
+    expect(run('setValueAt', 0, 0, 2, false)).toBe(true);
+    expect(run('getValueAt', 0, 0, 1)).toBe(99.25);
     expect(Buffer.from(readWorkspaceFile(db, 'input.xls').bytes)).toEqual(bytes);
+    expect(run('commit')).toBe(true);
+    const saved = Buffer.from(readWorkspaceFile(db, 'input.xls').bytes);
+    expect(saved.subarray(0, 1536)).toEqual(bytes.subarray(0, 1536));
+    const formulaRecord = Buffer.from(
+      '06001900000004000000000000000000294000000000000003001e0c00',
+      'hex',
+    );
+    const offset = bytes.indexOf(formulaRecord);
+    expect(offset).toBeGreaterThan(1536);
+    formulaRecord[4 + 14] = 2; // the only change to cache, flags and token stream
+    expect(saved.subarray(offset, offset + formulaRecord.length)).toEqual(formulaRecord);
+    const changed = saved.reduce((n, byte, i) => n + Number(byte !== bytes[i]), 0);
+    expect(changed).toBeGreaterThan(2);
+    expect(changed).toBeLessThan(7);
+    const file = call(db, 'createExcelFileOperator', ['input.xls']);
+    expect(
+      [0, 1, 2, 3, 4].map((column) =>
+        call(db, '__fileOperatorCall', [file, 'getValueAt', 0, 0, column]),
+      ),
+    ).toEqual(['日本', 99.25, false, '2024/02/29', '']);
+    expect(run('getValueAt', 0, 1, 0)).toBe(7);
+    expect(() => run('setValueAt', 0, 1, 0, Math.PI)).toThrow(/精度/);
+    expect(run('getValueAt', 0, 1, 0)).toBe(7);
+    expect(run('setValueAt', 0, 1, 0, 12.25)).toBe(true);
+    expect(run('setValueAt', 0, 0, 3, '2025/02/29')).toBe(false);
+    expect(run('setValueAt', 0, 0, 3, '2025-03-01')).toBe(true);
+    expect(run('commit')).toBe(true);
+    const read = call(db, 'createExcelFileOperator', ['input.xls']);
+    expect(call(db, '__fileOperatorCall', [read, 'getValueAt', 0, 1, 0])).toBe(12.25);
+    expect(call(db, '__fileOperatorCall', [read, 'getValueAt', 0, 0, 3])).toBe('2025/03/01');
+    expect(() => call(db, '__fileOperatorCall', [file, 'commit'])).toThrow();
   },
 );
 

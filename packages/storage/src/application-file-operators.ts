@@ -128,27 +128,30 @@ function index(value: unknown): number {
 }
 function excelOperator(db: DatabaseSync, file: unknown) {
   const path = workspacePath(file);
-  if (!/\.xlsx?$/i.test(path))
-    throw fail('既存のXLSXまたはXLS（読み取り専用）を指定してください。');
+  if (!/\.xlsx?$/i.test(path)) throw fail('既存のXLSXまたはXLSを指定してください。');
   const { bytes, revision } = snapshot(db, path, true);
   if (!bytes) throw new StorageError('作業領域のファイルが見つかりません。', 404);
+  let version = revision;
   if (/\.xls$/i.test(path)) {
     const book = openExchangeXls(bytes);
-    const readOnly = () => {
-      throw fail('XLSは読み取り専用です。編集にはXLSXを使用してください。');
+    const structural = () => {
+      throw fail('XLSのシート・行構造の編集には対応していません。');
     };
     return {
       getLastRowIndex: (_, sheet) => book.lastRow(index(sheet)),
       getValueAt: (_, sheet, row, col) => book.get(index(sheet), index(row), index(col)),
-      cloneSheet: readOnly,
-      setSheetNameAt: readOnly,
-      setValueAt: readOnly,
-      removeRowAt: readOnly,
-      removeRowsBetween: readOnly,
-      commit: readOnly,
+      cloneSheet: structural,
+      setSheetNameAt: structural,
+      setValueAt: (_, sheet, row, col, value) =>
+        book.set(index(sheet), index(row), index(col), value),
+      removeRowAt: structural,
+      removeRowsBetween: structural,
+      commit: (view) => {
+        version = publish(view, path, version, book.save());
+        return true;
+      },
     } satisfies FileMethods;
   }
-  let version = revision;
   const book = openExchangeWorkbook(bytes, 'operator');
   return {
     cloneSheet: (_, sheet) => book.clone(index(sheet)),

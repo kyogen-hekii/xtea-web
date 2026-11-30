@@ -10,7 +10,11 @@ const script = (from: string, to: string) => `
   var item=doc.createElementNS('urn:result','m:value');
   var json=session.createJsonObject("{answer=>{message:'copied',},}");
   item.setTextContent(session.getJsonObject(json,'answer').optString('message','missing'));
-  var root=doc.getDocumentElement(), children=root.getChildNodes();
+  var root=doc.getDocumentElement(), children=root.getChildNodes(), attrs=item.getAttributes();
+  var attr=doc.createAttributeNS('urn:result','m:source');attr.setValue('copy');attrs.setNamedItemNS(attr);
+  var opts=new java.util.HashMap();opts.put('value',attr.getValue());json.put('options',opts);
+  if(attrs.getNamedItemNS('urn:result','source')!==attr || json.getJSONObject('options').getString('value')!=='copy') throw Error('Attr and Map');
+  if(session.encodeByteArrayToBase64String('街'.getBytes('sjis'))!=='ilg=') throw Error('charset');
   var fragment=doc.createDocumentFragment(); fragment.appendChild(item);root.appendChild(fragment);
   if(fragment.hasChildNodes() || session.createJsonArray('[1,2]').join('/')!=='1/2') throw Error('guest collections');
   if(children.getLength()!==1 || children.item(0)!==item) throw Error('expected live children');

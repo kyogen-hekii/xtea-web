@@ -7,6 +7,7 @@ import { newField, newFunction } from '@xtea/model';
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { expect, test } from 'vitest';
 import { sessionCopyFixture } from '../../../tests/fixtures/session-copy';
+import { headerRule } from '../../../tests/fixtures/header-execution';
 import { ProjectStore } from './index';
 
 async function setup(
@@ -14,6 +15,9 @@ async function setup(
   body: (
     f: ReturnType<typeof sessionCopyFixture> & {
       start: (p?: Record<string, string>) => ReturnType<ProjectStore['startExecution']>;
+      reply: (
+        state: Awaited<ReturnType<ProjectStore['startExecution']>>,
+      ) => ReturnType<ProjectStore['replyExecution']>;
       label: (id: string, cat?: string) => string | number | boolean | null | undefined;
       extra: () => unknown;
       amount: () => unknown;
@@ -49,6 +53,13 @@ async function setup(
           { requestId: randomUUID(), definitionRevision: 1, parameters },
           'writer',
         ),
+      reply: (state) =>
+        store.replyExecution(
+          id,
+          state.id,
+          { stepId: state.pending!.stepId, cancel: true, values: {} },
+          'writer',
+        ),
       label: (ID, CAT = 'A') => read(ID, CAT)[f.target.id + '.LABEL'],
       extra: () => read('2', 'A')[f.target.id + '.EXTRA'],
       amount: () => read('1', 'A')[f.target.id + '.AMOUNT'],
@@ -58,6 +69,46 @@ async function setup(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test.each([false, true])(
+  'interactive XF200 rule can copy through its owning Session (workspace=%s)',
+  async (workspace) => {
+    await setup(
+      workspace,
+      async ({ start, reply, label }) => {
+        const waiting = await start();
+        expect(waiting.pending?.dialog.kind, waiting.error ?? waiting.logs.join('\n')).toBe(
+          'record',
+        );
+        expect(waiting.commits).toBe(3);
+        const result = await reply(waiting);
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.COPIED).toBe(3);
+        expect(label('3', 'B')).toBe('three');
+      },
+      (f) => {
+        f.input.scripts.push(
+          headerRule(
+            `
+      const p=instance.parmMap;
+      if(p.get('FROM_SCRIPT')) {
+        const n=session.copyTableRecords('${f.source.id}','${f.target.id}','MERGE',0,true);
+        instance.returnMap.put('COPIED',n);
+        try {session.executeFunction('UnknownFunction',p);throw Error('not refused');}
+        catch(e) { if(!/機能/.test(e.message) || !p.get('FROM_SCRIPT')) throw e; }
+      }
+    `,
+            'AR',
+          ),
+        );
+        f.run.scripts[0]!.text = `
+      const p=instance.parmMap;p.put('FROM_SCRIPT',true);p.put('ID','1');p.put('CAT','A');p.put('INSTANCE_MODE','INQ');
+      instance.returnMap.put('COPIED',session.executeFunction('${f.input.id}',p).get('COPIED'));
+    `;
+      },
+    );
+  },
+);
 
 test.each([false, true])(
   'copy uses Session checkpoints, including composite keys and manual rollback (workspace=%s)',

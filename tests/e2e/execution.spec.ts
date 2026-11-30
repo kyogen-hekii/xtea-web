@@ -18,13 +18,18 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
     var caught=false;
     try { session.executeFunction('unknown-function',input); } catch (err) { caught=true; }
     if (!caught || !input.get('label')) throw Error('Missing function must not mutate caller parameters');
+    if(session.executeFunction('${f.child.id}').get('empty')!==true ||
+       session.executeFunction('${f.child.id}',null).get('empty')!==true) throw Error('empty arguments');
     var child=session.executeFunction('${f.child.id}',input);
     const bytes=child.get('binary'); bytes[1]=-1;
     instance.returnMap.put('RETURN_MESSAGE',child.get('message')+' '+session.encodeByteArrayToBase64String(bytes));
   `;
   f.child.scripts[0]!.text = `
     function message(label) ('完了: '+label);
-    var label=instance.parmMap.get('label'), parts, set;
+    var label=instance.parmMap.get('label');
+    if(label===null) instance.returnMap.put('empty',instance.parmMap.isEmpty());
+    else {
+    var parts, set;
     with (new JavaImporter(java.util)) { parts=new ArrayList(); set=new HashSet(); }
     parts.add(label);
     set.add(label); set.add(label);
@@ -36,6 +41,7 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
     }
     instance.returnMap.put('message',new java.lang.StringBuilder(message(parts.get(0))).toString());
     instance.returnMap.put('binary',session.decodeBase64StringToByteArray('/wA='));
+    }
   `;
   expect(
     (
