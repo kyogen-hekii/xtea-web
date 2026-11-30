@@ -4,6 +4,7 @@ import { test, expect, type Page } from './support/runtime-test';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { delayNextReportBootstrap, reloadReportWait } from './support/report-lifetime';
+import { acknowledgeAggregateCancellation } from './support/aggregate-cancellation';
 import { readRecords } from './support/read-records';
 import type { TransactionReportKind } from '../fixtures/report-transactions';
 import type { ExecutionState } from '@xtea/model';
@@ -941,7 +942,16 @@ for (const ending of ['key-cancel', 'parent-cancel', 'stop', 'header-reselect'])
       await expect(page.getByLabel('見出し名', { exact: true })).toBeEnabled();
       if (ending === 'parent-cancel') {
         await page.getByLabel('見出し名', { exact: true }).fill('cancel parent');
+        const notice = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            new URL(response.url()).pathname === base + '/execute/runs/' + original.id + '/reply',
+        );
         await page.getByRole('button', { name: '入力を確認', exact: true }).click();
+        const completed = await (
+          await acknowledgeAggregateCancellation(await notice, 'parent cancelled')
+        ).json();
+        expect(completed).toMatchObject({ id: original.id, status: 'completed' });
       } else if (ending === 'header-reselect') {
         const cancelled = page.waitForResponse(
           (response) =>
@@ -1080,13 +1090,15 @@ test('RV-03: ordinary CALL_TO_ADD BC parent cancel after reload closes the retai
   await expect(bc).toBeVisible();
   await reloadSettled(page);
   await expect(bc.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
-  const terminal = page.waitForResponse(
+  const notice = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
   );
   await bc.getByRole('button', { name: '確定', exact: true }).click();
-  const completed = await (await terminal).json();
+  const completed = await (
+    await acknowledgeAggregateCancellation(await notice, 'BC parent cancelled')
+  ).json();
   expect(completed.status, completed.error).toBe('completed');
   expect(completed.result).toMatchObject({ RETURN_CODE: '21' });
   expect(completed.result).not.toHaveProperty('RETURN_MESSAGE');
@@ -1212,13 +1224,15 @@ for (const phase of ['number-BC', 'detail-BD', 'detail-AD', 'header-BD', 'header
     }
     await reloadSettled(page);
     await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
-    const terminal = page.waitForResponse(
+    const notice = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
     );
     await after.getByRole('button', { name: '確定', exact: true }).click();
-    const completed = await (await terminal).json();
+    const completed = await (
+      await acknowledgeAggregateCancellation(await notice, 'lifetime parent cancelled')
+    ).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.result).toMatchObject({
       RETURN_CODE: phase === 'number-BC' ? '21' : '30',
@@ -1319,13 +1333,15 @@ test('R22 header AD native child99 after explicit commit survives reload and par
   expect(checkpoint.tables[2]).toMatchObject([{ ID: 'child-before' }]);
   await reloadSettled(page);
   await expect(after.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
-  const terminal = page.waitForResponse(
+  const notice = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
       /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
   );
   await after.getByRole('button', { name: '確定', exact: true }).click();
-  const completed = await (await terminal).json();
+  const completed = await (
+    await acknowledgeAggregateCancellation(await notice, 'lifetime parent cancelled')
+  ).json();
   // The child returns 99, then header AD cancels with the deleted flag set.
   // XF310.java:1070–1091,1932–1935 closes as 30 and commits the AD tail.
   expect(completed.status, completed.error).toBe('completed');
@@ -1435,13 +1451,15 @@ for (const path of ['row-input', 'row-call', 'reload', 'save'] as const)
     await expect(wait).toBeVisible();
     await reloadSettled(page);
     await expect(wait.getByRole('button', { name: '確定', exact: true })).toBeEnabled();
-    const terminal = page.waitForResponse(
+    const notice = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         /\/runs\/[^/]+\/reply$/.test(new URL(response.url()).pathname),
     );
     await wait.getByRole('button', { name: '確定', exact: true }).click();
-    const completed = await (await terminal).json();
+    const completed = await (
+      await acknowledgeAggregateCancellation(await notice, 'aggregate parent cancelled')
+    ).json();
     expect(completed.status, completed.error).toBe('completed');
     expect(completed.pending).toBeUndefined();
     expect(completed.result).toMatchObject({ RETURN_CODE: path === 'save' ? '20' : '21' });

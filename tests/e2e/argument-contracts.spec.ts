@@ -12,6 +12,7 @@ import { argumentContractsFixture } from '../fixtures/argument-contracts';
 import { headerRule } from '../fixtures/header-execution';
 import { retainedArgumentsFixture } from '../fixtures/retained-arguments';
 import { cancellationMapTiming } from '../fixtures/cancellation-map-timing';
+import { acknowledgeAggregateCancellation } from './support/aggregate-cancellation';
 import { deleteArgumentsFixture, deleteArgumentParameters } from '../fixtures/delete-arguments';
 import { returnMapIdentityFixture } from '../fixtures/return-map-identity';
 import { mapIterationEpochFixture } from '../fixtures/map-iteration-epoch';
@@ -2024,6 +2025,22 @@ for (const path of ['main', 'aggregateRead', 'aggregateWrite'] as const)
           })
         ).json(),
       ).toEqual(done);
+      if (path !== 'main') {
+        response = await acknowledgeAggregateCancellation(response, 'timing diagnostic', {
+          reload: true,
+        });
+        done = await response.json();
+        expect(done.id).toBe(state.id);
+        if (tail.startsWith('child-')) {
+          expect(
+            await (
+              await page.request.post(f.base + '/execute/runs/' + state.id + '/reply', {
+                data: response.request().postDataJSON(),
+              })
+            ).json(),
+          ).toEqual(done);
+        }
+      }
       if (tail.startsWith('child-')) {
         expect(done.status, done.error).toBe('waiting');
         expect(done.pending.dialog.title).toBe('After cancellation child');
