@@ -14,8 +14,8 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
   Object.assign(f.header.attributes, {
     StructureNodeDefaultIcon: 'node.png',
     StructureNodeIconsFieldID: 'CODE',
-    StructureNodeIconsFieldValues: "'B'",
-    StructureNodeIcons: 'missing.png',
+    StructureNodeIconsFieldValues: "' A ';'B'",
+    StructureNodeIcons: 'unmatched.png;missing.png',
   });
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: '構成ツリー' } })

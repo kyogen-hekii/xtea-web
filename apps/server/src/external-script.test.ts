@@ -32,6 +32,7 @@ test.each([true, false])(
       }
       else if (mode==='interactive') { insert(10); try { var option=session.getOptionDialog(); option.addOption('OK'); option.request('Not for HTTP'); } catch(e) {} instance.commit(); }
       else if (mode==='interactiveChild') { insert(11); try { instance.callFunction('${fixture.document.functions[2]!.id}'); } catch(e) {} instance.commit(); }
+      else if (mode==='routed') { insert(12); instance.returnMap.put('RETURN_TO','MENU'); }
       else if (mode==='read') {
         var op=instance.createTableOperator('Select','${table.id}'); op.addKeyValue('ID',1);
         instance.returnMap.put('RESULT',op.next() ? 'found' : 'missing');
@@ -91,6 +92,13 @@ test.each([true, false])(
         expect(result.commits).toBe(0);
         expect(rows()).toEqual([]);
       }
+      const routed = await invoke(root.id, 'routed');
+      expect(routed.status).toBe(422);
+      expect(await routed.json()).toMatchObject({
+        error: expect.stringContaining('RETURN_TO'),
+        commits: 0,
+      });
+      expect(rows()).toEqual([]);
       const key = randomUUID();
       for (const slot of ['RESULT', 'RETURN_CODE', 'RETURN_TO', 'RETURN_MESSAGE']) {
         expect(

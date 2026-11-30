@@ -1117,6 +1117,7 @@ export function scriptHostEnvironment(
       __assertTransportObject(map);
       if(!__isScriptMap(map)) __transportRefusal('Session.executeFunction requires a registered Map or null');
       const child=__callControl('sessionCall',id,map);
+      if (typeof child?.dispatchFailure==='string') throw new Error(child.dispatchFailure);
       ${borrowedXf000 ? 'return __adapterWire(()=>{' : ''}
       __restoreGraph(child.graph);
       if(!child.graph?.parametersMapId || child.graph.parametersMapId===__wireWeakGet(__objectIds,map))

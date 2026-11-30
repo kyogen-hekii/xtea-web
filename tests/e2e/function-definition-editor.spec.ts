@@ -387,7 +387,9 @@ for (const mode of ['new', 'imported'] as const) {
           .fill(type === 'XF390' ? '17' : 'Edited detail');
         if (type === 'XF390') {
           await detail.getByLabel('項目 1 Width', { exact: true }).fill('123');
-          await detail.getByLabel('明細属性 RowNoWidth', { exact: true }).fill('5');
+          const rowWidth = detail.getByLabel('明細属性 RowNoWidth', { exact: true });
+          if (mode === 'imported') await expect(rowWidth).toHaveValue('7');
+          await rowWidth.fill('5');
         }
         await panel.getByLabel('明細テーブルを追加', { exact: true }).selectOption('D');
         detail = panel.getByRole('region', { name: '明細定義 2', exact: true });

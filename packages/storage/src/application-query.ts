@@ -318,21 +318,36 @@ export function compileQuery(
     const xf100Prompt = fn.type === 'XF100' && !!prompt && !list && fieldOption?.kind !== 'boolean';
     const promptText = ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(source.field.type);
     const vector = xf100Prompt && value.includes(';');
-    if (vector && (!promptText || (operand !== 'EQ' && operand !== 'NE')))
-      fail('複数値の候補呼出検索には文字型のEQ/NEを指定してください: ' + filter.source);
-    if (xf100Prompt && promptText && (operand === 'EQ' || operand === 'NE')) {
-      // XF100_PromptCall uses semicolon tokens; unlike ordinary entered text,
-      // its evaluated equality is exact-case and never interprets quote sentinels.
+    const promptLike = operand === 'SCAN' || operand === 'GENERIC';
+    if (vector && (!promptText || (!promptLike && operand !== 'EQ' && operand !== 'NE')))
+      fail(
+        '複数値の候補呼出検索には文字型のEQ/NE/SCAN/GENERICを指定してください: ' + filter.source,
+      );
+    if (xf100Prompt && promptText && (promptLike || operand === 'EQ' || operand === 'NE')) {
+      // XF100 has two distinct prompt paths: exact case-sensitive Java token
+      // comparisons after read, versus SQL LIKE for physical SCAN/GENERIC.
+      // The native single-value LIKE wraps both sides; the vector path uses
+      // each token as the pattern as-is (XF100:4219–4251, 4346–4367).
       const terms = value.split(';').filter(Boolean);
       if (!terms.length) fail('候補呼出の検索値を指定してください: ' + filter.source);
       const op = operand === 'EQ' ? '=' : '!=';
       predicate = (sql, afterRead) =>
         '(' +
         terms
-          .map(() => (afterRead ? `xtea_java_trim(${sql}) ${op} ?` : `${sql} ${op} ?`))
+          .map(() => {
+            if (promptLike) {
+              if (!afterRead) return `${sql} LIKE ?`;
+              return `instr(xtea_java_trim(${sql}), ?) ${operand === 'GENERIC' ? '= 1' : '> 0'}`;
+            }
+            return `${afterRead ? `xtea_java_trim(${sql})` : sql} ${op} ?`;
+          })
           .join(' OR ') +
         ')';
-      params = source.afterRead ? terms : terms.map((term) => bind(source.field, term));
+      params = source.afterRead
+        ? terms
+        : promptLike
+          ? terms.map((term) => (vector ? term : `%${term}%`))
+          : terms.map((term) => bind(source.field, term));
     } else if (
       fn.type === 'XF100' &&
       source.afterRead &&

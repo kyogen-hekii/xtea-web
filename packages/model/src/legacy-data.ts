@@ -35,6 +35,12 @@ export function dataTypeProblem(column: {
   return null;
 }
 const identifier = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
+/** Source metadata labels only; they are never database identifiers on this host. */
+const physicalIdentifier = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => !/\p{Cc}/u.test(value));
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 /** Exact, lossless physical transfer types. Native virtual/opaque types are not
  * aliases for these: callers must diagnose unsupported storage explicitly. */
@@ -95,16 +101,28 @@ export const legacyDataExportSchema = z
         snapshotSha256: hash,
       })
       .strict(),
-    tables: z.array(dataTableSchema).min(1).max(2000),
+    tables: z
+      .array(
+        dataTableSchema.extend({
+          name: physicalIdentifier,
+          columns: z
+            .array(dataColumnSchema.safeExtend({ name: physicalIdentifier }))
+            .min(1)
+            .max(100),
+          primaryKey: z.array(physicalIdentifier).min(1).max(10),
+        }),
+      )
+      .min(1)
+      .max(2000),
     // Explicit physical -> logical identifier map. Missing entries are identity.
     bindings: z
       .array(
         z
           .object({
-            physicalTable: identifier,
+            physicalTable: physicalIdentifier,
             table: identifier,
             columns: z
-              .array(z.object({ physical: identifier, field: identifier }).strict())
+              .array(z.object({ physical: physicalIdentifier, field: identifier }).strict())
               .max(100)
               .optional(),
           })

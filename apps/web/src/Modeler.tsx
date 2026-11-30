@@ -50,6 +50,8 @@ import {
   systemSourceLinks,
   renderedDiagramWidth,
   setDiagramTableWidth,
+  setDiagramTableSplit,
+  validDiagramSplit,
   moveDiagramTables,
   shiftDiagramTables,
   autoArrangeDiagram,
@@ -254,6 +256,41 @@ function DiagramWidthEditor({
           {MIN_DIAGRAM_WIDTH}～{MAX_DIAGRAM_WIDTH} の整数を入力してください。
         </small>
       )}
+    </div>
+  );
+}
+
+function NativeDiagramSplit({
+  value,
+  busy,
+  onCommit,
+}: {
+  value: string;
+  busy: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const valid = validDiagramSplit(draft);
+  return (
+    <div className="diagram-width-editor">
+      <label htmlFor="native-table-split">旧Modelerの内部区切り位置 (IntDivLoc)</label>
+      <input
+        id="native-table-split"
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        disabled={busy}
+        aria-invalid={draft !== '' && !valid}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <button
+        type="button"
+        className="button secondary small"
+        disabled={busy || !valid || value === draft}
+        onClick={() => onCommit(draft)}
+      >
+        内部区切りを適用
+      </button>
     </div>
   );
 }
@@ -1491,6 +1528,25 @@ export function Modeler({
                 }}
               />
             )}
+          {document.kind === 'design' &&
+            diagram &&
+            selected &&
+            document.diagrams.filter((item) => item.id === diagram.id).length === 1 &&
+            diagram.nodes.filter((node) => node.table === selected).length === 1 &&
+            (() => {
+              const value =
+                diagram.nodes.find((node) => node.table === selected)!.attributes.IntDivLoc ?? '';
+              return (
+                <NativeDiagramSplit
+                  key={JSON.stringify([diagram.id, selected, value, externalRevision])}
+                  value={value}
+                  busy={busy}
+                  onCommit={(next) =>
+                    commitDiagram(setDiagramTableSplit(document, diagram.id, selected, next))
+                  }
+                />
+              );
+            })()}
           {tableError && <p role="alert">{tableError}</p>}
           {document.kind === 'design' && diagram && activeTable && (
             <ERSampleEditor

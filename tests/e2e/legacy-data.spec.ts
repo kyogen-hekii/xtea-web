@@ -23,14 +23,14 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   await page.getByRole('button', { name: '取り込んで照合する' }).click();
   await expect(page.getByRole('alert')).toContainText('JSONファイル');
   const mapped = dataFixture();
-  mapped.tables[0]!.name = 'SOURCE_DEPARTMENT';
-  mapped.tables[0]!.columns[0]!.name = 'SOURCE_KEY';
-  mapped.tables[0]!.primaryKey = ['SOURCE_KEY'];
+  mapped.tables[0]!.name = 'Source Department';
+  mapped.tables[0]!.columns[0]!.name = '源 Key';
+  mapped.tables[0]!.primaryKey = ['源 Key'];
   mapped.bindings = [
     {
-      physicalTable: 'SOURCE_DEPARTMENT',
+      physicalTable: 'Source Department',
       table: 'AT010',
-      columns: [{ physical: 'SOURCE_KEY', field: 'CDBUMON' }],
+      columns: [{ physical: '源 Key', field: 'CDBUMON' }],
     },
   ];
   const bytes = Buffer.from(JSON.stringify(mapped));
@@ -60,7 +60,7 @@ test('imports business data, searches it, inspects nulls, downloads the source a
   await page.getByText('移行結果・元のデータを確認', { exact: true }).click();
   await expect(page.getByText(/計算用の仮想項目 DTLASTNENGETSU/)).toBeVisible();
   await expect(page.getByRole('list', { name: '転送元の物理名と定義ID' })).toContainText(
-    'SOURCE_DEPARTMENT',
+    'Source Department',
   );
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '移行用JSONをダウンロード' }).click();

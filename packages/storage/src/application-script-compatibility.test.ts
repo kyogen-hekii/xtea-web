@@ -140,10 +140,14 @@ test.each([false, true])(
       ({ root, child }) => {
         root.scripts[0]!.text = `
       const parentReturn=instance.returnMap;
+      const rejected=new (Java.type('java.util.HashMap'))();rejected.put('keep','original');
+      let rejection='';try { session.executeFunction('missing',rejected); } catch(error) { rejection=error.message; }
+      if (!rejection.includes('呼び出す機能') || rejected.get('keep')!=='original') throw Error('incorrect missing-function behavior');
       const a=session.executeFunction('${child.id}');
       const b=session.executeFunction('${child.id}',null);
       const m=new (Java.type('java.util.HashMap'))();m.put('tag','custom');
       const c=session.executeFunction('${child.id}',m);
+      if(m.get('touched')!=='custom' || c.get('echo')!==m) throw Error('child map lost its parameter identity');
       const bytes=c.get('typed'); bytes[1]=-1;
       if (c===parentReturn || instance.returnMap!==parentReturn || instance.returnMap.containsKey('RETURN_TO')) throw Error('incorrect routing');
       instance.returnMap.put('childRoute', c.get('RETURN_TO'));
@@ -151,6 +155,8 @@ test.each([false, true])(
     `;
         child.scripts[0]!.text = `
       instance.returnMap.put('tag',instance.parmMap.get('tag')??'none');
+      instance.parmMap.put('touched',instance.parmMap.get('tag'));
+      instance.returnMap.put('echo',instance.parmMap);
       instance.returnMap.put('typed',session.decodeBase64StringToByteArray('/wA='));
       instance.returnMap.put('RETURN_TO','MENU');
     `;

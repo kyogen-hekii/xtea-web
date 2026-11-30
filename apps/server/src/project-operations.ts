@@ -82,6 +82,7 @@ export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessi
           c.req.param('id'),
           Number(c.req.param('revision')),
           c.req.query('document') ?? '',
+          c.req.query('source') === 'managed',
         ),
       );
     })

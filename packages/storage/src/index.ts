@@ -1324,25 +1324,36 @@ export class ProjectStore {
     return this.withApplication(
       id,
       (db) => {
-        const active = activeApplication(db);
-        const tables = legacySessionHistory(db, true);
-        if (!tables.length || tables.some((table) => table.more))
-          throw new StorageError(
-            `旧制御表の履歴を移行できません（対象なし、または各表${legacyHistoryMigrationLimit}件を超えています）。`,
-            422,
-          );
-        return journal.saveLegacySnapshot({
-          revision: active.revision,
-          document: active.document.id,
-          tables,
-        });
+        const snapshot = transaction(
+          db,
+          () => {
+            const active = activeApplication(db);
+            const tables = legacySessionHistory(db, true);
+            if (!tables.length || tables.some((table) => table.more))
+              throw new StorageError(
+                `旧制御表の履歴を移行できません（対象なし、または各表${legacyHistoryMigrationLimit}件を超えています）。`,
+                422,
+              );
+            const row = db
+              .prepare('SELECT definition FROM xtea_definition_versions WHERE revision=?')
+              .get(active.revision)!;
+            return {
+              revision: active.revision,
+              document: active.document.id,
+              definitionSha256: createHash('sha256').update(String(row.definition)).digest('hex'),
+              tables,
+            };
+          },
+          'DEFERRED',
+        );
+        return journal.saveLegacySnapshot(snapshot);
       },
       false,
       false,
     );
   }
 
-  operationalDefinition(id: string, revision: number, documentId: string) {
+  operationalDefinition(id: string, revision: number, documentId: string, managed = false) {
     if (!Number.isSafeInteger(revision) || revision <= 0)
       throw new StorageError('履歴の定義版が不正です。', 422);
     return this.withApplication(
@@ -1359,6 +1370,18 @@ export class ProjectStore {
         const row = db
           .prepare('SELECT definition, created FROM xtea_definition_versions WHERE revision=?')
           .get(revision);
+        if (managed) {
+          const snapshot = this.journal(id).legacySnapshot();
+          if (
+            !row ||
+            !snapshot?.definitionSha256 ||
+            snapshot.revision !== revision ||
+            snapshot.document !== documentId ||
+            snapshot.definitionSha256 !==
+              createHash('sha256').update(String(row.definition)).digest('hex')
+          )
+            throw new StorageError('移行時の定義版を確認できません。', 404);
+        }
         const document =
           row &&
           applicationSchema

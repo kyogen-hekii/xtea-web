@@ -7088,6 +7088,11 @@
       "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project-authored reversible runtime XML overlay for lexical Order and script text slots, using the pinned native reader contract; no verbatim Java."
     },
+    "packages/legacy-import/src/iso-2022-jp.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/XeadFileFormat.pdf", "driver/help/XeafFileFormat.pdf"],
+      "change": "I01 project-authored stateful Japanese encoding adapter for the XML document transport."
+    },
     "packages/legacy-import/src/utf32.ts": {
       "classification": "project-authored",
       "originals": ["modeler/help/XeadFileFormat.pdf", "driver/help/XeafFileFormat.pdf"],

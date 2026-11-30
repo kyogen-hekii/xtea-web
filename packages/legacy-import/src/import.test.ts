@@ -64,6 +64,30 @@ test('imports and exports an edited EUC-JP definition without replacing unencoda
   expect(() => exportLegacyDocument({ ...doc, name: 'New 🌏' }, original)).toThrow('EUC-JP');
 });
 
+test('ISO-2022-JP import and edited export preserve state transitions and refuse unsupported edits', () => {
+  const original = Buffer.from(
+    '<?xml version="1.0" encoding="ISO-2022-JP"?><System Name="\x1b$B$"\x1b(B"><Future X="keep"/></System>',
+    'ascii',
+  );
+  const read = (input: Uint8Array) => {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'ISO-2022-JP test',
+      files: [{ name: 'test.xeaf', base64: Buffer.from(input).toString('base64') }],
+    });
+    return applicationFromLegacy(bundle, { [sources[0]!.document.id]: sources[0]!.tree })
+      .documents[0]!;
+  };
+  const doc = read(original);
+  expect(doc.name).toBe('あ');
+  const output = exportLegacyDocument({ ...doc, name: 'あ¥\\日本語‾~い' }, original);
+  expect(read(output).name).toBe('あ¥\\日本語‾~い');
+  expect(read(output).sourceTree).toContain('keep');
+  expect(() => exportLegacyDocument({ ...doc, name: '🌏' }, original)).toThrow('ISO-2022-JP');
+  const damaged = Buffer.from(original);
+  damaged[damaged.indexOf(0x1b) + 2] = 0x5a;
+  expect(() => read(damaged)).toThrow(LegacyImportError);
+});
+
 test.each([
   [true, true],
   [false, false],

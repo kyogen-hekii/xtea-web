@@ -150,31 +150,40 @@ export function fieldChoices(
     throw webLimitRefusal(field.name + ': 候補は1000件までです。', 422, field.id);
   if (!items.length && !filterList)
     throw new StorageError(field.name + ': 候補が登録されていません。', 422, field.id);
-  return {
-    kind: option.kind,
-    items: items.map((item) => {
-      nativeCodes?.push(item.value);
-      // XF200's virtual XFCheckBox has no SQL column. Its selected code is
-      // component text even when the field's basic type is Long or Double.
-      if (
-        nativeRecord &&
-        field.virtual &&
-        option.kind === 'boolean' &&
-        /^(?:SMALLINT|INTEGER|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE(?: PRECISION)?)$/.test(
-          field.type,
-        )
+  const normalized = items.map((item) => {
+    nativeCodes?.push(item.value);
+    // XF200's virtual XFCheckBox has no SQL column. Its selected code is
+    // component text even when the field's basic type is Long or Double.
+    if (
+      nativeRecord &&
+      field.virtual &&
+      option.kind === 'boolean' &&
+      /^(?:SMALLINT|INTEGER|BIGINT|DECIMAL|NUMERIC|REAL|FLOAT|DOUBLE(?: PRECISION)?)$/.test(
+        field.type,
       )
-        return item;
-      const value = normalizeFieldValue(
-        filterList ? { ...field, nullable: true } : field,
-        item.value,
-      )!;
-      return {
-        ...item,
-        value: field.type === 'CHAR' ? unpadChar(value) : value,
-      };
-    }),
-  };
+    )
+      return item;
+    const value = normalizeFieldValue(
+      filterList ? { ...field, nullable: true } : field,
+      item.value,
+    )!;
+    return {
+      ...item,
+      value: field.type === 'CHAR' ? unpadChar(value) : value,
+    };
+  });
+  // A record selects a scalar, not an arbitrary row with that scalar. Two
+  // distinct KUBUN codes (e.g. 1.0 and 1.00) can collapse after field conversion.
+  if (
+    !filterList &&
+    option.kind === 'kubun' &&
+    new Set(normalized.map((item) => item.value)).size !== normalized.length
+  )
+    throw new FieldValidationError(
+      field.name + ': 項目型で変換した区分コードが重複しています。',
+      field.id,
+    );
+  return { kind: option.kind, items: normalized };
 }
 
 export function tableFieldChoices(

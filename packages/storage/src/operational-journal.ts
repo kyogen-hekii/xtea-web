@@ -19,6 +19,8 @@ import type { legacySessionHistory } from './legacy-session-history';
 type LegacySnapshot = {
   revision: number;
   document: string;
+  /** Exact saved definition bytes at capture, not a claim about the native row's historical version. */
+  definitionSha256?: string;
   tables: ReturnType<typeof legacySessionHistory>;
 };
 
@@ -138,7 +140,12 @@ export class OperationalJournal {
   saveLegacySnapshot(snapshot: LegacySnapshot) {
     const previous = this.legacySnapshot();
     if (previous) {
-      if (JSON.stringify(previous) === JSON.stringify(snapshot)) return previous;
+      // Old snapshots lack a fingerprint. Keep them readable/idempotent but
+      // do not attach new archive provenance retrospectively.
+      const comparable = previous.definitionSha256
+        ? snapshot
+        : { ...snapshot, definitionSha256: undefined };
+      if (JSON.stringify(previous) === JSON.stringify(comparable)) return previous;
       throw new StorageError('移行済み履歴があります。元のスナップショットを保持しました。', 409);
     }
     const text = JSON.stringify({ version: 1, project: this.project, snapshot });

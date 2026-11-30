@@ -10,6 +10,7 @@ import { executionFixture } from '../../../tests/fixtures/execution';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { OperationalJournal, operationalSegmentKiB } from './operational-journal';
 import { ProjectStore } from './index';
+import { openDatabase } from './sqlite';
 
 const retention = { logDays: 1, segmentKiB: 8, outputSeconds: 25 };
 
@@ -336,6 +337,10 @@ test('shows configured imported history without modifying control tables, and lo
     expect(store.operationalDefinition(id, 2, f.document.id).functions[0]?.name).toBe(
       'Changed label',
     );
+    expect(store.operationalDefinition(id, 1, f.document.id, true).functions[0]?.name).toBe(
+      f.root.name,
+    );
+    expect(() => store.operationalDefinition(id, 2, f.document.id, true)).toThrow('移行時の定義版');
     expect(() => store.operationalDefinition(id, 1, 'unknown')).toThrow();
     expect(() => store.managedLegacyOperationalHistory(id, true)).toThrow();
     expect(
@@ -344,6 +349,20 @@ test('shows configured imported history without modifying control tables, and lo
     expect(store.operationalDefinition(id, 1, f.document.id).tables[0]?.fields).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: 'NRSESSION' })]),
     );
+    // Simulate a reused revision number after a restore. The managed snapshot
+    // remains readable, but it must not navigate to the unrelated definition.
+    const db = openDatabase(join(path, id, 'data.sqlite3'));
+    try {
+      db.exec(
+        'UPDATE xtea_definition_versions SET definition=(SELECT definition FROM xtea_definition_versions WHERE revision=2) WHERE revision=1',
+      );
+    } finally {
+      db.close();
+    }
+    expect(store.operationalDefinition(id, 1, f.document.id).functions[0]?.name).toBe(
+      'Changed label',
+    );
+    expect(() => store.operationalDefinition(id, 1, f.document.id, true)).toThrow('移行時の定義版');
   } finally {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });

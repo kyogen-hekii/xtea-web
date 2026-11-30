@@ -81,6 +81,31 @@ test('user-variant category and code keys preserve VARCHAR spaces and accept CHA
   }
 });
 
+test('record KUBUN refuses distinct source codes with the same typed choice value', () => {
+  const { db, codes, document, table } = setup('VariantScale');
+  try {
+    db.exec(`DELETE FROM ${codes}`);
+    const insert = db.prepare(
+      `INSERT INTO ${codes} (IDUSERKUBUN,KBUSERKUBUN,TXUSERKUBUN,SQLIST) VALUES (?,?,?,?)`,
+    );
+    insert.run('STATUS', '1.0', 'first', 1);
+    insert.run('STATUS', '1.00', 'second', 2);
+    const field = {
+      ...table.fields.find(({ id }) => id === 'STATE')!,
+      type: 'DECIMAL',
+      size: 8,
+      scale: 2,
+    };
+    expect(() => fieldChoices(db, document, field, false, true)).toThrow(
+      '変換した区分コードが重複',
+    );
+    expect(fieldChoices(db, document, field, true)?.items).toHaveLength(2);
+    expect(userVariantDescription(db, document, 'STATUS', '1.00')).toBe('second');
+  } finally {
+    db.close();
+  }
+});
+
 test('RV-KUBUN-01 NBSP-wrapped and plain codes stay distinct candidates with per-code selected and saved values', () => {
   const { db, codes, document, table, values } = setup('NbspCodes');
   try {

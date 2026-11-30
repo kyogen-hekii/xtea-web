@@ -108,7 +108,9 @@ export class HeaderTree {
   private iconMapping() {
     const layout = this.layout;
     const fallback = layout.defaultIcon || undefined;
-    const values = tokens(layout.iconValues);
+    // XF300 splits native icon values without trimming the configured keys,
+    // then strips apostrophes. Only the looked-up row value is Java-trimmed.
+    const values = layout.iconValues.split(';').filter(Boolean);
     const icons = tokens(layout.icons);
     if (!layout.iconField && !values.length && !icons.length) return () => fallback;
     if (!layout.iconField || !values.length || values.length !== icons.length || icons.length > 64)
@@ -129,7 +131,8 @@ export class HeaderTree {
     };
     const mapping = new Map<string, string>();
     for (const [i, value] of values.entries()) {
-      const normalized = key(value.replaceAll("'", ''));
+      const stripped = value.replaceAll("'", '');
+      const normalized = literal ? stripped : key(stripped);
       if (normalized === undefined || mapping.has(normalized))
         fail('構成ツリーのアイコン値が不正または重複しています。');
       mapping.set(normalized, icons[i]!);

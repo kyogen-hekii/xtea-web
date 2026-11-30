@@ -15,6 +15,9 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
     var input;
     with (new JavaImporter(java.util)) { input=new HashMap(); }
     input.put('label',session.getTableName('${f.table.id}'));
+    var caught=false;
+    try { session.executeFunction('unknown-function',input); } catch (err) { caught=true; }
+    if (!caught || !input.get('label')) throw Error('Missing function must not mutate caller parameters');
     var child=session.executeFunction('${f.child.id}',input);
     const bytes=child.get('binary'); bytes[1]=-1;
     instance.returnMap.put('RETURN_MESSAGE',child.get('message')+' '+session.encodeByteArrayToBase64String(bytes));

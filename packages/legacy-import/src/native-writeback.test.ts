@@ -26,6 +26,28 @@ function imported(xml: string | Buffer, name = 'case.xeaf') {
   return { document, source: source! };
 }
 
+test('XF390 imports the historical Detail width into the editable native slot and does not revive a cleared alias', () => {
+  const xml = `<System Name="Report"><Subsystem ID="G" Name="Reports"/>
+  <Table ID="H" Name="Header" SubsystemID="G"><Field ID="ID" Type="INTEGER" Nullable="F"/><Key Type="PK" Fields="ID"/></Table>
+  <Function ID="PRINT" Name="Print" Type="XF390" SubsystemID="G" HeaderTable="H"><Detail Table="H" Caption="Rows" TableRowNoWidth="007"><Future/></Detail></Function></System>`;
+  const { document, source } = imported(xml);
+  const detail = document.functions[0]!.details[0]!;
+  expect(detail.attributes.RowNoWidth).toBe('007');
+  expect(detail.attributes).not.toHaveProperty('TableRowNoWidth');
+  expect(JSON.stringify(source.tree)).toContain('TableRowNoWidth');
+  detail.attributes.RowNoWidth = '12';
+  const edited = exportRuntimeFunctionsXml(document);
+  expect(edited).toContain('RowNoWidth="12"');
+  expect(edited).not.toContain('TableRowNoWidth');
+  expect(edited).toContain('<Future');
+  delete detail.attributes.RowNoWidth;
+  expect(exportRuntimeFunctionsXml(document)).not.toContain('RowNoWidth');
+  expect(
+    imported(xml.replace('TableRowNoWidth="007"', 'TableRowNoWidth="007" RowNoWidth=""')).document
+      .functions[0]!.details[0]!.attributes.RowNoWidth,
+  ).toBe('');
+});
+
 const ordered = `<System Name="定義"><Subsystem ID="GRP" Name="Subsystem"/>
 <Table ID="T" Name="Table" SubsystemID="GRP" Remarks="甲#EOL#乙">
  <Field ID="B" Name="B" Type="CHAR" Size="20" Decimal="0" Order="2" Extra="B"/>separator<Future/><Field ID="A" Name="A" Type="CHAR" Size="20" Decimal="0" Order="0010" Extra="A" Remarks="丙#EOL#丁"/>

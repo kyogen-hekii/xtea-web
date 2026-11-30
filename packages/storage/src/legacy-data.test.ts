@@ -29,17 +29,19 @@ test('preserves padded CHAR, leading zeros, NULL, empty string, dates and counte
 test('normalizes explicit physical table and composite key column names without rewriting the transfer', () => {
   const { store, id, data } = setup();
   const table = data.tables[1]!;
-  table.name = 'HISTORICAL_ROWS';
-  table.columns[0]!.name = 'OLD_CODE';
-  table.columns[1]!.name = 'OLD_START';
-  table.primaryKey = ['OLD_CODE', 'OLD_START'];
+  table.name = 'Historical Rows';
+  table.columns[0]!.name = 'Old Code';
+  table.columns[1]!.name = '開始日';
+  table.primaryKey = ['Old Code', '開始日'];
+  expect(() => store.importLegacyData(id, encodeData(data))).toThrow();
+  expect(store.legacyDataReport(id)).toBeNull();
   data.bindings = [
     {
       physicalTable: table.name,
       table: 'AT011',
       columns: [
-        { physical: 'OLD_CODE', field: 'CDBUMON' },
-        { physical: 'OLD_START', field: 'CDBUMON' },
+        { physical: 'Old Code', field: 'CDBUMON' },
+        { physical: '開始日', field: 'CDBUMON' },
       ],
     },
   ];
@@ -275,7 +277,7 @@ test('rejects mismatched definitions, schema, malformed values and identifiers b
   expect(() => store.importLegacyData(id, encodeData(nullKey))).toThrow('NULL');
   const badName = dataFixture();
   badName.tables[0]!.columns[0]!.name = 'A";DROP TABLE x;--';
-  expect(() => store.importLegacyData(id, encodeData(badName))).toThrow('対応するデータ形式');
+  expect(() => store.importLegacyData(id, encodeData(badName))).toThrow('対応が存在しない');
   expect(() => store.importLegacyData(id, { base64: '@@@' })).toThrow('Base64');
   expect(store.legacyDataReport(id)).toBeNull();
 });

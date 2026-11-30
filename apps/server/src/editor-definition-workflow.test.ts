@@ -179,6 +179,10 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
       xml
         .replace('</Table>', '<TableExtension Key="opaque"/></Table>')
         .replace(
+          '<Column DataSource="ITEMS.REMOTE"/>',
+          '<!-- before column --><Column DataSource="ITEMS.REMOTE"><NestedExtension><![CDATA[keep child]]></NestedExtension></Column>',
+        )
+        .replace(
           '</Function>',
           '<Unprojected><![CDATA[keep < literally]]><!-- retained --></Unprojected></Function>',
         ),
@@ -210,6 +214,8 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     expect(exported.status).toBe(200);
     const serialized = await exported.text();
     expect(serialized).toContain('Extra="keep"');
+    expect(serialized).toContain('<!-- before column --><Column');
+    expect(serialized).toContain('<NestedExtension><![CDATA[keep child]]></NestedExtension>');
     expect(serialized).toContain('<TableExtension Key="opaque"></TableExtension>');
     expect(serialized).toContain(
       '<Unprojected><![CDATA[keep < literally]]><!-- retained --></Unprojected>',

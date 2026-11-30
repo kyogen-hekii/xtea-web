@@ -116,6 +116,15 @@ const sourceNode = (
     );
   return node;
 };
+/** Editor's old Detail migration (Editor.java:38155). Keep the original alias
+ * in provenance, not as a second editable value able to revive a cleared slot. */
+function reportDetailAttributes(attributes: Record<string, string>) {
+  const { TableRowNoWidth: oldWidth, ...canonical } = attributes;
+  if (oldWidth !== undefined && !Object.hasOwn(canonical, 'RowNoWidth'))
+    canonical.RowNoWidth = oldWidth;
+  return canonical;
+}
+
 export function applicationFromLegacy(
   bundle: LegacyBundle,
   trees: Record<string, XmlNode>,
@@ -428,7 +437,10 @@ export function applicationFromLegacy(
                   filters: fields(detail, 'Filter'),
                   buttons: buttons(detail),
                   scripts: scripts(detail),
-                  attributes: detail.attributes,
+                  attributes:
+                    fn.type === 'XF390'
+                      ? reportDetailAttributes(detail.attributes)
+                      : detail.attributes,
                 }))
               : fn.type === 'XF310' && node?.attributes.DetailTable
                 ? [

@@ -119,7 +119,12 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
       name: 'donor.xeaf',
       mimeType: 'application/xml',
       buffer: Buffer.from(
-        native('Donor', pk).replace('</Function>', '<VendorNote>opaque</VendorNote></Function>'),
+        native('Donor', pk)
+          .replace(
+            '<Column DataSource="T.Donor"/>',
+            '<Column DataSource="T.Donor"><NestedNote>inside column</NestedNote></Column>',
+          )
+          .replace('</Function>', '<VendorNote>opaque</VendorNote></Function>'),
       ),
     });
     await merge.getByRole('button', exact('マージ元を読み込む')).click();
@@ -153,7 +158,9 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
     `${base}/application/export/${encodeURIComponent(docId)}?revision=1`,
   );
   expect(xml.ok()).toBe(true);
-  expect(await xml.text()).toContain('<VendorNote>opaque</VendorNote>');
+  const exported = await xml.text();
+  expect(exported).toContain('<VendorNote>opaque</VendorNote>');
+  expect(exported).toContain('<NestedNote>inside column</NestedNote>');
   await settled(page);
 });
 

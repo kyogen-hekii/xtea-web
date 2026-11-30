@@ -1,6 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { reportFixture } from '../fixtures/report-pdf';
+import { newField } from '@xtea/model';
 import { pressKey, settled, reloadSettled } from './support/settle';
 
 test('restores progress and lets the owner inspect the settled log and change retention', async ({
@@ -91,6 +92,55 @@ test('restores progress and lets the owner inspect the settled log and change re
   await panel.getByLabel('履歴の保持日数').fill('14');
   await panel.getByRole('button', { name: '保持設定を保存', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('保持設定を保存しました。');
+});
+
+test('managed legacy history opens the verified capture definition, not the current revision', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'History migration' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const f = executionFixture('HistoryCapture');
+  f.document.attributes.SessionTable = f.table.id;
+  f.table.fields.push(newField('NRSESSION', 'Legacy session key'));
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  const panel = page.getByRole('region', { name: '実行履歴と保持設定' });
+  await panel.getByRole('button', { name: '旧履歴を管理領域へ移行' }).click();
+  await expect(panel.getByText(/移行済み履歴（定義版 1）/)).toBeVisible();
+  f.document.name = 'A later definition';
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 1, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 2, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  await panel.getByRole('button', { name: '移行時の定義版を確認' }).click();
+  const archive = panel.getByRole('region', { name: '履歴の定義' });
+  await expect(archive).toContainText('定義版 1');
+  await expect(archive).not.toContainText('A later definition');
 });
 
 test('owner can download a settled PDF from operational history', async ({ page }) => {

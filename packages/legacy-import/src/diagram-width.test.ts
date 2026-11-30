@@ -4,8 +4,14 @@ import {
   nativeDiagramWidth,
   renderedDiagramWidth,
   setDiagramTableWidth,
+  setDiagramTableSplit,
 } from '@xtea/model';
-import { applicationFromLegacy, importLegacyFiles } from './index';
+import {
+  applicationFromLegacy,
+  importLegacyFiles,
+  exportLegacyDocumentXml,
+  parseXml,
+} from './index';
 
 const xml = `<?xml version="1.0"?><System Name="Width">
 <Table ID="T" Name="Shared"/><Table ID="U" Name="Other"/>
@@ -60,4 +66,36 @@ test('imported diagram-local native widths survive storage roundtrip and edits p
   expect(
     setDiagramTableWidth(recovered, 'C', 'T', 350).diagrams[2]!.nodes[0]!.attributes.ExtDivLoc,
   ).toBe('350');
+  expect(setDiagramTableSplit(recovered, 'A', 'T', '2147483648')).toBe(recovered);
+  const ambiguous = structuredClone(recovered);
+  ambiguous.diagrams[0]!.nodes.push(ambiguous.diagrams[0]!.nodes[0]!);
+  expect(setDiagramTableSplit(ambiguous, 'A', 'T', '330')).toBe(ambiguous);
+  const split = setDiagramTableSplit(recovered, 'A', 'T', '00330');
+  expect(split.diagrams[0]!.nodes[0]!.attributes).toMatchObject({
+    IntDivLoc: '330',
+    ExtDivLoc: '720',
+    Keep: 'node',
+  });
+  expect(split.diagrams[1]!.nodes[0]!.attributes).not.toHaveProperty('IntDivLoc');
+});
+
+test('native reader export writes the edited split for the selected design placement only', () => {
+  const native = `<System Name="Split"><TableType ID="4" Name="Type"/><DataType ID="5" Name="Code" BasicType="VARCHAR" Length="12" Decimal="0"/><Subsystem ID="1" Name="First"><SubsystemTable TableID="3" BoxPosition="10,20" ExtDivLoc="600" IntDivLoc="300" Keep="node"/></Subsystem><Subsystem ID="2" Name="Second"><SubsystemTable TableID="3" BoxPosition="20,30" ExtDivLoc="600" IntDivLoc="200"/></Subsystem><Table ID="3" Name="Shared" SubsystemID="1" TableTypeID="4"><TableField ID="1" Name="Key" DataTypeID="5" SortKey="0010"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="1" SortKey="0010"/></TableKey></Table></System>`;
+  const { bundle, sources } = importLegacyFiles({
+    name: 'Split',
+    files: [{ name: 'split.xead', base64: Buffer.from(native).toString('base64') }],
+  });
+  const source = sources[0]!;
+  const document = applicationFromLegacy(bundle, { [source.document.id]: source.tree })
+    .documents[0]!;
+  const split = setDiagramTableSplit(document, '1', '3', '330');
+  const output = parseXml(exportLegacyDocumentXml(split)).children.filter(
+    ({ name }) => name === 'Subsystem',
+  );
+  expect(output[0]?.children[0]?.attributes).toMatchObject({ IntDivLoc: '330', Keep: 'node' });
+  expect(output[1]?.children[0]?.attributes.IntDivLoc).toBe('200');
+  expect(
+    source.tree.children.find((node) => node.name === 'Subsystem')?.children[0]?.attributes
+      .IntDivLoc,
+  ).toBe('300');
 });

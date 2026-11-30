@@ -233,6 +233,19 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
       HeaderKeyFields: item.headerFields.join(';'),
       KeyFields: item.keyFields.join(';'),
     };
+    if (
+      templates.get(currentNativeFunction ?? '')?.attributes.Type === 'XF390' &&
+      Object.hasOwn(node.attributes, 'TableRowNoWidth')
+    ) {
+      // The canonical spelling is consumed by Driver. Keep the historical
+      // spelling in provenance only, except in older saved Web snapshots that
+      // still carry the unmigrated attribute as their only value.
+      if (
+        item.attributes.RowNoWidth !== undefined ||
+        !Object.hasOwn(item.attributes, 'TableRowNoWidth')
+      )
+        delete node.attributes.TableRowNoWidth;
+    }
     fields(node, 'Column', item.columns);
     fields(node, 'Filter', item.filters);
     buttons(node, 'Button', item.buttons);

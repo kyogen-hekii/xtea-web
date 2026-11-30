@@ -1,4 +1,4 @@
-import type { LegacyDataExport } from '@xtea/model';
+import { dataTableSchema, type DataTable, type LegacyDataExport } from '@xtea/model';
 import { StorageError } from './errors';
 
 /** Normalize the transfer once, before definition, PK and relationship checks.
@@ -21,11 +21,10 @@ export function legacyBoundTables(data: LegacyDataExport) {
   }
   if (new Set(data.tables.map((table) => table.name)).size !== data.tables.length)
     invalid('転送元');
-  return data.tables.map((table) => {
+  return data.tables.map((table): DataTable => {
     const binding = bindings.get(table.name);
-    if (!binding) return table;
     const columns = new Map<string, string>();
-    for (const { physical, field } of binding.columns ?? []) {
+    for (const { physical, field } of binding?.columns ?? []) {
       if (columns.has(physical) || !table.columns.some((column) => column.name === physical))
         invalid(`${table.name}.${physical}`);
       columns.set(physical, field);
@@ -36,11 +35,16 @@ export function legacyBoundTables(data: LegacyDataExport) {
     )
       invalid(table.name);
     const logical = (name: string) => columns.get(name) ?? name;
-    return {
+    const normalized = {
       ...table,
-      name: binding.table,
+      name: binding?.table ?? table.name,
       columns: table.columns.map((column) => ({ ...column, name: logical(column.name) })),
       primaryKey: table.primaryKey.map(logical),
     };
+    // All noncanonical labels must be mapped, including extra source columns.
+    // Do not let SQL SQLite identifier folding guess any physical relation.
+    const valid = dataTableSchema.safeParse(normalized);
+    if (!valid.success) return invalid(table.name);
+    return valid.data;
   });
 }

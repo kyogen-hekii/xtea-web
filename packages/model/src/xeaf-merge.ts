@@ -138,6 +138,71 @@ function donorExtensions(owner: ModelTable | ModelFunction, root?: XmlNode) {
   return extensions;
 }
 
+/** Functions are replaced wholesale. Keep the whole safe donor layout, then remap
+ * canonical native identities to it. A known descendant without a projection
+ * cannot be copied: legacy readers may discover it outside its original scope. */
+function donorFunction(fn: ModelFunction, root?: XmlNode) {
+  if (!root) return { fn: detachFunction(fn) };
+  const source = root.children.find(
+    (item) => item.id === fn.sourceNodeId && item.name === 'Function',
+  );
+  if (!source?.attributes.ID) throw new Error(fn.id + ': 元定義のIDを解決できません。');
+  const projected = sourceNodes(fn);
+  const ids = new Map<string, string>();
+  let residue = false;
+  const clone = (node: XmlNode, inExtension = false): XmlNode => {
+    const opaque = inExtension || !projected.has(node.id);
+    // No copying namespace declarations or prefixed names whose bindings may
+    // be inherited from the donor System; do not infer namespace semantics.
+    if (
+      (opaque && reserved.has(node.name)) ||
+      node.name.includes(':') ||
+      Object.keys(node.attributes).some((name) => name === 'xmlns' || name.includes(':'))
+    )
+      throw new Error(fn.id + ': 選択マージ非対応の原本構造: ' + node.path);
+    residue ||=
+      opaque ||
+      !!node.text.trim() ||
+      !!node.content?.some((part) => typeof part !== 'string' && !('nodeId' in part));
+    const id = 'merge:' + crypto.randomUUID();
+    ids.set(node.id, id);
+    const children = node.children.map((child) => clone(child, opaque));
+    return {
+      ...node,
+      id,
+      children,
+      content: node.content?.map((part) =>
+        typeof part !== 'string' && 'nodeId' in part ? { nodeId: ids.get(part.nodeId)! } : part,
+      ),
+    };
+  };
+  const tree = clone(source);
+  if (!residue) return { fn: detachFunction(fn) };
+  if (root.attributes.xmlns)
+    throw new Error(fn.id + ': 名前空間付きの原本構造は選択マージできません。');
+  const result = structuredClone(fn);
+  function remap(value: unknown) {
+    if (Array.isArray(value)) value.forEach(remap);
+    else if (value && typeof value === 'object') {
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === 'attributes') continue;
+        if (
+          ['sourceNodeId', 'id', 'tab'].includes(key) &&
+          typeof entry === 'string' &&
+          ids.has(entry)
+        )
+          Object.assign(value, { [key]: ids.get(entry) });
+        else if (key === 'editorIdentity') Object.assign(value, { [key]: undefined });
+        else remap(entry);
+      }
+    }
+  }
+  // The function's visible ID is not a native node ID, even if the strings coincide.
+  remap(result);
+  result.id = fn.id;
+  return { fn: result, tree };
+}
+
 export function previewXeafMerge(
   destination: ModelDocument,
   source: ModelDocument,
@@ -169,13 +234,8 @@ export function previewXeafMerge(
     const root = source.sourceTree ? (JSON.parse(source.sourceTree) as XmlNode) : undefined;
     const next = structuredClone(hydrateRuntimeKeyIdentities(hydrateFieldIdentities(destination)));
     let provenance: XmlNode | undefined;
-    function attachExtensions(
-      owner: ModelTable | ModelFunction,
-      kind: 'Table' | 'Function',
-      extensions: XmlNode[],
-    ) {
-      if (!extensions.length) return;
-      provenance ??= next.sourceTree
+    function provenanceRoot() {
+      return (provenance ??= next.sourceTree
         ? (JSON.parse(next.sourceTree) as XmlNode)
         : {
             id: 'web-system',
@@ -184,7 +244,11 @@ export function previewXeafMerge(
             attributes: {},
             text: '',
             children: [],
-          };
+          });
+    }
+    function attachExtensions(owner: ModelTable, kind: 'Table', extensions: XmlNode[]) {
+      if (!extensions.length) return;
+      const provenance = provenanceRoot();
       const syntheticId =
         kind === 'Table' && !owner.sourceNodeId ? `web-table:${owner.id}` : undefined;
       const source = provenance.children.find(
@@ -290,13 +354,22 @@ export function previewXeafMerge(
     for (const id of selection.functions) {
       const incoming = target(source.functions, id, true)!;
       const old = target(next.functions, id, false);
-      const extensions = donorExtensions(incoming, root);
+      const donor = donorFunction(incoming, root);
       const fn = {
-        ...detachFunction(incoming),
+        ...donor.fn,
         group: selection.group,
         attributes: { ...incoming.attributes, SubsystemID: selection.group },
       };
-      attachExtensions(fn, 'Function', extensions);
+      if (donor.tree) {
+        const provenance = provenanceRoot();
+        provenance.children.push(donor.tree);
+        provenance.content?.push({ nodeId: donor.tree.id });
+        changes.push({
+          path: `Function ${id} / native extensions`,
+          before: '（追加なし）',
+          after: JSON.stringify(donor.tree, null, 2),
+        });
+      }
       addDiff('Function ' + id, old, fn);
       if (old) next.functions[next.functions.indexOf(old)] = fn;
       else next.functions.push(fn);

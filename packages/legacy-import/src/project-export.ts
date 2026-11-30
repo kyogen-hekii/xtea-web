@@ -25,6 +25,7 @@ import {
 } from './native-export';
 import { decodeXml, parseXml } from './xml';
 import { encodeUtf32 } from './utf32';
+import { encodeIso2022Jp } from './iso-2022-jp';
 import { prepareNativeReaderTree } from './native-reader-export';
 import {
   nativeRuntimeOrder,
@@ -656,6 +657,8 @@ function encodeDocument(input: ModelDocument, original?: Uint8Array): Uint8Array
     return encodeWindows932(xml.replace('encoding="UTF-8"', 'encoding="Shift_JIS"'));
   if (encoding === 'euc-jp')
     return encodeJapanese(xml.replace('encoding="UTF-8"', 'encoding="EUC-JP"'), encoding);
+  if (encoding === 'iso-2022-jp')
+    return encodeIso2022Jp(xml.replace('encoding="UTF-8"', 'encoding="ISO-2022-JP"'));
   if (encoding === 'utf-32be' || encoding === 'utf-32le') {
     const bom = original[0] === 0xff || original[2] === 0xfe;
     const label = bom ? 'UTF-32' : encoding.toUpperCase();

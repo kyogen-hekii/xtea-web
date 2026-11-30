@@ -33,6 +33,8 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
         cp932: 'shift_jis',
         'euc-jp': 'euc-jp',
         euc_jp: 'euc-jp',
+        'iso-2022-jp': 'iso-2022-jp',
+        iso2022jp: 'iso-2022-jp',
       };
       if (!Object.hasOwn(labels, declared))
         throw new LegacyImportError(

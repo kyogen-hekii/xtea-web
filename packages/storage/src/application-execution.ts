@@ -153,6 +153,7 @@ import { ListReadSnapshot } from './application-list-read-snapshot';
 import { saveFilterValues } from './application-filter-history';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import {
+  assertExternalScriptClose,
   assertExternalScriptFunction,
   externalScriptInteraction,
   isExternalScriptInteraction,
@@ -7193,6 +7194,17 @@ export class BorrowedXf000Execution {
               case 'call':
               case 'sessionCall':
                 {
+                  if (
+                    input.action === 'sessionCall' &&
+                    !document.functions.some(({ id }) => id === input.args[0])
+                  ) {
+                    // Session.FunctionLauncher rejects an unknown action before it
+                    // opens a child. Deliver an ordinary guest exception, not a
+                    // transaction/host failure or a fabricated Map99.
+                    readCallWireParameters(input.args[1]);
+                    result = { dispatchFailure: '呼び出す機能がありません。' };
+                    break;
+                  }
                   const atomic = this.#options.dialog && evaluators?.inOperation;
                   const checking = atomic && evaluators!.checking;
                   if (atomic) this.#evaluatorChildDepth++;
@@ -7583,6 +7595,8 @@ export class BorrowedXf000Execution {
       // (in particular, not the evaluator row already inserted before AC).
       if (source !== undefined && maps.returnMap.RETURN_CODE === '99' && !frame.inputExchange)
         latch = true;
+      if (this.#options.externalScript && frame.depth === 0)
+        assertExternalScriptClose(maps.returnMap);
       if (this.#options.externalScript && frame.depth === 0 && !latch) {
         if (!coordinator.cleanManualRoot(frame.owner))
           throw this.#terminal(
@@ -12242,6 +12256,7 @@ export class ScriptExecution {
             ? '呼び出した処理が失敗しました。'
             : listChildMessage(result.returnMap),
         );
+      if (this.externalScript) assertExternalScriptClose(result.returnMap);
       if (this.serviceTurn) {
         const RESULT = serviceResult(result.returnMap);
         this.authorize?.('commit');
@@ -12494,6 +12509,14 @@ export class ScriptExecution {
       }
       case 'call':
       case 'sessionCall': {
+        if (
+          !this.serviceTurn &&
+          input.action === 'sessionCall' &&
+          !this.document.functions.some(({ id }) => id === input.args[0])
+        ) {
+          readCallWireParameters(input.args[1]);
+          return { dispatchFailure: '呼び出す機能がありません。' };
+        }
         if (
           input.action === 'call' &&
           this.state.console &&

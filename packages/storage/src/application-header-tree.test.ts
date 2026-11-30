@@ -27,6 +27,10 @@ test('XF300 matches timestamps across temporal spellings and uses native label l
   f.document.tables = [f.table, f.edge];
   f.document.menus = [];
   f.header.attributes.StructureRootText = "'O''Brien: ';TITLE";
+  f.header.attributes.StructureNodeIconsFieldID = 'TITLE';
+  f.header.attributes.StructureNodeIconsFieldValues = "' Alpha ';'Beta'";
+  f.header.attributes.StructureNodeIcons = 'spaced.png;beta.png';
+  f.header.attributes.StructureNodeDefaultIcon = 'default.png';
   const dir = mkdtempSync(join(tmpdir(), 'xtea-tree-time-'));
   const store = new ProjectStore(dir);
   try {
@@ -58,7 +62,8 @@ test('XF300 matches timestamps across temporal spellings and uses native label l
       tree.reset(db, {}, { TENANT: start, CODE: 'A' });
       expect(tree.view().root).toMatchObject({
         label: 'OBrien: Alpha',
-        children: [{ label: 'Beta: linked' }],
+        icon: 'default.png',
+        children: [{ label: 'Beta: linked', icon: 'beta.png' }],
       });
       const child = tree.view().root!.children![0]!;
       expect(tree.selection(db, child.id).key?.CODE).toBe('B');

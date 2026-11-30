@@ -21,6 +21,44 @@ export function nativeDiagramWidth(raw: string | undefined): number | undefined 
   return validDiagramWidth(value) ? value : undefined;
 }
 
+/** Native internal split metadata; this is not the Web diagram box width. */
+export function validDiagramSplit(raw: string): boolean {
+  return /^\d{1,10}$/.test(raw) && Number(raw) <= 2147483647;
+}
+
+export function setDiagramTableSplit(
+  document: ModelDocument,
+  diagramId: string,
+  tableId: string,
+  raw: string,
+): ModelDocument {
+  if (document.kind !== 'design' || !validDiagramSplit(raw)) return document;
+  const matches = document.diagrams.filter((item) => item.id === diagramId);
+  if (
+    matches.length !== 1 ||
+    matches[0]!.nodes.filter((node) => node.table === tableId).length !== 1
+  )
+    return document;
+  return {
+    ...document,
+    diagrams: document.diagrams.map((item) =>
+      item !== matches[0]
+        ? item
+        : {
+            ...item,
+            nodes: item.nodes.map((node) =>
+              node.table !== tableId
+                ? node
+                : {
+                    ...node,
+                    attributes: { ...node.attributes, IntDivLoc: String(Number(raw)) },
+                  },
+            ),
+          },
+    ),
+  };
+}
+
 export function renderedDiagramWidth(attributes: Record<string, string>): number {
   return nativeDiagramWidth(attributes.ExtDivLoc) ?? DEFAULT_DIAGRAM_WIDTH;
 }

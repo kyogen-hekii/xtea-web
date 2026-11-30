@@ -14,7 +14,7 @@ test('XF100 source-row blocks use the physical order before computed selection',
   fn.filters.push({
     source: id + '_TASK.LABEL',
     caption: '候補ベクトル',
-    options: `EQ,PROMPT_CALL(${fn.id})`,
+    options: `SCAN,PROMPT_CALL(${fn.id})`,
     visible: true,
   });
   const { project } = await (
@@ -63,7 +63,7 @@ test('XF100 source-row blocks use the physical order before computed selection',
   await expect(dialog.getByRole('cell', { name: 'row 29', exact: true })).toHaveCount(0);
   await dialog
     .getByRole('textbox', { name: '検索条件 候補ベクトル', exact: true })
-    .fill('row 29;row 30');
+    .fill('row %9;row 3_0;row %0');
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: 'row 31', exact: true })).toHaveCount(0);

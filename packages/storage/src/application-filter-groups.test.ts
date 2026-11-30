@@ -483,6 +483,29 @@ test('XF100 prompt text vectors retain exact evaluated case and SQL OR grouping'
   }
 });
 
+test.each(['SCAN', 'GENERIC'] as const)(
+  'XF100 prompt %s distinguishes native SQL patterns from evaluated literal tokens',
+  (operand) => {
+    const f = setup('PromptPatterns', (f) => {
+      f.list.filters = [
+        f.filter('LABEL', 'label', `${operand},PROMPT_CALL(Child)`),
+        f.filter('project.TITLE', 'title', `${operand},PROMPT_CALL(Child)`),
+      ];
+    });
+    try {
+      expect(f.seqs({ 0: 'lph' })).toEqual(['1', '1']); // single physical LIKE surrounds the token
+      expect(f.seqs({ 0: 'Al;Be' })).toEqual([]); // vector tokens are verbatim SQL patterns
+      expect(f.seqs({ 0: 'Al%;Be_a' })).toEqual(['1', '2', '1', '2']);
+      expect(f.seqs({ 1: 'alpha; Other' })).toEqual([]); // case and spaces in tokens are significant
+      expect(f.seqs({ 1: '%;Plan' })).toHaveLength(operand === 'SCAN' ? 8 : 0);
+      expect(f.seqs({ 1: 'Alpha;Other' })).toHaveLength(8);
+      expect(() => f.seqs({ 0: ';;' })).toThrow('候補呼出の検索値');
+    } finally {
+      f.db.close();
+    }
+  },
+);
+
 describe.each(['XF100', 'XF110'] as const)('%s additional filter contract', (type) => {
   test('evaluated text equality folds case and treats initialized NULL as quoted empty', () => {
     const f = setup('TEXTS', (f) => {

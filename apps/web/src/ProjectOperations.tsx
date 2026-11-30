@@ -6,6 +6,9 @@ import { LiveStatus, Notice, ScrollRegion } from './components';
 import { downloadRuntimeFile } from './runtime-download';
 type LegacyHistory = {
   offset: number;
+  document?: string;
+  revision?: number;
+  definitionSha256?: string;
   tables: {
     role: string;
     table: string;
@@ -70,7 +73,12 @@ export function ProjectOperations({ id }: { id: string }) {
       returnSegment.current = undefined;
     }
   }, [focus]);
-  async function loadArchive(document: string, revision: number, functionId: string) {
+  async function loadArchive(
+    document: string,
+    revision: number,
+    functionId: string,
+    managed = false,
+  ) {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -78,7 +86,7 @@ export function ProjectOperations({ id }: { id: string }) {
     setArchive(undefined);
     try {
       const response = await trackedFetch(
-        `${path}/definition/${revision}?document=${encodeURIComponent(document)}`,
+        `${path}/definition/${revision}?document=${encodeURIComponent(document)}${managed ? '&source=managed' : ''}`,
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '履歴の定義を読み取れませんでした。');
@@ -507,6 +515,19 @@ export function ProjectOperations({ id }: { id: string }) {
       >
         移行済み履歴を表示
       </button>
+      {legacyMode === 'managed' &&
+        legacy?.definitionSha256 &&
+        legacy.document &&
+        legacy.revision && (
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy}
+            onClick={() => void loadArchive(legacy.document!, legacy.revision!, '', true)}
+          >
+            移行時の定義版を確認
+          </button>
+        )}
       {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
       {legacy && (legacy.offset > 0 || legacy.tables.some((table) => table.more)) && (
         <div aria-label="旧履歴ページ">

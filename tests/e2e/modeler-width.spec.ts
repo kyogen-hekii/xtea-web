@@ -39,6 +39,11 @@ test('imported per-diagram width renders, validates, persists separately and rem
   await widthInput(page).fill('720');
   await page.getByRole('button', { name: '幅を適用' }).click();
   await expect(box(page)).toHaveCSS('width', '720px');
+  const split = page.getByLabel('旧Modelerの内部区切り位置 (IntDivLoc)');
+  await expect(split).toHaveValue('300');
+  await split.fill('330');
+  await page.getByRole('button', { name: '内部区切りを適用', exact: true }).click();
+  await expect(box(page)).toHaveCSS('width', '720px');
   await save(page);
   await reloadSettled(page);
   await expect(box(page)).toHaveCSS('width', '720px');
@@ -58,7 +63,7 @@ test('imported per-diagram width renders, validates, persists separately and rem
   const state = (await (await page.request.get('/api/projects/' + id + '/application')).json())
     .definition.documents[0];
   expect(state.diagrams[0].nodes[0]).toMatchObject({
-    attributes: { ExtDivLoc: '720', IntDivLoc: '300', Extra: 'keep', BoxPosition: '12,34' },
+    attributes: { ExtDivLoc: '720', IntDivLoc: '330', Extra: 'keep', BoxPosition: '12,34' },
   });
   expect(state.diagrams[1].nodes[0]).toMatchObject({
     attributes: { ExtDivLoc: '350', BoxPosition: '56,78' },
