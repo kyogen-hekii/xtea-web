@@ -4,10 +4,39 @@ import { expect, test } from 'vite-plus/test';
 import {
   importLegacyFiles,
   applicationFromLegacy,
+  exportLegacyDocument,
   parseXml,
   LegacyImportError,
   LegacyXmlLimitError,
 } from './index';
+
+test('projects PDF Menu/Option@Name and writes edited captions back through the source spelling', () => {
+  const input = (xml: string) => ({
+    name: 'Menu dialect',
+    files: [{ name: 'menu.xeaf', base64: Buffer.from(xml).toString('base64') }],
+  });
+  const xml = `<System Name="Menu dialect"><Subsystem ID="S" Name="Functions"/><Function Type="XF000" ID="A" SubsystemID="S" Name="Action" Script="// script"/><Menu ID="M" Name="Run"><Option Index="0" FunctionID="A" Name="PDF" Future="keep"/><Option Index="1" FunctionID="A" Name="both" OptionName="Java"/></Menu></System>`;
+  const project = (value: string) => {
+    const { bundle, sources } = importLegacyFiles(input(value));
+    return applicationFromLegacy(
+      bundle,
+      Object.fromEntries(sources.map(({ tree, document }) => [document.id, tree])),
+    ).documents[0]!;
+  };
+  const doc = project(xml);
+  expect(doc.menus[0]!.options!.map(({ optionName }) => optionName)).toEqual(['PDF', 'Java']);
+  doc.menus[0]!.options![0]!.optionName = 'Edited PDF';
+  doc.menus[0]!.options![1]!.optionName = 'Edited Java';
+  const exported = Buffer.from(exportLegacyDocument(doc)).toString('utf8');
+  const [pdf, java] = parseXml(exported).children.find(({ name }) => name === 'Menu')!.children;
+  expect(pdf!.attributes).toMatchObject({ Name: 'Edited PDF', Future: 'keep' });
+  expect(pdf!.attributes).not.toHaveProperty('OptionName');
+  expect(java!.attributes).toMatchObject({ Name: 'both', OptionName: 'Edited Java' });
+  expect(project(exported).menus[0]!.options!.map(({ optionName }) => optionName)).toEqual([
+    'Edited PDF',
+    'Edited Java',
+  ]);
+});
 
 test.each(['nodes', 'depth'] as const)(
   'XML %s quota keeps the original bound/base error and exposes typed host provenance',
@@ -56,6 +85,43 @@ const file = (text: string, name = 'test.xeaf') => ({
   name,
   base64: Buffer.from(text).toString('base64'),
 });
+test('preserves unknown mixed content and document instructions after a typed runtime heading edit', () => {
+  const text =
+    '<?xml version="1.0" encoding="UTF-16"?><?vendor config?>' +
+    '<System Name="更新"><MaintenanceLog ID="3" Header="前" Descriptions="一#EOL#二" SortKey="01" Ext="残す">a<![CDATA[<角>&x]]><Future><Script Text="not a table rule"/></Future><!--tail-->b</MaintenanceLog></System><!--outside-->';
+  const original = Buffer.concat([
+    Buffer.from([0xfe, 0xff]),
+    Buffer.from(text, 'utf16le').swap16(),
+  ]);
+  const imported = importLegacyFiles({
+    name: 'mixed',
+    files: [{ name: 'mixed.xeaf', base64: original.toString('base64') }],
+  });
+  const [source] = imported.sources;
+  expect(source!.bytes).toEqual(original);
+  expect(source!.document.scripts).toEqual([]);
+  expect(source!.document.retained).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: 'attribute', name: 'Ext' }),
+      expect.objectContaining({ kind: 'element', path: '/System/MaintenanceLog/Future/Script' }),
+    ]),
+  );
+  const doc = applicationFromLegacy(imported.bundle, { [source!.document.id]: source!.tree })
+    .documents[0]!;
+  expect(doc.maintenanceLogs?.[0]).toMatchObject({ headder: '前', description: '一\n二' });
+  doc.maintenanceLogs![0]!.headder = '後';
+  const edited = Buffer.from(exportLegacyDocument(JSON.parse(JSON.stringify(doc)), original));
+  expect([...edited.subarray(0, 2)]).toEqual([0xfe, 0xff]);
+  const decoded = new TextDecoder('utf-16be').decode(edited);
+  expect(decoded).toContain('Header="後"');
+  expect(decoded).toContain('Ext="残す"');
+  expect(decoded).toContain('<?vendor config?>');
+  expect(decoded).toContain(
+    'a<![CDATA[<角>&x]]><Future><Script Text="not a table rule"></Script></Future><!--tail-->b',
+  );
+  expect(decoded).toContain('</System>\n<!--outside-->');
+});
+
 test('projects XF300 tabs and XF310 columns with separate header/detail key scopes', () => {
   const { bundle, sources } = importLegacyFiles({
     name: '見出し・明細',

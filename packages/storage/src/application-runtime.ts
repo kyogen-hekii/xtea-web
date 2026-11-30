@@ -69,8 +69,8 @@ import {
   buttonDefinitions,
   disabledButtonNumbers,
   headerRestrictions,
-  screenStructureLayout,
   headerButtons,
+  type HeaderTreeAction,
   headerCallTarget,
   headerLinkedCall,
   headerDetailAutoList,
@@ -161,6 +161,7 @@ import {
   type RuleSteps,
 } from './application-rule-steps';
 import { aggregateRowAddition, type AggregateRowAddition } from './application-row-addition';
+import { HeaderTree } from './application-header-tree';
 import { hasRuleEvent, matchesRuleEvent, unsupportedRulePhase } from './application-rule-events';
 import {
   aggregateOperations,
@@ -1670,7 +1671,8 @@ export function orderApplicationRows(
 ): AppRecord[] {
   const { document, fn, table } = context(db, functionId);
   const compiled = compileQuery(db, document, table, fn, query);
-  if (preservePhysicalOrder && !compiled.evaluated) return records;
+  if (preservePhysicalOrder && !(fn.type === 'XF100' ? compiled.deferredOrder : compiled.evaluated))
+    return records;
   const ordering = compiled.retainedOrder;
   return selectEvaluated(records, ordering, 0, -1).records;
 }
@@ -1760,6 +1762,7 @@ function* listRecordSteps(
     selectionAt,
     filterPromptLists,
     evaluated,
+    deferredOrder,
   } = view((db) => compileQuery(db, document, table, fn, query, condition, !!nativeHeaderRead));
   const pagedRead = query.pagedRead === true && !preview;
   const snapshot = pagedRead ? (cursor?.image ?? query.readSnapshot) : undefined;
@@ -2173,11 +2176,14 @@ function* listRecordSteps(
       fieldChoices: choices,
       ...continuation,
     };
-  const evaluatedOrder = evaluated ? { ...evaluated, where: '', params: [] } : undefined;
+  const evaluatedOrder =
+    evaluated && (fn.type !== 'XF100' || deferredOrder)
+      ? { ...evaluated, where: '', params: [] }
+      : undefined;
   if (['XF100', 'XF110'].includes(fn.type) && !block) {
     const selected = evaluatedOrder
       ? selectEvaluated(records, evaluatedOrder, 0, -1)
-      : { records, total };
+      : { records, total: evaluated ? records.length : total };
     const offset = fullList ? 0 : (query.offset ?? 0);
     return {
       ...selected,
@@ -2830,11 +2836,12 @@ export class RecordInvocation {
       const local = !resolved.reference && resolved.table.id === table.id;
       const detailNumber = local && recordAutoDetailField(table) === resolved.field.id;
       const input = recordInput(resolved.field, item);
+      const tabEnabled = !item.tab || !!this.tabs.find((tab) => tab.id === item.tab)?.enabled;
       const staticInteractive =
         this.mode !== 'DISPLAY' &&
         recordFieldVisible(item) &&
         !detailNumber &&
-        (!item.tab || !!this.tabs.find((tab) => tab.id === item.tab)?.enabled) &&
+        tabEnabled &&
         !(
           this.mode === 'EDIT' &&
           ['T', 'true'].includes(resolved.field.attributes.NoUpdate ?? '') &&
@@ -2875,7 +2882,7 @@ export class RecordInvocation {
           (item.options.includes('PROMPT_CALL(') ||
             optionTokens(item.options).includes('PROMPT_LIST') ||
             local),
-        enabled: state?.enabled ?? true,
+        enabled: tabEnabled && (state?.enabled ?? true),
         visible: recordFieldVisible(item) && (state?.visible ?? true),
         warning: state?.warning || '',
         error: state?.error ?? '',
@@ -3238,6 +3245,7 @@ export class RecordInvocation {
               ...primaryKey(this.ctx.table),
               ...functionKeyFields(this.ctx.fn, this.ctx.table),
             ].includes(resolved.field.id)) ||
+          offered.controls[name]?.enabled === false ||
           (item && recordFieldVisible(item) && !offered.controls[name]?.editable)
         )
           fail('変更できないリスト依存項目です: ' + name);
@@ -4609,17 +4617,14 @@ export class HeaderInvocation {
   private key: RecordValues;
   private initialKeys?: ReturnType<typeof suppliedHeaderKeys>;
   private nullCatch?: NullHeaderKey;
-  private readonly treeNodes = new Map<string, RecordValues>();
+  private readonly tree?: HeaderTree;
 
   get unloadedAfterCatch() {
     return !this.header && this.nullCatch !== undefined;
   }
 
   treeOffers(): HeaderTreeOffer[] {
-    return [...this.treeNodes].map(([id, keys]) => ({
-      id,
-      label: Object.values(keys).join(' / '),
-    }));
+    return this.tree?.firstLevel() ?? [];
   }
   /** The native dialog and its controls belong to the whole invocation. */
   private keyInputValues: RecordValues = {};
@@ -4659,7 +4664,7 @@ export class HeaderInvocation {
     this.ctx = context(db, functionId);
     const { document, fn, table } = this.ctx;
     if (fn.type !== 'XF300') fail('見出し・明細照会の機能を指定してください。');
-    if (!native && fn.attributes.StructureTable) fail('共通呼出での構成ツリーは未対応です。');
+    if (fn.attributes.StructureTable) this.tree = new HeaderTree(document, fn, table);
     if (fn.details.length > MAX_DETAIL_TABS)
       fail('明細タブは20個までです。定義を確認してください: ' + fn.details.length);
     for (const detail of fn.details) {
@@ -4837,88 +4842,32 @@ export class HeaderInvocation {
     // stateChanged explicitly. A zero-row InitialListing tab therefore lists twice in this edge.
     await this.afterTabChange();
     if (firstEnabled > 0) await this.afterTabChange();
-    if (this.native) this.loadTreeOffers();
+    this.loadTreeOffers();
     return this.rules.consumeInitialMessage() ?? '';
   }
 
-  /** XF300 reads one level on initial tree setup. Child identities stay host-side;
-   * a reply cannot manufacture a node or supply its own parameter Map. */
   private loadTreeOffers() {
-    this.treeNodes.clear();
-    const { document, fn, table } = this.ctx;
-    const tree = screenStructureLayout(document, fn);
-    if (!tree) return;
-    if (tree.problems.length) fail(tree.problems[0]!.message);
-    const relation = document.tables.find((item) => item.id === tree.table)!;
-    const keys = headerKeyFields(fn, table);
-    const order = tree.orderBy
-      .split(';')
-      .filter(Boolean)
-      .map((expression) => {
-        const match = /^(.*?)(?:\(([AD])\))?$/.exec(expression.trim())!;
-        return { field: match[1]!, descending: match[2] === 'D' };
-      });
-    const fields = [...new Set([...tree.upper, ...tree.child, ...order.map(({ field }) => field)])];
-    if (fields.some((id) => !relation.fields.some((field) => field.id === id && !field.virtual)))
-      fail('構成ツリーの項目定義を確認してください。');
-    const args = this.rules.parameterMap();
-    // Unlike fetchHeaderRecord, structure lookup prefers a present bare key.
-    const rootKey = keys.map((field) => {
-      const value = Object.hasOwn(args, field.id)
-        ? args[field.id]
-        : args[table.id + '.' + field.id];
-      return value == null ? null : isLongTransfer(value) ? value.$xteaLong : String(value);
-    });
-    if (rootKey.some((value) => value === null)) return;
-    const nodes = this.rules.listReadView(this.db, (db) => {
-      assertRuntimeReadFields(db, document, relation, fields);
-      assertRuntimeReadFields(
-        db,
-        document,
-        table,
-        keys.map(({ id }) => id),
-      );
-      const header = db.prepare(
-        `SELECT ${keys.map(({ id }) => quote(id)).join(',')} FROM ${referenceTable(db, document, table)} WHERE ${keys.map(({ id }) => quote(id) + ' = ?').join(' AND ')} LIMIT 1`,
-      );
-      header.setReadBigInts(true);
-      const findHeader = (values: (string | null)[]) => {
-        if (values.some((value) => value === null)) return undefined;
-        return header.get(
-          ...keys.map((field, index) =>
-            boundValue(table, field.id, headerKeySqlValue(field, values[index]!)),
-          ),
-        );
-      };
-      if (!findHeader(rootKey)) return [];
-      const select =
-        db.prepare(`SELECT ${tree.child.map(quote).join(',')} FROM ${referenceTable(db, document, relation)}
-        WHERE ${tree.upper.map((id) => quote(id) + ' = ?').join(' AND ')}${order.length ? ' ORDER BY ' + order.map(({ field, descending }) => quote(field) + (descending ? ' DESC' : ' ASC')).join(',') : ''} LIMIT 1001`);
-      select.setReadBigInts(true);
-      const rows = select.all(
-        ...tree.upper.map((id, index) => boundNativeValue(relation, id, rootKey[index]!)),
-      );
-      if (rows.length > 1000) fail('構成ツリーは1000件までです。');
-      return rows.flatMap((row) => {
-        const node = findHeader(tree.child.map((id) => wire(row[id], true)));
-        // Native setup only creates nodes when the corresponding header exists.
-        return node
-          ? [
-              Object.fromEntries(
-                keys.map((field) => [field.id, wire(node[field.id], field.type === 'CHAR')]),
-              ),
-            ]
-          : [];
-      });
-    });
-    for (const keys of nodes) this.treeNodes.set(randomUUID(), keys);
+    if (!this.tree) return;
+    const parameters = this.rules.parameterMap();
+    this.rules.listReadView(this.db, (db) => this.tree!.reset(db, parameters, !!this.header));
+  }
+
+  validateTreeAction(action: HeaderTreeAction, source: string | undefined) {
+    if (!this.tree) fail('構成ツリーがありません。');
+    this.tree.validate(action, source);
+  }
+
+  async treeAction(action: HeaderTreeAction, source: string) {
+    this.validateTreeAction(action, source);
+    if (action === 'headerTreeSelect') return this.selectTreeNode(source);
+    return this.rules.listReadView(this.db, (db) => this.tree!.change(db, action, source));
   }
 
   async selectTreeNode(id: string) {
-    const keys = this.treeNodes.get(id);
-    if (!keys) throw new StorageError('表示された構成ノードを選び直してください。', 409);
-    this.treeNodes.delete(id);
-    this.rules.rebindParameters(keys);
+    this.validateTreeAction('headerTreeSelect', id);
+    const { key, message } = this.rules.listReadView(this.db, (db) => this.tree!.selection(db, id));
+    if (!key) return message;
+    this.rules.rebindParameters(key);
     this.ownsKeyInputMap = false;
     await this.read();
     // XF300:1426–1443 checks the filter conditions, not whether a tab is enabled.
@@ -4926,6 +4875,8 @@ export class HeaderInvocation {
       if (!headerDetailDeferred(detail)) await this.listTab(detail.id);
       else this.clearTab(detail.id);
     }
+    if (!this.closedAtEntry) this.tree!.markSelected(id);
+    return '';
   }
 
   private detailIndex(id: string) {
@@ -5677,6 +5628,7 @@ export class HeaderInvocation {
         this.native && this.header
           ? { ...this.header, values: { ...this.header.values, ...this.headerScope } }
           : this.header,
+      ...(this.tree ? { tree: this.tree.view() } : {}),
       tabs: this.tabs,
       tab: this.tab,
       rowMode: detail ? headerRowMode(detail) : 'none',
@@ -5724,7 +5676,7 @@ export class HeaderInvocation {
       }
       // Reads and detail rules can replace, remove from or clear the VM return map. The latest map
       // is authoritative; merging it into the pre-read snapshot would revive deleted keys.
-      if (this.native && action === 'HEADER') this.loadTreeOffers();
+      if (action === 'HEADER') this.loadTreeOffers();
       this.rules.mergeReturnMap({ RETURN_CODE: code });
     } else if (action === 'ADD' && code === '10') {
       // Original ADD-10 refreshes only the selected tab, or clears it when deferred.

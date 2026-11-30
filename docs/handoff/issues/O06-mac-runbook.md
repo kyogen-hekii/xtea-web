@@ -92,6 +92,10 @@ Open “アプリを実行”, select the recorded XF200 entry function and “�
 
 Select the recorded report caller, supply the **newly entered key** using its defined prompt/parameters and run it. Use “PDFをダウンロード”; inspect the downloaded file in the Mac viewer and record filename/hash, `%PDF-` signature, page count, new key/title text, Japanese glyphs and images if present. Confirm there is no unexpected business-row change. Do not count an HTTP 200, old PDF or blank/missing-glyph page as output success. Missing assets/errors remain visible failures, not a reason to substitute an image/text placeholder.
 
+## 7. Local update rehearsal — pending a real Mac
+
+This is an attended developer-build procedure, **not** a Mac installer. While the old version is running, export and preview-verify a fresh whole-project backup for every test project. Retain the old checkout/build and record its revision. Stop it and confirm the exact PID exited. In a **separate** checkout of the target revision run the locked install and local build from step 1; do not rebuild the old checkout or replace its `dist`. Launch the candidate with `XTEA_DATA_DIR` pointing at a fresh trial root, set up a separate owner, and perform steps 2–6 against the candidate using the exported backup. Confirm health and expected revisions, rows, assets and PDF. If it fails, stop it, retain both roots/backup/logs, and restart the retained build against the old (untouched) root. Report success only if both the trial and recovery observations were made. Switching a binary alone is not a safe downgrade of data already opened by a newer version.
+
 ## Results (copy to dated record; every field intentionally unverified)
 
 | Step | Result | Actual values / evidence / error / operator/date |
@@ -102,6 +106,7 @@ Select the recorded report caller, supply the **newly entered key** using its de
 | 4 design save/reload, draft vs active revision | **unverified** | — |
 | 5 new data entry/save/reload and baseline unchanged | **unverified** | — |
 | 6 real PDF content/pages/assets and no unintended DB effects | **unverified** | — |
+| 7 separate candidate build, update and old-build recovery rehearsal | **unverified** | — |
 | cleanup: process exited, evidence retained, temporary roots removed | **unverified** | — |
 
 ## Cleanup / failure recovery

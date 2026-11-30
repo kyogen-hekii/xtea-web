@@ -1,9 +1,9 @@
 // This code is installed inside the existing script VM, never on the host global.
 export const sessionDataEnvironment = String.raw`
-  const __installSessionData = (api, parseXml, decodeBase64) => {
+  const __installSessionData = (api, parseXml) => {
     const own=Object.hasOwn, quote=JSON.stringify;
     const bad=()=>{throw new Error('XMLまたはJSONの引数・型・位置を確認してください。');};
-    const limit=()=>__transportRefusal('Session XML/JSON/Base64 size or depth limit');
+    const limit=()=>__transportRefusal('Session XML/JSON size or depth limit');
     const max=256*1024;
     const names=/^[:A-Z_a-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}][:A-Z_a-z0-9.\-\u00b7\u0300-\u036f\u203f-\u2040\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}]*$/u;
     const nameOf=value=>typeof value==='string' && names.test(value) && !/[\r\n]$/.test(value)?value:bad();
@@ -359,11 +359,5 @@ export const sessionDataEnvironment = String.raw`
     api.createJsonArray=(...args)=>json(args,true);
     api.getJsonObject=(object,key)=>JsonContainer.check(object,typeof key==='number').getJSONObject(key);
     api.getJsonArray=(object,key)=>JsonContainer.check(object,false).getJSONArray(key);
-    api.decodeBase64StringToByteArray=value=>typeof value==='string'?__bytesFromWire(decodeBase64(value)):null;
-    api.encodeByteArrayToBase64String=value=>{
-      if(!__isNativeByteArray(value)) return '';
-      if(__byteLength(value)>max) limit();
-      return __bytesToWire(value);
-    };
   };
 `;

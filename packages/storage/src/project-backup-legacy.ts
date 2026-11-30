@@ -46,9 +46,14 @@ export function validateBackupLegacyData(db: DatabaseSync, directory: string) {
         base64: readFileSync(join(directory, 'sources', doc.id + '.xeaf')).toString('base64'),
       }));
     const refreshed = importLegacyFiles({ name: 'バックアップ原本照合', files }).bundle;
-    const { report: expected } = importData(reference, refreshed, {
-      base64: Buffer.from(row.original as Uint8Array).toString('base64'),
-    });
+    const { report: expected } = importData(
+      reference,
+      refreshed,
+      {
+        base64: Buffer.from(row.original as Uint8Array).toString('base64'),
+      },
+      retained.referenceComparison === undefined ? 'historic' : 'typed-v1',
+    );
     const { importedAt: _generatedAt, ...generated } = expected;
     if (!isDeepStrictEqual(retained, generated)) fail('reportと原本が一致しません');
   } catch (error) {

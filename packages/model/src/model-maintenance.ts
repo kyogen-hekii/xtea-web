@@ -12,7 +12,8 @@ export const maintenanceLogSchema = z
       .max(128)
       .refine((value) => [...value].every((c) => c.charCodeAt(0) >= 32)),
     sortKey: text,
-    headder: text, // Native spelling, not Header.
+    headder: text, // Canonical field name retained for existing saves.
+    headingAttribute: z.literal('Header').optional(), // Runtime source provenance; absent in older saves.
     description: text,
     attributes: z.record(z.string().max(128), text),
   })

@@ -21,6 +21,7 @@ import {
   withOperatorBusinessWrite,
 } from './application-operator-write-sql';
 import { resolveSubDbTable, subDbSchema } from './subdb';
+import { sqliteIdentifierKey, subDbPhysicalColumn } from './subdb-column-mapping';
 import { probeCredentialRead } from './connection-sql-policy';
 import {
   driverPromptTrim,
@@ -794,7 +795,13 @@ export function executeTableOperator(
             (item) =>
               !item.attributes.DB && physicalTable(db, document.id, item.id) === column.table,
           );
-      const field = table?.fields.find((item) => item.id === column.column);
+      const field = table?.fields.find(
+        (item) =>
+          !item.virtual &&
+          (table.attributes.DB
+            ? sqliteIdentifierKey(subDbPhysicalColumn(item)) === sqliteIdentifierKey(column.column!)
+            : item.id === column.column),
+      );
       if (field) nativeColumns.set(column.name, field.type);
       else if (query.decimalByName.has(column.name.toUpperCase()))
         nativeColumns.set(column.name, 'DECIMAL');
@@ -1381,7 +1388,7 @@ export function executeTableOperator(
       ? ({
           schema: remote.schema,
           physical: remote.physical,
-          fields: physicalFields.map((field) => field.id),
+          fields: remote.fields,
         } satisfies OperatorRemoteRead)
       : undefined;
     withOperatorReadAuthorization(
@@ -1522,7 +1529,7 @@ export function executeTableOperator(
     ? ({
         schema: remote.schema,
         physical: remote.physical,
-        fields: physicalFields.map((field) => field.id),
+        fields: remote.fields,
       } satisfies OperatorRemoteRead)
     : undefined;
   withOperatorReadAuthorization(

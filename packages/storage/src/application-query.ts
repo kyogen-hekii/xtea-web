@@ -314,7 +314,19 @@ export function compileQuery(
       }
     }
     const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(value);
-    if (operand === 'SCAN' || operand === 'GENERIC') {
+    if (
+      fn.type === 'XF100' &&
+      source.afterRead &&
+      !temporal &&
+      !fieldOption &&
+      !list &&
+      !optionTokens(filter.options).some((option) => option.startsWith('PROMPT_')) &&
+      ['CHAR', 'VARCHAR', 'LONG VARCHAR', 'CLOB'].includes(source.field.type) &&
+      (operand === 'EQ' || operand === 'NE' || operand === 'SCAN' || operand === 'GENERIC')
+    ) {
+      predicate = (sql) => `xtea_xf100_evaluated_text(${sql}, ?, '${operand}') = 1`;
+      params = [value];
+    } else if (operand === 'SCAN' || operand === 'GENERIC') {
       predicate = (sql, afterRead) =>
         !temporal && !afterRead
           ? 'xtea_upper(CAST(' +
@@ -437,9 +449,10 @@ export function compileQuery(
   };
   const reverseOrder = query.reverseOrder === true || query.reverseOrder === 'true';
   const ordering = query.sort ? [order(query.sort, query.direction === 'desc')] : [];
-  // XF300:1787–1831 prepends the clicked column; definition OrderBy still breaks ties.
-  // Keep the other function types' existing user-sort replacement semantics unchanged.
-  if (!query.sort || nativeHeaderRead)
+  // XF100:1234–1275 and XF300:1787–1831 prepend the clicked column;
+  // definition OrderBy still breaks ties.
+  const xf100 = fn.type === 'XF100';
+  if (!query.sort || nativeHeaderRead || xf100)
     ordering.push(
       ...(fn.attributes.OrderBy ?? '')
         .split(';')
@@ -454,10 +467,11 @@ export function compileQuery(
   ordering.push(...keyOrder);
   const where = (parts: string[]) =>
     parts.length ? ' WHERE ' + parts.map((part) => '(' + part + ')').join(' AND ') : '';
-  const deferredOrder = ordering.some((item) =>
-    nativeHeaderRead ? item.headerDeferred : item.afterRead,
-  );
-  const needsEvaluation = after.length > 0 || ordering.some((item) => item.afterRead);
+  const deferredOrder =
+    (xf100 && Boolean(query.sort)) ||
+    ordering.some((item) => (nativeHeaderRead || xf100 ? item.headerDeferred : item.afterRead));
+  const needsEvaluation =
+    after.length > 0 || deferredOrder || ordering.some((item) => item.afterRead);
   return {
     from:
       (['XF100', 'XF110', 'XF200', 'XF300', 'XF390'].includes(fn.type) && table.attributes.DB
@@ -467,9 +481,9 @@ export function compileQuery(
       base,
     where: where(before),
     params,
-    // XF300 physical definition order is SQL order even when selection is evaluated.
-    // Only virtual/reference ordering belongs to its post-AS working-row sort.
-    ordering: (needsEvaluation && (!nativeHeaderRead || deferredOrder) ? keyOrder : ordering)
+    // Native physical definition order precedes the read events, even when
+    // filters gate rows after a Refer/AR. A working-row sort cannot drive SQL.
+    ordering: ((nativeHeaderRead || xf100 ? deferredOrder : needsEvaluation) ? keyOrder : ordering)
       .map((item) => item.before)
       .join(', '),
     deferredOrder,

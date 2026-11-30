@@ -152,9 +152,9 @@ function requireCompleteCopy(db: DatabaseSync, source: string, target: string) {
  * transaction so inspection and publication cannot observe mixed snapshots. */
 export function applicationPlanToken(db: DatabaseSync, revision: number, document: string): string {
   const schema = db
-    .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+    .prepare('SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name')
     .all();
-  const tables = db.prepare('PRAGMA table_list').all();
+  const tables = db.prepare('PRAGMA main.table_list').all();
   const rows = schema
     .filter(
       (item) =>
@@ -163,7 +163,7 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
     )
     .map((item) => {
       const name = String(item.name);
-      const columns = db.prepare('PRAGMA table_xinfo(' + q(name) + ')').all();
+      const columns = db.prepare('PRAGMA main.table_xinfo(' + q(name) + ')').all();
       const rowid = tables.some(
         (table) => table.schema === 'main' && table.name === name && !table.wr,
       )
@@ -173,7 +173,9 @@ export function applicationPlanToken(db: DatabaseSync, revision: number, documen
         : undefined;
       // SELECT * omits implicit identity. Use arrays to avoid collisions with
       // arbitrary user column names, and an unshadowed SQLite rowid alias.
-      const statement = db.prepare('SELECT ' + (rowid ? q(rowid) + ',' : '') + '* FROM ' + q(name));
+      const statement = db.prepare(
+        'SELECT ' + (rowid ? q(rowid) + ',' : '') + '* FROM main.' + q(name),
+      );
       statement.setReturnArrays(true);
       statement.setReadBigInts(true);
       return [
@@ -3397,6 +3399,48 @@ export function inspectMigration(
     db.exec('ROLLBACK TO xtea_inspect; RELEASE xtea_inspect');
   }
 }
+/** Check the same DDL/default/index path as full apply, but publish only a new
+ * independently creatable module. No unrelated bindings or active revision are touched. */
+export function createIndependentModule(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  publish: boolean,
+) {
+  bindSqlNativeFunctions(db);
+  const [entry] = entries(db, { ...document, tables: [table] }, () => '');
+  if (
+    !entry ||
+    entry.old ||
+    entry.columns.length ||
+    entry.remote ||
+    entry.change.action !== 'create'
+  )
+    throw new StorageError('既存モジュールの単独作成はできません。', 422);
+  db.exec('SAVEPOINT xtea_module_create');
+  try {
+    const staged = stage(db, document.id, [entry]).get(table.id);
+    if (!staged || entry.change.errors.length)
+      throw new StorageError(entry.change.errors.join('\n') || 'モジュールを作成できません。', 422);
+    renameStagedTable(db, staged, entry.physical);
+    for (const row of db.prepare('PRAGMA index_list(' + q(entry.physical) + ')').all()) {
+      if (String(row.name).startsWith(staged + '_key_'))
+        db.exec('DROP INDEX ' + q(String(row.name)));
+    }
+    createIndexes(db, document.id, table, entry.physical);
+    db.prepare('INSERT INTO xtea_table_bindings VALUES (?,?,?,?)').run(
+      document.id,
+      table.id,
+      entry.physical,
+      JSON.stringify(table),
+    );
+  } finally {
+    if (!publish) db.exec('ROLLBACK TO xtea_module_create');
+    db.exec('RELEASE xtea_module_create');
+  }
+  return { physical: entry.physical, differences: entry.change.differences };
+}
+
 export function executeMigration(
   db: DatabaseSync,
   document: ModelDocument,

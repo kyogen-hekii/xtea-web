@@ -29,6 +29,7 @@ import {
   type MenuEntry,
   type XmlNode,
 } from '@xtea/model';
+import { writeRowAdditionAttributes } from './row-addition-attributes';
 
 function clearKnownAttributes(
   node: XmlNode,
@@ -102,7 +103,13 @@ export function overlayMenus(document: ModelDocument, root: XmlNode) {
       };
       if (entry.index !== undefined) option.attributes.Index = entry.index;
       else if (!Object.hasOwn(entry.attributes ?? {}, 'Index')) delete option.attributes.Index;
-      if (entry.optionName !== undefined) option.attributes.OptionName = entry.optionName;
+      const captionSlot =
+        source &&
+        Object.hasOwn(source.attributes, 'Name') &&
+        !Object.hasOwn(source.attributes, 'OptionName')
+          ? 'Name'
+          : 'OptionName';
+      if (entry.optionName !== undefined) option.attributes[captionSlot] = entry.optionName;
       else if (!Object.hasOwn(entry.attributes ?? {}, 'OptionName'))
         delete option.attributes.OptionName;
       return option;
@@ -1070,9 +1077,18 @@ const escapeText = (text: string) =>
     .replaceAll('\r', '&#13;');
 const escapeAttribute = (text: string) =>
   escapeText(text).replaceAll('"', '&quot;').replaceAll('\n', '&#10;').replaceAll('\t', '&#9;');
+function serializeMisc(part: import('@xtea/model').XmlMisc) {
+  if ('comment' in part) return `<!--${part.comment}-->`;
+  const { target, body } = part.instruction;
+  return `<?${target}${body ? ' ' + body : ''}?>`;
+}
 function serialize(node: XmlNode): string {
   assertNativeXmlTree(node);
-  return serializeValidated(node);
+  return (
+    (node.beforeRoot ?? []).map((part) => serializeMisc(part) + '\n').join('') +
+    serializeValidated(node) +
+    (node.afterRoot ?? []).map((part) => '\n' + serializeMisc(part)).join('')
+  );
 }
 function serializeValidated(node: XmlNode): string {
   const attributes = Object.entries(node.attributes)
@@ -1088,8 +1104,8 @@ function serializeValidated(node: XmlNode): string {
             if (!child) throw new Error('Invalid native mixed-content reference');
             return serializeValidated(child);
           }
-          if ('comment' in part) return `<!--${part.comment}-->`;
-          return `<?${part.instruction.target} ${part.instruction.body}?>`;
+          if ('cdata' in part) return `<![CDATA[${part.cdata}]]>`;
+          return serializeMisc(part);
         })
         .join('')
     : escapeText(node.text) + node.children.map(serializeValidated).join('');
@@ -1191,17 +1207,7 @@ export function exportRuntimeRowAdditionXml(input: ModelDocument): string {
     );
     if (!node) throw new Error('Missing runtime Function provenance');
     const list = fn.addRowList;
-    if (list)
-      Object.assign(node.attributes, list.attributes, {
-        AddRowListTable: list.table,
-        WebAddRowListFromFields: list.mapping.map((pair) => pair.from).join(';'),
-        WebAddRowListToFields: list.mapping.map((pair) => pair.to).join(';'),
-        WebAddRowListHeaderFields: list.headerMapping.map((pair) => pair.from).join(';'),
-        WebAddRowListWithFields: list.headerMapping.map((pair) => pair.to).join(';'),
-        WebAddRowListFixedWhere: list.fixedWhere,
-        WebAddRowListOrderBy: list.orderBy,
-      });
-    else delete node.attributes.AddRowListTable;
+    writeRowAdditionAttributes(node.attributes, list);
     const overlay = (
       kind: string,
       items: { sourceNodeId?: string; attributes?: Record<string, string> }[],

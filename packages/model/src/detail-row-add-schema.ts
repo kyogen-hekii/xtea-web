@@ -16,6 +16,8 @@ export const aggregateAdditionSchema = z.discriminatedUnion('action', [
     .extend({
       action: z.literal('select'),
       offerId: z.uuid(),
+      /** Candidate modal control ID (not the parent XF310 button index). */
+      button: z.string().min(1).max(30).optional(),
       selections: z
         .array(z.object({ key: recordValuesSchema, revision: z.string() }).strict())
         .min(1)

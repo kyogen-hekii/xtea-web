@@ -105,6 +105,9 @@ export function EditorSystemInspector({
     'Name',
     'Version',
     'Remarks',
+    'FormatVersion',
+    'CurrencyTable',
+    'CurrencyDetailTable',
     'LoginScript',
     'ScriptFunctions',
     ...Object.values(systemFields).flat(),
@@ -185,6 +188,33 @@ export function EditorSystemInspector({
           disabled={busy || stale}
         />
       </label>
+      {document.kind === 'runtime' && (
+        <details>
+          <summary>旧形式の出力属性</summary>
+          <p className="muted">
+            出力・再取込用です。通貨制御をWeb実行に追加しません。空欄のFormatVersionには出力時に既定値を使います。
+          </p>
+          {(['FormatVersion', 'CurrencyTable', 'CurrencyDetailTable'] as const).map((key) => (
+            <label key={key}>
+              {key}
+              <input
+                aria-label={key}
+                data-system-attribute={key}
+                value={value.attributes[key] ?? ''}
+                disabled={busy || stale}
+                onChange={(event) =>
+                  update((doc) => {
+                    const attributes = { ...doc.attributes };
+                    if (event.target.value) attributes[key] = event.target.value;
+                    else delete attributes[key];
+                    return { ...doc, attributes };
+                  })
+                }
+              />
+            </label>
+          ))}
+        </details>
+      )}
       {Object.entries(systemFields).map(([section, keys]) => (
         <details key={section} open={section === 'database'}>
           <summary>

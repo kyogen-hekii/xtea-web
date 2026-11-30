@@ -12,6 +12,28 @@ export function isNativeXmlName(name: string): boolean {
 export function assertNativeXmlTree(root: XmlNode): void {
   const text = (value: unknown): value is string =>
     typeof value === 'string' && isNativeXmlText(value);
+  const assertMisc = (part: unknown) => {
+    if (!part || typeof part !== 'object' || Array.isArray(part) || Object.keys(part).length !== 1)
+      throw new Error('Invalid native XML misc node');
+    if ('comment' in part) {
+      if (!text(part.comment) || part.comment.includes('--') || part.comment.endsWith('-'))
+        throw new Error('Invalid XML comment');
+    } else {
+      const instruction = 'instruction' in part ? part.instruction : undefined;
+      if (
+        !instruction ||
+        typeof instruction !== 'object' ||
+        !('target' in instruction) ||
+        !text(instruction.target) ||
+        !isNativeXmlName(instruction.target) ||
+        instruction.target.toLowerCase() === 'xml' ||
+        !('body' in instruction) ||
+        !text(instruction.body) ||
+        instruction.body.includes('?>')
+      )
+        throw new Error('Invalid XML instruction');
+    }
+  };
   const seen = new Set<string>();
   const visit = (node: XmlNode) => {
     if (
@@ -53,24 +75,21 @@ export function assertNativeXmlTree(root: XmlNode): void {
         else if ('nodeId' in part) {
           if (typeof part.nodeId !== 'string' || !unlinked.delete(part.nodeId))
             throw new Error('Invalid native mixed-content reference');
-        } else if ('comment' in part) {
-          if (!text(part.comment) || part.comment.includes('--') || part.comment.endsWith('-'))
-            throw new Error('Invalid XML comment');
-        } else if (
-          !('instruction' in part) ||
-          !part.instruction ||
-          !text(part.instruction.target) ||
-          !isNativeXmlName(part.instruction.target) ||
-          part.instruction.target.toLowerCase() === 'xml' ||
-          !text(part.instruction.body) ||
-          part.instruction.body.includes('?>')
-        )
-          throw new Error('Invalid XML instruction');
+        } else if ('cdata' in part) {
+          if (!text(part.cdata) || part.cdata.includes(']]>') || part.cdata.includes('\r'))
+            throw new Error('Invalid XML CDATA');
+        } else assertMisc(part);
       }
       // With content present the serializer visits links, not children: every child
       // must occur exactly once or unknown extensions could be lost/duplicated.
       if (unlinked.size) throw new Error('Invalid native mixed-content reference');
     }
+    for (const outside of [node.beforeRoot, node.afterRoot])
+      if (outside !== undefined) {
+        if (node !== root || !Array.isArray(outside))
+          throw new Error('Invalid document XML misc nodes');
+        outside.forEach(assertMisc);
+      }
     for (const child of node.children) visit(child);
   };
   visit(root);

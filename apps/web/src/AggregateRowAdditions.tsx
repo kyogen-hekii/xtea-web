@@ -25,6 +25,7 @@ import {
   additionListControls,
   buttonDefinitions,
   recordFieldVisible,
+  sourceField,
   screenColumnGrid,
   screenItemLayout,
 } from '@xtea/model';
@@ -386,7 +387,15 @@ export function AggregateRowAdditions({
   }
   const list = fn.addRowList;
   const candidateControls = additionListControls(list?.buttons ?? []);
-  const columns = list?.columns.filter(recordFieldVisible) ?? [];
+  const table = document.tables.find((item) => item.id === list?.table);
+  const columns = (list?.columns.filter(recordFieldVisible) ?? []).map((column) => {
+    const resolved = table && sourceField(document, table, column.source);
+    if (!resolved) return column;
+    const qualifier = resolved.reference
+      ? resolved.reference.alias || resolved.reference.target
+      : resolved.table.id;
+    return { ...column, source: qualifier + '.' + resolved.field.id };
+  });
   const grid = screenColumnGrid(document, list?.table ?? '', columns);
   const calls = fn.buttons
     .map((button, index) => ({ ...button, index }))
@@ -677,6 +686,7 @@ export function AggregateRowAdditions({
                         else if (button.action === 'ADD_SELECTED')
                           void send({
                             action: 'select',
+                            button: button.id,
                             offerId: state.offerId!,
                             selections: state
                               .candidates!.filter((row) =>

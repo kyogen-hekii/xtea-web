@@ -6,6 +6,55 @@ import { DatabaseSync } from 'node:sqlite';
 import { assetFontFixture } from '../fixtures/project-assets';
 import { chooseFiles, reloadSettled } from './support/settle';
 
+test('file copy-back replaces bytes without renaming the asset or invalidating its reference', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Asset copy-back' } })
+  ).json();
+  const base = `/api/projects/${project.id}/assets`;
+  const asset = {
+    path: 'files/data.bin',
+    name: 'data.bin',
+    kind: 'attachment',
+    mime: 'application/octet-stream',
+    metadata: { Legacy: 'keep' },
+    base64: 'AA==',
+  };
+  expect((await page.request.put(base, { data: { revision: 0, asset } })).ok()).toBe(true);
+  await page.goto(`/#/projects/${project.id}`);
+  await page.getByText('プロジェクトのファイル（画像・フォント・添付）', { exact: true }).click();
+  const start = page.getByRole('button', { name: '編集済みの内容を戻す', exact: true });
+  await start.click();
+  const choose = () =>
+    chooseFiles(page.getByLabel('編集済みファイル', { exact: true }), {
+      name: 'desktop-copy.bin',
+      mimeType: asset.mime,
+      buffer: Buffer.from([0, 255]),
+    });
+  await choose();
+  await page.getByRole('button', { name: '内容の置換を取消', exact: true }).click();
+  expect((await (await page.request.get(base)).json()).revision).toBe(1);
+  await start.click();
+  await choose();
+  await page.getByRole('button', { name: '内容の置換を確定', exact: true }).click();
+  await expect(page.getByLabel('編集済みファイル', { exact: true })).toHaveCount(0);
+  const inventory = await (await page.request.get(base)).json();
+  expect(inventory.assets).toEqual([
+    expect.objectContaining({
+      path: asset.path,
+      name: asset.name,
+      metadata: asset.metadata,
+      size: 2,
+    }),
+  ]);
+  expect(
+    await (
+      await page.request.get(`${base}/download?path=${encodeURIComponent(asset.path)}`)
+    ).body(),
+  ).toEqual(Buffer.from([0, 255]));
+});
+
 test('project assets manage image/font/attachment bytes, inspect references, survive reload and portable import at narrow width', async ({
   page,
 }) => {

@@ -4,6 +4,7 @@ import {
   unpadChar,
   driverPromptTrim,
   sourceField,
+  editorSystemOf,
   type ModelDocument,
   type ModelTable,
   type ModelFunction,
@@ -14,6 +15,7 @@ import { referenceTable } from './application-reference-table';
 import { normalizeFieldValue } from './application-record-values';
 import { userVariantChoices } from './application-field-options';
 import { StorageError } from './errors';
+import { subDbBindings } from './subdb';
 
 function fail(message: string): never {
   throw new StorageError(message, 422);
@@ -53,9 +55,28 @@ export function filterPromptLists(
         label: definition.source === 'boolean' ? (index ? 'いいえ' : 'はい') : value,
       }));
     } else {
-      if (resolved.field.virtual) fail('候補一覧の仮想項目は未対応です: ' + filter.source);
+      if (resolved.field.virtual)
+        fail('候補一覧の仮想項目（仮想SQL、D8）は未対応です: ' + filter.source);
       if (definition.mode !== 'assist' && (qualifier === table.id || !resolved.reference))
         fail('PROMPT_LIST1/2には参照項目、KUBUNまたはVALUESを指定してください: ' + filter.source);
+      const database = resolved.table.attributes.DB;
+      // An explicitly installed read-only SQLite image replaces the original
+      // connection, even when the imported Name describes a remote database.
+      if (
+        database &&
+        editorSystemOf(document).subDBs.some(
+          (child) =>
+            (child.attributes.ID ?? child.id) === database &&
+            /^jdbc:(?!sqlite:)/i.test(child.attributes.Name ?? ''),
+        ) &&
+        !subDbBindings(db).some(
+          ({ document: owner, id }) => owner === document.id && id === database,
+        )
+      )
+        fail(
+          '外部DB（D2）のサブDB候補は未対応です。読取専用SQLiteを割り当ててください: ' +
+            filter.source,
+        );
       const column = quote(resolved.field.id);
       const statement = db.prepare(
         'SELECT ' +

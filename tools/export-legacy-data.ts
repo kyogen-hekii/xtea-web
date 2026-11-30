@@ -38,7 +38,10 @@ function snapshotHash(directory: string): string {
   visit(directory);
   return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 }
-const [databaseArg, definitionArg, outputArg] = process.argv.slice(2);
+const [databaseArg, definitionArg, outputArg, ...options] = process.argv.slice(2);
+const assetOption = options.find((option) => option.startsWith('--assets='));
+if (options.some((option) => option !== '--archived-locks' && option !== assetOption))
+  throw new Error('Use --assets=<asset-array.json> for explicitly selected project attachments.');
 if (!databaseArg || !definitionArg || !outputArg)
   throw new Error('Usage: npm run legacy:export -- <offline-db> <runtime.xeaf> <output.json>');
 const database = resolve(databaseArg),
@@ -83,10 +86,19 @@ run(join(javaHome, 'bin', 'java' + extension), [
 ]);
 if (snapshotHash(database) !== hash)
   throw new Error('元のDBが処理中に変更されました。出力を中止しました。');
-const bytes = readFileSync(join(work, 'export.json'));
+let bytes = readFileSync(join(work, 'export.json'));
 if (bytes.length > LEGACY_DATA_FILE_LIMIT)
   throw new Error('現在の取り込み上限10MBを超えています。出力を中止しました。');
-const data = legacyDataExportSchema.parse(JSON.parse(bytes.toString('utf8')));
+const json = JSON.parse(bytes.toString('utf8'));
+if (assetOption) {
+  const manifest = readFileSync(resolve(assetOption.slice('--assets='.length)));
+  if (manifest.length > LEGACY_DATA_FILE_LIMIT) throw new Error('添付一覧が10MBを超えています。');
+  json.assets = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifest));
+}
+const data = legacyDataExportSchema.parse(json);
+if (assetOption) bytes = Buffer.from(JSON.stringify(data) + '\n');
+if (bytes.length > LEGACY_DATA_FILE_LIMIT)
+  throw new Error('添付を含む取り込み上限10MBを超えています。出力を中止しました。');
 if (
   data.source.definitionSha256 !== definitionHash ||
   createHash('sha256').update(readFileSync(definition)).digest('hex') !== definitionHash

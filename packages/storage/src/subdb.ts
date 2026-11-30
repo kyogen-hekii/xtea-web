@@ -39,6 +39,7 @@ import { withOperatorReadAuthorization } from './application-operator-sql';
 import { validateStoredReferenceGraph } from './application-record-values';
 import { activeApplication } from './application-store';
 import { attachVerifiedReadOnlyDatabase } from './connection-sql-policy';
+import { mapSubDbColumns } from './subdb-column-mapping';
 
 export const subDbDDL = `CREATE TABLE xtea_subdb_bindings (document TEXT NOT NULL, id TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY(document,id)) STRICT`;
 export type SubDbBinding = { document: string; id: string; sha256: string; size: number };
@@ -369,13 +370,6 @@ function resolveSubDbTableRaw(
   );
   if (definitions.length !== 1)
     return fail(id + ' / ' + table.id + ': 接続定義が未定義または重複しています。');
-  if (
-    table.fields.some(
-      (field) =>
-        !field.virtual && field.attributes.PhysicalID && field.attributes.PhysicalID !== field.id,
-    )
-  )
-    return fail(id + ' / ' + table.id + ': PhysicalIDの変換は未対応です。');
   directory ??= imageDirectories.get(db);
   const main = db.location();
   if (!main && !directory) return fail(id + ': プロジェクトの接続先がありません。');
@@ -399,34 +393,37 @@ function resolveSubDbTableRaw(
     .prepare(`PRAGMA ${quote(target.schema)}.table_info(${quote(actual)})`)
     .all()
     .map((item) => String(item.name));
-  for (const field of table.fields.filter((item) => !item.virtual))
-    if (!columns.includes(field.id))
-      return fail(id + ' / ' + table.id + ': 物理項目がありません: ' + field.id);
-  const remote = {
-    schema: target.schema,
-    physical: actual,
-    columns,
-    from: target.table(actual),
-    view: row.type === 'view',
+  const byId = mapSubDbColumns(table, columns, (reason) =>
+    fail(id + ' / ' + table.id + ': ' + reason),
+  );
+  const view = row.type === 'view';
+  const mapped = [...byId].some(([field, column]) => field !== column);
+  const root = target.table(actual);
+  // Preserve the installed column order for mapped raw wildcard reads; an
+  // unchanged view retains its existing declared projection order.
+  const order = new Map(columns.map((name, index) => [name, index]));
+  const entries = [...byId];
+  if (mapped) entries.sort((a, b) => order.get(a[1])! - order.get(b[1])!);
+  // Project mapped names at the shared read boundary. Every consumer above it
+  // uses logical columns, including key predicates and result labels.
+  const projection =
+    mapped || view
+      ? 'SELECT ' +
+        entries.map(([field, column]) => quote(column) + ' AS ' + quote(field)).join(',') +
+        ' FROM ' +
+        root
+      : undefined;
+  const grant = { schema: target.schema, physical: actual, fields: [...byId.values()] };
+  if (projection)
+    withOperatorReadAuthorization(db, document, () => db.prepare(projection), [], undefined, grant);
+  return {
+    ...grant,
+    byId,
+    columns: projection ? entries.map(([field]) => field) : columns,
+    from: projection ? '(' + projection + ')' : root,
+    mapped,
+    view,
   };
-  if (remote.view) {
-    const fields = table.fields.filter((field) => !field.virtual).map((field) => field.id);
-    const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-    if (counter !== '*NONE' && columns.includes(counter) && !fields.includes(counter))
-      fields.push(counter);
-    // Shared readers may reread SELECT *. Expose only the declared projection,
-    // while SQLite authorizes its expanded dependencies under the same whitelist
-    // as raw reads. Extra physical view columns are not an unsupported case or
-    // permission to read them. Explicit raw SQL still authorizes its own columns.
-    const projection = 'SELECT ' + fields.map(quote).join(',') + ' FROM ' + remote.from;
-    withOperatorReadAuthorization(db, document, () => db.prepare(projection), [], undefined, {
-      schema: remote.schema,
-      physical: remote.physical,
-      fields,
-    });
-    remote.from = '(' + projection + ')';
-  }
-  return remote;
 }
 
 // Old active bindings may already have been created by a previous release
@@ -526,10 +523,11 @@ function validateResolvedSubDbSchema(
     ' ',
   );
   if (/\bCOLLATE\b/i.test(bareSql)) return fail(table.id + ': 物理照合順序の変換は未対応です。');
+  const logicalByColumn = new Map([...remote.byId].map(([id, column]) => [column, id]));
   const keys = columns
     .filter((column) => Number(column.pk) > 0)
     .sort((a, b) => Number(a.pk) - Number(b.pk))
-    .map((column) => String(column.name));
+    .map((column) => logicalByColumn.get(String(column.name)));
   if (remote.view) {
     if (!primaryKey(table).length) return fail(table.id + ': 主キーを定義してください。');
     // Views have no physical constraints: check PK/UNIQUE result semantics.
@@ -571,7 +569,7 @@ function validateResolvedSubDbSchema(
   for (const field of table.fields.filter((field) => !field.virtual)) {
     const problem = applicationTypeProblem(field);
     if (problem) return fail(field.id + ': ' + problem);
-    const column = columns.find((item) => item.name === field.id)!;
+    const column = columns.find((item) => item.name === remote.byId.get(field.id))!;
     if (
       (!remote.view || column.type) &&
       sqliteAffinity(String(column.type ?? '')) !== expectedAffinity(field.type)
@@ -601,7 +599,7 @@ function validateResolvedSubDbSchema(
         .filter((column) => Number(column.key) === 1);
       // Expressions have null names, and non-binary collation changes equality.
       return columns.every((column) => typeof column.name === 'string' && column.coll === 'BINARY')
-        ? [columns.map((column) => String(column.name))]
+        ? [columns.map((column) => logicalByColumn.get(String(column.name)))]
         : [];
     });
   unique.push(keys);
@@ -616,7 +614,7 @@ function validateResolvedSubDbSchema(
     return fail(table.id + ': ユニークキーがありません。');
   const fields = table.fields.filter((field) => !field.virtual);
   const counter = table.attributes.UpdateCounter || 'UPDCOUNTER';
-  const counterColumn = columns.find((column) => column.name === counter);
+  const counterColumn = columns.find((column) => column.name === remote.byId.get(counter));
   if (counter !== '*NONE' && counterColumn && !fields.some((field) => field.id === counter)) {
     if (sqliteAffinity(String(counterColumn.type ?? '')) !== 'INTEGER')
       return fail(table.id + '/' + counter + ': 更新番号の物理型が一致しません。');

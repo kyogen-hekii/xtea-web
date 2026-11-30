@@ -14,6 +14,7 @@ import {
   type XmlNode,
 } from '@xtea/model';
 import { serializeNativeTree } from './native-export';
+import { writeRowAdditionAttributes } from './row-addition-attributes';
 
 /** Function-scoped native export: canonical edited values over immutable import provenance. */
 export function exportRuntimeFunctionsXml(input: ModelDocument): string {
@@ -335,18 +336,7 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
       fn.type === 'XF310' ? [] : fn.details.map((item, index) => detail(node, item, index)),
     );
     if (fn.type === 'XF310') {
-      if (fn.addRowList) {
-        const list = fn.addRowList;
-        Object.assign(node.attributes, list.attributes, {
-          AddRowListTable: list.table,
-          WebAddRowListFromFields: list.mapping.map((pair) => pair.from).join(';'),
-          WebAddRowListToFields: list.mapping.map((pair) => pair.to).join(';'),
-          WebAddRowListHeaderFields: list.headerMapping.map((pair) => pair.from).join(';'),
-          WebAddRowListWithFields: list.headerMapping.map((pair) => pair.to).join(';'),
-          WebAddRowListFixedWhere: list.fixedWhere,
-          WebAddRowListOrderBy: list.orderBy,
-        });
-      } else delete node.attributes.AddRowListTable;
+      writeRowAdditionAttributes(node.attributes, fn.addRowList);
       fields(node, 'AddRowListColumn', fn.addRowList?.columns ?? []);
       fields(node, 'AddRowListFilter', fn.addRowList?.filters ?? []);
       buttons(node, 'AddRowListButton', fn.addRowList?.buttons ?? []);

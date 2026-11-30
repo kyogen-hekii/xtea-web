@@ -33,6 +33,62 @@ import {
 } from '../fixtures/r14-record-report';
 import { pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
+test('XF200 list choices cannot clear a hidden dependent key on a disabled tab', async ({
+  page,
+}) => {
+  const f = recordControlsFixture('BrowserDisabledList');
+  f.table.scripts = [];
+  f.form.fields.find((item) => item.source.endsWith('.CODE'))!.tab = 'extra';
+  f.root.scripts[0]!.text = `instance.parmMap.put('ID','A'); instance.parmMap.put('INSTANCE_MODE','EDIT');
+    instance.parmMap.put('DISABLED_TAB_LIST','2'); instance.callFunction('${f.form.id}');`;
+  const seed = newFunction(f.document.id + '_Seed', f.table, 'XF200');
+  f.document.functions.push(seed);
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Disabled list dependency' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [fn, values] of [
+    [f.catalogEdit, { GROUP: 'A', CODE: '1', LABEL: 'Blocked choice' }],
+    [f.catalogEdit, { GROUP: 'A', CODE: '2', LABEL: 'Locked choice' }],
+    [seed, { ID: 'A', TITLE: 'before', GROUP: 'A', STATE: 'new', CODE: '2' }],
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + fn.id + '/records', {
+          headers: recordSeedHeaders(),
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await startAndSettle(page.getByRole('button', { name: new RegExp(f.root.id) }));
+  const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
+  await expect(dialog.getByRole('tab', { name: '連絡先', exact: true })).toBeDisabled();
+  const list = dialog.getByLabel('参照候補', { exact: true });
+  await expect(list.getByRole('option', { name: 'Blocked choice' })).toHaveCount(0);
+  await expect(list).toHaveValue('1');
+  await list.selectOption('0');
+  await expect(list).toHaveValue('0');
+  await reloadSettled(page);
+  await expect(list).toHaveValue('0');
+  await expect(list.getByRole('option', { name: 'Locked choice' })).toBeAttached();
+  await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+});
+
 for (const legacy of [false, true])
   for (const caller of [false, true])
     test(`R14 XF390 ${legacy ? 'legacy imported' : 'modern Web'} ${caller ? 'caller and child' : 'prompt child'} preserves controls across 00/cancel01/99, nested child, retry and reload`, async ({

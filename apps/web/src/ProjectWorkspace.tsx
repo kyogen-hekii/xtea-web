@@ -10,6 +10,7 @@ import { ProjectOperations } from './ProjectOperations';
 import { ProjectUsers } from './ProjectUsers';
 import { SubDbStatus } from './SubDbStatus';
 import { HostAccess } from './HostAccess';
+import { Xf000ServiceSettings } from './Xf000ServiceSettings';
 import { SqlCompatibilityContext } from './SqlCompatibilityContext';
 
 export type ProjectSection =
@@ -73,6 +74,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
           <ProjectOperations key={project.id} id={project.id} />
           <ProjectUsers key={project.id} id={project.id} />
           <HostAccess key={'host-' + project.id} id={project.id} />
+          <Xf000ServiceSettings key={'service-' + project.id} id={project.id} />
           <SqlCompatibilityContext
             key={'sql-' + project.id}
             id={project.id}

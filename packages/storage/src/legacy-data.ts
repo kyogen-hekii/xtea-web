@@ -16,15 +16,23 @@ import {
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { transaction } from './sqlite';
+import { assetInventoryOf, readAssets, replaceAssets, validateAsset } from './project-assets';
+import {
+  legacyBinary as isBinary,
+  legacyDeclaredType,
+  legacyInteger as isInteger,
+  legacyFloat as isFloat,
+  legacyFloatValue,
+  legacyKeyDomain,
+  legacyKeyPart,
+  legacyKeys,
+} from './legacy-data-values';
 
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const identifier = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const physical = (name: string) => identifier('legacy_' + name);
-const isInteger = (column: DataColumn) => ['SMALLINT', 'INTEGER', 'BIGINT'].includes(column.type);
-const isBinary = (column: DataColumn) =>
-  column.type.endsWith('FOR BIT DATA') || column.type === 'BLOB';
 const sqliteType = (column: DataColumn) =>
-  isInteger(column) ? 'INTEGER' : isBinary(column) ? 'BLOB' : 'TEXT';
+  isInteger(column) ? 'INTEGER' : isFloat(column) ? 'REAL' : isBinary(column) ? 'BLOB' : 'TEXT';
 function invalid(message: string): never {
   throw new StorageError(message, 422);
 }
@@ -48,6 +56,10 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
     if (number < -(2n ** (bits - 1n)) || number >= 2n ** (bits - 1n)) return fail();
     return number;
   }
+  if (isFloat(column)) {
+    const number = legacyFloatValue(column, value);
+    return Number.isFinite(number) ? number : fail();
+  }
   if (isBinary(column)) {
     const bytes = base64(value);
     if (
@@ -62,6 +74,8 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
   if (column.type === 'CHAR' || column.type === 'VARCHAR' || column.type === 'LONG VARCHAR') {
     if (value.length > column.size || (column.type === 'CHAR' && value.length !== column.size))
       return fail();
+  } else if (column.type === 'CLOB') {
+    if (column.size > 0 && value.length > column.size) return fail();
   } else if (column.type === 'DECIMAL' || column.type === 'NUMERIC') {
     if (!/^-?(0|[1-9]\d*)(\.\d+)?$/.test(value)) return fail();
     const [whole = '', fraction = ''] = value.replace(/^-/, '').split('.');
@@ -77,7 +91,12 @@ export function sqlValue(column: DataColumn, value: string | null): SQLInputValu
 }
 function wireValue(column: DataColumn, value: SQLOutputValue): string | null {
   if (value === null) return null;
-  return isBinary(column) ? Buffer.from(value as Uint8Array).toString('base64') : String(value);
+  if (isBinary(column) && value instanceof Uint8Array) return Buffer.from(value).toString('base64');
+  if (isInteger(column) && typeof value === 'bigint') return value.toString();
+  if (isFloat(column) && typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (!isBinary(column) && !isInteger(column) && !isFloat(column) && typeof value === 'string')
+    return value;
+  throw new StorageError(column.name + ': 保存後のデータ型が一致しません。', 500);
 }
 function readRows(
   db: DatabaseSync,
@@ -158,12 +177,10 @@ function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: 
       const column = table.columns.find((item) => item.name === field.id);
       if (
         !column ||
-        column.type !==
-          (field.dataType.toUpperCase() === 'DATETIME'
-            ? 'TIMESTAMP'
-            : field.dataType.toUpperCase()) ||
+        column.type !== legacyDeclaredType(field.dataType) ||
         (field.nullable !== null && field.nullable !== column.nullable) ||
-        (['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(column.type) &&
+        ((['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(column.type) ||
+          column.type.endsWith('FOR BIT DATA')) &&
           field.length &&
           Number(field.length) !== column.size) ||
         (['DECIMAL', 'NUMERIC'].includes(column.type) &&
@@ -175,7 +192,18 @@ function checkTables(tables: DataTable[], bundle: LegacyBundle, definitionHash: 
     for (const row of table.rows) {
       if (row.length !== table.columns.length)
         invalid(table.name + ': 列数とデータが一致しません。');
-      row.forEach((value, index) => sqlValue(table.columns[index]!, value));
+      row.forEach((value, index) => {
+        const column = table.columns[index]!;
+        if (
+          value !== null &&
+          !isBinary(column) &&
+          (value.includes('\0') || Buffer.from(value).toString('utf8') !== value)
+        )
+          invalid(
+            table.name + '.' + column.name + ': SQLiteの実行用文字列として損失なく保存できません。',
+          );
+        sqlValue(column, value);
+      });
     }
     return {
       extraColumns: table.columns
@@ -190,9 +218,12 @@ function checkReferences(
   tables: DataTable[],
   bundle: LegacyBundle,
   definitionHash: string,
-): LegacyDataReport['references'] {
+  typed: boolean,
+): Pick<LegacyDataReport, 'references' | 'unverifiedReferences'> {
   const document = bundle.documents.find((item) => item.sha256 === definitionHash)!;
-  return document.tables.flatMap((from) =>
+  const byName = new Map(tables.map((table) => [table.name, table]));
+  const unverifiedReferences: string[] = [];
+  const references = document.tables.flatMap((from) =>
     from.references.flatMap((ref) => {
       const target = document.tables.find((item) => item.id === ref.targetTable);
       const local = ref.fields
@@ -202,21 +233,52 @@ function checkReferences(
       const keys = ref.targetFields
         ? ref.targetFields.split(';')
         : (target?.keys.find((key) => key.type === 'PK')?.fields ?? []);
+      const source = byName.get(from.id);
+      const destination = target && byName.get(target.id);
+      const name =
+        from.name + ' → ' + (target?.name ?? ref.targetTable) + ' (' + local.join(', ') + ')';
+      const fromSlots = local.map(
+        (id) => source?.columns.findIndex((col) => col.name === id) ?? -1,
+      );
+      const toSlots = keys.map(
+        (id) => destination?.columns.findIndex((col) => col.name === id) ?? -1,
+      );
       if (
+        !source ||
+        !destination ||
         !keys.length ||
         local.length !== keys.length ||
-        !local.every((id) =>
-          tables
-            .find((table) => table.name === from.id)
-            ?.columns.some((column) => column.name === id),
-        ) ||
-        !keys.every((id) =>
-          tables
-            .find((table) => table.name === target?.id)
-            ?.columns.some((column) => column.name === id),
-        )
-      )
+        [...fromSlots, ...toSlots].includes(-1)
+      ) {
+        if (typed && source) unverifiedReferences.push(name + ': 比較できる転送列がありません。');
         return [];
+      }
+      if (typed) {
+        const domains = fromSlots.map((slot) => legacyKeyDomain(source.columns[slot]!));
+        if (
+          domains.some(
+            (domain, i) => !domain || domain !== legacyKeyDomain(destination.columns[toSlots[i]!]!),
+          )
+        ) {
+          unverifiedReferences.push(name + ': キーの型の組み合わせは未対応です。');
+          return [];
+        }
+        const signature = (table: DataTable, slots: number[], row: DataTable['rows'][number]) => {
+          if (slots.some((slot) => row[slot] === null)) return undefined;
+          return JSON.stringify(
+            slots.map((slot) => legacyKeyPart(table.columns[slot]!, row[slot]!)),
+          );
+        };
+        const targets = new Set(
+          destination.rows.map((row) => signature(destination, toSlots, row)),
+        );
+        let missing = 0;
+        for (const row of source.rows) {
+          const key = signature(source, fromSlots, row);
+          if (key !== undefined && !targets.has(key)) missing++;
+        }
+        return [{ name, missing }];
+      }
       const row = db
         .prepare(
           'SELECT COUNT(*) AS missing FROM ' +
@@ -240,11 +302,13 @@ function checkReferences(
       ];
     }),
   );
+  return { references, ...(unverifiedReferences.length ? { unverifiedReferences } : {}) };
 }
 export function importData(
   db: DatabaseSync,
   bundle: LegacyBundle,
   input: LegacyDataInput,
+  comparison: 'typed-v1' | 'historic' = 'typed-v1',
 ): { report: LegacyDataReport; unchanged: boolean } {
   const parsed = legacyDataInputSchema.safeParse(input);
   if (!parsed.success) invalid('取り込みファイルの形式・大きさを確認してください。');
@@ -291,9 +355,25 @@ export function importData(
           invalid(table.name + ': 主キーの重複またはNULLがあります。取り込みを取り消しました。');
         throw error;
       }
+      const expectedKeys = legacyKeys(table, table.rows);
+      if (!expectedKeys)
+        invalid(table.name + ': 主キーの重複またはNULLがあります。取り込みを取り消しました。');
       const stored = readRows(db, table);
-      const contentSha256 = contentHash(table.rows);
-      if (stored.length !== table.rows.length || contentHash(stored) !== contentSha256)
+      const expectedRows = table.columns.some(isFloat)
+        ? table.rows.map((row) =>
+            row.map((value, i) =>
+              value !== null && isFloat(table.columns[i]!)
+                ? String(legacyFloatValue(table.columns[i]!, value))
+                : value,
+            ),
+          )
+        : table.rows;
+      const contentSha256 = contentHash(expectedRows);
+      if (
+        stored.length !== table.rows.length ||
+        contentHash(stored) !== contentSha256 ||
+        JSON.stringify(legacyKeys(table, stored)) !== JSON.stringify(expectedKeys)
+      )
         throw new StorageError(
           table.name + ': 保存後の値が一致しないため取り込みを取り消しました。',
           500,
@@ -307,13 +387,37 @@ export function importData(
         ...extraColumns[index]!,
       });
     }
+    let assets: LegacyDataReport['assets'];
+    if (data.assets?.length) {
+      const current = readAssets(db);
+      const incoming = data.assets.map((asset) => validateAsset(asset).asset);
+      const names = new Set(incoming.map((asset) => asset.path.normalize('NFC').toLowerCase()));
+      if (current.assets.some((asset) => names.has(asset.path.normalize('NFC').toLowerCase())))
+        invalid('同じパスの添付ファイルが既にあります。');
+      replaceAssets(db, current.revision, [...current.assets, ...incoming]);
+      const stored = readAssets(db);
+      for (const asset of incoming)
+        if (stored.assets.find((entry) => entry.path === asset.path)?.base64 !== asset.base64)
+          throw new StorageError('添付ファイルの保存後の値が一致しません。', 500);
+      assets = assetInventoryOf(stored)
+        .assets.filter((entry) => names.has(entry.path.normalize('NFC').toLowerCase()))
+        .map(({ path, size, sha256 }) => ({ path, size, sha256 }));
+    }
     const report: LegacyDataReport = {
       importedAt: new Date().toISOString(),
       fileSha256,
       source: data.source,
       verified: true,
       tables,
-      references: checkReferences(db, data.tables, bundle, data.source.definitionSha256),
+      ...(comparison === 'typed-v1' ? { referenceComparison: comparison } : {}),
+      ...checkReferences(
+        db,
+        data.tables,
+        bundle,
+        data.source.definitionSha256,
+        comparison === 'typed-v1',
+      ),
+      ...(assets ? { assets } : {}),
     };
     db.exec(
       'CREATE TABLE legacy_data_import (id INTEGER PRIMARY KEY CHECK(id = 1), report TEXT NOT NULL, original BLOB NOT NULL) STRICT',

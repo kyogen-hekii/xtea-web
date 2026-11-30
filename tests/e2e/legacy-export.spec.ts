@@ -9,10 +9,14 @@ for (const kind of ['design', 'runtime'] as const) {
     const extension = kind === 'design' ? 'xead' : 'xeaf';
     const fieldId = kind === 'design' ? '3' : 'A';
     const tableId = kind === 'design' ? '2' : 'T';
-    const xml =
+    const system =
       kind === 'design'
         ? '<System Name="Design"><Subsystem ID="1"/><TableType ID="1" Name="Entity"/><DataType ID="1" Name="Text" BasicType="String" Length="20" Decimal="0"/><Table ID="2" Name="Table" SubsystemID="1" TableTypeID="1"><TableField ID="3" Name="Before" DataTypeID="1" SortKey="0010" Extra="keep"><Unknown/></TableField><TableKey ID="1" Type="PK"><TableKeyField FieldID="3" SortKey="0010"/></TableKey></Table><Future Flag="root"/></System>'
         : '<System Name="Runtime"><Subsystem ID="S"/><Table ID="T" Name="Table" SubsystemID="S"><Field ID="A" Name="Before" Type="BYTEA" Size="0" ByteaTypeField="EXT" Extra="keep"><Unknown/></Field><Field ID="EXT" Name="Extension" Type="CHAR" Size="8"/></Table><Future Flag="root"/></System>';
+    const xml =
+      '<?extension keep?>\n' +
+      system.replace('<Unknown/>', '<Unknown><![CDATA[<x>&y]]></Unknown>') +
+      '\n<!--outside-->';
     const created = await page.request.post('/api/imports', {
       data: {
         name: 'Edited export',
@@ -51,7 +55,9 @@ for (const kind of ['design', 'runtime'] as const) {
     const bytes = await readFile((await file.path())!);
     expect(bytes.toString('utf8')).toContain('Name="Edited 日本語"');
     expect(bytes.toString('utf8')).toContain('Extra="keep"');
-    expect(bytes.toString('utf8')).toContain('<Unknown>');
+    expect(bytes.toString('utf8')).toContain('<?extension keep?>');
+    expect(bytes.toString('utf8')).toContain('<Unknown><![CDATA[<x>&y]]></Unknown>');
+    expect(bytes.toString('utf8')).toContain('<!--outside-->');
     expect(bytes.toString('utf8')).toContain('<Future Flag="root"');
     const roundResponse = await page.request.post('/api/imports', {
       data: {

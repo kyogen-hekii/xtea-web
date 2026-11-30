@@ -8,6 +8,7 @@ import {
   type ModelDocument,
   type AppRecord,
   type HeaderDialog,
+  type HeaderTreeAction,
   type ExecuteQuery,
   type RecordValues,
 } from '@xtea/model';
@@ -16,6 +17,7 @@ import { ExecutionMessage } from './ExecutionMessage';
 import { DetailTable } from './HeaderDetailRunner';
 import { RuntimeOutputMenu } from './RuntimeOutputMenu';
 import { ScreenStructure } from './ScreenLayout';
+import { ExecutionHeaderTree } from './ExecutionHeaderTree';
 import { FieldDisplay, FieldPresentation, fieldColor } from './FieldPresentation';
 import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { runtimeTabKeyDown, RuntimeHelp } from './runtime-controls';
@@ -31,6 +33,7 @@ export function ExecutionHeader({
   onQuery,
   onPrompt,
   onTab,
+  onTree,
   onButton,
   onRow,
   onLink,
@@ -47,6 +50,7 @@ export function ExecutionHeader({
   onQuery: (query: ExecuteQuery) => void;
   onPrompt: (source: string, values: RecordValues) => void;
   onTab: (tab: string) => void;
+  onTree?: (action: HeaderTreeAction, source: string) => void;
   onButton: (button: string) => void;
   onRow: (row: AppRecord) => void;
   onLink: (row: AppRecord, source: string) => void;
@@ -98,7 +102,22 @@ export function ExecutionHeader({
         {outputNotice}
         {error && <Notice>{error}</Notice>}
         <ExecutionMessage dialog={dialog} fallback="status" />
-        <ScreenStructure document={document} fn={fn}>
+        <ScreenStructure
+          document={document}
+          fn={fn}
+          navigation={
+            dialog.tree &&
+            onTree && (
+              <ExecutionHeaderTree
+                tree={dialog.tree}
+                navigate={onTree}
+                busy={busy}
+                projectId={id}
+                folder={document.attributes.ImageFileFolder ?? ''}
+              />
+            )
+          }
+        >
           <dl className="record-summary" style={{ display: 'block' }}>
             {recordFieldRows(fn.fields).map((row, index) => (
               <div className="record-row" key={index}>

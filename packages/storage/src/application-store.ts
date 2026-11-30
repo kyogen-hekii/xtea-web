@@ -201,16 +201,9 @@ export function migrateDetailDefinitions(
     }
   });
 }
-export function saveApplication(
-  db: DatabaseSync,
-  initial: ApplicationDefinition,
-  expected: number,
-  definition: ApplicationDefinition,
-  persistRelated?: () => void,
-  options: { restoreNativeOwners?: boolean } = {},
-): ApplicationState {
+function normalizeDraft(definition: ApplicationDefinition) {
   const validated = applicationSchema.parse(definition);
-  const parsed = hydrateRuleReadTargets(
+  return hydrateRuleReadTargets(
     {
       ...validated,
       referenceOrderVersion: 1,
@@ -222,69 +215,89 @@ export function saveApplication(
     },
     false,
   );
-  return transaction(db, () => {
-    const current = applicationState(db, initial);
-    if (current.revision !== expected)
-      throw new StorageError(
-        '別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。',
-        409,
-      );
-    // 既知の関係参照（TableKey1ID/TableKey2ID）で結ばれたキーの構成項目を保護する。
-    // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
-    // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
-    const problems = [
-      ...referencedKeyCompositionChanges(current.definition, parsed),
-      ...keyEditingChanges(current.definition, parsed),
-    ];
-    for (const document of parsed.documents)
-      problems.push(
-        ...tableCompatibilityTextProblems(
-          current.definition.documents.find((old) => old.id === document.id),
-          document,
-        ),
-        ...fieldWriteProblems(
-          current.definition.documents.find((old) => old.id === document.id),
-          document,
-        ),
-        ...businessFlowWriteProblems(
-          current.definition.documents.find((old) => old.id === document.id),
-          document,
-        ),
-        ...modelRelationWriteProblems(
-          current.definition.documents.find((old) => old.id === document.id),
-          document,
-          options.restoreNativeOwners === true,
-        ),
-      );
-    for (const oldDocument of current.definition.documents) {
-      const nextDocument = parsed.documents.find((item) => item.id === oldDocument.id);
-      if (!nextDocument) continue;
-      for (const table of oldDocument.tables) {
-        const updated = table.sourceNodeId
-          ? nextDocument.tables.find((item) => item.sourceNodeId === table.sourceNodeId)
-          : nextDocument.tables.find((item) => !item.sourceNodeId && item.id === table.id);
-        if (updated && updated.id === table.id) continue;
-        // Runtime removals are draft operations executed only by inspected apply.
-        // A design model has no apply lifecycle and cannot orphan a manual binding.
-        if (
-          oldDocument.kind === 'design' &&
-          hasTable(db, 'xtea_table_bindings') &&
-          db
-            .prepare('SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?')
-            .get(oldDocument.id, table.id)
-        )
-          problems.push(
-            `テーブル ${table.id} には業務データの割当があります。削除・ID変更はできません。`,
-          );
+}
+
+function assertDraftWrite(
+  db: DatabaseSync,
+  current: ApplicationState,
+  expected: number,
+  parsed: ApplicationDefinition,
+  options: { restoreNativeOwners?: boolean },
+) {
+  if (current.revision !== expected)
+    throw new StorageError(
+      '別の画面で設計が変更されています。入力を保存する前に最新版を確認してください。',
+      409,
+    );
+  // 既知の関係参照（TableKey1ID/TableKey2ID）で結ばれたキーの構成項目を保護する。
+  // UIの追加/除去ガード（S5586/S2536）を保存境界でも強制する一方、原典にある
+  // 構成順の並替は許す。関係種別の意味判定はM10に譲る。
+  const problems = [
+    ...referencedKeyCompositionChanges(current.definition, parsed),
+    ...keyEditingChanges(current.definition, parsed),
+  ];
+  for (const document of parsed.documents)
+    problems.push(
+      ...tableCompatibilityTextProblems(
+        current.definition.documents.find((old) => old.id === document.id),
+        document,
+      ),
+      ...fieldWriteProblems(
+        current.definition.documents.find((old) => old.id === document.id),
+        document,
+      ),
+      ...businessFlowWriteProblems(
+        current.definition.documents.find((old) => old.id === document.id),
+        document,
+      ),
+      ...modelRelationWriteProblems(
+        current.definition.documents.find((old) => old.id === document.id),
+        document,
+        options.restoreNativeOwners === true,
+      ),
+    );
+  for (const oldDocument of current.definition.documents) {
+    const nextDocument = parsed.documents.find((item) => item.id === oldDocument.id);
+    if (!nextDocument) continue;
+    for (const table of oldDocument.tables) {
+      const updated = table.sourceNodeId
+        ? nextDocument.tables.find((item) => item.sourceNodeId === table.sourceNodeId)
+        : nextDocument.tables.find((item) => !item.sourceNodeId && item.id === table.id);
+      if (updated && updated.id === table.id) continue;
+      // Runtime removals are draft operations executed only by inspected apply.
+      // A design model has no apply lifecycle and cannot orphan a manual binding.
+      if (
+        oldDocument.kind === 'design' &&
+        hasTable(db, 'xtea_table_bindings') &&
+        db
+          .prepare('SELECT 1 FROM xtea_table_bindings WHERE document=? AND table_id=?')
+          .get(oldDocument.id, table.id)
+      )
         problems.push(
-          ...tableDependencies(nextDocument, table).map(
-            (use) =>
-              `テーブル ${table.id} は ${use} から参照されています。先に参照を解除してください。`,
-          ),
+          `テーブル ${table.id} には業務データの割当があります。削除・ID変更はできません。`,
         );
-      }
+      problems.push(
+        ...tableDependencies(nextDocument, table).map(
+          (use) =>
+            `テーブル ${table.id} は ${use} から参照されています。先に参照を解除してください。`,
+        ),
+      );
     }
-    if (problems.length) throw new StorageError(problems.join('\n'), 422);
+  }
+  if (problems.length) throw new StorageError(problems.join('\n'), 422);
+}
+
+export function saveApplication(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  expected: number,
+  definition: ApplicationDefinition,
+  persistRelated?: () => void,
+  options: { restoreNativeOwners?: boolean } = {},
+): ApplicationState {
+  const parsed = normalizeDraft(definition);
+  return transaction(db, () => {
+    assertDraftWrite(db, applicationState(db, initial), expected, parsed, options);
     initialize(db);
     const revision =
       Number(
@@ -662,7 +675,7 @@ export function applicationDefinitionDifferences(db: DatabaseSync, document: Mod
   visit(previous ?? {}, document, document.id);
   return changes;
 }
-function existingTable(
+export function existingTable(
   db: DatabaseSync,
   document: ModelDocument,
   table: string,
@@ -696,6 +709,33 @@ export function planApplication(
   // Before staging (even on empty tables), without evaluating any attributes/rules.
   assertPredicateDefinitions(db, document);
   return inspectMigration(db, document, (id) => existingTable(db, document, id, initial));
+}
+/** Reuse the saved-plan inspection without storing the draft or issuing an apply token. */
+export function inspectUnsavedApplication(
+  db: DatabaseSync,
+  initial: ApplicationDefinition,
+  expected: number,
+  definition: ApplicationDefinition,
+  documentId: string,
+) {
+  return transaction(db, () => {
+    const current = applicationState(db, initial);
+    const parsed = normalizeDraft(definition);
+    assertDraftWrite(db, current, expected, parsed, {});
+    const docs = parsed.documents.filter((item) => item.id === documentId);
+    const document = docs.length === 1 && docs[0]?.kind === 'runtime' ? docs[0] : undefined;
+    if (!document) throw new StorageError('一意な実行用の定義を選択してください。', 422);
+    const issues = validateApplication(parsed, readSqlContext(db).context);
+    const blockingIssues = applicationPublicationIssues(db, { ...current, issues }, document);
+    return {
+      revision: current.revision,
+      documentId,
+      blockingIssues,
+      changes: blockingIssues.some((issue) => issue.code === 'sql-predicate')
+        ? []
+        : planApplication(db, document, initial),
+    };
+  });
 }
 export function applyApplication(
   db: DatabaseSync,

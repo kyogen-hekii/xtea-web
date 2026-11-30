@@ -3,6 +3,60 @@ import { test, expect } from './support/runtime-test';
 import { computedQueryFixture } from '../fixtures/computed-query';
 import { startAndSettle } from './support/settle';
 
+test('XF100 source-row blocks use the physical order before computed selection', async ({
+  page,
+}) => {
+  const id = 'PhysicalBlocks';
+  const fixture = computedQueryFixture(id);
+  const fn = fixture.documents[0]!.functions.find((fn) => fn.id === id + '_COMPUTED')!;
+  fn.attributes.InitialReadCount = '1';
+  fn.attributes.OrderBy = id + '_TASK.SEQ(D)';
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Physical read blocks' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', { data: { revision: 0, definition: fixture } })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: id },
+      })
+    ).ok(),
+  ).toBe(true);
+  for (const [name, values] of [
+    ['PROJECT_EDIT', { TENANT: '2026', CODE: 'A', TITLE: 'Parent' }],
+    ...[29, 30, 31].map(
+      (seq) =>
+        [
+          'TASK_EDIT',
+          { YEAR: '2026', OWNER: 'A', SEQ: String(seq), LABEL: 'row ' + seq, COST: '1.00' },
+        ] as const,
+    ),
+  ] as const)
+    expect(
+      (
+        await page.request.post(base + '/execute/' + id + '_' + name + '/records', {
+          headers: recordSeedHeaders(),
+          data: { definitionRevision: 1, values },
+        })
+      ).ok(),
+    ).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await startAndSettle(page.getByRole('button', { name: new RegExp(fn.id) }));
+  const dialog = page.getByRole('dialog', { name: fn.name, exact: true });
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await expect(dialog.getByRole('cell', { name: 'row 31', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toHaveCount(0);
+  page.once('dialog', (prompt) => void prompt.accept());
+  await dialog.getByRole('button', { name: '続きを読む', exact: true }).click();
+  await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('cell', { name: 'row 29', exact: true })).toHaveCount(0);
+});
+
 test('computed conditions filter the imported-style list and reset to the definition default', async ({
   page,
 }) => {
@@ -70,7 +124,13 @@ test('computed conditions filter the imported-style list and reset to the defini
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true }).fill('該当なし');
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toHaveCount(0);
-  await page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true }).fill('検索用');
+  const refer = page.getByRole('textbox', { name: '検索条件 プロジェクト', exact: true });
+  await refer.fill('%');
+  await expect(page.getByRole('cell', { name: '作業30', exact: true })).toHaveCount(0);
+  await refer.fill("''");
+  await page.getByRole('textbox', { name: '検索条件 名称', exact: true }).fill('作業3_');
+  await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
+  await refer.fill('検索用');
   await expect(page.getByRole('cell', { name: '作業30', exact: true })).toBeVisible();
   await page.screenshot({ path: '.scratch/computed-query-desktop.png', fullPage: true });
   expect(errors).toEqual([]);

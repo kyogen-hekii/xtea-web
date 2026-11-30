@@ -12,6 +12,7 @@ import {
   PORTABLE_CHUNK_BODY_LIMIT,
   contentPath,
   legacyImportInputSchema,
+  legacyFileSchema,
   LEGACY_BODY_LIMIT,
   legacyDataInputSchema,
   LEGACY_DATA_BODY_LIMIT,
@@ -32,6 +33,7 @@ import {
   type ModelFunction,
   aggregateAdditionSchema,
   startExecutionSchema,
+  externalScriptRequestSchema,
   executionQuerySchema,
   excelOutputSchema,
   executionReplySchema,
@@ -43,11 +45,17 @@ import {
   maintenancePlanSchema,
   maintenanceSelectionSchema,
 } from '@xtea/model';
-import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
+import {
+  LegacyImportError,
+  exportLegacyDocument,
+  importLegacyFiles,
+  applicationFromLegacy,
+} from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { modelerProjectRoutes } from './modeler-project';
 import { modelerImport, modelerImportSchema } from './modeler-import';
 import { modelerOutputRoutes } from './modeler-output-routes';
+import { xf000ServiceRoutes } from './xf000-service';
 import { projectBackupRoutes } from './project-backup';
 import { projectOperationRoutes } from './project-operations';
 import { projectUserRoutes } from './project-user-routes';
@@ -909,7 +917,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
           c.req.method === 'PUT'
         ? assetLimit(c, next)
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
-            (c.req.path === '/api/imports' && c.req.method === 'POST') ||
+            ((c.req.path === '/api/imports' ||
+              /^\/api\/projects\/[^/]+\/application\/xeaf-source$/.test(c.req.path)) &&
+              c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
             (/^\/api\/projects\/[^/]+\/application\/save-as$/.test(c.req.path) &&
               c.req.method === 'POST') ||
@@ -1150,6 +1160,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
   app.route('/', recovery);
   app.route('/', projectUserRoutes(store, ownerSessions, runtimeSessions));
   app.route('/', hostAccessRoutes(store, ownerSessions));
+  app.route('/', xf000ServiceRoutes(store, ownerSessions));
   app.route('/', sqlCompatibilityContextRoutes(store, ownerSessions));
   app.route('/', hostFeedbackRoutes(store));
   app.route('/', runtimePresentationRoutes(runtimePresentation));
@@ -1475,15 +1486,43 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
       },
     )
+    .post('/api/projects/:id/application/xeaf-source', jsonBody(legacyFileSchema), (c) => {
+      store.get(c.req.param('id'));
+      const file = c.req.valid('json');
+      if (!/\.xeaf$/i.test(file.name))
+        throw new StorageError('実行定義 (.xeaf) を選択してください。', 422);
+      const { bundle, sources } = importLegacyFiles({ name: '選択マージ', files: [file] });
+      const document = applicationFromLegacy(
+        bundle,
+        Object.fromEntries(sources.map((source) => [source.document.id, source.tree])),
+      ).documents[0]!;
+      c.header('Cache-Control', 'no-store');
+      return c.json({ document });
+    })
     .get(
       '/api/projects/:id/application/export/:documentId',
-      zValidator('query', z.object({ encoding: z.literal('utf8').optional() })),
+      zValidator(
+        'query',
+        z.object({
+          encoding: z.literal('utf8').optional(),
+          version: z.literal('active').optional(),
+          revision: z.string().regex(/^\d+$/).optional(),
+        }),
+      ),
       (c) => {
         const id = c.req.param('id');
-        const state = store.application(id);
-        const document = state.definition.documents.find(
-          (item) => item.id === c.req.param('documentId'),
-        );
+        const query = c.req.valid('query');
+        const documentId = c.req.param('documentId');
+        const active = query.version === 'active' ? store.authorizationDefinition(id) : undefined;
+        const state = active ? undefined : store.application(id);
+        const revision = active?.revision ?? state!.revision;
+        if (query.revision !== undefined && query.revision !== String(revision))
+          throw new StorageError('定義の版が変わりました。再読込してから出力してください。', 409);
+        const document = active
+          ? active.document.id === documentId
+            ? active.document
+            : undefined
+          : state?.definition.documents.find((item) => item.id === documentId);
         if (!document) throw new StorageError('定義が見つかりません。', 404);
         const encoding = c.req.query('encoding');
         if (encoding !== undefined && encoding !== 'utf8')
@@ -1512,7 +1551,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
           `attachment; filename="edited.${document.kind === 'design' ? 'xead' : 'xeaf'}"`,
         );
         c.header('Content-Type', 'application/octet-stream');
-        c.header('X-Xtea-Definition-Revision', String(state.revision));
+        c.header('X-Xtea-Definition-Revision', String(revision));
         return c.body(new Uint8Array(bytes));
       },
     )
@@ -1538,6 +1577,91 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         });
       return c.json({ ...state, plans });
     })
+    .post(
+      '/api/projects/:id/application/plan/:documentId',
+      jsonBody(saveApplicationSchema),
+      (c) => {
+        const { revision, definition } = c.req.valid('json');
+        return c.json(
+          store.inspectUnsavedApplication(
+            c.req.param('id'),
+            revision,
+            definition,
+            c.req.param('documentId'),
+          ),
+        );
+      },
+    )
+    .post(
+      '/api/projects/:id/application/schema-comparison',
+      jsonBody(
+        z
+          .object({
+            documentId: z.string().min(1).max(128),
+            revision: z.number().int().nonnegative(),
+          })
+          .strict(),
+      ),
+      (c) => {
+        const { documentId, revision } = c.req.valid('json');
+        c.header('Cache-Control', 'no-store');
+        return c.json(store.inspectEditorSchema(c.req.param('id'), documentId, revision));
+      },
+    )
+    .post(
+      '/api/projects/:id/application/module-archive',
+      jsonBody(
+        z
+          .object({
+            documentId: z.string().min(1).max(128),
+            table: z.string().min(1).max(128),
+            revision: z.number().int().positive(),
+            token: z
+              .string()
+              .regex(/^[0-9a-f]{64}$/)
+              .optional(),
+            deactivate: z.boolean().optional(),
+          })
+          .strict(),
+      ),
+      (c) => {
+        const { documentId, table, revision, token, deactivate } = c.req.valid('json');
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          store.archiveEditorModule(
+            c.req.param('id'),
+            documentId,
+            table,
+            revision,
+            token,
+            deactivate,
+          ),
+        );
+      },
+    )
+    .post(
+      '/api/projects/:id/application/module-create',
+      jsonBody(
+        z
+          .object({
+            documentId: z.string().min(1).max(128),
+            table: z.string().min(1).max(128),
+            revision: z.number().int().positive(),
+            token: z
+              .string()
+              .regex(/^[0-9a-f]{64}$/)
+              .optional(),
+          })
+          .strict(),
+      ),
+      (c) => {
+        const { documentId, table, revision, token } = c.req.valid('json');
+        c.header('Cache-Control', 'no-store');
+        return c.json(
+          store.createEditorModule(c.req.param('id'), documentId, table, revision, token),
+        );
+      },
+    )
     .get('/api/projects/:id/application/plan/:documentId', async (c) =>
       c.json(await store.inspectApplicationPlan(c.req.param('id'), c.req.param('documentId'))),
     )
@@ -1608,6 +1732,37 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             c.req.valid('json'),
             c.get('runtimeClient'),
           ),
+        );
+      },
+    )
+    .post(
+      '/api/projects/:id/execute/external',
+      jsonBody(externalScriptRequestSchema),
+      async (c) => {
+        // This is an authenticated owner integration, not a new public grant or
+        // an alias of the runtime function routes.
+        if (c.get('principal').role !== 'owner') throw new StorageError('機能がありません。', 404);
+        const { FUNCTION, ...input } = c.req.valid('json');
+        const project = c.req.param('id');
+        // Keep this request lane separate from a browser's pending Session image.
+        // The authenticated prefix is unchanged so logout still drains both lanes.
+        const client = c.get('runtimeClient') + ':external';
+        const result = await store.startExecution(project, FUNCTION, input, client, true);
+        if (result.status === 'completed')
+          return c.json({
+            // Do not echo the entire Map: XF000 starts with a copy of its input.
+            RESULT: result.result?.RESULT ?? null,
+            RETURN_CODE: result.result?.RETURN_CODE,
+            commits: result.commits,
+            diagnostics: result.errorDiagnostics,
+          });
+        if (result.status === 'waiting' || result.status === 'running') {
+          await store.cancelExecution(project, result.id, client);
+          throw new StorageError('外部実行は対話状態を返せません。', 422);
+        }
+        return c.json(
+          { error: result.error ?? '外部実行を終了しました。', commits: result.commits },
+          422,
         );
       },
     )

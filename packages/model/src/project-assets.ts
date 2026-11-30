@@ -36,7 +36,7 @@ export const portableAssetsSchema = z
   .object({
     format: z.literal('xtea-project-assets'),
     version: z.literal(1),
-    definition: applicationSchema,
+    definition: z.lazy(() => applicationSchema),
     sqlContext: sqlCompatibilityContextSchema.optional(),
     assets: z.array(assetSchema),
   })

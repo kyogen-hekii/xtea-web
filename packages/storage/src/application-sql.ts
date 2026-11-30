@@ -73,6 +73,31 @@ export function registerQueryFunctions(db: DatabaseSync) {
   db.function('xtea_upper', { deterministic: true }, (value) =>
     value === null ? null : String(value).toUpperCase(),
   );
+  db.function('xtea_xf100_evaluated_text', { deterministic: true }, (value, entered, operand) => {
+    // XF100:3743,3825–3859. Java String.trim removes characters <= U+0020,
+    // and GENERIC slices by original UTF-16 length before it folds case.
+    let text = value === null ? '' : String(value);
+    let start = 0;
+    let end = text.length;
+    while (start < end && text.charCodeAt(start) <= 32) start++;
+    while (end > start && text.charCodeAt(end - 1) <= 32) end--;
+    text = text.slice(start, end);
+    let filter = String(entered);
+    if (operand !== 'GENERIC' && ["''", '""', "'", '"'].includes(filter)) filter = '';
+    const folded = filter.toUpperCase();
+    switch (operand) {
+      case 'GENERIC':
+        return Number(
+          text.length >= filter.length && text.slice(0, filter.length).toUpperCase() === folded,
+        );
+      case 'SCAN':
+        return Number(text.toUpperCase().includes(folded));
+      case 'NE':
+        return Number(text.toUpperCase() !== folded);
+      default:
+        return Number(text.toUpperCase() === folded);
+    }
+  });
   db.function('xtea_filter_pattern', { deterministic: true }, (value, prefix) => {
     const text = String(value);
     const empty = ["''", '""', "'", '"', '’', '’’', '”', '””'].includes(text);

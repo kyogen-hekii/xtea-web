@@ -59,17 +59,21 @@ export function recordListCandidates(
             other.fields.some((key) => (key.includes('.') ? key : table.id + '.' + key) === name),
         ),
     );
-    blank[name] =
-      field.field.nullable && !visible && (fn.type === 'XF110' || !controlledElsewhere)
-        ? null
-        : (scope[name] ?? null);
     const constrained =
+      (fn.type === 'XF200' && controls[name]?.enabled === false) ||
       ((visible || fn.type === 'XF110') &&
         (!controls[name]?.editable || !controls[name]?.enabled)) ||
       (!field.reference &&
         (functionKeyFields(fn, table).includes(field.field.id) ||
           (local.length > 1 && index < local.length - 1))) ||
       (field.reference && name.split('.')[0] !== source.split('.')[0]);
+    // A blank XF200 choice cannot clear the keys that also constrain its list.
+    blank[name] =
+      field.field.nullable &&
+      !visible &&
+      (fn.type === 'XF110' || (!constrained && !controlledElsewhere))
+        ? null
+        : (scope[name] ?? null);
     if (constrained) {
       const value = scope[name] ?? null;
       where.push(quote(keys[index]!) + (value === null ? ' IS NULL' : ' = ?'));

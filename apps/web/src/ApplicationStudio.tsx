@@ -26,6 +26,8 @@ import { Icon, Loading, Modal, Notice } from './components';
 import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
 import { DesignRuntimeConversion } from './DesignRuntimeConversion';
+import { XeafMerge } from './XeafMerge';
+import { EditorSchemaComparison } from './EditorSchemaComparison';
 import { SQLTools } from './SQLTools';
 import { MaintenanceExchange } from './MaintenanceExchange';
 import { TableMaintenance } from './TableMaintenance';
@@ -111,6 +113,7 @@ export function ApplicationStudio({
     revision: number;
     documentId: string;
     planToken: string;
+    unsaved?: true;
     changes: Change[];
     definitionChanges: { path: string; before: string; after: string }[];
     blockingIssues: Pick<DefinitionIssue, 'target' | 'message' | 'code'>[];
@@ -409,8 +412,32 @@ export function ApplicationStudio({
       }
     }
   }
+  async function inspectUnsaved() {
+    if (!editorDocument || !draft || !state || busy || plan || pendingWrite.current) return;
+    const epoch = projectEpoch.current;
+    pendingWrite.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const inspected = await readResponse(
+        await route.plan[':documentId'].$post({
+          param: { ...param, documentId: editorDocument.id },
+          json: { revision: state.revision, definition: draft },
+        }),
+      );
+      if (projectEpoch.current === epoch)
+        setPlan({ ...inspected, unsaved: true, planToken: '', definitionChanges: [] });
+    } catch (error) {
+      if (projectEpoch.current === epoch) setError(errorMessage(error));
+    } finally {
+      if (projectEpoch.current === epoch) {
+        pendingWrite.current = false;
+        setBusy(false);
+      }
+    }
+  }
   async function apply() {
-    if (!document || !state || !plan || pendingWrite.current) return;
+    if (!document || !state || !plan || plan.unsaved || pendingWrite.current) return;
     const epoch = projectEpoch.current;
     pendingWrite.current = true;
     setLaunching(true);
@@ -466,15 +493,21 @@ export function ApplicationStudio({
     link.click();
     URL.revokeObjectURL(url);
   }
-  async function downloadLegacy(utf8 = false) {
-    if (busy || dirty || !selectionId || pendingWrite.current) return;
+  async function downloadLegacy(utf8 = false, active = false) {
+    const id = active ? state?.activeDocument : selectionId;
+    const revision = active ? state?.activeRevision : state?.revision;
+    if (busy || (!active && dirty) || !id || revision == null || pendingWrite.current) return;
     const epoch = projectEpoch.current;
     setBusy(true);
     setError('');
     try {
       const response = await api.api.projects[':id'].application.export[':documentId'].$get({
-        param: { id: project.id, documentId: selectionId },
-        query: utf8 ? { encoding: 'utf8' } : {},
+        param: { id: project.id, documentId: id },
+        query: {
+          ...(utf8 ? { encoding: 'utf8' } : {}),
+          ...(active ? { version: 'active' } : {}),
+          revision: String(revision),
+        },
       });
       if (!response.ok) {
         await readResponse(response);
@@ -485,7 +518,9 @@ export function ApplicationStudio({
       const url = URL.createObjectURL(blob);
       const link = window.document.createElement('a');
       link.href = url;
-      link.download = `edited.${document?.kind === 'design' ? 'xead' : 'xeaf'}`;
+      link.download = active
+        ? `active-${revision}.xeaf`
+        : `edited.${document?.kind === 'design' ? 'xead' : 'xeaf'}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -777,6 +812,49 @@ export function ApplicationStudio({
           >
             旧形式をUTF-8でダウンロード
           </button>
+          {state.activeRevision !== null && (
+            <button
+              className="text-button"
+              disabled={busy || !!plan}
+              onClick={() => void downloadLegacy(true, true)}
+            >
+              有効版 {state.activeRevision} のxeafをダウンロード
+            </button>
+          )}
+          {mode === 'editor' && document?.kind === 'runtime' && (
+            <>
+              <XeafMerge
+                key={`merge:${project.id}:${document.id}`}
+                project={project.id}
+                document={document}
+                context={context}
+                disabled={busy || !!plan}
+                onChange={(next) => {
+                  update(next);
+                  noteExternalChange();
+                }}
+              />
+              <EditorSchemaComparison
+                key={`schema:${project.id}:${document.id}`}
+                project={project.id}
+                document={document}
+                revision={state.revision}
+                activeDocument={state.activeDocument}
+                onDeactivate={() =>
+                  setState(
+                    (value) => value && { ...value, activeDocument: null, activeRevision: null },
+                  )
+                }
+                context={context}
+                dirty={dirty}
+                disabled={busy || !!plan}
+                onChange={(next) => {
+                  update(next);
+                  noteExternalChange();
+                }}
+              />
+            </>
+          )}
           <label className="text-button file-label">
             Web定義をインポート
             <input
@@ -904,6 +982,13 @@ export function ApplicationStudio({
               project={project.id}
               disabled={busy || !!plan}
             />
+            <button
+              className="button secondary"
+              disabled={busy || !!plan || !dirty}
+              onClick={() => void inspectUnsaved()}
+            >
+              未保存の変更をDBと照合
+            </button>
             <DefinitionEditor
               key={`${project.id}:${editorDocument.id}`}
               document={editorDocument}
@@ -979,8 +1064,14 @@ export function ApplicationStudio({
         </Modal>
       )}
       {plan && (
-        <Modal title="実行への適用内容" busy={busy} onClose={() => setPlan(undefined)}>
-          {plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
+        <Modal
+          title={plan.unsaved ? '未保存の変更とDBの照合' : '実行への適用内容'}
+          busy={busy}
+          onClose={() => setPlan(undefined)}
+        >
+          {plan.unsaved ? (
+            <p>現在のDBでの検査結果です。設計もDBも保存・適用していません。</p>
+          ) : plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
             <p>
               保存版 {plan.revision}{' '}
               の固定検索条件にエラーがあります。DB構造・全値の検査や変更は行っていません。編集に戻って修正してください。
@@ -1049,7 +1140,7 @@ export function ApplicationStudio({
               </div>
             ))}
           </div>
-          {plan.changes.some((change) => change.destructive) && (
+          {!plan.unsaved && plan.changes.some((change) => change.destructive) && (
             <label>
               <input
                 type="checkbox"
@@ -1064,20 +1155,22 @@ export function ApplicationStudio({
             <button className="button secondary" disabled={busy} onClick={() => setPlan(undefined)}>
               閉じる
             </button>
-            <button
-              className="button primary"
-              disabled={
-                busy ||
-                plan.blockingIssues.length > 0 ||
-                plan.changes.some((change) => change.errors.length > 0) ||
-                (plan.changes.some((change) => change.destructive) && !confirmDestructive)
-              }
-              onClick={() => {
-                void apply();
-              }}
-            >
-              {busy ? '適用しています…' : 'バックアップして適用'}
-            </button>
+            {!plan.unsaved && (
+              <button
+                className="button primary"
+                disabled={
+                  busy ||
+                  plan.blockingIssues.length > 0 ||
+                  plan.changes.some((change) => change.errors.length > 0) ||
+                  (plan.changes.some((change) => change.destructive) && !confirmDestructive)
+                }
+                onClick={() => {
+                  void apply();
+                }}
+              >
+                {busy ? '適用しています…' : 'バックアップして適用'}
+              </button>
+            )}
           </div>
         </Modal>
       )}

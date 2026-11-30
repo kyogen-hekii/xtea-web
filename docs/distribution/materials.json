@@ -5212,6 +5212,11 @@
       "originals": ["XeadEditor/LICENSE"],
       "change": "E02 explicit Modeler function type and Primary/Header/Detail conversion following DialogImportModel.java ee19a276, retaining source defaults and refusing unresolved definitions."
     },
+    "packages/model/src/xeaf-merge.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/MainMenu.HTML"],
+      "change": "Canonical XEAF merge matching, replacement, and conflict diagnostics based on the Editor documentation."
+    },
     "packages/model/src/design-runtime-conversion.ts": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadModeler/LICENSE", "XeadDriver/LICENSE"],
@@ -5515,6 +5520,21 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/EditorSchemaComparison.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/MainMenu.HTML"],
+      "change": "Browser schema comparison, draft field correction and explicit SQLite module archival UX."
+    },
+    "apps/web/src/RuntimeTableAuthoring.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "React authoring controls for physical runtime tables and fields."
+    },
+    "apps/web/src/XeafMerge.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/MainMenu.HTML"],
+      "change": "Browser selection and atomic preview of XEAF table and function imports."
+    },
     "apps/web/src/ApplicationMigrationOptions.tsx": {
       "classification": "ported",
       "originals": [
@@ -5694,6 +5714,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/ExecutionHeaderTree.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Accessible Web rendering and navigation for retained XF300 composition offers."
     },
     "apps/web/src/ExecutionInputDialog.css": {
       "classification": "ported",
@@ -6202,6 +6227,21 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Non-secret same-origin pending hints scoped to the initiating authentication lifetime; no original code copied."
     },
+    "apps/server/src/xf000-service.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML"],
+      "change": "I06 authenticated publication and request routing; owner allowlist and JSON are Web policy."
+    },
+    "packages/storage/src/xf000-service.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML", "driver/help/Function000.HTML"],
+      "change": "I06 noninteractive XF000 transaction and result policy; no servlet or Java copied."
+    },
+    "apps/web/src/Xf000ServiceSettings.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML"],
+      "change": "I06 owner-only publication settings for the Web host."
+    },
     "apps/web/src/HostAccess.tsx": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -6289,6 +6329,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/TableSchemaEditor.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "React controls for canonical runtime table and field attributes."
     },
     "apps/web/src/ReferenceEditor.tsx": {
       "classification": "ported",
@@ -6773,6 +6818,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project-authored whole-document XML overlay and encoding adapters, based on the pinned Modeler/Editor native element and save semantics; reuses existing TypeScript serializers, not verbatim Java. Original-tool compatibility remains unverified (X2/X3)."
+    },
+    "packages/legacy-import/src/row-addition-attributes.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored XF310 candidate XML attribute adapter. It preserves native metadata and writes explicit Web exchange extensions; no verbatim Java or inferred native exchange."
     },
     "packages/legacy-import/src/xml.ts": {
       "classification": "ported",
@@ -7565,6 +7615,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/table-field-definition.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "Shared editing and validation of runtime field types and options."
+    },
     "packages/model/src/record-controls.ts": {
       "classification": "ported",
       "originals": [
@@ -7812,6 +7867,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Project-scoped Web operational log rotation and retention; no original code reproduced."
     },
+    "packages/storage/src/application-external-script.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML", "driver/help/Function000.HTML"],
+      "change": "Web-only authenticated non-interactive execution admission layered on the shared XF000 runtime."
+    },
     "packages/storage/src/application-execution.ts": {
       "classification": "ported",
       "originals": [
@@ -7865,6 +7925,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/application-header-tree.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-authored bounded Web implementation of XF300 composition and reverse traversal; no verbatim Java."
     },
     "packages/storage/src/application-map-environment.ts": {
       "classification": "ported",
@@ -8212,6 +8277,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/application-java-imports.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/Function000.HTML"],
+      "change": "Bounded guest-only Nashorn import facade using the existing Web Map. No JVM or copied Java."
+    },
     "packages/storage/src/application-json-environment.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -8219,10 +8289,8 @@
     },
     "packages/storage/src/application-script-environment.ts": {
       "classification": "ported",
-      "originals": [
-        "XeadDriver/LICENSE"
-      ],
-      "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+      "originals": ["XeadDriver/LICENSE", "driver/help/Session.HTML", "XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Project TypeScript guest script bridge, including the shared R01/S28 bounded Base64 and signed-byte adaptation; no verbatim Java."
     },
     "packages/storage/src/application-script-source.ts": {
       "classification": "ported",
@@ -8299,7 +8367,7 @@
     "packages/storage/src/application-session-data-environment.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
-      "change": "S28 project-authored guest XML/JSON/byte-array carriers and Session API adaptation."
+      "change": "S28 project-authored guest XML/JSON carriers and Session API adaptation."
     },
     "packages/storage/src/application-session-xml.ts": {
       "classification": "project-authored",
@@ -8321,7 +8389,7 @@
     "packages/storage/src/application-session-metadata.ts": {
       "classification": "project-authored",
       "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/Session.java"],
-      "change": "S10/S11 Web Session aliases, virtual identifiers and credential refusals; S18 model metadata and Derby-only compression refusal. No copied Java bodies."
+      "change": "S10/S11 Web Session aliases, virtual identifiers and credential refusals; shared S18/R01 model metadata and Derby-only compression refusal. No copied Java bodies."
     },
     "packages/storage/src/application-session-login-script.ts": {
       "classification": "project-authored",
@@ -8337,6 +8405,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/editor-schema.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/System.HTML"],
+      "change": "SQLite-specific physical module comparison, field suggestions and guarded archival."
     },
     "packages/storage/src/application-store.ts": {
       "classification": "ported",
@@ -8435,6 +8508,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/storage/src/legacy-data-values.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/DataTypeTable.pdf"],
+      "change": "I03 typed comparison keys and Derby catalog type matching for validated SQLite migration."
+    },
     "packages/storage/src/legacy-data.ts": {
       "classification": "ported",
       "originals": [
@@ -8529,6 +8607,11 @@
       "classification": "project-authored",
       "originals": ["XeadEditor/src/xeadEditor/Editor.java", "XeadDriver/src/xeadDriver/Session.java"],
       "change": "Project-authored read-only status for local SQLite snapshot bindings and retained native DB configuration; no verbatim Java or browser host-file access."
+    },
+    "packages/storage/src/subdb-column-mapping.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/XFTableOperator.java"],
+      "change": "Project-authored resolution of declared logical field IDs against a managed SQLite snapshot."
     },
     "packages/storage/src/subdb.ts": {
       "classification": "ported",

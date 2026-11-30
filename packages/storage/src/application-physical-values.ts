@@ -1,6 +1,6 @@
 import type { SQLInputValue } from 'node:sqlite';
 import {
-  dataTypeProblem,
+  applicationTypeProblem,
   nativeBinaryType,
   parseFiniteFloat32,
   type ModelField,
@@ -8,20 +8,7 @@ import {
 import { FieldValidationError, StorageError } from './errors';
 import { sqlValue } from './legacy-data';
 
-/** Application-native fields have their own byte-object adapter. This is not an
- * extension of the Derby xtea-data file's FOR BIT DATA scalar type contract. */
-export function applicationTypeProblem(field: Pick<ModelField, 'type' | 'size' | 'scale'>) {
-  if (['DOUBLE', 'REAL', 'TIMETZ', 'TIMESTAMPTZ'].includes(field.type)) return null;
-  if (!nativeBinaryType(field.type) && field.type !== 'CLOB') return dataTypeProblem(field);
-  if (
-    !Number.isSafeInteger(field.size) ||
-    field.size < 0 ||
-    !Number.isSafeInteger(field.scale) ||
-    field.scale < 0
-  )
-    return '桁数定義が不正です。';
-  return null;
-}
+export { applicationTypeProblem };
 
 /** XFUtility:902–923: native field/operation writes turn an internal numeric
  * empty string into zero. Keep this OUTSIDE applicationSqlValue/sqlValue so
@@ -89,7 +76,7 @@ export function applicationSqlValue(field: ModelField, value: string | null): SQ
       nullable: field.nullable,
     };
     // Reject unsupported type/shape outside the value-validation boundary.
-    const problem = dataTypeProblem(column);
+    const problem = applicationTypeProblem(field);
     if (problem) throw new StorageError(field.id + ': ' + problem, 422);
     try {
       return sqlValue(column, value);

@@ -11,6 +11,7 @@ import { exactLongJsonEnvironment } from './application-json-environment';
 import { sessionDataEnvironment } from './application-session-data-environment';
 import { guestExtractionBootstrap } from './application-offer-projection';
 import { fileOperatorGuestMethods } from './application-file-operators';
+import { javaImportsEnvironment } from './application-java-imports';
 
 /** Host-owned edits to the new return Map, relative to its shallow argument copy. */
 /** QuickJS Asyncify exposes async eval, but not async callFunction. Transfer
@@ -598,6 +599,7 @@ export function scriptHostEnvironment(
     };
     const __stringify = value => __nativeStringify(value,__encodeLong);
     const __transportRefusal = __refuseGuestTransport;
+    ${javaImportsEnvironment}
     const __jsonCompatibilityRefusal = __transportRefusal;
     ${exactLongJsonEnvironment()}
     const __approvedStringify=globalThis.JSON.stringify;
@@ -1030,7 +1032,7 @@ export function scriptHostEnvironment(
         : `instance.getSession = () => session;
     Object.defineProperty(instance,'session',{get:()=>session});`
     }
-    ${borrowedXf000 ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
+    ${functionType === 'XF000' ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
     const __fileMethods=${JSON.stringify(fileOperatorGuestMethods)};
     const __finiteFileArg=Number.isFinite;
     const __fileRequest=(name,args)=>__adapterBridge(__session,()=>{
@@ -1041,7 +1043,20 @@ export function scriptHostEnvironment(
       }
       return __hostWireJSON({name,args});
     },__nativeParse);
+    if (${methods.includes('decodeBase64StringToByteArray')}) {
+      session.encodeByteArrayToBase64String = value => {
+        if (!__isNativeByteArray(value)) return '';
+        if (__byteLength(value)>256*1024) __transportRefusal('Session Base64 size limit');
+        return __bytesToWire(value);
+      };
+    }
     for (const name of ${JSON.stringify(methods)}) {
+      if (name==='decodeBase64StringToByteArray') {
+        session[name]=value=>typeof value==='string'
+          ? __bytesFromWire(__adapterBridge(__session,()=>__stringify({name,args:[value]}),__parse))
+          : null;
+        continue;
+      }
       if (name==='__fileOperatorCall') continue;
       if (name==='createTextFileOperator' || name==='createExcelFileOperator') {
         session[name]=(...args)=>{
@@ -1092,7 +1107,7 @@ export function scriptHostEnvironment(
     }
     if (${methods.includes('parseStringToGetXmlDocument')}) {
       ${sessionDataEnvironment}
-      __installSessionData(session,session.parseStringToGetXmlDocument,session.decodeBase64StringToByteArray);
+      __installSessionData(session,session.parseStringToGetXmlDocument);
     }
     session.executeFunction = (id,parameters=null) => {
       const map=parameters===null?new ScriptMap():parameters;

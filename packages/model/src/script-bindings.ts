@@ -173,7 +173,11 @@ function bindingTree(text: string, localContext = false) {
 }
 
 /** Inspect saved text without treating unrelated grammar results as policy refusals. */
-export function checkRetainedScope(text: string, refuseThis = false, localContext = false): void {
+export function checkRetainedScope(
+  text: string,
+  refuseThis = false,
+  localContext = false,
+): boolean {
   try {
     const problem = scopeProblem(
       bindingTree(text, localContext) as unknown as Syntax,
@@ -181,8 +185,10 @@ export function checkRetainedScope(text: string, refuseThis = false, localContex
       localContext,
     );
     if (problem) throw new RetainedScopeError(problem.form, problem.offset, text);
+    return true;
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
+    return false;
   }
 }
 

@@ -14,6 +14,11 @@ import { fileURLToPath } from 'node:url';
 import { getMimeType } from 'hono/utils/mime';
 import { safeName, unzip, zip } from './distribution-zip.mjs';
 import { validateCssBuild } from './distribution-css.mjs';
+import {
+  componentInventory,
+  componentNotices,
+  stagedNoticePath,
+} from './distribution-components.mjs';
 
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const json = (value) => JSON.stringify(value, null, 2) + '\n';
@@ -285,6 +290,7 @@ export function buildInputs(root, inventory) {
     'tsconfig.json',
     'tools/distribution.mjs',
     'tools/distribution-zip.mjs',
+    'tools/distribution-components.mjs',
     'tools/distribution-css.mjs',
     'tools/distribution-css.d.mts',
     'tools/distribution.d.mts',
@@ -435,11 +441,7 @@ export function createStageFiles(root, inventory, build) {
   for (const asset of Object.values(catalog.assets))
     if (asset.notice) noticePaths.add(asset.notice.path);
   for (const path of [...noticePaths].sort())
-    put(
-      'licenses/' + path.replace(/^docs\/distribution\/licenses\//, ''),
-      readFileSync(resolve(root, path)),
-      [path],
-    );
+    put(stagedNoticePath(path), readFileSync(resolve(root, path)), [path]);
   const blockers = [
     ...catalog.blockers,
     ...originals.materials
@@ -476,6 +478,14 @@ export function createStageFiles(root, inventory, build) {
     'docs/distribution/materials.json',
     'docs/distribution/originals.json',
   ]);
+  const componentSources = ['docs/distribution/materials.json', 'package-lock.json'];
+  const components = componentInventory(
+    catalog,
+    JSON.parse(readFileSync(resolve(root, 'package-lock.json'))),
+    build.records,
+  );
+  put('COMPONENTS.json', json(components), componentSources);
+  put('THIRD-PARTY-NOTICES.txt', componentNotices(components), componentSources);
   put(
     'STAGING-ONLY.txt',
     'Local inspection artifact, not a standalone installer or authorized release.\n' +

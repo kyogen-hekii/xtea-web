@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,6 +59,156 @@ test('rolls back every table and manifest if a later table contains duplicate co
   data.tables[3]!.rows.pop();
   expect(store.importLegacyData(id, encodeData(data)).report.verified).toBe(true);
 });
+test('reopens CLOBs, BLOBs and selected attachments with independent hashes', () => {
+  const { store, id, data } = setup();
+  const table = data.tables[0]!;
+  table.columns.push(
+    { name: 'NOTES', type: 'CLOB', size: 1000, scale: 0, nullable: true },
+    { name: 'PAYLOAD', type: 'BLOB', size: 1000, scale: 0, nullable: true },
+  );
+  table.rows[0]!.push('  文\r\n\u{1f642} ', 'AP8=');
+  table.rows[1]!.push('', '');
+  const asset = {
+    kind: 'attachment',
+    name: 'note.bin',
+    path: 'docs/note.bin',
+    mime: 'application/octet-stream',
+    base64: 'AP8=',
+    metadata: {},
+  } as const;
+  const input = encodeData({ ...data, assets: [asset] });
+  const report = store.importLegacyData(id, input).report;
+  const reopened = new ProjectStore(store.root);
+  expect(reopened.legacyDataPage(id, table.name).rows).toEqual(table.rows);
+  expect(reopened.exportAssets(id).assets).toEqual([asset]);
+  expect(report.assets).toEqual([
+    {
+      path: asset.path,
+      size: 2,
+      sha256: '06eb7d6a69ee19e5fbdf749018d3d2abfa04bcbd1365db312eb86dc7169389b8',
+    },
+  ]);
+  expect(reopened.importLegacyData(id, input).unchanged).toBe(true);
+  const target = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-data-assets-restore-')));
+  const restored = target.confirmRestore(
+    target.previewBackup(Buffer.from(JSON.stringify(reopened.exportBackup(id)))).id,
+  );
+  expect(target.legacyDataReport(restored.id)).toEqual(report);
+  expect(target.exportAssets(restored.id).assets).toEqual([asset]);
+});
+
+test('compares composite primary-key values by type without rewriting timestamp carriers', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-data-typed-pk-')));
+  const bytes = Buffer.from(
+    '<System Name="Typed"><Table ID="ENTRIES"><Field ID="ID" Type="BIGINT" Size="19" Nullable="F"/><Field ID="STAMP" Type="DATETIME" Size="29" Nullable="F"/><Key Type="PK" Fields="ID;STAMP"/></Table></System>',
+  );
+  const id = store.importLegacy({
+    name: 'Typed',
+    files: [{ name: 'typed.xeaf', base64: bytes.toString('base64') }],
+  }).id;
+  const data = dataFixture();
+  data.source.definitionSha256 = createHash('sha256').update(bytes).digest('hex');
+  data.tables = [
+    {
+      name: 'ENTRIES',
+      primaryKey: ['ID', 'STAMP'],
+      columns: [
+        { name: 'ID', type: 'BIGINT', size: 19, scale: 0, nullable: false },
+        { name: 'STAMP', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
+      ],
+      rows: [
+        ['9223372036854775807', '2024-01-01 24:00:00'],
+        ['9223372036854775807', '2024-01-01 24:00:00.000'],
+      ],
+    },
+  ];
+  expect(() => store.importLegacyData(id, encodeData(data))).toThrow('主キーの重複');
+  expect(store.legacyDataReport(id)).toBeNull();
+  data.tables[0]!.rows[1]![1] = '2024-01-01 24:00:00.000000001';
+  store.importLegacyData(id, encodeData(data));
+  expect(store.legacyDataPage(id, 'ENTRIES').rows).toEqual(data.tables[0]!.rows);
+});
+
+test('compares typed composite references and preserves finite Derby floating values', () => {
+  const store = new ProjectStore(mkdtempSync(join(tmpdir(), 'xtea-data-typed-ref-')));
+  const bytes = Buffer.from(`<System Name="Typed">
+    <Table ID="TARGET" Name="Target"><Field ID="CODE" Type="CHAR" Size="3" Nullable="F"/><Field ID="STAMP" Type="DATETIME" Nullable="F"/><Key Type="PK" Fields="CODE;STAMP"/></Table>
+    <Table ID="ENTRY" Name="Entry"><Field ID="ID" Type="INTEGER" Nullable="F"/><Field ID="CODE" Type="VARCHAR" Size="3"/><Field ID="STAMP" Type="DATETIME"/><Field ID="SINGLE" Type="REAL"/><Field ID="WIDE" Type="DOUBLE"/><Key Type="PK" Fields="ID"/><Refer ToTable="TARGET" WithKeyFields="ENTRY.CODE;ENTRY.STAMP"/></Table>
+  </System>`);
+  const id = store.importLegacy({
+    name: 'Typed',
+    files: [{ name: 'typed.xeaf', base64: bytes.toString('base64') }],
+  }).id;
+  const data = dataFixture();
+  data.source.definitionSha256 = createHash('sha256').update(bytes).digest('hex');
+  const timestamp = '2024-02-29 12:34:56';
+  data.tables = [
+    {
+      name: 'TARGET',
+      primaryKey: ['CODE', 'STAMP'],
+      columns: [
+        { name: 'CODE', type: 'CHAR', size: 3, scale: 0, nullable: false },
+        { name: 'STAMP', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
+      ],
+      rows: [['A  ', timestamp + '.100000000']],
+    },
+    {
+      name: 'ENTRY',
+      primaryKey: ['ID'],
+      columns: [
+        { name: 'ID', type: 'INTEGER', size: 10, scale: 0, nullable: false },
+        { name: 'CODE', type: 'VARCHAR', size: 3, scale: 0, nullable: true },
+        { name: 'STAMP', type: 'TIMESTAMP', size: 29, scale: 9, nullable: true },
+        { name: 'SINGLE', type: 'REAL', size: 7, scale: 0, nullable: true },
+        { name: 'WIDE', type: 'DOUBLE', size: 15, scale: 0, nullable: true },
+      ],
+      rows: [
+        ['1', 'A', timestamp + '.1', '0.1', '-0.0'],
+        ['2', 'A', timestamp + '.100000001', null, '1.0'],
+        ['3', null, timestamp, null, null],
+      ],
+    },
+  ];
+  expect(() => store.importLegacyData(id, encodeData(data))).toThrow('型・桁数');
+  expect(store.legacyDataReport(id)).toBeNull();
+  data.tables[1]!.rows[0]![4] = '1.7976931348623157E308';
+  const { report } = store.importLegacyData(id, encodeData(data));
+  expect(report.references).toEqual([{ name: 'Entry → Target (CODE, STAMP)', missing: 1 }]);
+  expect(store.legacyDataPage(id, 'ENTRY').rows[0]).toEqual([
+    '1',
+    'A',
+    timestamp + '.1',
+    String(Math.fround(0.1)),
+    String(Number.MAX_VALUE),
+  ]);
+  expect(store.legacyDataOriginal(id).toString()).toBe(JSON.stringify(data));
+});
+
+test('refuses invalid attachments atomically after staging rows', () => {
+  const { store, id, data } = setup();
+  expect(() =>
+    store.importLegacyData(
+      id,
+      encodeData({
+        ...data,
+        assets: [
+          {
+            kind: 'attachment',
+            name: 'note.txt',
+            path: '../note.txt',
+            mime: 'text/plain',
+            base64: 'YQ==',
+            metadata: {},
+          },
+        ],
+      }),
+    ),
+  ).toThrow('安全でない');
+  expect(store.legacyDataReport(id)).toBeNull();
+  expect(store.exportAssets(id).assets).toEqual([]);
+  expect(store.importLegacyData(id, encodeData(data)).unchanged).toBe(false);
+});
+
 test('same bytes are idempotent; different bytes cannot replace imported records', () => {
   const { store, id, data } = setup();
   const initial = store.importLegacyData(id, encodeData(data));

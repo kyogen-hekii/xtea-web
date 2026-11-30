@@ -8,6 +8,8 @@ import {
 import { DefinitionPreview } from './DefinitionPreview';
 import { DefinitionNodes } from './DefinitionNodes';
 import { ReferenceEditor } from './ReferenceEditor';
+import { RuntimeTableAuthoring } from './RuntimeTableAuthoring';
+import { TableSchemaEditor } from './TableSchemaEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -639,6 +641,15 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
+      {document.kind === 'runtime' && (
+        <RuntimeTableAuthoring
+          document={document}
+          selected={tableId}
+          disabled={busy}
+          onSelect={setTableId}
+          onChange={onChange}
+        />
+      )}
       <details className="field-definition">
         <summary>キー・参照を編集</summary>
         <label>
@@ -696,9 +707,27 @@ export function DefinitionEditor({
             <small>
               {matchingTables.length !== 1
                 ? '同じテーブルIDが複数あるため接続先を変更できません。'
-                : 'サブDBの実行対応は準備中です。未定義の接続先は変更するまで保持します。'}
+                : 'サブDBには読み取り専用のSQLiteスナップショットを割り当てます。外部DBサーバーへの接続は未対応です。'}
             </small>
           </label>
+        )}
+        {document.kind === 'runtime' && matchingTables.length === 1 && selectedTable && (
+          <details className="field-definition">
+            <summary>テーブル・項目の型と制約を編集</summary>
+            <TableSchemaEditor
+              key={JSON.stringify([externalRevision, document.id, tableId])}
+              table={selectedTable}
+              busy={busy}
+              onChange={(updated) =>
+                onChange({
+                  ...document,
+                  tables: document.tables.map((table) =>
+                    table === selectedTable ? updated : table,
+                  ),
+                })
+              }
+            />
+          </details>
         )}
         {document.tables.find((table) => table.id === tableId) && (
           <ReferenceEditor
@@ -1897,7 +1926,7 @@ function AddRowListEditor({
       {definition && (
         <>
           <p className="runtime-scope-note">
-            原典の候補キー交換属性は未照合です。Web実行用の対応を明示して使用します。元の設定は保持されます。
+            原典の候補キー交換属性は未照合です。候補テーブルと「候補から明細」の対応を明示するまで候補追加は実行できません。元の設定は保持されます。
           </p>
           {mapping('mapping', '候補から明細')}
           {mapping('headerMapping', '見出しから候補条件')}

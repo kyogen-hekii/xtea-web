@@ -19,6 +19,8 @@ import { ExecutionActivity } from './execution-activity';
 import { OperationalJournal } from './operational-journal';
 import type { ActivityRecord, OperationalHistory, OperationalPolicy } from '@xtea/model';
 export { checkOperationalPolicy } from './operational-journal';
+import { serviceFunction } from './xf000-service';
+export { serviceFunction } from './xf000-service';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 import { legacySessionHistory } from './legacy-session-history';
@@ -160,10 +162,12 @@ import {
   applicationPlanToken,
   applicationDefinitionDifferences,
   applicationPublicationIssues,
+  inspectUnsavedApplication,
   activeApplication,
   migrateDetailDefinitions,
 } from './application-store';
 import { inspectDocumentStartIssues } from './application-script-source';
+import { archiveEditorModule, createEditorModule, inspectEditorSchema } from './editor-schema';
 import {
   applicationList,
   applicationPicker,
@@ -231,6 +235,7 @@ import {
   type ExecutionFrameObserver,
   type TimerExecutionLimits,
 } from './application-execution';
+import { assertExternalScriptFunction } from './application-external-script';
 export type { ExecutionFrame, ExecutionFrameObserver } from './application-execution';
 
 type ObserveIndependentReceipt = (receipt: WorkspaceIndependentReceipt) => void;
@@ -647,6 +652,96 @@ export class ProjectStore {
       closeDatabase(db);
     }
   }
+  /** Fresh non-retained session. The server owns exposure and rechecks its grant before commit. */
+  async invokeXf000Service(
+    id: string,
+    expected: { revision: number; documentId: string; functions: ReadonlySet<string> },
+    functionId: string,
+    parameters: import('@xtea/model').ScriptParameters,
+    owner: string,
+    authorize: () => void,
+  ) {
+    const guard = () => {
+      this.assertAcceptingWork();
+      authorize();
+    };
+    guard();
+    if (this.projectBusy(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
+    this.get(id);
+    const db = this.openProjectDatabase(id);
+    try {
+      const { revision, document } = activeApplication(db);
+      if (revision !== expected.revision || document.id !== expected.documentId)
+        throw new StorageError('実行定義が変更されました。Webサービスを再設定してください。', 409);
+      if (
+        !expected.functions.has(functionId) ||
+        !document.functions.some((fn) => fn.id === functionId && serviceFunction(fn))
+      )
+        throw new StorageError('公開された機能が見つかりません。', 404);
+      const session = newRuntimeSession(db, document, revision);
+      // The first engine authorization occurs under BEGIN IMMEDIATE. Close
+      // the inter-process race with publish between the initial read and BEGIN.
+      let checked = false;
+      let listingsInvalidated = false;
+      const authorizeTurn = (phase: string) => {
+        guard();
+        if (!checked) {
+          const current = activeApplication(db);
+          if (current.revision !== revision || current.document.id !== document.id)
+            throw new StorageError('実行定義が変更されました。', 409);
+          checked = true;
+        }
+        if (phase === 'commit' && !listingsInvalidated) {
+          this.invalidateListingCache(id);
+          listingsInvalidated = true;
+        }
+      };
+      session.user = { ID: owner };
+      session.principalRole = 'owner';
+      const execution = new ScriptExecution(
+        db,
+        document,
+        session,
+        functionId,
+        parameters,
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        authorizeTurn,
+        undefined,
+        undefined,
+        { functions: expected.functions },
+      );
+      this.runningProjects.add(id);
+      let completion: Promise<ExecutionState> | undefined;
+      try {
+        completion = execution.start();
+        this.serviceTurns.add(completion);
+        const state = await completion;
+        if (state.status !== 'completed' || typeof state.result?.RESULT !== 'string') {
+          guard();
+          throw new StorageError(state.error ?? 'XF000の呼び出しに失敗しました。', 422);
+        }
+        return { RESULT: state.result.RESULT };
+      } finally {
+        if (completion) this.serviceTurns.delete(completion);
+        this.runningProjects.delete(id);
+      }
+    } finally {
+      closeDatabase(db);
+    }
+  }
+  private readonly serviceTurns = new Set<Promise<ExecutionState>>();
+
   /** Server-internal preparation for a freshly authenticated scope. This method
    * does not authorize callers or expose a runtime DTO. */
   authorizationPreparation(id: string, user: string, menuGrant: unknown) {
@@ -1969,6 +2064,88 @@ export class ProjectStore {
       options.owner,
     );
   }
+  inspectUnsavedApplication(
+    id: string,
+    revision: number,
+    definition: ApplicationDefinition,
+    documentId: string,
+  ) {
+    return this.withApplication(id, (db, initial) =>
+      inspectUnsavedApplication(db, initial, revision, definition, documentId),
+    );
+  }
+  inspectEditorSchema(id: string, documentId: string, revision: number) {
+    return this.withApplication(
+      id,
+      (db, initial) => {
+        db.exec('BEGIN');
+        try {
+          return inspectEditorSchema(db, initial, documentId, revision, this.directory(id));
+        } finally {
+          db.exec('ROLLBACK');
+        }
+      },
+      false,
+      false,
+    );
+  }
+  archiveEditorModule(
+    id: string,
+    documentId: string,
+    table: string,
+    revision: number,
+    token?: string,
+    deactivate = false,
+  ) {
+    const result = this.withApplication(
+      id,
+      (db, initial) =>
+        archiveEditorModule(
+          db,
+          initial,
+          this.directory(id),
+          documentId,
+          table,
+          revision,
+          token,
+          deactivate,
+          () => {
+            if (
+              [...this.sessions.keys()].some((key) => key.endsWith(':' + id)) ||
+              [...this.aggregateFrames.values()].some((entry) => entry.project === id) ||
+              this.aggregateClosures.size > 0
+            )
+              throw new StorageError(
+                'Driverのセッションをすべて終了してから実行定義を停止してください。',
+                409,
+              );
+          },
+        ),
+      false,
+      false,
+    );
+    if (token && result.deactivates) {
+      this.preparedApplications.delete(id);
+      this.hostFeedbackGenerations.set(id, (this.hostFeedbackGenerations.get(id) ?? 0) + 1);
+      this.hostFeedbackJournal.clearProject(id);
+    }
+    return result;
+  }
+  createEditorModule(
+    id: string,
+    documentId: string,
+    table: string,
+    revision: number,
+    token?: string,
+  ) {
+    return this.withApplication(
+      id,
+      (db, initial) =>
+        createEditorModule(db, initial, this.directory(id), documentId, table, revision, token),
+      false,
+      false,
+    );
+  }
   planApplication(id: string, documentId: string) {
     return this.collectApplicationPlan(id, documentId).plan;
   }
@@ -2699,12 +2876,23 @@ export class ProjectStore {
       parameters: ScriptParameters;
     },
     client: string = this.localClient,
+    externalScript = false,
   ): Promise<ExecutionState> {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
     this.get(id);
     const authorize = this.executionAuthorization(id, client);
-    const fingerprint = JSON.stringify([functionId, input.definitionRevision, input.parameters]);
+    if (externalScript) {
+      if (authorize) throw new StorageError('機能がありません。', 404);
+      this.assertNotLoggingOut(client);
+      this.assertSessionNotEnding(id, client);
+    }
+    const fingerprint = JSON.stringify([
+      functionId,
+      input.definitionRevision,
+      input.parameters,
+      externalScript,
+    ]);
     for (const [key, entry] of this.executions) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.expireExecution(key);
       else if (
@@ -2751,6 +2939,8 @@ export class ProjectStore {
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
+    if (externalScript)
+      assertExternalScriptFunction(active.document.functions.find((fn) => fn.id === functionId)!);
     const sessionKey = client + ':' + id;
     const session = structuredClone(this.sessions.get(sessionKey)!);
     if (this.#workspaceEnabled) {
@@ -2778,6 +2968,7 @@ export class ProjectStore {
       const authorizeWorkspace = () => {
         this.assertAcceptingWork();
         this.assertRuntimeClient(client);
+        if (externalScript) this.assertNotLoggingOut(client);
         authorize?.();
         if (
           this.sessions.get(sessionKey)?.id !== session.id ||
@@ -2827,6 +3018,7 @@ export class ProjectStore {
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
           publicRaw: true,
+          externalScript,
           consoleClock: {
             now: this.timerClock,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -2998,6 +3190,9 @@ export class ProjectStore {
               leave: (frame) => observer?.leave(frame),
             }
           : undefined,
+        undefined,
+        undefined,
+        externalScript,
       );
       observer = this.executionFrameObserver(
         { project: id, client, executionId: execution.state.id, rootFunctionId: functionId },
@@ -3364,6 +3559,7 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
     this.tabPages.clear();
     if (this.releasingTabs.size) await Promise.allSettled(this.releasingTabs.values());
@@ -3393,6 +3589,7 @@ export class ProjectStore {
         'サーバーを終了するため処理を中止しました。',
         'shutdown',
       ),
+      serviceTurns,
     ]);
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],

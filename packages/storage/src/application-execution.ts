@@ -17,6 +17,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { newAsyncContext, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
 import {
   scriptDialogSchema,
+  isHeaderTreeAction,
   parseTimerOption,
   timerOptionProblem,
   nextTimerTarget,
@@ -102,6 +103,7 @@ import {
   functionStartIssues,
   scriptFunctionsText,
   startScriptSource,
+  xf000DynamicProgram,
 } from './application-script-source';
 import {
   bindOperatorStatementLog,
@@ -147,6 +149,11 @@ import { PublicOperatorConstructionError } from './application-operator-sql';
 import { ListReadSnapshot } from './application-list-read-snapshot';
 import { saveFilterValues } from './application-filter-history';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
+import {
+  assertExternalScriptFunction,
+  externalScriptInteraction,
+  isExternalScriptInteraction,
+} from './application-external-script';
 import {
   applicationList,
   applicationListAsync,
@@ -235,6 +242,13 @@ import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
 import { guardHostAccess, regulatedSessionMethods } from './host-access';
 import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
+import {
+  assertServiceSessionMethod,
+  refuseServiceOperation,
+  serviceFunction,
+  serviceResult,
+  type Xf000ServiceTurn,
+} from './xf000-service';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import {
@@ -954,6 +968,7 @@ export type BorrowedXf000Options = Readonly<{
   /** Acknowledge host cancellation at a safe cooperative boundary. */
   acknowledgeCancellation?: () => boolean;
   publicRaw?: true;
+  externalScript?: boolean;
   document: ModelDocument;
   coordinator: ApplicationTransactionCoordinator<DatabaseSync>;
   parent?: TransactionOwner;
@@ -1738,6 +1753,7 @@ export class BorrowedXf000Execution {
     if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
+    if (this.#options.externalScript) assertExternalScriptFunction(fn);
     this.#contentFunctions.add(fn.id);
     const report = this.#options.reports && (fn.type === 'XF290' || fn.type === 'XF390');
     const adapter = fn.type === 'XF000' ? undefined : this.#options.childAdapters?.[fn.type];
@@ -1921,6 +1937,7 @@ export class BorrowedXf000Execution {
     dialog: ScriptDialog & { kind: 'input' | 'option' | 'checklist' | 'workspaceFile' },
     validate: (reply: ExecutionReply) => ExecutionReply,
   ) {
+    if (this.#options.externalScript) throw this.#terminal(externalScriptInteraction());
     const present = this.#options.dialog;
     if (!present) throw unportedBorrow('dialog');
     const { coordinator } = this.#options;
@@ -2291,7 +2308,12 @@ export class BorrowedXf000Execution {
       });
       if (staged.kind !== 'staged') throw this.#outcomeError('pending report output stage', staged);
     }
-    const outcome = coordinator.checkpoint(frame.owner, randomUUID(), authority);
+    const outcome = coordinator.checkpoint(
+      frame.owner,
+      randomUUID(),
+      authority,
+      this.#options.externalScript,
+    );
     if (outcome.kind !== 'merge-conflict') {
       if (outcome.kind === 'committed') this.#clearTimerWrites(frame);
       this.#committed(outcome);
@@ -2678,7 +2700,9 @@ export class BorrowedXf000Execution {
               draft = makeDraft(action.draft);
             } else {
               const operation = action.input;
-              if ('draft' in operation) draft = makeDraft(operation.draft);
+              // A candidate filter prompt owns only filter values, not parent edits.
+              if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
+                draft = makeDraft(operation.draft);
               aggregate.finishRowPreview();
               const state = await (async () => {
                 switch (operation.action) {
@@ -2750,7 +2774,11 @@ export class BorrowedXf000Execution {
             )
               throw error;
             offer = refresh();
-            if (action.kind === 'addition' && action.input.action === 'prompt')
+            if (
+              action.kind === 'addition' &&
+              action.input.action === 'prompt' &&
+              !action.input.filter
+            )
               draft = makeDraft(action.input.draft);
             message = error.message;
           }
@@ -4781,6 +4809,11 @@ export class BorrowedXf000Execution {
         if (input.stepId !== stepId) throw new StorageError('Stale XF300 header step.', 409);
         if (input.treeNode !== undefined && !tree?.some(({ id }) => id === input.treeNode))
           throw new StorageError('Stale XF300 tree node.', 409);
+        if (isHeaderTreeAction(input.action)) {
+          if (dialog.kind !== 'header' && dialog.kind !== 'unloaded-after-catch')
+            throw new StorageError('この画面では構成ツリーを操作できません。', 422);
+          header!.validateTreeAction(input.action, input.source);
+        }
         if (input.action === 'headerQuery' && input.query)
           header!.validateOfferedQuery(input.query);
         if (input.action === 'headerCheck') {
@@ -4997,8 +5030,9 @@ export class BorrowedXf000Execution {
           return await finish();
         }
         if (reply.treeNode !== undefined) {
-          await invocation.selectTreeNode(reply.treeNode);
-          message = '';
+          message = await invocation.selectTreeNode(reply.treeNode);
+        } else if (isHeaderTreeAction(reply.action)) {
+          message = await invocation.treeAction(reply.action, reply.source!);
         } else if (reply.action === 'headerTab') {
           await invocation.selectTab(reply.source!);
           message = '';
@@ -6956,7 +6990,7 @@ export class BorrowedXf000Execution {
       using table = unavailable('legacy TableOperator');
       using dynamic = vm.newFunction('__dynamicProgram', (request) =>
         host(() =>
-          wire({ text: (JSON.parse(primitiveGuestString(vm, request)) as string) + shared }),
+          wire(xf000DynamicProgram(JSON.parse(primitiveGuestString(vm, request)), shared, fn.id)),
         ),
       );
       using refuseTransport = vm.newFunction('__refuseGuestTransport', (detail) => {
@@ -7078,6 +7112,8 @@ export class BorrowedXf000Execution {
           const action = primitiveGuestString(vm, kind);
           const args = JSON.parse(primitiveGuestString(vm, request)) as unknown[];
           if (!Array.isArray(args)) throw new Error('Invalid borrowed XF000 control arguments.');
+          if (this.#options.externalScript && isExternalScriptInteraction(action, args))
+            throw externalScriptInteraction();
           const checkpoint =
             action === 'commit' || action === 'rollback' || action === 'copyTableRecords';
           const blockedCheckpoint =
@@ -7505,6 +7541,18 @@ export class BorrowedXf000Execution {
       // (in particular, not the evaluator row already inserted before AC).
       if (source !== undefined && maps.returnMap.RETURN_CODE === '99' && !frame.inputExchange)
         latch = true;
+      if (this.#options.externalScript && frame.depth === 0 && !latch) {
+        if (!coordinator.cleanManualRoot(frame.owner))
+          throw this.#terminal(
+            new StorageError(
+              '外部実行で未確定の変更を取り消しました。明示的に commit() してください。',
+              422,
+            ),
+          );
+        // An isolated HTTP call must not carry read dependencies into the
+        // next call's checkpoint. This clean rewind publishes no receipt.
+        this.#rewind(frame);
+      }
       nativeClose(maps);
       return latch ? snapshot() : maps;
     } catch (cause) {
@@ -8602,6 +8650,8 @@ export class ScriptExecution {
     private readonly authorizationHook?: (phase: ExecutionAuthorizationPhase) => void,
     private readonly frames?: ExecutionFrameObserver,
     private readonly nativeFunctionCloseObserver?: NativeFunctionCloseObserver,
+    private readonly serviceTurn?: Xf000ServiceTurn,
+    private readonly externalScript = false,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
@@ -9185,7 +9235,9 @@ export class ScriptExecution {
         Object.assign(values, input.values);
       }
       if (dialog.kind === 'header') {
-        if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
+        if (isHeaderTreeAction(input.action))
+          this.headerFrame!.validateTreeAction(input.action, input.source);
+        else if (input.action === 'headerTab') this.headerFrame!.validateTab(input.source ?? '');
         else if (input.action === 'headerButton') this.headerFrame!.button(input.source ?? '');
         else if (input.action === 'headerQuery' && input.query)
           this.headerFrame!.validateFilterQuery(input.query);
@@ -9429,6 +9481,7 @@ export class ScriptExecution {
     headerKeyInput?: ModelField[],
   ) {
     this.assertTransactionOwner();
+    if (this.externalScript) throw externalScriptInteraction();
     this.authorize?.('presentation');
     if (this.exceptionDiagnostics.size) {
       const messages = [...this.exceptionDiagnostics].filter(
@@ -11096,7 +11149,7 @@ export class ScriptExecution {
           }
           if (reply.action === 'aggregateAddition') {
             const operation = reply.aggregateAddition!;
-            if ('draft' in operation)
+            if ('draft' in operation && !(operation.action === 'prompt' && operation.filter))
               draft = {
                 ...frame.restore(),
                 key,
@@ -11559,6 +11612,7 @@ export class ScriptExecution {
           action === 'headerRows' ||
           action === 'headerCheck' ||
           action === 'headerLink' ||
+          isHeaderTreeAction(action) ||
           action === 'batchQuery' ||
           action === 'batchSelect' ||
           action === 'batchButton' ||
@@ -11972,6 +12026,10 @@ export class ScriptExecution {
         const reply = await this.dialog(frame.dialog(message));
         this.guard();
         if (reply.cancel) return finish(frame.result());
+        if (isHeaderTreeAction(reply.action)) {
+          message = await frame.treeAction(reply.action, reply.source!);
+          continue;
+        }
         if (reply.action === 'headerTab') {
           await frame.selectTab(reply.source!);
           message = '';
@@ -12144,13 +12202,22 @@ export class ScriptExecution {
             ? '呼び出した処理が失敗しました。'
             : listChildMessage(result.returnMap),
         );
+      if (this.serviceTurn) {
+        const RESULT = serviceResult(result.returnMap);
+        this.authorize?.('commit');
+        endTransaction(this.db, true);
+        this.publishSession(this.session, 'commit');
+        this.state = { ...this.state, status: 'completed', commits: 1, result: { RESULT } };
+        return;
+      }
       // Session attributes are in-memory state, not JDBC writes. Ordinary
       // close and failure both preserve them; the SQL checkpoint still governs
       // rows, audit, versions and output publication.
       if (
         this.dirty &&
         result.returnMap.RETURN_CODE !== '99' &&
-        this.document.functions.find((fn) => fn.id === this.state.functionId)?.type !== 'XF000'
+        (this.externalScript ||
+          this.document.functions.find((fn) => fn.id === this.state.functionId)?.type !== 'XF000')
       )
         throw new Error(
           '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
@@ -12505,6 +12572,11 @@ export class ScriptExecution {
     transfer?: MapTransfer,
   ) {
     this.authorize?.('dispatch');
+    if (this.serviceTurn) {
+      const fn = this.document.functions.find((item) => item.id === functionId);
+      if (!fn || !this.serviceTurn.functions.has(functionId) || !serviceFunction(fn))
+        refuseServiceOperation('未公開・対話型の機能呼出');
+    }
     const frame = { functionId, frameId: randomUUID(), depth };
     this.activeFunctionFrames.push(frame);
     try {
@@ -12760,6 +12832,7 @@ export class ScriptExecution {
         ? this.document.functions.find((item) => item.id === functionId)
         : prepared.fn;
     if (!fn) throw new Error('機能がありません: ' + functionId);
+    if (this.externalScript) assertExternalScriptFunction(fn);
     const startIssues = functionStartIssues(fn, this.document);
     if (startIssues.length)
       throw terminalHostError(
@@ -13584,6 +13657,7 @@ export class ScriptExecution {
     let protectedRead: QuickJSHandle | undefined;
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
       this.hostTurn(() => {
+        if (this.serviceTurn) refuseServiceOperation('TableEvaluator');
         const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
         if (input.action !== 'abort') this.guard();
         try {
@@ -13614,6 +13688,7 @@ export class ScriptExecution {
         };
         if (!Object.hasOwn(methods, input.name))
           throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
+        if (this.serviceTurn) assertServiceSessionMethod(input.name);
         const began = Date.now();
         const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
         // A thrown refusal/argument error earns no host-time credit.
@@ -13666,9 +13741,11 @@ export class ScriptExecution {
       this.hostTurn(() => {
         this.guard();
         evaluators.assertActive();
-        // XF000.executeScript deliberately appends the native suffix even to an empty body.
+        // XF000.executeScript appends the native suffix even to an empty body.
         return vm.newString(
-          JSON.stringify({ text: (JSON.parse(vm.getString(source)) as string) + shared }),
+          JSON.stringify(
+            xf000DynamicProgram(JSON.parse(primitiveGuestString(vm, source)), shared, functionId),
+          ),
         );
       }),
     );
@@ -13685,8 +13762,12 @@ export class ScriptExecution {
           action: string;
           args: unknown[];
         };
+        if (this.externalScript && isExternalScriptInteraction(input.action, input.args))
+          throw externalScriptInteraction();
         if (isOfferProjection(this.db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
+        if (this.serviceTurn && !['call', 'sessionCall', 'cancel'].includes(input.action))
+          refuseServiceOperation(input.action);
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         return input;
@@ -13865,6 +13946,7 @@ export class ScriptExecution {
             // exceptions (XF000.java:349–357,579–627). Console, external stop
             // and actual host/VM failures remain separate.
             if (
+              this.serviceTurn ||
               consoleMode ||
               this.stopped ||
               this.failedChild ||
@@ -13889,6 +13971,8 @@ export class ScriptExecution {
           // return Map written by the caller (for ordinary and console frames).
           validateReturnMap(raw.returnMap, functionId);
           if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+          if (this.serviceTurn && (cancelled || raw.returnMap.RETURN_CODE === '99'))
+            refuseServiceOperation('異常終了・取消');
           if (consoleMode) {
             if (cancelled) stickyError = true;
             const message = raw.returnMap.RETURN_MESSAGE;
