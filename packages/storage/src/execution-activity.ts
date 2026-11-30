@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { setImmediate } from 'node:timers/promises';
 import type {
   ActivityOutcome,
   ActivityRecord,
@@ -221,7 +222,8 @@ export async function yieldActivityProgress(scope: Scope | undefined, tick = fal
   const now = performance.now();
   if (scope.lastYield !== undefined && now - scope.lastYield < 25) return;
   scope.lastYield = now;
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  // Yield to host I/O, not to the clock that drives guest timer schedules.
+  await setImmediate();
 }
 
 export function recordActivityLine(scope: Scope | undefined, action: string, args: unknown[]) {

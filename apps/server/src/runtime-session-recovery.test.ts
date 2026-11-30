@@ -2493,9 +2493,10 @@ test.each(['idle-status', 'expired-login', 'edit-status', 'reset-login'] as cons
         );
         expect(response.status, await response.clone().text()).toBe(200);
         expect(await response.json()).toMatchObject({ user: { id: 'alice', enabled: !edit } });
-        // These control-plane mutations don't touch the old workspace. The next
-        // auth admission revalidates the credential/profile and owns its drain.
-        expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeDefined();
+        // S13 proactively revokes the affected lifetime; neither status nor a
+        // replacement login should be needed to drain its pending image.
+        await h.runtimeSessions.waitForRequestRevocations(old.principal.sessionKey);
+        expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
       }
       if (mode.endsWith('login')) {
         const replacement = await h.make(
@@ -2508,6 +2509,7 @@ test.each(['idle-status', 'expired-login', 'edit-status', 'reset-login'] as cons
       expect((await old.reply(waiting)).status).toBe(404);
       expect(owner.coordinator.borrow(randomUUID())).toMatchObject({ kind: 'refused' });
       expect(owner.login?.lifecycle.lifecycle).toBe('discarded');
+      expect(owner.login?.lifecycle.status).toBe('ERR');
       expect(h.store.sessionWorkspaces.lookup(owner.session.id)).toBeUndefined();
       expect(h.durable()).toEqual(committed);
     } finally {

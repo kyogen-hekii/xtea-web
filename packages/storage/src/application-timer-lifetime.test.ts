@@ -399,23 +399,27 @@ test('R02 C5.5: a hidden repeating child clears its marker after a committed tic
     f.setNow(firstTarget + 60000);
     await vi.advanceTimersByTimeAsync(5000);
 
+    // Advancing the schedule starts the hidden tick, but its progress calls
+    // yield to real host I/O. Wait for the completed tick, not just its wake.
+    await vi.waitFor(() => {
+      expect(
+        f.store
+          .operationalHistory(f.id)
+          .entries.map(({ record }) => record)
+          .filter((record) => record.timerTick),
+      ).toEqual([
+        expect.objectContaining({
+          executionId: first.id,
+          parentFrameId: expect.any(String),
+          outcome: 'completed',
+          lines: expect.arrayContaining([{ kind: 'process', text: 'tick-index-2' }]),
+        }),
+      ]);
+    });
     const hiddenTick = f.store.executionState(f.id, first.id, 'owner');
     expect(f.rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
     expect(hiddenTick.error).toBeUndefined();
     expect(hiddenTick.errorDiagnostics).toEqual([]);
-    expect(
-      f.store
-        .operationalHistory(f.id)
-        .entries.map(({ record }) => record)
-        .filter((record) => record.timerTick),
-    ).toEqual([
-      expect.objectContaining({
-        executionId: first.id,
-        parentFrameId: expect.any(String),
-        outcome: 'completed',
-        lines: expect.arrayContaining([{ kind: 'process', text: 'tick-index-2' }]),
-      }),
-    ]);
   } finally {
     await f.store.closeExecutions();
     vi.useRealTimers();

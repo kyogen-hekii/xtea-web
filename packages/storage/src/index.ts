@@ -650,6 +650,7 @@ export class ProjectStore {
     this.unlabelledLeases.set(client, lease);
   }
   private releaseRuntimeClient(client: string) {
+    this.fenceAuthenticatedClients(client);
     const releasing = Promise.resolve().then(() => this.drainAuthenticatedClients(client, false));
     this.releasingTabs.set(client, releasing);
     void releasing
@@ -3883,6 +3884,9 @@ export class ProjectStore {
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
     const prefix = `xtea-auth:${sessionKey}:`;
+    // A request already inside checkpoint preflight can detect revocation and
+    // return straight to the merge fence, without yielding to this drain.
+    this.fenceAuthenticatedClients(prefix);
     for (const [client, lease] of this.tabPages) {
       if (!client.startsWith(prefix)) continue;
       clearTimeout(lease.timer);
@@ -3910,6 +3914,13 @@ export class ProjectStore {
     }
   }
 
+  private fenceAuthenticatedClients(prefix: string) {
+    if (this.#workspaceEnabled)
+      for (const [key, session] of this.sessions)
+        if (key.startsWith(prefix))
+          this.sessionWorkspaces.lookup(session.id)?.coordinator.fenceForRevocation();
+  }
+
   private async drainAuthenticatedClients(
     prefix: string,
     limitReached: boolean,
@@ -3924,10 +3935,6 @@ export class ProjectStore {
       failures.push(error);
     }
     if (releasing.length) await Promise.allSettled(releasing);
-    if (this.#workspaceEnabled)
-      for (const [key, session] of this.sessions)
-        if (key.startsWith(prefix))
-          this.sessionWorkspaces.lookup(session.id)?.coordinator.fenceForRevocation();
     this.hostFeedbackJournal.clearAuthentication(prefix);
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),

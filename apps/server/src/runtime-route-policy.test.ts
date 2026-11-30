@@ -23,6 +23,25 @@ const project = randomUUID(),
   output = randomUUID();
 const base = `/api/projects/${project}/execute`;
 const recordCancelRoute = '/api/projects/:id/execute/:functionId/record/cancel';
+const selectors: Record<string, string> = {
+  id: project,
+  functionId: 'actual%20function',
+  executionId: run,
+  outputId: output,
+  by: 'selector',
+  token: output,
+  run,
+  output,
+};
+
+function concretePaths(path: string) {
+  const concrete = (by = selectors.by!) =>
+    path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) =>
+      key === 'by' ? by : (selectors[key] ?? 'selector'),
+    );
+  // S25 exposes only these two selectors on the shared Hono progress route.
+  return path.includes('/:by/') ? [concrete('request'), concrete('run'), concrete()] : [concrete()];
+}
 
 function paths(switched = false) {
   return [
@@ -37,6 +56,10 @@ function paths(switched = false) {
     ['GET', `${base}/presentation/images`],
     ['GET', `${base}/presentation/images/resolve`],
     ['GET', `${base}/presentation/images/download`],
+    ['GET', `${base}/output-library`],
+    ['GET', `${base}/output-library/${run}/${output}`],
+    ['GET', `${base}/progress/request/${output}`],
+    ['GET', `${base}/progress/run/${output}`],
     ['DELETE', `${base}/session`],
     ['POST', `${base}/session-recovery/intent`],
     ['POST', `${base}/session-recovery/marker`],
@@ -156,14 +179,7 @@ test.each([true, false])(
         expect(classifyRuntimeProjectRoute(route.method, concrete, other)).toBeUndefined();
       }
       const actual = new Set(
-        routes.map(
-          (route) =>
-            `${route.method} ${route.path
-              .replace(':id', project)
-              .replace(':executionId', run)
-              .replace(':outputId', output)
-              .replace(':token', output)}`,
-        ),
+        routes.flatMap(({ method, path }) => concretePaths(path).map((p) => `${method} ${p}`)),
       );
       for (const [method, path] of paths(switched)) {
         expect(actual.has(`${method} ${path}`), `${method} ${path}`).toBe(true);
@@ -190,22 +206,16 @@ test.each([true, false])(
       const routes = app.routes.filter(
         (route) => route.method !== 'ALL' && route.path.startsWith('/api/'),
       );
-      const values: Record<string, string> = {
-        id: project,
-        functionId: 'actual%20function',
-        executionId: run,
-        outputId: output,
-        token: output,
-      };
-      const concrete = (path: string) =>
-        path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, (_, key: string) => values[key] ?? 'selector');
       const expected = new Set(paths(switched).map(([method, path]) => `${method} ${path}`));
-      const cancel = concrete(recordCancelRoute);
+      const [cancel] = concretePaths(recordCancelRoute);
       if (switched) expected.add(`POST ${cancel}`);
       for (const route of routes)
         if (route.path.includes('/:functionId/') && route.path !== recordCancelRoute)
-          expected.add(`${route.method} ${concrete(route.path)}`);
-      for (const path of new Set([...routes.map((route) => concrete(route.path)), cancel]))
+          for (const path of concretePaths(route.path)) expected.add(`${route.method} ${path}`);
+      for (const path of new Set([
+        ...routes.flatMap((route) => concretePaths(route.path)),
+        cancel!,
+      ]))
         for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
           expect(
             !!classifyRuntimeProjectRoute(method, path, project, false, switched),

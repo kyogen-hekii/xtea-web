@@ -125,13 +125,19 @@ export class SessionLoginScriptLifecycle {
     if (this.#lifecycle !== 'active') return;
     this.#forcedClose = true;
     this.#lifecycle = 'ending';
-    return this.#complete(undefined);
+    return this.#close();
   }
 
   #complete<Receipt>(
     receipt: Receipt,
     trace?: (run: () => void) => void,
   ): Extract<LoginScriptEndResult<Receipt>, { kind: 'ended' }> {
+    const result = { kind: 'ended' as const, receipt, ...this.#close(trace) };
+    this.#endResult = result;
+    return result;
+  }
+
+  #close(trace?: (run: () => void) => void) {
     this.#status = this.#forcedClose || this.#errorJudgment ? 'ERR' : 'END';
     let diagnostic: string | undefined;
     try {
@@ -148,16 +154,9 @@ export class SessionLoginScriptLifecycle {
         const cleanup = error instanceof Error ? error.message : String(error);
         diagnostic = diagnostic ? diagnostic + '; ' + cleanup : cleanup;
       }
-      this.#lifecycle = 'ended';
+      this.#lifecycle = this.#forcedClose ? 'discarded' : 'ended';
     }
-    const result = {
-      kind: 'ended' as const,
-      receipt,
-      status: this.#status,
-      ...(diagnostic ? { diagnostic } : {}),
-    };
-    this.#endResult = result;
-    return result;
+    return { status: this.#status, ...(diagnostic ? { diagnostic } : {}) };
   }
 
   discard() {
