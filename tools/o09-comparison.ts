@@ -775,7 +775,7 @@ export async function runComparisons(
   root: string,
   matrix: Matrix,
   output: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; readerTimeoutMs?: number } = {},
 ) {
   if (!resolve(output).startsWith(resolve(root, '.scratch') + sep))
     throw new Error(
@@ -837,6 +837,8 @@ export async function runComparisons(
           '--outputFile=' + resultPath,
         ],
         signal,
+        // The registered suite outgrew the 600 s default on one worker.
+        { timeoutMs: options.readerTimeoutMs },
       );
       writeFileSync(resultPath + '.log', run.stdout + run.stderr);
       if (run.error) throw run.error;
@@ -883,7 +885,15 @@ export async function runComparisons(
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const output = resolve(root, process.argv[2] ?? '.scratch/o09/comparison.json');
+  const args = process.argv.slice(2);
+  const timeoutFlag = args.find((arg) => arg.startsWith('--reader-timeout-ms='));
+  const readerTimeoutMs = timeoutFlag ? Number(timeoutFlag.split('=')[1]) : undefined;
+  if (readerTimeoutMs !== undefined && !(Number.isInteger(readerTimeoutMs) && readerTimeoutMs > 0))
+    throw Error('--reader-timeout-ms must be a positive integer');
+  const output = resolve(
+    root,
+    args.find((arg) => !arg.startsWith('--')) ?? '.scratch/o09/comparison.json',
+  );
   const controller = new AbortController();
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);
@@ -892,7 +902,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     root,
     json(root, 'docs/inventory/o09-comparisons.json'),
     output,
-    { signal: controller.signal },
+    { signal: controller.signal, readerTimeoutMs },
   );
   process.removeListener('SIGINT', cancel);
   process.removeListener('SIGTERM', cancel);
