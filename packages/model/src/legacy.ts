@@ -101,6 +101,9 @@ const scriptSchema = originSchema.extend({
 const retainedSchema = z.object({
   kind: z.enum(['element', 'attribute']),
   path: z.string(),
+  /** Scoped native catalog classification, absent from older import summaries. */
+  scope: z.string().optional(),
+  documented: z.boolean().optional(),
   name: z.string(),
   count: z.number(),
   examples: z.array(z.string()),

@@ -26,6 +26,11 @@ import {
 import { decodeXml, parseXml } from './xml';
 import { encodeUtf32 } from './utf32';
 import { prepareNativeReaderTree } from './native-reader-export';
+import {
+  nativeRuntimeOrder,
+  writeNativeRemarks,
+  writeNativeScriptText,
+} from './runtime-native-values';
 
 const make = (id: string, name: string): XmlNode => ({
   id,
@@ -46,8 +51,12 @@ function collection<T>(
   identity: (entry: T) => string | undefined,
   bind: (entry: T, node: XmlNode, index: number) => void,
   stableKey?: (entry: T) => string,
+  ordered = false,
 ) {
   const original = parent.children.filter((node) => node.name === kind);
+  const orderSnapshot = ordered
+    ? original.map((node) => ({ ...node, attributes: { Order: node.attributes.Order! } }))
+    : [];
   const used = new Set<string>();
   const desired = entries.map((entry, index) => {
     const id = identity(entry);
@@ -61,7 +70,11 @@ function collection<T>(
     bind(entry, node, index);
     return node;
   });
-  reconcile(parent, new Set(original.map((node) => node.id)), desired);
+  reconcile(
+    parent,
+    new Set(original.map((node) => node.id)),
+    ordered ? nativeRuntimeOrder(orderSnapshot, desired) : desired,
+  );
 }
 
 // Only documented owned attributes can be cleared by omission. Extension attributes
@@ -192,6 +205,7 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
     (table) =>
       table.sourceNodeId ?? originals.find((node) => node.id === `web-table:${table.id}`)?.id,
     (table, node) => {
+      const originalRemarks = node.attributes.Remarks;
       clearOmitted(node, table.attributes, [
         'DB',
         'ModuleID',
@@ -205,10 +219,10 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
         ID: table.id,
         Name: table.name,
         SubsystemID: table.group,
-        Remarks: table.description,
         X: String(table.position.x),
         Y: String(table.position.y),
       };
+      writeNativeRemarks(node, originalRemarks, table.description);
       const oldFields = node.children.filter((child) => child.name === 'Field');
       collection(
         node,
@@ -226,7 +240,8 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
             );
           return matches[0]?.id;
         },
-        (field, child, index) => {
+        (field, child) => {
+          const originalRemarks = child.attributes.Remarks;
           clearOmitted(child, field.attributes, [
             'ColumnName',
             'NoUpdate',
@@ -247,11 +262,12 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
             Size: String(field.size),
             Decimal: String(field.scale),
             Nullable: field.nullable ? 'T' : 'F',
-            Remarks: field.description,
             TypeOptions: options.join(','),
-            Order: String(index).padStart(4, '0'),
           };
+          writeNativeRemarks(child, originalRemarks, field.description);
         },
+        undefined,
+        true,
       );
       const keyIds = new Set(
         node.children.filter((child) => child.name === 'Key').map((child) => child.id),
@@ -306,7 +322,8 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
         'Script',
         table.scripts,
         (script) => (scriptIds.has(script.id) ? script.id : undefined),
-        (script, child, index) => {
+        (script, child) => {
+          const originalText = child.attributes.Text;
           clearOmitted(child, script.attributes, ['Hold']);
           child.attributes = {
             ...child.attributes,
@@ -314,10 +331,13 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
             Name: script.name,
             EventP: script.event,
             EventR: script.phase,
-            Text: eol(script.text),
-            Order: String(index).padStart(4, '0'),
           };
+          if (originalText === undefined) delete child.attributes.Text;
+          else child.attributes.Text = originalText;
+          writeNativeScriptText(child, script);
         },
+        undefined,
+        true,
       );
     },
   );
@@ -541,7 +561,7 @@ export function exportLegacyDocumentXml(input: ModelDocument): string {
           child.name === 'Function' &&
           (fn.sourceNodeId ? child.id === fn.sourceNodeId : child.attributes.ID === fn.id),
       );
-      if (node) node.attributes.Remarks = fn.description;
+      if (node) writeNativeRemarks(node, node.attributes.Remarks, fn.description);
     }
   }
   // Editor owns subsystem Remarks in diagram metadata. Unchanged duplicate attributes

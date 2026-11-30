@@ -4,6 +4,8 @@ import {
   deleteSubsystem,
   orderedSubsystems,
   saveSubsystem,
+  subsystemDiagramDescription,
+  editSubsystemDiagramDescription,
   subsystemError,
   subsystemFunctionHierarchy,
   subsystemMetrics,
@@ -158,6 +160,7 @@ export function ModelerSubsystems({
 }) {
   const [selected, setSelected] = useState<string>();
   const [draft, setDraft] = useState<Subsystem>();
+  const [diagramDescription, setDiagramDescription] = useState('');
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'list' | 'hierarchy'>('list');
   const active = document.groups.find((item) => item.id === selected);
@@ -186,6 +189,7 @@ export function ModelerSubsystems({
           disabled={busy}
           onClick={() => {
             setDraft({ id: '', name: '', description: '', sortKey: '' });
+            setDiagramDescription('');
             setSelected(undefined);
             setError('');
           }}
@@ -233,6 +237,7 @@ export function ModelerSubsystems({
                           onClick={() => {
                             setSelected(group.id);
                             setDraft({ ...group });
+                            setDiagramDescription(subsystemDiagramDescription(group));
                             setError('');
                           }}
                         >
@@ -296,6 +301,16 @@ export function ModelerSubsystems({
                   onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                 />
               </label>
+              {document.kind === 'design' && (
+                <label>
+                  データモデルの説明
+                  <textarea
+                    disabled={busy}
+                    value={diagramDescription}
+                    onChange={(e) => setDiagramDescription(e.target.value)}
+                  />
+                </label>
+              )}
               <div className="modeler-tools">
                 <button
                   className="button primary small"
@@ -306,7 +321,18 @@ export function ModelerSubsystems({
                       setError(reason);
                       return;
                     }
-                    if (apply(() => saveSubsystem(document, draft, selected))) {
+                    if (
+                      apply(() =>
+                        saveSubsystem(
+                          document,
+                          document.kind === 'design' &&
+                            diagramDescription !== subsystemDiagramDescription(draft)
+                            ? editSubsystemDiagramDescription(draft, diagramDescription)
+                            : draft,
+                          selected,
+                        ),
+                      )
+                    ) {
                       setSelected(draft.id);
                       setDraft(undefined);
                     }

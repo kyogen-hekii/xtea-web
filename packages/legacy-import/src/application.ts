@@ -22,6 +22,7 @@ import {
 } from '@xtea/model';
 import { LegacyImportError } from './xml';
 import { hasRowAdditionAttributes, rowAdditionAttributes } from './row-addition-attributes';
+import { nativeScriptText } from './runtime-native-values';
 
 const child = (node: XmlNode | undefined, name: string) =>
   node?.children.filter((item) => item.name === name) ?? [];
@@ -56,7 +57,7 @@ function scripts(node: XmlNode | undefined): ModelScript[] {
     name: script.attributes.Name ?? '',
     event: script.attributes.EventP ?? '',
     phase: script.attributes.EventR ?? '',
-    text: (script.attributes.Text || script.text).replaceAll('#EOL#', '\n'),
+    text: nativeScriptText(script),
     attributes: script.attributes,
   }));
 }
@@ -271,7 +272,8 @@ export function applicationFromLegacy(
             name: table.name,
             code: table.code,
             group: table.subsystemId,
-            description: table.description,
+            description:
+              document.kind === 'runtime' ? decodeLegacyEol(table.description) : table.description,
             fields: fieldOrder.flatMap((fieldIndex) => {
               const field = table.fields[fieldIndex];
               const fieldNode = rawFieldNodes[fieldIndex];
@@ -297,10 +299,7 @@ export function applicationFromLegacy(
                   scale: number(field.decimals, 0),
                   nullable: field.nullable ?? true,
                   virtual: field.virtual,
-                  description:
-                    document.kind === 'design'
-                      ? decodeLegacyEol(field.description)
-                      : field.description,
+                  description: decodeLegacyEol(field.description),
                   attributes: fieldNode.attributes ?? {},
                 },
               ];
@@ -452,8 +451,7 @@ export function applicationFromLegacy(
                     },
                   ]
                 : [],
-            description:
-              document.kind === 'design' ? decodeLegacyEol(fn.description) : fn.description,
+            description: decodeLegacyEol(fn.description),
             columns: fields(node, 'Column'),
             ...(fn.type === 'XF110' ? { batchFields: fields(node, 'BatchField') } : {}),
             ...(['XF290', 'XF390'].includes(fn.type)

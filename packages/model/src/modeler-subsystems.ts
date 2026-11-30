@@ -4,7 +4,7 @@ import {
   functionCallHierarchy,
   type CallBranch,
 } from './modeler-function-links';
-import { decodeLegacyEol } from './system-content';
+import { decodeLegacyEol, encodeLegacyEol } from './system-content';
 import type { ModelDocument, XmlNode } from './index';
 
 export type Subsystem = ModelDocument['groups'][number];
@@ -18,6 +18,21 @@ export type SubsystemMetrics = {
   externalFunctions: number;
 };
 const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
+// The Modeler PDF says DatamodelDescription; Modeler.java 47111, 56791 and
+// the distribution samples use DatamodelDescriptions. Native spelling wins if both exist.
+export function subsystemDiagramDescription(group: Subsystem): string {
+  return decodeLegacyEol(
+    group.attributes?.DatamodelDescriptions ?? group.attributes?.DatamodelDescription ?? '',
+  );
+}
+export function editSubsystemDiagramDescription(group: Subsystem, value: string): Subsystem {
+  if (!validText(value) || value.includes('#EOL#'))
+    throw new Error('データモデルの説明に無効な文字、または旧形式の改行コード #EOL# があります。');
+  const attributes = { ...group.attributes, DatamodelDescriptions: encodeLegacyEol(value) };
+  if (Object.hasOwn(attributes, 'DatamodelDescription'))
+    Object.assign(attributes, { DatamodelDescription: attributes.DatamodelDescriptions });
+  return { ...group, attributes };
+}
 /** Java String.compareTo on SortKey, stable when the keys are equal; does not reorder stored arrays. */
 export function orderedSubsystems(document: ModelDocument): Subsystem[] {
   return [...document.groups].sort((a, b) => {
@@ -145,6 +160,11 @@ export function saveSubsystem(
                 Name: group.name,
                 SortKey: group.sortKey ?? '',
                 Descriptions: attributes.Descriptions,
+                ...Object.fromEntries(
+                  Object.entries(attributes).filter(
+                    ([name]) => name === 'DatamodelDescription' || name === 'DatamodelDescriptions',
+                  ),
+                ),
               },
             }
           : item,

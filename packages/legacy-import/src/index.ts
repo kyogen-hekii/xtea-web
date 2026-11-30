@@ -9,6 +9,7 @@ import {
   type XmlNode,
 } from '@xtea/model';
 import { decodeXml, parseXml, LegacyImportError } from './xml';
+import { nativePathAttributes, nativePathScope } from './native-paths';
 export { LegacyImportError, LegacyXmlLimitError, createXmlParser, parseXml } from './xml';
 export { applicationFromLegacy } from './application';
 export { exportRuntimeFunctionsXml } from './function-export';
@@ -282,7 +283,7 @@ function projectDocument(
     const owner = ['Table', 'Function'].includes(node.name) ? (node.attributes.ID ?? '') : ownerId;
     if (node.name === 'Script') {
       mark(node);
-      const text = read(node, 'Text') || node.text;
+      const text = readOptional(node, 'Text') ?? node.text;
       if (text.trim())
         scripts.push({
           ...origin(node),
@@ -329,23 +330,39 @@ function projectDocument(
   const systemVersion = read(tree, 'Version');
   const sourceFormatVersion = read(tree, 'FormatVersion');
   const groups = new Map<string, LegacyDocument['retained'][number]>();
-  const retain = (node: XmlNode, kind: 'element' | 'attribute', name: string) => {
+  const retain = (
+    node: XmlNode,
+    kind: 'element' | 'attribute',
+    name: string,
+    scope: string,
+    documented: boolean,
+  ) => {
     const path = node.path.replace(/\[\d+\]/g, '');
-    const key = kind + ':' + path + ':' + name;
-    const entry = groups.get(key) ?? { kind, path, name, count: 0, examples: [] };
+    const key = kind + ':' + scope + ':' + name;
+    const entry = groups.get(key) ?? {
+      kind,
+      path,
+      scope,
+      name,
+      documented,
+      count: 0,
+      examples: [],
+    };
     entry.count++;
     if (entry.examples.length < 3) entry.examples.push(node.id);
     groups.set(key, entry);
   };
-  const scan = (node: XmlNode) => {
+  const scan = (node: XmlNode, parent: string) => {
+    const scope = nativePathScope(info.kind, node, parent);
+    const known = nativePathAttributes(info.kind, scope);
     const mapped = used.get(node.id);
-    if (!mapped) retain(node, 'element', node.name);
-    else
-      for (const key of Object.keys(node.attributes))
-        if (!mapped.has(key)) retain(node, 'attribute', key);
-    for (const child of node.children) scan(child);
+    if (!mapped || !known) retain(node, 'element', node.name, scope, !!known);
+    for (const key of Object.keys(node.attributes))
+      if (!mapped?.has(key) || !known?.has(key))
+        retain(node, 'attribute', key, scope, known?.has(key) ?? false);
+    for (const child of node.children) scan(child, scope);
   };
-  scan(tree);
+  scan(tree, '');
   const duplicates = (items: { id: string }[], label: string) => {
     const ids = new Set<string>();
     for (const item of items) {

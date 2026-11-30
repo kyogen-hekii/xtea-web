@@ -395,7 +395,13 @@ test('preserves original bytes, unknown elements/attributes, CDATA and all scrip
   expect(document.scripts).toHaveLength(4);
   expect(document.scripts.find((script) => script.kind === 'element')?.text).toContain('1 < 2');
   expect(document.retained).toContainEqual(
-    expect.objectContaining({ kind: 'element', name: 'FutureExtension', count: 1 }),
+    expect.objectContaining({
+      kind: 'element',
+      name: 'FutureExtension',
+      count: 1,
+      scope: 'System/FutureExtension',
+      documented: false,
+    }),
   );
   expect(document.retained).toContainEqual(
     expect.objectContaining({ kind: 'attribute', name: 'CustomHint', count: 1 }),

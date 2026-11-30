@@ -40,7 +40,9 @@ test('imports both formats, browses related definitions, preserves source and re
   ).toBeUndefined();
   await page.getByRole('button', { name: '取り込み結果', exact: true }).click();
   await expect(page.getByRole('heading', { name: '取り込み結果', exact: true })).toBeVisible();
-  await expect(page.getByRole('cell', { name: 'CustomHint', exact: true })).toBeVisible();
+  const custom = page.getByRole('row').filter({ hasText: 'CustomHint' });
+  await expect(custom.getByRole('cell', { name: 'CustomHint', exact: true })).toBeVisible();
+  await expect(custom).toContainText('未確認の拡張');
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '原本をダウンロード' }).click();
   expect((await download).suggestedFilename()).toBe('mini.xeaf');

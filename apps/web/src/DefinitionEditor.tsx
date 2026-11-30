@@ -905,6 +905,14 @@ export function DefinitionEditor({
                 </select>
               </label>
             </div>
+            <label>
+              機能の備考（Remarks）
+              <textarea
+                value={fn.description}
+                maxLength={20000}
+                onChange={(event) => replace({ ...fn, description: event.target.value })}
+              />
+            </label>
             <FunctionAttributeEditor fn={fn} onChange={replace} />
             {reportExpressionProblems(document, fn).length > 0 && (
               <section aria-label="PDF句の実行診断">

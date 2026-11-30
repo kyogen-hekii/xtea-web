@@ -15,6 +15,7 @@ import {
 } from '@xtea/model';
 import { serializeNativeTree } from './native-export';
 import { writeRowAdditionAttributes } from './row-addition-attributes';
+import { nativeRuntimeOrder, writeNativeScriptText } from './runtime-native-values';
 
 /** Function-scoped native export: canonical edited values over immutable import provenance. */
 export function exportRuntimeFunctionsXml(input: ModelDocument): string {
@@ -107,10 +108,10 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
     result.name = name; // moving Field ⇄ TabField keeps its own unknown descendants
     return result;
   }
-  function reconcile(parent: XmlNode, names: string[], desired: XmlNode[]) {
-    const old = new Set(
-      parent.children.filter((child) => names.includes(child.name)).map((child) => child.id),
-    );
+  function reconcile(parent: XmlNode, names: string[], desired: XmlNode[], ordered = false) {
+    const original = parent.children.filter((child) => names.includes(child.name));
+    if (ordered) desired = nativeRuntimeOrder(original, desired);
+    const old = new Set(original.map((child) => child.id));
     let cursor = 0;
     parent.children = parent.children.flatMap((child) =>
       old.has(child.id) ? (cursor < desired.length ? [desired[cursor++]!] : []) : [child],
@@ -158,11 +159,10 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
         ]),
         DataSource: field.source,
         FieldOptions: options.join(','),
-        Order: String(index).padStart(4, '0'),
       };
       return node;
     });
-    reconcile(parent, [kind], desired);
+    reconcile(parent, [kind], desired, true);
   }
   function buttons(parent: XmlNode, kind: string, entries: ModelButton[]) {
     reconcile(
@@ -191,7 +191,7 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
       ['Script'],
       entries
         .filter((script) => script.event !== 'execute')
-        .map((script, index) => {
+        .map((script) => {
           const native = templates.get(script.id)?.name === 'Script';
           const node = owner(
             native ? script.id : undefined,
@@ -205,14 +205,20 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
             Name: script.name,
             EventP: script.event,
             EventR: script.phase,
-            Order: String(index).padStart(4, '0'),
-            Text: script.text.replaceAll('\n', '#EOL#'),
           };
+          // The raw attribute map is a snapshot. Don't let it write stale script text.
+          if (native) {
+            const originalText = templates.get(script.id)!.attributes.Text;
+            if (originalText === undefined) delete node.attributes.Text;
+            else node.attributes.Text = originalText;
+          } else delete node.attributes.Text;
+          writeNativeScriptText(node, script);
           return node;
         }),
+      true,
     );
   }
-  function detail(parent: XmlNode, item: ModelDetail, index: number) {
+  function detail(parent: XmlNode, item: ModelDetail) {
     // Older projected saves used the native path as the canonical detail ID.
     const nativeId =
       item.sourceNodeId ?? (templates.get(item.id)?.name === 'Detail' ? item.id : undefined);
@@ -226,7 +232,6 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
       Table: item.table,
       HeaderKeyFields: item.headerFields.join(';'),
       KeyFields: item.keyFields.join(';'),
-      Order: String(index).padStart(4, '0'),
     };
     fields(node, 'Column', item.columns);
     fields(node, 'Filter', item.filters);
@@ -287,6 +292,27 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
         );
     }
     const node = owner(fn.sourceNodeId, 'Function', `web-function:${fn.id}`);
+    const originalType = node.attributes.Type;
+    if (fn.sourceNodeId && fn.type !== originalType) {
+      const ownerTypes: Readonly<Record<string, readonly string[]>> = {
+        Tab: ['XF200'],
+        BatchField: ['XF110'],
+        Detail: ['XF300', 'XF390'],
+        Phrase: ['XF290'],
+        HeaderPhrase: ['XF390'],
+        AddRowListColumn: ['XF310'],
+        AddRowListFilter: ['XF310'],
+        AddRowListButton: ['XF310'],
+      };
+      const opaque = node.children.find((child) => {
+        const types = Object.hasOwn(ownerTypes, child.name) ? ownerTypes[child.name] : undefined;
+        return types?.includes(fn.type) && !types.includes(originalType ?? '');
+      });
+      if (opaque)
+        throw new Error(
+          `Function ${fn.id}: changing Type would activate unprojected ${opaque.name} content; native export refused`,
+        );
+    }
     node.attributes = { ...node.attributes, ...fn.attributes };
     for (const name of functionAttributeMatrix[fn.type] ?? ['ID', 'Type', 'Name', 'SubsystemID'])
       node.attributes[name] = functionAttributeValue(fn, name);
@@ -316,7 +342,6 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
         ...child.attributes,
         ...tab.attributes,
         Caption: tab.caption,
-        Order: String((fn.tabs ?? []).indexOf(tab)).padStart(4, '0'),
       };
       fields(
         child,
@@ -325,16 +350,25 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
       );
       return child;
     });
-    reconcile(node, ['Tab'], tabs);
+    // Only reconcile collections that were projected for the source type. An
+    // out-of-type native-looking element is still opaque provenance, not an
+    // undeclared deletion just because the canonical collection is empty.
+    if (originalType === 'XF200' || tabs.length) reconcile(node, ['Tab'], tabs, true);
     fields(node, 'Column', fn.type === 'XF310' ? (fn.details[0]?.columns ?? []) : fn.columns);
     fields(node, 'Filter', fn.filters);
-    fields(node, 'BatchField', fn.batchFields ?? []);
+    if (originalType === 'XF110' || fn.batchFields?.length)
+      fields(node, 'BatchField', fn.batchFields ?? []);
     buttons(node, 'Button', fn.buttons);
-    reconcile(
-      node,
-      ['Detail'],
-      fn.type === 'XF310' ? [] : fn.details.map((item, index) => detail(node, item, index)),
-    );
+    if (
+      ['XF300', 'XF390'].includes(originalType ?? '') ||
+      (fn.type !== 'XF310' && fn.details.length)
+    )
+      reconcile(
+        node,
+        ['Detail'],
+        fn.type === 'XF310' ? [] : fn.details.map((item) => detail(node, item)),
+        true,
+      );
     if (fn.type === 'XF310') {
       writeRowAdditionAttributes(node.attributes, fn.addRowList);
       fields(node, 'AddRowListColumn', fn.addRowList?.columns ?? []);
@@ -344,19 +378,21 @@ export function exportRuntimeFunctionsTree(input: ModelDocument, wholeDocument =
     if (fn.phrases !== undefined)
       reconcile(
         node,
-        ['Phrase', 'HeaderPhrase'],
-        fn.phrases.map((phrase, index) => {
+        [originalType === 'XF390' ? 'HeaderPhrase' : 'Phrase'],
+        fn.phrases.map((phrase) => {
           const child = owner(
             phrase.sourceNodeId,
             fn.type === 'XF290' ? 'Phrase' : 'HeaderPhrase',
             `${node.id}:phrase:${phrase.id}`,
           );
-          child.attributes = {
-            ...attributes(child, phrase.attributes, functionAttributeMatrix['XF290/Phrase']!),
-            Order: String(index).padStart(4, '0'),
-          };
+          child.attributes = attributes(
+            child,
+            phrase.attributes,
+            functionAttributeMatrix['XF290/Phrase']!,
+          );
           return child;
         }),
+        true,
       );
     scripts(node, fn.scripts);
     return node;

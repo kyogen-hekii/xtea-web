@@ -682,7 +682,7 @@ function ImportReport({
           未変換の設定 <span className="count">{document.retained.length}</span>
         </h3>
         <p className="muted">
-          位置や表示条件など、現在の閲覧モデルに変換していない設定です。値は原本と要素ツリーに保持しています。
+          文書化済みの設定（一覧には未投影）と、未確認の拡張を区別しています。値は原本と要素ツリーに保持しています。
         </p>
         <div className="table-wrap report-settings">
           <table>
@@ -696,14 +696,22 @@ function ImportReport({
             </thead>
             <tbody>
               {document.retained.map((item) => (
-                <tr key={item.kind + item.path + item.name}>
+                <tr key={`${item.kind}:${item.scope ?? item.path}:${item.name}`}>
                   <td>
                     <code>{item.name}</code>
                   </td>
                   <td>
-                    <code>{item.path}</code>
+                    <code>{item.scope ? `/${item.scope}` : item.path}</code>
                   </td>
-                  <td>{item.kind === 'attribute' ? '属性' : '要素'}</td>
+                  <td>
+                    {item.documented === true
+                      ? '文書化済み'
+                      : item.documented === false
+                        ? '未確認の拡張'
+                        : '未分類'}
+                    {' / '}
+                    {item.kind === 'attribute' ? '属性' : '要素'}
+                  </td>
                   <td>{item.count}</td>
                 </tr>
               ))}

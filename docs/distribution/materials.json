@@ -7054,6 +7054,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/legacy-import/src/native-paths.ts": {
+      "classification": "ported",
+      "originals": ["modeler/help/XeadFileFormat.pdf", "driver/help/XeafFileFormat.pdf", "XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored scoped XML path classification from the pinned format indexes, help and Java reader evidence; no verbatim original code."
+    },
     "packages/legacy-import/src/native-reader-export.ts": {
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
@@ -7072,6 +7077,11 @@
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project-authored XF310 candidate XML attribute adapter. It preserves native metadata and writes explicit Web exchange extensions; no verbatim Java or inferred native exchange."
+    },
+    "packages/legacy-import/src/runtime-native-values.ts": {
+      "classification": "ported",
+      "originals": ["XeadEditor/LICENSE", "XeadDriver/LICENSE"],
+      "change": "Project-authored reversible runtime XML overlay for lexical Order and script text slots, using the pinned native reader contract; no verbatim Java."
     },
     "packages/legacy-import/src/utf32.ts": {
       "classification": "project-authored",
