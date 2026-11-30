@@ -4,6 +4,7 @@
 // once it is over a minute old (a crash between create and write).
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const alive = (pid) => {
   try {
@@ -14,8 +15,16 @@ const alive = (pid) => {
   }
 };
 
-export function createSlots({ dir, slots, owner = {}, pollMs = 5000, log = console.log }) {
+export function createSlots({
+  dir,
+  slots,
+  owner = {},
+  pollMs = 5000,
+  log = console.log,
+  reclaimStale = true,
+}) {
   let held = null;
+  let acquiring = false;
   process.on('exit', () => held && rmSync(held, { force: true }));
 
   function create(file, step) {
@@ -34,10 +43,15 @@ export function createSlots({ dir, slots, owner = {}, pollMs = 5000, log = conso
     try {
       const holder = JSON.parse(readFileSync(file, 'utf8'));
       if (alive(holder.pid)) return false;
-    } catch {
+    } catch (error) {
+      if (error.code === 'ENOENT') return false;
       const stat = statSync(file, { throwIfNoEntry: false });
-      if (stat && Date.now() - stat.mtimeMs < 60_000) return false;
+      if (!stat || Date.now() - stat.mtimeMs < 60_000) return false;
     }
+    if (!reclaimStale)
+      throw Error(
+        `Stale gate slot ${file}; confirm all prior gate processes exited before removing it`,
+      );
     rmSync(file, { force: true });
     return true;
   }
@@ -50,21 +64,25 @@ export function createSlots({ dir, slots, owner = {}, pollMs = 5000, log = conso
     return null;
   }
 
-  async function withSlot(step, fn) {
-    mkdirSync(dir, { recursive: true });
-    const started = Date.now();
-    let announced = false;
-    while (!(held = tryAcquire(step))) {
-      if (!announced) log(`WAIT ${step} for a gate slot (${slots} machine-wide)`);
-      announced = true;
-      await new Promise((r) => setTimeout(r, pollMs));
-    }
-    const slotWaitSeconds = Math.round((Date.now() - started) / 1000);
+  async function withSlot(step, fn, { signal } = {}) {
+    signal?.throwIfAborted();
+    if (acquiring) throw Error('A gate cannot acquire two heavy-work slots');
+    acquiring = true;
     try {
+      mkdirSync(dir, { recursive: true });
+      const started = Date.now();
+      let announced = false;
+      while (!(held = tryAcquire(step))) {
+        if (!announced) log(`WAIT ${step} for a gate slot (${slots} machine-wide)`);
+        announced = true;
+        await sleep(pollMs, undefined, { signal });
+      }
+      const slotWaitSeconds = Math.round((Date.now() - started) / 1000);
       return { ...(await fn()), slotWaitSeconds };
     } finally {
-      rmSync(held, { force: true });
+      if (held) rmSync(held, { force: true });
       held = null;
+      acquiring = false;
     }
   }
 

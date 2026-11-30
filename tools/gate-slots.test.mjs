@@ -20,6 +20,30 @@ test('a lock left by a dead process is reclaimed without waiting', async () => {
   assert.equal(existsSync(join(dir, 'slot-0.lock')), false, 'released after the step');
 });
 
+test('production slot refuses to remove a stale lock without operator confirmation', async () => {
+  const dir = tempDir();
+  writeFileSync(join(dir, 'slot-0.lock'), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+  const { withSlot } = createSlots({ dir, slots: 1, log: quiet, reclaimStale: false });
+  await assert.rejects(
+    withSlot('unit+e2e', () => assert.fail('stale slot acquired')),
+    /Stale gate slot/,
+  );
+  assert.equal(existsSync(join(dir, 'slot-0.lock')), true);
+});
+
+test('a manager cannot nest slot ownership', async () => {
+  const dir = tempDir();
+  const { withSlot } = createSlots({ dir, slots: 1, log: quiet, reclaimStale: false });
+  await withSlot('unit+e2e', async () => {
+    await assert.rejects(
+      withSlot('e2e', () => assert.fail('second slot acquired')),
+      /two heavy-work slots/,
+    );
+    assert.equal(existsSync(join(dir, 'slot-0.lock')), true);
+  });
+  assert.equal(existsSync(join(dir, 'slot-0.lock')), false);
+});
+
 test('a live holder makes the step wait until it exits', async () => {
   const dir = tempDir();
   const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)']);
