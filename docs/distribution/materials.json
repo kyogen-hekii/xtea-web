@@ -5177,6 +5177,31 @@
     }
   },
   "modifications": {
+    "apps/web/src/MaintenanceExchange.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "XeadEditor/LICENSE"],
+      "change": "E21 Editor maintenance table file exchange and confirmation UI."
+    },
+    "packages/storage/src/maintenance-exchange.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "XeadEditor/LICENSE"],
+      "change": "E21 transactional applied-table TSV/XLSX exchange based on the documented maintenance workflow."
+    },
+    "packages/storage/src/exchange-text.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/Session.HTML"],
+      "change": "E21/S21 strict charset and delimited text adapters."
+    },
+    "packages/storage/src/exchange-xlsx.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Session.HTML"],
+      "change": "E21/S20 bounded XLSX package and typed cell adapters with existing R32 workbook primitives."
+    },
+    "packages/storage/src/application-file-operators.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/XFExcelFileOperator.java", "XeadDriver/src/xeadDriver/XFTextFileOperator.java"],
+      "change": "Session script file operator contracts over S19 logical project workspace; no Java source text incorporated."
+    },
     "apps/web/src/DesignRuntimeConversion.tsx": {
       "classification": "project-authored",
       "originals": ["XeadEditor/LICENSE"],

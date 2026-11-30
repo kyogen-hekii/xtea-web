@@ -846,6 +846,20 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     maxSize: LEGACY_DATA_BODY_LIMIT,
     onError: (c) => c.json({ error: 'データファイルは10MB以内で選んでください。' }, 413),
   });
+  const exchangeLimit = 8 * 1024 * 1024;
+  const exchangeBase64Limit = Math.ceil(exchangeLimit / 3) * 4;
+  const exchangeBody = bodyLimit({
+    maxSize: exchangeBase64Limit + 4096,
+    onError: (c) => c.json({ error: '交換ファイルは8MiB以内です。' }, 413),
+  });
+  const exchangeOptions = z
+    .object({
+      document: z.string().min(1).max(128),
+      table: z.string().min(1).max(128),
+      format: z.enum(['tsv', 'xlsx']),
+      charset: z.string().max(32),
+    })
+    .strict();
   const aggregateLimit = bodyLimit({
     maxSize: 2 * 1024 * 1024,
     onError: (c) => c.json({ error: '一括編集の入力が2MBを超えています。' }, 413),
@@ -862,10 +876,15 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     maxSize: PORTABLE_CHUNK_BODY_LIMIT,
     onError: (c) => c.json({ error: '取込チャンクは2MB以内です。' }, 413),
   });
-  app.use('/api/*', (c, next) =>
-    (/^\/api\/projects\/[^/]+\/assets\/portable\/transfers\/[^/]+$/.test(c.req.path) ||
+  app.use('/api/projects/:id/maintenance/exchange', async (c, next) => {
+    if (c.get('principal').role !== 'owner') return c.json({ error: '権限がありません。' }, 404);
+    return c.req.method === 'POST' ? exchangeBody(c, next) : next();
+  });
+  app.use('/api/*', (c, next) => {
+    if (/^\/api\/projects\/[^/]+\/maintenance\/exchange$/.test(c.req.path)) return next();
+    return (/^\/api\/projects\/[^/]+\/assets\/portable\/transfers\/[^/]+$/.test(c.req.path) ||
       /^\/api\/restores\/uploads\/[^/]+$/.test(c.req.path)) &&
-    c.req.method === 'PUT'
+      c.req.method === 'PUT'
       ? portableChunkLimit(c, next)
       : /^\/api\/projects\/[^/]+\/(?:assets(?:\/portable)?|workspace)$/.test(c.req.path) &&
           c.req.method === 'PUT'
@@ -892,8 +911,8 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
               ? aggregateLimit(c, next)
               : c.req.path === '/api/script-syntax' && c.req.method === 'POST'
                 ? syntaxLimit(c, next)
-                : standardLimit(c, next),
-  );
+                : standardLimit(c, next);
+  });
   app.use('/api/*', async (c, next) => {
     if (
       !['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method) ||
@@ -1247,6 +1266,35 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.json(store.getContent(c.req.param('id'), path));
     })
     .get('/api/projects/:id/legacy', (c) => c.json({ bundle: store.legacy(c.req.param('id')) }))
+    .get('/api/projects/:id/maintenance/exchange', zValidator('query', exchangeOptions), (c) => {
+      const options = c.req.valid('query');
+      const bytes = store.exportMaintenance(c.req.param('id'), options);
+      c.header('Content-Disposition', `attachment; filename="maintenance.${options.format}"`);
+      c.header('Cache-Control', 'no-store');
+      c.header(
+        'Content-Type',
+        options.format === 'tsv'
+          ? 'application/octet-stream'
+          : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      return c.body(new Uint8Array(bytes));
+    })
+    .post(
+      '/api/projects/:id/maintenance/exchange',
+      jsonBody(
+        exchangeOptions.extend({
+          confirmed: z.literal(true),
+          base64: z.string().min(1).max(exchangeBase64Limit),
+        }),
+      ),
+      (c) => {
+        const { base64, ...options } = c.req.valid('json');
+        const bytes = Buffer.from(base64, 'base64');
+        if (bytes.length > exchangeLimit || bytes.toString('base64') !== base64)
+          throw new StorageError('8MiB以内の正規base64が必要です。', 422);
+        return c.json(store.importMaintenance(c.req.param('id'), options, bytes, c.req.raw.signal));
+      },
+    )
     .get('/api/projects/:id/maintenance/tables', (c) =>
       c.json(store.maintenanceTables(c.req.param('id'))),
     )

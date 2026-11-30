@@ -9,6 +9,7 @@ import type { QuickJSAsyncContext, QuickJSHandle } from 'quickjs-emscripten';
 import { mapTransferEnvironment, type MapTransfer } from './application-map-transfer';
 import { exactLongJsonEnvironment } from './application-json-environment';
 import { guestExtractionBootstrap } from './application-offer-projection';
+import { fileOperatorGuestMethods } from './application-file-operators';
 
 /** Host-owned edits to the new return Map, relative to its shallow argument copy. */
 /** QuickJS Asyncify exposes async eval, but not async callFunction. Transfer
@@ -1025,7 +1026,30 @@ export function scriptHostEnvironment(
     Object.defineProperty(instance,'session',{get:()=>session});`
     }
     ${borrowedXf000 ? "session.commit=()=>__xteaControl('commit'); session.rollback=()=>__xteaControl('rollback');" : ''}
+    const __fileMethods=${JSON.stringify(fileOperatorGuestMethods)};
+    const __finiteFileArg=Number.isFinite;
+    const __fileRequest=(name,args)=>__adapterBridge(__session,()=>{
+      for(let i=0;i<args.length;i++) {
+        const value=args[i];
+        if (value!==null && typeof value!=='string' && typeof value!=='boolean' && !__finiteFileArg(value))
+          __transportRefusal('ファイル操作の引数は有限なスカラー値です。');
+      }
+      return __hostWireJSON({name,args});
+    },__nativeParse);
     for (const name of ${JSON.stringify(methods)}) {
+      if (name==='__fileOperatorCall') continue;
+      if (name==='createTextFileOperator' || name==='createExcelFileOperator') {
+        session[name]=(...args)=>{
+          const id=__fileRequest(name,args);
+          const operator={__proto__:null};
+          for (const method of __fileMethods[name]) {
+            __wireDefine(operator,method,{__proto__:null,value:(...values)=>
+              __fileRequest('__fileOperatorCall',[id,method,...values])});
+          }
+          return operator;
+        };
+        continue;
+      }
       // Request state stays in this VM, not in a process-global handle registry.
       // The host receives only validated values when execute performs the effect.
       if (name==='createWebServiceRequest') {

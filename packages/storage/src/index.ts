@@ -192,6 +192,11 @@ export type AuthenticatedIdentity =
   | { role: 'owner'; user: RuntimeUser }
   | { role: 'runtime'; project: string; user: RuntimeUser; menuGrant?: unknown };
 import { importData, dataReport, dataPage, dataOriginal, dataSummary } from './legacy-data';
+import {
+  exportMaintenance,
+  importMaintenance,
+  type MaintenanceOptions,
+} from './maintenance-exchange';
 import { applicationFromV1 } from './application-v1';
 import {
   bindSession,
@@ -1549,6 +1554,22 @@ export class ProjectStore {
   saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
     return this.withApplication(id, (db, initial) =>
       saveApplication(db, initial, revision, definition),
+    );
+  }
+  exportMaintenance(id: string, options: MaintenanceOptions) {
+    return this.withApplication(id, (db) => exportMaintenance(db, options), false, false);
+  }
+  importMaintenance(
+    id: string,
+    options: MaintenanceOptions,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ) {
+    return this.withApplication(
+      id,
+      (db) => importMaintenance(db, options, bytes, signal),
+      false,
+      false,
     );
   }
   maintenanceTables(id: string) {

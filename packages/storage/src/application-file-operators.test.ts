@@ -1,0 +1,165 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { expect, test } from 'vitest';
+import { executionFixture } from '../../../tests/fixtures/execution';
+import { scriptFileOperators } from './application-file-operators';
+import { excelWorkbook, workbookZip } from './excel-workbook';
+import { openExchangeWorkbook, excelDateSerial } from './exchange-xlsx';
+import { decodeExchange, encodeExchange, exchangeCharsets } from './exchange-text';
+import { readWorkspaceFile, putWorkspaceFile, workspaceInventory } from './workspace-files';
+import { ProjectStore } from './index';
+
+const workbook = () =>
+  excelWorkbook({
+    name: '帳票',
+    widths: [100, 105, 110, 115],
+    rows: [
+      [
+        { value: 17, format: '#,##0.00' },
+        { value: excelDateSerial('2024-02-29'), format: 'yyyy-mm-dd' },
+        { value: '_x0041_\r\n繰越' },
+        { value: true },
+      ],
+      [{ value: 'remove' }],
+      [{ value: 'remain' }],
+    ],
+    heights: { 1: 55 },
+  });
+
+test.each(exchangeCharsets)('strict round trip of Japanese text in %s', (charset) => {
+  const word = '日本語\r\n\tあいう, +123';
+  expect(decodeExchange(encodeExchange(word, charset), charset)).toBe(word);
+  if (charset !== 'UTF-8' && charset !== 'UTF-16')
+    expect(() => encodeExchange('😀', charset)).toThrow();
+  if (!['Shift_JIS', 'EUC-JP'].includes(charset))
+    expect(decodeExchange(encodeExchange(word, charset), '')).toBe(word);
+});
+
+test('TextFileOperator follows row/cursor indexes and keeps staged or rejected writes out of the workspace', () => {
+  using db = new DatabaseSync(':memory:');
+  const call = scriptFileOperators();
+  const make = (...args: unknown[]) => call(db, 'createTextFileOperator', args);
+  const run = (id: unknown, method: string, ...args: unknown[]) =>
+    call(db, '__fileOperatorCall', [id, method, ...args]);
+  const write = make('Write', 'text.txt', '\t', 'Shift_JIS');
+  expect(run(write, 'addValue', '日本語')).toBe(0);
+  expect(run(write, 'addValue', '')).toBe(1);
+  expect(run(write, 'addRow')).toBe(0);
+  expect(run(write, 'addValue', null)).toBe(0);
+  expect(run(write, 'addRow')).toBe(1);
+  expect(workspaceInventory(db).files).toHaveLength(0);
+  expect(run(write, 'execute')).toBe(2);
+  const read = make('Read', 'text.txt', '\t', 'Shift_JIS');
+  expect(run(read, 'getRowIndex')).toBe(-1);
+  expect(run(read, 'next')).toBe(true);
+  expect(run(read, 'getColumnCount')).toBe(2);
+  expect(run(read, 'getValueAt', 0)).toBe('日本語');
+  expect(run(read, 'getValueAt', 7)).toBe('');
+  expect(run(read, 'next')).toBe(true);
+  expect(run(read, 'getValueAt', 0)).toBe('null');
+  expect(run(read, 'next')).toBe(false);
+  expect(run(read, 'previous')).toBe(true);
+  expect(run(read, 'getRowIndex')).toBe(1);
+  run(read, 'resetCursor');
+  expect(run(read, 'getValueAt', 0)).toBe('');
+  expect(run(read, 'next')).toBe(true);
+  expect(run(read, 'getRowCount')).toBe(2);
+  const bad = make('Write', 'text.txt', ',', 'Shift_JIS');
+  expect(() => run(bad, 'addValue', 'a,b')).toThrow();
+  run(bad, 'addValue', '😀');
+  run(bad, 'addRow');
+  expect(() => run(bad, 'execute')).toThrow();
+  expect(workspaceInventory(db).revision).toBe(1);
+  expect(() => make('Write', '../text.txt', ',', '')).toThrow();
+  expect(() => scriptFileOperators()(db, '__fileOperatorCall', [read, 'next'])).toThrow();
+});
+
+test('Excel edits preserve workbook styles and row addresses; package failures never overwrite bytes', () => {
+  using db = new DatabaseSync(':memory:');
+  const call = scriptFileOperators();
+  const original = workbook();
+  putWorkspaceFile(db, 0, 'input.xlsx', original.toString('base64'));
+  const id = call(db, 'createExcelFileOperator', ['input.xlsx']);
+  const run = (method: string, ...args: unknown[]) =>
+    call(db, '__fileOperatorCall', [id, method, ...args]);
+  expect(run('getValueAt', 0, 0, 1)).toBe('2024/02/29');
+  expect(run('getValueAt', 0, 0, 2)).toBe('_x0041_\r\n繰越');
+  expect(run('cloneSheet', 0)).toBe(1);
+  expect(() => run('setSheetNameAt', 1, '帳票')).toThrow();
+  run('setSheetNameAt', 1, 'コピー');
+  expect(run('setValueAt', 1, 0, 1, '2023/02/29')).toBe(false);
+  expect(run('setValueAt', 1, 0, 1, '20250228')).toBe(true);
+  expect(run('setValueAt', 1, 0, 0, 2.5)).toBe(true);
+  expect(run('setValueAt', 1, 0, 3, false)).toBe(true);
+  expect(run('setValueAt', 1, 3, 0, 'missing')).toBe(false);
+  run('removeRowAt', 1, 1);
+  expect(run('getLastRowIndex', 1)).toBe(2);
+  expect(run('getLastRowIndex', 2)).toBe(-1);
+  expect(Buffer.from(readWorkspaceFile(db, 'input.xlsx').bytes)).toEqual(original);
+  expect(run('commit')).toBe(true);
+  const saved = readWorkspaceFile(db, 'input.xlsx').bytes;
+  const book = openExchangeWorkbook(saved);
+  expect(book.count).toBe(2);
+  expect(book.get(0, 0, 0)).toBe(17);
+  expect(book.get(1, 0, 0)).toBe(2.5);
+  expect(book.get(1, 0, 1)).toBe('2025/02/28');
+  expect(book.get(1, 0, 3)).toBe(false);
+  expect(book.get(1, 1, 0)).toBe('');
+  expect(book.get(1, 2, 0)).toBe('remain');
+  expect(Buffer.from(saved).includes('#,##0.00')).toBe(true);
+  run('removeRowsBetween', 1, 0, 2);
+  putWorkspaceFile(db, 2, 'input.xlsx', original.toString('base64'));
+  expect(() => run('commit')).toThrow('作業領域を再読込');
+  expect(Buffer.from(readWorkspaceFile(db, 'input.xlsx').bytes)).toEqual(original);
+  const corrupt = Buffer.from(original);
+  corrupt[100] = corrupt[100]! ^ 1;
+  expect(() => openExchangeWorkbook(corrupt)).toThrow();
+  expect(() => openExchangeWorkbook(workbookZip({ 'xl/vbaProject.bin': 'refuse' }))).toThrow(
+    '未対応',
+  );
+});
+
+test.each([false, true])(
+  'Session file operators cross the XF000 guest bridge (workspace roots: %s)',
+  async (workspace) => {
+    const dir = mkdtempSync(join(tmpdir(), 'xtea-exchange-'));
+    const store = new ProjectStore(dir);
+    if (workspace) store.enableSessionWorkspaceRoots();
+    try {
+      const project = store.create({ name: 'Exchange' }).id;
+      const f = executionFixture('FileOps');
+      f.root.scripts[0]!.text = `
+      var t=session.createTextFileOperator('Write','result.txt',',','UTF-8');
+      t.addValue('first'); t.addValue(42); t.addRow(); if(t.execute()!==1) throw Error('text write');
+      var r=session.createTextFileOperator('Read','result.txt',',','');
+      if(!r.next()||r.getValueAt(1)!=='42') throw Error('text read');
+      var x=session.createExcelFileOperator('template.xlsx');
+      x.cloneSheet(0); x.setSheetNameAt(1,'Guest result');
+      if(!x.setValueAt(1,0,0,99)||!x.commit()) throw Error('workbook write');
+      instance.returnMap.put('CELL',x.getValueAt(1,0,0));
+    `;
+      store.saveApplication(project, 0, f.definition);
+      store.applyApplication(project, 1, f.document.id);
+      store.putWorkspaceFile(project, 0, 'template.xlsx', workbook().toString('base64'));
+      const state = await store.startExecution(
+        project,
+        f.root.id,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      );
+      expect(state.result, state.logs.join('\n')).toMatchObject({ CELL: 99 });
+      expect(Buffer.from(store.readWorkspaceFile(project, 'result.txt').bytes).toString()).toBe(
+        'first,42\n',
+      );
+      expect(
+        openExchangeWorkbook(store.readWorkspaceFile(project, 'template.xlsx').bytes).get(1, 0, 0),
+      ).toBe(99);
+    } finally {
+      await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

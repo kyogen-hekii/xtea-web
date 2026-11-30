@@ -22,7 +22,7 @@ export type ExcelSheet = {
   merges?: string[];
   heights?: Record<number, number>;
 };
-const xml = (v: unknown) => {
+export const excelXml = (v: unknown) => {
   const text = String(v);
   // eslint-disable-next-line no-control-regex -- XML 1.0 forbids these scalars and lone surrogates.
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(text))
@@ -37,7 +37,9 @@ const xml = (v: unknown) => {
 };
 // ST_Xstring decodes _xHHHH_ in addition to XML entities. Protect every literal
 // starting underscore, including overlapping tokens (_x005F_x0041_), in one pass.
-const spreadsheetXml = (value: string) => xml(value.replace(/_(?=x[\da-f]{4}_)/gi, '_x005F_'));
+const xml = excelXml;
+export const spreadsheetXml = (value: string) =>
+  xml(value.replace(/_(?=x[\da-f]{4}_)/gi, '_x005F_'));
 export function excelColumn(index: number): string {
   let name = '';
   for (let n = index + 1; n; n = Math.floor((n - 1) / 26))
@@ -176,10 +178,10 @@ export function excelWorkbook(sheet: ExcelSheet): Buffer {
       files[`xl/media/image${i + 1}.${image.format}`] = image.bytes;
     });
   }
-  return zip(files);
+  return workbookZip(files);
 }
 
-function crc32(data: Buffer) {
+export function workbookCrc32(data: Buffer) {
   let crc = 0xffffffff;
   for (const byte of data) {
     crc ^= byte;
@@ -188,7 +190,7 @@ function crc32(data: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 /** Stored ZIP entries: bounded output needs no compression dependency or filesystem lifecycle. */
-function zip(files: Record<string, string | Buffer>): Buffer {
+export function workbookZip(files: Record<string, string | Buffer>): Buffer {
   const local: Buffer[] = [],
     central: Buffer[] = [];
   let offset = 0,
@@ -196,7 +198,7 @@ function zip(files: Record<string, string | Buffer>): Buffer {
   for (const [path, text] of Object.entries(files)) {
     const name = Buffer.from(path),
       data = Buffer.from(text),
-      crc = crc32(data);
+      crc = workbookCrc32(data);
     const header = Buffer.alloc(30);
     header.writeUInt32LE(0x04034b50);
     header.writeUInt16LE(20, 4);

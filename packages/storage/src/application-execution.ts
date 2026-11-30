@@ -227,6 +227,7 @@ import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
 import { guardHostAccess, regulatedSessionMethods } from './host-access';
+import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import {
@@ -6827,6 +6828,7 @@ export class BorrowedXf000Execution {
       ...remoteControls,
       ...(this.#options.getNextNumber ? ['getNextNumber'] : []),
     ];
+    const files = scriptFileOperators();
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
@@ -6865,7 +6867,9 @@ export class BorrowedXf000Execution {
                 getNextNumber:
                   this.#options.getNextNumber ?? this.#options.sessionNumbers?.getNextNumber,
               };
-              return sessionApi(view, document, undefined, undefined, numbers)[name]!(...args);
+              return fileOperatorMethods.includes(name)
+                ? files(view, name, args)
+                : sessionApi(view, document, undefined, undefined, numbers)[name]!(...args);
             });
             if (regulatedSessionMethods.includes(name)) deadline += Date.now() - began;
             return wire(result);

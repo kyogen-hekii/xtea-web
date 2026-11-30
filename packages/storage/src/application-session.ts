@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostOperation } from './host-access';
 import { bindCredentialSqlPolicy } from './connection-sql-policy';
 import { workspaceOperation } from './workspace-files';
+import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
 import { sessionMetadata } from './application-session-metadata';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -548,8 +549,12 @@ export function sessionApi(
     const result = integer >= 0 ? Math.floor(product) : Math.ceil(product);
     return result === 0 ? 0 : Math.max(-2147483648, Math.min(2147483647, result));
   };
+  const files = scriptFileOperators();
   const methods: Record<string, (...args: unknown[]) => unknown> = {
     ...sessionMetadata(document),
+    ...Object.fromEntries(
+      fileOperatorMethods.map((name) => [name, (...args: unknown[]) => files(db, name, args)]),
+    ),
     ...Object.fromEntries(
       [
         'executeProgram',

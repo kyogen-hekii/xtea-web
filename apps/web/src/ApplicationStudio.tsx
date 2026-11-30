@@ -27,6 +27,7 @@ import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
 import { DesignRuntimeConversion } from './DesignRuntimeConversion';
 import { SQLTools } from './SQLTools';
+import { MaintenanceExchange } from './MaintenanceExchange';
 import { TableMaintenance } from './TableMaintenance';
 import { ApplicationRunner } from './ApplicationRunner';
 import { ApplicationMigrationOptions } from './ApplicationMigrationOptions';
@@ -829,6 +830,14 @@ export function ApplicationStudio({
               disabled={busy || !!plan}
               onChange={update}
             />
+            {mode === 'editor' && (
+              <MaintenanceExchange
+                key={`exchange:${project.id}:${editorDocument.id}`}
+                project={project.id}
+                definition={editorDocument}
+                disabled={busy || !!plan}
+              />
+            )}
             <TableMaintenance
               key={`maintenance:${project.id}:${editorDocument.id}:${state.activeRevision}`}
               project={project.id}

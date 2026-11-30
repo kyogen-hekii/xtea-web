@@ -49,6 +49,7 @@ import {
 } from './errors';
 import { SCRIPT_STEP_BUDGET_MS } from './script-budget';
 import { regulatedSessionMethods } from './host-access';
+import { fileOperatorMethods, scriptFileOperators } from './application-file-operators';
 import {
   OwnerCloseBridge,
   OwnerClose,
@@ -291,6 +292,7 @@ export const borrowedRuleSessionMethods = [
   'copyFile',
   'renameFile',
   'deleteFile',
+  ...fileOperatorMethods,
   'getFilterValue',
   'getFilterValueMap',
   'getUserVariantDescription',
@@ -1020,6 +1022,7 @@ export class RuleExecution {
     const methods = borrowed ? undefined : sessionApi(db, this.document, undefined, noteWrite);
     if (methods && this.#loginStatus) methods.getStatus = this.#loginStatus;
     const sessionMethods = borrowedRuleSessionMethods;
+    const files = scriptFileOperators();
     const nativeEvaluatorInsertAC = vm.newFunction('__nativeEvaluatorInsertAC', () =>
       this.recoverBatchEvaluatorInsert && !this.terminalHostFailure && !this.vmFailure
         ? vm.true
@@ -1379,9 +1382,11 @@ export class RuleExecution {
           );
         const began = Date.now();
         const result = borrowed.withView((view) =>
-          sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
-            input.name
-          ]!(...input.args),
+          fileOperatorMethods.includes(input.name)
+            ? files(view, input.name, input.args)
+            : sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
+                input.name
+              ]!(...input.args),
         );
         if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
         return result;
