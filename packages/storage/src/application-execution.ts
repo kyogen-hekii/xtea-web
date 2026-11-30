@@ -228,6 +228,13 @@ import { BatchNavigation, batchRowKey } from './application-batch-navigation';
 import { aggregateRowAddition } from './application-row-addition';
 import { applicationExcelOutput } from './application-excel-output';
 import { guardHostAccess, regulatedSessionMethods } from './host-access';
+import {
+  assertServiceSessionMethod,
+  refuseServiceOperation,
+  serviceFunction,
+  serviceResult,
+  type Xf000ServiceTurn,
+} from './xf000-service';
 import { resolveOutputAsset } from './runtime-output-assets';
 import type { ExcelOutputInput } from '@xtea/model';
 import {
@@ -8532,6 +8539,7 @@ export class ScriptExecution {
     private readonly authorizationHook?: (phase: ExecutionAuthorizationPhase) => void,
     private readonly frames?: ExecutionFrameObserver,
     private readonly nativeFunctionCloseObserver?: NativeFunctionCloseObserver,
+    private readonly serviceTurn?: Xf000ServiceTurn,
   ) {
     // ProjectStore supplies its immutable applied snapshot/plan. Standalone callers
     // keep the historical defensive clone, so their later edits cannot alter a run.
@@ -12080,6 +12088,14 @@ export class ScriptExecution {
             ? '呼び出した処理が失敗しました。'
             : listChildMessage(result.returnMap),
         );
+      if (this.serviceTurn) {
+        const RESULT = serviceResult(result.returnMap);
+        this.authorize?.('commit');
+        endTransaction(this.db, true);
+        this.publishSession(this.session, 'commit');
+        this.state = { ...this.state, status: 'completed', commits: 1, result: { RESULT } };
+        return;
+      }
       // Session attributes are in-memory state, not JDBC writes. Ordinary
       // close and failure both preserve them; the SQL checkpoint still governs
       // rows, audit, versions and output publication.
@@ -12418,6 +12434,11 @@ export class ScriptExecution {
     transfer?: MapTransfer,
   ) {
     this.authorize?.('dispatch');
+    if (this.serviceTurn) {
+      const fn = this.document.functions.find((item) => item.id === functionId);
+      if (!fn || !this.serviceTurn.functions.has(functionId) || !serviceFunction(fn))
+        refuseServiceOperation('未公開・対話型の機能呼出');
+    }
     const frame = { functionId, frameId: randomUUID(), depth };
     this.activeFunctionFrames.push(frame);
     try {
@@ -13496,6 +13517,7 @@ export class ScriptExecution {
     let protectedRead: QuickJSHandle | undefined;
     const evaluatorBridge = vm.newFunction('__evaluator', (request) =>
       this.hostTurn(() => {
+        if (this.serviceTurn) refuseServiceOperation('TableEvaluator');
         const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
         if (input.action !== 'abort') this.guard();
         try {
@@ -13526,6 +13548,7 @@ export class ScriptExecution {
         };
         if (!Object.hasOwn(methods, input.name))
           throw terminalHostError(new Error('未対応のSession APIです: ' + input.name));
+        if (this.serviceTurn) assertServiceSessionMethod(input.name);
         const began = Date.now();
         const response = vm.newString(JSON.stringify(methods[input.name]!(...input.args)));
         // A thrown refusal/argument error earns no host-time credit.
@@ -13598,6 +13621,8 @@ export class ScriptExecution {
         };
         if (isOfferProjection(this.db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
+        if (this.serviceTurn && !['call', 'sessionCall', 'cancel'].includes(input.action))
+          refuseServiceOperation(input.action);
         if (evaluators.inOperation && ['commit', 'rollback'].includes(input.action))
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         return input;
@@ -13772,6 +13797,7 @@ export class ScriptExecution {
             // exceptions (XF000.java:349–357,579–627). Console, external stop
             // and actual host/VM failures remain separate.
             if (
+              this.serviceTurn ||
               consoleMode ||
               this.stopped ||
               this.failedChild ||
@@ -13796,6 +13822,8 @@ export class ScriptExecution {
           // return Map written by the caller (for ordinary and console frames).
           validateReturnMap(raw.returnMap, functionId);
           if (this.normalCallErrors.has(depth)) raw.returnMap.RETURN_CODE = '99';
+          if (this.serviceTurn && (cancelled || raw.returnMap.RETURN_CODE === '99'))
+            refuseServiceOperation('異常終了・取消');
           if (consoleMode) {
             if (cancelled) stickyError = true;
             const message = raw.returnMap.RETURN_MESSAGE;

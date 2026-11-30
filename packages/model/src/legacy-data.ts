@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assetSchema } from './project-assets';
 
 export const LEGACY_DATA_FILE_LIMIT = 10 * 1024 * 1024;
 export const LEGACY_DATA_BODY_LIMIT = 14 * 1024 * 1024;
@@ -41,6 +42,7 @@ export const losslessDataTypes = [
   'CHAR',
   'VARCHAR',
   'LONG VARCHAR',
+  'CLOB',
   'SMALLINT',
   'INTEGER',
   'BIGINT',
@@ -92,6 +94,7 @@ export const legacyDataExportSchema = z
       })
       .strict(),
     tables: z.array(dataTableSchema).min(1).max(2000),
+    assets: z.array(assetSchema).max(100).optional(),
   })
   .strict();
 export const legacyDataInputSchema = z.object({
@@ -117,6 +120,7 @@ export type LegacyDataReport = {
   verified: true;
   tables: DataTableReport[];
   references: { name: string; missing: number }[];
+  assets?: { path: string; size: number; sha256: string }[];
 };
 export type LegacyDataPage = {
   table: DataTableReport;

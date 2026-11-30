@@ -83,6 +83,8 @@ test('typed raw display, Unicode and business datetime survive reload; more than
   table.columns.push(
     { name: 'EXACT', type: 'DECIMAL', size: 31, scale: 20, nullable: false },
     { name: 'BUSINESS_TIME', type: 'TIMESTAMP', size: 29, scale: 9, nullable: false },
+    { name: 'TEXT_LOB', type: 'CLOB', size: 1000, scale: 0, nullable: true },
+    { name: 'BINARY_LOB', type: 'BLOB', size: 100, scale: 0, nullable: true },
   );
   table.rows = Array.from({ length: 1001 }, (_, i) => [
     String(i + 1).padStart(5, '0'),
@@ -92,7 +94,19 @@ test('typed raw display, Unicode and business datetime survive reload; more than
     i === 1000 ? '最終e\u0301\u{2000b}\u{1f642}\r\n次行' : null,
     '-0.00000000000000000000',
     '2024-03-10 02:30:00.123456789',
+    i === 1000 ? 'CLOB 宝物' : null,
+    i === 1000 ? 'AP8=' : null,
   ]);
+  data.assets = [
+    {
+      path: 'legacy/asset.bin',
+      name: 'asset.bin',
+      kind: 'attachment',
+      mime: 'application/octet-stream',
+      metadata: {},
+      base64: 'AP8=',
+    },
+  ];
   const bytes = Buffer.from(JSON.stringify(data));
   await page.goto('/#/projects/' + project.id + '/migration');
   await page.getByRole('button', { name: '業務データ', exact: true }).click();
@@ -125,6 +139,9 @@ test('typed raw display, Unicode and business datetime survive reload; more than
   await page.getByLabel('業務データを検索').fill('最終');
   await expect(region.getByRole('cell', { name: '01001', exact: true })).toBeVisible();
   await page.getByText('移行結果・元のデータを確認', { exact: true }).click();
+  await expect(page.getByRole('list', { name: '移行した添付ファイル' })).toContainText(
+    'legacy/asset.bin（2 バイト）',
+  );
   const download = page.waitForEvent('download');
   await page.getByRole('link', { name: '移行用JSONをダウンロード' }).click();
   expect(await readFile((await (await download).path())!)).toEqual(bytes);

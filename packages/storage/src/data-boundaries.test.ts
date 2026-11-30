@@ -121,6 +121,7 @@ test('every lossless type survives SQLite, fresh process/timezone and original f
     CHAR: text.padEnd(300),
     VARCHAR: text,
     'LONG VARCHAR': text,
+    CLOB: text,
     SMALLINT: '-32768',
     INTEGER: '2147483647',
     BIGINT: '-9223372036854775808',
@@ -315,7 +316,6 @@ test('unsupported physical/opaque types remain explicit even for NULL; NULL, emp
     'DATETIME',
     'BINARY',
     'VARBINARY',
-    'CLOB',
     'BYTEA',
     'TIME WITH TIME ZONE',
     'UNKNOWN',
@@ -330,6 +330,8 @@ test('unsupported physical/opaque types remain explicit even for NULL; NULL, emp
     expect(() => sqlValue({ ...c, nullable: false }, null)).toThrow('NULL');
   }
   expect(sqlValue(column('VARCHAR'), '')).toBe('');
+  expect(sqlValue(column('CLOB'), '')).toBe('');
+  expect(() => sqlValue(column('CLOB', 1), 'ab')).toThrow('型・桁数');
   expect(sqlValue(column('VARCHAR FOR BIT DATA'), '')).toEqual(Buffer.alloc(0));
   expect(sqlValue(column('BLOB', 0), '')).toEqual(Buffer.alloc(0));
   expect(sqlValue(column('BLOB', 0), 'AP8=')).toEqual(Buffer.from([0, 255]));

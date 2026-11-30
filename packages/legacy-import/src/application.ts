@@ -177,7 +177,13 @@ export function applicationFromLegacy(
           child(tree, 'MaintenanceLog').map((node): MaintenanceLog => ({
             id: node.id, // source node identity; native ID may be missing or duplicated
             sortKey: node.attributes.SortKey ?? '',
-            headder: node.attributes.Headder ?? '',
+            headder:
+              document.kind === 'runtime'
+                ? (node.attributes.Header ?? node.attributes.Headder ?? '')
+                : (node.attributes.Headder ?? ''),
+            ...(document.kind === 'runtime' && Object.hasOwn(node.attributes, 'Header')
+              ? { headingAttribute: 'Header' as const }
+              : {}),
             description: decodeLegacyEol(node.attributes.Descriptions ?? ''),
             attributes: node.attributes,
           })),

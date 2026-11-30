@@ -43,9 +43,25 @@ public final class ExportXteaData {
   }
   static String cell(ResultSet result, ResultSetMetaData meta, int index) throws Exception {
     switch(meta.getColumnType(index)) {
-      case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY: case Types.BLOB:
+      case Types.BINARY: case Types.VARBINARY: case Types.LONGVARBINARY:
         byte[] bytes = result.getBytes(index);
         return bytes == null ? null : Base64.getEncoder().encodeToString(bytes);
+      case Types.BLOB:
+        Blob blob = result.getBlob(index);
+        if (blob == null) return null;
+        try {
+          long length = blob.length();
+          if (length > 750000) throw new IllegalArgumentException("BLOB exceeds transfer cell limit");
+          return length == 0 ? "" : Base64.getEncoder().encodeToString(blob.getBytes(1, (int)length));
+        } finally { blob.free(); }
+      case Types.CLOB:
+        Clob clob = result.getClob(index);
+        if (clob == null) return null;
+        try {
+          long length = clob.length();
+          if (length > 1000000) throw new IllegalArgumentException("CLOB exceeds transfer cell limit");
+          return length == 0 ? "" : clob.getSubString(1, (int)length);
+        } finally { clob.free(); }
       case Types.DECIMAL: case Types.NUMERIC:
         java.math.BigDecimal decimal = result.getBigDecimal(index);
         return decimal == null ? null : decimal.toPlainString();

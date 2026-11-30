@@ -14,6 +14,8 @@ import {
 } from './application-table-operator';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
+import { serviceFunction } from './xf000-service';
+export { serviceFunction } from './xf000-service';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
@@ -601,6 +603,96 @@ export class ProjectStore {
       closeDatabase(db);
     }
   }
+  /** Fresh non-retained session. The server owns exposure and rechecks its grant before commit. */
+  async invokeXf000Service(
+    id: string,
+    expected: { revision: number; documentId: string; functions: ReadonlySet<string> },
+    functionId: string,
+    parameters: import('@xtea/model').ScriptParameters,
+    owner: string,
+    authorize: () => void,
+  ) {
+    const guard = () => {
+      this.assertAcceptingWork();
+      authorize();
+    };
+    guard();
+    if (this.projectBusy(id))
+      throw new StorageError('このプロジェクトは処理の実行・入力待ちです。', 409);
+    this.get(id);
+    const db = this.openProjectDatabase(id);
+    try {
+      const { revision, document } = activeApplication(db);
+      if (revision !== expected.revision || document.id !== expected.documentId)
+        throw new StorageError('実行定義が変更されました。Webサービスを再設定してください。', 409);
+      if (
+        !expected.functions.has(functionId) ||
+        !document.functions.some((fn) => fn.id === functionId && serviceFunction(fn))
+      )
+        throw new StorageError('公開された機能が見つかりません。', 404);
+      const session = newRuntimeSession(db, document, revision);
+      // The first engine authorization occurs under BEGIN IMMEDIATE. Close
+      // the inter-process race with publish between the initial read and BEGIN.
+      let checked = false;
+      let listingsInvalidated = false;
+      const authorizeTurn = (phase: string) => {
+        guard();
+        if (!checked) {
+          const current = activeApplication(db);
+          if (current.revision !== revision || current.document.id !== document.id)
+            throw new StorageError('実行定義が変更されました。', 409);
+          checked = true;
+        }
+        if (phase === 'commit' && !listingsInvalidated) {
+          this.invalidateListingCache(id);
+          listingsInvalidated = true;
+        }
+      };
+      session.user = { ID: owner };
+      session.principalRole = 'owner';
+      const execution = new ScriptExecution(
+        db,
+        document,
+        session,
+        functionId,
+        parameters,
+        () => {},
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        authorizeTurn,
+        undefined,
+        undefined,
+        { functions: expected.functions },
+      );
+      this.runningProjects.add(id);
+      let completion: Promise<ExecutionState> | undefined;
+      try {
+        completion = execution.start();
+        this.serviceTurns.add(completion);
+        const state = await completion;
+        if (state.status !== 'completed' || typeof state.result?.RESULT !== 'string') {
+          guard();
+          throw new StorageError(state.error ?? 'XF000の呼び出しに失敗しました。', 422);
+        }
+        return { RESULT: state.result.RESULT };
+      } finally {
+        if (completion) this.serviceTurns.delete(completion);
+        this.runningProjects.delete(id);
+      }
+    } finally {
+      closeDatabase(db);
+    }
+  }
+  private readonly serviceTurns = new Set<Promise<ExecutionState>>();
+
   /** Server-internal preparation for a freshly authenticated scope. This method
    * does not authorize callers or expose a runtime DTO. */
   authorizationPreparation(id: string, user: string, menuGrant: unknown) {
@@ -2992,6 +3084,7 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const project of new Set([...this.listingCache.values()].map((entry) => entry.project)))
       try {
         this.invalidateListingCache(project);
@@ -3018,6 +3111,7 @@ export class ProjectStore {
         'サーバーを終了するため処理を中止しました。',
         'shutdown',
       ),
+      serviceTurns,
     ]);
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],

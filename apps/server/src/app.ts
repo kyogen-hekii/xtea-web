@@ -40,6 +40,7 @@ import {
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
+import { xf000ServiceRoutes } from './xf000-service';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
@@ -1102,6 +1103,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
   app.route('/', recovery);
   app.route('/', projectUserRoutes(store, ownerSessions));
   app.route('/', hostAccessRoutes(store, ownerSessions));
+  app.route('/', xf000ServiceRoutes(store, ownerSessions));
   app.route('/', sqlCompatibilityContextRoutes(store, ownerSessions));
   app.route('/', hostFeedbackRoutes(store));
   app.route('/', runtimePresentationRoutes(runtimePresentation));

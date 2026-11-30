@@ -1,5 +1,5 @@
 import { SaxesParser } from 'saxes';
-import type { XmlNode } from '@xtea/model';
+import type { XmlMisc, XmlNode } from '@xtea/model';
 
 export class LegacyImportError extends Error {}
 /** Typed quota provenance; import callers still receive the same base error/message. */
@@ -36,11 +36,20 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
       encoding = labels[declared]!;
     }
   }
+  let text: string;
   try {
-    return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), encoding };
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
   } catch {
     throw new LegacyImportError('文字コードを読み取れません。UTF-8で保存して取り込んでください。');
   }
+  const label = /^<\?xml\s+[^?]*\bencoding\s*=\s*["']([^"']+)["']/i.exec(text)?.[1]?.toLowerCase();
+  const utf8Bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (
+    (utf8Bom && encoding !== 'utf-8') ||
+    (encoding.startsWith('utf-16') && label && label !== 'utf-16' && label !== encoding)
+  )
+    throw new LegacyImportError('XML宣言と実際の文字コードが一致しません。');
+  return { text, encoding };
 }
 
 export function parseXml(text: string, expectedRoot: string | null = 'System'): XmlNode {
@@ -48,6 +57,8 @@ export function parseXml(text: string, expectedRoot: string | null = 'System'): 
   const stack: XmlNode[] = [];
   const siblingCounts = new Map<string, Map<string, number>>();
   let root: XmlNode | undefined;
+  const beforeRoot: XmlMisc[] = [];
+  const afterRoot: XmlMisc[] = [];
   let nodes = 0;
   parser.on('doctype', () => {
     throw new LegacyImportError('DOCTYPEを含むXMLには対応していません。');
@@ -85,9 +96,15 @@ export function parseXml(text: string, expectedRoot: string | null = 'System'): 
     }
   };
   parser.on('text', textHandler);
-  parser.on('cdata', textHandler);
-  parser.on('comment', (comment) => stack.at(-1)?.content?.push({ comment }));
-  parser.on('processinginstruction', (instruction) => stack.at(-1)?.content?.push({ instruction }));
+  parser.on('cdata', (cdata) => {
+    const node = stack.at(-1)!;
+    node.text += cdata;
+    node.content!.push({ cdata });
+  });
+  const misc = (part: XmlMisc) =>
+    (stack.at(-1)?.content ?? (root ? afterRoot : beforeRoot)).push(part);
+  parser.on('comment', (comment) => misc({ comment }));
+  parser.on('processinginstruction', (instruction) => misc({ instruction }));
   parser.on('closetag', () => {
     stack.pop();
   });
@@ -106,5 +123,7 @@ export function parseXml(text: string, expectedRoot: string | null = 'System'): 
         ? 'X-TEAのSystem要素が見つかりません。'
         : 'XMLのルート要素が見つかりません。',
     );
+  if (beforeRoot.length) root.beforeRoot = beforeRoot;
+  if (afterRoot.length) root.afterRoot = afterRoot;
   return root;
 }

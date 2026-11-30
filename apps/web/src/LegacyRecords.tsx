@@ -267,6 +267,15 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
               <p>この定義に対応する参照関係の検査はありません。</p>
             )}
             <p>取り込み日時：{new Date(report.importedAt).toLocaleString('ja-JP')}</p>
+            {!!report.assets?.length && (
+              <ul aria-label="移行した添付ファイル">
+                {report.assets.map(({ path, size, sha256 }) => (
+                  <li key={path}>
+                    {path}（{size} バイト） SHA-256: <code>{sha256}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="data-hash">
               データファイル SHA-256：<code>{report.fileSha256}</code>
             </p>
@@ -336,7 +345,7 @@ function DataImport({
         }}
       >
         <p className="form-intro">
-          定義に含まれるテーブルを取り込み、保存後にすべての値を照合します。
+          定義に含まれるテーブルとJSON内で指定した添付ファイルを取り込み、保存後に値を照合します。
         </p>
         {error && <Notice>{error}</Notice>}
         <label className="file-picker">

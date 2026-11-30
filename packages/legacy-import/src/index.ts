@@ -208,8 +208,14 @@ function projectDocument(
       }
     }
     const fields: LegacyDocument['functions'][number]['fields'] = [];
-    const walk = (node: XmlNode) => {
-      if (['Column', 'Filter', 'Field', 'BatchField', 'AddRowListColumn'].includes(node.name)) {
+    const walk = (node: XmlNode, parent: string) => {
+      const types =
+        parent === 'Function'
+          ? ['Column', 'Filter', 'Field', 'BatchField', 'AddRowListColumn', 'AddRowListFilter']
+          : parent === 'Tab'
+            ? ['TabField']
+            : ['Column', 'Filter'];
+      if (types.includes(node.name)) {
         fields.push({
           ...origin(node),
           kind: node.name,
@@ -217,16 +223,26 @@ function projectDocument(
           options: read(node, 'FieldOptions'),
         });
       }
-      if (node.name === 'Button' || node.name === 'AddRowListButton') {
-        const action = node.attributes.Action ?? '';
+      if (
+        (parent !== 'Tab' && node.name === 'Button') ||
+        (parent === 'Function' && node.name === 'AddRowListButton')
+      ) {
+        const action = read(node, 'Action');
         for (const match of action.matchAll(/(?:CALL|CALL_TO_ADD)\(([^),;]+)/g)) {
-          read(node, 'Action');
           calledFunctionIds.add(match[1]!.trim());
         }
       }
-      for (const child of node.children) walk(child);
+      if (
+        parent === 'Function' &&
+        ((node.name === 'Tab' && fn.attributes.Type === 'XF200') ||
+          (node.name === 'Detail' && ['XF300', 'XF390'].includes(fn.attributes.Type ?? '')))
+      ) {
+        read(node, 'Caption');
+        read(node, 'Order');
+        for (const child of node.children) walk(child, node.name);
+      }
     };
-    walk(fn);
+    if (!design) for (const child of fn.children) walk(child, 'Function');
     return {
       ...origin(fn),
       id: read(fn, 'ID'),
@@ -291,9 +307,24 @@ function projectDocument(
       if (text.trim())
         scripts.push({ ...origin(node), kind, name: key, ownerId: owner, event: '', text });
     }
-    for (const child of node.children) collectScripts(child, owner);
+    const scopes =
+      node === tree
+        ? ['Function', 'Table']
+        : ['Table', 'Detail'].includes(node.name)
+          ? ['Script']
+          : node.name === 'Function'
+            ? ['Script', 'Detail']
+            : [];
+    for (const child of node.children)
+      if (scopes.includes(child.name)) collectScripts(child, owner);
   };
   collectScripts(tree, 'System');
+  for (const log of children(tree, 'MaintenanceLog')) {
+    for (const key of ['ID', 'SortKey', 'Descriptions', design ? 'Headder' : 'Header'])
+      read(log, key);
+    // Some runtime producers retain the Modeler spelling.
+    if (!design && !Object.hasOwn(log.attributes, 'Header')) read(log, 'Headder');
+  }
   const systemName = read(tree, 'Name');
   const systemVersion = read(tree, 'Version');
   const sourceFormatVersion = read(tree, 'FormatVersion');

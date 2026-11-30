@@ -1016,9 +1016,18 @@ const escapeText = (text: string) =>
     .replaceAll('\r', '&#13;');
 const escapeAttribute = (text: string) =>
   escapeText(text).replaceAll('"', '&quot;').replaceAll('\n', '&#10;').replaceAll('\t', '&#9;');
+function serializeMisc(part: import('@xtea/model').XmlMisc) {
+  if ('comment' in part) return `<!--${part.comment}-->`;
+  const { target, body } = part.instruction;
+  return `<?${target}${body ? ' ' + body : ''}?>`;
+}
 function serialize(node: XmlNode): string {
   assertNativeXmlTree(node);
-  return serializeValidated(node);
+  return (
+    (node.beforeRoot ?? []).map((part) => serializeMisc(part) + '\n').join('') +
+    serializeValidated(node) +
+    (node.afterRoot ?? []).map((part) => '\n' + serializeMisc(part)).join('')
+  );
 }
 function serializeValidated(node: XmlNode): string {
   const attributes = Object.entries(node.attributes)
@@ -1034,8 +1043,8 @@ function serializeValidated(node: XmlNode): string {
             if (!child) throw new Error('Invalid native mixed-content reference');
             return serializeValidated(child);
           }
-          if ('comment' in part) return `<!--${part.comment}-->`;
-          return `<?${part.instruction.target} ${part.instruction.body}?>`;
+          if ('cdata' in part) return `<![CDATA[${part.cdata}]]>`;
+          return serializeMisc(part);
         })
         .join('')
     : escapeText(node.text) + node.children.map(serializeValidated).join('');

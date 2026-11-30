@@ -6044,6 +6044,21 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Non-secret same-origin pending hints scoped to the initiating authentication lifetime; no original code copied."
     },
+    "apps/server/src/xf000-service.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML"],
+      "change": "I06 authenticated publication and request routing; owner allowlist and JSON are Web policy."
+    },
+    "packages/storage/src/xf000-service.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML", "driver/help/Function000.HTML"],
+      "change": "I06 noninteractive XF000 transaction and result policy; no servlet or Java copied."
+    },
+    "apps/web/src/Xf000ServiceSettings.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/WebService.HTML"],
+      "change": "I06 owner-only publication settings for the Web host."
+    },
     "apps/web/src/HostAccess.tsx": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -8123,6 +8138,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/legacy-data-values.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/DataTypeTable.pdf"],
+      "change": "I03 typed comparison keys and Derby catalog type matching for validated SQLite migration."
     },
     "packages/storage/src/legacy-data.ts": {
       "classification": "ported",

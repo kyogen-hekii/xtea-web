@@ -122,10 +122,20 @@ function common(document: ModelDocument, root: XmlNode) {
       document.maintenanceLogs,
       (log) => (ids.has(log.id) ? log.id : undefined),
       (log, node) => {
+        const oldHeading =
+          !log.headingAttribute &&
+          ids.has(log.id) &&
+          Object.hasOwn(node.attributes, 'Header') &&
+          !Object.hasOwn(node.attributes, 'Headder');
+        const heading =
+          log.headingAttribute ??
+          (document.kind === 'runtime' && !ids.has(log.id) ? 'Header' : 'Headder');
         node.attributes = {
           ...node.attributes,
           ...log.attributes,
-          Headder: log.headder,
+          // Pre-I01 saves did not project runtime Header, so an empty typed
+          // heading cannot clear source metadata that was never editable.
+          ...(oldHeading && !log.headder ? {} : { [heading]: log.headder }),
           Descriptions: eol(log.description),
           SortKey: log.sortKey,
         };

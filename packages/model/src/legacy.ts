@@ -21,6 +21,7 @@ export const legacyImportInputSchema = z.object({
 export type LegacyImportInput = z.infer<typeof legacyImportInputSchema>;
 
 const originSchema = z.object({ nodeId: z.string(), path: z.string() });
+export type XmlMisc = { comment: string } | { instruction: { target: string; body: string } };
 export type XmlNode = {
   id: string;
   name: string;
@@ -29,12 +30,10 @@ export type XmlNode = {
   text: string;
   children: XmlNode[];
   /** Ordered mixed content; absent on documents imported before native export support. */
-  content?: (
-    | string
-    | { nodeId: string }
-    | { comment: string }
-    | { instruction: { target: string; body: string } }
-  )[];
+  content?: (string | { nodeId: string } | { cdata: string } | XmlMisc)[];
+  /** Root-only XML misc nodes; lexical whitespace is retained in the original asset. */
+  beforeRoot?: XmlMisc[];
+  afterRoot?: XmlMisc[];
 };
 const fieldSchema = originSchema.extend({
   id: z.string(),
