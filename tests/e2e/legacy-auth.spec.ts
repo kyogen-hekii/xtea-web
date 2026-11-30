@@ -175,8 +175,9 @@ for (const imported of [false, true]) {
         expect((await context.request.get(base + path)).status(), path).toBe(403);
       await reloadSettled(page);
       await users.getByRole('button', { name: '利用者を管理', exact: true }).click();
-      await expect(users.getByRole('list', { name: '利用者一覧' })).toContainText('alice');
-      await users.getByRole('button', { name: '編集', exact: true }).click();
+      const userList = users.getByRole('list', { name: '利用者一覧' });
+      await expect(userList).toContainText('alice');
+      await userList.getByRole('button', { name: '編集: alice', exact: true }).click();
       const reset = users.getByRole('form', { name: 'パスワード再設定' });
       await reset.getByLabel('新しいパスワード', { exact: true }).fill('owner reset');
       await reset.getByLabel('新しいパスワード（確認）').fill('owner reset');
