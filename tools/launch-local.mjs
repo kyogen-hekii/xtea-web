@@ -25,7 +25,11 @@ function canonical(path) {
 
 export function separateRoots(install, data) {
   const paths = [canonical(install), canonical(data)];
-  const [a, b] = paths.map((path) => (process.platform === 'win32' ? path.toLowerCase() : path));
+  // Refuse case-only aliases on macOS as well as Windows. APFS is usually
+  // case-insensitive, including for paths whose final components do not exist yet.
+  const [a, b] = paths.map((path) =>
+    ['win32', 'darwin'].includes(process.platform) ? path.normalize('NFC').toLowerCase() : path,
+  );
   if (
     a === b ||
     a.startsWith(b.endsWith(sep) ? b : b + sep) ||
@@ -94,7 +98,7 @@ export function serverEnvironment(data, port) {
   return { ...env, XTEA_DATA_DIR: data, XTEA_PORT: port, XTEA_HOST: '127.0.0.1' };
 }
 
-export async function launch(root, args, candidate) {
+export async function launch(root, args, candidate, allowActive = false) {
   assertNode();
   const [action, dataRoot, port = '4317', ...rest] = args;
   if (!['start', 'owner-setup', 'owner-recover'].includes(action) || !dataRoot || rest.length)
@@ -107,7 +111,8 @@ export async function launch(root, args, candidate) {
     const active = readFileSync(join(install, 'active.txt'), 'utf8').trim();
     const release = releaseDirectory(install, candidate ?? active);
     if (candidate) {
-      if (active === candidate) throw new Error('The rehearsal release is already active.');
+      if (active === candidate && !allowActive)
+        throw new Error('The rehearsal release is already active.');
       const marker = lstatSync(join(release, 'LOCAL-INSTALL.json'));
       if (!marker.isFile() || marker.isSymbolicLink())
         throw new Error('Not a completed local install.');

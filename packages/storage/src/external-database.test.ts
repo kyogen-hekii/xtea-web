@@ -916,6 +916,99 @@ test('O02 creates simple unique secondary keys; existing layouts must match with
   }
 });
 
+test('O02 replaces an existing managed SK through confirmed apply; failure and stale catalog keep the old revision', () => {
+  const f = setup();
+  try {
+    f.lookup.keys.push({ type: 'SK', fields: ['LABEL'] });
+    const target = () => externalTarget(f.db, f.doc, f.lookup)!;
+    const nameFrom = (sql: string) => /CONSTRAINT "(xtea_sk_[a-f0-9]+)" UNIQUE/.exec(sql)![1]!;
+    const oldName = nameFrom(inspectExternalSchema(target()).statements[0]!);
+    const old = {
+      name: oldName,
+      fields: '["LABEL"]',
+      supported: true,
+      plain_constraint: true,
+      identity: '1',
+    };
+    f.fixtures.uniqueIndexes = [old];
+    saveApplication(f.db, f.draft, 0, f.draft);
+    applyApplication(f.db, f.draft, 1, f.doc.id, f.path);
+    const prior = structuredClone(f.lookup);
+    f.lookup.keys[1]!.fields = ['REGION', 'LABEL'];
+    expect(inspectExternalSchema(target(), prior).errors.join()).toContain('物理副キー');
+    f.lookup.attributes.WebExternalAlter = 'true';
+    f.fixtures.uniqueIndexes = [{ ...old, name: 'legacy_user_constraint' }];
+    expect(inspectExternalSchema(target(), prior).errors.join()).toContain('管理外');
+    f.fixtures.uniqueIndexes = [old];
+    const statements = inspectExternalSchema(target(), prior).statements;
+    const replacement = {
+      ...old,
+      name: nameFrom(statements[0]!),
+      fields: '["region code","LABEL"]',
+      identity: '2',
+    };
+    expect(statements).toEqual([
+      `ALTER TABLE ONLY "Lookup Data"."Region Codes" ADD CONSTRAINT "${replacement.name}" UNIQUE ("region code", "LABEL")`,
+      `ALTER TABLE ONLY "Lookup Data"."Region Codes" DROP CONSTRAINT "${oldName}" RESTRICT`,
+    ]);
+    saveApplication(f.db, f.draft, 1, f.draft);
+    const plan = () => planApplication(f.db, f.doc, f.draft);
+    expect(plan().find(({ table }) => table === f.lookup.id)).toMatchObject({
+      action: 'alter',
+      destructive: true,
+      errors: [],
+    });
+    const token = () =>
+      externalPublicationToken(f.db, f.doc, applicationPlanToken(f.db, 2, f.doc.id), plan());
+    const apply = (planToken: string, confirmDestructive = true) =>
+      applyApplication(f.db, f.draft, 2, f.doc.id, f.path, { planToken, confirmDestructive });
+    expect(() => apply(token(), false)).toThrow(/承認/);
+    const stale = token();
+    f.fixtures.uniqueIndexes = [{ ...old, identity: '3' }];
+    expect(() => apply(stale)).toThrow(/差分確認後/);
+    f.fixtures.uniqueIndexes = [old];
+    let pending: ExternalRow[] | undefined;
+    let dependent = true;
+    const ordered: string[] = [];
+    bindExternalAdapter(f.db, {
+      query(connection, sql, params, tx) {
+        if (sql.includes('ACCESS EXCLUSIVE MODE')) ordered.push('lock');
+        if (sql.startsWith('SELECT pg_catalog.to_jsonb')) {
+          ordered.push('backup');
+          return { count: 1, rows: [{ row_json: '{"LABEL":"East"}' }] };
+        }
+        if (sql.includes('pg_catalog.pg_index') && tx && pending)
+          return { count: pending.length, rows: pending };
+        if (sql === statements[0]) {
+          expect(tx).toBeTruthy();
+          ordered.push('add');
+          pending = [old, replacement];
+        }
+        if (sql === statements[1]) {
+          expect(tx).toBeTruthy();
+          ordered.push('drop');
+          if (dependent) throw new Error('dependent foreign key');
+          pending = [replacement];
+        }
+        if (sql === 'ROLLBACK') pending = undefined;
+        if (sql.startsWith('COMMIT PREPARED') && pending) f.fixtures.uniqueIndexes = pending;
+        return f.adapter.query(connection, sql, params, tx);
+      },
+    });
+    expect(() => apply(token())).toThrow('dependent foreign key');
+    expect(ordered).toEqual(['lock', 'backup', 'add', 'drop']);
+    expect(applicationState(f.db, f.draft)).toMatchObject({ revision: 2, activeRevision: 1 });
+    expect(f.fixtures.uniqueIndexes).toEqual([old]);
+    expect(externalPublicationPending(f.db)).toBe(false);
+    dependent = false;
+    expect(apply(token()).activeRevision).toBe(2);
+    expect(f.fixtures.uniqueIndexes).toEqual([replacement]);
+    expect(f.fixtures.rows).toEqual([{ REGION: 'EA', LABEL: 'East' }]);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('E17 opts in to backed-up DROP COLUMN and VARCHAR widening, and refuses dependent columns', () => {
   const f = setup();
   try {

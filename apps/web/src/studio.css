@@ -1,6 +1,9 @@
 .studio-page {
   max-width: 1800px;
 }
+.modeler-import-scroll {
+  max-block-size: 14rem;
+}
 .project-operations {
   min-inline-size: 0;
   overflow-wrap: anywhere;

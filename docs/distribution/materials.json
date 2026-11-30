@@ -3053,7 +3053,13 @@
       "licenseMetadata": "BSD-2-Clause",
       "classification": "bundled",
       "review": "text evidence inventoried; not legal approval",
-      "notices": [{ "path": "docs/distribution/licenses/entities-0-LICENSE", "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164" }],
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/entities-0-LICENSE",
+          "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
+          "source": "node_modules/entities/LICENSE"
+        }
+      ],
       "obligations": "BSD-2-Clause: retain supplied copyright, conditions and disclaimer with source and binary distributions.",
       "treeSha256": "055a06193fe178c7488c384444d39ac7b91723661444c5688f47c9fa3eaea4b5"
     },
@@ -3487,7 +3493,13 @@
       "licenseMetadata": "MIT",
       "classification": "bundled",
       "review": "text evidence inventoried; not legal approval",
-      "notices": [{ "path": "docs/distribution/licenses/parse5-0-LICENSE", "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d" }],
+      "notices": [
+        {
+          "path": "docs/distribution/licenses/parse5-0-LICENSE",
+          "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
+          "source": "node_modules/parse5/LICENSE"
+        }
+      ],
       "obligations": "MIT: retain supplied copyright, permission notice and disclaimer in substantial copies.",
       "treeSha256": "840ea1aa4233e00bd1abffa698c80590d0978d45374006c13f8c3b33f2f69bd0"
     },
@@ -4507,7 +4519,7 @@
           "source": "node_modules/pg/LICENSE"
         }
       ],
-      "obligations": "Separate locked prerequisite of PostgreSQL adapter; do not ship its code in this profile.",
+      "obligations": "Separate locked prerequisite of the PostgreSQL adapter; not in the staged server or default local installer. If included in a future profile, retain Brian Carlson's MIT copyright, permission and disclaimer and complete the separate transitive notice audit.",
       "treeSha256": null
     },
     "node_modules/pg-cloudflare": {

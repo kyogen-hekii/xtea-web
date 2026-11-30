@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled } from './support/settle';
 
 const destination = `<System Name="Merge destination"><Subsystem ID="7" SortKey="stock" Name="Stock"/><Table ID="9" SortKey="CATALOG" Name="Old Catalog" SubsystemID="7"><TableField ID="5" Alias="code" Name="Local code"/></Table><Table ID="13" SortKey="LOCAL" Name="Local only"/></System>`;
 const source = `<System Name="Merge source"><Role ID="24" SortKey="OPS" Name="Ops crew"/><Task ID="29" SortKey="RUN" Name="Run orders" RoleID="24"/><SubjectArea ID="30" SortKey="WORK" Name="Work flow" BoundaryPosition="0,0" BoundarySize="700,400" BoundarySetting="1"><DataflowNode ID="31" Type="Process" TaskID="29" Position="0,0" SlideNumber="1"/></SubjectArea><Subsystem ID="80" SortKey="stock" Name="Source stock"/><Table ID="13" SortKey="CATALOG" Name="New Catalog" SubsystemID="80"><TableField ID="22" Alias="code" Name="Incoming code"/><TableField ID="5" Alias="details" Name="Incoming details"/><Script Name="Prepare" EventP="BR" EventR="BR()" Text="// retained design rule"/></Table><Table ID="9" SortKey="NOT_SELECTED" Name="Not selected"/></System>`;
@@ -51,19 +51,29 @@ test('M15 previews physical TXT columns and saves all additions or none', async 
 test('M36 shows the unknown source line before applying valid design-only DDL', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 390, height: 840 });
   const tables = await importDesign(page);
-  await page.getByRole('button', { name: 'SQLから設計定義を作成' }).click();
+  const opener = page.getByRole('button', { name: 'SQLから設計定義を作成' });
+  await opener.click();
   const dialog = page.getByRole('dialog', { name: 'SQLから設計定義を作成' });
   await dialog.getByLabel('取り込み先').selectOption('7');
   const text = dialog.getByRole('textbox', { name: 'CREATE TABLE SQL' });
   await text.fill('CREATE TABLE Report (\n id MYSTERY\n);');
-  await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
-  await expect(dialog.getByRole('region', { name: '取り込み結果' })).toContainText('2 行: エラー');
+  const preview = dialog.getByRole('button', { name: '取り込みプレビュー' });
+  await focusOn(preview);
+  await pressFocused(page, 'Enter');
+  const result = dialog.getByRole('region', { name: '取り込み結果' });
+  await expect(result).toContainText('2 行: エラー');
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(/取り込み結果: \d+ 件/);
+  await expect(preview).toBeFocused();
+  await pressFocused(page, 'Tab');
+  await expect(result).toBeFocused();
   await text.fill(
     'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40 CHAR), RecordCreateDTTM TIMESTAMP(6)); CREATE TABLE Line (pid INTEGER, payload CHAR(8) FOR BIT DATA); ALTER TABLE Line ADD CONSTRAINT FK_Report FOREIGN KEY(pid) REFERENCES Report ON DELETE CASCADE;',
   );
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await dialog.getByRole('button', { name: '設計に反映' }).click();
+  await expect(opener).toBeFocused();
   await saveAndReload(page);
   await expect(tables).toContainText('Report');
   await expect(tables).toContainText('Line');

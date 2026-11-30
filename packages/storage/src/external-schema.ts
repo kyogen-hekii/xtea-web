@@ -132,12 +132,16 @@ export function inspectExternalSchema(
         target,
         `SELECT idx.relname AS name,
       CAST(pg_catalog.json_agg(a.attname ORDER BY x.position) AS text) AS fields,
+      i.indexrelid::text AS identity,
+      (k.oid IS NOT NULL AND NOT k.condeferrable AND k.convalidated
+        AND k.conname=idx.relname AND i.indnatts=i.indnkeyatts) AS plain_constraint,
       (i.indisvalid AND i.indisready AND i.indimmediate AND i.indpred IS NULL
         AND i.indexprs IS NULL AND NOT COALESCE((pg_catalog.to_jsonb(i)->>'indnullsnotdistinct')::boolean, false)
         AND pg_catalog.bool_and(COALESCE(o.opcdefault AND am.amname='btree'
           AND i.indcollation[(x.position-1)::integer]=a.attcollation, false))) AS supported
     FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
     JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid
+    LEFT JOIN pg_catalog.pg_constraint k ON k.conindid=i.indexrelid AND k.conrelid=c.oid AND k.contype='u'
     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     CROSS JOIN LATERAL pg_catalog.unnest(i.indkey) WITH ORDINALITY AS x(attnum, position)
     LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=x.attnum
@@ -145,7 +149,8 @@ export function inspectExternalSchema(
     LEFT JOIN pg_catalog.pg_am am ON am.oid=o.opcmethod
     WHERE n.nspname=$1 AND c.relname=$2 AND i.indisunique AND NOT i.indisprimary
       AND x.position<=i.indnkeyatts
-    GROUP BY i.indexrelid, idx.relname, i.indisvalid, i.indisready, i.indimmediate,
+    GROUP BY i.indexrelid, idx.relname, k.oid, i.indnatts, i.indnkeyatts,
+      i.indisvalid, i.indisready, i.indimmediate,
       (i.indpred IS NULL), (i.indexprs IS NULL), (pg_catalog.to_jsonb(i)->>'indnullsnotdistinct')
     ORDER BY idx.relname`,
         schemaParams,
@@ -200,8 +205,28 @@ export function inspectExternalSchema(
     ids.length > 0 &&
     new Set(ids).size === ids.length &&
     ids.every((id) => fields.some((field) => field.id === id));
-  if (!secondary.every(validKey))
-    plan.errors.push('PostgreSQLの副キーは重複しない物理項目で指定してください。');
+  const secondaryShapes = (definition: ModelTable) =>
+    definition.keys
+      .filter(({ type }) => type === 'SK')
+      .map(({ fields: ids }) =>
+        JSON.stringify(ids.map((id) => physicalId(definition.fields.find((f) => f.id === id)!))),
+      )
+      .sort();
+  const declared = secondary.every(validKey) ? secondaryShapes(table) : undefined;
+  if (!declared || new Set(declared).size !== declared.length)
+    plan.errors.push('PostgreSQLの副キーは重複しない物理項目の組で指定してください。');
+  const constraintName = (shape: string) =>
+    'xtea_sk_' +
+    createHash('sha256')
+      .update(JSON.stringify([target.from, shape]))
+      .digest('hex')
+      .slice(0, 40);
+  const constraint = (shape: string) =>
+    'CONSTRAINT ' +
+    pgIdentifier(constraintName(shape)) +
+    ' UNIQUE (' +
+    (JSON.parse(shape) as string[]).map(pgIdentifier).join(', ') +
+    ')';
   const keyColumns = (key: string[]) => key.map((id) => pgColumn(table, id)).join(', ');
   for (const [index, field] of fields.entries()) {
     pgIdentifier(physicalId(field));
@@ -222,7 +247,7 @@ export function inspectExternalSchema(
         `CREATE TABLE ${target.from} (${[
           ...fields.map(declaration),
           'PRIMARY KEY (' + keyColumns(pk) + ')',
-          ...secondary.map(({ fields }) => 'UNIQUE (' + keyColumns(fields) + ')'),
+          ...declared!.map(constraint),
         ].join(', ')})`,
       );
     else if (!connection.writable) plan.errors.push('読取専用の接続にはテーブルを作成できません。');
@@ -232,20 +257,6 @@ export function inspectExternalSchema(
   const physicalKeys = pk.map((id) => physicalId(fields.find((field) => field.id === id)!));
   if (JSON.stringify(keys) !== JSON.stringify(physicalKeys))
     plan.errors.push('物理主キーの項目または順序が定義と異なります。');
-  if (secondary.every(validKey)) {
-    const declared = secondary
-      .map(({ fields: ids }) =>
-        JSON.stringify(ids.map((id) => physicalId(fields.find((field) => field.id === id)!))),
-      )
-      .sort();
-    const actual = uniqueIndexes.map(({ fields, supported }) =>
-      supported === true && typeof fields === 'string' ? JSON.stringify(JSON.parse(fields)) : null,
-    );
-    if (JSON.stringify(declared) !== JSON.stringify(actual.sort()))
-      plan.errors.push(
-        'PostgreSQLの物理副キーが定義と異なります。既存表の副キー追加・変更・削除、部分・式・遅延一意索引は未対応です。',
-      );
-  }
   const managed =
     previous &&
     previous.attributes.DB === table.attributes.DB &&
@@ -348,6 +359,48 @@ export function inspectExternalSchema(
     }
     if (column.identity || column.generated || column.has_default)
       plan.errors.push(field.id + ': 生成列および物理既定式は未対応です。');
+  }
+  if (declared && !plan.errors.length) {
+    const actual = uniqueIndexes.map(({ fields, supported }) =>
+      supported === true && typeof fields === 'string' ? JSON.stringify(JSON.parse(fields)) : null,
+    );
+    const snapshot = JSON.stringify([...actual].sort());
+    if (JSON.stringify(declared) !== snapshot) {
+      const prior = managed && secondaryShapes(managed);
+      const removed = prior?.filter((shape) => !declared.includes(shape)) ?? [];
+      const removable = removed.every((shape) =>
+        uniqueIndexes.some(
+          (index, i) =>
+            actual[i] === shape &&
+            index.name === constraintName(shape) &&
+            index.plain_constraint === true,
+        ),
+      );
+      if (
+        !mayAlter ||
+        !prior ||
+        JSON.stringify(prior) !== snapshot ||
+        !removable ||
+        plan.statements.length
+      ) {
+        plan.errors.push(
+          'PostgreSQLの物理副キーが定義と異なります。物理変更の承認、変更前の副キーとの一致、他の物理変更なしが必要です。管理外の副キーは削除できません。',
+        );
+      } else {
+        const added = declared.filter((shape) => !prior.includes(shape));
+        const prefix = `ALTER TABLE ONLY ${target.from}`;
+        // Add the replacement first. PostgreSQL rechecks uniqueness and RESTRICT
+        // refuses dependencies on a removed key. All statements share one transaction.
+        plan.statements.push(
+          ...added.map((shape) => `${prefix} ADD ${constraint(shape)}`),
+          ...removed.map(
+            (shape) => `${prefix} DROP CONSTRAINT ${pgIdentifier(constraintName(shape))} RESTRICT`,
+          ),
+        );
+        plan.differences.push('副キー変更: ' + prior.join(', ') + ' → ' + declared.join(', '));
+        plan.destructive = true;
+      }
+    }
   }
   return plan;
 }

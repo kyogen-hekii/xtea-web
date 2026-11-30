@@ -84,7 +84,7 @@ export function ApplicationMigrationOptions({
                 changeTableAttributes(attributes);
               }}
             />
-            PostgreSQLの既存物理列の変更・削除を差分に含める
+            PostgreSQLの既存物理列・副キーの変更を差分に含める
           </label>
         )}
       <label>

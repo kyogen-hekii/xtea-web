@@ -9,7 +9,7 @@ import {
   type modelerMergeOptions,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
-import { Modal } from './components';
+import { LiveStatus, Modal, ScrollRegion } from './components';
 import { encodeFile } from './ImportProject';
 
 export const modelerImportTitles = {
@@ -198,6 +198,8 @@ export function ModelerImport({
     );
   }
   const needsParent = mode === 'sql' || ['field', 'Task'].includes(kind);
+  const previewUnavailable =
+    locked || (mode === 'merge' ? !chosen.length : !text.trim() || (needsParent && !parent));
   return (
     <Modal title={modelerImportTitles[mode]} onClose={onClose} width={720}>
       <p>プレビューを確認して編集中の設計に反映します。プロジェクトへの保存は別操作です。</p>
@@ -355,7 +357,7 @@ export function ModelerImport({
                 </ul>
               </details>
             )}
-            <div style={{ maxHeight: '14rem', overflow: 'auto' }}>
+            <ScrollRegion label="選択可能な設計要素" className="modeler-import-scroll">
               {source.options.map((option) => (
                 <label key={optionId(option)}>
                   <input
@@ -374,14 +376,33 @@ export function ModelerImport({
                   {'group' in option && option.group && ` [${option.group}]`}
                 </label>
               ))}
-            </div>
+            </ScrollRegion>
           </>
         )}
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      {waiting && <p role="status">取り込み内容を確認中…</p>}
+      <LiveStatus
+        message={
+          waiting
+            ? '取り込み内容を確認中…'
+            : view
+              ? `取り込み結果: ${view.result.log.length} 件。`
+              : source
+                ? `選択可能な設計要素: ${source.options.length} 件。`
+                : ''
+        }
+      />
+      <button
+        className="button secondary"
+        onClick={() => {
+          if (!previewUnavailable) preview();
+        }}
+        aria-disabled={previewUnavailable}
+      >
+        取り込みプレビュー
+      </button>
       {view && (
-        <section aria-label="取り込み結果" style={{ maxHeight: '12rem', overflow: 'auto' }}>
+        <ScrollRegion label="取り込み結果" className="modeler-import-scroll">
           <ul>
             {view.result.log.map((item, index) => (
               <li key={index}>
@@ -400,20 +421,11 @@ export function ModelerImport({
           {view.base !== document && (
             <p role="alert">設計が変更されました。再度プレビューしてください。</p>
           )}
-        </section>
+        </ScrollRegion>
       )}
       <div className="studio-toolbar">
         <button className="button secondary" onClick={onClose}>
           取り込みを取消
-        </button>
-        <button
-          className="button secondary"
-          onClick={preview}
-          disabled={
-            locked || (mode === 'merge' ? !chosen.length : !text.trim() || (needsParent && !parent))
-          }
-        >
-          取り込みプレビュー
         </button>
         <button
           className="button primary"

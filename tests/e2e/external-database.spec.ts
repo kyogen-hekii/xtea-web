@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { newDocument, newField, newFunction, newTable } from '@xtea/model';
 import { expect, test } from './support/owner-test';
 import { e2eDataRoot } from './support/data-root';
-import { settled } from './support/settle';
+import { pressFocused, settled } from './support/settle';
 
 test('owner sees distinct dialect/binding states and an unassigned publish error without exposing server credentials', async ({
   page,
@@ -68,7 +68,7 @@ test('owner sees distinct dialect/binding states and an unassigned publish error
   }
 });
 
-test('an unsupported PostgreSQL secondary-key change blocks Apply but keeps the saved draft', async ({
+test('PostgreSQL secondary-key Apply preserves refusal and requires confirmed fresh plans for managed changes', async ({
   page,
 }) => {
   const { project } = await (
@@ -92,7 +92,9 @@ test('an unsupported PostgreSQL secondary-key change blocks Apply but keeps the 
     data: { revision: 0, definition: { formatVersion: 2, documents: [doc], mappings: [] } },
   });
   expect(saved.ok(), await saved.text()).toBe(true);
-  // Stub only the catalog-derived plan DTO; storage tests exercise the planner itself.
+  // Unit coverage exercises real local publication with an adapter fake. Here we
+  // isolate the browser contract and stale-token response without a live PG host.
+  let managed = false;
   await page.route('**' + path + '/application/plan/CatalogKeys', (route) =>
     route.fulfill({
       json: {
@@ -106,11 +108,14 @@ test('an unsupported PostgreSQL secondary-key change blocks Apply but keeps the 
           {
             table: table.id,
             name: table.name,
-            action: 'reuse',
+            action: managed ? 'alter' : 'reuse',
             additions: [],
-            differences: ['PostgreSQL: Contact directory'],
-            errors: ['PostgreSQLの物理副キーが定義と異なります。'],
-            destructive: false,
+            differences: [
+              'PostgreSQL: Contact directory',
+              ...(managed ? ['副キー変更: EMAIL'] : []),
+            ],
+            errors: managed ? [] : ['PostgreSQLの物理副キーが定義と異なります。'],
+            destructive: managed,
           },
         ],
       },
@@ -127,6 +132,30 @@ test('an unsupported PostgreSQL secondary-key change blocks Apply but keeps the 
     type: 'SK',
     fields: ['EMAIL'],
   });
+  await pressFocused(page, 'Escape');
+  await expect(dialog).toBeHidden();
+  managed = true;
+  await page.route('**' + path + '/application/apply', (route) =>
+    route.fulfill({ status: 409, json: { error: '差分確認後にPostgreSQL構造が変更されました。' } }),
+  );
+  await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+  await expect(dialog).toContainText('副キー変更: EMAIL');
+  const apply = dialog.getByRole('button', { name: 'バックアップして適用' });
+  await expect(apply).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: '置換・除去と退避内容を確認しました' }).check();
+  const sent = page.waitForRequest(
+    (request) => request.url().endsWith('/application/apply') && request.method() === 'POST',
+  );
+  await apply.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    revision: 1,
+    documentId: doc.id,
+    confirmDestructive: true,
+    planToken: 'inspected',
+  });
+  await expect(dialog.getByRole('alert')).toContainText(
+    '差分確認後にPostgreSQL構造が変更されました。',
+  );
 });
 
 test('a PostgreSQL repair suggestion changes only the draft and requires a new preview', async ({

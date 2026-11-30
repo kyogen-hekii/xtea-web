@@ -92,9 +92,28 @@ Open “アプリを実行”, select the recorded XF200 entry function and “�
 
 Select the recorded report caller, supply the **newly entered key** using its defined prompt/parameters and run it. Use “PDFをダウンロード”; inspect the downloaded file in the Mac viewer and record filename/hash, `%PDF-` signature, page count, new key/title text, Japanese glyphs and images if present. Confirm there is no unexpected business-row change. Do not count an HTTP 200, old PDF or blank/missing-glyph page as output success. Missing assets/errors remain visible failures, not a reason to substitute an image/text placeholder.
 
-## 7. Local update rehearsal — pending a real Mac
+## 7. Local packaged install/update — pending a real Mac
 
-This is an attended developer-build procedure, **not** a Mac installer. While the old version is running, export and preview-verify a fresh whole-project backup for every test project. Retain the old checkout/build and record its revision. Stop it and confirm the exact PID exited. In a **separate** checkout of the target revision run the locked install and local build from step 1; do not rebuild the old checkout or replace its `dist`. Launch the candidate with `XTEA_DATA_DIR` pointing at a fresh trial root, set up a separate owner, and perform steps 2–6 against the candidate using the exported backup. Confirm health and expected revisions, rows, assets and PDF. If it fails, stop it, retain both roots/backup/logs, and restart the retained build against the old (untouched) root. Report success only if both the trial and recovery observations were made. Switching a binary alone is not a safe downgrade of data already opened by a newer version.
+Use `node tools/install-mac.mjs` on the same Mac and Node architecture that produced the fresh, verified build in step 1. `arm64` and `x64` select separate sharp/libvips trees; do not switch between Rosetta and native Node between build, install and launch. The installer copies the reviewed application stage and only the selected target runtime trees into a separate local release. `LOCAL-INSTALL.json` distinguishes reviewed tree hashes from hashes observed by this Mac during copy; the latter are **not** pre-reviewed payloads or license clearance. SQLite, QuickJS and sharp are smoke-tested before selection. No `.pkg`/`.dmg`, signing/notarization, Node bundling, Java, external DB or distribution is implied. Use a project that does not need PostgreSQL (`pg` is not copied).
+
+```sh
+cd "$APP"                         # original checkout, freshly built in step 1
+INSTALL="$TRIAL/local install"
+node tools/install-mac.mjs install "$INSTALL" "$SOURCE"
+node "$INSTALL/launch-local.mjs" start "$SOURCE" "$XTEA_PORT"
+```
+
+Stop the step 1 foreground/background source server first. Source owner setup was already done; use `launch-local.mjs owner-setup` only for a new root. Verify health and the baseline. Back up and preview-verify every project; record backup hashes and `PREVIOUS=$(tr -d '\n' < "$INSTALL/active.txt")`. Stop the server and record its exit. From a separately prepared **target checkout** (locked dependencies, fresh build, same target/Node architecture):
+
+```sh
+node tools/install-mac.mjs stage "$INSTALL" "$SOURCE"
+# Set CANDIDATE to the printed ID; use a root never opened by another version.
+CANDIDATE_ROOT="$TRIAL/candidate data"
+node tools/install-mac.mjs rehearse "$INSTALL" "$SOURCE" "$CANDIDATE" "$CANDIDATE_ROOT" owner-setup "$XTEA_PORT"
+node tools/install-mac.mjs rehearse "$INSTALL" "$SOURCE" "$CANDIDATE" "$CANDIDATE_ROOT" start "$XTEA_PORT"
+```
+
+Repeat steps 2–6 on the candidate, using its `rehearse ... start` command after each stop; Ctrl+C in the launcher terminal and wait for it to return. If rehearsal fails, stop and retain it without promoting. If it succeeds, confirm both processes have stopped, then `node tools/install-mac.mjs promote "$INSTALL" "$SOURCE" "$CANDIDATE" "$PREVIOUS" --backup-confirmed`. Verify the selected build with the normal launcher. If recovery is needed after promotion, run `recover "$INSTALL" "$SOURCE" "$PREVIOUS" <fresh-absolute-root> owner-setup` and again with `start`, prefixed by `node tools/install-mac.mjs`; restore the pre-update backups there. `rollback "$INSTALL" "$SOURCE" "$PREVIOUS" "$CANDIDATE"` reselects only program files. Do not reopen source data already used by a newer build in the older build; use the recovery root. See [Windows local install](O06-windows-local.md) for the common lock, recovery and verification contract. Record the release IDs and hashes, Mac runtime architecture/manifest, and all actual observations.
 
 ## Results (copy to dated record; every field intentionally unverified)
 

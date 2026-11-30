@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from './api';
-import { Modal } from './components';
+import { LiveStatus, Modal, ScrollRegion } from './components';
 import { paperSizes, pixelsPerMm, printMargin, type Paper } from './modeler-print-layout';
 import type { ContentPreview } from './project-content';
 import './modeler-print.css';
@@ -73,7 +73,7 @@ export function tiledHtmlPrint(
     const y = Math.floor(i / columns) * height;
     // Expand the inner frame vertically only as far as the slice requires. The
     // bounded mode refuses viewport-relative layouts in the UI before generating tiles.
-    return `<section aria-label="${i + 1} / ${count}" style="width:${width}px;height:${height}px"><iframe title="${i + 1} / ${count}" sandbox="allow-same-origin" srcdoc="${source}" scrolling="no" style="border:0;position:absolute;left:${-x}px;top:${-y}px;width:${viewport[0]}px;height:${content[1]}px;transform:scale(${scale});transform-origin:0 0"></iframe></section>`;
+    return `<section aria-label="${i + 1} / ${count}" style="width:${width}px;height:${height}px"><iframe title="${i + 1} / ${count}" tabindex="-1" sandbox="allow-same-origin" srcdoc="${source}" scrolling="no" style="border:0;position:absolute;left:${-x}px;top:${-y}px;width:${viewport[0]}px;height:${content[1]}px;transform:scale(${scale});transform-origin:0 0"></iframe></section>`;
   });
   return {
     count,
@@ -154,7 +154,12 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
       setBusy(false);
     }
   }
-  async function print() {
+  function restorePrintFocus(trigger: HTMLButtonElement, target: HTMLIFrameElement) {
+    const active = window.document.activeElement;
+    if (trigger.isConnected && (active === target || active === window.document.body))
+      trigger.focus({ preventScroll: true });
+  }
+  async function print(trigger: HTMLButtonElement) {
     const current = frame.current;
     const target = current?.contentDocument;
     const output = current?.contentWindow;
@@ -164,7 +169,10 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
     const style = target.createElement('style');
     const done = () => {
       style.remove();
-      if (frame.current === current) setBusy(false);
+      if (frame.current === current) {
+        setBusy(false);
+        restorePrintFocus(trigger, current);
+      }
     };
     try {
       await Promise.all([...target.images].map((image) => image.decode()));
@@ -274,35 +282,51 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
               改ページと最終レイアウトはブラウザーの印刷プレビューで確認できます。
             </p>
             {error && <p role="alert">{error}</p>}
-            <iframe
-              ref={frame}
-              title="HTML印刷対象"
-              sandbox="allow-same-origin allow-modals"
-              referrerPolicy="no-referrer"
-              srcDoc={html}
-              onLoad={() => setLoaded(true)}
-              style={{
-                width: viewportWidth === undefined ? '100%' : viewportWidth + 2,
-                boxSizing: 'border-box',
-                minHeight: 260,
-                border: '1px solid #999',
-              }}
+            <LiveStatus
+              message={
+                busy
+                  ? '印刷内容を準備しています…'
+                  : tiles
+                    ? `固定ページ: ${tiles.count} ページ（画面レイアウトの分割）`
+                    : loaded
+                      ? 'HTML印刷対象を読み込みました。'
+                      : ''
+              }
             />
+            <ScrollRegion label="HTML印刷プレビューのスクロール">
+              <iframe
+                ref={frame}
+                title="HTML印刷対象"
+                tabIndex={-1}
+                sandbox="allow-same-origin allow-modals"
+                referrerPolicy="no-referrer"
+                srcDoc={html}
+                onLoad={() => setLoaded(true)}
+                style={{
+                  width: viewportWidth === undefined ? '100%' : viewportWidth + 2,
+                  boxSizing: 'border-box',
+                  minHeight: 260,
+                  border: '1px solid #999',
+                }}
+              />
+            </ScrollRegion>
             {fixed ? (
               <>
                 <button
                   className="button secondary"
-                  disabled={!loaded || busy}
-                  onClick={() => void prepareTiles()}
+                  aria-disabled={!loaded || busy}
+                  onClick={() => {
+                    if (loaded && !busy) void prepareTiles();
+                  }}
                 >
                   固定ページを計算
                 </button>
                 {tiles && (
                   <>
-                    <p role="status">固定ページ: {tiles.count} ページ（画面レイアウトの分割）</p>
                     <iframe
                       ref={sheets}
                       title="固定ページのプレビュー"
+                      tabIndex={-1}
                       srcDoc={tiles.html}
                       sandbox="allow-same-origin allow-modals"
                       referrerPolicy="no-referrer"
@@ -312,7 +336,18 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
                     <button
                       className="button primary"
                       disabled={!tilesLoaded || busy}
-                      onClick={() => sheets.current?.contentWindow?.print()}
+                      onClick={(event) => {
+                        const target = sheets.current;
+                        const output = target?.contentWindow;
+                        if (!target || !output) return;
+                        const trigger = event.currentTarget;
+                        output.addEventListener(
+                          'afterprint',
+                          () => restorePrintFocus(trigger, target),
+                          { once: true },
+                        );
+                        output.print();
+                      }}
                     >
                       固定ページを印刷
                     </button>
@@ -322,8 +357,8 @@ export function ModelerHtmlPrint({ preview, file }: { preview?: ContentPreview; 
             ) : (
               <button
                 className="button primary"
-                disabled={!loaded || busy}
-                onClick={() => void print()}
+                aria-disabled={!loaded || busy}
+                onClick={(event) => void print(event.currentTarget)}
               >
                 HTMLを印刷
               </button>

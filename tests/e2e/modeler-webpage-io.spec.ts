@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled } from './support/settle';
 
 async function setup(page: Page) {
   await page.goto('/');
@@ -30,7 +30,12 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
   await page.getByRole('button', { name: 'HTMLの印刷設定' }).click();
   const dialog = page.getByRole('dialog', { name: 'HTMLの印刷' });
+  await expect(dialog.getByLabel('用紙')).toBeFocused();
   await dialog.getByLabel('用紙').selectOption('A3');
+  await expect(
+    dialog.getByRole('region', { name: 'HTML印刷プレビューのスクロール' }),
+  ).toHaveAttribute('tabindex', '0');
+  await expect(dialog.getByTitle('HTML印刷対象')).toHaveAttribute('tabindex', '-1');
   await dialog.getByLabel('縮尺 (%)').fill('120');
   await expect(dialog.locator('iframe')).toHaveAttribute(
     'sandbox',
@@ -53,6 +58,7 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   });
   await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
   await expect(printable.locator('body')).toHaveAttribute('data-printed', 'true');
+  await expect(dialog.getByRole('button', { name: 'HTMLを印刷' })).toBeFocused();
   await dialog.getByLabel('1ページに合わせる').check();
   await expect(dialog.getByLabel('縮尺 (%)')).toBeDisabled();
   await printable.locator('body').evaluate(() => {
@@ -69,12 +75,20 @@ test('project HTML has print settings and uses a scriptless print preview', asyn
   await expect(printable.locator('body')).toHaveAttribute('data-fit', 'true');
   await dialog.getByLabel('固定ページ分割').check();
   await dialog.getByLabel('用紙幅でHTMLをレイアウト').check();
-  await dialog.getByRole('button', { name: '固定ページを計算' }).click();
-  await expect(dialog.getByText(/固定ページ: [2-9] ページ/)).toBeVisible();
+  const calculate = dialog.getByRole('button', { name: '固定ページを計算' });
+  await focusOn(calculate);
+  await pressFocused(page, 'Enter');
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(/固定ページ: [2-9] ページ/);
+  await expect(calculate).toBeFocused();
   const sheets = dialog.frameLocator('iframe[title="固定ページのプレビュー"]');
   await expect(sheets.locator('section').first()).toBeVisible();
   await expect(sheets.locator('section').last()).toBeAttached();
-  await expect(dialog.getByRole('button', { name: '固定ページを印刷' })).toBeEnabled();
+  const fixedPrint = dialog.getByRole('button', { name: '固定ページを印刷' });
+  await expect(fixedPrint).toBeEnabled();
+  await pressFocused(page, 'Tab');
+  await expect(fixedPrint).toBeFocused();
+  await pressFocused(page, 'Escape');
+  await expect(page.getByRole('button', { name: 'HTMLの印刷設定' })).toBeFocused();
 });
 
 test('WebPage and fields CRUD/copy, nested relative content, reload, security and persistence', async ({

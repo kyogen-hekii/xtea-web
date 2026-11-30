@@ -168,6 +168,12 @@ test('fixed HTML output enumerates bounded, clipped pages without allowing autho
   expect(result.html).toContain('top:-2090px');
   expect(result.html).toContain('&lt;style>@page{margin:0}&lt;/style>');
   expect(result.html).toContain('break-after:page');
+  for (const page of [1, 2, 3]) {
+    expect(result.html).toContain(`<section aria-label="${page} / 3"`);
+    expect(result.html).toContain(
+      `<iframe title="${page} / 3" tabindex="-1" sandbox="allow-same-origin"`,
+    );
+  }
   expect(() => tiledHtmlPrint('', 'A4', false, 300, [600, 260], [600, 100000])).toThrow(/上限/);
 });
 

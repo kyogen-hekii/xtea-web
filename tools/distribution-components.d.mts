@@ -8,7 +8,14 @@ export function componentInventory(
   buildRecords: { path: string; contributors: string[] }[],
 ): {
   distributionApproved: false;
-  packages: { name: string; version: string; includedIn: string[]; notices: { path: string }[] }[];
+  packages: {
+    name: string;
+    version: string;
+    classification: 'bundled' | 'external' | 'excluded';
+    includedIn: string[];
+    blocker: string | null;
+    notices: { path: string; sha256: string; source?: string }[];
+  }[];
   assets: { path: string; includedIn: string[] }[];
 };
 export function componentNotices(inventory: ReturnType<typeof componentInventory>): string;

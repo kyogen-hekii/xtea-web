@@ -14,7 +14,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { componentInventory, componentNotices } from '../../../tools/distribution-components.mjs';
-import { installRelease, promoteRelease } from '../../../tools/install-windows.mjs';
+import {
+  installRelease,
+  localRuntimeEvidence,
+  localRuntimeTrees,
+  promoteRelease,
+} from '../../../tools/install-windows.mjs';
+import { digest } from '../../../tools/distribution.mjs';
 import {
   launch,
   separateRoots,
@@ -151,6 +157,12 @@ test('a staged release rehearses on isolated data without replacing the active p
     expect(active()).toBe(previous);
     await promoteRelease(install, candidate, previous);
     expect(active()).toBe(candidate);
+    await expect(launch(install, ['start', alternate], candidate)).rejects.toThrow(
+      'already active',
+    );
+    await launch(install, ['start', alternate, '4340'], candidate, true);
+    expect(readFileSync(join(alternate, 'rehearsed.txt'), 'utf8')).toBe('4340');
+    expect(active()).toBe(candidate);
     expect(readFileSync(join(data, 'original.txt'), 'utf8')).toBe('unchanged');
     expect(existsSync(join(data, 'rehearsed.txt'))).toBe(false);
     expect(existsSync(join(install, 'operation.lock'))).toBe(false);
@@ -158,6 +170,97 @@ test('a staged release rehearses on isolated data without replacing the active p
     process.exitCode = oldExit;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Mac target plan selects only the matching native trees and labels observed hashes without granting approval', () => {
+  const { dependencies } = JSON.parse(
+    readFileSync(new URL('../../../docs/distribution/materials.json', import.meta.url), 'utf8'),
+  );
+  const lock = JSON.parse(
+    readFileSync(new URL('../../../package-lock.json', import.meta.url), 'utf8'),
+  );
+  for (const arch of ['arm64', 'x64']) {
+    const names = localRuntimeTrees('darwin', arch);
+    const local = [`@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
+    expect(names.filter((name) => name.startsWith('@img/sharp-'))).toEqual(local);
+    expect(names).not.toContain('pg');
+    const manifest = {
+      dependencies,
+      dependencyObservations: Object.fromEntries(
+        local.map((name) => ['node_modules/' + name, { installed: true, targetApplicable: true }]),
+      ),
+    };
+    const observe = (path: string) => dependencies[path].treeSha256 ?? 'a'.repeat(64);
+    const evidence = localRuntimeEvidence('darwin', arch, manifest, lock, observe);
+    expect(evidence.filter((entry) => entry.evidence === 'observed-local-native-only')).toEqual(
+      local.map((name) =>
+        expect.objectContaining({
+          path: 'node_modules/' + name,
+          treeSha256: 'a'.repeat(64),
+          blocker: expect.any(String),
+        }),
+      ),
+    );
+    expect(() =>
+      localRuntimeEvidence(
+        'darwin',
+        arch,
+        { ...manifest, dependencyObservations: {} },
+        lock,
+        observe,
+      ),
+    ).toThrow('Unreviewed runtime tree');
+  }
+  expect(() => localRuntimeTrees('darwin', 'ia32')).toThrow('Unsupported');
+  expect(() =>
+    localRuntimeEvidence(
+      'win32',
+      'x64',
+      { dependencies, dependencyObservations: {} },
+      lock,
+      () => 'stale',
+    ),
+  ).toThrow('hash mismatch');
+});
+
+test('server parser notices are version-pinned, distinct from external PostgreSQL terms', () => {
+  const root = new URL('../../../', import.meta.url);
+  const catalog = JSON.parse(
+    readFileSync(new URL('docs/distribution/materials.json', root), 'utf8'),
+  );
+  const lock = JSON.parse(readFileSync(new URL('package-lock.json', root), 'utf8'));
+  const output = 'server/index.mjs';
+  const inventory = componentInventory(catalog, lock, [
+    { path: output, contributors: ['node_modules/parse5', 'node_modules/entities'] },
+  ]);
+  for (const [name, classification, copyright] of [
+    ['parse5', 'bundled', 'Ivan Nikulin'],
+    ['entities', 'bundled', 'Felix Böhm'],
+    ['pg', 'external', 'Brian Carlson'],
+  ]) {
+    const component = inventory.packages.find((entry) => entry.name === name)!;
+    const [notice] = component.notices;
+    const bytes = readFileSync(new URL('docs/distribution/' + notice!.path, root));
+    expect(digest(bytes)).toBe(notice!.sha256);
+    expect(bytes.toString()).toContain(copyright);
+    expect(component.includedIn).toEqual(classification === 'bundled' ? [output] : []);
+    expect(component.classification).toBe(classification);
+    expect(componentNotices(inventory)).toContain(`Text: ${notice!.path}`);
+  }
+  expect(inventory.packages.filter((entry) => ['pg-types', 'pgpass'].includes(entry.name))).toEqual(
+    [
+      expect.objectContaining({
+        classification: 'external',
+        blocker: expect.any(String),
+        notices: [],
+      }),
+      expect.objectContaining({
+        classification: 'external',
+        blocker: expect.any(String),
+        notices: [],
+      }),
+    ],
+  );
 });
 
 test('component inventory correlates lock and contributors while preserving font and native obligations', () => {
