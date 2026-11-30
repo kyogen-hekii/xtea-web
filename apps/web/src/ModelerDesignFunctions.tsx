@@ -14,6 +14,7 @@ import {
 } from '@xtea/model';
 import { Modal } from './components';
 import { ModelerFunctionLinks } from './ModelerFunctionLinks';
+import { ModelerIOCanvas } from './ModelerIOCanvas';
 import { ModelerTableIO } from './ModelerTableIO';
 import { ModelerWebPageIO } from './ModelerWebPageIO';
 
@@ -280,6 +281,16 @@ export function ModelerDesignFunctions({
                 );
               })()}
           </section>
+        )}
+        {current && selected !== undefined && document.kind === 'design' && (
+          <ModelerIOCanvas
+            key={`io-canvas:${current.sourceNodeId ?? selected}`}
+            document={document}
+            index={selected}
+            busy={busy}
+            initialIO={initialIOId}
+            onChange={onChange}
+          />
         )}
         {current && selected !== undefined && (
           <ModelerTableIO

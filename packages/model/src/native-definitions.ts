@@ -95,10 +95,21 @@ export const nativeDefinitionDescriptors = {
   IOPanel: descriptor(
     'System/Function/IOPanel',
     ['ID'],
-    ['ID', 'Name', 'SortKey', 'Descriptions', 'ImageText', 'Background', 'Size', 'FontSize'],
+    [
+      'ID',
+      'FormID',
+      'Name',
+      'SortKey',
+      'Descriptions',
+      'ImageText',
+      'Background',
+      'Size',
+      'FontSize',
+    ],
     ['SortKey', 'Name', 'Descriptions', 'ImageText'],
-    ['IOPanelField'],
+    ['IOPanelField', 'IOPanelStyle'],
   ),
+  IOPanelStyle: descriptor('System/Function/IOPanel/IOPanelStyle', [], ['Value'], []),
   IOPanelField: descriptor(
     'System/Function/IOPanel/IOPanelField',
     [],
@@ -121,10 +132,21 @@ export const nativeDefinitionDescriptors = {
   IOSpool: descriptor(
     'System/Function/IOSpool',
     ['ID'],
-    ['ID', 'Name', 'SortKey', 'Descriptions', 'ImageText', 'Background', 'Size', 'FontSize'],
+    [
+      'ID',
+      'FormID',
+      'Name',
+      'SortKey',
+      'Descriptions',
+      'ImageText',
+      'Background',
+      'Size',
+      'FontSize',
+    ],
     ['SortKey', 'Name', 'Descriptions', 'ImageText'],
-    ['IOSpoolField'],
+    ['IOSpoolField', 'IOSpoolStyle'],
   ),
+  IOSpoolStyle: descriptor('System/Function/IOSpool/IOSpoolStyle', [], ['Value'], []),
   IOSpoolField: descriptor(
     'System/Function/IOSpool/IOSpoolField',
     [],
@@ -175,6 +197,8 @@ export type NativeDefinition = {
     sourceId?: string;
     /** Source node to clone on overlay export (copy, not an owner identity). */
     templateSourceId?: string;
+    /** Owner-level migration marker: absent in saves that kept styles only in sourceTree. */
+    ioCanvasVersion?: 1;
     attributes: Partial<
       Record<(typeof nativeDefinitionDescriptors)[K]['attributes'][number], string>
     >;
@@ -214,6 +238,9 @@ const variants = Object.entries(nativeDefinitionDescriptors).map(([kind, spec]) 
       parentId: identity,
       sourceId: identity.optional(),
       templateSourceId: identity.optional(),
+      ...(kind === 'IOPanel' || kind === 'IOSpool'
+        ? { ioCanvasVersion: z.literal(1).optional() }
+        : {}),
       attributes: z
         .object(
           Object.fromEntries(
@@ -299,6 +326,7 @@ export function projectNativeDefinitions(tree: XmlNode): NativeDefinitions {
           kind: node.name,
           parentId,
           sourceId: node.id,
+          ...(node.name === 'IOPanel' || node.name === 'IOSpool' ? { ioCanvasVersion: 1 } : {}),
           attributes: Object.fromEntries(
             spec.attributes
               .filter((key) => Object.hasOwn(node.attributes, key))
@@ -321,7 +349,82 @@ export function nativeDefinitionsOf(document: {
 }): NativeDefinitions {
   if (document.nativeDefinitions) {
     nativeDefinitionsSchema.parse(document.nativeDefinitions);
-    return document.nativeDefinitions;
+    const { entries } = document.nativeDefinitions;
+    if (
+      document.kind !== 'design' ||
+      !document.sourceTree ||
+      !entries.some(
+        (entry) =>
+          (entry.kind === 'IOPanel' || entry.kind === 'IOSpool') &&
+          !entry.ioCanvasVersion &&
+          (entry.sourceId || entry.templateSourceId),
+      )
+    )
+      return document.nativeDefinitions;
+    const original = projectNativeDefinitions(JSON.parse(document.sourceTree) as XmlNode).entries;
+    const bySource = new Map(original.map((entry) => [entry.sourceId, entry]));
+    const groupByParent = (definitions: NativeDefinition[]) => {
+      const groups = new Map<string, NativeDefinition[]>();
+      for (const child of definitions) {
+        const siblings = groups.get(child.parentId) ?? [];
+        siblings.push(child);
+        groups.set(child.parentId, siblings);
+      }
+      return groups;
+    };
+    const fromParent = groupByParent(original);
+    const toParent = groupByParent(entries);
+    const before = new Map<string, NativeDefinition[]>();
+    const after = new Map<string, NativeDefinition[]>();
+    const next = entries.map((entry): NativeDefinition => {
+      if ((entry.kind !== 'IOPanel' && entry.kind !== 'IOSpool') || entry.ioCanvasVersion)
+        return entry;
+      const source = bySource.get(entry.sourceId ?? entry.templateSourceId);
+      if (!source || (source.kind !== 'IOPanel' && source.kind !== 'IOSpool')) return entry;
+      const siblings = fromParent.get(source.id) ?? [];
+      const children = toParent.get(entry.id) ?? [];
+      const currentChildren = new Map(
+        children.map((child) => [child.sourceId ?? child.templateSourceId, child]),
+      );
+      let nextChild: NativeDefinition | undefined;
+      for (let i = siblings.length - 1; i >= 0; i--) {
+        const style = siblings[i]!;
+        const existing = currentChildren.get(style.sourceId);
+        if (existing) {
+          nextChild = existing;
+          continue;
+        }
+        if (style.kind !== 'IOPanelStyle' && style.kind !== 'IOSpoolStyle') continue;
+        const destination = nextChild ? before : after;
+        const anchor = nextChild?.id ?? children.at(-1)?.id ?? entry.id;
+        const migrated = entry.sourceId
+          ? { ...style, parentId: entry.id }
+          : {
+              ...style,
+              id: `io-style:${i}:${entry.id}`,
+              parentId: entry.id,
+              sourceId: undefined,
+              templateSourceId: style.sourceId,
+            };
+        const group = destination.get(anchor) ?? [];
+        group.push(migrated);
+        destination.set(anchor, group);
+      }
+      const formId = source.attributes.FormID;
+      return {
+        ...entry,
+        ioCanvasVersion: 1,
+        attributes: { ...(formId !== undefined ? { FormID: formId } : {}), ...entry.attributes },
+      };
+    });
+    return nativeDefinitionsSchema.parse({
+      format: 1,
+      entries: next.flatMap((entry) => [
+        ...(before.get(entry.id)?.reverse() ?? []),
+        entry,
+        ...(after.get(entry.id)?.reverse() ?? []),
+      ]),
+    });
   }
   if (document.kind !== 'design' || !document.sourceTree) return { format: 1, entries: [] };
   return projectNativeDefinitions(JSON.parse(document.sourceTree) as XmlNode);

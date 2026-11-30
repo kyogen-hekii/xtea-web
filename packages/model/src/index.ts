@@ -53,6 +53,8 @@ export * from './modeler-design-functions';
 export * from './modeler-function-links';
 export * from './modeler-table-io';
 export * from './modeler-webpage-io';
+export * from './modeler-io-canvas';
+export * from './io-canvas-text';
 export * from './project-content';
 export * from './project-assets';
 export * from './project-backup';

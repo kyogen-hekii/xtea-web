@@ -1,0 +1,144 @@
+import { expect, test } from 'vitest';
+import { newDocument } from './application';
+import { saveDesignFunction } from './modeler-design-functions';
+import {
+  addCanvas,
+  canvasFields,
+  canvasStyles,
+  canvasText,
+  copyCanvas,
+  deleteCanvas,
+  formatCanvas,
+  ioCanvases,
+  moveCanvasField,
+  positionCanvas,
+  saveCanvas,
+  saveCanvasField,
+} from './modeler-io-canvas';
+
+function design() {
+  let doc = newDocument('design', 'D', 'Design');
+  for (const ID of ['F', 'G'])
+    doc = saveDesignFunction(doc, {
+      ID,
+      Name: ID,
+      FunctionTypeID: '',
+      Descriptions: '',
+      DocFile: '',
+    });
+  return doc;
+}
+
+test('panel field types and text positions are independent per function and survive a canvas copy', () => {
+  let doc = addCanvas(design(), 0, 'IOPanel');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  for (const IOType of ['INPUT', 'REQUIRED', 'OUTPUT', 'CONTROL'])
+    doc = saveCanvasField(doc, 0, id, { IOType, Name: IOType });
+  expect(
+    canvasFields(doc, id).map((field) => field.kind === 'IOPanelField' && field.attributes.IOType),
+  ).toEqual(['INPUT', 'REQUIRED', 'OUTPUT', 'CONTROL']);
+  const box = { row: 3, column: 5, height: 1, width: 4 };
+  doc = positionCanvas(doc, 0, id, box, '[OK]');
+  expect(canvasText(ioCanvases(doc, 0)[0]!)).toBe('\n\n    [OK]');
+  expect(() => positionCanvas(doc, 1, id, box, '[OK]')).toThrow('キャンバスが見つかりません');
+  expect(() => saveCanvasField(doc, 0, id, { IOType: 'ALIEN' })).toThrow('未対応');
+  doc = copyCanvas(doc, 0, id);
+  const copy = ioCanvases(doc, 0)[1]!;
+  expect(copy.attributes.ID).toBe('2');
+  expect(canvasText(copy)).toBe('\n\n    [OK]');
+  expect(
+    canvasFields(doc, copy.id).every(
+      (field) => !canvasFields(doc, id).some((other) => field.id === other.id),
+    ),
+  ).toBe(true);
+  doc = deleteCanvas(doc, 0, id);
+  expect(canvasFields(doc, id)).toHaveLength(0);
+  expect(canvasFields(doc, copy.id)).toHaveLength(4);
+});
+
+test('spool rectangular styling uses disjoint rows, native UTF-16 offsets and overlap order', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = saveCanvas(doc, 0, id, {}, 'A😀xy\nB123');
+  doc = formatCanvas(
+    doc,
+    0,
+    id,
+    { row: 1, column: 2, width: 2, height: 2 },
+    { type: 'FG', color: 'BLUE' },
+  );
+  doc = formatCanvas(
+    doc,
+    0,
+    id,
+    { row: 1, column: 3, width: 1, height: 1 },
+    { type: 'FG', color: 'RED' },
+  );
+  expect(canvasStyles(doc, id).map((entry) => entry.attributes.Value)).toEqual([
+    '1,4,FG,BLUE',
+    '7,9,FG,BLUE',
+    '3,4,FG,RED',
+  ]);
+  doc = saveCanvas(doc, 0, id, {}, 'A😀-xy\nB123');
+  expect(canvasStyles(doc, id).map((entry) => entry.attributes.Value)).toEqual([
+    '1,3,FG,BLUE',
+    '4,5,FG,BLUE',
+    '8,10,FG,BLUE',
+    '4,5,FG,RED',
+  ]);
+  expect(ioCanvases(doc, 0)[0]!.attributes.ImageText).toBe('A😀-xy#EOL#B123');
+});
+
+test('report borders preserve interior text and failed operations leave the input unchanged', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = positionCanvas(doc, 0, id, { row: 2, column: 3, width: 4, height: 1 }, 'Data');
+  doc = formatCanvas(doc, 0, id, { row: 2, column: 3, width: 4, height: 1 }, { type: 'UL' });
+  doc = positionCanvas(doc, 0, id, { row: 1, column: 2, width: 6, height: 3 });
+  expect(canvasText(ioCanvases(doc, 0)[0]!)).toBe(' ┌────┐\n │Data│\n └────┘');
+  expect(canvasStyles(doc, id)[0]?.attributes.Value).toBe('10,14,UL');
+  const before = structuredClone(doc);
+  expect(() => positionCanvas(doc, 0, id, { row: 2, column: 3, width: 4, height: 3 })).toThrow(
+    '既存の文字',
+  );
+  expect(() => positionCanvas(doc, 0, id, { row: 30, column: 1, width: 2, height: 2 })).toThrow(
+    'キャンバスの外',
+  );
+  expect(() => saveCanvas(doc, 0, id, { Name: 'Changed' }, '#EOL#')).toThrow('#EOL#');
+  expect(doc).toEqual(before);
+});
+
+test('formatting an empty rectangle materializes and colors only its cells', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = saveCanvas(doc, 0, id, {}, 'A');
+  doc = formatCanvas(
+    doc,
+    0,
+    id,
+    { row: 1, column: 3, width: 2, height: 2 },
+    { type: 'BG', color: 'YELLOW' },
+  );
+  expect(canvasText(ioCanvases(doc, 0)[0]!)).toBe('A   \n    ');
+  expect(canvasStyles(doc, id).map((entry) => entry.attributes.Value)).toEqual([
+    '2,4,BG,YELLOW',
+    '7,9,BG,YELLOW',
+  ]);
+});
+
+test('field order moves are saved and respect the reserved tail', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  for (const Name of ['one', 'two']) doc = saveCanvasField(doc, 0, id, { Name });
+  doc = saveCanvasField(doc, 0, id, { Name: 'tail', SortKey: '9995' });
+  const two = canvasFields(doc, id)[1]!;
+  expect(() => moveCanvasField(doc, 0, id, two.id, 1)).toThrow('予約済み');
+  doc = moveCanvasField(doc, 0, id, two.id, -1);
+  expect(
+    canvasFields(doc, id).map(({ attributes }) => [attributes.Name, attributes.SortKey]),
+  ).toEqual([
+    ['two', '0010'],
+    ['one', '0020'],
+    ['tail', '9995'],
+  ]);
+});

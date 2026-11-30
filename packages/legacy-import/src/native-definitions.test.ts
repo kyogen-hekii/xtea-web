@@ -63,15 +63,15 @@ const fixture = `<System Name="native" Future="root">
 <Function ID="F" Name="fn"><FunctionUsedByThis FunctionID="G" LaunchEvent="needle"/>
 <IOPanel ID="1" Name="needle" ImageText="a&#10;b"><IOPanelStyle Future="yes"/><IOPanelField Name="needle" Label="needle"/></IOPanel>
 <IOWebPage ID="1" FileName="needle"><IOWebPageField Label="needle" Value="preserve"/></IOWebPage>
-<IOSpool ID="1" ImageText="needle"><IOSpoolField Name="needle"/></IOSpool>
+<IOSpool ID="1" ImageText="report"><IOSpoolField Name="needle"/><IOSpoolStyle Value="0,1,UL"/></IOSpool>
 <IOTable ID="1" TableID="T" NameExtension="needle"><IOTableField FieldID="F" Descriptions="needle"/></IOTable>
 </Function><!--comment--><?keep instruction?><Unknown>text<![CDATA[<unchanged>]]></Unknown>
 </System>`;
 
 test('descriptor inventory matches native scan attributes and explicit parent/child paths', () => {
-  expect(Object.keys(nativeDefinitionDescriptors)).toHaveLength(20);
+  expect(Object.keys(nativeDefinitionDescriptors)).toHaveLength(22);
   for (const [kind, spec] of Object.entries(nativeDefinitionDescriptors)) {
-    expect(spec.scan).toEqual(nativeScanAttributes[kind]);
+    expect(spec.scan).toEqual(nativeScanAttributes[kind] ?? []);
     for (const child of spec.children) {
       expect(
         nativeDefinitionDescriptors[child as keyof typeof nativeDefinitionDescriptors].path,
@@ -80,7 +80,7 @@ test('descriptor inventory matches native scan attributes and explicit parent/ch
   }
   expect(nativeDataTypeDescriptor.scan).toEqual(nativeScanAttributes.DataType);
   const document = imported(fixture);
-  expect(new Set(document.nativeDefinitions!.entries.map((entry) => entry.kind)).size).toBe(20);
+  expect(new Set(document.nativeDefinitions!.entries.map((entry) => entry.kind)).size).toBe(22);
   expect(nativeDefinitionsSchema.safeParse(document.nativeDefinitions).success).toBe(true);
   expect(nativeDefinitionScanEntries(document)).toEqual(scanEntries(document));
   expect(definitionScanHits(document, 'needle')).toEqual(scanHits(document, 'needle'));

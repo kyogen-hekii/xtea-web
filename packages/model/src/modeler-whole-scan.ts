@@ -472,8 +472,21 @@ export function editScanText(
   const entry = scanEntries(document).find((item) => key(item.address) === key(address));
   if (!entry) return null;
   const next = structuredClone(document);
-  if (address.collection === 'nativeDefinitions' && !next.nativeDefinitions)
-    next.nativeDefinitions = nativeDefinitionsOf(next);
+  if (address.collection === 'nativeDefinitions') {
+    const projected = nativeDefinitionsOf(next);
+    // Search knows neither the layout nor the style offsets. Refuse this replacement
+    // instead of silently moving styles; the canvas's own editor can rebase them.
+    if (
+      address.attribute === '@ImageText' &&
+      projected.entries.some(
+        (child) =>
+          child.parentId === address.ids[0] &&
+          (child.kind === 'IOPanelStyle' || child.kind === 'IOSpoolStyle'),
+      )
+    )
+      return null;
+    next.nativeDefinitions = projected;
+  }
   let node = nodeFor(next, address);
   if (!node) return null;
   if (address.collection === 'system' && address.attribute !== 'name')

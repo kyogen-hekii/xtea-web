@@ -5822,6 +5822,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/web/src/ModelerIOCanvas.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "React editor for Modeler form and report design; no Java source is included."
+    },
     "apps/web/src/ModelerDesignFunctions.tsx": {
       "classification": "ported",
       "originals": [
@@ -6378,6 +6383,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/modeler-io-canvas.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Web layout and preview styling for the Modeler I/O canvas."
     },
     "apps/web/src/modeler-search.css": {
       "classification": "ported",
@@ -7170,6 +7180,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/io-canvas-text.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "TypeScript adapter for native ImageText and character-style ranges; no Java source is included."
+    },
+    "packages/model/src/modeler-io-canvas.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Canonical Modeler I/O design editing and validation; no Java source is included."
     },
     "packages/model/src/modeler-webpage-io.ts": {
       "classification": "ported",
