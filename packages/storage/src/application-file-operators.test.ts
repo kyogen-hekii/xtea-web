@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
+import { sessionExcelFixture } from '../../../tests/fixtures/session-excel';
 import { scriptFileOperators } from './application-file-operators';
 import { excelWorkbook, workbookZip } from './excel-workbook';
 import { openExchangeWorkbook, excelDateSerial } from './exchange-xlsx';
@@ -139,6 +140,49 @@ test('Excel removes complete merged ranges without shifting and refuses partial 
   expect(saved.get(0, 1, 0)).toBe('merged');
   expect(saved.get(1, 1, 0)).toBe('');
   expect(saved.get(1, 3, 0)).toBe('last');
+});
+
+test('Excel operator preserves formulas, cached errors and rich-run styles when committing other cells', () => {
+  using db = new DatabaseSync(':memory:');
+  const call = scriptFileOperators();
+  const original = sessionExcelFixture();
+  putWorkspaceFile(db, 0, 'rich.xlsx', original.toString('base64'));
+  const id = call(db, 'createExcelFileOperator', ['rich.xlsx']);
+  const run = (method: string, ...args: unknown[]) =>
+    call(db, '__fileOperatorCall', [id, method, ...args]);
+  expect(() => openExchangeWorkbook(original)).toThrow(/数式/); // Maintenance must not import them as blanks.
+  expect(run('getValueAt', 0, 0, 0)).toBe('');
+  expect(run('getValueAt', 0, 0, 1)).toBe('');
+  expect(run('getValueAt', 0, 0, 2)).toBe('ABCD');
+  expect(run('getValueAt', 0, 0, 3)).toBe('2024/02/29');
+  expect(() => run('getValueAt', 0, 0, 4)).toThrow(/時刻/);
+  expect(() => run('setValueAt', 0, 0, 0, 9)).toThrow(/数式/);
+  expect(() => run('setValueAt', 0, 0, 1, 9)).toThrow(/エラー/);
+  expect(() => run('cloneSheet', 0)).toThrow(/数式/);
+  expect(() => run('removeRowAt', 0, 1)).toThrow(/数式/);
+  expect(() => run('setValueAt', 0, 0, 2, 'longer')).toThrow(/文字数/);
+  expect(() => run('setValueAt', 0, 0, 2, 'X😀Y')).toThrow();
+  expect(run('getValueAt', 0, 0, 2)).toBe('ABCD');
+  expect(run('setValueAt', 0, 0, 2, 'WXYZ')).toBe(true);
+  expect(run('setValueAt', 0, 0, 3, '20240301')).toBe(true);
+  expect(run('setValueAt', 0, 1, 0, 10)).toBe(true);
+  expect(Buffer.from(readWorkspaceFile(db, 'rich.xlsx').bytes)).toEqual(original);
+  expect(run('commit')).toBe(true);
+  const bytes = Buffer.from(readWorkspaceFile(db, 'rich.xlsx').bytes);
+  for (const xml of [
+    '<f>SUM(A2,2)</f><v>3</v>',
+    '<v>#DIV/0!</v>',
+    '<b></b>',
+    '<i></i>',
+    'fullCalcOnLoad="1"',
+    '<v>45352.75</v>',
+  ])
+    expect(bytes.includes(xml), xml).toBe(true);
+  const book = openExchangeWorkbook(bytes, 'operator');
+  expect(book.get(0, 0, 2)).toBe('WXYZ');
+  expect(book.get(0, 1, 2)).toBe('ABCD');
+  expect(book.get(0, 0, 3)).toBe('2024/03/01');
+  expect(book.get(0, 1, 0)).toBe(10);
 });
 
 test.each([false, true])(

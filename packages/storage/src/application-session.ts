@@ -559,7 +559,7 @@ export function sessionApi(
     parseStringToGetXmlDocument: parseSessionXml,
     decodeBase64StringToByteArray: (value) => {
       if (typeof value !== 'string') return null;
-      if (value.length > 256 * 1024) throw webLimitRefusal('Base64文字列が上限を超えています。');
+      if (value.length > 1024 * 1024) throw webLimitRefusal('Base64文字列が上限を超えています。');
       // Commons Codec accepts both alphabets, ignores non-alphabet characters
       // and stops at the first padding character. Send only canonical wire bytes.
       return Buffer.from(value.replace(/[^A-Za-z0-9+/_=-]/g, ''), 'base64').toString('base64');

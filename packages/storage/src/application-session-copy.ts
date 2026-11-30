@@ -1,5 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { driverPromptTrim, primaryKey, type ModelDocument, type ModelField } from '@xtea/model';
+import {
+  driverPromptTrim,
+  javaDoubleString,
+  primaryKey,
+  type ModelDocument,
+  type ModelField,
+} from '@xtea/model';
+import { exactDecimalCanonical } from './application-decimal';
 import { assertRuntimeReadFields } from './application-reference-table';
 import { bindQueryValue } from './application-sql';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
@@ -9,6 +16,7 @@ import { executeWorkspaceOperator } from './sqlite-workspace-image';
 const strings = new Set(['CHAR', 'VARCHAR', 'TEXT', 'LONG VARCHAR']);
 const integers = new Set(['SMALLINT', 'INTEGER', 'BIGINT']);
 const reals = new Set(['REAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION']);
+const decimals = new Set(['DECIMAL', 'NUMERIC']);
 const temporals = new Set(['DATE', 'TIME', 'TIMESTAMP']);
 const unsupported = () =>
   terminalHostError(new Error('copyTableRecords: この複写定義・値には対応していません。'));
@@ -37,6 +45,7 @@ export async function copySessionTable(
   args: unknown[],
 ) {
   const [from, into, mode, count = 0, each = true] = args;
+  if (args.length < 3 || args.length > 5) throw unsupported();
   if (mode !== 'REPLACE' && mode !== 'ADD' && mode !== 'MERGE') return -1;
   if (
     typeof count !== 'number' ||
@@ -79,7 +88,7 @@ export async function copySessionTable(
         !/^[A-Za-z_][A-Za-z0-9_]*$/.test(id) ||
         attributes.PhysicalID ||
         sourceFields.find((field) => field.id === id)?.attributes.PhysicalID ||
-        ![strings, integers, reals, temporals].some((set) => set.has(type)),
+        ![strings, integers, reals, decimals, temporals].some((set) => set.has(type)),
     )
   )
     throw unsupported();
@@ -126,6 +135,22 @@ export async function copySessionTable(
         if (integers.has(type)) {
           if (value && !/^[+-]?\d+$/.test(value)) throw unsupported();
           return [id, value || '0'];
+        }
+        if (decimals.has(type)) {
+          // XFUtility.getTableOperationValue parses DECIMAL as a Java Double.
+          // Only accept values we can prove are unchanged through that path;
+          // do not silently round or implement a different exact-value copy.
+          const original = exactDecimalCanonical(value || '0')!;
+          const approximate = Number(original);
+          if (
+            !Number.isFinite(approximate) ||
+            original.replace(/[-.]/g, '').replace(/^0+|0+$/g, '').length > 15 ||
+            exactDecimalCanonical(javaDoubleString(approximate)) !== original
+          )
+            throw terminalHostError(
+              new Error('copyTableRecords: DECIMAL/NUMERICの精度を維持できません。'),
+            );
+          return [id, original];
         }
         if (reals.has(type)) {
           if (value && !Number.isFinite(Number(value))) throw unsupported();

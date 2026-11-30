@@ -116,6 +116,23 @@ const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const dateBuiltin = new Set([
   14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 57, 58,
 ]);
+const timeBuiltin = new Set([18, 19, 20, 21, 32, 33, 45, 46, 47, 55, 56]);
+const cellError = new Set([
+  '#NULL!',
+  '#DIV/0!',
+  '#VALUE!',
+  '#REF!',
+  '#NAME?',
+  '#NUM!',
+  '#N/A',
+  '#GETTING_DATA',
+]);
+function numberFormat(id: number, format: string) {
+  const code = format.replace(/"[^"]*"|\\.|[_*].|\[(?![hms]+\])[^\]]*\]/gi, '');
+  if (dateBuiltin.has(id) || /[yd]/i.test(code) || /^m+$/i.test(code)) return 'date';
+  if (timeBuiltin.has(id) || /[hs]/i.test(code)) return 'time';
+  return 'number';
+}
 export function calendarDate(value: string) {
   const match = /^(\d{4})([/-]?)(\d{2})\2(\d{2})$/.exec(value);
   if (!match) throw bad('日付はYYYY-MM-DD、YYYY/MM/DDまたはYYYYMMDDで指定してください。');
@@ -152,10 +169,37 @@ const richText = (n: XmlNode) =>
       part.name === 't' ? part.text : part.name === 'r' ? (child(part, 't')?.text ?? '') : '',
     )
     .join('');
+const numeric = (value: string) =>
+  /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value));
+function rewriteRichString(source: XmlNode, value: string) {
+  const runs = structuredClone(source.children);
+  const leaves = runs.map((run) => {
+    if (run.name !== 'r' || run.children.some((part) => part.name !== 'rPr' && part.name !== 't'))
+      throw bad('ふりがな・未対応要素を含むリッチテキストは変更できません。');
+    const leaf = child(run, 't');
+    if (!leaf || leaf.children.length) throw bad('不正なリッチテキストです。');
+    return leaf;
+  });
+  const lengths = leaves.map((leaf) => sheetText(leaf.text).length);
+  if (leaves.length > 1 && lengths.reduce((a, b) => a + b, 0) !== value.length)
+    throw bad('複数の書式を持つセルは元の文字数を維持してください。');
+  let offset = 0;
+  for (const [i, leaf] of leaves.entries()) {
+    const piece = leaves.length === 1 ? value : value.slice(offset, offset + lengths[i]!);
+    spreadsheetXml(piece); // Refuse a split surrogate pair before changing the cell.
+    leaf.text = escaped(piece);
+    leaf.attributes['xml:space'] = 'preserve';
+    offset += lengths[i]!;
+  }
+  return node('is', {}, runs);
+}
 export type ExchangeCell =
   | { kind: 'number' | 'text' | 'boolean'; value: string }
   | { kind: 'date'; value: string; hasTime?: boolean };
-export function openExchangeWorkbook(bytes: Uint8Array) {
+export function openExchangeWorkbook(
+  bytes: Uint8Array,
+  profile: 'exchange' | 'operator' = 'exchange',
+) {
   let files: Record<string, Buffer>;
   const parse = (path: string, root: string) => {
     const tree = parseXml(text(files[path]!), null);
@@ -197,9 +241,13 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
     );
     const shared = files['xl/sharedStrings.xml'] ? parse('xl/sharedStrings.xml', 'sst') : undefined;
     const strings = shared?.children.map((n) => sheetText(richText(n))) ?? [];
-    const richShared = new Set(
-      shared?.children.flatMap((n, i) => (n.children.some((p) => p.name !== 't') ? [i] : [])),
-    );
+    const richString = (cell: XmlNode) => {
+      const contents =
+        cell.attributes.t === 's'
+          ? shared?.children[Number(child(cell, 'v')?.text)]
+          : child(cell, 'is');
+      return contents?.children.some((part) => part.name !== 't') ? contents : undefined;
+    };
     if (new Set(relations.children.map((n) => n.attributes.Id)).size !== relations.children.length)
       throw bad('ワークブックの参照IDが重複しています。');
     const styles = files['xl/styles.xml'] ? parse('xl/styles.xml', 'styleSheet') : undefined;
@@ -221,11 +269,31 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
         n.attributes.formatCode ?? '',
       ]),
     );
-    const styleDates = (child(styles, 'cellXfs')?.children ?? []).map((n) => {
-      const id = Number(n.attributes.numFmtId ?? 0);
-      const code = (formats.get(id) ?? '').replace(/"[^"]*"|\\.|\[[^\]]*\]/g, '');
-      return dateBuiltin.has(id) || /[yd]/i.test(code);
+    const styleFormats = (child(styles, 'cellXfs')?.children ?? []).map((n) => {
+      const id = Number(n.attributes.numFmtId ?? 0),
+        code = formats.get(id) ?? '';
+      return profile === 'operator'
+        ? numberFormat(id, code)
+        : dateBuiltin.has(id) || /[yd]/i.test(code.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''))
+          ? 'date'
+          : 'number';
     });
+    const cellFormat = (cell: XmlNode) => styleFormats[Number(cell.attributes.s ?? 0)] ?? 'number';
+    let formulas = false;
+    function assertStructuralEdit() {
+      if (formulas)
+        throw bad('数式を含むブックではシートの複写・名前変更・行削除に対応していません。');
+    }
+    function recalculateOnOpen() {
+      if (!formulas) return;
+      let calc = child(workbook, 'calcPr');
+      if (!calc) {
+        calc = node('calcPr', {});
+        workbook.children.push(calc);
+      }
+      calc.attributes.fullCalcOnLoad = '1';
+      structureChanged = true;
+    }
     const paths = new Set<string>();
     const sheetsByIndex = sheets.children.map((sheet) => {
       const relation = relations.children.find((n) => n.attributes.Id === sheet.attributes['r:id']);
@@ -254,6 +322,26 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
     function value(cell: XmlNode): ExchangeCell | null {
       const t = cell.attributes.t ?? 'n',
         v = child(cell, 'v')?.text;
+      const formula = child(cell, 'f');
+      if (profile === 'operator' && formula) {
+        if (
+          !formula.text.trim() ||
+          Object.keys(formula.attributes).length ||
+          formula.children.length ||
+          child(cell, 'is') ||
+          !['n', 'b', 'str', 'e'].includes(t)
+        )
+          throw bad('共有・配列または未対応の数式です。');
+        if (
+          v &&
+          ((t === 'b' && !/^[01]$/.test(v)) ||
+            (t === 'e' && !cellError.has(v)) ||
+            (t === 'n' && !numeric(v)))
+        )
+          throw bad('数式のキャッシュが不正です。');
+        return null; // Native getValueAt checks the cell type, not the cached value.
+      }
+      if (profile === 'operator' && t === 'e' && v && cellError.has(v)) return null;
       if (t === 'inlineStr') {
         const inline = child(cell, 'is');
         if (!inline || v !== undefined) throw bad('インライン文字列が不正です。');
@@ -270,7 +358,7 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
         /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v) &&
         Number.isFinite(Number(v))
       )
-        return styleDates[Number(cell.attributes.s ?? 0)]
+        return cellFormat(cell) === 'date'
           ? {
               kind: 'date',
               value: serialDate(Number(v), date1904),
@@ -320,13 +408,18 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
             !coord(index, exchangeColumnLimit) ||
             index <= column ||
             c.attributes.r !== excelColumn(index) + (r + 1) ||
-            c.children.some((n) => n.name !== 'v' && n.name !== 'is') ||
+            c.children.some(
+              (n) =>
+                n.name !== 'v' && n.name !== 'is' && !(profile === 'operator' && n.name === 'f'),
+            ) ||
+            new Set(c.children.map((n) => n.name)).size !== c.children.length ||
             (c.attributes.s !== undefined &&
-              (!/^\d+$/.test(c.attributes.s) || styleDates[Number(c.attributes.s)] === undefined))
+              (!/^\d+$/.test(c.attributes.s) || styleFormats[Number(c.attributes.s)] === undefined))
           )
             throw bad('数式・未対応の書式またはセル構造です。');
           column = index;
           value(c);
+          formulas ||= !!child(c, 'f');
         }
       }
     }
@@ -336,6 +429,7 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
         .children.find((n) => rowNum(n) === r)
         ?.children.find((n) => c === colNum(n) - 1);
     function rename(i: number, name: string) {
+      assertStructuralEdit();
       if (
         !sheetsByIndex[i] ||
         typeof name !== 'string' ||
@@ -370,6 +464,7 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
         return rows;
       },
       clone(i: number) {
+        assertStructuralEdit();
         const source = sheetsByIndex[i];
         if (!source || sheetsByIndex.length >= 32) throw bad('複写できないシートです。');
         let suffix = 1;
@@ -436,6 +531,8 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
       get(i: number, r: number, c: number) {
         const cell = locate(i, r, c),
           v = cell && value(cell);
+        if (cell && v?.kind === 'number' && cellFormat(cell) === 'time')
+          throw bad('時刻・経過時間のみのセル値には対応していません。');
         return !v
           ? ''
           : v.kind === 'number'
@@ -449,18 +546,20 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
       set(i: number, r: number, c: number, input: unknown) {
         const cell = locate(i, r, c);
         if (!cell || !['string', 'number', 'boolean'].includes(typeof input)) return false;
-        if (
-          (cell.attributes.t === 's' && richShared.has(Number(child(cell, 'v')?.text))) ||
-          child(cell, 'is')?.children.some((part) => part.name !== 't')
-        )
-          throw bad('リッチテキストのセル値は編集できません。');
+        if (child(cell, 'f') || cell.attributes.t === 'e')
+          throw bad('数式・エラーセルの値は変更できません。');
+        const rich = richString(cell);
+        if (rich && profile !== 'operator') throw bad('リッチテキストのセル値は編集できません。');
         if (typeof input === 'number' && !Number.isFinite(input)) return false;
         const prior = value(cell);
+        const format = cellFormat(cell);
+        if (format === 'time' && (!prior || prior.kind === 'number'))
+          throw bad('時刻・経過時間のみのセル値には対応していません。');
         let next = String(input),
           type = 'inlineStr';
         if (
           prior?.kind === 'number' ||
-          (!prior && typeof input === 'number' && !styleDates[Number(cell.attributes.s ?? 0)])
+          (!prior && typeof input === 'number' && format !== 'date')
         ) {
           if (
             !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(next) ||
@@ -470,13 +569,14 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
           // Retain the supplied decimal spelling on disk. The script-facing read
           // is a Double as in the original; never round a caller's text on save.
           type = 'n';
-        } else if (
-          prior?.kind === 'date' ||
-          (!prior && styleDates[Number(cell.attributes.s ?? 0)])
-        ) {
+        } else if (prior?.kind === 'date' || (!prior && format === 'date')) {
           try {
             type = cell.attributes.t === 'd' ? 'd' : 'n';
-            next = type === 'd' ? calendarDate(next) : String(excelDateSerial(next, date1904));
+            if (type === 'd') next = calendarDate(next);
+            else {
+              const serial = Number(child(cell, 'v')?.text ?? 0);
+              next = String(excelDateSerial(next, date1904) + (serial - Math.floor(serial)));
+            }
           } catch {
             return false;
           }
@@ -486,18 +586,22 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
           type = 'b';
         } else if (next.length > 32767) return false;
         else spreadsheetXml(next);
-        const size = Buffer.byteLength(next);
+        const contents = rich
+          ? rewriteRichString(rich, next)
+          : type === 'inlineStr'
+            ? node('is', {}, [node('t', { 'xml:space': 'preserve' }, [], escaped(next))])
+            : node('v', {}, [], next);
+        const size = Buffer.byteLength(serialize(contents));
         if (stagedBytes + size > 16 * 1024 * 1024) throw bad('セル変更が容量上限を超えます。');
         stagedBytes += size;
         cell.attributes.t = type;
-        cell.children =
-          type === 'inlineStr'
-            ? [node('is', {}, [node('t', { 'xml:space': 'preserve' }, [], escaped(next))])]
-            : [node('v', {}, [], next)];
+        cell.children = [contents];
         dirty.add(sheetsByIndex[i]!.tree);
+        recalculateOnOpen();
         return true;
       },
       remove(i: number, from: number, thru: number) {
+        assertStructuralEdit();
         const sheet = sheetsByIndex[i];
         if (
           !sheet ||

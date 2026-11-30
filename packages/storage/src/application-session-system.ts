@@ -1,6 +1,7 @@
 import { createHash, getHashes, randomInt } from 'node:crypto';
 import type { ModelDocument } from '@xtea/model';
 import { terminalHostError, webLimitRefusal } from './errors';
+import { md2 } from './application-md2';
 
 export const sessionSystemMethods = [
   'getDigestedValue',
@@ -41,11 +42,25 @@ const algorithms = new Map(
     'SHA3-256': 'sha3-256',
     'SHA3-384': 'sha3-384',
     'SHA3-512': 'sha3-512',
+    SHA224: 'sha224',
+    SHA256: 'sha256',
+    SHA384: 'sha384',
+    SHA512: 'sha512',
+    'SHA512/224': 'sha512-224',
+    'SHA512/256': 'sha512-256',
+    '1.2.840.113549.2.2': 'md2',
     '1.2.840.113549.2.5': 'md5',
     '1.3.14.3.2.26': 'sha1',
     '2.16.840.1.101.3.4.2.1': 'sha256',
     '2.16.840.1.101.3.4.2.2': 'sha384',
     '2.16.840.1.101.3.4.2.3': 'sha512',
+    '2.16.840.1.101.3.4.2.4': 'sha224',
+    '2.16.840.1.101.3.4.2.5': 'sha512-224',
+    '2.16.840.1.101.3.4.2.6': 'sha512-256',
+    '2.16.840.1.101.3.4.2.7': 'sha3-224',
+    '2.16.840.1.101.3.4.2.8': 'sha3-256',
+    '2.16.840.1.101.3.4.2.9': 'sha3-384',
+    '2.16.840.1.101.3.4.2.10': 'sha3-512',
   }),
 );
 const available = new Set(getHashes());
@@ -57,7 +72,7 @@ function digest(value: unknown, name: unknown, expand: unknown = 1, salt: unknow
       .replace(/^OID\./, ''),
   );
   if (!algorithm) return ''; // Source's NoSuchAlgorithmException branch.
-  if (!available.has(algorithm))
+  if (algorithm !== 'md2' && !available.has(algorithm))
     throw terminalHostError(new Error('このダイジェスト方式は実行環境で利用できません。'));
   const rounds = Number(expand);
   if (!Number.isInteger(rounds) || rounds <= -2147483648 || rounds > 2147483647)
@@ -70,7 +85,10 @@ function digest(value: unknown, name: unknown, expand: unknown = 1, salt: unknow
   // Java's UTF-8 encoder replaces malformed UTF-16 with '?', not U+FFFD.
   for (let i = 0; i < count; i++) {
     const input = (result + suffix).replace(/[\uD800-\uDFFF]/gu, '?');
-    result = createHash(algorithm).update(input, 'utf8').digest('hex');
+    result =
+      algorithm === 'md2'
+        ? md2(Buffer.from(input))
+        : createHash(algorithm).update(input, 'utf8').digest('hex');
   }
   return result;
 }
@@ -98,23 +116,50 @@ export function sessionSystemApi(document: ModelDocument, userId: string) {
         throw new Error('ダイジェストの引数を確認してください。');
       return digest(value, args[0], args[1], args[2]);
     },
-    getDigestedValueForUser: (...args: unknown[]) =>
-      args.length === 1 ? userDigest(userId, args[0]) : userDigest(args[0], args[1]),
+    getDigestedValueForUser: (...args: unknown[]) => {
+      if (args.length === 1) return userDigest(userId, args[0]);
+      if (args.length === 2) return userDigest(args[0], args[1]);
+      throw new Error('ダイジェストの引数を確認してください。');
+    },
     getRandomString: (length: unknown, characters: unknown) => {
       if (typeof length !== 'number' || !Number.isInteger(length) || length < 0)
         throw new Error('ランダム文字列の長さは非負の整数で指定してください。');
       if (!length) return '';
       if (length > 32768) throw webLimitRefusal('ランダム文字列の長さが上限を超えています。');
-      if (typeof characters !== 'string')
-        throw terminalHostError(new Error('ランダム文字列に使用する文字を指定してください。'));
-      if (!characters.length) throw new Error('ランダム文字列に使用する文字がありません。');
-      if (characters.length > 65536)
+      if (characters != null && typeof characters !== 'string')
+        throw new Error('ランダム文字列に使用する文字を指定してください。');
+      if ((characters?.length ?? 0) > 65536)
         throw webLimitRefusal('ランダム文字列の文字集合が上限を超えています。');
-      if (/[\uD800-\uDFFF]/.test(characters))
+      // Commons Lang 2.6 selects UTF-16 units from right to left. For a
+      // surrogate it supplies the other unit, even outside an explicit alphabet.
+      const alphabet = characters?.replace(/[\udb80-\udbff]/g, '');
+      const singles = alphabet?.replace(/[\ud800-\udfff]/g, '');
+      if (alphabet === '' || (length % 2 && singles === ''))
         throw terminalHostError(
-          new Error('ランダム文字列の文字集合にサロゲートは指定できません。'),
+          new Error('指定された文字集合ではランダム文字列を生成できません。'),
         );
-      return Array.from({ length }, () => characters[randomInt(characters.length)]!).join('');
+      const chunks: string[] = [];
+      for (let left = length; left > 0;) {
+        const pool = left === 1 ? singles : alphabet;
+        const code =
+          pool === undefined
+            ? randomInt(0x7fffffff) & 0xffff
+            : pool.charCodeAt(randomInt(pool.length));
+        if (code >= 0xdb80 && code <= 0xdbff) continue;
+        if (code >= 0xd800 && code <= 0xdfff) {
+          if (left === 1) continue;
+          chunks.push(
+            code < 0xdc00
+              ? String.fromCharCode(code, 0xdc00 + randomInt(128))
+              : String.fromCharCode(0xd800 + randomInt(128), code),
+          );
+          left -= 2;
+        } else {
+          chunks.push(String.fromCharCode(code));
+          left--;
+        }
+      }
+      return chunks.reverse().join('');
     },
     getSystemProperty: (key: unknown) => {
       if (typeof key === 'string' && Object.hasOwn(publicProperties, key)) {

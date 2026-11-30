@@ -8374,6 +8374,11 @@
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],
       "change": "S28 bounded event parser over the existing Saxes input adapter, refusing external entities and DTDs."
     },
+    "packages/storage/src/application-md2.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/src/xeadDriver/Session.java"],
+      "change": "Independent implementation of the public RFC 1319 MD2 digest specification and substitution table."
+    },
     "packages/storage/src/application-session-system.ts": {
       "classification": "ported",
       "originals": ["XeadDriver/src/xeadDriver/Session.java", "driver/help/Session.HTML"],

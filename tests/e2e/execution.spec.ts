@@ -16,7 +16,8 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
     with (new JavaImporter(java.util)) { input=new HashMap(); }
     input.put('label',session.getTableName('${f.table.id}'));
     var child=session.executeFunction('${f.child.id}',input);
-    instance.returnMap.put('RETURN_MESSAGE',child.get('message'));
+    const bytes=child.get('binary'); bytes[1]=-1;
+    instance.returnMap.put('RETURN_MESSAGE',child.get('message')+' '+session.encodeByteArrayToBase64String(bytes));
   `;
   f.child.scripts[0]!.text = `
     var label=instance.parmMap.get('label');
@@ -24,6 +25,7 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
       JOptionPane.showMessageDialog(null,'確認してください','Java Map の子処理');
     }
     instance.returnMap.put('message','完了: '+label);
+    instance.returnMap.put('binary',session.decodeBase64StringToByteArray('/wA='));
   `;
   expect(
     (
@@ -53,7 +55,7 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
   await expect(dialog).toBeVisible();
   await reloadSettled(page);
   await dialog.getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(page.getByText('完了: 記録', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('完了: 記録 //8=', { exact: true }).first()).toBeVisible();
 });
 
 test('launcher resumes nested dialogs after reload, keeps invalid input and commits an Evaluator update once', async ({

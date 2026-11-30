@@ -1,7 +1,12 @@
 // This code is installed inside the existing script VM, never on the host global.
 export const sessionDataEnvironment = String.raw`
   const __installSessionData = (api, parseXml) => {
-    const own=Object.hasOwn, quote=JSON.stringify;
+    const own=Object.hasOwn;
+    const quote=value=>'"'+value.replace(/<\/|["\\\u0000-\u001f\u0080-\u009f\u2000-\u20ff\ud800-\udfff]/gu,c=>{
+      if(c==='</') return '<\\/';
+      const escaped=JSON.stringify(c).slice(1,-1);
+      return escaped!==c?escaped:'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0');
+    })+'"';
     const bad=()=>{throw new Error('XMLまたはJSONの引数・型・位置を確認してください。');};
     const limit=()=>__transportRefusal('Session XML/JSON size or depth limit');
     const max=256*1024;
@@ -29,11 +34,22 @@ export const sessionDataEnvironment = String.raw`
         (kind==='cdata'&&text.includes(']]>')) || (kind==='pi'&&text.includes('?>'))) bad();
       return text;
     };
+    const xmlUri='http://www.w3.org/XML/1998/namespace', xmlnsUri='http://www.w3.org/2000/xmlns/';
+    const uriOf=value=>value==null||value===''?null:String(value);
+    const splitName=value=>{const i=value.indexOf(':');return i<0?[null,value]:[value.slice(0,i),value.slice(i+1)];};
+    const qualified=(uri,value,attr)=>{
+      const [prefix,local]=splitName(nameOf(value));nameOf(local);
+      if((prefix!==null&&(!prefix||!uri||!names.test(prefix))) || local.includes(':') ||
+        (prefix==='xml'&&uri!==xmlUri) || ((prefix==='xmlns'||value==='xmlns')!==(uri===xmlnsUri)) ||
+        (!attr&&uri===xmlnsUri)) bad();
+      return [prefix,local];
+    };
     class XmlNode {
-      #kind; #doc; #name; #value; #attributes; #children=[]; #parent=null;
-      constructor(kind,doc,name,value,attributes) {
-        this.#kind=kind;this.#doc=doc;this.#name=name;this.#value=value??'';
+      #kind; #doc; #name; #value; #attributes; #qualifiedAttrs; #uri; #children=[]; #parent=null;
+      constructor(kind,doc,name,value,attributes,uri,attributeNamespaces) {
+        this.#kind=kind;this.#doc=doc;this.#name=name;this.#value=value??'';this.#uri=uri;
         this.#attributes=Object.assign(Object.create(null),attributes);
+        this.#qualifiedAttrs=Object.assign(Object.create(null),attributeNamespaces);
       }
       get nodeName() { return this.getNodeName(); }
       get tagName() { return this.#name; }
@@ -41,6 +57,20 @@ export const sessionDataEnvironment = String.raw`
       get textContent() { return this.getTextContent(); }
       set textContent(value) { this.setTextContent(value); }
       getNodeName() { return this.#name; }
+      getNamespaceURI() { return uriOf(this.#uri); }
+      getLocalName() { return this.#uri===undefined?null:splitName(this.#name)[1]; }
+      getPrefix() { return this.#uri===undefined?null:splitName(this.#name)[0]; }
+      lookupNamespaceURI(prefix) {
+        prefix=prefix==null?'':String(prefix);
+        if(prefix==='xml') return xmlUri;
+        if(prefix==='xmlns') return xmlnsUri;
+        for(let node=this.#kind==='document'?this.getDocumentElement():this;node;node=node.#parent) {
+          if(node.getNamespaceURI() && (node.getPrefix()??'')===prefix) return node.getNamespaceURI();
+          const name=prefix?'xmlns:'+prefix:'xmlns';
+          if(own(node.#attributes,name)) return uriOf(node.#attributes[name]);
+        }
+        return null;
+      }
       getTagName() { return this.#name; }
       getDocumentElement() { return this.#children.find(node=>node.#kind==='element')??null; }
       getOwnerDocument() { return this.#doc; }
@@ -63,8 +93,25 @@ export const sessionDataEnvironment = String.raw`
       getAttribute(name) { return this.#attributes[String(name)]??''; }
       hasAttribute(name) { return own(this.#attributes,String(name)); }
       setAttribute(name,value) { if(this.#kind!=='element') bad(); this.#attributes[nameOf(name)]=xmlText(value); }
-      removeAttribute(name) { delete this.#attributes[String(name)]; }
+      removeAttribute(name) { delete this.#attributes[String(name)];delete this.#qualifiedAttrs[String(name)]; }
+      #attrName(uri,local) {
+        uri=uriOf(uri);
+        return Object.keys(this.#attributes).find(key=>uriOf(this.#qualifiedAttrs[key])===uri && (own(this.#qualifiedAttrs,key)?splitName(key)[1]:key)===local);
+      }
+      getAttributeNS(uri,local) { const key=this.#attrName(uri,local);return key===undefined?'':this.#attributes[key]; }
+      hasAttributeNS(uri,local) { return this.#attrName(uri,local)!==undefined; }
+      removeAttributeNS(uri,local) { const key=this.#attrName(uri,local);if(key!==undefined) this.removeAttribute(key); }
+      setAttributeNS(uri,name,value) {
+        if(this.#kind!=='element') bad();uri=uriOf(uri);
+        const [,local]=qualified(uri,name,true), text=xmlText(value), old=this.#attrName(uri,local);
+        if(old!==undefined&&old!==name) this.removeAttribute(old);
+        this.#attributes[name]=text;this.#qualifiedAttrs[name]=uri;
+      }
       createElement(name) { if(this.#kind!=='document') bad(); return new XmlNode('element',this,nameOf(name)); }
+      createElementNS(uri,name) {
+        if(this.#kind!=='document') bad();uri=uriOf(uri);qualified(uri,name,false);
+        return new XmlNode('element',this,name,undefined,undefined,uri);
+      }
       #createData(kind,name,value) {
         if(this.#kind!=='document') bad();return new XmlNode(kind,this,name,checkedXmlData(kind,value));
       }
@@ -101,7 +148,7 @@ export const sessionDataEnvironment = String.raw`
       }
       #clone(owner,deep,depth) {
         if(depth>64) limit();
-        const node=new XmlNode(this.#kind,owner,this.#name,this.#value,this.#attributes);
+        const node=new XmlNode(this.#kind,owner,this.#name,this.#value,this.#attributes,this.#uri,this.#qualifiedAttrs);
         if(deep) for(const child of this.#children) node.appendChild(child.#clone(owner??node,true,depth+1));
         return node;
       }
@@ -138,11 +185,19 @@ export const sessionDataEnvironment = String.raw`
         return items;
       }
       getElementsByTagName(name) { return new XmlList(()=>this.#matching(name)); }
+      getElementsByTagNameNS(uri,local) {
+        return new XmlList(()=>{
+          const items=[];this.#walk(node=>{
+            if(node.#kind==='element'&&(uri==='*'||uriOf(uri)===node.getNamespaceURI()) &&
+              (local==='*'||node.getLocalName()===local)) items.push(node);
+          });return items;
+        });
+      }
       findElements(name) { return new XmlList(this.#matching(name)); }
       static from(wire) {
         const doc=new XmlNode('document',null,'#document');
         const append=(parent,item)=>{
-          const node=new XmlNode(item.kind,doc,item.name??(item.kind==='cdata'?'#cdata-section':'#'+item.kind),item.value,item.attributes);
+          const node=new XmlNode(item.kind,doc,item.name??(item.kind==='cdata'?'#cdata-section':'#'+item.kind),item.value,item.attributes,item.namespace,item.attributeNamespaces);
           parent.appendChild(node);if(item.children) for(const child of item.children) append(node,child);
         };
         for(const item of wire) append(doc,item);return doc;
@@ -153,20 +208,53 @@ export const sessionDataEnvironment = String.raw`
           .replace(attr?/"|\t|\n/g:/$^/g,c=>c==='"'?'&quot;':c==='\t'?'&#9;':'&#10;');
         let text='<?xml version="1.0" encoding="UTF-8" standalone="no"?>';
         const add=part=>{text+=part;if(text.length>max) limit();};
-        const emit=(node,depth)=>{
+        const emit=(node,depth,inherited)=>{
           if(depth>64) limit();
           const value=node.#value;
           if(node.#kind==='element') {
-            add('<'+node.#name);for(const [key,v] of Object.entries(node.#attributes)) add(' '+key+'="'+escape(v,true)+'"');
+            const bindings=new Map(inherited), attrs=new Map(Object.entries(node.#attributes)), used=new Map();
+            for(const [key,v] of attrs) {
+              if(key==='xmlns') bindings.set('',uriOf(v));
+              else if(key.startsWith('xmlns:')) {
+                const prefix=key.slice(6);
+                if(!v||prefix==='xmlns'||(prefix==='xml')!==(v===xmlUri)||v===xmlnsUri) bad();
+                bindings.set(prefix,v);
+              }
+            }
+            const bind=(prefix,uri)=>{
+              const decl=prefix?'xmlns:'+prefix:'xmlns';
+              if((used.has(prefix)&&used.get(prefix)!==uri) ||
+                 (attrs.has(decl)&&uriOf(attrs.get(decl))!==uri)) bad();
+              used.set(prefix,uri);
+              if((bindings.get(prefix)??null)!==uri) {attrs.set(decl,uri??'');bindings.set(prefix,uri);}
+            };
+            const [prefix]=splitName(node.#name);
+            if(node.#uri!==undefined) bind(prefix??'',node.getNamespaceURI());
+            else if(prefix) {if(!bindings.has(prefix)) bad();used.set(prefix,bindings.get(prefix));}
+            let seq=1;
+            for(const [key,uriValue] of Object.entries(node.#qualifiedAttrs)) {
+              const uri=uriOf(uriValue);
+              if(!uri||uri===xmlnsUri) continue;
+              let [p,local]=splitName(key);
+              if(!p) {
+                do {p='ns'+seq++;} while(bindings.has(p)||own(node.#attributes,p+':'+local));
+                const v=attrs.get(key);attrs.delete(key);attrs.set(p+':'+local,v);
+              }
+              bind(p,uri);
+            }
+            for(const key of attrs.keys()) {
+              const [p]=splitName(key);if(p&&p!=='xmlns'&&!bindings.has(p)) bad();
+            }
+            add('<'+node.#name);for(const [key,v] of attrs) add(' '+key+'="'+escape(v,true)+'"');
             if(!node.#children.length) {add('/>');return;}
-            add('>');for(const child of node.#children) emit(child,depth+1);add('</'+node.#name+'>');
+            add('>');for(const child of node.#children) emit(child,depth+1,bindings);add('</'+node.#name+'>');
           } else if(node.#kind==='text') add(escape(value,false));
           else if(node.#kind==='comment' && !value.includes('--') && !value.endsWith('-')) add('<!--'+value+'-->');
           else if(node.#kind==='pi' && !value.includes('?>')) add('<?'+node.#name+(value?' '+value:'')+'?>');
           else if(node.#kind==='cdata' && !value.includes(']]>')) add('<![CDATA['+value+']]>');
           else bad();
         };
-        for(const child of doc.#children) emit(child,0);return text;
+        for(const child of doc.#children) emit(child,0,new Map([['xml',xmlUri]]));return text;
       }
     }
     const xml=value=>value instanceof XmlNode?value:bad();
@@ -224,9 +312,57 @@ export const sessionDataEnvironment = String.raw`
         if(typeof v==='string'&&intToken.test(v)&&Number(v)>=-2147483648&&Number(v)<=2147483647)return Number(v);
         return bad();
       }
+      getLong(key) {
+        const v=this.#required(key), min=-(1n<<63n), max=(1n<<63n)-1n;
+        let n;
+        if(__isLongBox(v)) return v;
+        if(typeof v==='string'&&intToken.test(v)) {
+          if(v.length>256*1024) limit();
+          const digits=v.replace(/^[+-]?0*/,'');if(digits.length>19) bad();
+          n=BigInt((v.startsWith('-')?'-':'')+(digits||'0'));
+          if(n<min||n>max) bad();
+        } else if(typeof exposed(v)==='number') {
+          const d=exposed(v);
+          n=Number.isNaN(d)?0n:d>=2**63?max:d<=-(2**63)?min:BigInt(Math.trunc(d));
+        } else bad();
+        const number=Number(n);return Number.isSafeInteger(number)?number:new LongBox(String(n));
+      }
       getJSONObject(key) { return JsonContainer.check(this.get(key),false); }
       getJSONArray(key) { return JsonContainer.check(this.get(key),true); }
+      #optional(read,key,fallback) { if(this.isNull(key)) return fallback;try{return read.call(this,key);}catch(e){if(e instanceof Error)return fallback;throw e;} }
+      optBoolean(key,fallback=false) { return this.#optional(this.getBoolean,key,fallback); }
+      optDouble(key,fallback=NaN) { return this.#optional(this.getDouble,key,fallback); }
+      optInt(key,fallback=0) { return this.#optional(this.getInt,key,fallback); }
+      optLong(key,fallback=0) { return this.#optional(this.getLong,key,fallback); }
+      optString(key,fallback='') {
+        const v=this.opt(key);return v===null||v===jsonNull?fallback:String(v);
+      }
+      optJSONObject(key) { return this.#optional(this.getJSONObject,key,null); }
+      optJSONArray(key) { return this.#optional(this.getJSONArray,key,null); }
+      remove(key) {
+        key=this.#key(key);
+        if(!own(this.#values,key)) return null;
+        const prior=this.#values[key];
+        if(this.#array) this.#values.splice(key,1);else delete this.#values[key];
+        return exposed(prior);
+      }
+      names() {
+        if(this.#array) bad();
+        const keys=Object.keys(this.#values);if(!keys.length) return null;
+        const result=new JsonContainer(true);result.#values=keys;return result;
+      }
+      putOpt(key,value) {
+        if(this.#array) bad();return key==null||value==null?this:this.put(key,value);
+      }
+      accumulate(key,value) {
+        if(this.#array) bad();key=this.#key(key);
+        const prior=this.#values[key];
+        if(prior===undefined) return this.put(key,value instanceof JsonContainer&&value.#array?new JsonContainer(true).put(value):value);
+        if(prior instanceof JsonContainer&&prior.#array) {prior.put(value);return this;}
+        const array=new JsonContainer(true);array.#values=[prior];array.put(value);return this.put(key,array);
+      }
       put(...args) {
+        if(args.length!==2 && !(this.#array&&args.length===1)) bad();
         let [key,value]=args;if(this.#array&&args.length===1) {value=key;key=this.#values.length;}
         key=this.#key(key);
         if(this.#array&&key<0) bad();
@@ -244,11 +380,14 @@ export const sessionDataEnvironment = String.raw`
         for(const key of Object.keys(this.#values)) object[key]=exposed(this.#values[key]);
         return object;
       }
-      toString() {
+      toString(...args) {
+        const indent=args.length?args[0]:0;
+        if(args.length>1||!Number.isInteger(indent)) bad();
+        if(indent>64) limit();
         const seen=new Set();let result='';
         const add=part=>{result+=part;if(result.length>max) limit();};
-        function emit(value,depth) {
-          if(depth>64) limit();
+        function emit(value,depth,level=0) {
+          if(level>64) limit();
           if(value===jsonNull || value===null) add('null');
           else if(__isLongBox(value)) {
             const text=value.text;
@@ -257,18 +396,23 @@ export const sessionDataEnvironment = String.raw`
             add(text);
           } else if(value instanceof JsonContainer) {
             if(seen.has(value)) bad();seen.add(value);
-            const array=value.#array;add(array?'[':'{');let first=true;
-            for(const key of Object.keys(value.#values)) {
-              if(!first) add(',');first=false;if(!array) add(quote(key)+':');emit(value.#values[key],depth+1);
+            const array=value.#array,keys=Object.keys(value.#values),line=indent>0&&keys.length>1;
+            add(array?'[':'{');let first=true;
+            for(const key of keys) {
+              if(!first) add(',');first=false;
+              if(line) add('\n'+' '.repeat(indent*(depth+1)));
+              if(!array) add(quote(key)+(indent>0?': ':':'));
+              emit(value.#values[key],line?depth+1:depth,level+1);
             }
+            if(line) add('\n'+' '.repeat(indent*depth));
             add(array?']':'}');seen.delete(value);
           } else {
             const item=exposed(value);
             if(typeof item==='number'&&!Number.isFinite(item)) bad();
-            add(Object.is(item,-0)?'-0':quote(item));
+            add(typeof item==='string'?quote(item):Object.is(item,-0)?'-0':JSON.stringify(item));
           }
         }
-        try {emit(this,0);return result;} catch(e) {if(e instanceof Error) return null;throw e;}
+        try {emit(this,0);return result;} catch(e) {if(!args.length&&e instanceof Error)return null;throw e;}
       }
       static parse(input,array) {
         if(typeof input!=='string') return null;if(input.length>max) limit();
@@ -353,6 +497,7 @@ export const sessionDataEnvironment = String.raw`
       }
     }
     function json(args,array) {
+      if(args.length>1) bad();
       return args.length ? JsonContainer.parse(args[0],array) : new JsonContainer(array);
     }
     api.createJsonObject=(...args)=>json(args,false);

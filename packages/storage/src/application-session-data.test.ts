@@ -97,6 +97,37 @@ test('DOM NodeLists stay live while Session list results are snapshots; clone/im
   );
 });
 
+test('namespace lookup, live matching, attribute replacement and namespace fixup survive a DOM round trip', () => {
+  expect(
+    run(`
+    let doc=session.parseStringToGetXmlDocument('<r xmlns="urn:r" xmlns:p="urn:one"><p:item p:id="old" id="plain"/></r>');
+    const root=doc.getDocumentElement(), list=doc.getElementsByTagNameNS('urn:one','item'), item=list.item(0);
+    if(root.lookupNamespaceURI(null)!=='urn:r'||item.getPrefix()!=='p'||item.getLocalName()!=='item'||item.getAttributeNS('urn:one','id')!=='old') throw Error('parsed namespace');
+    const next=doc.createElementNS('urn:one','p:item');next.setAttributeNS('urn:two','q:id','first');next.setAttributeNS('urn:two','id','second');
+    const child=doc.createElementNS(null,'plain');next.appendChild(child);root.appendChild(next);
+    if(list.getLength()!==2||next.hasAttribute('q:id')||next.getAttributeNS('urn:two','id')!=='second') throw Error('mutation');
+    const dest=session.createXmlDocument();dest.appendChild(dest.importNode(next,true));
+    doc=session.parseStringToGetXmlDocument(session.parseXmlDocumentToGetString(dest));
+    if(doc.getDocumentElement().getAttributeNS('urn:two','id')!=='second'||doc.getElementsByTagNameNS(null,'plain').getLength()!==1) throw Error('fixup');
+    if(session.parseStringToGetXmlDocument('<q:x/>')!==null) throw Error('unbound prefix');
+    session.setAttribute('RESULT',doc.getDocumentElement().getNamespaceURI());
+  `),
+  ).toBe('urn:one');
+});
+
+test('JSON optional getters, checked long and indent overload keep types and identity', () => {
+  expect(
+    run(`
+    const obj=session.createJsonObject('{"long":"9223372036854775807", "nested":{"ok":true},"nil":null}');
+    if(String(obj.getLong('long'))!=='9223372036854775807'||obj.optInt('nested',17)!==17||obj.optBoolean('missing')||obj.optString('nil','fallback')!=='fallback'||obj.names().length()!==3) throw Error('optional getters');
+    const nested=obj.remove('nested');if(nested===null||!nested.getBoolean('ok')||obj.has('nested')) throw Error('remove');
+    nested.putOpt('ignored',null).accumulate('value',1).accumulate('value',2);
+    if(nested.optJSONArray('value').remove(0)!==1||nested.getJSONArray('value').getInt(0)!==2) throw Error('accumulate');
+    session.setAttribute('RESULT',nested.toString(2));
+  `),
+  ).toBe('{\n  "ok": true,\n  "value": [2]\n}');
+});
+
 test('released org.json grammar, checked values and exact Java long versus double conversion', () => {
   expect(
     run(String.raw`
@@ -130,6 +161,22 @@ test.each([
     ).toThrow(diagnostic);
   },
 );
+
+test('Session random supports null, omitted and supplementary alphabets; digest aliases and MD2 are portable', () => {
+  expect(
+    run(`
+    for (const value of [session.getRandomString(128), session.getRandomString(127,null), session.getRandomString(65,'X😀')]) {
+      if (value.length<65 || /[\\uD800-\\uDFFF]/u.test(value)) throw Error('ill-formed UTF-16');
+    }
+    if (session.getRandomString(128).length!==128 || session.getRandomString(127,null).length!==127 || session.getRandomString(65,'X😀').length!==65) throw Error('length');
+    if(session.getDigestedValue('abc','SHA256')!==session.getDigestedValue('abc','SHA-256')) throw Error('SHA256 alias');
+    if(session.getDigestedValue('abc','OID.2.16.840.1.101.3.4.2.6')!==session.getDigestedValue('abc','SHA-512/256')) throw Error('OID alias');
+    session.setAttribute('RESULT',[session.getDigestedValue('','MD2'),session.getDigestedValue('abc','OID.1.2.840.113549.2.2'),session.getDigestedValue('abcdefghijklmnopqrstuvwxyz','MD2')].join('|'));
+  `),
+  ).toBe(
+    '8350e5a3e24c153df2275c9f80692773|da853b0d3f88d99b30283a69e6ded6bb|4e8ddff3650292ab5a4108c3aa47940b',
+  );
+});
 
 test('Session digests are lowercase, expand salted hex, and property view never reads raw DB config', () => {
   expect(

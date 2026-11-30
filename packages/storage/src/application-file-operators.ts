@@ -131,7 +131,7 @@ function excelOperator(db: DatabaseSync, file: unknown) {
   const { bytes, revision } = snapshot(db, path, true);
   if (!bytes) throw new StorageError('作業領域のファイルが見つかりません。', 404);
   let version = revision;
-  const book = openExchangeWorkbook(bytes);
+  const book = openExchangeWorkbook(bytes, 'operator');
   return {
     cloneSheet: (_, sheet) => book.clone(index(sheet)),
     setSheetNameAt: (_, sheet, name) => {

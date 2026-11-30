@@ -7,13 +7,13 @@ const script = (from: string, to: string) => `
   var count=session.copyTableRecords('${from}','${to}','MERGE',0,false);
   if(count!==1) throw Error('expected one row');
   var doc=session.createXmlDocument('result');
-  var item=session.createXmlNode(doc,'value');
+  var item=doc.createElementNS('urn:result','m:value');
   var json=session.createJsonObject("{answer=>{message:'copied',},}");
-  item.setTextContent(session.getJsonObject(json,'answer').getString('message'));
+  item.setTextContent(session.getJsonObject(json,'answer').optString('message','missing'));
   var root=doc.getDocumentElement(), children=root.getChildNodes();
   root.appendChild(item);
   if(children.getLength()!==1 || children.item(0)!==item) throw Error('expected live children');
-  var value=session.getXmlNodeContent(session.parseStringToGetXmlDocument(session.parseXmlDocumentToGetString(doc)).getDocumentElement(),'value');
+  var value=session.parseStringToGetXmlDocument(session.parseXmlDocumentToGetString(doc)).getElementsByTagNameNS('urn:result','value').item(0).getTextContent();
   var bytes=session.decodeBase64StringToByteArray(' _-A=');
   session.setAttribute('M2Result',[value, count, session.getFieldSize('${to}','LABEL'), session.encodeByteArrayToBase64String(bytes), session.getDigestedValue('abc','MD5'), session.getSystemProperty('file.encoding'), session.getRandomString(2,'X'), session.databaseName].join('|'));
   instance.commit();

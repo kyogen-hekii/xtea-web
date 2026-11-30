@@ -1098,8 +1098,9 @@ export function scriptHostEnvironment(
     ${
       functionType === 'XF000' && methods.includes('copyTableRecords')
         ? `
-    session.copyTableRecords=(from,into,mode,count=0,each=true)=>__sendControl('copyTableRecords',()=>{
-      if (![from,into,mode].every(value=>typeof value==='string') || !Number.isInteger(count) || typeof each!=='boolean')
+    session.copyTableRecords=(...args)=>__sendControl('copyTableRecords',()=>{
+      const [from,into,mode,count=0,each=true]=args;
+      if (args.length<3 || args.length>5 || ![from,into,mode].every(value=>typeof value==='string') || !Number.isInteger(count) || typeof each!=='boolean')
         __transportRefusal('copyTableRecords: invalid Session arguments');
       return [from,into,mode,count,each];
     },__nativeParse,true);`

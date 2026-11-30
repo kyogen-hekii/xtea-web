@@ -1,5 +1,6 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { workspaceFilesFixture, workspaceBytes } from '../fixtures/workspace-files';
+import { sessionExcelFixture } from '../fixtures/session-excel';
 import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 
@@ -138,6 +139,33 @@ for (const imported of [false, true])
     expect(rows.total).toBe(0);
     expect(errors).toEqual([]);
   });
+test('Driver saves a styled workbook edit without replacing formula and error cells', async ({
+  page,
+}) => {
+  const { base } = await prepare(
+    page,
+    false,
+    `
+    const book=session.createExcelFileOperator('styled.xlsx');
+    if(book.getValueAt(0,0,0)!=='' || book.getValueAt(0,0,1)!=='') throw Error('formula/error');
+    if(!book.setValueAt(0,0,2,'WXYZ') || !book.commit()) throw Error('save');
+    instance.returnMap.put('RETURN_MESSAGE','Saved '+book.getValueAt(0,0,2));
+  `,
+  );
+  const upload = await page.request.put(base + '/workspace', {
+    data: { revision: 2, path: 'styled.xlsx', base64: sessionExcelFixture().toString('base64') },
+  });
+  expect(upload.ok(), await upload.text()).toBe(true);
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  await expect(page.getByText('Saved WXYZ', { exact: true }).first()).toBeVisible();
+  const download = await page.request.get(base + '/workspace/download?path=styled.xlsx');
+  expect(download.ok(), await download.text()).toBe(true);
+  const bytes = await download.body();
+  expect(bytes.includes('<f>SUM(A2,2)</f>')).toBe(true);
+  expect(bytes.includes('<v>#DIV/0!</v>')).toBe(true);
+  expect(bytes.includes('>WX</t>')).toBe(true);
+});
+
 test('chooser lists only matching basename extensions while typed bare and leading-dot names retain suffix lookup', async ({
   page,
 }) => {

@@ -10,7 +10,14 @@ import {
 // Only values cross the bridge. The document, mutable nodes and lists live in
 // the guest and cannot invoke any DOM or I/O facilities on the server.
 type XmlNode =
-  | { kind: 'element'; name: string; attributes: Record<string, string>; children: XmlNode[] }
+  | {
+      kind: 'element';
+      name: string;
+      namespace: string;
+      attributes: Record<string, string>;
+      attributeNamespaces: Record<string, string>;
+      children: XmlNode[];
+    }
   | { kind: 'text' | 'cdata' | 'comment'; value: string }
   | { kind: 'pi'; name: string; value: string };
 
@@ -45,7 +52,7 @@ export function parseSessionXml(data: unknown, encoding: unknown = 'UTF-8') {
     if (++count > 4096) refuse(webLimitRefusal('XMLノード数が上限を超えています。'));
     (stack.at(-1)?.children ?? document).push(node);
   };
-  const parser = createXmlParser();
+  const parser = createXmlParser(true);
   parser.on('doctype', () => refuse(new Error('DOCTYPEを含むSession XMLは使用できません。')));
   parser.on('xmldecl', (decl) => {
     declarationHasEncoding = !!decl.encoding;
@@ -60,7 +67,13 @@ export function parseSessionXml(data: unknown, encoding: unknown = 'UTF-8') {
     const node = {
       kind: 'element' as const,
       name: tag.name,
-      attributes: { ...tag.attributes },
+      namespace: tag.uri,
+      attributes: Object.fromEntries(
+        Object.values(tag.attributes).map((attr) => [attr.name, attr.value]),
+      ),
+      attributeNamespaces: Object.fromEntries(
+        Object.values(tag.attributes).map((attr) => [attr.name, attr.uri]),
+      ),
       children: [],
     };
     append(node);

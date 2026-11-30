@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { newField, newFunction } from '@xtea/model';
 import { bindSession, newRuntimeSession, sessionApi } from './application-session';
 import { expect, test } from 'vitest';
 import { sessionCopyFixture } from '../../../tests/fixtures/session-copy';
@@ -15,9 +16,11 @@ async function setup(
       start: (p?: Record<string, string>) => ReturnType<ProjectStore['startExecution']>;
       label: (id: string, cat?: string) => string | number | boolean | null | undefined;
       extra: () => unknown;
+      amount: () => unknown;
     },
   ) => Promise<void>,
   configure?: (f: ReturnType<typeof sessionCopyFixture>) => void,
+  firstRow?: Record<string, string>,
 ) {
   const f = sessionCopyFixture();
   configure?.(f);
@@ -31,7 +34,7 @@ async function setup(
     function seed(functionId: string, values: Record<string, string>) {
       store.writeApplicationRecord(id, functionId, 'create', { definitionRevision: 1, values });
     }
-    seed(f.input.id, { ID: '1', CAT: 'A', LABEL: 'one' });
+    seed(f.input.id, { ID: '1', CAT: 'A', LABEL: 'one', ...firstRow });
     seed(f.input.id, { ID: '2', CAT: 'A', LABEL: "O'Brien" });
     seed(f.input.id, { ID: '3', CAT: 'B', LABEL: 'three' });
     seed(f.output.id, { ID: '2', CAT: 'A', LABEL: 'old', EXTRA: 'preserve on merge' });
@@ -48,6 +51,7 @@ async function setup(
         ),
       label: (ID, CAT = 'A') => read(ID, CAT)[f.target.id + '.LABEL'],
       extra: () => read('2', 'A')[f.target.id + '.EXTRA'],
+      amount: () => read('1', 'A')[f.target.id + '.AMOUNT'],
     });
   } finally {
     await store.closeExecutions();
@@ -101,6 +105,73 @@ test.each([false, true])(
       expect(label('2')).toBe("O'Brien");
       expect(extra()).toBeNull();
     });
+  },
+);
+
+test.each([false, true])(
+  'nested XF000 copy admits lossless decimals and honors default checkpoints (workspace=%s)',
+  async (workspace) => {
+    const configure = ({
+      document,
+      run,
+      source,
+      target,
+      input,
+      output,
+    }: ReturnType<typeof sessionCopyFixture>) => {
+      for (const [table, fn] of [
+        [source, input],
+        [target, output],
+      ] as const) {
+        table.fields.push({ ...newField('AMOUNT', 'Amount'), type: 'DECIMAL', size: 18, scale: 2 });
+        fn.fields.push({
+          source: table.id + '.AMOUNT',
+          caption: 'Amount',
+          options: '',
+          visible: true,
+        });
+      }
+      const child = newFunction(run.id + '_CHILD', source, 'XF000');
+      child.scripts = [
+        {
+          ...run.scripts[0]!,
+          text: `
+      instance.returnMap.put('n',session.copyTableRecords('${source.id}','${target.id}','REPLACE'));
+    `,
+        },
+      ];
+      run.scripts[0]!.text = `instance.returnMap.put('COPIED',session.executeFunction('${child.id}',null).get('n'));`;
+      document.functions.push(child);
+    };
+    await setup(
+      workspace,
+      async ({ start, amount }) => {
+        const result = await start();
+        expect(result, result.error).toMatchObject({
+          status: 'completed',
+          commits: 4,
+          result: { COPIED: 3 },
+        });
+        expect(amount()).toBe('3.25');
+      },
+      configure,
+      { AMOUNT: '3.25' },
+    );
+    await setup(
+      workspace,
+      async ({ start, label }) => {
+        const result = await start();
+        expect(result).toMatchObject({
+          status: 'failed',
+          commits: 0,
+          error: expect.stringMatching(/DECIMAL.*精度/),
+        });
+        expect(label('2')).toBe('old');
+        expect(() => label('1')).toThrow();
+      },
+      configure,
+      { AMOUNT: '1234567890123456.25' },
+    );
   },
 );
 

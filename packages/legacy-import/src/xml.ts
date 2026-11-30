@@ -52,8 +52,8 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
   return { text, encoding };
 }
 
-export function createXmlParser() {
-  return new SaxesParser({ xmlns: false });
+export function createXmlParser<Namespaces extends boolean = false>(xmlns = false as Namespaces) {
+  return new SaxesParser({ xmlns });
 }
 
 export function parseXml(text: string, expectedRoot: string | null = 'System'): XmlNode {

@@ -132,6 +132,37 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'Session child calls accept explicit/null/default maps and return signed byte carriers (workspace=%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root, child }) => {
+        root.scripts[0]!.text = `
+      const a=session.executeFunction('${child.id}');
+      const b=session.executeFunction('${child.id}',null);
+      const m=new (Java.type('java.util.HashMap'))();m.put('tag','custom');
+      const c=session.executeFunction('${child.id}',m);
+      const bytes=c.get('typed'); bytes[1]=-1;
+      instance.returnMap.put('values',[a.get('tag'),b.get('tag'),c.get('tag'),bytes[0],session.encodeByteArrayToBase64String(bytes)]);
+    `;
+        child.scripts[0]!.text = `
+      instance.returnMap.put('tag',instance.parmMap.get('tag')??'none');
+      instance.returnMap.put('typed',session.decodeBase64StringToByteArray('/wA='));
+    `;
+      },
+      async (store, id, { root }) => {
+        const state = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(state.status, state.error).toBe('completed');
+        expect(state.result?.values).toEqual(['none', 'none', 'custom', -1, '//8=']);
+      },
+    );
+  },
+);
+
 test('R02 NOW console shares Session APIs, and dynamic script shares startup functions', async () => {
   await withScript(
     true,
