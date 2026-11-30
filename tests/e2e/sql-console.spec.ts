@@ -1,9 +1,10 @@
 import { expect, test } from './support/owner-test';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { ProjectStore } from '@xtea/storage';
+import { promisify } from 'node:util';
 import { newDocument, parseCreateTable, type ApplicationDefinition } from '@xtea/model';
 import { importedApplyXml } from '../fixtures/application-apply';
 import { e2eDataRoot } from './support/data-root';
@@ -239,33 +240,63 @@ test('E18 RV-01 O02 removed table is visibly an archive and cannot be deleted', 
   await expect(panel.getByRole('alert')).toContainText('保護');
 });
 
-test('E18 chosen bound SQLite sub-DB lists names/N/A/counts, queries and refuses writes', async ({
-  page,
-}) => {
-  const root = mkdtempSync(join(tmpdir(), 'xtea-e18-browser-'));
-  try {
-    const source = join(root, 'snapshot.sqlite');
-    const writer = new DatabaseSync(source);
-    writer.exec(
-      "CREATE TABLE CATALOG(ID INTEGER PRIMARY KEY, LABEL TEXT); INSERT INTO CATALOG VALUES(1,'snapshot row'); CREATE TABLE extra(x)",
-    );
-    writer.close();
-    const { project } = await (
-      await page.request.post('/api/projects', { data: { name: 'SQL sub-DB' } })
-    ).json();
-    const base = '/api/projects/' + project.id;
-    const state = await (await page.request.get(base + '/application')).json();
-    const document = state.definition.documents.find((d: { kind: string }) => d.kind === 'runtime');
-    document.editorSystem.subDBs = [{ id: 'LOOKUP', attributes: { ID: 'LOOKUP' } }];
-    expect(
-      (
-        await page.request.put(base + '/application', {
-          data: { revision: 0, definition: state.definition },
-        })
-      ).ok(),
-    ).toBe(true);
-    new ProjectStore(e2eDataRoot()).bindSubDb(project.id, 'LOOKUP', source, document.id);
-    await page.goto('/#/projects/' + project.id + '/editor');
+const testWithBoundSubDb = test.extend<{ boundSubDbProjectId: string }>({
+  boundSubDbProjectId: [
+    async ({ request }, use) => {
+      const root = mkdtempSync(join(tmpdir(), 'xtea-e18-browser-'));
+      try {
+        const source = join(root, 'snapshot.sqlite');
+        const writer = new DatabaseSync(source);
+        try {
+          writer.exec(
+            "CREATE TABLE CATALOG(ID INTEGER PRIMARY KEY, LABEL TEXT); INSERT INTO CATALOG VALUES(1,'snapshot row'); CREATE TABLE extra(x)",
+          );
+        } finally {
+          writer.close();
+        }
+        const { project } = await (
+          await request.post('/api/projects', { data: { name: 'SQL sub-DB' } })
+        ).json();
+        const base = '/api/projects/' + project.id;
+        const state = await (await request.get(base + '/application')).json();
+        const document = state.definition.documents.find(
+          (d: { kind: string }) => d.kind === 'runtime',
+        );
+        document.editorSystem.subDBs = [{ id: 'LOOKUP', attributes: { ID: 'LOOKUP' } }];
+        expect(
+          (
+            await request.put(base + '/application', {
+              data: { revision: 0, definition: state.definition },
+            })
+          ).ok(),
+        ).toBe(true);
+        await promisify(execFile)(
+          process.execPath,
+          [
+            resolve('dist/server/subdb.mjs'),
+            'bind',
+            project.id,
+            'LOOKUP',
+            source,
+            '--document',
+            document.id,
+          ],
+          { env: { ...process.env, XTEA_DATA_DIR: e2eDataRoot() }, timeout: 45_000 },
+        );
+        await use(project.id);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+    // Snapshot helper startup can consume the 30 s browser-test budget on its own.
+    { timeout: 60_000 },
+  ],
+});
+
+testWithBoundSubDb(
+  'E18 chosen bound SQLite sub-DB lists names/N/A/counts, queries and refuses writes',
+  async ({ page, boundSubDbProjectId }) => {
+    await page.goto('/#/projects/' + boundSubDbProjectId + '/editor');
     const panel = page.getByRole('region', { name: 'SQLツール', exact: true });
     await panel.getByRole('button', { name: 'SQLツールを開く', exact: true }).click();
     await panel.getByLabel('SQL対象DB', { exact: true }).selectOption('1');
@@ -292,7 +323,5 @@ test('E18 chosen bound SQLite sub-DB lists names/N/A/counts, queries and refuses
     await expect(panel.getByRole('table', { name: 'SQL結果', exact: true })).toContainText(
       'snapshot row',
     );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+  },
+);
