@@ -122,6 +122,25 @@ test('Excel edits preserve workbook styles and row addresses; package failures n
   );
 });
 
+test('Excel removes complete merged ranges without shifting and refuses partial removal atomically', () => {
+  const bytes = excelWorkbook({
+    name: 'Merge',
+    widths: [100, 100],
+    rows: [[{ value: 'top' }], [{ value: 'merged' }], [{ value: 'covered' }], [{ value: 'last' }]],
+    merges: ['A2:B3', 'A4:B4'],
+  });
+  const book = openExchangeWorkbook(bytes);
+  expect(() => book.remove(0, 1, 1)).toThrow('一部');
+  expect(book.save()).toEqual(bytes);
+  expect(book.clone(0)).toBe(1);
+  expect(book.count).toBe(2);
+  book.remove(1, 1, 2);
+  const saved = openExchangeWorkbook(book.save());
+  expect(saved.get(0, 1, 0)).toBe('merged');
+  expect(saved.get(1, 1, 0)).toBe('');
+  expect(saved.get(1, 3, 0)).toBe('last');
+});
+
 test.each([false, true])(
   'Session file operators cross the XF000 guest bridge (workspace roots: %s)',
   async (workspace) => {

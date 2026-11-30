@@ -14,14 +14,14 @@ const order = z.object({ field: id, direction: z.enum(['asc', 'desc']) }).strict
 const filter = z.object({ field: id, value: z.string().max(8000).nullable() }).strict();
 const offset = z.number().int().min(0).max(100000);
 const range = z.object({ offset, count: z.number().int().min(1).max(100) }).strict();
-export const maintenanceBrowseSchema = maintenanceTargetSchema.extend({
+export const maintenanceSelectionSchema = maintenanceTargetSchema.extend({
   order: z.array(order).max(8),
   filter: z.array(filter).max(8),
-  offset,
+  whereText: z.string().max(4096).optional(),
+  orderText: z.string().max(2048).optional(),
 });
-export const maintenancePlanSchema = maintenanceTargetSchema.extend({
-  order: z.array(order).max(8),
-  filter: z.array(filter).max(8),
+export const maintenanceBrowseSchema = maintenanceSelectionSchema.extend({ offset });
+export const maintenancePlanSchema = maintenanceSelectionSchema.extend({
   range,
   numbering: z
     .object({

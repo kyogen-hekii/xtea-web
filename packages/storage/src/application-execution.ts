@@ -7072,7 +7072,7 @@ export class BorrowedXf000Execution {
           }
         }),
       );
-      const activity = executionActivityScope();
+      let activity = executionActivityScope();
       using control = vm.newAsyncifiedFunction('__control', (kind, request) => {
         const input = host((): BorrowedControl & { blockedCheckpoint?: boolean } => {
           const action = primitiveGuestString(vm, kind);
@@ -7367,13 +7367,13 @@ export class BorrowedXf000Execution {
           // Adapter preflight is not part of the authored task's native catch.
           if (repeatedScript) command('timerBindings').dispose();
           consoleLine('処理を開始しました。');
-          let tickResult: BorrowedReturn | undefined;
-          try {
+          const tickCommand = boot.command;
+          const evaluateTick = async () => {
             if (repeatedScript) {
               unwrap(
                 await callGuestAsync(
                   vm,
-                  boot.command,
+                  tickCommand,
                   ['timer', repeatedScript.text, repeatedScript.names],
                   'timer script',
                 ),
@@ -7382,17 +7382,39 @@ export class BorrowedXf000Execution {
             } else if (source !== undefined) {
               unwrap(await vm.evalCodeAsync(source, 'console script'), 'console script').dispose();
             }
+            const result = snapshot();
+            if (
+              source !== undefined &&
+              (console.mode !== 'schedule' || !console.visible) &&
+              !latch &&
+              frame.timerWrites?.dirty &&
+              result.returnMap.RETURN_CODE !== '99'
+            )
+              throw new Error(
+                '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
+              );
+            return result;
+          };
+          let tickResult: BorrowedReturn | undefined;
+          try {
             if (source !== undefined) {
-              tickResult = snapshot();
-              if (
-                (console?.mode !== 'schedule' || !console.visible) &&
-                !latch &&
-                frame.timerWrites?.dirty &&
-                tickResult.returnMap.RETURN_CODE !== '99'
-              )
-                throw new Error(
-                  '未確定の変更を取り消しました。処理定義でinstance.commit()を実行してください。',
-                );
+              const tracker = !console.visible && this.#options.activity?.();
+              tickResult = tracker
+                ? await tracker.invoke(
+                    { frameId: randomUUID(), functionId: fn.id, depth: frame.depth },
+                    async () => {
+                      const previous = activity;
+                      activity = executionActivityScope();
+                      try {
+                        return await evaluateTick();
+                      } finally {
+                        activity = previous;
+                      }
+                    },
+                    frame.id,
+                    true,
+                  )
+                : await evaluateTick();
             }
           } catch (error) {
             if (this.#failure || isTerminalHostError(error) || error instanceof RuleVMError)

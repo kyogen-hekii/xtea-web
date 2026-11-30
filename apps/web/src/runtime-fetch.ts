@@ -233,6 +233,8 @@ export class RuntimeRetirementBarrier {
 /** A reload keeps its tab owner; a copied/opener sessionStorage must acquire a new one.
  * Web Locks prevent two live documents from claiming the same stored identity. */
 let owner: Promise<string> | undefined;
+let pageToken: string | undefined;
+let tabRelease: { path: string; headers: Headers } | undefined;
 export function initializeRuntimeTab(): Promise<string> {
   return (owner ??= new Promise((resolve, reject) => {
     const key = 'xtea-runtime-tab';
@@ -249,8 +251,17 @@ export function initializeRuntimeTab(): Promise<string> {
             window.addEventListener(
               'pagehide',
               () => {
+                const notice = tabRelease;
+                tabRelease = undefined;
                 owner = undefined;
+                pageToken = undefined;
                 release();
+                if (notice)
+                  void fetch(notice.path, {
+                    method: 'POST',
+                    headers: notice.headers,
+                    keepalive: true,
+                  }).catch(() => {});
               },
               { once: true },
             );
@@ -897,6 +908,18 @@ async function deliver(
   const rawProject = url.pathname.split('/')[3]!;
   if (lifetime?.identity && decodeURIComponent(rawProject) !== lifetime.identity.project)
     throw new DOMException('認証プロジェクトが変更されました。', 'AbortError');
+  const page = (pageToken ??= crypto.randomUUID());
+  headers.set('X-Xtea-Tab-Page', page);
+  const releaseHeaders = new Headers({
+    'Content-Type': 'application/json',
+    'X-Xtea-Tab': headers.get('X-Xtea-Tab')!,
+    'X-Xtea-Tab-Page': page,
+  });
+  if (lifetime) releaseHeaders.set('X-Xtea-Runtime-Lifetime', lifetime.value);
+  tabRelease = {
+    path: `/api/projects/${rawProject}/execute/session/tab-release`,
+    headers: releaseHeaders,
+  };
   const key = lifetime?.identity
     ? `xtea-live-run:${decodeURIComponent(rawProject)}:${encodeURIComponent(lifetime.identity.id)}`
     : 'xtea-live-run:' + rawProject;

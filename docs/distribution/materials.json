@@ -7581,6 +7581,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "TypeScript implementation of documented Session progress and Instance status/log semantics; no original code reproduced."
     },
+    "packages/storage/src/legacy-session-history.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Read-only projection of historical Driver Session control tables, no original code reproduced."
+    },
     "packages/storage/src/operational-journal.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],

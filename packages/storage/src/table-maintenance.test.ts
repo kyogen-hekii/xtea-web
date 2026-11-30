@@ -41,6 +41,52 @@ function setup(root: string, store: ProjectStore) {
 }
 const price = '12345678901234567890.0001';
 
+test('maintenance SQL predicates use typed comparisons and refuse statements and subqueries', async () => {
+  await withProject(({ store, project, command, target, query, browse }) => {
+    for (const [seq, value] of [
+      ['1', '1.0000'],
+      ['2', price],
+      ['3', null],
+    ] as const)
+      command({
+        ...target,
+        operation: 'create',
+        values: { GROUP_ID: 'A', SEQ: seq, PRICE: value },
+      });
+    const select = (whereText: string) => store.maintenanceBrowse(project, { ...query, whereText });
+    expect(select('WHERE PRICE > 1.01 OR PRICE IS NULL').rows.map((r) => r.key.SEQ)).toEqual([
+      '2',
+      '3',
+    ]);
+    for (const refused of ['SEQ > 0; DELETE FROM anything', 'EXISTS (SELECT 1 FROM missing)'])
+      expect(() => select(refused)).toThrow('Select Where');
+    expect(browse().rows).toHaveLength(3);
+  });
+});
+
+test('Order By text shares exact ordering with the range preview', async () => {
+  await withProject(({ store, project, create, target, query }) => {
+    create({ GROUP_ID: 'A', SEQ: '1', PRICE: '2.0000' });
+    create({ GROUP_ID: 'A', SEQ: '2', PRICE: price });
+    const orderText = 'ORDER BY "PRICE" DESC, SEQ ASC';
+    expect(
+      store.maintenanceBrowse(project, { ...query, orderText }).rows.map((r) => r.key.SEQ),
+    ).toEqual(['2', '1']);
+    expect(
+      store.maintenancePreview(project, {
+        ...target,
+        filter: [],
+        order: [],
+        orderText,
+        range: { offset: 0, count: 1 },
+      }).entries[0]?.before.SEQ,
+    ).toBe('2');
+    expect(() => store.maintenanceBrowse(project, { ...query, orderText: 'PRICE + 1' })).toThrow(
+      'Order By',
+    );
+  });
+});
+
 test('an imported definition uses the same maintenance model and leaves omitted binary data intact', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-maint-import-'));
   const store = new ProjectStore(root);

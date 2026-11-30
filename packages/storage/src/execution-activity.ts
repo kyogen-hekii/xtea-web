@@ -75,6 +75,7 @@ export class ExecutionActivity {
     frame: ActivityFrame,
     execute: () => Promise<T>,
     parentId = scopes.getStore()?.frame.frameId,
+    timerTick = false,
   ): Promise<T> {
     const scope: Scope = { activity: this, frame, lines: [], omitted: 0, recorded: false };
     const row = {
@@ -82,6 +83,7 @@ export class ExecutionActivity {
       functionId: frame.functionId,
       frameId: frame.frameId,
       parentFrameId: parentId,
+      ...(timerTick && { timerTick: true as const }),
       startedAt: new Date().toISOString(),
     };
     this.#active.set(frame.frameId, scope);

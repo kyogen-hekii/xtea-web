@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { ProjectStore } from './index';
 
@@ -122,6 +122,41 @@ test('session metadata stays logical and LoginScript attributes and shared funct
     expect(recovered.id).not.toBe(tabB.id);
     expect(recovered.attributes).not.toHaveProperty('partial');
   } finally {
+    await store.closeExecutions();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('closed tab reclamation ignores a stale page and discards only its own Session', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-tab-'));
+  const store = new ProjectStore(directory);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const f = executionFixture('Tab reclaim');
+    const project = store.create({ name: 'Tab reclaim' }).id;
+    store.saveApplication(project, 0, f.definition);
+    store.applyApplication(project, 1, f.document.id);
+    const auth = 'xtea-auth:' + 'a'.repeat(64) + ':xtea-tab:';
+    const cookie = randomUUID();
+    const first = auth + randomUUID() + ':' + cookie;
+    const other = auth + randomUUID() + ':' + cookie;
+    const one = store.activeApplication(project, first).session.id;
+    const two = store.activeApplication(project, other).session.id;
+    vi.useFakeTimers();
+    const oldPage = randomUUID(),
+      newPage = randomUUID();
+    store.observeTabPage(first, oldPage);
+    store.releaseTabPage(first, oldPage);
+    store.observeTabPage(first, newPage);
+    store.releaseTabPage(first, oldPage);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.observedApplicationSession(project, first)).toBe(one);
+    store.releaseTabPage(first, newPage);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.observedApplicationSession(project, first)).toBeUndefined();
+    expect(store.observedApplicationSession(project, other)).toBe(two);
+  } finally {
+    vi.useRealTimers();
     await store.closeExecutions();
     rmSync(directory, { recursive: true, force: true });
   }

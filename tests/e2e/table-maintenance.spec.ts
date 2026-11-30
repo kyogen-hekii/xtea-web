@@ -50,7 +50,18 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   const rows = panel.getByRole('table', { name: '保守データ一覧', exact: true });
   await expect(rows).toContainText(price);
   await expect(rows).toContainText('9007199254740993');
+  const where = panel.getByLabel('Select Where（SQL条件）', { exact: true });
+  await where.fill('SEQ < 10');
+  await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
+  await expect(rows).not.toContainText('9007199254740993');
+  await where.fill('SEQ >= 10');
+  await panel.getByLabel('Order By（項目と昇順・降順）').fill('PRICE DESC, SEQ');
+  await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
+  await expect(rows).toContainText('9007199254740993');
   await expect(rows).toContainText('NULL');
+  const download = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '絞り込み結果をExcel出力', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('maintenance-list.xlsx');
   await panel.getByRole('button', { name: '行 1 を選択', exact: true }).click();
   await panel.getByRole('button', { name: '編集モード', exact: true }).click();
   await expect(panel.getByLabel('入力 SEQ', { exact: true })).toBeDisabled();

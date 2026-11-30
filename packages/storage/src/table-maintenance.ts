@@ -3,6 +3,8 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import {
   autoNumberId,
   primaryKey,
+  parseSqlPredicate,
+  sqlTokenSpans,
   sqliteRuntimeAffinity,
   sqlTypeBinary,
   type ModelField,
@@ -17,6 +19,7 @@ import { applicationSqlValue, applicationTypeProblem } from './application-physi
 import { normalizeFieldValue, wire } from './application-record-values';
 import { transaction } from './sqlite';
 import { registerQueryFunctions } from './application-sql';
+import { compileFixedWhere, FIXED_WHERE_ALIAS } from './application-fixed-where';
 import { StorageError } from './errors';
 
 const pageSize = 20;
@@ -145,11 +148,42 @@ function searchable(field: ModelField, sql: string) {
   if (field.type === 'TIMESTAMP') return `xtea_timestamp_key(${sql})`;
   return sql;
 }
-function selection(
+function orderByText(ctx: Context, input: string): MaintenanceBrowse['order'] {
+  const text = input.trim().replace(/^ORDER\s+BY\s+/i, '');
+  try {
+    const terms: ReturnType<typeof sqlTokenSpans>[] = [[]];
+    for (const token of sqlTokenSpans(text)) {
+      if (token.text === ',') terms.push([]);
+      else terms.at(-1)!.push(token);
+    }
+    if (terms.length > 8) invalid('Order Byは8項目までです。');
+    return terms.map((tokens) => {
+      const direction = tokens.at(-1)?.text.toUpperCase();
+      const explicit = tokens.length > 1 && (direction === 'ASC' || direction === 'DESC');
+      if (explicit) tokens.pop();
+      const name = (token: string | undefined) => {
+        if (token?.startsWith('"')) return token.slice(1, -1).replaceAll('""', '"');
+        if (token && /^[\p{L}_][\p{L}\p{N}_$]*$/u.test(token)) return token.toUpperCase();
+      };
+      const matches = (token: string | undefined, id: string) =>
+        name(token) === (token?.startsWith('"') ? id : id.toUpperCase());
+      const qualified =
+        tokens.length === 3 && tokens[1]?.text === '.' && matches(tokens[0]?.text, ctx.table.id);
+      if (tokens.length !== 1 && !qualified)
+        return invalid('Order Byには項目とASC/DESCを指定してください。');
+      const fields = ctx.visible.filter((f) => matches(tokens.at(-1)?.text, f.id));
+      if (fields.length !== 1) return invalid('Order Byの項目を特定できません。');
+      return { field: fields[0]!.id, direction: explicit && direction === 'DESC' ? 'desc' : 'asc' };
+    });
+  } catch (err) {
+    if (err instanceof StorageError) throw err;
+    return invalid('Order By: ' + (err instanceof Error ? err.message : String(err)));
+  }
+}
+function selectionQuery(
   ctx: Context,
-  input: Pick<MaintenanceBrowse, 'filter' | 'order'>,
-  offset: number,
-  count: number,
+  input: Pick<MaintenanceBrowse, 'filter' | 'order' | 'whereText' | 'orderText'>,
+  projection: string,
 ) {
   registerQueryFunctions(ctx.db);
   const params: SQLInputValue[] = [];
@@ -159,15 +193,66 @@ function selection(
     params.push(bound(field, value));
     return searchable(field, q(id)) + ' = ' + searchable(field, '?');
   });
-  const ordering = input.order.map(
+  if (input.whereText?.trim()) {
+    const text = input.whereText.trim().replace(/^WHERE\s+/i, '');
+    try {
+      const tree = parseSqlPredicate(text, { table: ctx.table });
+      const verify = (value: unknown): void => {
+        if (!value || typeof value !== 'object') return;
+        const node = value as Record<string, unknown>;
+        if (
+          node.query ||
+          ['subquery', 'exists', 'attribute', 'aggregate'].includes(String(node.kind))
+        )
+          invalid('保守条件では副問合せ・集計・セッション属性を使用できません。');
+        if (node.kind === 'field') comparable(ctx, String(node.field));
+        Object.values(node).forEach(verify);
+      };
+      verify(tree);
+      const condition = compileFixedWhere(ctx.db, ctx.table, text, FIXED_WHERE_ALIAS);
+      if (condition.sql) {
+        filters.push(`(${condition.sql})`);
+        params.push(...condition.params);
+      }
+    } catch (err) {
+      if (err instanceof StorageError) throw err;
+      invalid('Select Where: ' + (err instanceof Error ? err.message : String(err)));
+    }
+  }
+  if (input.orderText?.trim() && input.order.length)
+    invalid('Order Byと列見出しによる並べ替えを同時に指定できません。');
+  const order = input.orderText?.trim() ? orderByText(ctx, input.orderText) : input.order;
+  const ordering = order.map(
     ({ field: id, direction }) =>
       searchable(comparable(ctx, id), q(id)) + (direction === 'desc' ? ' DESC' : ' ASC'),
   );
   // Keep a stable tie break regardless of selected direction (including numerically equal decimal spellings).
   const keyOrder = ctx.keyFields.map((field) => searchable(comparable(ctx, field.id), q(field.id)));
-  const sql = `SELECT ${ctx.projection} FROM ${ctx.physical} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${[...ordering, ...keyOrder, ...ctx.keys.map(q)].join(', ')} LIMIT ? OFFSET ?`;
+  const sql = `SELECT ${projection} FROM ${ctx.physical} AS ${q(FIXED_WHERE_ALIAS)} ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''} ORDER BY ${[...ordering, ...keyOrder, ...ctx.keys.map(q)].join(', ')} LIMIT ? OFFSET ?`;
   const statement = ctx.db.prepare(sql);
   statement.setReadBigInts(true);
+  return { statement, params };
+}
+export function maintenanceExportRows(
+  db: DatabaseSync,
+  input: Omit<MaintenanceBrowse, 'offset'>,
+  fields: readonly string[],
+  count: number,
+) {
+  const ctx = tableContext(db, input);
+  for (const field of fields) {
+    if (!ctx.visible.some((f) => f.id === field)) invalid('出力できない項目です: ' + field);
+  }
+  const { statement, params } = selectionQuery(ctx, input, fields.map(q).join(', '));
+  return statement.iterate(...params, count, 0);
+}
+function selection(
+  ctx: Context,
+  input: Parameters<typeof selectionQuery>[1],
+  offset: number,
+  count: number,
+) {
+  const { statement, params } = selectionQuery(ctx, input, ctx.projection);
   const rows: { raw: Raw; offer: ReturnType<Context['offer']> }[] = [];
   let bytes = 0;
   for (const raw of statement.iterate(...params, count, offset)) {
@@ -353,6 +438,8 @@ function preview(ctx: Context, input: MaintenancePlan, applying = false) {
     input.definitionRevision,
     input.order,
     input.filter,
+    input.whereText ?? '',
+    input.orderText ?? '',
     input.range,
     n,
     rows.map((row) => row.offer.revision),

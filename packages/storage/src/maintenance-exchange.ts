@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { nativeBinaryType, primaryKey, type ModelTable } from '@xtea/model';
+import { nativeBinaryType, primaryKey, type ModelTable, type MaintenanceBrowse } from '@xtea/model';
 import { applicationSqlValue } from './application-physical-values';
 import { hasTable, physicalTable, quoteIdentifier as q } from './application-store';
 import { StorageError } from './errors';
@@ -13,16 +13,21 @@ import {
   exchangeLimit,
   exchangeRowLimit,
   readMaintenanceTSV,
+  readRawMaintenanceTSV,
   writeMaintenanceTSV,
+  writeRawMaintenanceTSV,
 } from './exchange-text';
 import { calendarDate, excelDateSerial, openExchangeWorkbook } from './exchange-xlsx';
 import { transaction } from './sqlite';
+import { maintenanceExportRows } from './table-maintenance';
 
 export type MaintenanceOptions = {
   document: string;
   table: string;
   format: 'tsv' | 'xlsx';
   charset: string;
+  dialect?: 'quoted' | 'raw';
+  headings?: 'id' | 'name';
 };
 const fail = (message: string) => new StorageError(message, 422);
 const integers = ['SMALLINT', 'INTEGER', 'BIGINT'];
@@ -74,19 +79,37 @@ function exportCell(type: string, value: string | null): ExcelCell {
     return { value: Number(value), format: '0' };
   return { value };
 }
-export function exportMaintenance(db: DatabaseSync, options: MaintenanceOptions) {
+export function exportMaintenance(
+  db: DatabaseSync,
+  options: MaintenanceOptions,
+  selection?: Omit<MaintenanceBrowse, 'offset'>,
+) {
+  return transaction(db, () => encodeMaintenance(db, options, selection), 'DEFERRED');
+}
+function encodeMaintenance(
+  db: DatabaseSync,
+  options: MaintenanceOptions,
+  selection?: Omit<MaintenanceBrowse, 'offset'>,
+) {
   const { fields, key, physical, table } = resolveTable(db, options);
-  const query = db.prepare(
-    `SELECT ${fields.map((f) => q(f.id)).join(',')} FROM ${physical} ORDER BY ${key.map(q).join(',')} LIMIT ${exchangeRowLimit}`,
-  );
-  query.setReadBigInts(true);
-  const rows: (string | null)[][] = [fields.map((f) => f.id)];
+  const ids = fields.map((f) => f.id);
+  const selected = () => {
+    if (selection) return maintenanceExportRows(db, selection, ids, exchangeRowLimit);
+    const query = db.prepare(
+      `SELECT ${ids.map(q).join(',')} FROM ${physical} ORDER BY ${key.map(q).join(',')} LIMIT ${exchangeRowLimit}`,
+    );
+    query.setReadBigInts(true);
+    return query.iterate();
+  };
+  const rows: (string | null)[][] = [
+    fields.map((f) => (options.headings === 'name' ? f.name || f.id : f.id)),
+  ];
   let size = 0,
     cells = fields.length;
   // The shared XML reader caps each part at 100,000 nodes. The XLSX
   // writer uses at most four nodes per output cell, including the row.
   const maxCells = options.format === 'xlsx' ? 24_000 : exchangeCellLimit;
-  for (const record of query.iterate()) {
+  for (const record of selected()) {
     const row = fields.map((f) => {
       const v = record[f.id];
       if (v === undefined || ArrayBuffer.isView(v))
@@ -105,7 +128,10 @@ export function exportMaintenance(db: DatabaseSync, options: MaintenanceOptions)
   }
   const bytes =
     options.format === 'tsv'
-      ? encodeExchange(writeMaintenanceTSV(rows), exchangeCharset(options.charset))
+      ? encodeExchange(
+          options.dialect === 'raw' ? writeRawMaintenanceTSV(rows) : writeMaintenanceTSV(rows),
+          exchangeCharset(options.charset),
+        )
       : excelWorkbook({
           name: table.id,
           widths: fields.map(() => 120),
@@ -150,8 +176,10 @@ function normalization(
   return applicationSqlValue(field, v);
 }
 function inputRows(options: MaintenanceOptions, bytes: Uint8Array) {
-  if (options.format === 'tsv')
-    return readMaintenanceTSV(decodeExchange(bytes, exchangeCharset(options.charset)));
+  if (options.format === 'tsv') {
+    const text = decodeExchange(bytes, exchangeCharset(options.charset));
+    return options.dialect === 'raw' ? readRawMaintenanceTSV(text) : readMaintenanceTSV(text);
+  }
   const book = openExchangeWorkbook(bytes);
   if (book.count !== 1) throw fail('インポートするXLSXにはシートが1つ必要です。');
   return book.rows(0).map((row, i) =>

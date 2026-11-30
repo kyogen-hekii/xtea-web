@@ -506,13 +506,33 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
           from > thru
         )
           throw bad('行範囲が不正です。');
-        if (
-          child(sheet.tree, 'mergeCells')?.children.some((n) => {
-            const match = /^[A-Z]+(\d+):[A-Z]+(\d+)$/.exec(n.attributes.ref ?? '');
-            return !match || (Number(match[1]) - 1 <= thru && Number(match[2]) - 1 >= from);
-          })
-        )
-          throw bad('結合セルと重なる行は削除できません。');
+        const merges = child(sheet.tree, 'mergeCells');
+        if (merges) {
+          // Validate every intersection before modifying either the merge list or cells.
+          const kept = merges.children.filter((merge) => {
+            const parts = /^([A-Z]{1,3})([1-9]\d*):([A-Z]{1,3})([1-9]\d*)$/.exec(
+              merge.attributes.ref ?? '',
+            );
+            const first = Number(parts?.[2]) - 1;
+            const last = Number(parts?.[4]) - 1;
+            if (
+              merge.name !== 'mergeCell' ||
+              !coord(first, 1_048_576) ||
+              !coord(last, 1_048_576) ||
+              first > last
+            )
+              throw bad('結合セルの範囲が不正です。');
+            if (first > thru || last < from) return true;
+            if (first < from || last > thru) throw bad('結合セルの一部だけは削除できません。');
+            return false;
+          });
+          if (!kept.length)
+            sheet.tree.children = sheet.tree.children.filter((item) => item !== merges);
+          else if (kept.length !== merges.children.length) {
+            merges.children = kept;
+            merges.attributes.count = String(kept.length);
+          }
+        }
         const rows = data(sheet.tree);
         rows.children = rows.children.filter((r) => rowNum(r) < from || rowNum(r) > thru);
         sheet.tree.children = sheet.tree.children.filter((n) => n.name !== 'dimension');
@@ -539,7 +559,9 @@ export function openExchangeWorkbook(bytes: Uint8Array) {
         if (output.length > exchangeLimit) throw bad('作業領域への保存は8MiB以内です。');
         return output;
       },
-      count: sheetsByIndex.length,
+      get count() {
+        return sheetsByIndex.length;
+      },
     };
   } catch (error) {
     if (error instanceof StorageError) throw error;

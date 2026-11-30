@@ -5,9 +5,32 @@ import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from '.
 export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessions) {
   return new Hono<AuthEnvironment>()
     .get('/api/projects/:id/operation-history', (c) => {
-      requireCurrentOwner(c, sessions);
+      const key = requireCurrentOwner(c, sessions);
       c.header('Cache-Control', 'no-store');
-      return c.json(store.operationalHistory(c.req.param('id'), c.req.query('before')));
+      return c.json(
+        store.operationalHistory(
+          c.req.param('id'),
+          c.req.query('before'),
+          sessions.resolveSessionKey(key)?.id,
+        ),
+      );
+    })
+    .get('/api/projects/:id/operation-history/downloads/:run/:output', (c) => {
+      const key = requireCurrentOwner(c, sessions);
+      const result = store.retainedDownload(
+        c.req.param('id'),
+        sessions.resolveSessionKey(key)!.id,
+        c.req.param('run'),
+        c.req.param('output'),
+      );
+      c.header('Content-Type', 'application/pdf');
+      c.header('Content-Disposition', `attachment; filename="${result.name}"`);
+      c.header('Cache-Control', 'no-store');
+      return c.body(new Uint8Array(result.bytes));
+    })
+    .get('/api/projects/:id/operation-history/legacy', (c) => {
+      requireCurrentOwner(c, sessions);
+      return c.json({ tables: store.legacyOperationalHistory(c.req.param('id')) });
     })
     .put('/api/projects/:id/operation-history/retention', async (c) => {
       // Unlike the GET, recheck after waiting for body parsing.

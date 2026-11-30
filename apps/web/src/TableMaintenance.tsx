@@ -7,6 +7,8 @@ import type {
   RecordValues,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
+import { downloadRuntimeFile } from './runtime-download';
+import { trackedFetch } from './activity';
 
 const routes = api.api.projects[':id'].maintenance;
 const listTables = (id: string) => routes.tables.$get({ param: { id } }).then(readResponse);
@@ -99,7 +101,7 @@ export function TableMaintenance({ project, disabled }: { project: string; disab
   );
 }
 
-type Query = Pick<MaintenanceBrowse, 'filter' | 'order'>;
+type Query = Pick<MaintenanceBrowse, 'filter' | 'order' | 'whereText' | 'orderText'>;
 const empty: Query = { filter: [], order: [] };
 type Draft = { operation: 'create' | 'update' | 'delete'; row?: Row; values: RecordValues };
 function MaintenanceRows({
@@ -123,6 +125,8 @@ function MaintenanceRows({
   const [filterField, setFilterField] = useState('');
   const [filterValue, setFilterValue] = useState('');
   const [filterNull, setFilterNull] = useState(false);
+  const [whereText, setWhereText] = useState('');
+  const [orderText, setOrderText] = useState('');
   const [rangeStart, setRangeStart] = useState('1');
   const [rangeCount, setRangeCount] = useState('1');
   const [numberField, setNumberField] = useState('');
@@ -136,8 +140,10 @@ function MaintenanceRows({
   const [ids, setIds] = useState(false);
   const [history, setHistory] = useState(false);
   const query: Query = {
+    whereText,
     filter: filterField ? [{ field: filterField, value: filterNull ? null : filterValue }] : [],
-    order: sortField ? [{ field: sortField, direction }] : [],
+    orderText,
+    order: sortField && !orderText.trim() ? [{ field: sortField, direction }] : [],
   };
   async function run(work: () => Promise<void>) {
     setPending(true);
@@ -227,6 +233,29 @@ function MaintenanceRows({
       </legend>
       <fieldset disabled={!!draft || compact}>
         <legend>絞り込み・一覧</legend>
+        <label>
+          Select Where（SQL条件）
+          <input
+            maxLength={4096}
+            value={whereText}
+            onChange={(e) => {
+              setWhereText(e.target.value);
+              setPlan(undefined);
+            }}
+          />
+        </label>
+        <label>
+          Order By（項目と昇順・降順）
+          <input
+            maxLength={2048}
+            value={orderText}
+            onChange={(e) => {
+              setOrderText(e.target.value);
+              setSortField('');
+              setPlan(undefined);
+            }}
+          />
+        </label>
         {data && (
           <>
             <label>
@@ -279,6 +308,31 @@ function MaintenanceRows({
             <button className="button secondary" onClick={() => setIds(!ids)}>
               項目名⇔ID
             </button>
+            {(['xlsx', 'tsv'] as const).map((format) => (
+              <button
+                key={format}
+                type="button"
+                className="button secondary"
+                onClick={() =>
+                  void run(async () => {
+                    await downloadRuntimeFile(
+                      `/api/projects/${encodeURIComponent(project)}/maintenance/export-list`,
+                      {
+                        ...target,
+                        ...applied,
+                        format,
+                        charset: 'UTF-8',
+                        headings: ids ? 'id' : 'name',
+                      },
+                      undefined,
+                      trackedFetch,
+                    );
+                  })
+                }
+              >
+                絞り込み結果を{format === 'xlsx' ? 'Excel' : 'TSV'}出力
+              </button>
+            ))}
             {data.omitted.length > 0 && <p>非表示（仮想・バイナリ）: {data.omitted.join(', ')}</p>}
             <div style={{ overflowX: 'auto' }}>
               <table aria-label="保守データ一覧">
@@ -302,10 +356,15 @@ function MaintenanceRows({
                             onClick={() => {
                               const next =
                                 sortField === f.id && direction === 'asc' ? 'desc' : 'asc';
+                              setOrderText('');
                               setSortField(f.id);
                               setDirection(next);
                               void run(() =>
-                                browse(0, { ...query, order: [{ field: f.id, direction: next }] }),
+                                browse(0, {
+                                  ...query,
+                                  orderText: '',
+                                  order: [{ field: f.id, direction: next }],
+                                }),
                               );
                             }}
                           >

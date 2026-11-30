@@ -1,7 +1,7 @@
 import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { sessionFixture } from '../fixtures/session';
-import { startAndSettle } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 test('session startup supplies the displayed date filter and ending a session restarts its attributes', async ({
   page,
@@ -85,4 +85,39 @@ test('ending a session reports a closing script error and can still open a fresh
   const after = (await (await page.request.get(base + '/execute')).json()).session;
   expect(after.id).not.toBe(before);
   expect(after.attributes.Starts).toBe('1');
+});
+
+test('reloading the Driver page preserves a tab Session while navigation sends a release notice', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Tab release' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: sessionFixture() },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: 'AGENDA' },
+      })
+    ).ok(),
+  ).toBe(true);
+  const readSession = () =>
+    page.waitForResponse((r) => new URL(r.url()).pathname === base + '/execute' && r.ok());
+  const first = readSession();
+  await page.goto('/#/projects/' + project.id + '/run');
+  const initial = (await (await first).json()).session.id;
+  const reopened = readSession();
+  const released = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === base + '/execute/session/tab-release',
+  );
+  await reloadSettled(page);
+  expect((await released).status()).toBe(204);
+  expect((await (await reopened).json()).session.id).toBe(initial);
 });

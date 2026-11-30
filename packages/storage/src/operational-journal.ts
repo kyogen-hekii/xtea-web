@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  closeSync,
+  openSync,
+  readSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -10,11 +13,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import type { ActivityRecord, OperationalPolicy } from '@xtea/model';
+import type { ActivityRecord, OperationalPolicy, RetainedDownload } from '@xtea/model';
 import { StorageError } from './errors';
 
 const segmentPattern = /^\d{13}-[0-9a-f-]{36}\.jsonl$/;
 const day = 86_400_000;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const output = /^\d{13}-[0-9a-f-]{36}-[0-9a-f-]{36}\.pdf\.retained$/;
+const fileLimit = 8 * 1024 * 1024;
+const metadataLimit = 2048;
 const defaults: OperationalPolicy = { logDays: 30, segmentKiB: 256, outputSeconds: 600 };
 export function checkOperationalPolicy(input: unknown): OperationalPolicy {
   const { logDays, segmentKiB, outputSeconds } = (input ?? {}) as Partial<OperationalPolicy>;
@@ -192,9 +199,121 @@ export class OperationalJournal {
     };
   }
 
+  // Seal one private file containing a bounded metadata header and the exact PDF bytes.
+  retainPdf(owner: string, info: RetainedDownload, bytes: Uint8Array) {
+    if (
+      !uuid.test(info.run) ||
+      !uuid.test(info.output) ||
+      bytes.length > fileLimit ||
+      !/^[a-zA-Z0-9_.-]{1,160}\.pdf$/i.test(info.name)
+    )
+      throw new StorageError('出力を保存できません。', 422);
+    const dir = this.#directory(true)!;
+    this.sweepDownloads(dir);
+    const stats = this.#downloadFiles(dir);
+    if (
+      stats.length >= 32 ||
+      stats.reduce((size, row) => size + row.size, bytes.length) > 32 * 1024 * 1024
+    )
+      throw new StorageError('ダウンロード保持容量を超えました。', 422);
+    const path = join(dir, `${info.expiresAt}-${info.run}-${info.output}.pdf.retained`);
+    const header = JSON.stringify({ ...info, owner, project: this.project }) + '\n';
+    if (Buffer.byteLength(header) >= metadataLimit)
+      throw new Error('Invalid output metadata length.');
+    const staged = join(dir, randomUUID() + '.output-staging');
+    writeFileSync(staged, Buffer.concat([Buffer.from(header), bytes]), { flag: 'wx', mode: 0o600 });
+    try {
+      renameSync(staged, path);
+    } catch (error) {
+      unlinkSync(staged);
+      throw error;
+    }
+  }
+
+  #downloadFiles(dir: string) {
+    return readdirSync(dir)
+      .filter((name) => output.test(name))
+      .flatMap((name) => {
+        const path = join(dir, name);
+        try {
+          const stat = lstatSync(path);
+          return stat.isFile() && stat.nlink === 1 && stat.size <= fileLimit + metadataLimit
+            ? [{ name, path, size: stat.size, expiresAt: Number(name.slice(0, 13)) }]
+            : [];
+        } catch (error) {
+          if (absent(error)) return [];
+          throw error;
+        }
+      });
+  }
+
+  private sweepDownloads(dir: string) {
+    for (const file of this.#downloadFiles(dir)) {
+      if (file.expiresAt > this.now()) continue;
+      try {
+        unlinkSync(file.path);
+      } catch (error) {
+        if (!absent(error)) throw error;
+      }
+    }
+  }
+
+  downloads(owner: string, target?: { run: string; output: string }) {
+    const dir = this.#directory(false);
+    if (!dir) return [];
+    this.sweepDownloads(dir);
+    const matches = target ? `-${target.run}-${target.output}.pdf.retained` : undefined;
+    return this.#downloadFiles(dir)
+      .filter((file) => file.expiresAt > this.now() && (!matches || file.name.endsWith(matches)))
+      .flatMap((file) => {
+        try {
+          const contents = target
+            ? readFileSync(file.path)
+            : (() => {
+                const fd = openSync(file.path, 'r');
+                try {
+                  const prefix = Buffer.alloc(metadataLimit);
+                  return prefix.subarray(0, readSync(fd, prefix, 0, prefix.length, 0));
+                } finally {
+                  closeSync(fd);
+                }
+              })();
+          const split = contents.subarray(0, metadataLimit).indexOf(10);
+          if (split < 0) return [];
+          const meta = JSON.parse(contents.subarray(0, split).toString()) as RetainedDownload & {
+            owner: string;
+            project: string;
+          };
+          const { run, output, name, expiresAt } = meta;
+          if (
+            meta.owner !== owner ||
+            meta.project !== this.project ||
+            !uuid.test(run) ||
+            !uuid.test(output) ||
+            !/^[a-zA-Z0-9_.-]{1,160}\.pdf$/i.test(name) ||
+            file.name !== `${expiresAt}-${run}-${output}.pdf.retained`
+          )
+            return [];
+          return [
+            {
+              run,
+              output,
+              name,
+              expiresAt,
+              bytes: target ? contents.subarray(split + 1) : undefined,
+            },
+          ];
+        } catch (error) {
+          if (absent(error) || error instanceof SyntaxError) return [];
+          throw error;
+        }
+      });
+  }
+
   sweep() {
     const dir = this.#directory(false);
     if (!dir) return;
+    this.sweepDownloads(dir);
     const before = this.now() - this.policy().logDays * day;
     for (const name of readdirSync(dir)) {
       if (

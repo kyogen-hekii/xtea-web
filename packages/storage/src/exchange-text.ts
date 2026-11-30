@@ -165,6 +165,34 @@ export function readMaintenanceTSV(text: string): (string | null)[][] {
   }
   return rows;
 }
+// The original Editor treats quotes and backslashes as literal characters.
+export function readRawMaintenanceTSV(text: string): string[][] {
+  let cells = 0;
+  return exchangeLines(text).map((line) => {
+    const row = line.split('\t', exchangeColumnLimit + 1);
+    cells += row.length;
+    if (row.length > exchangeColumnLimit || cells > exchangeCellLimit)
+      throw new StorageError('TSVは512列・5万行・5万セル以内です。', 422);
+    return row;
+  });
+}
+export function writeRawMaintenanceTSV(rows: (string | null)[][]) {
+  return rows
+    .map(
+      (row) =>
+        row
+          .map((value) => {
+            if (value === null || /[\t\r\n]/.test(value))
+              throw new StorageError(
+                '旧形式ではNULL、タブ、改行を出力できません。引用TSVを選択してください。',
+                422,
+              );
+            return value;
+          })
+          .join('\t') + '\n',
+    )
+    .join('');
+}
 export function writeMaintenanceTSV(rows: (string | null)[][]) {
   return rows
     .map(

@@ -3,6 +3,16 @@ import type { ActivityOutcome, OperationalHistory, OperationalPolicy } from '@xt
 import { trackedFetch } from './activity';
 import { errorMessage } from './api';
 import { Notice } from './components';
+import { downloadRuntimeFile } from './runtime-download';
+type LegacyHistory = {
+  tables: {
+    role: string;
+    table: string;
+    columns: string[];
+    rows: Record<string, string | null>[];
+    more: boolean;
+  }[];
+};
 
 const outcomes: Record<ActivityOutcome, string> = {
   running: '開始（終了は別記録）',
@@ -21,6 +31,22 @@ const settings = [
 export function ProjectOperations({ id }: { id: string }) {
   const path = '/api/projects/' + encodeURIComponent(id) + '/operation-history';
   const [history, setHistory] = useState<OperationalHistory>();
+  const [legacy, setLegacy] = useState<LegacyHistory>();
+  const [focus, setFocus] = useState<string>();
+  async function loadLegacy() {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await trackedFetch(path + '/legacy');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? '旧制御表を読み取れませんでした。');
+      setLegacy(data);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [policy, setPolicy] = useState<OperationalPolicy>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -79,53 +105,95 @@ export function ProjectOperations({ id }: { id: string }) {
       {history && (
         <>
           <p>プロジェクト: {id}</p>
+          {!!history.downloads?.length && (
+            <ul aria-label="保持済みPDF">
+              {history.downloads.map((file) => (
+                <li key={file.output}>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => {
+                      setError('');
+                      void downloadRuntimeFile(
+                        `${path}/downloads/${encodeURIComponent(file.run)}/${encodeURIComponent(file.output)}`,
+                        undefined,
+                        undefined,
+                        trackedFetch,
+                      ).catch((reason) => setError(errorMessage(reason)));
+                    }}
+                  >
+                    {file.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {focus && (
+            <button type="button" className="button secondary" onClick={() => setFocus(undefined)}>
+              このページの全履歴を表示
+            </button>
+          )}
           {!history.entries.length && <p>このページに実行履歴はありません。</p>}
           <ul>
-            {history.entries.map(({ segment, record }) => (
-              <li key={segment}>
-                <details>
-                  <summary>
-                    {record.functionId} — {outcomes[record.outcome]} —{' '}
-                    {record.endedAt ?? record.startedAt}
-                  </summary>
-                  <dl>
-                    <dt>実行者</dt>
-                    <dd>{record.actor}</dd>
-                    <dt>セッション</dt>
-                    <dd>{record.sessionId}</dd>
-                    <dt>実行 ID</dt>
-                    <dd>{record.executionId}</dd>
-                    <dt>機能 / 定義 / 実行版</dt>
-                    <dd>
-                      {record.functionId} / {record.documentId} / {record.revision}
-                    </dd>
-                    <dt>呼出 / 親呼出 ID</dt>
-                    <dd>
-                      {record.frameId ?? '—'} / {record.parentFrameId ?? '—'}
-                    </dd>
-                    <dt>開始 / 終了</dt>
-                    <dd>
-                      {record.startedAt} / {record.endedAt ?? '—'}
-                    </dd>
-                    <dt>結果コード / 確定回数</dt>
-                    <dd>
-                      {record.returnCode ?? '—'} / {record.commits ?? '—'}
-                    </dd>
-                  </dl>
-                  {record.error && <p>{record.error}</p>}
-                  {record.lines && (
-                    <ol start={1}>
-                      {record.lines.map((line, index) => (
-                        <li key={index}>
-                          {line.kind === 'status' ? '状態' : '処理'}: {line.text}
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  {!!record.omitted && <p>{record.omitted} 行省略</p>}
-                </details>
-              </li>
-            ))}
+            {history.entries
+              .filter(({ record }) => !focus || record.executionId === focus)
+              .map(({ segment, record }) => (
+                <li key={segment}>
+                  <details>
+                    <summary>
+                      {record.sessionEvent ? `Session ${record.sessionEvent}` : record.functionId} —{' '}
+                      {outcomes[record.outcome]} — {record.endedAt ?? record.startedAt}
+                    </summary>
+                    <dl>
+                      <dt>実行者</dt>
+                      <dd>{record.actor}</dd>
+                      <dt>セッション</dt>
+                      <dd>{record.sessionId}</dd>
+                      <dt>実行 ID</dt>
+                      <dd>{record.executionId}</dd>
+                      <dt>機能 / 定義 / 実行版</dt>
+                      <dd>
+                        {record.functionId} / {record.documentId} / {record.revision}
+                      </dd>
+                      <dt>呼出 / 親呼出 ID</dt>
+                      <dd>
+                        {record.frameId ?? '—'} / {record.parentFrameId ?? '—'}
+                      </dd>
+                      <dt>開始 / 終了</dt>
+                      <dd>
+                        {record.startedAt} / {record.endedAt ?? '—'}
+                      </dd>
+                      <dt>結果コード / 確定回数</dt>
+                      <dd>
+                        {record.returnCode ?? '—'} / {record.commits ?? '—'}
+                      </dd>
+                    </dl>
+                    {record.error && <p>{record.error}</p>}
+                    {!focus &&
+                      record.executionId &&
+                      record.outcome !== 'completed' &&
+                      record.outcome !== 'running' && (
+                        <button
+                          type="button"
+                          className="button secondary"
+                          onClick={() => setFocus(record.executionId)}
+                        >
+                          この実行の呼出経路を表示
+                        </button>
+                      )}
+                    {record.lines && (
+                      <ol start={1}>
+                        {record.lines.map((line, index) => (
+                          <li key={index}>
+                            {line.kind === 'status' ? '状態' : '処理'}: {line.text}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {!!record.omitted && <p>{record.omitted} 行省略</p>}
+                  </details>
+                </li>
+              ))}
           </ul>
           {history.next && (
             <button
@@ -139,6 +207,41 @@ export function ProjectOperations({ id }: { id: string }) {
           )}
         </>
       )}
+      <button
+        type="button"
+        className="button secondary"
+        disabled={busy}
+        onClick={() => void loadLegacy()}
+      >
+        旧制御表の履歴を表示
+      </button>
+      {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
+      {legacy?.tables.map(({ role, table, columns, rows, more }) => (
+        <details key={role}>
+          <summary>
+            {role}: {table}
+          </summary>
+          <table>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column}>{column}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={index}>
+                  {columns.map((column) => (
+                    <td key={column}>{row[column] ?? '—'}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {more && <p>最新の100件のみ表示しています。</p>}
+        </details>
+      ))}
       {policy && (
         <form
           onSubmit={(event) => {

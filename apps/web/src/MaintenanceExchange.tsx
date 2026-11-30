@@ -17,6 +17,7 @@ export function MaintenanceExchange({
   const [selection, setSelection] = useState('');
   const [format, setFormat] = useState<'tsv' | 'xlsx'>('tsv');
   const [charset, setCharset] = useState('');
+  const [dialect, setDialect] = useState<'quoted' | 'raw'>('quoted');
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -27,6 +28,7 @@ export function MaintenanceExchange({
     table,
     format,
     charset: format === 'tsv' ? charset : '',
+    dialect: format === 'tsv' ? dialect : 'quoted',
   };
   const endpoint = `/api/projects/${encodeURIComponent(project)}/maintenance/exchange`;
   async function exchange(input?: File) {
@@ -106,10 +108,23 @@ export function MaintenanceExchange({
           </select>
         </label>
         {format === 'tsv' && (
-          <p>
-            見出しは項目IDまたは名称です。NULLは引用しない <code>\N</code>
-            、タブ・改行を含む値は引用符で囲みます。
-          </p>
+          <>
+            <label>
+              TSVの形式
+              <select
+                value={dialect}
+                onChange={(e) => setDialect(e.target.value === 'raw' ? 'raw' : 'quoted')}
+              >
+                <option value="quoted">引用TSV（型を保持）</option>
+                <option value="raw">旧Editor互換（引用なし）</option>
+              </select>
+            </label>
+            <p>
+              {dialect === 'raw'
+                ? '引用符とバックスラッシュは文字のまま読み込みます。NULL、タブ、改行を含む値は旧形式で出力できません。'
+                : '見出しは項目IDまたは名称です。NULLは引用しない \\N、タブ・改行を含む値は引用符で囲みます。'}
+            </p>
+          </>
         )}
         {format === 'tsv' && (
           <label>

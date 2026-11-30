@@ -40,6 +40,7 @@ import {
   maintenanceBrowseSchema,
   maintenanceCommandSchema,
   maintenancePlanSchema,
+  maintenanceSelectionSchema,
 } from '@xtea/model';
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
@@ -796,7 +797,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return next(); // Never allocate a cookie when confirming an existing run.
     }
     const sessionEnd = c.req.method === 'DELETE' && classified?.kind === 'session';
+    const tabRelease = classified?.kind === 'session' && classified.operation === 'tab-release';
     let client = getCookie(c, 'xtea-runtime');
+    if (tabRelease && (!client || !z.uuid().safeParse(client).success)) return c.body(null, 204);
     if (classified?.kind === 'feedback' && (!client || !z.uuid().safeParse(client).success))
       return c.json({ error: '外部処理の通知が見つかりません。' }, 404);
     if (!client || !z.uuid().safeParse(client).success) {
@@ -817,6 +820,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     const namespace = `xtea-auth:${c.get('principal').sessionKey}:`;
     const runtimeClient = namespace + (tab ? `xtea-tab:${tab}:${client}` : client);
     c.set('runtimeClient', runtimeClient);
+    const tabPage = c.req.header('X-Xtea-Tab-Page');
+    if (tabRelease) {
+      if (tab && tabPage && z.uuid().safeParse(tabPage).success)
+        store.releaseTabPage(runtimeClient, tabPage);
+      return c.body(null, 204);
+    }
+    if (tab && tabPage && z.uuid().safeParse(tabPage).success)
+      store.observeTabPage(runtimeClient, tabPage);
     if (store.sessionWorkspaceRootsEnabled && !sessionEnd) {
       const guard = () => store.assertSessionNotEnding(c.req.param('id'), runtimeClient);
       guard();
@@ -859,6 +870,8 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       table: z.string().min(1).max(128),
       format: z.enum(['tsv', 'xlsx']),
       charset: z.string().max(32),
+      dialect: z.enum(['quoted', 'raw']).optional(),
+      headings: z.enum(['id', 'name']).optional(),
     })
     .strict();
   const aggregateLimit = bodyLimit({
@@ -1282,6 +1295,34 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.body(new Uint8Array(bytes));
     })
     .post(
+      '/api/projects/:id/maintenance/export-list',
+      jsonBody(maintenanceSelectionSchema.extend(exchangeOptions.shape)),
+      (c) => {
+        const { format, charset, dialect, headings, ...selection } = c.req.valid('json');
+        const bytes = store.exportMaintenance(
+          c.req.param('id'),
+          {
+            document: selection.document,
+            table: selection.table,
+            format,
+            charset,
+            dialect,
+            headings,
+          },
+          selection,
+        );
+        c.header('Content-Disposition', `attachment; filename="maintenance-list.${format}"`);
+        c.header('Cache-Control', 'no-store');
+        c.header(
+          'Content-Type',
+          format === 'tsv'
+            ? 'application/octet-stream'
+            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        return c.body(new Uint8Array(bytes));
+      },
+    )
+    .post(
       '/api/projects/:id/maintenance/exchange',
       jsonBody(
         exchangeOptions.extend({
@@ -1444,6 +1485,19 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
           planToken: token,
           confirmDestructive: input.confirmDestructive,
         }),
+      );
+    })
+    .get('/api/projects/:id/execute/progress/:by/:token', (c) => {
+      const by = c.req.param('by');
+      const token = c.req.param('token');
+      if (
+        (by !== 'request' && by !== 'run') ||
+        !z.uuid().safeParse(token).success ||
+        c.get('principal').role !== 'owner'
+      )
+        throw new StorageError('実行中の処理が見つかりません。', 404);
+      return c.json(
+        store.ownerExecutionProgress(c.req.param('id'), token, by, c.get('runtimeClient')),
       );
     })
     .get('/api/projects/:id/execute', (c) => {

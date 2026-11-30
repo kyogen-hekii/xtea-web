@@ -1,5 +1,6 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
+import { reportFixture } from '../fixtures/report-pdf';
 import { settled, reloadSettled } from './support/settle';
 
 test('restores progress and lets the owner inspect the settled log and change retention', async ({
@@ -31,7 +32,21 @@ test('restores progress and lets the owner inspect the settled log and change re
     ).ok(),
   ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  // Delay only delivery of start; the progress endpoint must not consume its parked offer.
+  let send!: () => void;
+  const held = new Promise<void>((resolve) => (send = resolve));
+  const startRoute = `**${base}/execute/${f.root.id}/start`;
+  await page.route(startRoute, async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await expect(page.locator('progress')).toHaveAttribute('value', '1');
+  } finally {
+    send();
+  }
   await expect(page.getByRole('dialog', { name: '履歴の入力待ち' })).toBeVisible();
   await reloadSettled(page);
   await expect(page.locator('progress')).toHaveAttribute('value', '1');
@@ -47,7 +62,44 @@ test('restores progress and lets the owner inspect the settled log and change re
   await frame.locator('summary').click();
   await expect(frame.getByText('状態: 置換後', { exact: true })).toBeVisible();
   await expect(frame.getByText('置換前')).toHaveCount(0);
+  await panel.getByRole('button', { name: '旧制御表の履歴を表示', exact: true }).click();
+  await expect(panel.getByText('適用済み定義に旧制御表の設定はありません。')).toBeVisible();
   await panel.getByLabel('履歴の保持日数').fill('14');
   await panel.getByRole('button', { name: '保持設定を保存', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('保持設定を保存しました。');
+});
+
+test('owner can download a settled PDF from operational history', async ({ page }) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Retained PDF' } })
+  ).json();
+  const base = `/api/projects/${project.id}`;
+  const f = reportFixture('RetainedUI');
+  expect(
+    (
+      await page.request.put(base + '/application', {
+        data: { revision: 0, definition: f.definition },
+      })
+    ).ok(),
+  ).toBe(true);
+  expect(
+    (
+      await page.request.post(base + '/application/apply', {
+        data: { revision: 1, documentId: f.document.id },
+      })
+    ).ok(),
+  ).toBe(true);
+  const run = await page.request.post(`${base}/execute/${f.root.id}/start`, {
+    data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: {} },
+  });
+  expect((await run.json()).status).toBe('completed');
+  await page.goto(`/#/projects/${project.id}/run`);
+  const panel = page.getByRole('region', { name: '実行履歴と保持設定' });
+  await panel.getByRole('button', { name: '実行履歴を表示', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await panel
+    .getByRole('list', { name: '保持済みPDF' })
+    .getByRole('button', { name: /^report-.*\.pdf$/ })
+    .click();
+  expect((await download).suggestedFilename()).toMatch(/^report-.*\.pdf$/);
 });

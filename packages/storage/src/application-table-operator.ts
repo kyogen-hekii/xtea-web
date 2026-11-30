@@ -75,6 +75,8 @@ import {
   type StatementRefusal,
 } from './application-operator-input';
 
+import { executionActivityScope, recordActivityLine } from './execution-activity';
+
 function scriptOperatorValue(value: string, type?: string) {
   if (type === 'DECIMAL' || type === 'NUMERIC') return { $xteaDecimal: driverPromptTrim(value) };
   if (type === 'CLOB') return { $xteaNativeClob: value };
@@ -323,6 +325,15 @@ export function executeOperatorStatement(
   turn: OperatorStatementTurn,
   options: OperatorOptions = {},
 ): OperatorStatementResult {
+  const activity = executionActivityScope();
+  const operation = input.operation.toUpperCase();
+  const table = document.tables.find((candidate) => candidate.id === input.table)?.id;
+  const trace = (outcome: string) => {
+    if (activity && ['SELECT', 'COUNT', 'INSERT', 'UPDATE', 'DELETE'].includes(operation))
+      recordActivityLine(activity, 'log', [
+        `DB ${operation}${table ? ' ' + table : ''}: ${outcome}`,
+      ]);
+  };
   try {
     assertOperatorStatementTurn(db, turn);
     if (input.resolveTable || input.renderSql)
@@ -348,8 +359,10 @@ export function executeOperatorStatement(
           ? probeCredentialRead(db, credential, execute)
           : execute();
       if (value == null || typeof value === 'string') throw new Error('Invalid statement result.');
+      trace('executed');
       return { kind: 'success', value, effect: attempt.effect };
     } catch (error) {
+      trace('refused');
       const refusal = mappedStatementRefusal(error);
       if (refusal) {
         return statementRejection(turn, ordinal, refusal);

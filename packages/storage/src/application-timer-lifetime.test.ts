@@ -378,7 +378,10 @@ test('R02 C5.5: a hidden repeating child clears its marker after a committed tic
     m.child.scripts[0]!.text = `
       var count=Number(session.getAttribute('timerCount')||0)+1;
       session.setAttribute('timerCount',String(count));
+      session.startProgress('Tick', 3); session.incrementProgress();
+      instance.setProcessLog('tick-index-' + count);
       var op=instance.createTableOperator('Insert','${m.table.id}');op.setValueOf('ID',count);op.setValueOf('COUNT',count);op.execute();instance.commit();
+      session.endProgress();
       if(count===1)instance.callFunction('${closer.id}');
     `;
   });
@@ -400,6 +403,19 @@ test('R02 C5.5: a hidden repeating child clears its marker after a committed tic
     expect(f.rows()).toEqual([{ ID: 1 }, { ID: 2 }]);
     expect(hiddenTick.error).toBeUndefined();
     expect(hiddenTick.errorDiagnostics).toEqual([]);
+    expect(
+      f.store
+        .operationalHistory(f.id)
+        .entries.map(({ record }) => record)
+        .filter((record) => record.timerTick),
+    ).toEqual([
+      expect.objectContaining({
+        executionId: first.id,
+        parentFrameId: expect.any(String),
+        outcome: 'completed',
+        lines: expect.arrayContaining([{ kind: 'process', text: 'tick-index-2' }]),
+      }),
+    ]);
   } finally {
     await f.store.closeExecutions();
     vi.useRealTimers();

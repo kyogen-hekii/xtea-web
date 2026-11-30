@@ -9,7 +9,7 @@ export type RuntimeProjectRoute =
   | { kind: 'presentation'; operation: string }
   | { kind: 'function'; functionId: string; operation: string }
   | { kind: 'retained'; runId: string; operation: string }
-  | { kind: 'session'; operation: 'end' }
+  | { kind: 'session'; operation: 'end' | 'tab-release' }
   | { kind: 'feedback'; operation: 'list' | 'download' | 'ack' }
   | {
       kind: 'recovery';
@@ -100,6 +100,8 @@ export function classifyRuntimeProjectRoute(
     if (method === 'POST' && tail[2] === 'ack') return { kind: 'feedback', operation: 'ack' };
   }
   if (method === 'DELETE' && raw === 'session') return { kind: 'session', operation: 'end' };
+  if (method === 'POST' && raw === 'session/tab-release')
+    return { kind: 'session', operation: 'tab-release' };
   if (
     method === 'POST' &&
     tail.length === 2 &&

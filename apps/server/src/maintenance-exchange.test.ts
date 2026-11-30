@@ -89,6 +89,43 @@ test('Editor exchange uses applied model types and rolls back earlier updates on
     expect(book.get(0, 1, 3)).toBe('123456789012345678901.002');
     expect((await post(other, workbook, 'xlsx')).status).toBe(200);
     expect(store.exportMaintenance(other, options)).toEqual(Buffer.from(exported));
+    const filtered = await app.request(endpoint(id).replace(/exchange$/, 'export-list'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...options,
+        definitionRevision: 1,
+        headings: 'name',
+        order: [],
+        filter: [],
+        whereText: 'ID < 4',
+        orderText: 'ID DESC',
+      }),
+    });
+    expect(filtered.status, await filtered.clone().text()).toBe(200);
+    const sorted = readMaintenanceTSV(
+      decodeExchange(new Uint8Array(await filtered.arrayBuffer()), 'Shift_JIS'),
+    );
+    expect(sorted.map((r) => r[0])).toEqual(['番号', '3', '2', '1']);
+    expect(
+      await (
+        await app.request(endpoint(other), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...options,
+            dialect: 'raw',
+            confirmed: true,
+            base64: tsv('ID\tNOTE\r\n3\t"literal\r\n4\t\\N\r\n').toString('base64'),
+          }),
+        })
+      ).json(),
+    ).toEqual({ rows: 2, changed: 2 });
+    const raw = readMaintenanceTSV(
+      decodeExchange(store.exportMaintenance(other, options), 'Shift_JIS'),
+    );
+    expect(raw.slice(3).map((r) => r[2])).toEqual(['"literal', '\\N']);
+    expect(() => store.exportMaintenance(other, { ...options, dialect: 'raw' })).toThrow('旧形式');
     const bad = [
       'ID\tNOTE\n1\tupdated\n1\tduplicate',
       'ID\tNOTE\n1\tupdated\n5\tinsert without COUNT',

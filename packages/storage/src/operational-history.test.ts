@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { newField } from '@xtea/model';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { OperationalJournal } from './operational-journal';
@@ -50,7 +51,10 @@ test.each([false, true])(
       await store.closeExecutions();
       const reopened = new ProjectStore(path);
       const rows = reopened.operationalHistory(project).entries.map(({ record }) => record);
-      expect(rows).toHaveLength(4);
+      expect(rows.filter((row) => !row.sessionEvent)).toHaveLength(4);
+      expect(rows.filter((row) => row.sessionEvent)).toMatchObject([
+        { sessionEvent: 'ACT', executionId: '' },
+      ]);
       const parent = rows.find((row) => row.frameId && row.functionId === f.root.id)!;
       const child = rows.find((row) => row.functionId === f.child.id)!;
       expect(parent).toMatchObject({
@@ -76,6 +80,59 @@ test.each([false, true])(
     }
   },
 );
+
+test('shows configured imported history without modifying control tables, and logs explicit Session end once', async () => {
+  const path = mkdtempSync(join(tmpdir(), 'xtea-native-history-'));
+  const store = new ProjectStore(path);
+  store.enableSessionWorkspaceRoots();
+  try {
+    const f = executionFixture('Historic');
+    f.document.attributes.SessionDetailTable = f.table.id;
+    f.table.fields.push(
+      ...['NRSESSION', 'SQPROGRAM', 'IDPROGRAM', 'KBPROGRAMSTATUS', 'TXERRORLOG'].map((id) =>
+        newField(id, id),
+      ),
+    );
+    const id = store.create({ name: 'Native history' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    store.maintenanceCommand(id, {
+      document: f.document.id,
+      table: f.table.id,
+      definitionRevision: 1,
+      operation: 'create',
+      values: {
+        ID: '1',
+        COUNT: '1',
+        NRSESSION: 'archive-1',
+        SQPROGRAM: '1',
+        IDPROGRAM: f.root.id,
+        KBPROGRAMSTATUS: '99',
+        TXERRORLOG: '/private/legacy.log',
+      },
+    });
+    const session = store.activeApplication(id).session;
+    await store.endApplicationSession(id);
+    await store.endApplicationSession(id);
+    const events = store
+      .operationalHistory(id)
+      .entries.map(({ record }) => record)
+      .filter((record) => record.sessionId === session.id);
+    expect(events.map((record) => record.sessionEvent).sort()).toEqual(['ACT', 'END']);
+    const legacy = store.legacyOperationalHistory(id);
+    expect(legacy).toMatchObject([
+      {
+        role: 'SessionDetailTable',
+        table: f.table.id,
+        rows: [{ NRSESSION: 'archive-1', IDPROGRAM: f.root.id, KBPROGRAMSTATUS: '99' }],
+      },
+    ]);
+    expect(JSON.stringify(legacy)).not.toContain('/private/');
+  } finally {
+    await store.closeExecutions();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
 
 test('preserves an in-flight report and expires only its settled download', async () => {
   const path = mkdtempSync(join(tmpdir(), 'xtea-ops-output-'));
@@ -129,7 +186,9 @@ test('records the failed nested frame without persisting its exception payload',
     const project = store.create({ name: 'Failure history' }).id;
     const f = executionFixture('NestedFault');
     f.root.scripts[0]!.text = `instance.callFunction('${f.child.id}');`;
-    f.child.scripts[0]!.text = `instance.setProcessLog('entered child'); throw new Error('private details');`;
+    f.child.scripts[0]!.text = `
+      var read=instance.createTableOperator('Select','${f.table.id}'); read.execute();
+      instance.setProcessLog('entered child'); throw new Error('private details');`;
     store.saveApplication(project, 0, f.definition);
     store.applyApplication(project, 1, f.document.id);
     const final = await store.startExecution(project, f.root.id, {
@@ -144,7 +203,10 @@ test('records the failed nested frame without persisting its exception payload',
       executionId: final.id,
       parentFrameId: parent.frameId,
       outcome: 'failed',
-      lines: [{ kind: 'process', text: 'entered child' }],
+      lines: [
+        { kind: 'process', text: `DB SELECT ${f.table.id}: executed` },
+        { kind: 'process', text: 'entered child' },
+      ],
     });
     expect(JSON.stringify(rows)).not.toContain('private details');
   } finally {

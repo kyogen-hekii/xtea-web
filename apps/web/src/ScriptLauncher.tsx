@@ -184,6 +184,7 @@ export function ScriptLauncher({
 }) {
   const autoConsole = autoOpenConsole && fn.type === 'XF000' && !!fn.attributes.TimerOption;
   const [state, setState] = useState<ExecutionState | undefined>(initialState);
+  const [liveProgress, setLiveProgress] = useState<ExecutionState['progress']>();
   const [approvalParent, setApprovalParent] = useState<ExecutionState['pending']>();
   const [busy, setBusy] = useState(!!initialState || autoStart || autoConsole);
   const retryDelivery = useRef<{ runId: string; input: CheckpointRetry }>(undefined);
@@ -281,10 +282,49 @@ export function ScriptLauncher({
     if (!startGuard) {
       // Owner path is the pre-CP2C2a request: no reservation, response-shape
       // validation, acknowledgement or changed error classification.
+      const startId =
+        path.endsWith('/start') &&
+        body &&
+        typeof body === 'object' &&
+        'requestId' in body &&
+        typeof body.requestId === 'string'
+          ? body.requestId
+          : undefined;
+      const runId = method === 'POST' && /^\/runs\/([0-9a-f-]+)\/(?:reply|query)$/.exec(path)?.[1];
+      const activityPath = startId
+        ? `request/${encodeURIComponent(startId)}`
+        : runId
+          ? `run/${runId}`
+          : undefined;
+      const controller = new AbortController();
+      let wake: ReturnType<typeof setTimeout> | undefined;
+      if (activityPath && renderScope.role !== 'runtime') {
+        const poll = async () => {
+          if (!mounted.current || controller.signal.aborted) return;
+          try {
+            const response = await runtimeFetch(base + '/progress/' + activityPath, {
+              signal: controller.signal,
+            });
+            if (response.ok) {
+              const data = await response.json();
+              if (!controller.signal.aborted && mounted.current) setLiveProgress(data.progress);
+            }
+          } catch {
+            /* Progress is optional; the command owns error and replay handling. */
+          }
+          if (!controller.signal.aborted && mounted.current)
+            wake = setTimeout(() => void poll(), 350);
+        };
+        wake = setTimeout(() => void poll(), 350);
+      }
       const response = await runtimeFetch(base + path, {
         method,
         headers: { 'Content-Type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }).finally(() => {
+        controller.abort();
+        clearTimeout(wake);
+        if (activityPath && mounted.current) setLiveProgress(undefined);
       });
       const data = await response.json();
       if (!response.ok) {
@@ -1164,7 +1204,7 @@ export function ScriptLauncher({
     <div className="function-runtime script-launcher">
       {(!embedded || !!state?.console) && startWarning}
       {state?.activityLogUnavailable && <Notice>実行履歴を保存できませんでした。</Notice>}
-      {state?.progress?.map((item) => (
+      {(liveProgress ?? state?.progress)?.map((item) => (
         <label key={item.frameId}>
           {item.text || item.functionId} ({item.value}/{item.max}){' '}
           <progress max={item.max} value={item.value} />

@@ -1,7 +1,9 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { reportFixture } from '../../../tests/fixtures/report-pdf';
 import { ProjectStore } from '@xtea/storage';
 import { ownerApp } from '../../../tests/fixtures/owner-auth';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -75,6 +77,99 @@ test('only the authenticated owner can read or change operational settings and m
     expect(
       (await app.request(path.replace(id, '00000000-0000-4000-8000-000000000000'))).status,
     ).toBe(404);
+  } finally {
+    await store.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('owner can recover a settled PDF from a fresh login after reopening the store', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-pdf-restart-'));
+  const store = new ProjectStore(root);
+  let reopened: ProjectStore | undefined;
+  try {
+    const f = reportFixture('Retained');
+    const id = store.create({ name: 'Retained PDF' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const app = ownerApp(store);
+    const path = `/api/projects/${id}`;
+    const start = await app.request(`${path}/execute/${f.root.id}/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID(), definitionRevision: 1, parameters: {} }),
+    });
+    expect(start.status, await start.clone().text()).toBe(200);
+    const run = await start.json();
+    expect(run.status, run.error).toBe('completed');
+    await store.closeExecutions();
+    reopened = new ProjectStore(root);
+    const fresh = ownerApp(reopened);
+    const log = await (await fresh.request(`${path}/operation-history`)).json();
+    expect(log.downloads).toMatchObject([{ run: run.id, output: run.outputs[0].id }]);
+    const download = `${path}/operation-history/downloads/${run.id}/${run.outputs[0].id}`;
+    expect((await fresh.rawRequest(download)).status).toBe(401);
+    expect(() =>
+      reopened!.retainedDownload(id, 'another-owner', run.id, run.outputs[0].id),
+    ).toThrow();
+    const pdf = await fresh.request(download);
+    expect(pdf.status).toBe(200);
+    expect((await pdf.text()).slice(0, 5)).toBe('%PDF-');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(log.downloads[0].expiresAt + 1);
+    try {
+      expect((await fresh.request(download)).status).toBe(404);
+    } finally {
+      clock.mockRestore();
+    }
+  } finally {
+    await store.closeExecutions();
+    await reopened?.closeExecutions();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('owner progress selector isolates tabs and does not consume a parked step', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-progress-read-'));
+  const store = new ProjectStore(root);
+  try {
+    const f = executionFixture('ProgressRead');
+    f.root.scripts[0]!.text = `session.startProgress('Working', 5); session.incrementProgress(); var d=session.getOptionDialog(); d.addOption('Continue'); d.request('Parked');`;
+    const id = store.create({ name: 'Progress read' }).id;
+    store.saveApplication(id, 0, f.definition);
+    store.applyApplication(id, 1, f.document.id);
+    const app = ownerApp(store);
+    const requestId = randomUUID();
+    const cookie = `xtea-runtime=${randomUUID()}`;
+    const headers = { cookie, 'X-Xtea-Tab': randomUUID(), 'Content-Type': 'application/json' };
+    const path = `/api/projects/${id}/execute`;
+    const start = await app.request(`${path}/${f.root.id}/start`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ requestId, definitionRevision: 1, parameters: {} }),
+    });
+    const waiting = await start.json();
+    expect(waiting.status, waiting.error).toBe('waiting');
+    const progress = `${path}/progress/request/${requestId}`;
+    expect(await (await app.request(progress, { headers })).json()).toMatchObject({
+      progress: [{ text: 'Working', value: 1, max: 5 }],
+    });
+    expect(
+      await (
+        await app.request(progress, { headers: { ...headers, 'X-Xtea-Tab': randomUUID() } })
+      ).json(),
+    ).toEqual({ progress: [] });
+    const ended = await app.request(`${path}/runs/${waiting.id}/reply`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        stepId: waiting.pending.stepId,
+        cancel: false,
+        choice: 0,
+        values: {},
+      }),
+    });
+    expect((await ended.json()).status).toBe('completed');
+    expect(await (await app.request(progress, { headers })).json()).toEqual({ progress: [] });
   } finally {
     await store.closeExecutions();
     rmSync(root, { recursive: true, force: true });

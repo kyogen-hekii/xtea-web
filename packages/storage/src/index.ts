@@ -16,10 +16,11 @@ import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
 import { ExecutionActivity } from './execution-activity';
 import { OperationalJournal } from './operational-journal';
-import type { OperationalHistory, OperationalPolicy } from '@xtea/model';
+import type { ActivityRecord, OperationalHistory, OperationalPolicy } from '@xtea/model';
 export { checkOperationalPolicy } from './operational-journal';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
+import { legacySessionHistory } from './legacy-session-history';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
 type LogoutSessionOutcome = Readonly<{
   project: string;
@@ -566,7 +567,33 @@ export class ProjectStore {
     return observers[0];
   }
   private readonly revokedAuthSessions = new Set<string>();
+  private readonly tabPages = new Map<string, { page: string; timer?: NodeJS.Timeout }>();
+  private readonly releasingTabs = new Map<string, Promise<void>>();
+  /** A reload claiming the same tab supersedes its old page's release notice. */
+  observeTabPage(client: string, page: string) {
+    this.assertRuntimeClient(client);
+    if (!this.tabPages.has(client) && this.tabPages.size >= 4096) return;
+    clearTimeout(this.tabPages.get(client)?.timer);
+    this.tabPages.set(client, { page });
+  }
+  releaseTabPage(client: string, page: string) {
+    const lease = this.tabPages.get(client);
+    if (lease?.page !== page || lease.timer) return;
+    lease.timer = setTimeout(() => {
+      if (this.tabPages.get(client) !== lease) return;
+      this.tabPages.delete(client);
+      const releasing = Promise.resolve().then(() => this.drainAuthenticatedClients(client, false));
+      this.releasingTabs.set(client, releasing);
+      void releasing
+        .catch(() => {
+          this.recordDisposalFailure('closed tab', new Error('Tab disposal failed.'));
+        })
+        .finally(() => this.releasingTabs.delete(client));
+    }, 60_000).unref();
+  }
   private assertRuntimeClient(client: string) {
+    if (this.releasingTabs.has(client))
+      throw new StorageError('タブの旧セッションを終了中です。再試行してください。', 409);
     const key = /^xtea-auth:([0-9a-f]{64}):/.exec(client)?.[1];
     if (key && this.revokedAuthSessions.has(key))
       throw new StorageError('認証セッションが終了しました。', 401);
@@ -956,6 +983,7 @@ export class ProjectStore {
       finishedAt?: number;
       outputSeconds?: number;
       outputExpiresAt?: number;
+      durableOutputOwner?: string;
       fingerprint: string;
       /** Host-recorded launch anchor, never a request-supplied parent. */
       authorityRoot: string;
@@ -999,16 +1027,31 @@ export class ProjectStore {
     return new OperationalJournal(this.directory(id), id);
   }
 
-  operationalHistory(id: string, before?: string): OperationalHistory {
+  operationalHistory(id: string, before?: string, owner?: string): OperationalHistory {
     this.get(id);
     const journal = this.journal(id);
-    return { ...journal.list(before), policy: journal.policy() };
+    return {
+      ...journal.list(before),
+      policy: journal.policy(),
+      ...(owner && { downloads: journal.downloads(owner) }),
+    };
+  }
+
+  retainedDownload(id: string, owner: string, run: string, output: string) {
+    this.get(id);
+    const result = this.journal(id).downloads(owner, { run, output })[0];
+    if (!result?.bytes) throw new StorageError('出力ファイルが見つかりません。', 404);
+    return { name: result.name, bytes: result.bytes };
   }
 
   configureOperationalRetention(id: string, policy: OperationalPolicy) {
     this.assertAcceptingWork();
     this.get(id);
     return this.journal(id).configure(policy);
+  }
+
+  legacyOperationalHistory(id: string) {
+    return this.withApplication(id, legacySessionHistory, false, false);
   }
 
   private sweepOperationalLogs() {
@@ -1023,6 +1066,40 @@ export class ProjectStore {
         if (!(error instanceof StorageError && error.status === 404))
           console.warn('Operational history cleanup failed for project ' + entry.name);
       }
+    }
+  }
+
+  private logSession(
+    id: string,
+    session: RuntimeSession,
+    event: NonNullable<ActivityRecord['sessionEvent']>,
+    failed = false,
+  ) {
+    const journal = this.journal(id);
+    try {
+      journal.append(
+        {
+          actor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
+          sessionEvent: event,
+          startedAt: session.startedAt,
+          ...(event !== 'ACT' && { endedAt: new Date().toISOString() }),
+          outcome:
+            failed || event === 'ERR' || event === 'START_FAILED'
+              ? 'failed'
+              : event === 'ACT'
+                ? 'running'
+                : 'completed',
+          documentId: session.document,
+          revision: session.revision,
+          functionId: '',
+          sessionId: session.id,
+          executionId: '',
+          ...(failed && { error: 'セッション終了スクリプトまたは終了処理に失敗しました。' }),
+        },
+        journal.policy().segmentKiB,
+      );
+    } catch {
+      console.warn('Session history could not be saved for project ' + id);
     }
   }
 
@@ -1053,6 +1130,7 @@ export class ProjectStore {
       // Keep default in-memory retention on policy failure; the log write
       // reports the underlying operational storage problem on the run.
     }
+    if (session.principalRole === 'owner') entry.durableOutputOwner = session.user?.ID;
     execution.activity.start();
   }
 
@@ -1624,8 +1702,17 @@ export class ProjectStore {
       saveApplication(db, initial, revision, definition),
     );
   }
-  exportMaintenance(id: string, options: MaintenanceOptions) {
-    return this.withApplication(id, (db) => exportMaintenance(db, options), false, false);
+  exportMaintenance(
+    id: string,
+    options: MaintenanceOptions,
+    selection?: Omit<MaintenanceBrowse, 'offset'>,
+  ) {
+    return this.withApplication(
+      id,
+      (db) => exportMaintenance(db, options, selection),
+      false,
+      false,
+    );
   }
   importMaintenance(
     id: string,
@@ -1972,8 +2059,10 @@ export class ProjectStore {
               identity.runtime,
             );
           this.sessions.set(key, session);
+          if (!reusable) this.logSession(id, session, 'ACT');
           return result;
         } catch (error) {
+          if (!reusable) this.logSession(id, session, 'START_FAILED');
           if (!reusable && this.#workspaceEnabled) this.sessionWorkspaces.discard(session.id);
           throw error;
         } finally {
@@ -2156,6 +2245,7 @@ export class ProjectStore {
     let closingScriptFailed = false;
     let closingScript: LogoutSessionOutcome['closingScript'] = 'not-run';
     let cleanupFailed = false;
+    let closingStatus: 'END' | 'ERR' = 'END';
     let durable = false;
     let changed = false;
     if (this.#workspaceEnabled && session) {
@@ -2218,6 +2308,7 @@ export class ProjectStore {
           login?.prepareEnd(session, owner);
           if (login) {
             const close = login.lifecycle.completeEnd(result.receipt);
+            closingStatus = close.status;
             closingScriptFailed = !!close.diagnostic;
             closingScript = closingScriptFailed ? 'failed' : 'ran';
           }
@@ -2252,6 +2343,7 @@ export class ProjectStore {
         cleanupFailed = true;
       }
     }
+    if (session) this.logSession(id, session, closingStatus, closingScriptFailed || cleanupFailed);
     return {
       ended: true as const,
       ...(closingScriptFailed ? { closingScriptFailed: true as const } : {}),
@@ -2855,6 +2947,28 @@ export class ProjectStore {
     entry.finishedAt = Date.now();
     const lifetime = (entry.outputSeconds ?? 600) * 1000;
     entry.outputExpiresAt = entry.finishedAt + lifetime;
+    const owner = entry.durableOutputOwner;
+    if (owner && entry.execution.state.status === 'completed') {
+      for (const item of entry.execution.state.outputs ?? []) {
+        try {
+          const result = entry.execution.output(item.id);
+          if (result.mime === 'application/pdf')
+            this.journal(entry.project).retainPdf(
+              owner,
+              {
+                run: executionId,
+                output: item.id,
+                name: result.name,
+                expiresAt: entry.outputExpiresAt,
+              },
+              result.bytes,
+            );
+        } catch {
+          // Persistent recovery is supplementary; the original download is still live.
+          if (entry.execution.activity) entry.execution.activity.failure = true;
+        }
+      }
+    }
     if (lifetime < 600000 && entry.execution.state.outputs?.length) {
       setTimeout(() => {
         if (
@@ -3069,16 +3183,32 @@ export class ProjectStore {
     // request bodies. Never evict a barrier while such a request may still exist.
     this.revokedAuthSessions.add(sessionKey);
     const prefix = `xtea-auth:${sessionKey}:`;
+    for (const [client, lease] of this.tabPages) {
+      if (!client.startsWith(prefix)) continue;
+      clearTimeout(lease.timer);
+      this.tabPages.delete(client);
+    }
+    await Promise.allSettled(
+      [...this.releasingTabs]
+        .filter(([client]) => client.startsWith(prefix))
+        .map(([, work]) => work),
+    );
+    this.#logoutSettlements.delete(sessionKey);
+    const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
+    for (const job of consoles) job.controller.abort();
+    try {
+      await this.drainAuthenticatedClients(prefix, this.revokedAuthSessions.size > 50000);
+    } finally {
+      await Promise.allSettled(consoles.map((job) => job.work));
+    }
+  }
+
+  private async drainAuthenticatedClients(prefix: string, limitReached: boolean) {
     if (this.#workspaceEnabled)
       for (const [key, session] of this.sessions)
         if (key.startsWith(prefix))
           this.sessionWorkspaces.lookup(session.id)?.coordinator.fenceForRevocation();
-    this.#logoutSettlements.delete(sessionKey);
-    this.hostFeedbackJournal.clearAuthentication(`xtea-auth:${sessionKey}:`);
-    const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
-    for (const job of consoles) job.controller.abort();
-    const consoleDrain = Promise.allSettled(consoles.map((job) => job.work));
-    const limitReached = this.revokedAuthSessions.size > 50000;
+    this.hostFeedbackJournal.clearAuthentication(prefix);
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );
@@ -3092,7 +3222,6 @@ export class ProjectStore {
     }
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
     const drained = await Promise.allSettled([
-      consoleDrain,
       this.closeWorkspaceDirectRecords(prefix),
       this.drainWorkspaceLists(prefix),
       Promise.resolve().then(() => this.drainWorkspaceAggregates(prefix)),
@@ -3127,6 +3256,9 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
+    this.tabPages.clear();
+    if (this.releasingTabs.size) await Promise.allSettled(this.releasingTabs.values());
     for (const project of new Set([...this.listingCache.values()].map((entry) => entry.project)))
       try {
         this.invalidateListingCache(project);
@@ -3188,6 +3320,21 @@ export class ProjectStore {
       throw new StorageError('出力ファイルが見つかりません。', 404);
     }
     return execution.output(outputId);
+  }
+  ownerExecutionProgress(id: string, token: string, by: 'request' | 'run', client: string) {
+    this.assertRuntimeClient(client);
+    if (this.authenticatedContext(id, client).principalRole !== 'owner')
+      throw new StorageError('実行中の処理が見つかりません。', 404);
+    const run =
+      by === 'run'
+        ? token
+        : [...this.executions].find(
+            ([, entry]) =>
+              entry.project === id && entry.client === client && entry.requestId === token,
+          )?.[0];
+    if (!run) return { progress: [] };
+    const execution = this.execution(id, run, client);
+    return { progress: execution.activity?.presentation().progress ?? [] };
   }
   executionState(id: string, executionId: string, client?: string) {
     return this.execution(id, executionId, client).state;
