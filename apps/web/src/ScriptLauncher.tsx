@@ -1163,6 +1163,13 @@ export function ScriptLauncher({
   const content = (
     <div className="function-runtime script-launcher">
       {(!embedded || !!state?.console) && startWarning}
+      {state?.activityLogUnavailable && <Notice>実行履歴を保存できませんでした。</Notice>}
+      {state?.progress?.map((item) => (
+        <label key={item.frameId}>
+          {item.text || item.functionId} ({item.value}/{item.max}){' '}
+          <progress max={item.max} value={item.value} />
+        </label>
+      ))}
       {!embedded && !state?.console && (
         <>
           <div className="section-heading">

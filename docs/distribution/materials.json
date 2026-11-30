@@ -5340,6 +5340,11 @@
       "originals": ["XeadDriver/LICENSE"],
       "change": "Owner-only project-user provisioning routes; original Driver is reference material only."
     },
+    "apps/server/src/project-operations.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Owner-only operational history and retention routes; no original code reproduced."
+    },
     "apps/server/src/project-users.ts": {
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
@@ -6068,6 +6073,11 @@
       "classification": "project-authored",
       "originals": ["XeadDriver/LICENSE"],
       "change": "S26 modern owner-only allowlist and audit panel; Driver is reference material only."
+    },
+    "apps/web/src/ProjectOperations.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web project operational history and retention panel; no original code reproduced."
     },
     "apps/web/src/ProjectUsers.tsx": {
       "classification": "project-authored",
@@ -6837,6 +6847,11 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "packages/model/src/operational-history.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Web operational history and policy contracts."
+    },
     "packages/model/src/execution.ts": {
       "classification": "ported",
       "originals": [
@@ -7560,6 +7575,16 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/execution-activity.ts": {
+      "classification": "ported",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "TypeScript implementation of documented Session progress and Instance status/log semantics; no original code reproduced."
+    },
+    "packages/storage/src/operational-journal.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadDriver/LICENSE"],
+      "change": "Project-scoped Web operational log rotation and retention; no original code reproduced."
     },
     "packages/storage/src/application-execution.ts": {
       "classification": "ported",

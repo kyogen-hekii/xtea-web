@@ -587,7 +587,17 @@ export function restoreExecutionResult(state: Pick<ExecutionState, 'result' | 'r
   return result;
 }
 
+export type ExecutionProgress = {
+  functionId: string;
+  frameId: string;
+  text: string;
+  max: number;
+  value: number;
+};
+
 export type ExecutionState = {
+  progress?: ExecutionProgress[];
+  activityLogUnavailable?: true;
   /** Borrowed XF310 child: restore the retained parent rather than presenting a standalone run. */
   aggregateOwner?: { functionId: string; key: RecordValues };
   /** Ordinary retained XF310 key also survives nested child dialogs on reload. */

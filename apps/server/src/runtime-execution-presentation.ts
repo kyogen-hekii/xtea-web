@@ -831,6 +831,11 @@ function runtimeProjection(
         functionId: str,
         status: z.enum(['running', 'waiting', 'completed', 'failed', 'cancelled']),
         sequence: num.optional(),
+        progress: z
+          .array(z.object({ functionId: str, frameId: str, text, max: num, value: num }))
+          .max(16)
+          .optional(),
+        activityLogUnavailable: z.literal(true).optional(),
         commits: num,
         logs: z.array(text),
         hostLinks: z

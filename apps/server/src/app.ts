@@ -44,6 +44,7 @@ import {
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { projectBackupRoutes } from './project-backup';
+import { projectOperationRoutes } from './project-operations';
 import { projectUserRoutes } from './project-user-routes';
 import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
 import { sqlCompatibilityContextRoutes } from './sql-compatibility-context';
@@ -972,6 +973,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     '/',
     projectBackupRoutes(store, ownerSessions, (callback) => revokers.push(callback)),
   );
+  app.route('/', projectOperationRoutes(store, ownerSessions));
   // Only a real, currently authenticated owner can attest a predecessor's
   // death. The revision binds the confirmation to the displayed blocked state.
   const ownerHostRecovery = new Hono<ApplicationEnvironment>()

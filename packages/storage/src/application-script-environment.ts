@@ -991,11 +991,15 @@ export function scriptHostEnvironment(
         : ''
     }
     ${strictSessionApi ? 'const __sessionOwn=Object.hasOwn;' : ''}
-    const session = new Proxy({ createTableOperator: ${
-      independentSessionOperators
-        ? '__sessionOperators.make'
-        : ownerlessLogin
-          ? `(operation,table)=>{
+    const session = new Proxy({
+      startProgress: (text,max) => __xteaControl('progressStart',String(text),max),
+      incrementProgress: () => __xteaControl('progressIncrement'),
+      endProgress: () => __xteaControl('progressEnd'),
+      createTableOperator: ${
+        independentSessionOperators
+          ? '__sessionOperators.make'
+          : ownerlessLogin
+            ? `(operation,table)=>{
           // Only a value in this VM's replay WeakMap can retain a plan. Keep
           // the carrier itself so execute() uses the existing host replay.
           if(table===undefined && __sqlReplay.has(operation))
@@ -1006,12 +1010,12 @@ export function scriptHostEnvironment(
           const binding=__adapterBridge(__constructLoginOperator,()=>__hostWireJSON(form),__nativeParse);
           return binding===null ? null : new TableOperator(__loginOperatorToken,{...binding,form});
         }`
-          : borrowedXf000
-            ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
-            : privateOwnerClose
-              ? '() => __refuseSessionTableOperator()'
-              : 'instance.createTableOperator'
-    } }, {
+            : borrowedXf000
+              ? "(operation,table)=>{ __refuseSessionTableOperator(); return __makeBorrowedOperator('session',operation,table); }"
+              : privateOwnerClose
+                ? '() => __refuseSessionTableOperator()'
+                : 'instance.createTableOperator'
+      } }, {
       get(target, name) {
         if (!${strictSessionApi ? '__sessionOwn' : 'Object.hasOwn'}(target, name)) {
           ${strictSessionApi ? "__transportRefusal('Unported synchronous read Session API: ' + (typeof name==='string' ? name : '(symbol)'));" : "throw new Error('未対応のSession APIです: ' + String(name));"}

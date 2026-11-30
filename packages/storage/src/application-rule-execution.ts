@@ -1,4 +1,5 @@
 import { observeUnportedOwnerClose } from './errors';
+import { executionActivityScope, progressControl, recordActivityLine } from './execution-activity';
 import {
   assembleScript,
   retainedOwnerProgram,
@@ -1688,10 +1689,13 @@ export class RuleExecution {
         },
       );
     }
+    const activity = executionActivityScope();
     if (this.offerLog)
       bridge('__processLog', (text: string) => {
         guardProjected('log');
-        return this.offerLog!(text);
+        const result = this.offerLog!(text);
+        recordActivityLine(activity, 'log', [text]);
+        return result;
       });
     const cancelAggregateLoad = this.aggregateLoadCancel;
     if (cancelAggregateLoad) {
@@ -1761,7 +1765,9 @@ export class RuleExecution {
           this.timerPreviewFailure = undefined;
           let completed = false;
           try {
-            const response = vm.newString(JSON.stringify(await this.control!(input)));
+            const value = progressControl(activity, input) ? null : await this.control!(input);
+            recordActivityLine(activity, input.action, input.args);
+            const response = vm.newString(JSON.stringify(value));
             completed = true;
             return response;
           } catch (error) {
@@ -1789,7 +1795,9 @@ export class RuleExecution {
           try {
             const input = this.controlInput(vm, kind, request);
             guardControl(input.action);
-            return vm.newString(JSON.stringify(this.syncRead!.control(input) ?? null));
+            const result = progressControl(activity, input) ? null : this.syncRead!.control(input);
+            recordActivityLine(activity, input.action, input.args);
+            return vm.newString(JSON.stringify(result ?? null));
           } catch (error) {
             const failure = terminalHostError(error);
             this.rememberHostFailure(failure);
@@ -1803,13 +1811,16 @@ export class RuleExecution {
         evaluators!.assertActive();
         if (isOfferProjection(db))
           throw terminalHostError(new Error('Webの画面表示中は対話・子処理を実行できません。'));
+        if (progressControl(activity, input)) return null;
         if (this.syncControl) {
           if (['commit', 'rollback'].includes(input.action)) {
             assertTransactionCheckpointAllowed(db);
             if (evaluators!.inOperation)
               throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
           }
-          return this.syncControl(input);
+          const result = this.syncControl(input);
+          recordActivityLine(activity, input.action, input.args);
+          return result;
         }
         if (input.action === 'cancel') {
           // Direct retained owner controls have no dialog to acknowledge for an

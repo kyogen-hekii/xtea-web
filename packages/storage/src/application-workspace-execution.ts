@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ExecutionActivity } from './execution-activity';
 import { isDeepStrictEqual } from 'node:util';
 import {
   batchButtons,
@@ -168,6 +169,10 @@ export class WorkspaceExecution {
       this.#set({ logs: this.#run.processLogs(true) }, false);
     return output;
   }
+  releaseOutputs() {
+    if (!this.hasDetachedTimer) this.#run.releaseReportOutputs();
+  }
+
   output(id: string) {
     if (
       this.#historyExpired ||
@@ -241,6 +246,7 @@ export class WorkspaceExecution {
   }
   readonly hostActor: string;
   observer?: ExecutionFrameObserver;
+  activity?: ExecutionActivity;
   readonly #frames: ExecutionFrame[] = [];
   readonly #run: BorrowedXf000Execution;
   readonly #document: BorrowedXf000Options['document'];
@@ -317,6 +323,7 @@ export class WorkspaceExecution {
       {
         ...options,
         workspace: true,
+        activity: () => this.activity,
         aggregateGridDrafts: true,
         acknowledgeCancellation: () => {
           this.#cancelled ??= this.#cancelRequest;
@@ -1599,7 +1606,7 @@ export class WorkspaceExecution {
     return this.state.status === 'running' ? this.#next.promise : Promise.resolve(this.snapshot());
   }
   snapshot() {
-    return structuredClone(this.state);
+    return structuredClone({ ...this.state, ...this.activity?.presentation() });
   }
   authorizationFrames() {
     return [...this.#frames];

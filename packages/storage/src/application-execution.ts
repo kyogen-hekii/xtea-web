@@ -5,6 +5,12 @@ import {
 } from './application-table-evaluator';
 import { ownerEvaluatorBoundary } from './application-evaluator-environment';
 import { randomUUID } from 'node:crypto';
+import {
+  executionActivityScope,
+  progressControl,
+  recordActivityLine,
+  type ExecutionActivity,
+} from './execution-activity';
 import { workspaceChooser, acceptWorkspaceChoice, workspaceSidecarPath } from './workspace-files';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
@@ -1010,6 +1016,7 @@ export type BorrowedXf000Options = Readonly<{
   bindRoot?: (view: DatabaseSync) => void;
   receiptAccepted?: (receipt: WorkspaceCommitReceipt) => void;
   frameObserver?: ExecutionFrameObserver;
+  activity?: () => ExecutionActivity | undefined;
   nativeFunctionCloseObserver?: NativeFunctionCloseObserver;
   /** Same dispatch check when it is solely the host's bound root identity guard. */
   generatedListReadGuard?: () => void;
@@ -1148,6 +1155,10 @@ export class BorrowedXf000Execution {
       ...output,
       size: bytes.length,
     }));
+  }
+
+  releaseReportOutputs() {
+    this.#reportOutputs.clear();
   }
 
   reportOutput(id: string) {
@@ -1705,10 +1716,24 @@ export class BorrowedXf000Execution {
     inputExchange?: true,
   ): Promise<BorrowedReturn> {
     this.#authorize('dispatch', functionId);
+    const observed = { frameId: randomUUID(), functionId, depth: parent ? parent.depth + 1 : 0 };
+    const invoke = () =>
+      this.#invokeNative(observed, parameters, parent, transfer, detachedParent, inputExchange);
+    return this.#options.activity?.()?.invoke(observed, invoke, parent?.id) ?? invoke();
+  }
+
+  async #invokeNative(
+    observed: ExecutionFrame,
+    parameters: () => ScriptParameters,
+    parent?: BorrowedFrame,
+    transfer?: MapTransfer,
+    detachedParent?: TransactionOwner,
+    inputExchange?: true,
+  ): Promise<BorrowedReturn> {
     const { coordinator, document } = this.#options;
     if (coordinator.session.definitionId !== document.id)
       throw this.#terminal(new Error('Borrowed XF000 definition mismatch.'));
-    const depth = parent ? parent.depth + 1 : 0;
+    const { functionId, depth, frameId: id } = observed;
     if (depth >= 16) throw this.#terminal(webLimitRefusal('機能呼出の深さが上限を超えました。'));
     const fn = document.functions.find((item) => item.id === functionId);
     if (!fn) throw new NativeFunctionDispatchError('機能がありません: ' + functionId);
@@ -1762,8 +1787,6 @@ export class BorrowedXf000Execution {
       throw this.#terminal(
         new Error(issues.map(({ target, message }) => `${target}: ${message}`).join('\n')),
       );
-    const id = randomUUID();
-    const observed = { frameId: id, functionId, depth };
     // Authority observers need the stack, not a SQL borrow. A refusal here
     // cannot fault-discard the Session's pending image.
     this.#options.frameObserver?.enter(observed);
@@ -7048,6 +7071,7 @@ export class BorrowedXf000Execution {
           }
         }),
       );
+      const activity = executionActivityScope();
       using control = vm.newAsyncifiedFunction('__control', (kind, request) => {
         const input = host((): BorrowedControl & { blockedCheckpoint?: boolean } => {
           const action = primitiveGuestString(vm, kind);
@@ -7075,7 +7099,13 @@ export class BorrowedXf000Execution {
         return (async () => {
           try {
             let result: unknown;
+            recordActivityLine(activity, input.action, input.args);
             switch (input.action) {
+              case 'progressStart':
+              case 'progressIncrement':
+              case 'progressEnd':
+                progressControl(activity, input);
+                break;
               case 'call':
               case 'sessionCall':
                 if (modalReturned && this.#options.bindDetachedTimer && !borrowedUnder)
@@ -7611,6 +7641,7 @@ export type NativeFunctionCloseObserver = (event: NativeFunctionCloseEvent) => v
 
 /** One VM stack per invocation; a dialog suspends it without repeating previous side effects. */
 export class ScriptExecution {
+  activity?: ExecutionActivity;
   state: ExecutionState;
   private next = deferred<ExecutionState>();
   private pending?: ReturnType<typeof deferred<ExecutionReply>>;
@@ -7734,6 +7765,10 @@ export class ScriptExecution {
   >();
   /** A shared rollback preserves only outputs included in a real commit, not a frame rebase. */
   private outputCheckpoint = new Set<string>();
+  releaseOutputs() {
+    this.outputs.clear();
+  }
+
   /** Never expose bytes from a waiting, failed or cancelled invocation. No local temp files. */
   output(id: string) {
     this.authorize?.('output');
@@ -8565,6 +8600,7 @@ export class ScriptExecution {
     const console = this.state.console;
     return {
       ...this.state,
+      ...this.activity?.presentation(),
       sequence: this.stateSequence,
       ...(console?.schedule
         ? {
@@ -12408,7 +12444,8 @@ export class ScriptExecution {
       // The frame is already registered in the execution before host observers
       // run; only that authoritative stack can anchor a child delegation.
       this.frames?.enter({ ...frame });
-      return await this.invokeTracked(functionId, parameters, depth, transfer);
+      const invoke = () => this.invokeTracked(functionId, parameters, depth, transfer);
+      return await (this.activity?.invoke(frame, invoke) ?? invoke());
     } finally {
       try {
         this.frames?.leave({ ...frame });
@@ -13571,6 +13608,7 @@ export class ScriptExecution {
     let cancelled = false;
     let caughtScriptError: string | undefined;
     let cancellationMessage = '';
+    const activity = executionActivityScope();
     const controlBridge = vm.newAsyncifiedFunction('__control', (request) => {
       // Refused calls must not suspend or replenish the guest's budget.
       const input = this.hostTurn(() => {
@@ -13604,7 +13642,11 @@ export class ScriptExecution {
             // XF000.commit delegates unconditionally (538–543), even after
             // cancellation and on later ticks. Only uncommitted work is rolled back.
             result = null;
-          } else result = await this.control(input, depth, functionId);
+          } else if (progressControl(activity, input)) result = null;
+          else {
+            recordActivityLine(activity, input.action, input.args);
+            result = await this.control(input, depth, functionId);
+          }
           this.guard();
           const response = vm.newString(JSON.stringify(result));
           completed = true;

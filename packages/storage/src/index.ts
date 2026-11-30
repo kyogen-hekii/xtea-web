@@ -14,6 +14,10 @@ import {
 } from './application-table-operator';
 import { ApplicationSessionWorkspaces } from './application-session-workspaces';
 import { WorkspaceExecution } from './application-workspace-execution';
+import { ExecutionActivity } from './execution-activity';
+import { OperationalJournal } from './operational-journal';
+import type { OperationalHistory, OperationalPolicy } from '@xtea/model';
+export { checkOperationalPolicy } from './operational-journal';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
@@ -950,6 +954,8 @@ export class ProjectStore {
       requestId: string;
       execution: ScriptExecution | WorkspaceExecution;
       finishedAt?: number;
+      outputSeconds?: number;
+      outputExpiresAt?: number;
       fingerprint: string;
       /** Host-recorded launch anchor, never a request-supplied parent. */
       authorityRoot: string;
@@ -986,6 +992,68 @@ export class ProjectStore {
     this.hostChooser = new HostChooser(this.hostAccess);
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
+    this.sweepOperationalLogs();
+  }
+
+  private journal(id: string) {
+    return new OperationalJournal(this.directory(id), id);
+  }
+
+  operationalHistory(id: string, before?: string): OperationalHistory {
+    this.get(id);
+    const journal = this.journal(id);
+    return { ...journal.list(before), policy: journal.policy() };
+  }
+
+  configureOperationalRetention(id: string, policy: OperationalPolicy) {
+    this.assertAcceptingWork();
+    this.get(id);
+    return this.journal(id).configure(policy);
+  }
+
+  private sweepOperationalLogs() {
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !projectIdSchema.safeParse(entry.name).success) continue;
+      try {
+        this.get(entry.name);
+        this.journal(entry.name).sweep();
+      } catch (error) {
+        // Damaged/inaccessible operational storage is not business data. Leave
+        // it intact; an explicit log read or the next execution reports it.
+        if (!(error instanceof StorageError && error.status === 404))
+          console.warn('Operational history cleanup failed for project ' + entry.name);
+      }
+    }
+  }
+
+  private beginExecutionActivity(
+    id: string,
+    session: RuntimeSession,
+    execution: ScriptExecution | WorkspaceExecution,
+  ) {
+    const entry = this.executions.get(execution.state.id)!;
+    const journal = this.journal(id);
+    execution.activity = new ExecutionActivity(
+      {
+        actor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
+        sessionId: session.id,
+        executionId: execution.state.id,
+        documentId: entry.active.document.id,
+        revision: entry.active.revision,
+        functionId: execution.state.functionId,
+      },
+      (row) => {
+        const policy = journal.policy();
+        journal.append(row, policy.segmentKiB);
+      },
+    );
+    try {
+      entry.outputSeconds = journal.policy().outputSeconds;
+    } catch {
+      // Keep default in-memory retention on policy failure; the log write
+      // reports the underlying operational storage problem on the run.
+    }
+    execution.activity.start();
   }
 
   private authenticatedContext(project: string, client: string) {
@@ -2664,6 +2732,7 @@ export class ProjectStore {
         active,
         design,
       });
+      this.beginExecutionActivity(id, session, execution);
       this.workspaceTurns.set(sessionKey, id);
       return execution.start();
     }
@@ -2748,6 +2817,7 @@ export class ProjectStore {
         active,
         design,
       });
+      this.beginExecutionActivity(id, session, execution);
       return execution.start();
     } catch (error) {
       if (execution) this.executions.delete(execution.state.id);
@@ -2781,7 +2851,19 @@ export class ProjectStore {
         }
       }
     }
+    entry.execution.activity?.finish(entry.execution.state);
     entry.finishedAt = Date.now();
+    const lifetime = (entry.outputSeconds ?? 600) * 1000;
+    entry.outputExpiresAt = entry.finishedAt + lifetime;
+    if (lifetime < 600000 && entry.execution.state.outputs?.length) {
+      setTimeout(() => {
+        if (
+          this.executions.get(executionId) === entry &&
+          !(entry.execution instanceof WorkspaceExecution && entry.execution.hasDetachedTimer)
+        )
+          entry.execution.releaseOutputs();
+      }, lifetime + 1).unref();
+    }
     // Reclaim replay graphs/VM state even if no subsequent request arrives.
     setTimeout(() => this.expireExecution(executionId), 600001).unref();
   }
@@ -3076,6 +3158,7 @@ export class ProjectStore {
       result.status === 'rejected' ? [result.reason] : [],
     );
     if (this.#workspaceEnabled) this.sessions.clear();
+    this.sweepOperationalLogs();
     try {
       this.sessionWorkspaces.close();
     } catch (error) {
@@ -3095,6 +3178,9 @@ export class ProjectStore {
     if (
       !entry.finishedAt ||
       Date.now() - entry.finishedAt > 600000 ||
+      (entry.outputExpiresAt !== undefined &&
+        Date.now() > entry.outputExpiresAt &&
+        !(execution instanceof WorkspaceExecution && execution.hasDetachedTimer)) ||
       this.sessions.get(client + ':' + id)?.id !== entry.active.session.id
     ) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000)
@@ -4138,6 +4224,7 @@ export class ProjectStore {
           active,
           design,
         });
+        this.beginExecutionActivity(project, session, execution);
         await execution.start();
         deliver();
         await execution.completion();
@@ -4555,6 +4642,7 @@ export class ProjectStore {
         active,
         design,
       });
+      this.beginExecutionActivity(id, call.session, execution);
       const first = execution.start();
       started = true;
       await first;

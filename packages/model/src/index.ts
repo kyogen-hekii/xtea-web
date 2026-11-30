@@ -127,6 +127,7 @@ export * from './batch-navigation';
 export * from './batch-grouping';
 export * from './function-keys';
 export * from './execution';
+export * from './operational-history';
 export * from './excel-output';
 export * from './record-buttons';
 export * from './aggregate-operations';

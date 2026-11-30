@@ -6,6 +6,7 @@ import { ApplicationStudio } from './ApplicationStudio';
 import { ProjectAssets } from './ProjectAssets';
 import { ProjectWorkspaceFiles } from './ProjectWorkspaceFiles';
 import { ProjectBackup } from './ProjectBackup';
+import { ProjectOperations } from './ProjectOperations';
 import { ProjectUsers } from './ProjectUsers';
 import { SubDbStatus } from './SubDbStatus';
 import { HostAccess } from './HostAccess';
@@ -69,6 +70,7 @@ export function ProjectWorkspace({ id, section }: { id: string; section: Project
           <ProjectAssets id={project.id} />
           <ProjectWorkspaceFiles key={project.id} id={project.id} />
           <ProjectBackup id={project.id} />
+          <ProjectOperations key={project.id} id={project.id} />
           <ProjectUsers key={project.id} id={project.id} />
           <HostAccess key={'host-' + project.id} id={project.id} />
           <SqlCompatibilityContext
