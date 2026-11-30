@@ -63,6 +63,7 @@ function fixture(t) {
   for (const p of [
     'package.json',
     'vite.config.ts',
+    'tools/unit-sequencer.ts',
     'tsconfig.json',
     'tools/distribution.mjs',
     'tools/distribution-zip.mjs',

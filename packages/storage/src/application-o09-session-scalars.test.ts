@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterAll, afterEach, expect, test } from 'vitest';
 import { randomUUID, createHash } from 'node:crypto';
 import { provenanceErrors } from '../../../tools/o09-comparison';
-import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import reference from '../../../docs/inventory/driver-session-scalars-1113a-reference.json';
 import {
   o09SessionScalar,
@@ -12,14 +12,17 @@ import {
   scalarD18Differences,
   type ScalarCase,
 } from '../../../tests/fixtures/o09-session-scalars';
+import { measureFixture, measureFixtureAsync } from '../../../tests/fixtures/test-timing';
 import { ProjectStore } from './index';
-import { openDatabase } from './sqlite';
+import { openDatabase, transaction } from './sqlite';
 import { physicalTable, quoteIdentifier as q } from './application-store';
 const stores: ProjectStore[] = [];
 afterEach(async () => {
   for (const store of stores.splice(0)) {
-    await store.closeExecutions();
-    rmSync(store.root, { recursive: true, force: true });
+    await measureFixtureAsync('scalar.cleanup', async () => {
+      await store.closeExecutions();
+      rmSync(store.root, { recursive: true, force: true });
+    });
   }
 });
 test('W12 scalar snapshot/input, Float bits and original version outcomes are immutable', () => {
@@ -58,15 +61,109 @@ const localDay = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
+type ScalarModel = ReturnType<typeof o09SessionScalar>;
+let templateItem: ScalarCase | undefined;
+const templates = new Map<
+  boolean,
+  { root: string; id: string; documentId: string; inputs: string }
+>();
+function clearTemplates() {
+  for (const { root } of templates.values()) rmSync(root, { recursive: true, force: true });
+  templates.clear();
+  templateItem = undefined;
+}
+afterAll(clearTemplates);
+
+function preparedScalar(
+  store: ProjectStore,
+  model: ScalarModel,
+  item: ScalarCase,
+  imported: boolean,
+) {
+  // Adjacent control/match variants repeat the same fixture. Bound the cache to
+  // that cohort, not the whole file. The captured input is still read, verified
+  // and imported in each case; never substitute a cached runtime observation.
+  if (templateItem !== item) {
+    clearTemplates();
+    templateItem = item;
+  }
+  // The import allocates a fresh UUID even for identical source bytes. This
+  // single-document fixture has no cross-document references; reuse the saved
+  // UUID for its table bindings instead of treating it as a new schema.
+  const inputs = JSON.stringify([
+    { ...model.definition, documents: [{ ...model.document, id: '' }] },
+    model.seeds,
+  ]);
+  let template = templates.get(imported);
+  if (template && template.inputs !== inputs) {
+    rmSync(template.root, { recursive: true, force: true });
+    templates.delete(imported);
+    template = undefined;
+  }
+  if (!template) {
+    const root = mkdtempSync(join(tmpdir(), 'o09-scalar-template-'));
+    try {
+      const source = new ProjectStore(root);
+      const id = measureFixture('scalar.create-and-apply', () => {
+        const id = source.create({ name: 'Scalar API observations' }).id;
+        source.saveApplication(id, 0, model.definition);
+        source.applyApplication(id, 1, model.document.id);
+        return id;
+      });
+      measureFixture('scalar.seed', () => {
+        using db = openDatabase(join(root, id, 'data.sqlite3'));
+        // No reader observes this precondition until the template is closed.
+        // Preserve the captured order and raw text; batch only setup commits.
+        transaction(db, () => {
+          for (const seed of model.seeds) {
+            const table = q(physicalTable(db, model.document.id, seed.table));
+            const statements = new Map<string, ReturnType<typeof db.prepare>>();
+            for (const row of seed.rows) {
+              const keys = Object.keys(row);
+              const columns = keys.map(q).join(',');
+              let insert = statements.get(columns);
+              if (!insert) {
+                insert = db.prepare(
+                  `INSERT INTO ${table}(${columns}) VALUES(${keys.map(() => '?').join(',')})`,
+                );
+                statements.set(columns, insert);
+              }
+              insert.run(...keys.map((key) => row[key]!));
+            }
+          }
+        });
+      });
+      // All setup connections are closed; source has never started an execution.
+      template = { root, id, inputs, documentId: model.document.id };
+      templates.set(imported, template);
+    } catch (error) {
+      rmSync(root, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  const { root, id } = template;
+  measureFixture('scalar.copy-template', () =>
+    cpSync(join(root, id), join(store.root, id), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter(file) {
+        if (/(?:-wal|-shm|-journal)$/i.test(basename(file)))
+          throw Error('A scalar fixture template must not have a live SQLite sidecar.');
+        return true;
+      },
+    }),
+  );
+  return { id, documentId: template.documentId };
+}
+
 async function scalar(imported: boolean, item: ScalarCase) {
-  const model = o09SessionScalar(imported, item),
+  const model = measureFixture('scalar.capture-and-import', () => o09SessionScalar(imported, item)),
     store = new ProjectStore(mkdtempSync(join(tmpdir(), 'o09-scalars-')));
   stores.push(store);
-  const id = store.create({ name: 'Scalar API observations' }).id;
-  store.saveApplication(id, 0, model.definition);
-  store.applyApplication(id, 1, model.document.id);
+  const { id, documentId } = preparedScalar(store, model, item, imported);
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
-  const tableName = (logical: string) => q(physicalTable(db, model.document.id, logical));
+  const tableName = (logical: string) => q(physicalTable(db, documentId, logical));
   const snapshot = () =>
     Object.fromEntries(
       model.document.tables.map((t) => [
@@ -94,19 +191,6 @@ async function scalar(imported: boolean, item: ScalarCase) {
     );
   let before;
   try {
-    for (const seed of model.seeds)
-      for (const row of seed.rows) {
-        const keys = Object.keys(row);
-        db.prepare(
-          'INSERT INTO ' +
-            tableName(seed.table) +
-            '(' +
-            keys.map(q).join(',') +
-            ') VALUES(' +
-            keys.map(() => '?').join(',') +
-            ')',
-        ).run(...keys.map((key) => row[key]!));
-      }
     for (const change of model.changes) {
       let sql = change;
       for (const table of model.document.tables)
@@ -134,11 +218,13 @@ async function scalar(imported: boolean, item: ScalarCase) {
   const clockDayBefore = localDay();
   let state;
   try {
-    state = await store.startExecution(
-      id,
-      model.root.id,
-      { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
-      'owner',
+    state = await measureFixtureAsync('scalar.execute', () =>
+      store.startExecution(
+        id,
+        model.root.id,
+        { requestId: randomUUID(), definitionRevision: 1, parameters: {} },
+        'owner',
+      ),
     );
     expect(['completed', 'failed', 'cancelled']).toContain(state.status);
     expect(snapshot()).toEqual(before);

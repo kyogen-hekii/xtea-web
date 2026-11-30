@@ -58,6 +58,20 @@ export function activityFrame(callback: FrameRequestCallback): () => void {
   };
 }
 
+// Count the same end-of-body event without buffering/concatenating a second
+// copy of potentially large bootstrap and recovery responses.
+async function drainActivityBody(body: ReadableStream<Uint8Array> | null) {
+  if (!body) return;
+  const reader = body.getReader();
+  try {
+    while (!(await reader.read()).done) {
+      // Only completion matters; the caller still owns the other branch.
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** Keeps a request pending until its body has arrived (read from a clone, so the
  * caller's body is untouched), letting the consumer render before release. */
 export async function trackResponse(request: Promise<Response>): Promise<Response> {
@@ -70,9 +84,7 @@ export async function trackResponse(request: Promise<Response>): Promise<Respons
     throw error;
   }
   if (response.body && typeof response.clone === 'function')
-    void response
-      .clone()
-      .arrayBuffer()
+    void drainActivityBody(response.clone().body)
       .catch(() => undefined)
       .finally(release);
   else release();

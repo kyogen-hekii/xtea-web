@@ -287,6 +287,7 @@ export function buildInputs(root, inventory) {
     'package-lock.json',
     'package.json',
     'vite.config.ts',
+    'tools/unit-sequencer.ts',
     'tsconfig.json',
     'tools/distribution.mjs',
     'tools/distribution-zip.mjs',

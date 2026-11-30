@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { timedBrowserStep } from './timed-step';
 
 async function poll(page: Page, requireApp: boolean) {
   await page.waitForFunction(
@@ -58,9 +59,9 @@ export async function reloadSettled(page: Page) {
   await test.step(
     'reload and wait for the app to settle',
     async () => {
-      await poll(page, false);
-      await page.reload();
-      await poll(page, true);
+      await timedBrowserStep('before reload', () => poll(page, false));
+      await timedBrowserStep('reload through load', () => page.reload());
+      await timedBrowserStep('bootstrap and recovery after load', () => poll(page, true));
     },
     { box: true },
   );

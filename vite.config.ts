@@ -3,6 +3,7 @@ import { defineConfig } from 'vite-plus';
 import react from '@vitejs/plugin-react';
 import { distributionAssetGuardPlugin, distributionCssPlugin } from './tools/distribution-css.mjs';
 import { distributionResourcePlugin } from './tools/distribution.mjs';
+import { UnitSequencer } from './tools/unit-sequencer';
 
 export default defineConfig({
   root: fileURLToPath(new URL('./apps/web', import.meta.url)),
@@ -37,6 +38,7 @@ export default defineConfig({
     include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
     globalSetup: ['./tools/unit-temp-setup.mjs'],
     setupFiles: ['./tests/fixtures/list-scan-clock.ts'],
+    sequence: { sequencer: UnitSequencer },
     // SQLite-backed storage tests exceed the 5s default on an 8-thread machine running the full suite.
     // The same load can push a guest script step past its 750ms production budget.
     testTimeout: 30_000,

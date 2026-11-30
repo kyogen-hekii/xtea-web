@@ -42,6 +42,7 @@ import type { HostFeedbackJournal } from '../../../packages/storage/src/host-fee
 import { SessionLoginScriptLifecycle } from '../../../packages/storage/src/application-session-login-script';
 import { RuleExecution } from '../../../packages/storage/src/application-rule-execution';
 import { runtimeRootRemover } from '../../../tests/fixtures/runtime-host-cleanup';
+import { measureFixtureAsync } from '../../../tests/fixtures/test-timing';
 import { createApp } from './app';
 import { createLegacyApp } from '../../../tests/fixtures/legacy-host';
 import { testLogout } from '../../../tests/fixtures/owner-auth';
@@ -54,6 +55,23 @@ const rm = runtimeRootRemover();
 const origin = 'http://localhost';
 const password = 'runtime secret sentinel';
 const ownerPassword = 'owner secret sentinel';
+const fixtureCredentials = new Map<string, Awaited<ReturnType<typeof createStrongCredential>>>();
+async function seededCredential(user: string) {
+  let baseline = fixtureCredentials.get(user);
+  if (!baseline) {
+    baseline = await measureFixtureAsync('auth.derive-fixture-credential', () =>
+      createStrongCredential(password),
+    );
+    fixtureCredentials.set(user, baseline);
+  }
+  // Distinct salts per user; no mutable credential is shared with a test store.
+  // Owner provisioning, login and the routes that set/rotate credentials stay real.
+  return {
+    ...baseline,
+    salt: Buffer.from(baseline.salt),
+    verifier: Buffer.from(baseline.verifier),
+  };
+}
 const json = (data: unknown, cookie = '') => ({
   method: 'POST',
   headers: { origin, cookie, 'content-type': 'application/json' },
@@ -82,7 +100,7 @@ async function fixture(
   if (legacyProject) store.importLegacyData(id, encodeData(dataFixture()));
   store.saveApplication(id, 0, f.definition);
   store.applyApplication(id, 1, f.document.id);
-  await setupOwner(root, 'owner', ownerPassword);
+  await measureFixtureAsync('auth.setup-owner', () => setupOwner(root, 'owner', ownerPassword));
   const users = new ProjectUsers(root);
   const profile = {
     id: 'alice',
@@ -99,11 +117,7 @@ async function fixture(
     ['disabled', false, null],
     ['expired', true, '2021-01-01T00:00:00.000Z'],
   ] as const)
-    users.create(
-      id,
-      { ...profile, id: name, enabled, validUntil },
-      await createStrongCredential(password),
-    );
+    users.create(id, { ...profile, id: name, enabled, validUntil }, await seededCredential(name));
   let clock = Date.parse('2026-11-02T00:00:00.000Z');
   const sessions = new RuntimeSessions(store, () => clock);
   const app = (workspaceEnabled === false ? createLegacyApp : createApp)(store, [origin], {

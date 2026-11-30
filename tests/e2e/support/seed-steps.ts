@@ -2,6 +2,7 @@ import type { APIRequestContext } from '@playwright/test';
 import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { newFunction } from '@xtea/model';
+import { timedBrowserStep } from './timed-step';
 
 type Table = Parameters<typeof newFunction>[1];
 type Fn = ReturnType<typeof newFunction>;
@@ -55,12 +56,14 @@ export async function runSeedSteps(
   ids: string[],
   definitionRevision = 1,
 ) {
-  for (const id of ids) {
-    const seeded = await (
-      await request.post(base + '/execute/' + id + '/start', {
-        data: { requestId: randomUUID(), definitionRevision, parameters: {} },
-      })
-    ).json();
-    expect(seeded.status, id + ': ' + seeded.error).toBe('completed');
-  }
+  await timedBrowserStep('incidental seed requests', async () => {
+    for (const id of ids) {
+      const seeded = await (
+        await request.post(base + '/execute/' + id + '/start', {
+          data: { requestId: randomUUID(), definitionRevision, parameters: {} },
+        })
+      ).json();
+      expect(seeded.status, id + ': ' + seeded.error).toBe('completed');
+    }
+  });
 }
