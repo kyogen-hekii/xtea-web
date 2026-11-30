@@ -14,15 +14,27 @@ import { readRecords } from './support/read-records';
 function database(id: string) {
   return openDatabase(join(e2eDataRoot(), id, 'data.sqlite3'));
 }
+// The Driver session's workspace receipt journal is created lazily by whichever Driver
+// turn publishes first (e.g. the /run page reached after Apply); it is runtime
+// bookkeeping, not part of the application schema that Apply or inspection may change.
+const driverJournal = "tbl_name<>'xtea_workspace_receipts'";
 function snapshot(id: string) {
   const db = database(id);
   try {
     return {
       schema: db
-        .prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name')
+        .prepare(
+          'SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE ' +
+            driverJournal +
+            ' ORDER BY type,name',
+        )
         .all(),
       tables: db
-        .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+        .prepare(
+          "SELECT name FROM sqlite_schema WHERE type='table' AND " +
+            driverJournal +
+            ' ORDER BY name',
+        )
         .all()
         .map((table) => [table.name, db.prepare('SELECT * FROM ' + q(String(table.name))).all()]),
     };
