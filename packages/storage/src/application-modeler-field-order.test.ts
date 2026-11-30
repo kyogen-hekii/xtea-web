@@ -8,6 +8,7 @@ import {
   newField,
   newFunction,
   type ApplicationDefinition,
+  type XmlNode,
 } from '@xtea/model';
 import { moveTableField } from '@xtea/model';
 import { ProjectStore } from './index';
@@ -230,7 +231,12 @@ test('imported design-only models persist a reorder without applying a runtime d
   ]);
   // 保存・再読込の後も未知のOrder属性は元の値と項目の対応を保つ（保存済みJSONにも残る）。
   expect(savedTable.fields.map((field) => field.attributes.Order)).toEqual(['1', '4', '2', '3']);
-  expect(savedTable.keys).toEqual([{ type: 'PK', fields: ['1'] }]);
+  // ID のない TableKey にも M17 の原典ノード識別子が付き、並替・保存後も同じキーを指す。
+  const source = JSON.parse(document.sourceTree) as XmlNode;
+  const sourceKey = source.children
+    .find((node) => node.name === 'Table')!
+    .children.find((node) => node.name === 'TableKey')!;
+  expect(savedTable.keys).toEqual([{ type: 'PK', fields: ['1'], sourceNodeId: sourceKey.id }]);
   // 設計専用モデルはDBへ適用せずに利用できる（保存のメタデータだけが存在する）。
   const db = openDatabase(join(store.root, id, 'data.sqlite3'));
   try {

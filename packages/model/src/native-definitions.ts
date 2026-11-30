@@ -314,11 +314,14 @@ export const nativeDefinitionsSchema = z
 export type NativeDefinitions = z.infer<typeof nativeDefinitionsSchema>;
 
 export function projectNativeDefinitions(tree: XmlNode): NativeDefinitions {
+  // Only a native System root has projectable paths. Older drafts may retain
+  // an opaque source snapshot instead; leave it intact and project nothing.
+  if (tree?.name !== 'System') return { format: 1, entries: [] };
   const entries: NativeDefinition[] = [];
   const walk = (node: XmlNode, path: string, parentId: string) => {
     const spec = nativeDefinitionDescriptors[node.name as NativeDefinitionKind];
     let nextParent = parentId;
-    if (spec?.path === path) {
+    if (spec && spec.path === path) {
       nextParent = `native:${node.id}`;
       entries.push(
         nativeDefinitionSchema.parse({

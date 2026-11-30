@@ -1372,7 +1372,15 @@ export class ProjectStore {
   }
 
   private sweepOperationalLogs(recover = false) {
-    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(this.root, { withFileTypes: true });
+    } catch (error) {
+      // The project root may have been removed after its runtime handles closed.
+      if (!recover && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
       if (!entry.isDirectory() || !projectIdSchema.safeParse(entry.name).success) continue;
       try {
         this.get(entry.name);
@@ -3885,22 +3893,37 @@ export class ProjectStore {
       clearTimeout(timer);
       this.unlabelledLeases.delete(client);
     }
-    await Promise.allSettled(
-      [...this.releasingTabs]
-        .filter(([client]) => client.startsWith(prefix))
-        .map(([, work]) => work),
-    );
+    const releasing = [...this.releasingTabs]
+      .filter(([client]) => client.startsWith(prefix))
+      .map(([, work]) => work);
     this.#logoutSettlements.delete(sessionKey);
     const consoles = [...this.consoleJobs.values()].filter((job) => job.owner === sessionKey);
     for (const job of consoles) job.controller.abort();
     try {
-      await this.drainAuthenticatedClients(prefix, this.revokedAuthSessions.size > 50000);
+      await this.drainAuthenticatedClients(
+        prefix,
+        this.revokedAuthSessions.size > 50000,
+        releasing,
+      );
     } finally {
       await Promise.allSettled(consoles.map((job) => job.work));
     }
   }
 
-  private async drainAuthenticatedClients(prefix: string, limitReached: boolean) {
+  private async drainAuthenticatedClients(
+    prefix: string,
+    limitReached: boolean,
+    releasing: Promise<void>[] = [],
+  ) {
+    // Synchronous HTTP readers have no pending guest turn. Close them before
+    // waiting for any tab release, even when a tab is still draining its owners.
+    const failures: unknown[] = [];
+    try {
+      this.invalidateListings((entry) => entry.client.startsWith(prefix));
+    } catch (error) {
+      failures.push(error);
+    }
+    if (releasing.length) await Promise.allSettled(releasing);
     if (this.#workspaceEnabled)
       for (const [key, session] of this.sessions)
         if (key.startsWith(prefix))
@@ -3909,14 +3932,6 @@ export class ProjectStore {
     const owned = [...this.executions.entries()].filter(([, entry]) =>
       entry.client.startsWith(prefix),
     );
-    // Synchronous HTTP readers have no pending guest turn: release their VMs,
-    // snapshots and connections before awaiting native-owner/console drains.
-    const failures: unknown[] = [];
-    try {
-      this.invalidateListings((entry) => entry.client.startsWith(prefix));
-    } catch (error) {
-      failures.push(error);
-    }
     const frames = [...this.aggregateFrames].filter(([, entry]) => entry.client.startsWith(prefix));
     const drained = await Promise.allSettled([
       this.closeWorkspaceDirectRecords(prefix),
