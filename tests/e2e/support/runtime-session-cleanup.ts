@@ -314,9 +314,14 @@ export class RuntimeSessionCleanup {
               this.remember(owner, await response.json());
             if (completeHeaders) owner.unresolved.delete(token);
           } catch (error) {
-            // An exact owner was acquired. Keep its token so finish MUST recover
-            // the retained run; only successful server recovery/cancel/end passes.
-            if (!closedTarget(error)) throw error;
+            // Chromium may also drop a response body while the context is still
+            // open. Keep this exact owner's token for server recovery/cancel/end.
+            const lostBody =
+              error instanceof Error &&
+              /^response\.(?:json|body): Protocol error \(Network\.getResponseBody\): No data found for resource with given identifier\b/.test(
+                error.message,
+              );
+            if (!closedTarget(error) && !lostBody) throw error;
           }
         })(),
       );

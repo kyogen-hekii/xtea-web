@@ -177,15 +177,22 @@ test('XF310 candidates page after filtering and restore the active page', async 
   await dialog.getByRole('button', { name: '検索', exact: true }).click();
   await settled(page);
   await expect(count).toContainText('200件を表示（候補 全201件）');
-  await dialog.getByRole('button', { name: '次の候補ページ' }).click();
+  const next = dialog.getByRole('button', { name: '次の候補ページ', exact: true });
+  await focusOn(next);
+  await pressFocused(page, 'Enter');
   await settled(page);
-  const lastRow = dialog.getByRole('checkbox', { name: '候補 2026 / A / Q200 / 1' });
+  await expect(count).toContainText('1件を表示（候補 全201件）');
+  const lastRow = dialog.getByRole('checkbox', { name: '候補 2026 / A / Q200 / 1', exact: true });
   await expect(lastRow).toBeVisible();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  await expect(next).toBeFocused();
   // The cleanup observer also reads response bodies; let it finish before navigating.
   await runtimeSessionCleanup.drain();
   await reloadSettled(page);
   await expect(filter).toHaveValue('ページ候補');
+  await expect(count).toContainText('1件を表示（候補 全201件）');
   await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
   await lastRow.check();
   await dialog.getByRole('button', { name: '選択した行を追加' }).click();
   await settled(page);

@@ -965,13 +965,15 @@ test('failed body observation and failed test/close still unwatch; retained reco
 
 for (const scenario of [
   'closed-body',
+  'chromium-lost-body',
   'unexpected-headers',
   'changed-cookie',
   'api-cookie-changed',
   'browser-auth-request',
   'ambiguous-cookie',
 ] as const)
-  test(`closed-target observation is recoverable only with an exact dispatch identity: ${scenario}`, async () => {
+  test(`lost browser observation is recoverable only with an exact dispatch identity: ${scenario}`, async () => {
+    const recoverBody = scenario === 'closed-body' || scenario === 'chromium-lost-body';
     const origin = 'http://127.0.0.1:43219';
     const base = origin + '/api/projects/' + randomUUID() + '/execute';
     const cookie = randomUUID();
@@ -1012,7 +1014,7 @@ for (const scenario of [
       url: () => base,
       headers: () => ({ 'x-xtea-tab': tab }), // Cookie is omitted by Playwright's snapshot.
       allHeaders: async () => {
-        if (scenario !== 'closed-body')
+        if (!recoverBody)
           throw Error(
             'request.allHeaders: ' +
               (scenario === 'unexpected-headers'
@@ -1023,16 +1025,20 @@ for (const scenario of [
       },
     } as unknown as Request;
     events.emit('request', request);
-    if (scenario === 'closed-body')
+    if (recoverBody)
       events.emit('response', {
         request: () => request,
         ok: () => true,
         headers: () => ({ 'content-type': 'application/json' }),
         json: async () => {
-          throw Error('response.body: Target page, context or browser has been closed');
+          throw Error(
+            scenario === 'chromium-lost-body'
+              ? 'response.json: Protocol error (Network.getResponseBody): No data found for resource with given identifier'
+              : 'response.body: Target page, context or browser has been closed',
+          );
         },
       });
-    if (scenario === 'closed-body') await cleanup.drain();
+    if (recoverBody) await cleanup.drain();
     else
       await expect(cleanup.drain()).rejects.toThrow(
         scenario === 'unexpected-headers'
@@ -1065,9 +1071,7 @@ for (const scenario of [
       }),
     );
     expect(calls).toEqual(
-      scenario === 'closed-body'
-        ? [base, base + '/runs/' + run, base + '/session', 'dispose']
-        : ['dispose'],
+      recoverBody ? [base, base + '/runs/' + run, base + '/session', 'dispose'] : ['dispose'],
     );
   });
 

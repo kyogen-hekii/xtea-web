@@ -196,9 +196,16 @@ for (const native of [false, true]) {
   });
 }
 
-test('XF310 renders a scoped IMAGE preview on a scalar header control', async ({ page }) => {
+test('XF310 renders a scoped IMAGE preview on a scalar header control', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
   const f = aggregateKeyInputFixture();
-  f.header.fields.find((field) => field.id === 'TITLE')!.attributes.TypeOptions = 'IMAGE';
+  const title = f.header.fields.find((field) => field.id === 'TITLE')!;
+  // The native control dispatcher chooses a textarea for VARCHAR before IMAGE.
+  title.type = 'CHAR';
+  title.attributes.TypeOptions = 'IMAGE';
   f.document.attributes.ImageFileFolder = 'images';
   const { base, project } = await seed(page, f, 'parent.png');
   const uploaded = await page.request.put(base + '/assets', {
@@ -215,23 +222,57 @@ test('XF310 renders a scoped IMAGE preview on a scalar header control', async ({
     },
   });
   expect(uploaded.ok(), await uploaded.text()).toBe(true);
-  const started = await (
-    await page.request.post(base + '/execute/' + f.aggregate.id + '/start', {
-      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: { KEEP: 'menu' } },
-    })
-  ).json();
-  expect(started.pending.dialog.kind).toBe('input');
-  await page.goto('/#/projects/' + project.id + '/run');
-  await fillKeys(page, f, f.key);
-  const header = page.locator('.aggregate-header');
-  await expect(header.getByLabel('見出し名', { exact: true })).toHaveValue('parent.png');
-  await expect(
-    header.getByRole('img', { name: '見出し名のプレビュー', exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: '処理を中止', exact: true }).click();
-  await expect(header.getByRole('img', { name: '見出し名のプレビュー', exact: true })).toHaveCount(
-    0,
-  );
+  const password = 'aggregate image fixture password';
+  const user = await page.request.post(base + '/users', {
+    data: {
+      id: 'reader',
+      name: 'Reader',
+      employeeNumber: '',
+      email: '',
+      enabled: true,
+      validFrom: '2020-01-01T00:00:00.000Z',
+      validUntil: null,
+      menuGrant: 'keys',
+      password,
+      confirmation: password,
+    },
+  });
+  expect(user.status(), await user.text()).toBe(201);
+  // The studio owner uses unscoped project assets. Use a separate runtime login
+  // so this exercises the restricted, live-frame IMAGE route.
+  const runtime = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+    extraHTTPHeaders: { Origin: new URL(baseURL!).origin },
+  });
+  try {
+    const login = await runtime.request.post('/api/auth/runtime/login', {
+      data: { project: project.id, id: 'reader', password },
+    });
+    expect(login.ok(), await login.text()).toBe(true);
+    const reader = await runtime.newPage();
+    await reader.goto('/');
+    await reader.locator('.function-browser button').filter({ hasText: f.aggregate.id }).click();
+    const downloadStatuses: number[] = [];
+    reader.on('response', (response) => {
+      if (new URL(response.url()).pathname === base + '/execute/presentation/images/download')
+        downloadStatuses.push(response.status());
+    });
+    await fillKeys(reader, f, f.key);
+    const editor = reader.getByRole('dialog').filter({ has: reader.locator('.aggregate-header') });
+    const header = editor.locator('.aggregate-header');
+    await expect(header.getByLabel('見出し名', { exact: true })).toHaveValue('parent.png');
+    const preview = header.getByRole('img', { name: '見出し名のプレビュー', exact: true });
+    await expect(preview).toBeVisible();
+    await expect(preview).toHaveJSProperty('naturalWidth', 1);
+    expect(downloadStatuses).toContain(200);
+    await editor.getByRole('button', { name: '画面を閉じる', exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    await reader.getByRole('button', { name: 'セッションを終了', exact: true }).click();
+    await expect(reader.getByRole('heading', { name: 'セッションを終了しました' })).toBeVisible();
+  } finally {
+    await runtime.close();
+  }
 });
 
 for (const invocation of ['instance', 'session'] as const) {
