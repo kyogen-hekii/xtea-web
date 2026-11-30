@@ -339,6 +339,8 @@ export function ExecutionBatch({
                         </select>
                       ) : (
                         <RecordInput
+                          projectId={id}
+                          imageFolder={document.attributes.ImageFileFolder ?? ''}
                           field={field}
                           item={item}
                           value={batchValues[item.source] ?? null}
@@ -575,6 +577,8 @@ export function ExecutionBatch({
                             </select>
                           ) : edit ? (
                             <RecordInput
+                              projectId={id}
+                              imageFolder={document.attributes.ImageFileFolder ?? ''}
                               field={field}
                               item={column}
                               value={drafts[index]![column.source] ?? null}

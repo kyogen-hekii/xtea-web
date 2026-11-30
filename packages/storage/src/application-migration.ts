@@ -3465,6 +3465,111 @@ export function createIndependentModule(
   return { physical: entry.physical, differences: entry.change.differences };
 }
 
+/** Rebuild one stopped, dependency-free main module. Keep the original physical
+ * table itself as the recovery snapshot, so its DDL and all values survive. */
+export function replaceIndependentModule(
+  db: DatabaseSync,
+  document: ModelDocument,
+  table: ModelTable,
+  physical: string,
+  revision: number,
+  publish: boolean,
+) {
+  bindSqlNativeFunctions(db);
+  const [entry] = entries(db, { ...document, tables: [table] }, () => '');
+  if (
+    !entry?.old ||
+    entry.physical !== physical ||
+    entry.old.id !== table.id ||
+    entry.remote ||
+    (!entry.rebuild && json(keyShape(entry.old)) === json(keyShape(table)))
+  )
+    throw new StorageError('単独変更の対象となる項目・キーの変更がありません。', 422);
+  if (entry.change.errors.length) throw new StorageError(entry.change.errors.join('\n'), 422);
+  const owned = managedPrefixes(document.id, physical, [table.id]);
+  const indexes = db.prepare('PRAGMA index_list(' + q(physical) + ')').all();
+  if (
+    indexes.some(
+      (index) =>
+        index.origin === 'c' && !owned.some((prefix) => String(index.name).startsWith(prefix)),
+    )
+  )
+    throw new StorageError('管理外の索引がある表は一括適用してください。', 422);
+  const pk = primaryKey(table);
+  const pkField = pk.length === 1 ? table.fields.find((field) => field.id === pk[0]) : undefined;
+  // The copy explicitly preserves rowid. Turning a different INTEGER column
+  // into its alias would assign two potentially distinct values to one slot.
+  if (
+    pkField &&
+    affinity(pkField.type) === 'INTEGER' &&
+    !db.prepare(`SELECT wr FROM pragma_table_list WHERE schema='main' AND name=?`).get(physical)
+      ?.wr &&
+    (indexes.some((index) => index.origin === 'pk') ||
+      !entry.columns.some(
+        (column) =>
+          column.pk === 1 && column.type === 'INTEGER' && column.name === entry.source[pkField.id],
+      ))
+  )
+    throw new StorageError(
+      '別の項目を行IDの別名にする INTEGER 主キー変更は単独変更できません。',
+      422,
+    );
+  // Always use a copy here, even for a key-only edit. Let the shared clause
+  // keeper prove equivalence for table constraints when entries didn't rebuild.
+  entry.retained ??= retainTableSQL(
+    db,
+    physical,
+    table,
+    entry.old,
+    entry.columns,
+    entry.source,
+    affinity,
+    (field, sql) => defaultMatches(field, sql, readSqlContext(db).context),
+  );
+  let replacement: string;
+  do replacement = 'app_' + randomUUID().replaceAll('-', '').slice(0, 24);
+  while (exists(db, replacement));
+  db.exec('SAVEPOINT xtea_module_replace');
+  try {
+    build(db, entry, replacement);
+    for (const index of db.prepare('PRAGMA index_list(' + q(replacement) + ')').all())
+      if (String(index.name).startsWith(replacement + '_key_'))
+        db.exec('DROP INDEX ' + q(String(index.name)));
+    createIndexes(db, document.id, table, replacement);
+    if (publish) {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS xtea_schema_archives (id TEXT PRIMARY KEY, document TEXT NOT NULL, table_id TEXT NOT NULL, revision INTEGER NOT NULL, physical TEXT NOT NULL, definition TEXT NOT NULL) STRICT',
+      );
+      db.prepare('INSERT INTO xtea_schema_archives VALUES (?,?,?,?,?,?)').run(
+        randomUUID(),
+        document.id,
+        table.id,
+        revision,
+        physical,
+        JSON.stringify(entry.old),
+      );
+      db.prepare(
+        'UPDATE xtea_table_bindings SET physical=?, definition=? WHERE document=? AND table_id=?',
+      ).run(replacement, JSON.stringify(table), document.id, table.id);
+    }
+  } catch (error) {
+    throw new StorageError(
+      '単独変更のデータ検査に失敗しました: ' + String(error).replaceAll(replacement, table.id),
+      422,
+    );
+  } finally {
+    if (!publish) db.exec('ROLLBACK TO xtea_module_replace');
+    db.exec('RELEASE xtea_module_replace');
+  }
+  return {
+    physical: publish ? replacement : physical,
+    differences: [
+      ...entry.change.differences,
+      '元の物理表・制約・全行を復元可能な退避表として保持します。',
+    ],
+  };
+}
+
 export function executeMigration(
   db: DatabaseSync,
   document: ModelDocument,

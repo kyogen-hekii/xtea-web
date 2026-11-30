@@ -182,6 +182,7 @@ export function ScriptEditor({
           onChange={(patch) => change(index, patch)}
           onDelete={() => onChange(scripts.filter((_, i) => i !== index))}
           shared={shared}
+          legacyTableScript={document?.kind === 'runtime' && searchOwner?.parent === 'table'}
           labelPrefix={labelPrefix}
         />
       ))}
@@ -231,6 +232,7 @@ function ScriptPanel({
   onChange,
   onDelete,
   shared,
+  legacyTableScript,
   labelPrefix,
 }: {
   script: ModelScript;
@@ -250,6 +252,7 @@ function ScriptPanel({
   onChange: (patch: Partial<ModelScript>) => void;
   onDelete: () => void;
   shared: boolean;
+  legacyTableScript: boolean;
   labelPrefix: string;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -539,6 +542,20 @@ function ScriptPanel({
             <option value="ROW">各レコード（原典）</option>
             <option value="QUERY">検索前に一度（旧Web定義）</option>
           </select>
+        </label>
+      )}
+      {legacyTableScript && (
+        <label>
+          {labelPrefix}ルールの Function（旧形式出力専用）
+          <input
+            value={script.attributes.Function ?? ''}
+            maxLength={20000}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ attributes: { ...script.attributes, Function: event.target.value } })
+            }
+          />
+          <small>値がある場合は、Webで実行に適用できません。</small>
         </label>
       )}
       <label className="script-hold">

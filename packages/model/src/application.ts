@@ -1000,6 +1000,19 @@ export function validateApplication(
     for (const value of duplicate(document.domains?.entries.map((item) => item.id) ?? []))
       issue(value, 'データタイプIDが重複しています。');
     for (const table of document.tables) {
+      if (document.kind === 'runtime') {
+        if (table.attributes.DeleteOperation?.trim())
+          issue(
+            table.id,
+            'DeleteOperation は旧形式出力専用です。Webで実行に適用するには値を消してください。',
+          );
+        for (const script of table.scripts)
+          if (script.attributes.Function?.trim())
+            issue(
+              table.id,
+              `ルール ${script.name}: Function は旧形式出力専用です。Webで実行に適用するには値を消してください。`,
+            );
+      }
       for (const value of duplicate(table.fields.map((item) => item.id)))
         issue(table.id, '項目IDが重複しています: ' + value);
       for (const key of table.keys)

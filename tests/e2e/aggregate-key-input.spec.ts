@@ -8,9 +8,10 @@ import {
   keyRule,
 } from '../fixtures/aggregate-key-input';
 import { reloadSettled, settled, startAndSettle } from './support/settle';
+import { assetImageFixture } from '../fixtures/project-assets';
 
 test.setTimeout(120_000);
-async function seed(page: Page, f: ReturnType<typeof aggregateKeyInputFixture>) {
+async function seed(page: Page, f: ReturnType<typeof aggregateKeyInputFixture>, title = 'parent') {
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'XF310 key Map' } })
   ).json();
@@ -24,7 +25,7 @@ async function seed(page: Page, f: ReturnType<typeof aggregateKeyInputFixture>) 
     }),
     await page.request.post(base + '/execute/HeaderEdit/records', {
       headers: recordSeedHeaders(),
-      data: { definitionRevision: 1, values: { ...f.key, TITLE: 'parent' } },
+      data: { definitionRevision: 1, values: { ...f.key, TITLE: title } },
     }),
     await page.request.post(base + '/execute/LineEdit/records', {
       headers: recordSeedHeaders(),
@@ -194,6 +195,44 @@ for (const native of [false, true]) {
     await expect(page.getByLabel('見出し名', { exact: true })).toHaveCount(0);
   });
 }
+
+test('XF310 renders a scoped IMAGE preview on a scalar header control', async ({ page }) => {
+  const f = aggregateKeyInputFixture();
+  f.header.fields.find((field) => field.id === 'TITLE')!.attributes.TypeOptions = 'IMAGE';
+  f.document.attributes.ImageFileFolder = 'images';
+  const { base, project } = await seed(page, f, 'parent.png');
+  const uploaded = await page.request.put(base + '/assets', {
+    data: {
+      revision: 0,
+      asset: {
+        path: 'images/parent.png',
+        name: 'parent.png',
+        kind: 'image',
+        mime: 'image/png',
+        metadata: {},
+        base64: assetImageFixture.toString('base64'),
+      },
+    },
+  });
+  expect(uploaded.ok(), await uploaded.text()).toBe(true);
+  const started = await (
+    await page.request.post(base + '/execute/' + f.aggregate.id + '/start', {
+      data: { requestId: crypto.randomUUID(), definitionRevision: 1, parameters: { KEEP: 'menu' } },
+    })
+  ).json();
+  expect(started.pending.dialog.kind).toBe('input');
+  await page.goto('/#/projects/' + project.id + '/run');
+  await fillKeys(page, f, f.key);
+  const header = page.locator('.aggregate-header');
+  await expect(header.getByLabel('見出し名', { exact: true })).toHaveValue('parent.png');
+  await expect(
+    header.getByRole('img', { name: '見出し名のプレビュー', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '処理を中止', exact: true }).click();
+  await expect(header.getByRole('img', { name: '見出し名のプレビュー', exact: true })).toHaveCount(
+    0,
+  );
+});
 
 for (const invocation of ['instance', 'session'] as const) {
   test(`R22 nested ${invocation}: owned Map survives child wait/reload and RETURN follows the call API`, async ({

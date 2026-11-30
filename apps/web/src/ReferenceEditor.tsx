@@ -65,14 +65,15 @@ export function ReferenceEditor({
         <section aria-label="テーブルの互換属性">
           <h3>テーブルの互換属性</h3>
           <p className="muted">
-            これらは互換情報として保持されます。Driver
-            1.3.36に合わせ、実行時の絞り込みや範囲結合には使いません。
+            Driver 1.3.36に合わせ、RangeKey・ActiveWhere は実行時の絞り込みや範囲結合に使いません。
+            DeleteOperation は旧形式出力専用です。値がある場合は Web で実行に適用できません。
           </p>
-          {(['RangeKey', 'ActiveWhere'] as const).map((attribute) => (
+          {(['RangeKey', 'ActiveWhere', 'DeleteOperation'] as const).map((attribute) => (
             <label key={attribute}>
               {attribute}
               <textarea
                 rows={2}
+                maxLength={20000}
                 aria-label={`テーブルの${attribute}`}
                 value={table.attributes[attribute] ?? ''}
                 onChange={(event) =>
@@ -234,6 +235,22 @@ export function ReferenceEditor({
                 }}
               />
             </label>
+            {document.kind === 'runtime' && (
+              <label>
+                参照の OrderBy（旧形式出力専用）
+                <input
+                  value={ref.attributes.OrderBy ?? ''}
+                  maxLength={20000}
+                  onChange={(event) =>
+                    change({
+                      ...ref,
+                      attributes: { ...ref.attributes, OrderBy: event.target.value },
+                    })
+                  }
+                />
+                <small>Webの参照順や検索条件は変更しません。</small>
+              </label>
+            )}
             <label className="check-label">
               <input
                 type="checkbox"

@@ -121,8 +121,14 @@ export function EditorSchemaComparison({
     request(async () => setData(await compare(project, document.id, revision)), true);
   }
   const key = (table: string, field: string | null) => JSON.stringify([table, field]);
+  const indexKey = (table: string, name: string) => JSON.stringify([table, 'index', name]);
   const shape = (field: ModelDocument['tables'][number]['fields'][number]) =>
-    `${field.type}(${field.size},${field.scale}) ${field.nullable ? 'NULL可' : '必須'}`;
+    `${field.type}(${field.size},${field.scale}) ${field.nullable ? 'NULL可' : '必須'}` +
+    (field.attributes.WebDefault !== undefined
+      ? ` / Web初期値 ${JSON.stringify(field.attributes.WebDefault)}`
+      : field.attributes.Default
+        ? ` / DEFAULT ${field.attributes.Default}`
+        : '');
   function selectedCorrection(data: Comparison) {
     return data.tables
       .map((item) => ({
@@ -133,8 +139,14 @@ export function EditorSchemaComparison({
           item.fieldCorrections?.filter((field) => selected.includes(key(item.table, field.id))) ??
           [],
         primary: selected.includes(key(item.table, null)) ? item.primaryCorrection : undefined,
+        indexes: (item.indexCorrections ?? []).filter((index) =>
+          selected.includes(indexKey(item.table, index.name)),
+        ),
       }))
-      .filter(({ additions, updates, primary }) => additions.length || updates.length || primary);
+      .filter(
+        ({ additions, updates, primary, indexes }) =>
+          additions.length || updates.length || primary || indexes.length,
+      );
   }
   function correct() {
     if (stale || !data || !selected.length || busy) return;
@@ -180,6 +192,22 @@ export function EditorSchemaComparison({
         const fields = table.fields.map(
           (field) => correction.updates.find((entry) => entry.id === field.id) ?? field,
         );
+        keys = [
+          ...keys,
+          ...correction.indexes.map((index) => ({
+            id: 'physical-' + crypto.randomUUID(),
+            type: index.type,
+            fields: index.fields,
+            ...(index.type === 'XK'
+              ? {
+                  components: index.fields.map((field, i) => ({
+                    field,
+                    ascDesc: index.descending[i] ? ('D' as const) : ('A' as const),
+                  })),
+                }
+              : {}),
+          })),
+        ];
         return { ...table, keys, fields: [...fields, ...correction.additions] };
       }),
     };
@@ -428,6 +456,10 @@ export function EditorSchemaComparison({
                       `${table.table}.${field.id}: ${previous ? shape(previous) : '（なし）'} → ${shape(field)}`,
                     ];
                   }),
+                  ...(table.indexCorrections ?? []).map((index) => [
+                    indexKey(table.table, index.name),
+                    `${table.table} 索引 ${index.name} を補完 (${index.type} ${index.fields.map((field, i) => field + (index.descending[i] ? '(D)' : '')).join(';')})`,
+                  ]),
                   ...(table.primaryCorrection
                     ? [
                         [
@@ -468,19 +500,16 @@ export function EditorSchemaComparison({
                   モジュール単独作成を確認: {table.table}
                 </button>
               )}
-              {revision > 0 &&
-                activeDocument !== document.id &&
-                table.archivable &&
-                table.differences.some((item) => item.kind === 'DB項目不足') && (
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={stale || busy || !!creation || !!archive || !!archivedAction}
-                    onClick={() => preview(() => requestCreation(table.table, undefined, 'alter'))}
-                  >
-                    モジュール単独変更を確認: {table.table}
-                  </button>
-                )}
+              {revision > 0 && activeDocument !== document.id && table.alterable && (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={stale || busy || !!creation || !!archive || !!archivedAction}
+                  onClick={() => preview(() => requestCreation(table.table, undefined, 'alter'))}
+                >
+                  モジュール単独変更を確認: {table.table}
+                </button>
+              )}
               {revision > 0 && table.archivable && (
                 <button
                   type="button"

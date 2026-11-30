@@ -27,6 +27,7 @@ import {
   createIndependentModule,
   defaultMatches,
   defaultSQL,
+  replaceIndependentModule,
 } from './application-migration';
 import { readSqlContext } from './sql-compatibility-context';
 import { applicationSqlValue, applicationTypeProblem } from './application-physical-values';
@@ -80,11 +81,15 @@ type TableComparison = {
   archivable: boolean;
   fieldCorrections?: ModelField[];
   primaryCorrection?: string[];
+  indexCorrections?: { name: string; type: 'SK' | 'XK'; fields: string[]; descending: boolean[] }[];
   creatable?: boolean;
+  alterable?: boolean;
   error?: string;
 };
 
 type Column = Record<string, SQLOutputValue>;
+const constantSqlDefault =
+  /^(?:NULL|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|'(?:[^']|'')*'|X'[0-9a-f]*')$/i;
 function columnDimensions(column: Column, previous?: ModelField) {
   const declaration = declaredType(String(column.type));
   const native = declaration?.[1];
@@ -306,16 +311,40 @@ function inspectTable(
           actual: '（一致なし）',
         });
     }
+    const indexCorrections: NonNullable<TableComparison['indexCorrections']> = [];
     for (const index of indexes) {
       const name = String(index.name);
       if (index.origin === 'pk' || matchedIndexes.has(name)) continue;
-      const parts = indexColumns(name).map((column) =>
+      const components = indexColumns(name);
+      const fields = components.map((column) => byLogical(column.name));
+      const descending = components.map((column) => Boolean(column.desc));
+      const type = index.unique ? 'SK' : 'XK';
+      const correctable =
+        index.origin === 'c' &&
+        !index.partial &&
+        !/^xtea_idx_/i.test(name) &&
+        fields.length > 0 &&
+        fields.every((field): field is string => field !== null) &&
+        new Set(fields).size === fields.length &&
+        components.every(
+          (column) =>
+            Number(column.cid) >= 0 && column.coll === 'BINARY' && (!index.unique || !column.desc),
+        ) &&
+        !table.keys.some(
+          (item) => item.type === type && item.fields.join(';') === fields.join(';'),
+        ) &&
+        !indexCorrections.some(
+          (item) => item.type === type && item.fields.join(';') === fields.join(';'),
+        );
+      if (correctable && fields.every((field): field is string => field !== null))
+        indexCorrections.push({ name, type, fields, descending });
+      const parts = components.map((column) =>
         `${column.name ?? '（式）'} ${column.desc ? 'DESC' : 'ASC'} ${column.coll ?? ''}`.trim(),
       );
       const sql = catalogSQL(name, 'index');
       differences.push({
         kind: '定義外の物理索引',
-        expected: '保持（自動補正なし）',
+        expected: correctable ? '保持（定義へ補完可能）' : '保持（自動補正なし）',
         actual: `${name} (${parts.join('; ')})${index.unique ? ' UNIQUE' : ''}${index.partial ? ' PARTIAL' : ''}${index.origin === 'u' ? ' (UNIQUE制約)' : ''}${typeof sql === 'string' ? '\n' + sql : ''}`,
       });
     }
@@ -403,13 +432,33 @@ function inspectTable(
             actualDefault == null
               ? wanted !== undefined
               : wanted === undefined || !defaultMatches(field, String(actualDefault), context)
-          )
+          ) {
             differences.push({
               kind: 'DEFAULT不一致',
               field: field.id,
               expected: wanted ?? '（なし）',
               actual: String(actualDefault ?? '（なし）'),
             });
+            // Compare carriers in the bounded DEFAULT probe before copying a literal.
+            // Do not infer intent from missing clauses or normalize an unmanaged expression.
+            if (
+              !wrongType &&
+              !wrongSize &&
+              !wrongNull &&
+              !column.hidden &&
+              !field.domainId &&
+              field.id !== counters &&
+              typeof actualDefault === 'string' &&
+              actualDefault.length <= 20000 &&
+              constantSqlDefault.test(actualDefault) &&
+              !(actualDefault.toUpperCase() === 'NULL' && !nullable)
+            ) {
+              const attrs = { ...field.attributes, Default: actualDefault };
+              delete (attrs as Record<string, string>).WebDefault;
+              const proposed = { ...field, attributes: attrs };
+              if (defaultMatches(proposed, actualDefault, context)) fieldCorrections.push(proposed);
+            }
+          }
         } catch (error) {
           differences.push({
             kind: 'DEFAULT比較不可',
@@ -511,7 +560,14 @@ function inspectTable(
       suggestions,
       fieldCorrections,
       primaryCorrection,
+      indexCorrections,
       archivable: !!bound && !sub && !view,
+      alterable:
+        !!bound &&
+        !sub &&
+        listed.strict === 1 &&
+        /^app_[a-f0-9]{24}$/.test(physical) &&
+        !isDeepStrictEqual(JSON.parse(bound.definition), table),
     };
   } catch (error) {
     return {
@@ -646,20 +702,55 @@ export function createEditorModule(
                 item.type === sqliteRuntimeAffinity(field.type),
             ),
           )
-      )
-        throw new StorageError(
-          '単独変更では、既存定義を変更せず物理項目だけを末尾に追加できます。',
-          422,
+      ) {
+        if (
+          previous.attributes.DB ||
+          previous.references.length ||
+          after.references.length ||
+          previous.scripts.length ||
+          after.scripts.length ||
+          document.scripts.length ||
+          document.functions.some((fn) => fn.type === 'XF000') ||
+          tableDependencies(document, after).length ||
+          Object.entries(document.attributes).some(
+            ([name, value]) => name.endsWith('Table') && value === tableId,
+          )
+        )
+          throw new StorageError(
+            '参照・機能・ルールに依存する単独変更は一括適用してください。',
+            422,
+          );
+        assertEditorDrop(db, before.physical);
+        const scope = JSON.stringify([documentId, tableId, 'editor-replace-columns']);
+        const token = applicationPlanToken(db, revision, scope);
+        if (expected !== undefined && expected !== token)
+          throw new StorageError('差分確認後にDBが変更されました。再確認してください。', 409);
+        const preview = replaceIndependentModule(
+          db,
+          document,
+          after,
+          before.physical,
+          revision,
+          false,
         );
+        if (expected === undefined) return { ...preview, table: tableId, token };
+        checkpoint(db, directory, revision, scope, token, 'alter');
+        const applied = replaceIndependentModule(
+          db,
+          document,
+          after,
+          before.physical,
+          revision,
+          true,
+        );
+        return { ...applied, table: tableId, token };
+      }
       const statements = added.map((field) => {
         const value = defaultSQL(field, readSqlContext(db).context);
         // SQLite ADD COLUMN does not backfill a volatile or expression default.
         if (
           (!field.nullable && (value === undefined || value === 'NULL')) ||
-          (value !== undefined &&
-            !/^(?:NULL|[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?|'(?:[^']|'')*'|X'[0-9a-f]*')$/i.test(
-              value,
-            ))
+          (value !== undefined && !constantSqlDefault.test(value))
         )
           throw new StorageError(
             '単独追加には定数DEFAULTが必要です（必須列ではNULL以外）: ' + field.id,

@@ -46,8 +46,13 @@ function detach<T>(value: T): T {
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([name]) => name !== 'sourceNodeId' && name !== 'editorIdentity')
-      .map(([name, entry]) => [name, name === 'attributes' ? entry : detach(entry)]),
+      .filter(
+        ([name]) => !['sourceNodeId', 'templateSourceNodeId', 'editorIdentity'].includes(name),
+      )
+      .map(([name, entry]) => [
+        name,
+        name === 'attributes' ? transferableAttributes(entry) : detach(entry),
+      ]),
   ) as T;
 }
 
@@ -98,94 +103,87 @@ const reserved = new Set(
   Table Field Key Refer Script Function Column Filter BatchField Button Tab TabField
   Phrase HeaderPhrase Detail AddRowListColumn AddRowListFilter AddRowListButton`.split(/\s+/),
 );
-function donorExtensions(owner: ModelTable | ModelFunction, root?: XmlNode) {
-  if (!root) return [];
-  const node = root.children.find((item) => item.id === owner.sourceNodeId);
-  if (!node || !node.attributes.ID) throw new Error(owner.id + ': 元定義のIDを解決できません。');
-  const ids = sourceNodes(owner);
-  const refuse = (child: XmlNode) => {
-    throw new Error(owner.id + ': 選択マージ非対応の原本構造: ' + child.path);
+function donorTree(owner: ModelTable | ModelFunction, root: XmlNode, kind: 'Table' | 'Function') {
+  const source = root.children.find((item) => item.id === owner.sourceNodeId && item.name === kind);
+  if (!source?.attributes.ID) throw new Error(owner.id + ': 元定義のIDを解決できません。');
+  const projected = sourceNodes(owner);
+  const refuse = (node: XmlNode): never => {
+    throw new Error(owner.id + ': 選択マージ非対応の原本構造: ' + node.path);
   };
-  const copyExtension = (child: XmlNode, path: string): XmlNode => {
-    if (reserved.has(child.name)) refuse(child);
-    const nodePath = `${path}/${child.name}`;
-    const children = child.children.map((item) => copyExtension(item, nodePath));
-    const map = new Map(child.children.map((item, i) => [item.id, children[i]!.id]));
-    return {
-      ...child,
-      id: 'merge:' + crypto.randomUUID(),
-      path: nodePath,
-      children,
-      content: child.content?.map((part) =>
-        typeof part !== 'string' && 'nodeId' in part ? { nodeId: map.get(part.nodeId)! } : part,
-      ),
-    };
-  };
-  const extensions: XmlNode[] = [];
-  function visit(child: XmlNode) {
-    if (
-      !ids.has(child.id) ||
-      (child.text.trim() && (child.name !== 'Script' || child.attributes.Text)) ||
-      child.content?.some((part) => typeof part !== 'string' && !('nodeId' in part))
-    )
-      refuse(child);
-    for (const item of child.children) {
-      if (child === node && !ids.has(item.id)) extensions.push(copyExtension(item, node.path));
-      else visit(item);
-    }
-  }
-  visit(node);
-  return extensions;
-}
-
-/** Functions are replaced wholesale. Keep the whole safe donor layout, then remap
- * canonical native identities to it. A known descendant without a projection
- * cannot be copied: legacy readers may discover it outside its original scope. */
-function donorFunction(fn: ModelFunction, root?: XmlNode) {
-  if (!root) return { fn: detachFunction(fn) };
-  const source = root.children.find(
-    (item) => item.id === fn.sourceNodeId && item.name === 'Function',
-  );
-  if (!source?.attributes.ID) throw new Error(fn.id + ': 元定義のIDを解決できません。');
-  const projected = sourceNodes(fn);
+  const context = (node: XmlNode) =>
+    Object.fromEntries(
+      Object.entries(node.attributes).filter(([name]) => name.startsWith('xmlns:')),
+    );
+  if (root.attributes.xmlns || Object.keys(root.attributes).some((name) => name.startsWith('xml:')))
+    refuse(root);
   const ids = new Map<string, string>();
-  let residue = false;
-  const clone = (node: XmlNode, inExtension = false): XmlNode => {
+  const residue = new Set<string>();
+  function clone(node: XmlNode, inherited: Record<string, string>, inExtension = false): XmlNode {
     const opaque = inExtension || !projected.has(node.id);
-    // No copying namespace declarations or prefixed names whose bindings may
-    // be inherited from the donor System; do not infer namespace semantics.
+    const bindings = { ...inherited, ...context(node) };
+    if (opaque && reserved.has(node.name)) refuse(node);
+    // The executable format is unqualified. Only opaque subtrees may use
+    // qualified names; localize their inherited bindings at the graft boundary.
+    const attributes = { ...node.attributes };
+    const names = [node.name, ...Object.keys(attributes)];
     if (
-      (opaque && reserved.has(node.name)) ||
-      node.name.includes(':') ||
-      Object.keys(node.attributes).some((name) => name === 'xmlns' || name.includes(':'))
+      !opaque &&
+      (attributes.xmlns || names.some((name) => name.includes(':') && !name.startsWith('xmlns:')))
     )
-      throw new Error(fn.id + ': 選択マージ非対応の原本構造: ' + node.path);
-    residue ||=
-      opaque ||
-      !!node.text.trim() ||
-      !!node.content?.some((part) => typeof part !== 'string' && !('nodeId' in part));
+      refuse(node);
+    if (opaque) {
+      for (const name of names) {
+        const separator = name.indexOf(':');
+        const prefix = name.slice(0, separator);
+        if (
+          separator >= 0 &&
+          prefix !== 'xml' &&
+          prefix !== 'xmlns' &&
+          !bindings['xmlns:' + prefix]
+        )
+          refuse(node);
+      }
+      if (!inExtension) Object.assign(attributes, bindings);
+    } else {
+      delete attributes.xmlns;
+      for (const name of Object.keys(context(node))) delete attributes[name];
+    }
     const id = 'merge:' + crypto.randomUUID();
     ids.set(node.id, id);
-    const children = node.children.map((child) => clone(child, opaque));
+    const children = node.children.map((child) => clone(child, bindings, opaque));
+    if (
+      opaque ||
+      children.some((child) => residue.has(child.id)) ||
+      node.text.trim() ||
+      node.content?.some((part) => typeof part !== 'string' && !('nodeId' in part))
+    )
+      residue.add(id);
     return {
       ...node,
+      attributes,
       id,
       children,
       content: node.content?.map((part) =>
         typeof part !== 'string' && 'nodeId' in part ? { nodeId: ids.get(part.nodeId)! } : part,
       ),
     };
-  };
-  const tree = clone(source);
-  if (!residue) return { fn: detachFunction(fn) };
-  if (root.attributes.xmlns)
-    throw new Error(fn.id + ': 名前空間付きの原本構造は選択マージできません。');
-  const result = structuredClone(fn);
+  }
+  const tree = clone(source, context(root));
+  return { tree, ids, residue };
+}
+
+function remapDonor<T extends ModelTable | ModelFunction>(owner: T, ids: Map<string, string>) {
+  const result = structuredClone(owner);
   function remap(value: unknown) {
     if (Array.isArray(value)) value.forEach(remap);
     else if (value && typeof value === 'object') {
       for (const [key, entry] of Object.entries(value)) {
-        if (key === 'attributes') continue;
+        if (key === 'attributes') {
+          Object.assign(value, {
+            attributes: transferableAttributes(entry as Record<string, string>),
+          });
+          continue;
+        }
         if (
           ['sourceNodeId', 'id', 'tab'].includes(key) &&
           typeof entry === 'string' &&
@@ -197,10 +195,34 @@ function donorFunction(fn: ModelFunction, root?: XmlNode) {
       }
     }
   }
-  // The function's visible ID is not a native node ID, even if the strings coincide.
   remap(result);
-  result.id = fn.id;
-  return { fn: result, tree };
+  result.id = owner.id; // The visible ID is not a native node ID.
+  return result;
+}
+
+function donorFunction(fn: ModelFunction, root?: XmlNode) {
+  if (!root) return { fn: detachFunction(fn) };
+  const { tree, ids, residue } = donorTree(fn, root, 'Function');
+  return residue.has(tree.id) ? { fn: remapDonor(fn, ids), tree } : { fn: detachFunction(fn) };
+}
+
+function appendContent(target: XmlNode, donor: XmlNode, omitted = new Set<string>()) {
+  const content = (node: XmlNode) =>
+    node.content ?? [node.text, ...node.children.map(({ id }) => ({ nodeId: id }))];
+  target.content = [
+    ...content(target),
+    ...content(donor).filter(
+      (part) => typeof part === 'string' || !('nodeId' in part) || !omitted.has(part.nodeId),
+    ),
+  ];
+  target.children.push(...donor.children.filter((node) => !omitted.has(node.id)));
+  target.text += donor.text;
+}
+
+function transferableAttributes(attributes: Record<string, string>) {
+  return Object.fromEntries(
+    Object.entries(attributes).filter(([name]) => name !== 'xmlns' && !name.startsWith('xmlns:')),
+  );
 }
 
 export function previewXeafMerge(
@@ -246,35 +268,67 @@ export function previewXeafMerge(
             children: [],
           });
     }
-    function attachExtensions(owner: ModelTable, kind: 'Table', extensions: XmlNode[]) {
-      if (!extensions.length) return;
-      const provenance = provenanceRoot();
-      const syntheticId =
-        kind === 'Table' && !owner.sourceNodeId ? `web-table:${owner.id}` : undefined;
-      const source = provenance.children.find(
-        (node) => node.id === (owner.sourceNodeId ?? syntheticId),
-      );
-      if (owner.sourceNodeId && !source) throw new Error('元定義が見つかりません: ' + owner.id);
-      const parent = source ?? {
-        id: syntheticId ?? 'merge:' + crypto.randomUUID(),
-        name: kind,
-        path: '/System/' + kind,
-        attributes: { ID: owner.id },
-        text: '',
-        children: [],
-      };
-      if (!source) {
-        if (!syntheticId) owner.sourceNodeId = parent.id;
-        provenance.children.push(parent);
-        provenance.content?.push({ nodeId: parent.id });
+    function assertGraftContext(node: XmlNode) {
+      if (
+        node.attributes.xmlns ||
+        Object.keys(node.attributes).some((name) => name.startsWith('xml:'))
+      )
+        throw new Error('取込先の名前空間・XML文脈を保持できません: ' + node.path);
+    }
+    function attachOwner(tree: XmlNode) {
+      const parent = provenanceRoot();
+      assertGraftContext(parent);
+      parent.children.push(tree);
+      parent.content?.push({ nodeId: tree.id });
+    }
+    function attachTable(
+      old: ModelTable,
+      incoming: ModelTable,
+      tree: XmlNode,
+      residue: Set<string>,
+    ) {
+      const parent = provenanceRoot();
+      assertGraftContext(parent);
+      const identity = old.sourceNodeId ?? `web-table:${old.id}`;
+      let target = parent.children.find((node) => node.id === identity);
+      if (!target) {
+        if (old.sourceNodeId) throw new Error('元定義が見つかりません: ' + old.id);
+        target = {
+          ...tree,
+          id: identity,
+          attributes: { ID: old.id },
+          children: [],
+          text: '',
+          content: undefined,
+        };
+        attachOwner(target);
       }
-      parent.children.push(...extensions);
-      parent.content?.push(...extensions.map((node) => ({ nodeId: node.id })));
-      changes.push({
-        path: `${kind} ${owner.id} / native extensions`,
-        before: '（追加なし）',
-        after: JSON.stringify(extensions, null, 2),
-      });
+      assertGraftContext(target);
+      const omitted = new Set<string>();
+      for (const key of incoming.keys) {
+        const existing = old.keys.find((item) => keyName(item) === keyName(key));
+        const child = tree.children.find((item) => item.id === key.id);
+        if (!existing || !child) continue;
+        const retained = target.children.find((item) => item.id === existing.id);
+        if (!residue.has(child.id)) omitted.add(child.id);
+        else if (retained) {
+          assertGraftContext(retained);
+          appendContent(retained, child);
+          omitted.add(child.id);
+        } else {
+          // Synthesize a native wrapper for Web-created keys. Never guess an
+          // unmatched older native key's identity.
+          if (!existing.id && target.children.some((node) => node.name === 'Key'))
+            throw new Error('元のキーIDが解決できません: ' + old.id);
+          const identity = (existing.id ??= child.id);
+          child.id = identity;
+          child.attributes = {};
+          for (const part of tree.content ?? [])
+            if (typeof part !== 'string' && 'nodeId' in part && part.nodeId === key.id)
+              part.nodeId = identity;
+        }
+      }
+      appendContent(target, tree, omitted);
     }
     const prospectiveTables = new Set([...next.tables.map((item) => item.id), ...selection.tables]);
     const target = <T extends { id: string }>(items: T[], id: string, required: boolean) => {
@@ -285,7 +339,7 @@ export function previewXeafMerge(
     };
     function assignGroup<T extends ModelTable | ModelFunction>(incoming: T) {
       return {
-        ...detach(incoming),
+        ...incoming,
         group: selection.group,
         attributes: { ...incoming.attributes, SubsystemID: selection.group },
       };
@@ -293,7 +347,6 @@ export function previewXeafMerge(
     for (const id of selection.tables) {
       const incoming = target(source.tables, id, true)!;
       const old = target(next.tables, id, false);
-      const extensions = donorExtensions(incoming, root);
       if (
         pk(incoming).length !== 1 ||
         (old && signature(keys(old)) !== signature(keys(incoming)))
@@ -316,13 +369,19 @@ export function previewXeafMerge(
       }
       for (const ref of incoming.references)
         if (!prospectiveTables.has(ref.target)) diagnostics.push(id + ': NO_JOINNED ' + ref.target);
-      const copy = assignGroup(incoming);
-      // New child IDs must not resolve to a native owner already in the destination.
-      copy.keys.forEach((key) => {
-        key.id = 'merge:' + crypto.randomUUID();
-      });
-      for (const child of [...copy.references, ...copy.scripts])
-        child.id = 'merge:' + crypto.randomUUID();
+      const donor = root && donorTree(incoming, root, 'Table');
+      const withResidue = donor && donor.residue.has(donor.tree.id) ? donor : undefined;
+      const copy = assignGroup(
+        withResidue ? remapDonor(incoming, withResidue.ids) : detach(incoming),
+      );
+      if (!withResidue) {
+        for (const child of [...copy.keys, ...copy.references, ...copy.scripts])
+          child.id = 'merge:' + crypto.randomUUID();
+      } else {
+        if (old) attachTable(old, copy, withResidue.tree, withResidue.residue);
+        else attachOwner(withResidue.tree);
+        addDiff(`Table ${id} / native extensions`, undefined, withResidue.tree);
+      }
       const mergedReferences = old
         ? merge(nativeReferenceOrder(old.references), copy.references, refName)
         : copy.references;
@@ -346,7 +405,6 @@ export function previewXeafMerge(
             scripts: merge(old.scripts, copy.scripts, (script) => script.name),
           }
         : { ...copy, references };
-      attachExtensions(table, 'Table', extensions);
       addDiff('Table ' + id, old, table);
       if (old) next.tables[next.tables.indexOf(old)] = table;
       else next.tables.push(table);
@@ -355,15 +413,9 @@ export function previewXeafMerge(
       const incoming = target(source.functions, id, true)!;
       const old = target(next.functions, id, false);
       const donor = donorFunction(incoming, root);
-      const fn = {
-        ...donor.fn,
-        group: selection.group,
-        attributes: { ...incoming.attributes, SubsystemID: selection.group },
-      };
+      const fn = assignGroup(donor.fn);
       if (donor.tree) {
-        const provenance = provenanceRoot();
-        provenance.children.push(donor.tree);
-        provenance.content?.push({ nodeId: donor.tree.id });
+        attachOwner(donor.tree);
         changes.push({
           path: `Function ${id} / native extensions`,
           before: '（追加なし）',

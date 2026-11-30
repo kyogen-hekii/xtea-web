@@ -4,7 +4,6 @@ import {
   batchFields,
   directlyLaunchableFunctions,
   newTable,
-  nativeBinaryType,
   recordFieldVisible,
   recordInput,
   resolveAsset,
@@ -85,7 +84,7 @@ function shareableAsset(asset: ProjectAsset, secrets: readonly string[]) {
  * model resolvers as the UI. Unknown/ambiguous owners fail closed. */
 export function hasImageScreen(document: ModelDocument, fn: ModelFunction, dialog?: ScriptDialog) {
   if (!dialog || ('functionId' in dialog && dialog.functionId !== fn.id)) return false;
-  const image = (id: string, item: ScreenField, aggregate = false) => {
+  const image = (id: string, item: ScreenField) => {
     if (!recordFieldVisible(item)) return false;
     const tables = document.tables.filter((table) => table.id === id);
     if (tables.length !== 1) return false;
@@ -107,8 +106,6 @@ export function hasImageScreen(document: ModelDocument, fn: ModelFunction, dialo
         resolved.table.id === document.attributes.UserTable &&
         resolved.field.id.toUpperCase() === 'TXPASSWORD'
       ) &&
-      // AggregateEditor renders RecordInput only for native binary fields.
-      (!aggregate || nativeBinaryType(resolved.field.type)) &&
       recordInput(resolved.field, item).kind === 'image'
     );
   };
@@ -153,7 +150,7 @@ export function hasImageScreen(document: ModelDocument, fn: ModelFunction, dialo
         (item) =>
           !dialog.choices.header[item.source] &&
           !dialog.snapshot.header.fieldStates?.[item.source]?.valueList?.length &&
-          image(fn.table, item, true),
+          image(fn.table, item),
       )
     )
       return true;
@@ -164,7 +161,7 @@ export function hasImageScreen(document: ModelDocument, fn: ModelFunction, dialo
       dialog.snapshot.rows.map((row) => ({ operation: 'update' as const, revision: row.revision }));
     return detail.columns.some(
       (item) =>
-        image(detail.table, item, true) &&
+        image(detail.table, item) &&
         !dialog.choices.details[detail.id]?.[item.source] &&
         drafts.some((row) => {
           if (row.operation === 'delete') return false;

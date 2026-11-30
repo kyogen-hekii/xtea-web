@@ -96,6 +96,37 @@ test('active export and Driver read the same applied document, never the newer s
   }
 });
 
+test('legacy-only table and rule settings save and export but cannot publish unverified behavior', async () => {
+  const f = fixture();
+  try {
+    f.table.attributes.DeleteOperation = 'legacy & only';
+    f.table.scripts.push({
+      id: 'legacy-rule',
+      name: 'Rule',
+      event: 'BR',
+      phase: '',
+      text: '// retain',
+      attributes: { Function: 'OLD' },
+    });
+    const state = f.store.saveApplication(f.id, 0, f.definition);
+    expect(state.issues.map((issue) => issue.message).join('\n')).toMatch(
+      /DeleteOperation[\s\S]*Function/,
+    );
+    const xml = await f.app.request(f.base + '/application/export/CURRENT?revision=1');
+    expect(xml.status).toBe(200);
+    expect(await xml.text()).toMatch(/DeleteOperation="legacy &amp; only"[\s\S]*Function="OLD"/);
+    expect(() => f.store.applyApplication(f.id, 1, f.document.id)).toThrow();
+    expect(f.store.application(f.id).activeRevision).toBeNull();
+    f.table.attributes.DeleteOperation = '';
+    f.table.scripts[0]!.attributes.Function = '';
+    f.store.saveApplication(f.id, 1, f.definition);
+    f.store.applyApplication(f.id, 2, f.document.id);
+    expect(f.store.application(f.id).activeRevision).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
+
 test('parsed xeaf preview merges only selected children, replaces functions, and leaves the saved and active definition alone until save', async () => {
   const f = fixture();
   try {
@@ -175,9 +206,22 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     expect(joinTogether.document?.tables[0]?.references.map((ref) => ref.target)).toEqual([
       'UNSELECTED',
     ]);
+    const unboundPrefix = await read(xml.replace('</Table>', '<e:Meta/></Table>'));
+    expect(previewXeafMerge(destination, unboundPrefix, selection).diagnostics.join(' ')).toContain(
+      'e:Meta',
+    );
     const donor = await read(
       xml
-        .replace('</Table>', '<TableExtension Key="opaque"/></Table>')
+        .replace('<System ', '<System xmlns:e="urn:donor" ')
+        .replace(
+          '<Key Type="PK" Fields="ID"/>',
+          '<Key Type="PK" Fields="ID"><e:Note e:tag="key"/></Key>',
+        )
+        .replace(
+          '<Field ID="REMOTE" Type="VARCHAR" Size="30" Extra="keep"/>',
+          '<Field ID="REMOTE" Type="VARCHAR" Size="30" Extra="keep"><e:Hint><![CDATA[keep nested]]></e:Hint></Field>',
+        )
+        .replace('</Table>', '<!-- table comment --><TableExtension Key="opaque"/></Table>')
         .replace(
           '<Column DataSource="ITEMS.REMOTE"/>',
           '<!-- before column --><Column DataSource="ITEMS.REMOTE"><NestedExtension><![CDATA[keep child]]></NestedExtension></Column>',
@@ -215,10 +259,15 @@ test('parsed xeaf preview merges only selected children, replaces functions, and
     const serialized = await exported.text();
     expect(serialized).toContain('Extra="keep"');
     expect(serialized).toContain('<!-- before column --><Column');
-    expect(serialized).toContain('<NestedExtension><![CDATA[keep child]]></NestedExtension>');
-    expect(serialized).toContain('<TableExtension Key="opaque"></TableExtension>');
     expect(serialized).toContain(
-      '<Unprojected><![CDATA[keep < literally]]><!-- retained --></Unprojected>',
+      '<NestedExtension xmlns:e="urn:donor"><![CDATA[keep child]]></NestedExtension>',
+    );
+    expect(serialized).toContain('<!-- table comment --><TableExtension');
+    expect(serialized).toContain('<e:Hint xmlns:e="urn:donor"><![CDATA[keep nested]]></e:Hint>');
+    expect(serialized).toContain('<e:Note e:tag="key" xmlns:e="urn:donor"></e:Note>');
+    expect(serialized).not.toMatch(/<System[^>]*xmlns:e=/);
+    expect(serialized).toContain(
+      '<Unprojected xmlns:e="urn:donor"><![CDATA[keep < literally]]><!-- retained --></Unprojected>',
     );
     expect(f.store.authorizationDefinition(f.id).document.functions[0]?.name).not.toBe(
       'Replacement',

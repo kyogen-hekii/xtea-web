@@ -381,9 +381,15 @@ test('batch and aggregate admit only IMAGE controls their actual render branches
     snapshot: { header: { fieldStates: {} }, rows: [] },
     previews: {},
   } as unknown as Extract<ScriptDialog, { kind: 'aggregate' }>;
-  expect(hasImageScreen(document, aggregate, aggregateDialog)).toBe(false); // CHAR is a text input here
-  table.fields.find((field) => field.id === 'PHOTO')!.type = 'BYTEA';
-  expect(hasImageScreen(document, aggregate, aggregateDialog)).toBe(true); // native-binary branch uses RecordInput
+  expect(hasImageScreen(document, aggregate, aggregateDialog)).toBe(true);
+  table.fields.find((field) => field.id === 'PHOTO')!.virtual = true;
+  expect(hasImageScreen(document, aggregate, aggregateDialog)).toBe(true);
+  const referred = definition('reference');
+  const aliased = newFunction(aggregate.id, referred.document.tables[0]!, 'XF310');
+  aliased.fields = referred.fn.fields;
+  expect(hasImageScreen(referred.document, aliased, aggregateDialog)).toBe(true);
+  referred.document.tables[0]!.references.push(referred.document.tables[0]!.references[0]!);
+  expect(hasImageScreen(referred.document, aliased, aggregateDialog)).toBe(false);
   aggregateDialog.choices.header[item.source] = { kind: 'values', items: [] };
   expect(hasImageScreen(document, aggregate, aggregateDialog)).toBe(false);
 
@@ -391,7 +397,7 @@ test('batch and aggregate admit only IMAGE controls their actual render branches
   // static choices and dynamic preview choices do not create IMAGE controls.
   const detailTable = newTable('DETAIL', 'Detail');
   detailTable.fields = [
-    { ...newField('PIC', 'Picture'), type: 'BYTEA', attributes: { TypeOptions: 'IMAGE' } },
+    { ...newField('PIC', 'Picture'), type: 'CHAR', attributes: { TypeOptions: 'IMAGE' } },
   ];
   document.tables.push(detailTable);
   aggregate.details = [newDetail('detail', table, detailTable)];

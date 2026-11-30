@@ -2460,7 +2460,7 @@ function TableEditor({
             // table. Its edits (including undo/redo) must not be replaced by this
             // panel's independently buffered metadata draft.
             const attributes = { ...metadata.attributes };
-            for (const key of ['RangeKey', 'ActiveWhere']) {
+            for (const key of ['RangeKey', 'ActiveWhere', 'DeleteOperation']) {
               if (Object.hasOwn(table.attributes, key)) attributes[key] = table.attributes[key]!;
               else delete attributes[key];
             }

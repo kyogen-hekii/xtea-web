@@ -5,6 +5,7 @@ import {
   detailKeyMapping,
   sourceField,
   nativeBinaryType,
+  recordInput,
   applyFormPrompt,
   buttonDefinitions,
   aggregateOperations,
@@ -1666,12 +1667,24 @@ function Fields({
         if (!resolved) return <Notice key={index}>項目がありません: {item.source}</Notice>;
         const { field } = resolved;
         const local = !resolved.reference && resolved.table.id === table.id;
-        const companion =
-          field.type === 'BYTEA' &&
-          field.attributes.ByteaTypeField &&
-          table.fields.some((item) => item.id === field.attributes.ByteaTypeField)
-            ? field.attributes.ByteaTypeField
+        const companion = field.type === 'BYTEA' ? field.attributes.ByteaTypeField : undefined;
+        const companionSource = companion
+          ? (resolved.reference
+              ? resolved.reference.alias || resolved.reference.target
+              : table.id) +
+            '.' +
+            companion
+          : undefined;
+        const writableCompanion =
+          local && companion && table.fields.some((item) => item.id === companion)
+            ? companion
             : undefined;
+        const presentedValue =
+          (local && Object.hasOwn(values, field.id)
+            ? values[field.id]
+            : Object.hasOwn(values, item.source)
+              ? values[item.source]
+              : original?.values[item.source]) ?? null;
         const state = original?.fieldStates?.[item.source];
         const dynamic = !state?.valueList?.length
           ? undefined
@@ -1739,19 +1752,19 @@ function Fields({
                 }
                 onChange={(value) => onChange((current) => ({ ...current, [field.id]: value }))}
               />
-            ) : nativeBinaryType(field.type) ? (
+            ) : nativeBinaryType(field.type) || recordInput(field, item).kind === 'image' ? (
               <RecordInput
+                projectId={id}
+                imageFolder={document.attributes.ImageFileFolder ?? ''}
                 field={field}
                 item={item}
-                value={
-                  local
-                    ? (values[field.id] ?? null)
-                    : (values[item.source] ?? original?.values[item.source] ?? null)
-                }
+                value={presentedValue}
                 binaryTypeValue={
-                  companion
-                    ? (values[companion] ?? original?.values[table.id + '.' + companion])
-                    : undefined
+                  writableCompanion && Object.hasOwn(values, writableCompanion)
+                    ? values[writableCompanion]
+                    : companionSource
+                      ? original?.values[companionSource]
+                      : undefined
                 }
                 props={{ 'aria-label': caption, disabled, 'aria-invalid': !!state?.invalid }}
                 binaryReads={binaryReads}
@@ -1761,7 +1774,7 @@ function Fields({
                     (current) => ({
                       ...current,
                       [field.id]: value,
-                      ...(companion ? { [companion]: extension } : {}),
+                      ...(writableCompanion ? { [writableCompanion]: extension } : {}),
                     }),
                     field.id,
                   )

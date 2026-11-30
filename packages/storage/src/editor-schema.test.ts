@@ -98,6 +98,10 @@ test('read-only schema comparison reports distinct differences and offers only p
       expect.arrayContaining([
         expect.objectContaining({ id: 'VALUE', type: 'LONG VARCHAR' }),
         expect.objectContaining({ id: 'DROP_ME', type: 'VARCHAR', size: 8 }),
+        expect.objectContaining({
+          id: 'DEFAULTED',
+          attributes: expect.objectContaining({ Default: '1' }),
+        }),
       ]),
     );
     expect(result.fieldCorrections?.some((field) => field.id === 'BAD')).toBe(false);
@@ -294,6 +298,117 @@ test('standalone nullable column append previews, rejects stale tokens and prese
     expect(f.store.inspectEditorSchema(f.id, f.document.id, 2).tables[0]?.differences).toEqual([]);
     expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
     expect(() => alter()).toThrow('単独変更');
+  } finally {
+    f.close();
+  }
+});
+
+test('standalone rename, removal and unique key migrate one stopped binding; the original module can be restored', () => {
+  const f = fixture();
+  try {
+    f.store.applyApplication(f.id, 1, f.spare.id);
+    f.table.fields = [
+      f.table.fields[0]!,
+      { ...f.table.fields[1]!, id: 'RENAMED', attributes: { WebRenameFrom: 'VALUE' } },
+    ];
+    f.table.keys.push({ type: 'SK', fields: ['RENAMED'] });
+    f.store.saveApplication(f.id, 1, f.definition);
+    const alter = (token?: string) =>
+      f.store.createEditorModule(f.id, f.document.id, f.table.id, 2, token, 'alter');
+    f.db.exec(`INSERT INTO ${q(f.name)} VALUES ('duplicate','123','other')`);
+    expect(() => alter()).toThrow(/UNIQUE/);
+    f.db.exec(`DELETE FROM ${q(f.name)} WHERE ID='duplicate'`);
+    const preview = alter();
+    expect(preview.differences.join('\n')).toMatch(
+      /項目改名: VALUE → RENAMED[\s\S]*項目除去[\s\S]*キー・索引変更/,
+    );
+    expect(physicalTable(f.db, f.document.id, f.table.id)).toBe(f.name);
+    const changed = alter(preview.token);
+    expect(changed.physical).not.toBe(f.name);
+    expect(f.db.prepare(`SELECT * FROM ${q(changed.physical)}`).get()).toEqual({
+      ID: 'X',
+      RENAMED: '123',
+    });
+    expect(() => f.db.exec(`INSERT INTO ${q(changed.physical)} VALUES ('Y','123')`)).toThrow(
+      /UNIQUE/,
+    );
+    const restore = f.store
+      .inspectEditorSchema(f.id, f.document.id, 2)
+      .archives.find((row) => row.physical === f.name)!;
+    expect(restore.restorable).toBe(false);
+    const archive = f.store.archiveEditorModule(f.id, f.document.id, f.table.id, 2);
+    f.store.archiveEditorModule(f.id, f.document.id, f.table.id, 2, archive.token);
+    const recovery = f.store.changeEditorArchive(f.id, f.document.id, restore.id, 2, 'restore');
+    f.store.changeEditorArchive(f.id, f.document.id, restore.id, 2, 'restore', recovery.token);
+    expect(physicalTable(f.db, f.document.id, f.table.id)).toBe(f.name);
+    expect(f.db.prepare(`SELECT * FROM ${q(f.name)}`).get()).toEqual({
+      ID: 'X',
+      VALUE: '123',
+      DROP_ME: 'archive',
+    });
+    expect(f.store.authorizationDefinition(f.id).document.id).toBe(f.spare.id);
+  } finally {
+    f.close();
+  }
+});
+
+test('standalone alteration refuses to conflate an existing column with SQLite row identity', () => {
+  const f = fixture();
+  try {
+    f.store.applyApplication(f.id, 1, f.spare.id);
+    f.table.fields.push({
+      ...newField('NUM', 'Number'),
+      type: 'INTEGER',
+      size: 9,
+      nullable: false,
+      attributes: { Default: '123' },
+    });
+    f.store.saveApplication(f.id, 1, f.definition);
+    const preview = f.store.createEditorModule(
+      f.id,
+      f.document.id,
+      f.table.id,
+      2,
+      undefined,
+      'alter',
+    );
+    f.store.createEditorModule(f.id, f.document.id, f.table.id, 2, preview.token, 'alter');
+    f.table.keys[0] = { type: 'PK', fields: ['NUM'] };
+    f.store.saveApplication(f.id, 2, f.definition);
+    expect(() =>
+      f.store.createEditorModule(f.id, f.document.id, f.table.id, 3, undefined, 'alter'),
+    ).toThrow(/行IDの別名/);
+    expect(f.db.prepare(`SELECT rowid, NUM FROM ${q(f.name)}`).get()).toEqual({
+      rowid: 1,
+      NUM: 123,
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test('schema comparison proposes portable unmanaged indexes but never rewrites physical constraints', () => {
+  const f = fixture();
+  try {
+    f.db.exec(`CREATE UNIQUE INDEX local_unique ON ${q(f.name)}(VALUE);
+      CREATE INDEX local_order ON ${q(f.name)}(VALUE DESC, DROP_ME);
+      CREATE INDEX local_nonbinary ON ${q(f.name)}(DROP_ME COLLATE NOCASE);
+      CREATE INDEX local_partial ON ${q(f.name)}(DROP_ME) WHERE VALUE IS NOT NULL;
+      CREATE INDEX local_expression ON ${q(f.name)}(length(DROP_ME));`);
+    const result = f.store.inspectEditorSchema(f.id, f.document.id, 1).tables[0]!;
+    expect(result.indexCorrections).toHaveLength(2);
+    expect(result.indexCorrections).toEqual(
+      expect.arrayContaining([
+        { name: 'local_unique', type: 'SK', fields: ['VALUE'], descending: [false] },
+        {
+          name: 'local_order',
+          type: 'XK',
+          fields: ['VALUE', 'DROP_ME'],
+          descending: [true, false],
+        },
+      ]),
+    );
+    expect(f.db.prepare(`PRAGMA index_list(${q(f.name)})`).all()).toHaveLength(6);
   } finally {
     f.close();
   }

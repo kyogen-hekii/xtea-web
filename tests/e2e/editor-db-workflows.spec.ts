@@ -78,7 +78,8 @@ test('authors an empty definition, exports the active revision and compares and 
     );
     const quoted = '"' + physical.replaceAll('"', '""') + '"';
     db.exec(`ALTER TABLE ${quoted} ADD COLUMN Extra TEXT CHECK (length(Extra) <= 10);
-      CREATE INDEX local_extra ON ${quoted}(length(Extra)) WHERE Extra IS NOT NULL`);
+      CREATE INDEX local_extra ON ${quoted}(length(Extra)) WHERE Extra IS NOT NULL;
+      CREATE INDEX local_order ON ${quoted}(FIELD_2 DESC)`);
   } finally {
     db.close();
   }
@@ -92,6 +93,7 @@ test('authors an empty definition, exports the active revision and compares and 
     comparison.getByText(/CREATE INDEX local_extra.*WHERE Extra IS NOT NULL/),
   ).toBeVisible();
   await comparison.getByRole('checkbox', { name: /TABLE_1\.Extra を補完/ }).check();
+  await comparison.getByRole('checkbox', { name: /TABLE_1 索引 local_order を補完/ }).check();
   await comparison.getByRole('button', exact('選んだ物理項目を下書きに補完')).click();
   await expect(page.getByText('未保存の変更あり', { exact: true })).toBeVisible();
   expect(await (await page.request.get(base + '/application')).json()).toMatchObject({
@@ -105,6 +107,17 @@ test('authors an empty definition, exports the active revision and compares and 
     saved.definition.documents.find((doc: { id: string }) => doc.id === activeDocument).tables[0]
       .fields,
   ).toContainEqual(expect.objectContaining({ id: 'Extra', type: 'LONG VARCHAR', nullable: true }));
+  const corrected = await (await page.request.get(base + '/application')).json();
+  expect(
+    corrected.definition.documents.find((item: { id: string }) => item.id === activeDocument)
+      .tables[0].keys,
+  ).toContainEqual(
+    expect.objectContaining({
+      type: 'XK',
+      fields: ['FIELD_2'],
+      components: [{ field: 'FIELD_2', ascDesc: 'D' }],
+    }),
+  );
   await page.getByRole('link', exact('アプリを実行')).click();
   await expect(page.getByTestId('launch-identity')).toContainText('有効版 1');
 });
@@ -136,6 +149,11 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
       mimeType: 'application/xml',
       buffer: Buffer.from(
         native('Donor', pk)
+          .replace('<System ', '<System xmlns:ext="urn:donor" ')
+          .replace(
+            '<Field ID="Donor" Name="Donor" Type="VARCHAR" Size="30"/>',
+            '<Field ID="Donor" Name="Donor" Type="VARCHAR" Size="30"><ext:Note>inside field</ext:Note></Field>',
+          )
           .replace(
             '<Column DataSource="T.Donor"/>',
             '<Column DataSource="T.Donor"><NestedNote>inside column</NestedNote></Column>',
@@ -175,8 +193,18 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
   );
   expect(xml.ok()).toBe(true);
   const exported = await xml.text();
-  expect(exported).toContain('<VendorNote>opaque</VendorNote>');
-  expect(exported).toContain('<NestedNote>inside column</NestedNote>');
+  expect(exported).toContain('<VendorNote xmlns:ext="urn:donor">opaque</VendorNote>');
+  expect(exported).toContain('<NestedNote');
+  expect(exported).toContain('inside column</NestedNote>');
+  expect(exported).toContain('<ext:Note xmlns:ext="urn:donor">inside field</ext:Note>');
+  await page.getByText('キー・参照を編集', { exact: true }).click();
+  await page.getByLabel('テーブルのDeleteOperation', { exact: true }).fill('legacy-only');
+  await page.getByRole('button', exact('設計を保存')).click();
+  await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
+  const edited = await page.request.get(
+    `${base}/application/export/${encodeURIComponent(docId)}?revision=2`,
+  );
+  expect(await edited.text()).toContain('DeleteOperation="legacy-only"');
   await settled(page);
 });
 
@@ -275,6 +303,24 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   await comparison.getByRole('button', exact('バックアップしてモジュール変更')).click();
   await expect(comparison.getByRole('status')).toContainText('MODULE のモジュールを変更しました');
   await expect(comparison.getByText(/DB項目不足 EXTRA_NOTE/)).toHaveCount(0);
+  const renamed = await (await page.request.get(base + '/application')).json();
+  const field = renamed.definition.documents[0].tables[0].fields[1];
+  field.attributes.WebRenameFrom = field.id;
+  field.id = 'REVISED_NOTE';
+  const savedRename = await page.request.put(base + '/application', {
+    data: { revision: 2, definition: renamed.definition },
+  });
+  expect(savedRename.ok(), await savedRename.text()).toBe(true);
+  await reloadSettled(page);
+  await page.getByLabel('編集中の定義', { exact: true }).selectOption(archived.id);
+  await page.getByRole('button', exact('DB構造を照合')).click();
+  await alter.click();
+  await expect(comparison.getByRole('region', { name: 'モジュール変更の差分' })).toContainText(
+    'EXTRA_NOTE → REVISED_NOTE',
+  );
+  await comparison.getByRole('button', exact('バックアップしてモジュール変更')).click();
+  await expect(comparison.getByRole('status')).toContainText('MODULE のモジュールを変更しました');
+  await expect(comparison.getByRole('button', exact('割当復元を確認'))).toBeDisabled();
   await comparison.getByText(/MODULE \/ メインDB/).click();
   await comparison.getByRole('button', exact('モジュール物理削除を確認: MODULE')).click();
   const drop = comparison.getByRole('region', { name: 'モジュール除去の差分' });
