@@ -145,7 +145,12 @@ export function applicationFromLegacy(
         ...(document.kind === 'runtime' ? { functionDefinitionIdentityVersion: 1 as const } : {}),
         sourceTree: tree ? JSON.stringify(tree) : '',
         fieldIdentityVersion: 1 as const,
-        ...(document.kind === 'design' ? { designFunctionIdentityVersion: 1 as const } : {}),
+        ...(document.kind === 'design'
+          ? {
+              designFunctionIdentityVersion: 1 as const,
+              modelerBookmarkProvenanceVersion: 1 as const,
+            }
+          : {}),
         editorSystem: editorSystemFromTree(tree),
         ...(document.kind === 'design'
           ? { nativeDefinitions: projectNativeDefinitions(tree) }

@@ -24,6 +24,7 @@ import {
   maxCanvasStyles,
   maxCanvasText,
   moveCanvasField,
+  moveCanvasStyle,
   panelTypes,
   parseIOStyle,
   positionCanvas,
@@ -392,10 +393,26 @@ function CanvasEditor({
         <details>
           <summary>適用済み書式 ({styles.length})</summary>
           <ul>
-            {styles.map((style) => (
+            {styles.map((style, position) => (
               <li key={style.id}>
                 <code>{style.attributes.Value || '（空）'}</code>
                 {!parseIOStyle(style.attributes.Value ?? '', stored.length) && ' — 未対応'}{' '}
+                {(
+                  [
+                    [-1, '前へ'],
+                    [1, '後へ'],
+                  ] as const
+                ).map(([delta, label]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="button secondary small"
+                    disabled={position + delta < 0 || position + delta >= styles.length}
+                    onClick={() => run(() => moveCanvasStyle(document, index, id, style.id, delta))}
+                  >
+                    書式を{label}
+                  </button>
+                ))}
                 <button
                   className="button secondary"
                   onClick={() => run(() => removeCanvasStyle(document, index, id, style.id))}

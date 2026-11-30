@@ -10,6 +10,7 @@ import {
   saveDesignFunction,
   procedureIOs,
   procedureIOName,
+  moveProcedureIO,
   type DesignFunctionValues,
   type ModelDocument,
 } from '@xtea/model';
@@ -292,6 +293,27 @@ export function ModelerDesignFunctions({
                       {io.kind} · ID: {io.attributes.ID} · SortKey:{' '}
                       {io.attributes.SortKey || 'なし'}
                     </p>
+                    <div className="modeler-tools" aria-label="入出力の順序">
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={busy}
+                        onClick={() => run(() => moveProcedureIO(document, selected, io.id, -1))}
+                      >
+                        入出力を前へ
+                      </button>
+                      <button
+                        type="button"
+                        className="button secondary small"
+                        disabled={busy}
+                        onClick={() => run(() => moveProcedureIO(document, selected, io.id, 1))}
+                      >
+                        入出力を後へ
+                      </button>
+                      <small>
+                        一覧順を交換します。FormID がない画像のファイル名候補も変わります。
+                      </small>
+                    </div>
                     <ModelerIOPresentation
                       key={io.id}
                       fn={current}

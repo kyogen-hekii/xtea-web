@@ -231,6 +231,40 @@ export function deleteCanvas(doc: ModelDocument, index: number, id: string): Mod
   );
 }
 
+/** Scan uses the same decoded UTF-16 coordinates and rebasing as the canvas editor.
+ * Given exact, disjoint spans, keep the style layers between replacements intact. */
+export function replaceScannedCanvasText(
+  doc: ModelDocument,
+  id: string,
+  value: string,
+  edits?: TextEdit[],
+) {
+  const item = entries(doc).find(
+    (entry): entry is IOCanvas =>
+      entry.id === id && (entry.kind === 'IOPanel' || entry.kind === 'IOSpool'),
+  );
+  if (doc.kind !== 'design' || !item) throw new Error('キャンバスが見つかりません');
+  const text = canvasText(item);
+  if (edits) {
+    let from = 0;
+    let actual = '';
+    for (const edit of edits) {
+      if (
+        !Number.isInteger(edit.start) ||
+        !Number.isInteger(edit.end) ||
+        edit.start < from ||
+        edit.end < edit.start ||
+        edit.end > text.length
+      )
+        throw new Error('キャンバスの置換範囲が不正です');
+      actual += text.slice(from, edit.start) + edit.text;
+      from = edit.end;
+    }
+    if (actual + text.slice(from) !== value) throw new Error('キャンバスの置換結果が一致しません');
+  }
+  return changeText(doc, item, edits ?? difference(text, value));
+}
+
 function changeText(
   doc: ModelDocument,
   item: IOCanvas,
@@ -483,6 +517,30 @@ export function removeCanvasStyle(
     entries(doc).filter((entry) => entry.id !== styleId),
   );
 }
+/** Layer precedence is native child order, not the styled character offset. */
+export function moveCanvasStyle(
+  doc: ModelDocument,
+  index: number,
+  id: string,
+  styleId: string,
+  delta: -1 | 1,
+) {
+  const item = getCanvas(doc, index, id);
+  const styles = canvasStyles(doc, id);
+  const i = styles.findIndex((entry) => entry.id === styleId);
+  const style = styles[i],
+    other = styles[i + delta];
+  if (!style || !other) throw new Error('書式をこれ以上移動できません。');
+  if (styles.some((entry) => !parseIOStyle(entry.attributes.Value ?? '', canvasText(item).length)))
+    throw new Error('未対応の書式を確認してから順序を変更してください。');
+  return persist(
+    doc,
+    entries(doc).map((entry) =>
+      entry.id === style.id ? other : entry.id === other.id ? style : entry,
+    ),
+  );
+}
+
 export function positionCanvas(
   doc: ModelDocument,
   index: number,

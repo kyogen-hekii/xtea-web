@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   decodeLegacyEol,
   editERSample,
@@ -7,17 +7,21 @@ import {
   type ModelDocument,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
+import { erPrintScene } from './ModelerPrintScenes';
+import { ModelerPrintPreview } from './ModelerPrintPreview';
 
 export function ERSlideControls({
   last,
   frame,
   onFrame,
   playable,
+  onPresent,
 }: {
   last: number;
   frame: number | undefined;
   onFrame: (number: number | undefined) => void;
   playable: boolean;
+  onPresent?: () => void;
 }) {
   const [playing, setPlaying] = useState(false);
   const advancing = playable && playing && frame !== undefined && frame < last;
@@ -81,10 +85,112 @@ export function ERSlideControls({
       >
         スライドを停止
       </button>
+      {onPresent && (
+        <button className="button secondary small" disabled={!playable} onClick={onPresent}>
+          全画面スライド
+        </button>
+      )}
       <output aria-label="現在のERスライド">
         {frame === undefined ? '停止中' : `${frame} / ${last}`}
       </output>
     </div>
+  );
+}
+
+export function ERSlidePresentation({
+  document,
+  diagram,
+  last,
+  onClose,
+}: {
+  document: ModelDocument;
+  diagram: ModelDocument['diagrams'][number];
+  last: number;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [frame, setFrame] = useState<number | undefined>(0);
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  let scene: ReturnType<typeof erPrintScene> | undefined;
+  let error = '';
+  try {
+    scene = erPrintScene(document, diagram.id, frame ?? 0);
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : String(cause);
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="ER全画面スライド"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        padding: '12px',
+        width: '100vw',
+        height: '100dvh',
+        maxWidth: 'none',
+        maxHeight: 'none',
+        margin: 0,
+        border: 0,
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onKeyDown={(event) => {
+        if (printing || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+        event.preventDefault();
+        setFrame((value) =>
+          event.key === 'ArrowLeft'
+            ? event.shiftKey
+              ? 0
+              : Math.max(0, (value ?? 0) - 1)
+            : event.shiftKey
+              ? last
+              : Math.min(last, (value ?? 0) + 1),
+        );
+      }}
+    >
+      <header className="modeler-tools">
+        <strong>{diagram.name}</strong>
+        <button className="button secondary small" onClick={onClose}>
+          全画面を閉じる
+        </button>
+        {scene && (
+          <button className="button secondary small" onClick={() => setPrinting(!printing)}>
+            {printing ? 'スライドに戻る' : '現在のスライドを印刷'}
+          </button>
+        )}
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {scene &&
+        (printing ? (
+          <ModelerPrintPreview scene={scene} onClose={() => setPrinting(false)} />
+        ) : (
+          <>
+            <ERSlideControls
+              last={last}
+              frame={frame}
+              onFrame={(value) => (value === undefined ? onClose() : setFrame(value))}
+              playable
+            />
+            <svg
+              role="img"
+              aria-label={`ERスライド ${frame ?? 0}`}
+              width="100%"
+              height="82%"
+              viewBox={`${scene.bounds.x} ${scene.bounds.y} ${scene.bounds.width} ${scene.bounds.height}`}
+            >
+              {scene.drawing}
+            </svg>
+          </>
+        ))}
+    </dialog>
   );
 }
 

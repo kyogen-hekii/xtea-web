@@ -7216,6 +7216,16 @@
       ],
       "change": "Canonical ER instance snapshots and synchronized frame semantics."
     },
+    "packages/model/src/modeler-bookmark-provenance.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Recover unambiguous native source identities for legacy Modeler snapshots."
+    },
+    "packages/model/src/modeler-extension-text.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Preserve immutable XML provenance and overlay explicit extension text edits."
+    },
     "packages/model/src/modeler-field-order.ts": {
       "classification": "ported",
       "originals": [

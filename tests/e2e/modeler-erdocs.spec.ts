@@ -1,5 +1,5 @@
 import { expect, test } from './support/owner-test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 import type { Page } from '@playwright/test';
 
 const design = `<System Name="ER definitions">
@@ -54,6 +54,20 @@ test('ER examples edit, save and replay synchronized snapshots; stop cancels pla
   await expect(page.getByLabel('Parent のER例データ')).toHaveCount(0);
 });
 
+test('fullscreen ER presentation fits the whole diagram and supports keyboard stepping', async ({
+  page,
+}) => {
+  await openDesign(page);
+  await page.getByRole('button', { name: '全画面スライド' }).click();
+  const slide = page.getByRole('dialog', { name: 'ER全画面スライド' });
+  await expect(slide.getByLabel('Parent のスライド例データ')).toHaveText('p:1');
+  await expect(slide.getByLabel('Child のスライド例データ')).toBeEmpty();
+  await pressKey(slide, 'ArrowRight');
+  await expect(slide.getByLabel('Child のスライド例データ')).toHaveText('c:1');
+  await slide.getByRole('button', { name: '現在のスライドを印刷' }).click();
+  await expect(page.getByRole('dialog', { name: '印刷プレビュー' })).toBeVisible();
+});
+
 test('internal and external field traces open the precise IO and return to the field', async ({
   page,
 }) => {
@@ -72,6 +86,24 @@ test('internal and external field traces open the precise IO and return to the f
   await expect(page.getByLabel('項目操作 NOTE')).toHaveValue('write exact field');
   await page.getByRole('button', { name: '項目 NOTE へ移動' }).click();
   await expect(page.getByRole('textbox', { name: 'NOTE の項目名' })).toBeVisible();
+});
+
+test('subsystem DB tabs trace incoming and outgoing IOs to their exact definitions', async ({
+  page,
+}) => {
+  await openDesign(page);
+  await page.getByRole('button', { name: 'アプリケーション構成', exact: true }).click();
+  const subsystems = page.getByRole('table', { name: 'サブシステム一覧' });
+  await subsystems.getByRole('button', { name: 'A', exact: true }).click();
+  const owned = page.getByRole('table', { name: '内部テーブル' });
+  const parent = owned.getByRole('row').filter({ hasText: 'Parent (P)' });
+  await expect(parent.getByRole('cell', { name: 'CU', exact: true })).toBeVisible();
+  await expect(parent.getByRole('cell', { name: 'R', exact: true })).toBeVisible();
+  await subsystems.getByRole('button', { name: 'B', exact: true }).click();
+  await page.getByRole('button', { name: '外部テーブル', exact: true }).click();
+  const foreign = page.getByRole('table', { name: '外部テーブル' });
+  await foreign.getByRole('button', { name: 'Reader / IO 1' }).click();
+  await expect(page.getByLabel('入出力 ID')).toHaveValue('1');
 });
 
 test('all five design matrices render and the selected sheet downloads as XLSX', async ({

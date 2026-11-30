@@ -113,6 +113,43 @@ export function sampleAt(track: ReadonlyMap<number, string> | undefined, frame: 
   return text;
 }
 
+/** A native slide reserves the tallest sample for each box. Every strictly lower
+ * original row is pushed down, including boxes in other columns (Modeler.java:36619–36633).
+ * Same-row boxes stay aligned. Accumulate by original row, not mutable positions. */
+export function erSlideLayout(document: ModelDocument, diagram: Diagram, frame: number) {
+  const timeline = sampleTimeline(document, diagram);
+  if (timeline.problems.length) throw new Error(timeline.problems.join(' / '));
+  const results = new Map<string, { y: number; sampleHeight: number; text: string | undefined }>();
+  const boxes = diagram.nodes.filter((box) => box.visible).sort((a, b) => a.y - b.y);
+  let offset = 0;
+  let pending = 0;
+  let row: number | undefined;
+  for (const box of boxes) {
+    if (
+      results.has(box.table) ||
+      document.tables.filter((table) => table.id === box.table).length !== 1
+    )
+      throw new Error(`${box.table}: テーブルまたは図のボックスが不明・重複しています。`);
+    if (row !== box.y) {
+      offset += pending;
+      pending = 0;
+      row = box.y;
+    }
+    const track = timeline.tracks.get(box.table);
+    let sampleHeight = 0;
+    for (const value of track?.values() ?? [])
+      if (value)
+        sampleHeight = Math.max(sampleHeight, value.replace(/\n$/, '').split('\n').length * 20 + 8);
+    results.set(box.table, {
+      y: box.y + offset,
+      sampleHeight,
+      text: sampleAt(track, frame)?.replace(/\n$/, ''),
+    });
+    pending += sampleHeight;
+  }
+  return results;
+}
+
 export function editERSample(
   document: ModelDocument,
   diagramId: string,

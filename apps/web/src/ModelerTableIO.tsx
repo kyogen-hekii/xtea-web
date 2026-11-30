@@ -8,6 +8,8 @@ import {
   resolveIOTable,
   saveTableIO,
   setTableIOField,
+  editTableIOFieldStructure,
+  procedureIOFields,
   tableIOFields,
   tableIOPositions,
   tableIOUses,
@@ -238,6 +240,68 @@ export function ModelerTableIO({
             </button>
           </div>
           <h4>フィールド操作指示</h4>
+          <details>
+            <summary>フィールド操作の配置と順序</summary>
+            <ol aria-label="フィールド操作の順序">
+              {procedureIOFields(document, io).map(
+                (entry) =>
+                  entry.kind === 'IOTableField' && (
+                    <li key={entry.id}>
+                      {entry.attributes.FieldID || 'IDなし'}{' '}
+                      {(
+                        [
+                          [-1, '前へ'],
+                          [1, '後へ'],
+                          ['delete', '削除'],
+                        ] as const
+                      ).map(([operation, label]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className="button secondary small"
+                          disabled={busy}
+                          onClick={() =>
+                            run(() =>
+                              editTableIOFieldStructure(
+                                document,
+                                index,
+                                io.id,
+                                entry.attributes.FieldID ?? '',
+                                operation,
+                              ),
+                            )
+                          }
+                        >
+                          {entry.attributes.FieldID} の操作を{label}
+                        </button>
+                      ))}
+                    </li>
+                  ),
+              )}
+            </ol>
+            <label>
+              操作を追加する項目{' '}
+              <select
+                aria-label="操作を追加する項目"
+                value=""
+                disabled={busy}
+                onChange={(e) => {
+                  const field = e.target.value;
+                  if (field)
+                    run(() => editTableIOFieldStructure(document, index, io.id, field, 'add'));
+                }}
+              >
+                <option value="">選択してください</option>
+                {linked?.rows
+                  .filter((row) => !row.ambiguous && !row.matches.length)
+                  .map(({ field }) => (
+                    <option key={field.id} value={field.id}>
+                      {field.name} ({field.id})
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </details>
           {linked?.rows.map(({ field, matches, ambiguous }, rowIndex) => (
             <div key={`${field.id}:${rowIndex}`}>
               <label>

@@ -1,7 +1,9 @@
 import { modelDocumentSchema, type ModelDocument } from './application';
 import { caseInsensitiveSpans, type SearchSpan } from './modeler-search';
 import { maintenanceLogsOf } from './model-maintenance';
-import { encodeLegacyEol, systemContentOf } from './system-content';
+import { decodeLegacyEol, encodeLegacyEol, systemContentOf } from './system-content';
+import { replaceScannedCanvasText } from './modeler-io-canvas';
+import { modelerExtensionText } from './modeler-extension-text';
 import { saveSubsystem } from './modeler-subsystems';
 import {
   nativeDefinitionsOf,
@@ -61,6 +63,7 @@ export const nativeScanAttributes: Record<string, readonly string[]> = {
 /** One catalogue for initial scope and visible controls; web-only projections are not native scan kinds. */
 export const modelerScanScopes = [
   ...Object.keys(nativeScanAttributes),
+  'NativeExtension',
   'WebScript',
   'WebDetail',
   'WebGroup',
@@ -140,10 +143,10 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
   ) => {
     for (const [attribute, source] of Object.entries(fields)) {
       const attrs = node.attributes as Record<string, string> | undefined;
-      const text = source.startsWith('@')
+      const raw = source.startsWith('@')
         ? (attrs?.[source.slice(1)] ?? (collection === 'nativeDefinitions' ? '' : undefined))
         : node[source];
-      if (typeof text === 'string')
+      if (typeof raw === 'string')
         entries.push({
           address: {
             collection,
@@ -152,7 +155,7 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
             native,
           },
           label,
-          text,
+          text: source === '@ImageText' ? decodeLegacyEol(raw) : raw,
         });
     }
   };
@@ -383,6 +386,21 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
   } catch {
     /* Invalid old provenance has no safe address. */
   }
+  try {
+    for (const entry of modelerExtensionText(document))
+      entries.push({
+        address: {
+          collection: 'nativeExtension',
+          ids: [entry.sourceId],
+          attribute: entry.slot,
+          native: 'NativeExtension',
+        },
+        label: entry.label,
+        text: entry.text,
+      });
+  } catch {
+    /* Corrupt retained provenance has no safe address. */
+  }
   return entries;
 }
 
@@ -498,10 +516,32 @@ export function editScanText(
   address: ScanAddress,
   value: string,
 ): ModelDocument | null {
+  return editText(document, address, value);
+}
+function editText(
+  document: ModelDocument,
+  address: ScanAddress,
+  value: string,
+  edits?: (SearchSpan & { text: string })[],
+): ModelDocument | null {
   if (!isNativeXmlText(value)) return null;
   const entry = scanEntries(document).find((item) => key(item.address) === key(address));
   if (!entry) return null;
   if (entry.text === value) return document;
+  if (address.collection === 'nativeExtension') {
+    const sourceId = address.ids[0]!;
+    const slot = address.attribute;
+    const next = {
+      ...document,
+      modelerExtensionText: [
+        ...(document.modelerExtensionText ?? []).filter(
+          (patch) => patch.sourceId !== sourceId || patch.slot !== slot,
+        ),
+        { sourceId, slot, text: value },
+      ],
+    };
+    return modelDocumentSchema.safeParse(next).success ? next : null;
+  }
   if (address.collection === 'groups' && address.native === 'Subsystem') {
     const group = document.groups.find((item) => item.id === address.ids[0])!;
     const attr = address.attribute.slice(1);
@@ -528,22 +568,16 @@ export function editScanText(
       return null;
     }
   }
-  const next = structuredClone(document);
-  if (address.collection === 'nativeDefinitions') {
-    const projected = nativeDefinitionsOf(next);
-    // Search knows neither the layout nor the style offsets. Refuse this replacement
-    // instead of silently moving styles; the canvas's own editor can rebase them.
-    if (
-      address.attribute === '@ImageText' &&
-      projected.entries.some(
-        (child) =>
-          child.parentId === address.ids[0] &&
-          (child.kind === 'IOPanelStyle' || child.kind === 'IOSpoolStyle'),
-      )
-    )
+  if (address.collection === 'nativeDefinitions' && address.attribute === '@ImageText') {
+    try {
+      return replaceScannedCanvasText(document, address.ids[0]!, value, edits);
+    } catch {
       return null;
-    next.nativeDefinitions = projected;
+    }
   }
+  const next = structuredClone(document);
+  if (address.collection === 'nativeDefinitions')
+    next.nativeDefinitions = nativeDefinitionsOf(next);
   let node = nodeFor(next, address);
   if (!node) return null;
   if (address.collection === 'system' && address.attribute !== 'name')
@@ -618,7 +652,12 @@ export function previewScanReplacement(
       from = span.end;
     }
     after += group.before.slice(from);
-    const updated = editScanText(next, group.address, after);
+    const updated = editText(
+      next,
+      group.address,
+      after,
+      spans.map((span) => ({ ...span, text: replacement })),
+    );
     if (!updated) return null;
     next = updated;
     changes.push({
@@ -667,7 +706,13 @@ export function applyScanReplacement(
   for (const change of preview.changes) {
     const current = scanEntries(next).find((entry) => key(entry.address) === key(change.address));
     if (!current || current.text !== change.before) return null;
-    const updated = editScanText(next, change.address, change.after);
+    const spans = preview.selected.filter((row) => key(row.address) === key(change.address));
+    const edits = [
+      ...new Map(
+        spans.map(({ start, end }) => [`${start}:${end}`, { start, end, text: replacement }]),
+      ).values(),
+    ].sort((a, b) => a.start - b.start || a.end - b.end);
+    const updated = editText(next, change.address, change.after, edits);
     if (!updated) return null;
     next = updated;
   }

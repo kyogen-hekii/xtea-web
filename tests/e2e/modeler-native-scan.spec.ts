@@ -1,7 +1,7 @@
 import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
-const xml = `<System Name="Native scan"><Subsystem ID="1" Name="Diagram"><SubsystemTable TableID="2" Instance="First object"/><SubsystemTable TableID="2" Instance="Second object"/></Subsystem><Department ID="3" Name="Documentation"/><Table ID="2" Name="Items" SubsystemID="1"><TableKey Type="PK"/></Table></System>`;
+const xml = `<System Name="Native scan"><Subsystem ID="1" Name="Diagram"><SubsystemTable TableID="2" Instance="First object"/><SubsystemTable TableID="2" Instance="Second object"/></Subsystem><Department ID="3" Name="Documentation"/><Extension ID="immutable">Old extension notes</Extension><Table ID="2" Name="Items" SubsystemID="1"><TableKey Type="PK"/></Table></System>`;
 
 test('browse native fields, add absent text, and bookmark a repeated instance', async ({
   page,
@@ -24,6 +24,10 @@ test('browse native fields, add absent text, and bookmark a repeated instance', 
   await expect(text).toHaveValue('');
   await text.fill('Added description');
   await page.getByRole('button', { name: '編集を閉じる' }).click();
+  await query.fill('Old extension notes');
+  await results.getByRole('button').click();
+  await text.fill('New extension notes');
+  await page.getByRole('button', { name: '編集を閉じる' }).click();
   await query.fill('Second object');
   await results.getByRole('button').click();
   await page.getByText('ノード一覧・一時しおり').click();
@@ -36,6 +40,8 @@ test('browse native fields, add absent text, and bookmark a repeated instance', 
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
   await reloadSettled(page);
+  await query.fill('New extension notes');
+  await expect(results.getByRole('button')).toHaveCount(1);
   await query.fill('Added description');
   await expect(results.getByRole('button')).toHaveCount(1);
   await query.fill('First object');

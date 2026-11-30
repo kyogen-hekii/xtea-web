@@ -7,6 +7,7 @@ import {
   relationshipExistenceLabel,
   renderedDiagramWidth,
   diagramRelation,
+  erSlideLayout,
   tableFieldProperties,
   procedureIOName,
   type ModelDocument,
@@ -99,8 +100,14 @@ function connectionBounds(c: Connection): PrintBounds {
   };
 }
 
-export function erPrintScene(document: ModelDocument, group: string): ModelerPrintScene {
+export function erPrintScene(
+  document: ModelDocument,
+  group: string,
+  slide?: number,
+): ModelerPrintScene {
   const diagram = document.diagrams.find((e) => e.id === group);
+  const layout =
+    slide !== undefined && diagram ? erSlideLayout(document, diagram, slide) : undefined;
   const placements = new Map(diagram?.nodes.map((node) => [node.table, node]));
   const boxes = document.tables
     .filter((t) => !group || (diagram ? placements.get(t.id)?.visible : t.group === group))
@@ -119,7 +126,14 @@ export function erPrintScene(document: ModelDocument, group: string): ModelerPri
         ...labels.map((s) => pointSize(s) + 24),
       );
       const { x, y } = placement ?? table.position;
-      return { table, labels, x, y, width, height: 20 + labels.length * 20 };
+      return {
+        table,
+        labels,
+        x,
+        y: layout?.get(table.id)?.y ?? y,
+        width,
+        height: 20 + labels.length * 20,
+      };
     });
   const byId = new Map(boxes.map((e) => [e.table.id, e]));
   if (byId.size !== boxes.length) throw new Error('テーブルIDの重複により関連を印刷できません。');
@@ -158,7 +172,13 @@ export function erPrintScene(document: ModelDocument, group: string): ModelerPri
       }
   return {
     title: `${document.name} — ${diagram?.name || document.groups.find((e) => e.id === group)?.name || '関連図'}`,
-    bounds: printBounds([...boxes, ...connections.map(connectionBounds)]),
+    bounds: printBounds([
+      ...boxes.map((box) => ({
+        ...box,
+        height: box.height + (layout?.get(box.table.id)?.sampleHeight ?? 0),
+      })),
+      ...connections.map(connectionBounds),
+    ]),
     drawing: (
       <>
         <g fontFamily={font} fontSize="14">
@@ -192,6 +212,30 @@ export function erPrintScene(document: ModelDocument, group: string): ModelerPri
                   {s}
                 </text>
               ))}
+              {!!layout?.get(box.table.id)?.sampleHeight && (
+                <foreignObject
+                  x={box.x}
+                  y={box.y + box.height}
+                  width={box.width}
+                  height={layout.get(box.table.id)!.sampleHeight}
+                >
+                  <pre
+                    aria-label={`${box.table.name || box.table.id} のスライド例データ`}
+                    style={{
+                      boxSizing: 'border-box',
+                      overflow: 'auto',
+                      margin: 0,
+                      height: '100%',
+                      background: '#f3f8f7',
+                      color: '#143c39',
+                      padding: '4px 8px',
+                      lineHeight: '20px',
+                    }}
+                  >
+                    {layout.get(box.table.id)?.text}
+                  </pre>
+                </foreignObject>
+              )}
             </g>
           ))}
         </g>

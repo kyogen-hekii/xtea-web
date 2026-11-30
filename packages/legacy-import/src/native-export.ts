@@ -10,6 +10,8 @@ import {
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   nativeDefinitionsOf,
+  overlayModelerExtensionText,
+  hydrateModelerBookmarkProvenance,
   nativeDefinitionsSchema,
   nativeDefinitionDescriptors,
   nativeDataTypeDescriptor,
@@ -141,7 +143,12 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
     resolveDesignFunctionProvenance(
       hydrateDomainDictionary(
         hydrateFieldIdentities(
-          hydrateMenuDocument(hydrateSubsystemDocument(modelDocumentSchema.parse(input)), true),
+          hydrateMenuDocument(
+            hydrateSubsystemDocument(
+              hydrateModelerBookmarkProvenance(modelDocumentSchema.parse(input)),
+            ),
+            true,
+          ),
         ),
         true,
       ),
@@ -186,6 +193,7 @@ export function exportNativeDefinitionTree(input: ModelDocument): XmlNode {
   };
   snapshot(structuredClone(root));
   if (root.name !== 'System') throw new Error('Expected native System root');
+  overlayModelerExtensionText(document, root);
   // M35: overlay only canonical DDL settings, preserving unrelated root metadata and children.
   // Missing keys mean untouched legacy settings, not a request to synthesize default values.
   for (const key of [
@@ -793,19 +801,18 @@ export function overlaySubsystems(document: ModelDocument, root: XmlNode) {
       const originals = node.children.filter((child) => child.name === 'SubsystemTable');
       const taken = new Set<string>();
       const instances = diagram.nodes.map((instance, index) => {
-        const source = instance.sourceNodeId
-          ? originals.find((child) => child.id === instance.sourceNodeId && !taken.has(child.id))
-          : (originals.find(
-              (child) =>
-                !taken.has(child.id) &&
-                child.attributes.TableID === instance.table &&
-                Object.entries(instance.attributes).every(
-                  ([key, value]) => child.attributes[key] === value,
-                ),
-            ) ??
-            originals.find(
-              (child) => !taken.has(child.id) && child.attributes.TableID === instance.table,
-            ));
+        const candidates = instance.webPlacement
+          ? []
+          : originals.filter((child) =>
+              instance.sourceNodeId
+                ? child.id === instance.sourceNodeId
+                : child.attributes.TableID === instance.table,
+            );
+        if (candidates.length > 1)
+          throw new Error(
+            'Ambiguous SubsystemTable source; reopen the original design to recover box identities',
+          );
+        const source = candidates.find((child) => !taken.has(child.id));
         if (instance.sourceNodeId && !source)
           throw new Error('Missing or duplicate SubsystemTable source');
         if (source) taken.add(source.id);
@@ -864,11 +871,12 @@ export function overlaySubsystems(document: ModelDocument, root: XmlNode) {
           document.relationships.some((item) => item.id === relation.relationship),
         )
         .map((relation, index): XmlNode => {
-          const source = oldRelations.find(
-            (child) =>
-              !usedRelations.has(child.id) &&
-              child.attributes.RelationshipID === relation.relationship,
-          );
+          const candidates = relation.webPlacement
+            ? []
+            : oldRelations.filter(
+                (child) => child.attributes.RelationshipID === relation.relationship,
+              );
+          const source = candidates.find((child) => !usedRelations.has(child.id));
           if (source) usedRelations.add(source.id);
           const child: XmlNode = source ?? {
             id: `subsystem-relationship:${group.id}:${index}`,

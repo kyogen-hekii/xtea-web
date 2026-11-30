@@ -3,6 +3,7 @@ import { sqlCompatibilityContextSchema } from './sql-compatibility-context';
 import { functionDefinitionProblems } from './function-definitions';
 import { isNativeXmlText, nativeDefinitionsSchema } from './native-definitions';
 import { erSampleSchema } from './modeler-er-samples';
+import { modelerExtensionTextSchema } from './modeler-extension-text';
 import { fieldOptionDefinition, type FieldChoiceMap } from './field-options';
 import type { PromptListMap } from './prompt-list';
 import { emptySystemContent, systemContentSchema } from './system-content';
@@ -418,6 +419,7 @@ export const modelDocumentSchema = z
                 z
                   .object({
                     relationship: id,
+                    webPlacement: z.literal(true).optional(),
                     visible: z.boolean(),
                     sourceIndex: z.number().int().min(-1).max(40),
                     targetIndex: z.number().int().min(-1).max(40),
@@ -430,6 +432,7 @@ export const modelDocumentSchema = z
               z
                 .object({
                   table: id,
+                  webPlacement: z.literal(true).optional(),
                   x: z.number().finite(),
                   y: z.number().finite(),
                   visible: z.boolean(),
@@ -447,6 +450,8 @@ export const modelDocumentSchema = z
       )
       .default([]),
     sourceTree: z.string().max(15_000_000).default(''),
+    modelerExtensionText: modelerExtensionTextSchema.optional(),
+    modelerBookmarkProvenanceVersion: z.literal(1).optional(),
     /** Explicit known-owner deletions, independent of retained immutable native provenance.
      * Missing means no recorded deletions, not that unprojected source owners are deleted. */
     deletedDefinitionSources: z
@@ -816,6 +821,7 @@ export function newDocument(
     domains: { format: 1, entries: [] },
     functions: [],
     designFunctionIdentityVersion: 1,
+    modelerBookmarkProvenanceVersion: 1,
     relationships: [],
     menus: [],
     groups: [],

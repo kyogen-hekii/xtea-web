@@ -1,6 +1,7 @@
 import { modelDocumentSchema, type ModelDocument, type ModelTable } from './application';
 import {
   isNativeXmlText,
+  nativeDefinitionHasUnmanagedMetadata,
   nativeDefinitionsOf,
   newNativeDefinition,
   type NativeDefinition,
@@ -331,6 +332,51 @@ export function setTableIOField(
       ])
     : document;
 }
+/** IOTableField has no native SortKey or incoming business reference; order is XML child order. */
+export function editTableIOFieldStructure(
+  document: ModelDocument,
+  index: number,
+  ioId: string,
+  fieldId: string,
+  operation: 'add' | 'delete' | -1 | 1,
+) {
+  const io = exact(document, index, ioId);
+  const linked = tableIOFields(document, io);
+  const all = entries(document);
+  const siblings = all.filter(
+    (entry): entry is IOField => entry.kind === 'IOTableField' && entry.parentId === io.id,
+  );
+  const matches = siblings.filter((entry) => entry.attributes.FieldID === fieldId);
+  if (operation === 'add') {
+    if (
+      linked.target.status !== 'found' ||
+      !linked.rows.some((row) => row.field.id === fieldId && !row.ambiguous) ||
+      matches.length
+    )
+      throw new Error('項目の参照が不明・重複、または既に存在しています。');
+    return put(document, [
+      ...all,
+      newNativeDefinition('IOTableField', io.id, { FieldID: fieldId, Descriptions: '' }),
+    ]);
+  }
+  if (matches.length !== 1) throw new Error('項目操作指示が不明・重複しています。');
+  const item = matches[0]!;
+  if (operation === 'delete') {
+    if (nativeDefinitionHasUnmanagedMetadata(document, item))
+      throw new Error('追加のXML情報を持つ項目操作を削除できません。');
+    return put(
+      document,
+      all.filter((entry) => entry.id !== item.id),
+    );
+  }
+  const other = siblings[siblings.indexOf(item) + operation];
+  if (!other) throw new Error('これ以上移動できません。');
+  return put(
+    document,
+    all.map((entry) => (entry.id === item.id ? other : entry.id === other.id ? item : entry)),
+  );
+}
+
 export type TableIOUse = {
   io: IO;
   owners: number[];

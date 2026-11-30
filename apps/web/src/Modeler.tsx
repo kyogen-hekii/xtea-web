@@ -56,6 +56,7 @@ import {
   diagramRelation,
   effectiveDiagramTerminals,
   diagramMetadataDiagnostics,
+  editDiagramPlacement,
   sampleAt,
   sampleTimeline,
   setDiagramRelation,
@@ -115,7 +116,7 @@ import {
 import { ModelerManual } from './ModelerManual';
 import { ModelerDesignOutput } from './ModelerDesignOutput';
 import { ModelerDiagramOutput } from './ModelerDiagramOutput';
-import { ERSampleEditor, ERSlideControls } from './ModelerERSamples';
+import { ERSampleEditor, ERSlideControls, ERSlidePresentation } from './ModelerERSamples';
 import { ModelerImport, modelerImportTitles } from './ModelerImport';
 import { ModelerMatrices } from './ModelerMatrices';
 
@@ -412,7 +413,11 @@ export function Modeler({
     [document, diagram],
   );
   const [slide, setSlide] = useState<number>();
-  useEffect(() => setSlide(undefined), [document.id, group, externalRevision, historyRevision]);
+  const [slidePresentation, setSlidePresentation] = useState(false);
+  useEffect(() => {
+    setSlide(undefined);
+    setSlidePresentation(false);
+  }, [document.id, group, externalRevision, historyRevision]);
   const slidePlayable = !!timeline?.tracks.size && !timeline.problems.length;
   const [connecting, setConnecting] = useState<{ from: string; to: string }>();
   const [editingRelation, setEditingRelation] = useState<ModelRelation>();
@@ -469,6 +474,23 @@ export function Modeler({
     if (!after || after === diagram) return;
     setDiagramUndo({ id: diagram.id, before: diagram, after });
     onChange(next);
+  }
+  function runPlacement(
+    kind: 'table' | 'relationship',
+    id: string,
+    operation: 'add' | 'delete' | -1 | 1,
+  ) {
+    if (!diagram || busy) return;
+    try {
+      commitDiagram(editDiagramPlacement(document, diagram.id, kind, id, operation));
+      setPlacementError('');
+      if (operation === 'delete' && kind === 'table')
+        setSelectedTables((ids) => ids.filter((selected) => selected !== id));
+      if (operation === 'delete' && kind === 'relationship')
+        setSelectedRelations((ids) => ids.filter((selected) => selected !== id));
+    } catch (cause) {
+      setPlacementError(cause instanceof Error ? cause.message : String(cause));
+    }
   }
   const tables = document.tables.filter(
     (table) =>
@@ -568,6 +590,8 @@ export function Modeler({
   );
   const [tableIdentitySelection, setTableIdentitySelection] = useState<string>();
   const [tableError, setTableError] = useState('');
+  const [placementError, setPlacementError] = useState('');
+  useEffect(() => setPlacementError(''), [diagram?.id, externalRevision]);
   const activeTable =
     document.tables.find(
       (table) => tableIdentity(table) === tableIdentitySelection && table.id === selected,
@@ -621,6 +645,20 @@ export function Modeler({
           document={document}
           onChange={onChange}
           busy={busy}
+          onTable={(id) => {
+            setSubsystemsOpen(false);
+            setSearch('');
+            setGroup('');
+            setSelected(id);
+            setTableIdentitySelection(undefined);
+            setTableFieldTarget(undefined);
+          }}
+          onIO={(index, id) => {
+            setFunctionTarget(index);
+            setIOTarget(id);
+            setIOFieldTarget(undefined);
+            setDesignFunctionsOpen(true);
+          }}
         />
       )}
       <div className="modeler-tools">
@@ -665,6 +703,7 @@ export function Modeler({
                   attributes: {},
                   nodes: [],
                   relations: [],
+                  ...(document.kind === 'design' ? { nativeRelationsExplicit: true } : {}),
                 },
               ],
             });
@@ -683,6 +722,10 @@ export function Modeler({
               onChange={(event) => {
                 const table = document.tables.find((item) => item.id === event.target.value);
                 if (!table) return;
+                if (document.kind === 'design') {
+                  runPlacement('table', table.id, 'add');
+                  return;
+                }
                 commitDiagram({
                   ...document,
                   diagrams: document.diagrams.map((item) =>
@@ -1084,6 +1127,64 @@ export function Modeler({
           )}
         </div>
       )}
+      {diagram && document.kind === 'design' && (
+        <details className="system-editor">
+          <summary>図の配置と順序</summary>
+          <label>
+            関連を配置{' '}
+            <select
+              aria-label="図に配置する関連"
+              value=""
+              disabled={busy}
+              onChange={(e) => {
+                if (e.target.value) runPlacement('relationship', e.target.value, 'add');
+              }}
+            >
+              <option value="">選択してください</option>
+              {document.relationships
+                .filter(
+                  (relation) => !diagram.relations.some((row) => row.relationship === relation.id),
+                )
+                .map((relation) => (
+                  <option key={modelRelationIdentity(relation)} value={relation.id}>
+                    {relation.id} · {relation.from} → {relation.to}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {(['table', 'relationship'] as const).map((kind) => (
+            <ol key={kind} aria-label={kind === 'table' ? 'テーブルの配置順' : '関連の配置順'}>
+              {(kind === 'table'
+                ? diagram.nodes.map((item) => item.table)
+                : diagram.relations.map((item) => item.relationship)
+              ).map((id, index) => (
+                <li key={`${index}:${id}`}>
+                  {id}{' '}
+                  {(
+                    [
+                      [-1, '前へ'],
+                      [1, '後へ'],
+                      ['delete', '解除'],
+                    ] as const
+                  ).map(([op, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="button secondary small"
+                      aria-label={`${id} の配置を${label}`}
+                      disabled={busy}
+                      onClick={() => runPlacement(kind, id, op)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </li>
+              ))}
+            </ol>
+          ))}
+          {placementError && <p role="alert">{placementError}</p>}
+        </details>
+      )}
       {diagram && diagramMetadataDiagnostics(diagram).length > 0 && (
         <div role="status" className="muted">
           読み込んだ図の配置メタデータが不正です (表示には安全な初期値を使用):{' '}
@@ -1098,7 +1199,16 @@ export function Modeler({
             last={timeline.last}
             playable={slidePlayable}
             onFrame={setSlide}
+            onPresent={() => setSlidePresentation(true)}
           />
+          {slidePresentation && diagram && slidePlayable && (
+            <ERSlidePresentation
+              document={document}
+              diagram={diagram}
+              last={timeline.last}
+              onClose={() => setSlidePresentation(false)}
+            />
+          )}
           {!!timeline.problems.length && (
             <p role="alert">ER例データを再生できません: {timeline.problems.join(' / ')}</p>
           )}

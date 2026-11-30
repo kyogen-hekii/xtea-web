@@ -15,7 +15,21 @@ import { ioMockup } from './modeler-io-mockup';
 export type ModelerRaster = { path: string; mime: string; base64: string };
 export const rasterURL = (image: ModelerRaster) => `data:${image.mime};base64,${image.base64}`;
 
-export function ModelerIOPresentation({
+function imagePreference(projectId: string): { folder: string; search: boolean } {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(`xtea:modeler-io:${projectId}`) ?? 'null');
+    if (typeof value?.folder === 'string' && typeof value.search === 'boolean') return value;
+  } catch {
+    // A browser may disable storage; preview itself must still work.
+  }
+  return { folder: '', search: true };
+}
+
+export function ModelerIOPresentation(props: Parameters<typeof IOPresentation>[0]) {
+  return <IOPresentation key={props.projectId} {...props} />;
+}
+
+function IOPresentation({
   fn,
   io,
   document,
@@ -31,8 +45,16 @@ export function ModelerIOPresentation({
   print?: (image: ModelerRaster | null) => ReactNode;
 }) {
   const keys = ioImageKeys(fn, io);
-  const [folder, setFolder] = useState('');
-  const [search, setSearch] = useState(true);
+  const [{ folder, search }, setPreference] = useState(() => imagePreference(projectId));
+  const [folderInput, setFolderInput] = useState(folder);
+  function prefer(next: { folder: string; search: boolean }) {
+    setPreference(next);
+    try {
+      sessionStorage.setItem(`xtea:modeler-io:${projectId}`, JSON.stringify(next));
+    } catch {
+      // This mounted preview retains its selection even without browser storage.
+    }
+  }
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{
     input: string;
@@ -103,21 +125,30 @@ export function ModelerIOPresentation({
       )}
       {keys && (
         <>
-          {design && (
+          <details open={design}>
+            <summary>添付画像の設定</summary>
             <div className="studio-toolbar">
               <label>
                 プロジェクト画像フォルダー{' '}
                 <input
-                  value={folder}
+                  value={folderInput}
                   placeholder="<CURRENT>"
-                  onChange={(e) => setFolder(e.target.value)}
+                  onChange={(e) => setFolderInput(e.target.value)}
                 />
               </label>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={folderInput === folder}
+                onClick={() => prefer({ folder: folderInput, search })}
+              >
+                画像フォルダーを適用
+              </button>
               <label>
                 <input
                   type="checkbox"
                   checked={search}
-                  onChange={(e) => setSearch(e.target.checked)}
+                  onChange={(e) => prefer({ folder, search: e.target.checked })}
                 />{' '}
                 添付画像を優先
               </label>
@@ -129,7 +160,7 @@ export function ModelerIOPresentation({
                 画像を再読込
               </button>
             </div>
-          )}
+          </details>
           {search && candidate && design && <small>候補: {candidate}（PNG/GIF/JPEG）</small>}
           {!ready &&
             (current?.error ? (

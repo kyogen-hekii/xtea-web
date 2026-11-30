@@ -7,6 +7,7 @@ import {
   applicationSchema,
   nativeReferenceOrder,
   hydrateRuntimeKeyIdentities,
+  hydrateModelerBookmarkProvenance,
   hydrateSubsystemDocument,
   hydrateMenuDocument,
   tableDependencies,
@@ -88,7 +89,9 @@ function hydrateRuleReadTargets(
  * data, audit or optimistic tokens. Key recovery also covers previous order-only saves.
  * Provenance selects only this migration, never application-specific runtime behavior. */
 function hydrateStoredReferences(definition: ApplicationDefinition): ApplicationDefinition {
-  definition.documents = definition.documents.map(hydrateRuntimeKeyIdentities);
+  definition.documents = definition.documents
+    .map(hydrateRuntimeKeyIdentities)
+    .map(hydrateModelerBookmarkProvenance);
   if (definition.referenceOrderVersion !== undefined) return definition;
   for (const document of definition.documents)
     if (document.sourceTree)

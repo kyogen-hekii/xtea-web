@@ -40,6 +40,8 @@ export * from './modeler-fields';
 export * from './diagram-width';
 export * from './diagram-operations';
 export * from './modeler-er-samples';
+export { overlayModelerExtensionText } from './modeler-extension-text';
+export { hydrateModelerBookmarkProvenance } from './modeler-bookmark-provenance';
 export * from './modeler-crud-trace';
 export * from './modeler-matrices';
 export * from './modeler-key';

@@ -42,6 +42,23 @@ test('downloads list CSV and design Excel from the Modeler menu', async ({ page 
   expect((await excel).suggestedFilename()).toBe('機能設計書.xlsx');
 });
 
+test('project image preference is reused when the I/O inspector is reopened', async ({ page }) => {
+  await page.getByRole('button', { name: '設計機能', exact: true }).click();
+  const inspector = page.getByRole('dialog', { name: '設計機能' });
+  await inspector.getByLabel('設計機能を選択').selectOption('0');
+  await inspector.getByLabel('入出力を選択', { exact: true }).selectOption({ index: 1 });
+  await inspector.getByLabel('プロジェクト画像フォルダー').fill('<CURRENT>/mockups');
+  await inspector.getByRole('button', { name: '画像フォルダーを適用' }).click();
+  await expect(inspector.getByText('候補: mockups/010_0010.png', { exact: false })).toBeVisible();
+  await inspector.getByLabel('添付画像を優先').uncheck();
+  await inspector.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '設計機能', exact: true }).click();
+  await inspector.getByLabel('設計機能を選択').selectOption('0');
+  await inspector.getByLabel('入出力を選択', { exact: true }).selectOption({ index: 1 });
+  await expect(inspector.getByLabel('プロジェクト画像フォルダー')).toHaveValue('<CURRENT>/mockups');
+  await expect(inspector.getByLabel('添付画像を優先')).not.toBeChecked();
+});
+
 test('diagram and report previews paginate the entire scene; panel shows separate technical notes', async ({
   page,
 }) => {

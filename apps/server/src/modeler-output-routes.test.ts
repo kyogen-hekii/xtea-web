@@ -88,13 +88,13 @@ test('owner design output uses the unsaved canonical definition and the requeste
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-    const attach = (path: string, revision: number) =>
+    const attach = (path: string, revision: number, mime = 'image/png', base64 = pixel) =>
       store.putAsset(a, revision, {
         path,
-        name: path,
+        name: path.split('/').at(-1)!,
         kind: 'image',
-        mime: 'image/png',
-        base64: pixel,
+        mime,
+        base64,
         metadata: {},
       });
     attach('040_entry.png', 0);
@@ -105,6 +105,17 @@ test('owner design output uses the unsaved canonical definition and the requeste
       base64: pixel,
     });
     expect(await (await post(b, 'io-image', keys)).json()).toBeNull();
+    attach('pictures/040_entry.PNG', 2);
+    const folderLookup = { ...keys, folder: '<CURRENT>\\pictures' };
+    expect(await (await post(a, 'io-image', folderLookup)).json()).toMatchObject({
+      path: 'pictures/040_entry.PNG',
+    });
+    const gif = (await sharp(Buffer.from(pixel, 'base64')).gif().toBuffer()).toString('base64');
+    attach('pictures/040_entry.gif', 3, 'image/gif', gif);
+    expect(await (await post(a, 'io-image', folderLookup)).json()).toMatchObject({
+      path: 'pictures/040_entry.gif',
+    });
+    expect(await (await post(a, 'io-image', { ...keys, formId: 'not-present' })).json()).toBeNull();
     expect((await post(a, 'io-image', { ...keys, folder: '../' })).status).toBe(422);
     expect((await post(a, 'io-image', { ...keys, folder: 'C:\\Pictures' })).status).toBe(422);
     const output = (kind: string, format: string, index?: number) =>
