@@ -22,6 +22,7 @@ export function ModelerManual({
     editions: { digest: string; path: string }[];
   }>();
   const [revoke, setRevoke] = useState('');
+  const [historical, setHistorical] = useState('');
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/modeler/manual`;
   async function list(digest?: string) {
     if (pending) return;
@@ -47,7 +48,7 @@ export function ModelerManual({
       setPending(false);
     }
   }
-  async function publish() {
+  async function publish(previous?: number) {
     if (pending || disabled) return;
     setPending(true);
     setResult(undefined);
@@ -57,10 +58,14 @@ export function ModelerManual({
     try {
       setResult(
         await readResponse(
-          await trackedFetch(endpoint, {
+          await trackedFetch(previous === undefined ? endpoint : `${endpoint}/rebuild`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ documentId, revision }),
+            body: JSON.stringify(
+              previous === undefined
+                ? { documentId, revision }
+                : { documentId, revision: previous, expected: revision },
+            ),
           }),
         ),
       );
@@ -101,6 +106,34 @@ export function ModelerManual({
               : ''
         }
       />
+      <details>
+        <summary>以前の設計版からマニュアルを再生成</summary>
+        <p>添付画像を使わない設計版です。添付Webページが必要な版は再生成できません。</p>
+        <label>
+          以前の保存版番号{' '}
+          <input
+            type="number"
+            min={1}
+            max={Math.max(1, revision - 1)}
+            value={historical}
+            onChange={(event) => setHistorical(event.target.value)}
+          />
+        </label>{' '}
+        <button
+          type="button"
+          className="button secondary"
+          disabled={
+            disabled ||
+            pending ||
+            !Number.isSafeInteger(Number(historical)) ||
+            Number(historical) < 1 ||
+            Number(historical) >= revision
+          }
+          onClick={() => void publish(Number(historical))}
+        >
+          以前の設計版を再生成・公開
+        </button>
+      </details>
       <details>
         <summary>公開済みマニュアル</summary>
         <button

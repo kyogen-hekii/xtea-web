@@ -1,6 +1,7 @@
 import type { ModelDocument } from './application';
 import { businessFlowWriteProblems, flowPair } from './modeler-business-flow';
 import { importIds } from './modeler-import-common';
+import { repeatsFlowBlock } from './modeler-merge-flow-repeat';
 import {
   nativeDefinitionDescriptors,
   type NativeDefinition,
@@ -139,9 +140,6 @@ export function mergeBusinessDefinitions(input: {
       if (localParts.length && old) {
         for (const name of ['BoundaryPosition', 'BoundarySize', 'BoundarySetting'] as const)
           patch[name] = attrs(old)[name] ?? '';
-        warn(
-          `業務フロー ${code}: 宛先の境界と図形を保持し、元のスライド順のまま右側に追記します。長いラベルなどの重なりは編集してください。`,
-        );
       }
       const owner = put(entry, '$system', patch, old);
       const parts = children(source, entry.id);
@@ -180,6 +178,7 @@ export function mergeBusinessDefinitions(input: {
         }
       }
       if (entry.kind === 'SubjectArea') {
+        const appendAt = entries.length;
         const nodeId = allocate('DataflowNode');
         const lineId = allocate('DataflowLine');
         const nodes = new Map<string, string>();
@@ -241,6 +240,21 @@ export function mergeBusinessDefinitions(input: {
             NodeID1: required(nodes.get(line.attributes.NodeID1 ?? ''), '矢印の始点'),
             NodeID2: required(nodes.get(line.attributes.NodeID2 ?? ''), '矢印の終点'),
           });
+        }
+        const appended = entries.slice(appendAt);
+        if (repeatsFlowBlock(localParts, appended)) {
+          entries = entries.slice(0, appendAt);
+          warn(`業務フロー ${code}: 直前の取り込みと同じ図形・矢印は追記しません。`);
+        } else if (appended.length) {
+          const flowMergeBatch = { id: appended[0]!.id, size: appended.length };
+          entries = [
+            ...entries.slice(0, appendAt),
+            ...appended.map((part) => ({ ...part, flowMergeBatch })),
+          ];
+          if (localParts.length)
+            warn(
+              `業務フロー ${code}: 宛先の境界と図形を保持し、元のスライド順のまま右側に追記します。長いラベルなどの重なりは編集してください。`,
+            );
         }
       }
       change(type, code, id, old);

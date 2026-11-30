@@ -107,8 +107,39 @@ test('resolves saved function documents and previews/reloads an external table u
   await selectPart(page);
   await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
   await asset(page, base, 4, 'refs/other.xead', remote('Next label'));
+  await page.getByText('設計全体の同期元を監視', { exact: true }).click();
+  await page
+    .getByRole('checkbox', { name: '同期済みテーブルの変更を30秒ごとに確認（保存しない）' })
+    .check();
+  await expect(page.getByRole('list', { name: '変更のある同期元' })).toContainText('PART');
+  await expect(page.getByText('参照先ファイル: 変更なし')).toBeVisible();
   await recheck.click();
   await expect(page.getByText('参照先ファイル: 新規または変更あり')).toBeVisible();
+});
+
+test('publishes an older design manual without using the newer design name', async ({ page }) => {
+  const base = await create(page, xml);
+  const state = await (await page.request.get(`${base}/application`)).json();
+  const saved = await (
+    await page.request.put(`${base}/application`, {
+      data: { revision: state.revision, definition: state.definition },
+    })
+  ).json();
+  state.definition.documents[0].name = 'New edition';
+  const newer = await page.request.put(`${base}/application`, {
+    data: { revision: saved.revision, definition: state.definition },
+  });
+  expect(newer.ok()).toBeTruthy();
+  await reloadSettled(page);
+  await page.getByText('以前の設計版からマニュアルを再生成', { exact: true }).click();
+  await page.getByLabel('以前の保存版番号').fill(String(saved.revision));
+  await page.getByRole('button', { name: '以前の設計版を再生成・公開' }).click();
+  const link = page.getByRole('link', { name: '公開したマニュアルを開く' });
+  const popup = page.waitForEvent('popup');
+  await link.click();
+  const manual = await popup;
+  await expect(manual.getByText(/過去の保存定義から再生成/)).toBeVisible();
+  await expect(manual.getByRole('heading', { name: 'Field Work — 業務マニュアル' })).toBeVisible();
 });
 
 test('previews a replacement primary ID without changing the local key identity', async ({

@@ -37,6 +37,24 @@ test('M36 imports bit data declarations and same-batch ALTER foreign keys, not a
   expect(base.tables).toEqual([]);
 });
 
+test('preserves explicit character units and several ALTER foreign keys in one statement', () => {
+  const text = `CREATE TABLE Parent (id CHAR(4 BYTE) PRIMARY KEY);
+    CREATE TABLE Child (a CHAR(4 BYTE), b CHAR(4 BYTE), label VARCHAR2(12 CHAR));
+    ALTER TABLE Child ADD CONSTRAINT fk_a FOREIGN KEY (a) REFERENCES Parent,
+      ADD CONSTRAINT fk_b FOREIGN KEY (b) REFERENCES Parent;`;
+  const options = { group: 'G', domains: true, hideFields: '', text };
+  const result = sql(design(), options);
+  expect(result.log.filter(({ level }) => level === 'error')).toEqual([]);
+  expect(result.document!.relationships.map((item) => item.attributes.WebForeignKeyName)).toEqual([
+    'fk_a',
+    'fk_b',
+  ]);
+  expect(generateModelerDdl(result.document!).sql).toContain('VARCHAR2(12 CHAR)');
+  expect(generateModelerSqliteDdl(result.document!).sql).toBe('');
+  expect(sql(design(), { ...options, domains: false }).document).toBeUndefined();
+  expect(() => parseCreateTable('CREATE TABLE A (id CHAR(4 BYTE))')).toThrow();
+});
+
 const design = () =>
   saveSubsystem(newDocument('design', 'design', 'Design'), {
     id: 'G',
@@ -234,7 +252,7 @@ test('M36 imports Modeler dialect types without extending E18; nonrepresentable 
     'n INT UNSIGNED',
     'n SERIAL',
     'n INT CHECK(n>0)',
-    'n VARCHAR2(10 CHAR)',
+    'n NCHAR(10 BYTE)',
   ]) {
     const preview = sql(design(), {
       ...input,

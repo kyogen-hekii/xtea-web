@@ -48,6 +48,26 @@ function fixture() {
   };
 }
 
+test('merges local description and upstream name independently, but refuses overlapping names', () => {
+  const { document, table, source } = fixture();
+  const identity = tableIdentity(table);
+  const tracked = previewExternalTable(document, identity, source).document;
+  const local = tracked.tables[0]!.fields[0]!;
+  local.description = 'Keep local notes';
+  local.attributes.Descriptions = 'Keep local notes';
+  const next = structuredClone(source);
+  next.sha256 = '2'.repeat(64);
+  next.table.fields[0]!.name = 'Remote renamed';
+  const merged = previewExternalTable(tracked, identity, next).document.tables[0]!.fields[0]!;
+  expect(merged).toMatchObject({
+    name: 'Remote renamed',
+    description: 'Keep local notes',
+    attributes: { Descriptions: 'Keep local notes' },
+  });
+  local.name = 'Local renamed';
+  expect(() => previewExternalTable(tracked, identity, next)).toThrow(ExternalSyncConflict);
+});
+
 test('external sync tracks source content, keeps destination identities, additions, keys and relationships', () => {
   const { document, table, source } = fixture();
   const preview = previewExternalTable(document, tableIdentity(table), source);

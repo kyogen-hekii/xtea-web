@@ -17,6 +17,7 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
   let type = first;
   let size = 0;
   let scale = 0;
+  let expression: string | undefined;
   const largeObject = (at: number) =>
     tokens[at]?.toUpperCase() === 'LARGE' && tokens[at + 1]?.toUpperCase() === 'OBJECT';
   if (['BINARY', 'CHARACTER', 'CHAR', 'NCHAR'].includes(first) && largeObject(at)) {
@@ -75,10 +76,16 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
     size = ['CHAR', 'NCHAR', 'BINARY'].includes(type) ? 1 : defaultSize;
     if (take('(')) {
       size = integer();
+      const unit = tokens[at]?.toUpperCase();
+      if ((first === 'CHAR' || first === 'VARCHAR2') && (unit === 'CHAR' || unit === 'BYTE')) {
+        at++;
+        expression = `${type}(${size} ${unit})`;
+      }
       if (!take(')')) fail('文字単位・バイナリ型の修飾または桁数が未対応です。');
     }
     if (size < 1 || size > 1_000_000) fail('型の長さは1〜1000000です。');
     if (['CHAR', 'VARCHAR'].includes(type) && take('FOR')) {
+      if (expression) fail('文字単位と FOR BIT DATA の併用は未対応です。');
       if (!take('BIT') || !take('DATA')) fail('FOR BIT DATA が必要です。');
       type += ' FOR BIT DATA';
     }
@@ -147,5 +154,5 @@ export const modelerSqlType: CreateTableTypeReader = (tokens, start) => {
       start,
     );
   } else return;
-  return { type, size, scale, end: at };
+  return { type, size, scale, end: at, expression };
 };

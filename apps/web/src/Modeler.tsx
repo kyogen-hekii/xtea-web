@@ -106,6 +106,8 @@ import { DefinitionBookmarks } from './DefinitionBookmarks';
 import { ModelerSearch } from './ModelerSearch';
 import { ModelerNameReplace } from './ModelerNameReplace';
 import { ModelerWholeScan } from './ModelerWholeScan';
+import { ModelerNativeStructure } from './ModelerNativeStructure';
+import { modelerScanEditorTarget } from './modeler-scan-editor-target';
 import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
@@ -117,6 +119,7 @@ import {
   ModelerTableSync,
 } from './ModelerExternalModels';
 import { ModelerManual } from './ModelerManual';
+import { ModelerExternalMonitor } from './ModelerExternalMonitor';
 import { ModelerDesignOutput } from './ModelerDesignOutput';
 import { ModelerGridExport } from './ModelerGridExport';
 import { ModelerDiagramOutput } from './ModelerDiagramOutput';
@@ -1075,11 +1078,49 @@ export function Modeler({
         }}
         focusEditor={() => window.document.querySelector('.modeler-inspector .table-editor input')}
       />
+      {document.kind === 'design' && (
+        <ModelerNativeStructure
+          key={document.id}
+          document={document}
+          busy={!!busy}
+          onChange={onChange}
+        />
+      )}
+      {document.kind === 'design' && (
+        <ModelerExternalMonitor
+          key={`${projectId}:${document.id}`}
+          projectId={projectId}
+          document={document}
+          busy={!!busy}
+          select={(id) => {
+            setSearch('');
+            setGroup('');
+            setSelected(id);
+          }}
+        />
+      )}
       <ModelerSearch document={document} onNavigate={navigate} />
       <ModelerWholeScan
-        key={`whole-scan:${document.id}:${externalRevision}`}
+        key={`whole-scan:${projectId}:${document.id}:${externalRevision}`}
+        projectId={projectId}
         document={document}
         busy={!!busy}
+        editorTarget={(address) => {
+          const target = modelerScanEditorTarget(document, address);
+          if (!target) return;
+          return () => {
+            if (target.kind === 'Function') {
+              setFunctionTarget(target.index);
+              setIOTarget(target.io);
+              setIOFieldTarget(target.field);
+              setDesignFunctionsOpen(true);
+            } else {
+              setRoleTarget({ kind: target.kind, id: target.id });
+              setActionTarget(target.action);
+              setRolesOpen(true);
+            }
+          };
+        }}
         externalRevision={externalRevision}
         onChange={onChange}
         selectedTableId={selected}

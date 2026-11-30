@@ -2019,7 +2019,7 @@ export type ParsedSqlForeignKey = {
 export type CreateTableTypeReader = (
   tokens: readonly string[],
   at: number,
-) => { type: string; size: number; scale: number; end: number } | undefined;
+) => { type: string; size: number; scale: number; end: number; expression?: string } | undefined;
 
 /** Deliberately finite CREATE TABLE grammar; unknown clauses never disappear. */
 export function parseCreateTable(
@@ -2113,13 +2113,15 @@ export function parseCreateTable(
     need('ALTER');
     need('TABLE');
     const table = newTable(id(), '');
-    need('ADD');
-    const name = take('CONSTRAINT') ? id() : undefined;
-    need('FOREIGN');
-    need('KEY');
-    const fields = ids();
-    need('REFERENCES');
-    foreign(fields, at - 1, name);
+    do {
+      need('ADD');
+      const name = take('CONSTRAINT') ? id() : undefined;
+      need('FOREIGN');
+      need('KEY');
+      const fields = ids();
+      need('REFERENCES');
+      foreign(fields, at - 1, name);
+    } while (take(','));
     if (at !== tokens.length) fail('未対応の ALTER TABLE 構文です: ' + tokens[at]);
     return { table, notices };
   }
@@ -2166,6 +2168,7 @@ export function parseCreateTable(
         field.type = extraType.type;
         field.size = extraType.size;
         field.scale = extraType.scale;
+        if (extraType.expression) field.attributes.SQLExpression = extraType.expression;
       } else {
         const typeToken = at;
         let type = upper(tokens[at++]) ?? '';

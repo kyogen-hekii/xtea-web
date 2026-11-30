@@ -13,6 +13,7 @@ import {
   cutReportBox,
   pasteReportBox,
   rectangleBetween,
+  moveReportBox,
   decodeLegacyEol,
   deleteCanvas,
   deleteCanvasField,
@@ -190,6 +191,7 @@ function CanvasEditor({
   const [image, setImage] = useState<string>();
   const [box, setBox] = useState<SelectionBox>({ row: 1, column: 1, width: 1, height: 1 });
   const [color, setColor] = useState('BLUE');
+  const [destination, setDestination] = useState({ row: 1, column: 1 });
   const [text, setText] = useState('');
   const { id, kind, attributes } = current;
   const stored = canvasText(current);
@@ -361,6 +363,30 @@ function CanvasEditor({
                 disabled={!size || !block}
               >
                 矩形を貼り付け
+              </button>
+              {(['row', 'column'] as const).map((axis) => (
+                <label key={axis}>
+                  {axis === 'row' ? '移動先の行' : '移動先の列'}{' '}
+                  <input
+                    type="number"
+                    min={1}
+                    value={destination[axis] || ''}
+                    onChange={(e) =>
+                      setDestination({ ...destination, [axis]: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              ))}
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!reportTools}
+                onClick={() => {
+                  if (run(() => moveReportBox(document, index, id, box, destination)))
+                    setBox({ ...box, ...destination });
+                }}
+              >
+                矩形を移動（上書き）
               </button>
               <button
                 className="button secondary"

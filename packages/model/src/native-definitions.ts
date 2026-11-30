@@ -199,6 +199,8 @@ export type NativeDefinition = {
     templateSourceId?: string;
     /** Owner-level migration marker: absent in saves that kept styles only in sourceTree. */
     ioCanvasVersion?: 1;
+    /** Web-only provenance for a complete selective-import drawing block. */
+    flowMergeBatch?: { id: string; size: number };
     attributes: Partial<
       Record<(typeof nativeDefinitionDescriptors)[K]['attributes'][number], string>
     >;
@@ -240,6 +242,14 @@ const variants = Object.entries(nativeDefinitionDescriptors).map(([kind, spec]) 
       templateSourceId: identity.optional(),
       ...(kind === 'IOPanel' || kind === 'IOSpool'
         ? { ioCanvasVersion: z.literal(1).optional() }
+        : {}),
+      ...(kind === 'DataflowNode' || kind === 'DataflowLine'
+        ? {
+            flowMergeBatch: z
+              .object({ id: identity, size: z.number().int().min(1).max(100000) })
+              .strict()
+              .optional(),
+          }
         : {}),
       attributes: z
         .object(

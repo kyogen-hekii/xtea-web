@@ -15,6 +15,12 @@ import {
   type ModelerScanPreview as ScanPreview,
   type ScanSelection,
 } from '@xtea/model';
+import {
+  decodeScanBookmarks,
+  markMissingScanBookmarks,
+  scanBookmarkKey,
+  type ScanBookmarks,
+} from './modeler-scan-bookmarks';
 import './modeler-search.css';
 
 type Target = { address: ScanAddress; start?: number; end?: number; matched?: string };
@@ -29,13 +35,17 @@ function isInput(target: EventTarget | null) {
 }
 export function ModelerWholeScan({
   document,
+  projectId,
   busy,
   externalRevision,
   onChange,
   selectedTableId,
   onNavigateOwner,
+  editorTarget,
 }: {
   document: ModelDocument;
+  projectId: string;
+  editorTarget: (address: ScanAddress) => (() => void) | undefined;
   busy: boolean;
   externalRevision: number;
   onChange: (next: ModelDocument) => void;
@@ -54,7 +64,18 @@ export function ModelerWholeScan({
     route: string;
   }>();
   const [target, setTarget] = useState<Target>();
-  const [slots, setSlots] = useState<Record<number, ScanAddress>>({});
+  const storageKey = scanBookmarkKey(projectId, document.id);
+  const [bookmarks, setBookmarks] = useState<ScanBookmarks>(() => {
+    try {
+      return decodeScanBookmarks(window.localStorage.getItem(storageKey));
+    } catch {
+      return {};
+    }
+  });
+  const slots = Object.fromEntries(
+    Object.entries(bookmarks).map(([slot, bookmark]) => [slot, bookmark?.address]),
+  );
+  const [storageFailed, setStorageFailed] = useState(false);
   const [active, setActive] = useState<ScanAddress>();
   const [notice, setNotice] = useState('');
   // A failed/conflicted save must not leave a confirmation usable against a
@@ -63,9 +84,14 @@ export function ModelerWholeScan({
     if (busy) setPreview(undefined);
   }, [busy]);
   const pendingTable = useRef<string | undefined>(undefined);
-  // Tombstones belong to slot assignments, not owner IDs: a new node may reuse
-  // an ID after deletion without inheriting the old bookmark's invalid state.
-  const [deletedSlots, setDeletedSlots] = useState<number[]>([]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(bookmarks));
+      setStorageFailed(false);
+    } catch {
+      setStorageFailed(true);
+    }
+  }, [bookmarks, storageKey]);
   const entries = useMemo(() => scanEntries(document), [document]);
   const hits = useMemo(
     () => scanHits(document, query, sensitive, scope),
@@ -89,31 +115,27 @@ export function ModelerWholeScan({
   const live = (address: ScanAddress) =>
     owners.find((owner) => ownerKey(owner) === ownerKey(address));
   const usable = (address: ScanAddress) => !!live(address);
-  const slotUsable = (slot: number) =>
-    !!slots[slot] && !deletedSlots.includes(slot) && usable(slots[slot]);
+  const slotUsable = (slot: number) => {
+    const bookmark = bookmarks[slot];
+    return !!bookmark && !bookmark.missing && usable(bookmark.address);
+  };
   function clearSlot(slot: number) {
-    setSlots((old) => {
+    setBookmarks((old) => {
       const next = { ...old };
       delete next[slot];
       return next;
     });
-    setDeletedSlots((old) => old.filter((value) => value !== slot));
   }
   function toggleSlot(slot: number, address: ScanAddress) {
     if (!usable(address)) return;
-    setSlots((old) => {
+    setBookmarks((old) => {
       const next = { ...old };
-      if (
-        old[slot] &&
-        !deletedSlots.includes(slot) &&
-        live(old[slot]!) &&
-        ownerKey(old[slot]!) === ownerKey(address)
-      )
+      const prior = old[slot];
+      if (prior && !prior.missing && ownerKey(prior.address) === ownerKey(address))
         delete next[slot];
-      else next[slot] = address;
+      else next[slot] = { address };
       return next;
     });
-    setDeletedSlots((old) => old.filter((value) => value !== slot));
   }
   const activeEntry = (address: ScanAddress) =>
     entries.find((entry) => ownerKey(entry.address) === ownerKey(address));
@@ -135,12 +157,9 @@ export function ModelerWholeScan({
     // An old picker selection must not silently become the newly created owner
     // when the same ID is allocated again later.
     if (active && !live(active)) setActive(undefined);
-    const missing = Object.entries(slots)
-      .filter(([, address]) => !live(address))
-      .map(([slot]) => Number(slot));
-    if (missing.some((slot) => !deletedSlots.includes(slot)))
-      setDeletedSlots((old) => [...new Set([...old, ...missing])]);
-  }, [owners, slots, deletedSlots, active]); // eslint-disable-line react-hooks/exhaustive-deps
+    setBookmarks((old) => markMissingScanBookmarks(old, usable));
+  }, [owners, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  const jump = target && usable(target.address) ? editorTarget(target.address) : undefined;
   function open(address: ScanAddress, hit?: ScanHit) {
     if (
       busy ||
@@ -226,7 +245,7 @@ export function ModelerWholeScan({
         event.preventDefault();
         toggleSlot(slot, active);
       } else {
-        const address = slots[slot];
+        const address = bookmarks[slot]?.address;
         if (!address || !slotUsable(slot)) return;
         event.preventDefault();
         open(address);
@@ -418,7 +437,7 @@ export function ModelerWholeScan({
         </div>
       )}
       <details>
-        <summary>ノード一覧・一時しおり（1〜9）</summary>
+        <summary>ノード一覧・一時しおり（1〜9・このブラウザーに保存）</summary>
         <label>
           現在のノード{' '}
           <select
@@ -453,7 +472,7 @@ export function ModelerWholeScan({
                 {slot}:{' '}
                 {slots[slot]
                   ? slotUsable(slot)
-                    ? `${slots[slot].collection} ${slots[slot].ids.join('/')}`
+                    ? `${slots[slot]!.collection} ${slots[slot]!.ids.join('/')}`
                     : '削除済み'
                   : '空'}
               </span>
@@ -489,6 +508,7 @@ export function ModelerWholeScan({
           ))}
         </div>
       </details>
+      {storageFailed && <small role="status">このブラウザーにしおりを保存できません。</small>}
       {target && usable(target.address) && (
         <div className="modeler-scan-editor" role="dialog" aria-label="スキャン対象の編集">
           <h4>
@@ -545,6 +565,18 @@ export function ModelerWholeScan({
             />
           ) : (
             <p>このノードに検索可能な本文はありません。IDと現在の要素を確認しました。</p>
+          )}
+          {jump && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTarget(undefined);
+                jump();
+              }}
+            >
+              専用の設計編集を開く
+            </button>
           )}
           <button type="button" onClick={() => setTarget(undefined)}>
             編集を閉じる

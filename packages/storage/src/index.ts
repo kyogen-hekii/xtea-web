@@ -166,6 +166,7 @@ import {
 import { importLegacyFiles, applicationFromLegacy } from '@xtea/legacy-import';
 import {
   applicationState,
+  savedApplicationDefinition,
   saveApplication,
   applyApplication,
   planApplication,
@@ -2094,6 +2095,9 @@ export class ProjectStore {
       !this.workspaceProjectBusy(id),
       this.#workspaceEnabled,
     );
+  }
+  savedApplicationDefinition(id: string, revision: number) {
+    return this.withApplication(id, (db) => savedApplicationDefinition(db, revision), false, false);
   }
   saveApplication(id: string, revision: number, definition: ApplicationDefinition) {
     return this.withApplication(id, (db, initial) =>

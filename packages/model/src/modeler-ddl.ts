@@ -157,7 +157,9 @@ function individualType(field: ModelField): string | undefined {
   return undefined;
 }
 // SQLExpression is a physical SQL type, NOT BasicType/Length/Decimal interpolation.
+const characterUnitType = /^(?:CHAR|VARCHAR2)\s*\(\s*[1-9]\d{0,6}\s+(?:CHAR|BYTE)\s*\)$/i;
 function safeType(text: string): boolean {
+  if (characterUnitType.test(text)) return true;
   if (
     text.length > 240 ||
     !/^[\p{L}_][\p{L}\p{N}_]*(?:\s+[\p{L}_][\p{L}\p{N}_]*)*(?:\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\))?(?:\s+(?:UNSIGNED|WITH TIME ZONE|WITHOUT TIME ZONE|FOR BIT DATA))?$/iu.test(
@@ -391,6 +393,10 @@ function renderModelerDdl(
           `${table.id}.${field.id}`,
           'IDENTITY生成列の宣言は未対応です。通常列へ暗黙変換しません',
         );
+        return '';
+      }
+      if (sqlite && characterUnitType.test(domain.sqlExpression)) {
+        error(`${table.id}.${field.id}`, '文字・バイト単位の指定はSQLiteで再現できません');
         return '';
       }
       if (!sqlite) {

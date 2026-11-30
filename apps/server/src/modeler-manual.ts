@@ -36,8 +36,11 @@ function screen(
   fn: ModelFunction,
   entry: ProcedureIO,
   assets: () => ReturnType<ProjectStore['modelerOutputAssets']>,
+  historical: boolean,
 ) {
-  const keys = ioImageKeys(fn, entry);
+  if (historical && entry.kind === 'IOWebPage' && entry.attributes.FileName)
+    throw new StorageError('過去の添付ファイルが必要なWebページを含むため再生成できません。', 422);
+  const keys = historical ? undefined : ioImageKeys(fn, entry);
   const capture = keys && modelerIOImage(keys, '', assets());
   if (capture) return `data:${capture.asset.mime};base64,${capture.asset.base64}`;
   if (entry.kind === 'IOWebPage' && entry.attributes.FileName) {
@@ -65,6 +68,7 @@ export function buildManual(
   project: string,
   document: ModelDocument,
   revision?: number,
+  historical = false,
 ) {
   const entries = nativeDefinitionsOf(document).entries;
   // The ordinary editor resolvers scan the projected collections on a lookup.
@@ -105,6 +109,9 @@ export function buildManual(
       throw new StorageError('マニュアルが8MBを超えています。公開していません。', 422);
     parts.push(html);
   }
+  const historicalNotice = historical
+    ? '<p>過去の保存定義から再生成した設計版です。添付画像は含めず、保存されたフォーム・帳票の設計を表示します。</p>'
+    : '';
   const screens = new Map<
     string,
     { id: string; entry: ProcedureIO; fn: ModelFunction; callers: Map<string, string> }
@@ -120,7 +127,7 @@ export function buildManual(
     article h4{margin:.15rem 0}figure{margin:.5rem 0}figcaption{font-size:.9rem} :target{outline:2px solid #728fab;outline-offset:3px}
     @media (max-width:38rem){article{margin-left:0!important}main{overflow-wrap:anywhere}}
     @media print{body,main{background:white;border:0;margin:0;padding:0}article,figure{break-inside:avoid} :target{outline:0}}
-    </style><main><h1 id="top" tabindex="-1">${escape(document.name)} — 業務マニュアル</h1>${revision === undefined ? '' : `<p data-xtea-design-revision="${revision}">設計の保存版: ${revision}</p>`}${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
+    </style><main><h1 id="top" tabindex="-1">${escape(document.name)} — 業務マニュアル</h1>${revision === undefined ? '' : `<p data-xtea-design-revision="${revision}">設計の保存版: ${revision}</p>`}${historicalNotice}${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
   for (const [i, role] of roles.entries()) {
     const owned = tasks.filter((task) => task.attributes.RoleID === role.attributes.ID);
     add(
@@ -192,6 +199,7 @@ export function buildManual(
       fn,
       entry,
       () => (assets ??= store.modelerOutputAssets(project)),
+      historical,
     );
     const caption =
       typeof image === 'string' && image.startsWith('data:image/svg+xml;')
@@ -222,7 +230,32 @@ export function publishManual(
     (item) => item.id === documentId && item.kind === 'design',
   );
   if (!document) throw new StorageError('保存した設計モデルが見つかりません。', 404);
-  const bytes = buildManual(store, project, document, revision);
+  return storeManual(store, project, revision, buildManual(store, project, document, revision));
+}
+
+export function rebuildHistoricalManual(
+  store: ProjectStore,
+  project: string,
+  documentId: string,
+  revision: number,
+  expected: number,
+) {
+  const state = store.application(project);
+  if (state.revision !== expected) throw new StorageError('保存版を再読込してください。', 409);
+  if (revision >= expected) throw new StorageError('現在より前の保存版を指定してください。', 422);
+  const document = store
+    .savedApplicationDefinition(project, revision)
+    ?.documents.find((item) => item.id === documentId && item.kind === 'design');
+  if (!document) throw new StorageError('指定した保存版に設計モデルが見つかりません。', 404);
+  return storeManual(
+    store,
+    project,
+    revision,
+    buildManual(store, project, document, revision, true),
+  );
+}
+
+function storeManual(store: ProjectStore, project: string, revision: number, bytes: Buffer) {
   const digest = hash(bytes),
     path = pathFor(digest);
   const workspace = store.workspaceFiles(project);

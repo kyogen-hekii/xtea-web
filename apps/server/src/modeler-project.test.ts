@@ -136,6 +136,52 @@ test('external usage follows saved references and shows CRUD only for linked or 
 
 const manualXml = `<System Name="W&amp;D" Descriptions="one#EOL#two"><Role ID="R" Name="Engineer"/><Task ID="T" RoleID="R" Name="Check inventory"><TaskAction Label="Scan &lt;unsafe&gt;" SortKey="0010" IndentLevel="0"><TaskFunctionIO FunctionID="F" IOID="P" Operations="Confirm#EOL#Save"/><TaskFunctionIO FunctionID="F" IOID="W"/></TaskAction></Task><Function ID="F" Name="Inventory"><IOPanel ID="P" Name="Scan panel" Size="10,4" FontSize="16" Background="WINDOW" ImageText="&lt;OK&gt;#EOL#Save"><IOPanelStyle Value="0,4,FG,RED"/><IOPanelStyle Value="1,3,FG,BLUE"/><IOPanelStyle Value="5,9,BG,YELLOW"/><IOPanelStyle Value="5,9,UL"/></IOPanel><IOWebPage ID="W" Name="Inventory image" FileName="&lt;CURRENT&gt;/images/page.png"/></Function></System>`;
 
+test('rebuilds a saved historical definition without using current assets or changing the draft', async () => {
+  const { app, base, store, project } = fixture(
+    manualXml.replace('FileName="&lt;CURRENT&gt;/images/page.png"', ''),
+  );
+  const initial = store.application(project.id);
+  const old = store.saveApplication(project.id, initial.revision, initial.definition);
+  const oldDocument = old.definition.documents[0]!;
+  const changed = structuredClone(old.definition);
+  changed.documents[0]!.name = 'Newer definition';
+  const current = store.saveApplication(project.id, old.revision, changed);
+  const endpoint = `${base}/modeler/manual/rebuild`;
+  const request = (expected: number, revision = old.revision) => ({
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ expected, revision, documentId: oldDocument.id }),
+  });
+  expect((await app.rawRequest(endpoint, request(current.revision))).status).toBe(401);
+  expect((await app.request(endpoint, request(old.revision))).status).toBe(409);
+  const response = await app.request(endpoint, request(current.revision));
+  expect(response.status).toBe(200);
+  const edition = await response.json();
+  const html = await (await app.request(edition.href)).text();
+  expect(html).toContain('過去の保存定義から再生成');
+  expect(html).toContain('W&amp;D');
+  expect(html).not.toContain('Newer definition');
+  expect(store.application(project.id).revision).toBe(current.revision);
+});
+
+test('historical rebuild refuses a webpage attachment instead of substituting current bytes', async () => {
+  const { app, base, store, project } = fixture(manualXml);
+  const initial = store.application(project.id);
+  const old = store.saveApplication(project.id, initial.revision, initial.definition);
+  const current = store.saveApplication(project.id, old.revision, old.definition);
+  const response = await app.request(`${base}/modeler/manual/rebuild`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      expected: current.revision,
+      revision: old.revision,
+      documentId: old.definition.documents[0]!.id,
+    }),
+  });
+  expect(response.status).toBe(422);
+  expect(store.workspaceFiles(project.id).files).toEqual([]);
+});
+
 test('publishes a revision-checked, standalone manual with screen images and escaped definitions', async () => {
   const { app, base, store, project, upload } = fixture(manualXml);
   upload(

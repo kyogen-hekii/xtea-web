@@ -503,6 +503,29 @@ export function cutReportBox(doc: ModelDocument, index: number, id: string, box:
   return { block, document: changeText(doc, item, edits) };
 }
 
+/** One draft transition even when source and destination overlap. */
+export function moveReportBox(
+  doc: ModelDocument,
+  index: number,
+  id: string,
+  box: SelectionBox,
+  origin: Pick<SelectionBox, 'row' | 'column'>,
+) {
+  const { text, size, formats } = reportContext(doc, index, id);
+  const masks = boxRanges(text, size, box);
+  if (origin.row === box.row && origin.column === box.column) return doc;
+  if (
+    formats.some(
+      ({ entry, style }) =>
+        masks.some(({ start, end }) => start < style.end && end > style.start) &&
+        nativeDefinitionHasUnmanagedMetadata(doc, entry),
+    )
+  )
+    throw new Error('追加のXML情報を持つ書式は矩形で移動できません。');
+  const cut = cutReportBox(doc, index, id, box);
+  return pasteReportBox(cut.document, index, id, origin, cut.block);
+}
+
 export function removeCanvasStyle(
   doc: ModelDocument,
   index: number,

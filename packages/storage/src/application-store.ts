@@ -121,6 +121,18 @@ export function applicationState(
         ),
       )
     : initial;
+  const definition = hydrateApplicationDefinition(parsed, !!state);
+  return {
+    revision,
+    definition,
+    activeRevision: state?.active == null ? null : Number(state.active),
+    activeDocument: state?.document == null ? null : String(state.document),
+    sqlContext: readSqlContext(db).context,
+    issues: validateApplication(definition, readSqlContext(db).context),
+  };
+}
+
+function hydrateApplicationDefinition(parsed: ApplicationDefinition, stored: boolean) {
   // Legacy revisions stored groups as {id,name}; project source attributes on read,
   // and persist the enriched canonical shape only when the next revision is saved.
   const definition = {
@@ -131,15 +143,21 @@ export function applicationState(
       ),
     ),
   };
-  if (state) hydrateRuleReadTargets(hydrateStoredReferences(definition));
-  return {
-    revision,
-    definition,
-    activeRevision: state?.active == null ? null : Number(state.active),
-    activeDocument: state?.document == null ? null : String(state.document),
-    sqlContext: readSqlContext(db).context,
-    issues: validateApplication(definition, readSqlContext(db).context),
-  };
+  if (stored) hydrateRuleReadTargets(hydrateStoredReferences(definition));
+  return definition;
+}
+
+export function savedApplicationDefinition(db: DatabaseSync, revision: number) {
+  if (!Number.isSafeInteger(revision) || revision < 1 || !hasTable(db, 'xtea_definition_versions'))
+    return;
+  const row = db
+    .prepare('SELECT definition FROM xtea_definition_versions WHERE revision = ?')
+    .get(revision);
+  if (row)
+    return hydrateApplicationDefinition(
+      applicationSchema.parse(JSON.parse(String(row.definition))),
+      true,
+    );
 }
 function initialize(db: DatabaseSync) {
   db.exec(`CREATE TABLE IF NOT EXISTS xtea_definition_versions (revision INTEGER PRIMARY KEY, definition TEXT NOT NULL, created TEXT NOT NULL) STRICT;

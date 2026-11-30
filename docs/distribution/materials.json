@@ -5416,6 +5416,41 @@
     }
   },
   "modifications": {
+    "apps/web/src/ModelerNativeStructure.tsx": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/MainMenu.HTML", "modeler/help/XeadFileFormat.pdf"],
+      "change": "Descriptor-based placement UI and guarded Function I/O moves. No original code copied."
+    },
+    "apps/web/src/ModelerExternalMonitor.tsx": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/System.HTML", "modeler/help/Table.HTML"],
+      "change": "Opt-in design-wide reference-file monitoring. No original code copied."
+    },
+    "apps/web/src/modeler-scan-bookmarks.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/MainMenu.HTML"],
+      "change": "Browser-scoped persisted scan slots and missing target markers. No original code copied."
+    },
+    "apps/web/src/modeler-scan-editor-target.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/MainMenu.HTML"],
+      "change": "Stable owner resolution for jumps from scan to design editors. No original code copied."
+    },
+    "packages/model/src/modeler-native-structure.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/XeadFileFormat.pdf"],
+      "change": "Canonical native structure placement with guarded ownership changes. No original code copied."
+    },
+    "packages/model/src/modeler-merge-flow-repeat.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/ImportXead.HTML"],
+      "change": "Detect intact repeat-import flow blocks by mapped topology. No original code copied."
+    },
+    "packages/model/src/modeler-sync-field-merge.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/Table.HTML"],
+      "change": "Three-way merge of independent sync field edits. No original code copied."
+    },
     "apps/web/src/MaintenanceExchange.tsx": {
       "classification": "project-authored",
       "originals": ["driver/help/Table.HTML", "XeadEditor/LICENSE"],

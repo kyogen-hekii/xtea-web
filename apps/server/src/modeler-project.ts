@@ -4,7 +4,13 @@ import { z } from 'zod';
 import type { ProjectStore } from '@xtea/storage';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 import { externalModel, externalTableUsage } from './modeler-external-model';
-import { manualCatalog, publishManual, readManual, revokeManual } from './modeler-manual';
+import {
+  manualCatalog,
+  publishManual,
+  readManual,
+  rebuildHistoricalManual,
+  revokeManual,
+} from './modeler-manual';
 
 const manualDigest = z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/) });
 
@@ -74,6 +80,29 @@ export function modelerProjectRoutes(store: ProjectStore, sessions: OwnerSession
           revision: result.revision,
           digest: result.digest,
           href: `/api/projects/${encodeURIComponent(c.req.param('id'))}/modeler/manual/${result.digest}`,
+        });
+      },
+    )
+    .post(
+      '/api/projects/:id/modeler/manual/rebuild',
+      zValidator(
+        'json',
+        z
+          .object({
+            documentId: z.string().min(1).max(128),
+            revision: z.number().int().positive(),
+            expected: z.number().int().positive(),
+          })
+          .strict(),
+      ),
+      (c) => {
+        requireCurrentOwner(c, sessions);
+        const project = c.req.param('id');
+        const { documentId, revision, expected } = c.req.valid('json');
+        const result = rebuildHistoricalManual(store, project, documentId, revision, expected);
+        return c.json({
+          ...result,
+          href: `/api/projects/${encodeURIComponent(project)}/modeler/manual/${result.digest}`,
         });
       },
     )

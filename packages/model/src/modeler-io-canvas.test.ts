@@ -16,6 +16,7 @@ import {
   formatCanvas,
   ioCanvases,
   moveCanvasField,
+  moveReportBox,
   positionCanvas,
   saveCanvas,
   saveCanvasField,
@@ -59,6 +60,19 @@ test('panel field types and text positions are independent per function and surv
   doc = deleteCanvas(doc, 0, id);
   expect(canvasFields(doc, id)).toHaveLength(0);
   expect(canvasFields(doc, copy.id)).toHaveLength(4);
+});
+
+test('moves an overlapping styled rectangle in one model transition', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = saveCanvas(doc, 0, id, { Size: '8,3' }, 'ABCD');
+  const box = { row: 1, column: 1, width: 2, height: 1 };
+  doc = formatCanvas(doc, 0, id, box, { type: 'UL' });
+  const next = moveReportBox(doc, 0, id, box, { row: 1, column: 2 });
+  expect(canvasText(ioCanvases(next, 0)[0]!)).toBe(' ABD');
+  expect(canvasStyles(next, id).map((entry) => entry.attributes.Value)).toEqual(['1,3,UL']);
+  expect(() => moveReportBox(doc, 0, id, box, { row: 1, column: 8 })).toThrow();
+  expect(canvasText(ioCanvases(doc, 0)[0]!)).toBe('ABCD');
 });
 
 test('spool rectangular styling uses disjoint rows, native UTF-16 offsets and overlap order', () => {

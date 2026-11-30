@@ -173,7 +173,15 @@ test('rebinds an imported role, procedure, flow, canvas and diagram layout witho
   expect(drawing.diagnostics.size).toBe(0);
   expect(drawing.lines[0]?.attributes).toMatchObject({ NodeID1: '1', NodeID2: '2' });
   expect(drawing.nodes[0]?.attributes.RoleID).toBe('80');
-  const appended = previewModelerMerge(merged, source, opts);
+  const repeated = previewModelerMerge(merged, source, opts);
+  expect(repeated.log.some((row) => row.message.includes('追記しません'))).toBe(true);
+  expect(businessFlow(repeated.document!, drawing.area!.id).nodes).toHaveLength(2);
+  const changedDonor = structuredClone(source);
+  const donorNode = changedDonor.nativeDefinitions!.entries.find(
+    (entry) => entry.kind === 'DataflowNode',
+  )!;
+  donorNode.attributes.Descriptions = 'Different drawing';
+  const appended = previewModelerMerge(merged, changedDonor, opts);
   expect(appended.log.some((row) => row.level === 'warning' && row.message.includes('追記'))).toBe(
     true,
   );

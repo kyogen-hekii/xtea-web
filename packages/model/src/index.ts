@@ -1,6 +1,7 @@
 import { z } from 'zod';
 export * from './legacy';
 export * from './native-definitions';
+export * from './modeler-native-structure';
 export * from './native-data-types';
 export * from './native-binary';
 export * from './native-xml';

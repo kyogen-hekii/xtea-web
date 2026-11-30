@@ -157,8 +157,16 @@ export function previewModelerSqlImport(
             SortKey: String((index + 1) * 10).padStart(5, '0'),
             ShowOnModel: String(!hide.has(field.id.toLowerCase())),
           };
-          if (!input.domains) continue;
-          const sqlExpression = expression(field);
+          const explicit = field.attributes.SQLExpression;
+          delete field.attributes.SQLExpression;
+          if (!input.domains) {
+            if (explicit)
+              throw new Error(
+                '文字単位付きの型を保持するにはデータタイプ生成を有効にしてください: ' + field.id,
+              );
+            continue;
+          }
+          const sqlExpression = explicit ?? expression(field);
           const matches = domains.filter(
             (entry) =>
               entry.sqlExpression === sqlExpression &&

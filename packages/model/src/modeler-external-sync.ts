@@ -11,6 +11,7 @@ import { modelRelationDiagnostics } from './model-relations';
 import { fieldDependencies } from './modeler-fields';
 import { renumberNativeFieldOrder } from './modeler-field-order';
 import { semicolonTokens } from './system-content';
+import { mergeIndependentFieldEdits } from './modeler-sync-field-merge';
 
 export function externalModelReferences(value: string) {
   return semicolonTokens(value).filter((path) => path.toUpperCase() !== '*NONE');
@@ -158,13 +159,22 @@ export function previewExternalTable(
     }
     // Preserve local ordering and native identity, even for a matched definition.
     const attributes = { ...field.attributes, ...props.attributes };
+    if (base)
+      for (const name of ['Name', 'Descriptions']) {
+        if (base.upstream.attributes[name] !== undefined && props.attributes[name] === undefined)
+          delete attributes[name];
+      }
     if (field.attributes.SortKey === undefined) delete attributes.SortKey;
     else attributes.SortKey = field.attributes.SortKey;
     if (!other.domainId) delete attributes.DataTypeID;
-    const next = { ...field, ...props, attributes };
+    let next = { ...field, ...props, attributes };
     if (!other.domainId) delete next.domainId;
+    const merged =
+      base && mergeIndependentFieldEdits(field, next, props, base.local, base.upstream, same);
+    if (merged) next = merged;
     if (
       base &&
+      !merged &&
       !same(field, base.local) &&
       !same(field, next) &&
       choice(

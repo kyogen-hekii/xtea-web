@@ -2,7 +2,7 @@ import { expect, test, type Page } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 const destination = `<System Name="Merge destination"><Subsystem ID="7" SortKey="stock" Name="Stock"/><Table ID="9" SortKey="CATALOG" Name="Old Catalog" SubsystemID="7"><TableField ID="5" Alias="code" Name="Local code"/></Table><Table ID="13" SortKey="LOCAL" Name="Local only"/></System>`;
-const source = `<System Name="Merge source"><Role ID="24" SortKey="OPS" Name="Ops crew"/><Task ID="29" SortKey="RUN" Name="Run orders" RoleID="24"/><Subsystem ID="80" SortKey="stock" Name="Source stock"/><Table ID="13" SortKey="CATALOG" Name="New Catalog" SubsystemID="80"><TableField ID="22" Alias="code" Name="Incoming code"/><TableField ID="5" Alias="details" Name="Incoming details"/><Script Name="Prepare" EventP="BR" EventR="BR()" Text="// retained design rule"/></Table><Table ID="9" SortKey="NOT_SELECTED" Name="Not selected"/></System>`;
+const source = `<System Name="Merge source"><Role ID="24" SortKey="OPS" Name="Ops crew"/><Task ID="29" SortKey="RUN" Name="Run orders" RoleID="24"/><SubjectArea ID="30" SortKey="WORK" Name="Work flow" BoundaryPosition="0,0" BoundarySize="700,400" BoundarySetting="1"><DataflowNode ID="31" Type="Process" TaskID="29" Position="0,0" SlideNumber="1"/></SubjectArea><Subsystem ID="80" SortKey="stock" Name="Source stock"/><Table ID="13" SortKey="CATALOG" Name="New Catalog" SubsystemID="80"><TableField ID="22" Alias="code" Name="Incoming code"/><TableField ID="5" Alias="details" Name="Incoming details"/><Script Name="Prepare" EventP="BR" EventR="BR()" Text="// retained design rule"/></Table><Table ID="9" SortKey="NOT_SELECTED" Name="Not selected"/></System>`;
 async function importDesign(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
@@ -60,7 +60,7 @@ test('M36 shows the unknown source line before applying valid design-only DDL', 
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await expect(dialog.getByRole('region', { name: '取り込み結果' })).toContainText('2 行: エラー');
   await text.fill(
-    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40), RecordCreateDTTM TIMESTAMP(6)); CREATE TABLE Line (pid INTEGER, payload CHAR(8) FOR BIT DATA); ALTER TABLE Line ADD CONSTRAINT FK_Report FOREIGN KEY(pid) REFERENCES Report ON DELETE CASCADE;',
+    'CREATE TABLE Report (id INT(11) PRIMARY KEY, Label VARCHAR2(40 CHAR), RecordCreateDTTM TIMESTAMP(6)); CREATE TABLE Line (pid INTEGER, payload CHAR(8) FOR BIT DATA); ALTER TABLE Line ADD CONSTRAINT FK_Report FOREIGN KEY(pid) REFERENCES Report ON DELETE CASCADE;',
   );
   await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
   await dialog.getByRole('button', { name: '設計に反映' }).click();
@@ -99,6 +99,7 @@ test('M37 cancel leaves the draft unchanged; applying a selection retains destin
     await dialog.getByRole('checkbox', { name: /CATALOG — New Catalog/ }).check();
     await dialog.getByRole('checkbox', { name: /OPS — Ops crew/ }).check();
     await dialog.getByRole('checkbox', { name: /RUN — Run orders/ }).check();
+    await dialog.getByRole('checkbox', { name: /WORK — Work flow/ }).check();
     await dialog.getByRole('button', { name: '取り込みプレビュー' }).click();
     const log = page.waitForEvent('download');
     await dialog.getByRole('button', { name: '取り込みログを保存' }).click();
@@ -139,4 +140,9 @@ test('M37 cancel leaves the draft unchanged; applying a selection retains destin
     entries.find((entry) => entry.kind === 'Task' && entry.attributes.SortKey === 'RUN')?.attributes
       .RoleID,
   ).toBe(role?.attributes.ID);
+  const repeated = await preview();
+  await expect(repeated.getByRole('region', { name: '取り込み結果' })).toContainText(
+    '同じ図形・矢印は追記しません',
+  );
+  await repeated.getByRole('button', { name: '取り込みを取消' }).click();
 });

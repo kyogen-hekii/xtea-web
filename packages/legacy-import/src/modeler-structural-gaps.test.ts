@@ -5,6 +5,7 @@ import {
   editDiagramPlacement,
   editTableIOFieldStructure,
   moveCanvasStyle,
+  modelerNativeStructure,
   moveModelRelation,
   moveProcedureIO,
   newDocument,
@@ -30,6 +31,43 @@ function load(xml: string) {
     Object.fromEntries(sources.map((s) => [s.document.id, s.tree])),
   ).documents[0]!;
 }
+
+test('moves a native IO with its children to another function and keeps extension ownership on round-trip', () => {
+  const xml =
+    '<System Name="Structure"><Function ID="F"><IOSpool ID="1" SortKey="0010" Name="Spool" Size="20,5" Background="WHITE" ImageText="abc" Extra="yes"><IOSpoolStyle Value="0,2,UL"/><Extra>child</Extra></IOSpool></Function><Function ID="G"/></System>';
+  const doc = load(xml);
+  const io = procedureIOs(doc, 0)[0]!;
+  const moved = modelerNativeStructure(doc, io.id, { functionId: 'G' });
+  expect(procedureIOs(moved, 0)).toEqual([]);
+  expect(procedureIOs(moved, 1)[0]?.id).toBe(io.id);
+  const output = exportNativeDefinitionsXml(moved);
+  expect(output).toMatch(
+    /<Function[^>]*ID="G"[\s\S]*<IOSpool[^>]*Extra="yes"[\s\S]*<Extra>child<\/Extra>/,
+  );
+  const reloaded = load(output);
+  expect(procedureIOs(reloaded, 0)).toEqual([]);
+  expect(canvasStyles(reloaded, procedureIOs(reloaded, 1)[0]!.id)).toHaveLength(1);
+  const blocked = load(
+    xml.replace(
+      '</System>',
+      '<Task ID="T"><TaskAction><TaskFunctionIO FunctionID="F" IOID="1"/></TaskAction></Task></System>',
+    ),
+  );
+  expect(() =>
+    modelerNativeStructure(blocked, procedureIOs(blocked, 0)[0]!.id, { functionId: 'G' }),
+  ).toThrow(/参照/);
+  const siblings = load(
+    '<System Name="Structure"><Department ID="1" SortKey="0010" Name="One"/><Department ID="2" SortKey="0020" Name="Two"/></System>',
+  );
+  const reordered = modelerNativeStructure(siblings, siblings.nativeDefinitions!.entries[0]!.id, {
+    direction: 1,
+  });
+  expect(
+    reordered.nativeDefinitions!.entries.map(
+      (entry) => 'SortKey' in entry.attributes && entry.attributes.SortKey,
+    ),
+  ).toEqual(['0020', '0010']);
+});
 
 test('physical add/remove/order of native diagram places is local, checked, and round-trips without resurrecting deleted extensions', () => {
   const doc = load(
