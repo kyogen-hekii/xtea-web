@@ -72,6 +72,21 @@ test('checkpoint retry is private and remains an exact retained-run route', () =
   ).toBeUndefined();
 });
 
+test('retained aggregate open is a switched-only exact direct POST', () => {
+  for (const fn of ['batch', 'runs']) {
+    const path = `${base}/${fn}/aggregate/open`;
+    expect(classifyRuntimeProjectRoute('POST', path, project)).toBeUndefined();
+    expect(classifyRuntimeProjectRoute('POST', path, project, false, true)).toEqual({
+      kind: 'function',
+      functionId: fn,
+      operation: 'aggregate/open',
+    });
+    expect(classifyRuntimeProjectRoute('POST', path, other, false, true)).toBeUndefined();
+    for (const method of ['GET', 'HEAD', 'PUT', 'DELETE'])
+      expect(classifyRuntimeProjectRoute(method, path, project, false, true)).toBeUndefined();
+  }
+});
+
 test('direct aggregate DELETE alias is private, including a function named runs', () => {
   for (const fn of ['batch', 'runs']) {
     const path = `${base}/${fn}/aggregate/delete`;
@@ -124,7 +139,7 @@ test.each([true, false])(
         ).values(),
       ];
       const direct = routes.filter((route) => route.path.includes('/:functionId/'));
-      expect(direct).toHaveLength(switched ? 19 : 15);
+      expect(direct).toHaveLength(switched ? 20 : 15);
       expect(
         direct.filter(({ path }) => path === recordCancelRoute).map(({ method }) => method),
       ).toEqual(switched ? ['POST'] : []);

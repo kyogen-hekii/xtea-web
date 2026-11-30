@@ -97,8 +97,8 @@ export function ownedAggregateWritePresentation(
   );
 }
 
-/** Only the host-injected borrowed owner may present REMOVE_ROW approval.
- * No public handler calls this projector or accepts its reply schema. */
+/** The retained workspace owner may present REMOVE_ROW approval and grid drafts.
+ * Legacy execution presentation must not advertise those capabilities. */
 export function borrowedRemovalPresentation(
   state: ExecutionState,
   document: ModelDocument,
@@ -814,7 +814,11 @@ function runtimeProjection(
               previews: dynamicRecord(record(rowTable)),
               previewIntent: z.object({ rowId: str, version: num }).optional(),
               ...(policy === 'borrowed-removal' && fn?.type === 'XF310'
-                ? { removalApproval: z.literal(true).optional() }
+                ? {
+                    removalApproval: z.literal(true).optional(),
+                    gridRemovalDraft: z.literal(true).optional(),
+                    approvedRemovalRevisions: z.array(str).max(1000).optional(),
+                  }
                 : {}),
               closingAfterDeleteVeto: bool.optional(),
               choices: z.object({

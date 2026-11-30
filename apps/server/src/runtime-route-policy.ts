@@ -45,6 +45,7 @@ const direct = new Set([
 // Admission here is not a grant. Direct record cancel still requires the
 // current function grant and the caller's exact parked Session turn.
 const switchedDirect = new Set([
+  'POST aggregate/open',
   'POST aggregate/check/approval',
   'POST aggregate/close',
   'POST aggregate/delete',

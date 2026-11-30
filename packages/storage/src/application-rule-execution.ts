@@ -67,6 +67,7 @@ import {
   runtimeApplication,
   runtimeSession,
   sessionApi,
+  writeBorrowedSystemVariant,
   type SessionNumberOperations,
 } from './application-session';
 import { sessionSystemMethods } from './application-session-system';
@@ -248,12 +249,13 @@ type SyncReadBinding = BorrowedRuleBinding &
     notice?: (text: string) => void;
     execute: (input: OperatorRequest) => ReturnType<typeof dispatchTableOperator>;
     reserveEvaluatorNumbers?: (tableId: string) => RecordValues;
+    aggregateEvaluatorStatements?: OperatorStatementTurn;
   }>;
 
 // The real synchronous owner has no dialog/child driver. Empty cancellation is
 // synchronous and writes the current registered Map, not a guest put override.
 const syncReadEnvironment = `
-      instance.getReferOperator=()=>__transportRefusal('Unported synchronous read getReferOperator');
+      instance.getReferOperator=()=>__transportRefusal('getReferOperator requires an active list receiver.');
       instance.cancelWithMessage=function(message) {
         const code=__xteaControl('cancel',String(message));
         if(code!==null) __putHostMapKey(__borrowedMaps().returnMap,'RETURN_CODE',code);
@@ -324,10 +326,12 @@ export const borrowedRuleSessionMethods = [
   ...fileOperatorMethods,
   'getFilterValue',
   'getFilterValueMap',
+  'setFilterValue',
   'getUserVariantDescription',
   'getSystemVariantString',
   'getSystemVariantInteger',
   'getSystemVariantFloat',
+  'setSystemVariant',
   'getTaxAmount',
   'getAnnualExchangeRate',
   'getMonthlyExchangeRate',
@@ -807,6 +811,7 @@ export class RuleExecution {
   private asyncVm?: QuickJSAsyncContext;
   private control?: RuleControl;
   private aggregateLoadCancel?: () => void;
+  private sessionTableCopy?: (args: unknown[]) => Promise<number>;
   private offerLog?: (text: string) => void;
   private syncControl?: (input: { action: string; args: unknown[] }) => unknown;
 
@@ -874,9 +879,7 @@ export class RuleExecution {
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
     if (editing && this.borrowedList && !this.borrowedList.sublist)
-      throw terminalHostError(
-        observeUnportedOwnerClose(new Error('Owner close: unported borrowed XF110 SubList.')),
-      );
+      throw terminalHostError(new Error('Owner close: XF110 SubList receiver is not registered.'));
     this.batchEditing = editing;
     if (this.vm) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -1007,6 +1010,18 @@ export class RuleExecution {
     this.onWrite = onWrite;
   }
 
+  enableSessionTableCopy(copy: (args: unknown[]) => Promise<number>) {
+    if (
+      this.vm ||
+      this.closed ||
+      !this.registeredProjection ||
+      !this.borrowedRules ||
+      this.syncRead
+    )
+      throw terminalHostError(new Error('Unregistered retained Session table copy.'));
+    this.sessionTableCopy = copy;
+  }
+
   get interactive() {
     return !!this.asyncVm;
   }
@@ -1069,15 +1084,13 @@ export class RuleExecution {
     const ownerType = this.document.functions.find((fn) => fn.id === this.functionId)?.type;
     const directEvaluatorTurn =
       ownerType === 'XF200' ? this.syncRead?.directRecordStatements : undefined;
-    // A report has a registered, pinned owner view just like the SubList.
+    const boundEvaluatorTurn = directEvaluatorTurn ?? this.syncRead?.aggregateEvaluatorStatements;
+    // Main lists lend their active view only during the owner turn. The
+    // Evaluator registry follows that use-right, not a cached SQLite handle.
+    // The private 7c reader has no such Evaluator admission; the real direct
+    // aggregate explicitly registers its statement lane.
     const coordinatedEvaluator =
-      (!borrowed ||
-        borrowedList?.sublist ||
-        directEvaluatorTurn ||
-        (ownerType === 'XF200' && this.syncRead?.suspendRecordCommit) ||
-        (this.borrowedHeader &&
-          (ownerType === 'XF290' || ownerType === 'XF390' || ownerType === 'XF310'))) &&
-      !!db &&
+      (!this.syncRead || boundEvaluatorTurn || this.syncRead.suspendRecordCommit) &&
       !!this.registeredProjection &&
       evaluatorCoordinator instanceof ApplicationTransactionCoordinator &&
       evaluatorBinding?.owner
@@ -1099,18 +1112,21 @@ export class RuleExecution {
               !this.terminalHostFailure &&
               !this.vmFailure &&
               !!this.recoverBatchEvaluatorInsert?.(message),
-            directEvaluatorTurn ?? this.statementTurn,
+            boundEvaluatorTurn ?? this.statementTurn,
             !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
-            !!directEvaluatorTurn,
-            this.syncRead?.notice,
+            !!boundEvaluatorTurn,
+            this.syncRead?.notice ?? borrowed?.notice,
             this.syncRead?.reserveEvaluatorNumbers,
           );
     this.evaluators = evaluators;
     let evaluatorSignalling = false;
+    const evaluateOnView = <T>(validate: (view: DatabaseSync) => T) =>
+      borrowed
+        ? borrowed.withView(validate)
+        : coordinatedEvaluator!.coordinator.manual(coordinatedEvaluator!.owner, validate);
     const assertEvaluatorTurn = () => {
       if (
         this.closed ||
-        (borrowedList?.sublist && !this.batchEditing) ||
         !this.ruleBodyTurns ||
         this.serializationTurns ||
         this.pendingHostControls ||
@@ -1119,8 +1135,8 @@ export class RuleExecution {
       )
         throw new Error('TableEvaluator: not an active owner rule turn.');
       this.registeredProjection!.authorize();
-      coordinatedEvaluator!.coordinator.manual(coordinatedEvaluator!.owner, (view) => {
-        if (view !== db || operatorStatementTurn(view) !== this.statementTurn)
+      evaluateOnView((view) => {
+        if ((db && view !== db) || operatorStatementTurn(view) !== this.statementTurn)
           throw new Error('TableEvaluator: owner view or statement policy changed.');
         if (!isProvisionalRowAdmission(view)) assertTransactionCheckpointAllowed(view);
       });
@@ -1144,7 +1160,7 @@ export class RuleExecution {
             evaluatorSignalling = false;
           }
         },
-        () => assertTransactionCheckpointAllowed(db),
+        () => evaluateOnView(assertTransactionCheckpointAllowed),
         !!this.borrowedHeader && (ownerType === 'XF290' || ownerType === 'XF390'),
       );
     if (this.ownerClose) {
@@ -1178,9 +1194,12 @@ export class RuleExecution {
       bridgeHandles.set(
         '__refuseSessionTableOperator',
         vm.newFunction('__refuseSessionTableOperator', () => {
+          const operation = 'Session TableOperator factory';
           const error = terminalHostError(
-            observeUnportedOwnerClose(
-              new Error('Owner close: unported Session TableOperator factory.'),
+            new Error(
+              this.serializationTurns || this.registeredProjection?.serializing
+                ? 'Webの画面表示中は実行できません: ' + operation
+                : 'Owner close: independent Session binding required: ' + operation,
             ),
           );
           this.rememberHostFailure(error);
@@ -1193,7 +1212,7 @@ export class RuleExecution {
     const legacyOnly = (operation: string) => {
       if (this.ownerClose) {
         const error = terminalHostError(
-          observeUnportedOwnerClose(new Error('Owner close: unported bridge: ' + operation)),
+          new Error('Owner close: legacy dispatch refused: ' + operation),
         );
         this.rememberHostFailure(error);
         throw error;
@@ -1410,24 +1429,26 @@ export class RuleExecution {
       }
       guardProjected(input.name);
       if (borrowed) {
-        if (!this.ruleBodyTurns || this.serializationTurns || !sessionMethods.includes(input.name))
+        if (!this.ruleBodyTurns || this.serializationTurns)
+          throw terminalHostError(
+            new Error('Owner close: Session API outside the live rule turn.'),
+          );
+        if (!sessionMethods.includes(input.name))
           throw terminalHostError(
             observeUnportedOwnerClose(
-              new Error(
-                borrowedList
-                  ? 'Owner close: unported borrowed list Session API.'
-                  : 'Owner close: unported sync read Session API.',
-              ),
+              new Error('Owner close: unregistered rule Session method.'),
               input.name,
             ),
           );
         const began = Date.now();
         const result = borrowed.withView((view) =>
-          fileOperatorMethods.includes(input.name)
-            ? files(view, input.name, input.args)
-            : sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
-                input.name
-              ]!(...input.args),
+          input.name === 'setSystemVariant'
+            ? writeBorrowedSystemVariant(view, this.document, input.args[0], input.args[1])
+            : fileOperatorMethods.includes(input.name)
+              ? files(view, input.name, input.args)
+              : sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
+                  input.name
+                ]!(...input.args),
         );
         if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
         return result;
@@ -1665,7 +1686,10 @@ export class RuleExecution {
               operatorInputLimit('setOrderBy', input.length);
               return null;
             case 'refer': {
-              if (!borrowedList) break;
+              if (!borrowedList)
+                throw terminalHostError(
+                  new Error('Refer operator requires an active list receiver.'),
+                );
               guardProjected('getReferOperator');
               borrowedList.withView(() => {});
               const key = rawReferKey(input.text);
@@ -1691,7 +1715,10 @@ export class RuleExecution {
             }
             case 'referExecute':
             case 'referFound': {
-              if (!borrowedList) break;
+              if (!borrowedList)
+                throw terminalHostError(
+                  new Error('Refer operator requires an active list receiver.'),
+                );
               guardProjected('getReferOperator');
               const entry = this.listRefers.get(rawReferKey(input.text));
               if (!entry || !entry.lent || entry.slot !== input.slot) break;
@@ -1722,11 +1749,7 @@ export class RuleExecution {
               return null;
             }
           }
-          throw terminalHostError(
-            observeUnportedOwnerClose(
-              new Error('Owner close: unported borrowed list operator operation.'),
-            ),
-          );
+          throw terminalHostError(new Error('Owner close: invalid borrowed operator dispatch.'));
         },
       );
     }
@@ -1780,7 +1803,8 @@ export class RuleExecution {
         evaluators?.assertActive();
         // Keep rejection synchronous: recovery getters may not create a Promise
         // or checkpoint. A rejected validation must not replenish its deadline.
-        if (!borrowedList && ['commit', 'rollback'].includes(input.action)) {
+        const checkpoint = ['commit', 'rollback', 'copyTableRecords'].includes(input.action);
+        if (!borrowedList && checkpoint) {
           try {
             assertTransactionCheckpointAllowed(db);
           } catch (error) {
@@ -1797,7 +1821,7 @@ export class RuleExecution {
           this.rememberHostFailure(error);
           throw error;
         }
-        if (evaluators?.inOperation && ['commit', 'rollback'].includes(input.action))
+        if (evaluators?.inOperation && checkpoint)
           throw new Error('TableEvaluatorの更新ルール内では取引の確定・取消はできません。');
         const began = Date.now(),
           guestDeadline = this.deadline;
@@ -1809,6 +1833,8 @@ export class RuleExecution {
             let value: unknown = null;
             if (progressControl(activity, input, true))
               await yieldActivityProgress(activity, input.action === 'progressTick');
+            else if (input.action === 'copyTableRecords' && this.sessionTableCopy)
+              value = await this.sessionTableCopy(input.args);
             else value = await this.control!(input);
             recordActivityLine(activity, input.action, input.args);
             const response = vm.newString(JSON.stringify(value));
@@ -1946,7 +1972,7 @@ export class RuleExecution {
         __reportFieldBindings=binding.bindings;
         return binding.run(text,names);
       }
-      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent, workspaceReplay)}
+      ${scriptHostEnvironment(this.functionId, borrowed ? sessionMethods : Object.keys(methods!), this.parameters, this.#ownerlessLogin ? 'LoginScript' : ownerType, this.transfer, this.initialReturn, !!this.ownerCloseBridge, !!borrowed, !!cancelAggregateLoad, !!nativeEvaluator, !!this.syncRead, this.#ownerlessLogin, !!independent, workspaceReplay, false, !!this.sessionTableCopy)}
       ${borrowedList || this.borrowedHeader ? borrowedInvocationCall : ''}
       ${borrowedList?.sublist && ownerType === 'XF110' ? '__installSublistCall(instance.callFunction);' : ''}
       ${borrowedList ? borrowedListRefer : this.syncRead ? syncReadEnvironment : ''}
@@ -4513,6 +4539,7 @@ export function withOwnedReadRules<T, Prepared>(
       {
         withView,
         notice: ownership.workspace?.notice,
+        aggregateEvaluatorStatements: retainXf310 && ownership.workspace ? statement : undefined,
         classify: (view, request) => {
           try {
             return classifyTableOperatorConstruction(view, document, request);

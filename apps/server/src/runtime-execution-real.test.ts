@@ -4,7 +4,12 @@ import { setImmediate } from 'node:timers/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { executionReplySchema, newField } from '@xtea/model';
+import { executionReplySchema, newField, type ExecutionState } from '@xtea/model';
+import {
+  applicationFromLegacy,
+  exportRuntimeFunctionsXml,
+  importLegacyFiles,
+} from '@xtea/legacy-import';
 import { ProjectStore } from '@xtea/storage';
 import { headerDetailFixture } from '../../../tests/fixtures/header-detail';
 import { headerRule, headerTabsManyFixture } from '../../../tests/fixtures/header-tabs';
@@ -68,6 +73,193 @@ test('real XF300 header and XF310 aggregate snapshots retain their complete wire
     rmSync(root, { recursive: true, force: true });
   }
 }, 30000);
+
+test.each(['authored', 'imported'] as const)(
+  'A04 XF300 %s chooser rejects invalid replies and resumes the same rule after approval and cancel',
+  async (route) => {
+    const root = scratch();
+    const store = new ProjectStore(root);
+    const prefix = route === 'authored' ? 'ChooserHeader' : 'ImportedInquiry';
+    let definition = headerDetailFixture(prefix);
+    const source = definition.documents[0]!;
+    const header = source.functions.find(({ type }) => type === 'XF300')!;
+    const table = source.tables[0]!.id;
+    header.scripts.push(
+      headerRule(
+        `
+        const before = instance.createTableOperator('Update','${table}');
+        before.addKeyValue('TENANT',2026); before.addKeyValue('CODE','A');
+        before.setValueOf('TITLE','pending');
+        if(before.execute()!==1) throw Error('missing pending write');
+        const chosen=session.showDialogToChooseFile('bin','<CURRENT>/in','payload');
+        const option=session.getOptionDialog(); option.addOption('Continue');
+        const choice=option.request('XF300 option');
+        const checklist=session.getCheckListDialog(); checklist.clear();
+        checklist.addRow('A','Alpha');
+        const checked=checklist.request('XF300 checklist');
+        const cancelled=session.showDialogToChooseFile('txt');
+        const final=instance.createTableOperator('Update','${table}');
+        final.addKeyValue('TENANT',2026); final.addKeyValue('CODE','A');
+        final.setValueOf('TITLE','resumed');
+        if(final.execute()!==1) throw Error('missing resumed write');
+        instance.returnMap.put('CHOSEN',chosen); instance.returnMap.put('CANCELLED',cancelled);
+        instance.returnMap.put('OPTION',choice); instance.returnMap.put('CHECK',checked);
+        instance.returnMap.put('SELECTED',checklist.getListSelected());
+        `,
+        'AR',
+        'AR()',
+      ),
+    );
+    if (route === 'imported') {
+      const { bundle, sources } = importLegacyFiles({
+        name: prefix,
+        files: [
+          {
+            name: 'inquiry.xeaf',
+            base64: Buffer.from(exportRuntimeFunctionsXml(source)).toString('base64'),
+          },
+        ],
+      });
+      definition = applicationFromLegacy(
+        bundle,
+        Object.fromEntries(sources.map(({ document, tree }) => [document.id, tree])),
+      );
+    }
+    const id = store.create({ name: prefix }).id;
+    const origin = 'http://localhost';
+    try {
+      await setupOwner(root, 'owner', 'owner password');
+      const app = createApp(store, [origin]);
+      expect(store.sessionWorkspaceRootsEnabled).toBe(true);
+      const login = await app.request(origin + '/api/auth/login', {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'owner', password: 'owner password' }),
+      });
+      expect(login.status).toBe(200);
+      const tab = randomUUID();
+      const headers = {
+        origin,
+        cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+        'content-type': 'application/json',
+        'x-xtea-tab': tab,
+      };
+      const base = `${origin}/api/projects/${id}/execute`;
+      const doc = definition.documents[0]!;
+      store.saveApplication(id, 0, definition);
+      store.applyApplication(id, 1, doc.id);
+      const key = { TENANT: '2026', CODE: 'A' };
+      store.writeApplicationRecord(id, `${prefix}_PROJECT_EDIT`, 'create', {
+        definitionRevision: 1,
+        values: { ...key, TITLE: 'seed' },
+      });
+      store.putWorkspaceFile(id, 0, 'in/payload.bin', 'AQI=');
+      store.putWorkspaceFile(id, 1, 'readme.txt', 'dGV4dA==');
+      using db = new DatabaseSync(join(root, id, 'data.sqlite3'), { readOnly: true });
+      const physical = quoteIdentifier(physicalTable(db, doc.id, table));
+      const image = () => ({
+        rows: db.prepare(`SELECT TITLE FROM ${physical}`).all(),
+        audit: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+        versions: db.prepare('SELECT * FROM xtea_app_versions ORDER BY rowid').all(),
+      });
+      const before = image();
+      const files = store.workspaceFiles(id);
+      const boot = await app.request(base, { headers });
+      expect(boot.status).toBe(200);
+      headers.cookie += '; ' + boot.headers.get('set-cookie')!.split(';')[0]!;
+      const post = (url: string, body: object, tabId = tab) =>
+        app.request(url, {
+          method: 'POST',
+          headers: { ...headers, 'x-xtea-tab': tabId },
+          body: JSON.stringify(body),
+        });
+      const readState = async (response: Response): Promise<ExecutionState> => {
+        expect(response.status, await response.clone().text()).toBe(200);
+        return response.json();
+      };
+      const first = await readState(
+        await post(`${base}/${header.id}/start`, {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: key,
+        }),
+      );
+      expect(first.status, first.error).toBe('waiting');
+      expect(first.pending?.dialog).toMatchObject({
+        kind: 'workspaceFile',
+        directory: 'in',
+        initial: 'in/payload',
+        extensions: ['bin'],
+      });
+      const run = `${base}/runs/${first.id}`;
+      const reply = (state: ExecutionState, input: object) =>
+        post(run + '/reply', {
+          stepId: state.pending!.stepId,
+          cancel: false,
+          values: {},
+          ...input,
+        });
+      const approve = { values: { path: 'in/payload' } };
+      const cancelled = { cancel: true };
+      expect((await reply(first, { values: { path: '../outside' } })).status).toBe(422);
+      expect((await reply(first, { values: { path: 'readme.txt' } })).status).toBe(422);
+      expect((await reply(first, { ...approve, stepId: randomUUID() })).status).toBe(409);
+      expect(
+        (await post(run + '/reply', { stepId: first.pending!.stepId, ...approve }, randomUUID()))
+          .status,
+      ).toBe(404);
+      expect(await readState(await app.request(run, { headers }))).toEqual(first);
+      expect(image()).toEqual(before);
+      const option = await readState(await reply(first, approve));
+      expect(option.pending?.dialog).toMatchObject({
+        kind: 'option',
+        title: 'XF300 option',
+        options: ['Continue'],
+      });
+      expect(await readState(await reply(first, approve))).toEqual(option);
+      expect((await reply(first, cancelled)).status).toBe(409);
+      const checklist = await readState(await reply(option, { choice: 0 }));
+      expect(checklist.pending?.dialog).toMatchObject({
+        kind: 'checklist',
+        title: 'XF300 checklist',
+        rows: [{ key: 'A', label: 'Alpha', selected: false }],
+      });
+      const second = await readState(await reply(checklist, { checked: ['A'] }));
+      expect(second.pending?.dialog).toMatchObject({ kind: 'workspaceFile', extensions: ['txt'] });
+      const screen = await readState(await reply(second, cancelled));
+      expect(screen).toMatchObject({
+        status: 'waiting',
+        commits: 0,
+        pending: { dialog: { kind: 'header' } },
+      });
+      expect(image()).toEqual(before);
+      const closed = await readState(await reply(screen, cancelled));
+      expect(closed).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: {
+          RETURN_CODE: '00',
+          CHOSEN: 'xtea://project/in/payload.bin',
+          CANCELLED: '',
+          OPTION: 0,
+          CHECK: 0,
+          SELECTED: 'A',
+        },
+      });
+      const after = image();
+      expect(after.rows).toEqual([{ TITLE: 'resumed' }]);
+      expect(after.audit).toHaveLength(before.audit.length + 2);
+      expect(after.versions).not.toEqual(before.versions);
+      expect(await readState(await reply(screen, cancelled))).toEqual(closed);
+      expect(image()).toEqual(after);
+      expect(store.workspaceFiles(id)).toEqual(files);
+    } finally {
+      await store.closeExecutions();
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
 
 test('S12m a long XF300 row scan services a second login without releasing its Session borrow', async () => {
   const root = scratch();

@@ -132,6 +132,7 @@ import {
   runtimeApplication,
   runtimeSession,
   sessionApi,
+  writeBorrowedSystemVariant,
   restoreRuntimeSession,
   type RuntimeSession,
   type SessionNumberOperations,
@@ -420,16 +421,12 @@ export function createXf000VmOwner(
   try {
     const refuse = (operation: string): never => {
       const existing = projection()?.failure ?? route?.failure?.();
-      const projected = !existing && projection();
       const error =
         existing ??
         terminalHostError(
-          projected
-            ? new Error('Webの画面表示中・未登録の処理では実行できません: ' + operation)
-            : observeUnportedOwnerClose(
-                new Error('Owner close: unported bridge: ' + operation),
-                operation,
-              ),
+          projection()?.serializing
+            ? new Error('Webの画面表示中は実行できません: ' + operation)
+            : new Error('Owner close: registered XF000 bridge required: ' + operation),
         );
       throw rememberFailure(error);
     };
@@ -528,17 +525,12 @@ export function createXf000VmOwner(
       vm.newFunction('__refuseSessionTableOperator', () => {
         const failure = projection()?.failure ?? route?.failure?.();
         if (failure) throw rememberFailure(failure);
-        // 2c only ports construction classification on a running owner turn.
-        // No private projection may use a Session factory, even to coerce its arguments.
+        // A projection must not acquire an independent connection, even to
+        // classify a constructor or coerce an argument. Live registered turns
+        // instead go through the independent Session bridge.
         const registered = projection();
         if (borrowed && registered && !registered.serializing) return;
-        throw rememberFailure(
-          terminalHostError(
-            observeUnportedOwnerClose(
-              new Error('Owner close: unported Session TableOperator factory.'),
-            ),
-          ),
-        );
+        return refuse('Session TableOperator factory');
       });
     command = unwrap(
       vm.callFunction(factory, vm.global, [
@@ -1021,7 +1013,6 @@ export type BorrowedXf000Options = Readonly<{
   reserveRecordNumbers?: (functionId: string) => RecordValues;
   reserveBatchNumbers?: (functionId: string) => RecordValues;
   getNextNumber?: (numberId: unknown) => string;
-  setSystemVariant?: (id: unknown, value: unknown) => null;
   sessionNumbers?: SessionNumberOperations;
   /** Later owner stages register their borrowed frame handlers. Never fall back to ScriptExecution. */
   childAdapters?: Readonly<
@@ -1081,13 +1072,8 @@ export class NativeFunctionDispatchError extends Error {}
 const borrowedSessionMethods = borrowedRuleSessionMethods;
 import { observeUnportedOwnerClose } from './errors';
 
-const unportedBorrow = (api: string) =>
-  terminalHostError(
-    observeUnportedOwnerClose(
-      new Error('Owner close: unported borrowed XF000 bridge: ' + api),
-      api,
-    ),
-  );
+const invalidBorrowedControl = (receiver: string, action: string) =>
+  terminalHostError(new Error(`Invalid ${receiver} control action: ${action}`));
 
 /** Private XF000 owner turns. Neither ScriptExecution nor any store/HTTP entry
  * constructs this graph. The coordinator owns rights/epochs; the live VM stack
@@ -1722,7 +1708,7 @@ export class BorrowedXf000Execution {
     if (frame.checkView && (frame.checkView !== view || !view.isOpen || !view.isTransaction))
       throw terminalHostError(new Error('Retained CHECK lost its bound view.'));
     if (frame.statements && operatorStatementTurn(view) !== frame.statements.turn)
-      throw unportedBorrow('changed XF000 statement policy');
+      throw terminalHostError(new Error('Owner close: changed XF000 statement policy.'));
   }
 
   async #invoke(
@@ -1772,7 +1758,7 @@ export class BorrowedXf000Execution {
       !record &&
       !aggregate
     )
-      throw unportedBorrow('retained CHECK child');
+      throw terminalHostError(new Error('Retained CHECK requires a registered child driver.'));
     if (
       ((selection || header || record || aggregate || report) && adapter) ||
       (fn.type !== 'XF000' &&
@@ -1783,7 +1769,7 @@ export class BorrowedXf000Execution {
         !report &&
         (!parent || !adapter))
     )
-      throw unportedBorrow(fn.type + ' mixed or unregistered frame');
+      throw terminalHostError(new Error(`Owner close: ${fn.type} mixed or unregistered frame.`));
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
     const timerWrites: BorrowedTimerWrites | undefined = parent?.timerWrites
@@ -1798,9 +1784,11 @@ export class BorrowedXf000Execution {
           }
         : undefined;
     if (timerWrites) timerWrites.state.markers.add(timerWrites);
-    // 4c owns the live CHECK lane; it does not admit another modal owner.
-    if (timer && timer.kind !== 'none' && (parent?.checkView || !this.#options.consoleClock))
-      throw unportedBorrow('XF000 console');
+    // A modal timer child may borrow a pinned parent's current view just like
+    // an ordinary XF000 child. The inherited checkView still fences all of its
+    // work until the modal returns; a later detached tick has a new owner.
+    if (timer && timer.kind !== 'none' && !this.#options.consoleClock)
+      throw terminalHostError(new Error('XF000 timer clock is not registered.'));
     const issues = functionStartIssues(fn, document);
     if (issues.length)
       throw this.#terminal(
@@ -1838,7 +1826,9 @@ export class BorrowedXf000Execution {
           (isTransactionCheckpointProhibited(view) &&
             !(parent && this.#aggregatePreviewOwners.has(parent.owner)))
         )
-          throw unportedBorrow('legacy transaction scope');
+          throw terminalHostError(
+            new Error('Borrowed execution entered a legacy transaction scope.'),
+          );
         authorizeConnection(view);
         return fn.type === 'XF000' ? operatorStatementTurn(view) : undefined;
       });
@@ -1941,7 +1931,8 @@ export class BorrowedXf000Execution {
   ) {
     if (this.#options.externalScript) throw this.#terminal(externalScriptInteraction());
     const present = this.#options.dialog;
-    if (!present) throw unportedBorrow('dialog');
+    if (!present)
+      throw this.#terminal(new Error('Borrowed script dialog presenter is not registered.'));
     const { coordinator } = this.#options;
     const stepId = randomUUID();
     const waiting = coordinator.wait(frame.owner, { stepId });
@@ -2028,7 +2019,7 @@ export class BorrowedXf000Execution {
         dialog: workspaceChooser(view, args),
         path: workspaceSidecarPath(view),
       }));
-      if (!path) throw unportedBorrow('workspace chooser without project sidecar');
+      if (!path) throw this.#terminal(new Error('Workspace file chooser has no project sidecar.'));
       const reply = await this.#dialogWait(frame, dialog, (input) => {
         if (
           Object.keys(input).some((key) => !['stepId', 'cancel', 'values'].includes(key)) ||
@@ -2359,6 +2350,36 @@ export class BorrowedXf000Execution {
     await continuation.promise;
   }
 
+  #bindRuleTableCopy(rules: RuleExecution, frame: BorrowedFrame, preflight: () => unknown) {
+    if (!this.#options.workspace) return;
+    rules.enableSessionTableCopy(async (args) => {
+      this.#authorize('commit', frame.functionId);
+      const view = <T>(work: (db: DatabaseSync) => T) =>
+        this.#manual(frame, (db) => {
+          this.#assertCommitView(db);
+          return work(db);
+        });
+      view(() => {});
+      preflight();
+      return copySessionTable(
+        {
+          view,
+          commit: () => {
+            preflight();
+            return this.#commit(frame);
+          },
+          rollback: () => this.#rewind(frame),
+          wrote: (count) => {
+            if (count > 0 && frame.timerWrites) frame.timerWrites.dirty = true;
+          },
+        },
+        this.#options.document,
+        frame.functionId,
+        args,
+      );
+    });
+  }
+
   async #aggregate(
     frame: BorrowedFrame,
     fn: ModelFunction,
@@ -2411,6 +2432,7 @@ export class BorrowedXf000Execution {
       return { ...maps, caughtScriptError, normalErrorReturn: maps.returnMap.RETURN_CODE === '99' };
     };
     try {
+      this.#bindRuleTableCopy(rules, frame, readResult);
       await rules.enableAsync(
         async ({ action, args }) => {
           this.#authorize('dispatch', fn.id);
@@ -2449,7 +2471,7 @@ export class BorrowedXf000Execution {
               this.#logs.push(boundedConsoleText(String(args[0] ?? '')).text);
               return null;
           }
-          throw this.#terminal(unportedBorrow('XF310 ' + action));
+          throw this.#terminal(invalidBorrowedControl('XF310', action));
         },
         undefined,
         undefined,
@@ -2484,7 +2506,8 @@ export class BorrowedXf000Execution {
       for (;;) {
         if (required) {
           const receive = this.#options.header;
-          if (!receive) throw unportedBorrow('XF310 header key input');
+          if (!receive)
+            throw this.#terminal(new Error('XF310 header key presenter is not registered.'));
           const stepId = randomUUID();
           const waiting = coordinator.wait(frame.owner, { stepId });
           if (waiting.kind !== 'waiting') throw this.#outcomeError('aggregate key wait', waiting);
@@ -2922,7 +2945,9 @@ export class BorrowedXf000Execution {
     const db = this.#manual(frame, (view) => {
       this.#assertCommitView(view);
       if (!view.isTransaction || TableEvaluators.inOperation(view))
-        throw unportedBorrow('retained CHECK on a legacy SQL scope');
+        throw terminalHostError(
+          new Error('Retained CHECK requires a non-legacy transaction view.'),
+        );
       return view;
     });
     const bound = Object.freeze({ ...frame, checkView: db });
@@ -3033,7 +3058,8 @@ export class BorrowedXf000Execution {
           active = true;
           try {
             if (action.kind === 'reload') {
-              if (!reload) throw unportedBorrow('retained XF310 reload');
+              if (!reload)
+                throw this.#terminal(new Error('XF310 aggregate reload is not registered.'));
               this.#authorize('dispatch', fn.id);
               this.#manual(bound, authorizeConnection);
               const refreshed = await reload(aggregate);
@@ -3653,7 +3679,9 @@ export class BorrowedXf000Execution {
           if (
             !document.functions.some((child) => child.id === functionId && child.type === 'XF000')
           )
-            throw unportedBorrow('retained CHECK child');
+            throw terminalHostError(
+              new Error('Retained CHECK host callback requires an XF000 child.'),
+            );
           const result = await this.#invoke(
             functionId,
             () => readCallWireParameters(parameters),
@@ -4107,6 +4135,7 @@ export class BorrowedXf000Execution {
             ? maps()
             : this.#prepareRetainedWriteReturn(rules, fn.id, code, false, true);
         });
+      this.#bindRuleTableCopy(rules, bound, () => project(maps));
       await rules.enableAsync(async ({ action, args }) => {
         withView(() => {});
         switch (action) {
@@ -4145,7 +4174,7 @@ export class BorrowedXf000Execution {
             append(this.#logs, String(args[0] ?? ''));
             return null;
           default:
-            throw unportedBorrow('XF200 ' + action);
+            throw invalidBorrowedControl('XF200', action);
         }
       });
       await invocation.open();
@@ -4275,7 +4304,7 @@ export class BorrowedXf000Execution {
             continue;
           }
           if (action !== 'save' && action !== 'check' && action !== 'delete')
-            throw unportedBorrow('XF200 record action ' + action);
+            throw this.#terminal(new Error('Invalid admitted XF200 record action: ' + action));
           if (rowAdmissionChild && action !== 'check')
             throw new StorageError('入力確認中は子の更新を確定できません。', 422);
           settleAttempt = this.#openCancellationScope(bound, 'record_action');
@@ -4506,6 +4535,7 @@ export class BorrowedXf000Execution {
         rules.signalOwnerClose(close, { origin: 'native-catch', error });
       };
       let cancelled = false;
+      this.#bindRuleTableCopy(rules, bound, snapshot);
       await rules.enableAsync(async ({ action, args }) => {
         const admittedBefore = this.#dialogAdmissions;
         try {
@@ -4561,7 +4591,7 @@ export class BorrowedXf000Execution {
               append(this.#logs, String(args[0] ?? ''));
               return null;
             default:
-              throw unportedBorrow('report ' + action);
+              throw invalidBorrowedControl('report', action);
           }
         } catch (error) {
           if (error instanceof NativeFunctionDispatchError) throw error;
@@ -4907,10 +4937,7 @@ export class BorrowedXf000Execution {
         parameters,
         transfer,
         (offer) => wait(offer),
-        (offer, keys) => {
-          if (offer.kind === 'unloaded-after-catch') throw unportedBorrow('unloaded key input');
-          return wait(offer, keys);
-        },
+        (offer, keys) => wait(offer, keys),
         {
           rules: () =>
             new RuleExecution(
@@ -4970,6 +4997,7 @@ export class BorrowedXf000Execution {
       // Do not inherit the CHECK-only child restriction from the fixed-view guard.
       const child = (id: string, input: ScriptParameters, graph?: MapTransfer) =>
         this.#invoke(id, () => input, frame, graph);
+      this.#bindRuleTableCopy(rules, bound, snapshot);
       await rules.enableAsync(async ({ action, args }) => {
         try {
           withView(() => {});
@@ -5006,9 +5034,10 @@ export class BorrowedXf000Execution {
             case 'dialog':
               return await this.#scriptDialog(bound, args[0]);
             case 'checklist':
+            case 'workspaceFile':
               return await this.#auxiliaryDialog(bound, action, args);
             default:
-              throw unportedBorrow('XF300 ' + action);
+              throw invalidBorrowedControl('XF300', action);
           }
         } catch (error) {
           if (error instanceof NativeFunctionDispatchError) throw error;
@@ -5164,8 +5193,9 @@ export class BorrowedXf000Execution {
             isTransactionCheckpointProhibited(db)
           )
             throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
-          if (batchView && db !== batchView) throw unportedBorrow('changed SubList view');
-          if (operatorStatementTurn(db)) throw unportedBorrow('mixed list statement policy');
+          if (batchView && db !== batchView) throw new Error('Owner close: changed SubList view.');
+          if (operatorStatementTurn(db))
+            throw new Error('Owner close: mixed list statement policy.');
         } catch (error) {
           throw this.#terminal(error);
         }
@@ -5309,6 +5339,7 @@ export class BorrowedXf000Execution {
       return maps;
     };
     try {
+      this.#bindRuleTableCopy(rules, frame, snapshot);
       await rules.enableAsync(async ({ action, args }) => {
         this.#authorize('dispatch', fn.id);
         if (!Array.isArray(args))
@@ -5359,7 +5390,10 @@ export class BorrowedXf000Execution {
             return await this.#auxiliaryDialog(frame, action, args);
           case 'cancel':
             if (rules.inBatchEditing) {
-              if (!batch?.presentMain) throw unportedBorrow('SubList cancel dialog');
+              if (!batch?.presentMain)
+                throw this.#terminal(
+                  new Error('SubList cancellation has no retained main presenter.'),
+                );
               sublistCancelled = true; // Not SubList ERROR; preserve the live main Map.
             } else if (!xf100) isClosing = true; // XF110 cancel is not the setter/hide.
             if (args[0]) {
@@ -5372,7 +5406,7 @@ export class BorrowedXf000Execution {
             append(this.#logs, String(args[0] ?? ''));
             return null;
           default:
-            throw unportedBorrow('list ' + action);
+            throw invalidBorrowedControl('list', action);
         }
       });
       const filters = Object.fromEntries(
@@ -6086,7 +6120,8 @@ export class BorrowedXf000Execution {
             ({ id, enabled, action }) =>
               id === reply.source && enabled && (action === 'ADD' || action.startsWith('CALL(')),
           );
-          if (!button) throw unportedBorrow('disabled XF100 ADD/CALL button');
+          if (!button)
+            throw this.#terminal(new Error('Admitted XF100 ADD/CALL button is not enabled.'));
           if (mode === 'multiple' && reply.selections) {
             const keys = new Set<string>();
             const checked = reply.selections.map((item) => {
@@ -6173,7 +6208,7 @@ export class BorrowedXf000Execution {
               ({ action, enabled }) => action === 'NEXT' && enabled,
             )
           )
-            throw unportedBorrow('disabled XF110 NEXT');
+            throw this.#terminal(new Error('Admitted XF110 NEXT button is not enabled.'));
           if (!reply.rows.length) {
             diagnostic = '候補を再検索して行を選び直してください。';
             continue;
@@ -6257,7 +6292,7 @@ export class BorrowedXf000Execution {
             rules.routeReturnTo(String(route));
             if (route && route !== fn.id) return await close();
           }
-        } else throw unportedBorrow('list action');
+        } else throw this.#terminal(new Error('Invalid admitted list action: ' + reply.action));
       }
     } finally {
       offers.clear();
@@ -6768,12 +6803,6 @@ export class BorrowedXf000Execution {
         value && typeof value === 'object' ? this.#preparedWriteReturns.get(value) : undefined;
       return vm.newString(prepared ?? JSON.stringify(value ?? null));
     };
-    const unavailable = (name: string) =>
-      vm.newFunction(name, () =>
-        host(() => {
-          throw unportedBorrow(name);
-        }),
-      );
     const appendLog = (text: string) => {
       if (!text) return;
       const bounded = boundedConsoleText(text);
@@ -6838,7 +6867,14 @@ export class BorrowedXf000Execution {
           throw new StorageError('XF000 console turn is ' + outcome.reason + '.', 409);
         }
         if (outcome.kind !== 'owned') return this.#outcomeError('console admission', outcome);
-        frame = Object.freeze({ ...frame, owner: outcome.owner, depth });
+        // The old modal lease has ended. Do not test the retired parent's
+        // view against an independently admitted tick, or a different lender.
+        frame = Object.freeze({
+          ...frame,
+          owner: outcome.owner,
+          depth,
+          checkView: lender?.frame.checkView,
+        });
         borrowedUnder = lender;
       }
       try {
@@ -6846,41 +6882,38 @@ export class BorrowedXf000Execution {
         if (!wait && !lender && this.#options.bindDetachedTimer)
           coordinator.manual(frame.owner, this.#options.bindDetachedTimer);
         this.#manual(frame, checkConnection);
-        if (!wait) projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+        if (!wait) {
+          evaluators.rebindOwner(frame.owner);
+          projection = new RegisteredOfferProjection(coordinator, frame.owner, document);
+        }
       } catch (error) {
         return this.#terminal(error);
       }
     };
     const statementTurn = frame.statements?.turn;
-    // 3b ports the stable 2c owner. A detached timer's changing turn token
-    // cannot yet carry a retained Evaluator registry across re-borrow.
-    const evaluators = console
-      ? undefined
-      : new TableEvaluators(
-          { coordinator, owner: frame.owner },
-          document,
-          fn.id,
-          undefined,
-          undefined,
-          statementTurn,
-          this.#options.dialog !== undefined,
-          false,
-          appendLog,
-        );
-    const nativeEvaluator =
-      evaluators &&
-      ownerEvaluatorBoundary(
-        evaluators,
-        () => receiver,
-        (owner, signal) => boot!.close!.signal(owner, signal),
-        () => {
-          this.#manual(frame, (view) => this.#assertCommitView(view));
-          snapshot();
-        },
-        this.#options.dialog !== undefined,
-      );
-    // Expose the source-backed rejection for DB-tagged controls only.
-    // MAIN setters require independent write admission and stay unported here.
+    const evaluators = new TableEvaluators(
+      { coordinator, owner: frame.owner },
+      document,
+      fn.id,
+      undefined,
+      undefined,
+      statementTurn,
+      this.#options.dialog !== undefined,
+      false,
+      appendLog,
+    );
+    const nativeEvaluator = ownerEvaluatorBoundary(
+      evaluators,
+      () => receiver,
+      (owner, signal) => boot!.close!.signal(owner, signal),
+      () => {
+        this.#manual(frame, (view) => this.#assertCommitView(view));
+        snapshot();
+      },
+      this.#options.dialog !== undefined,
+    );
+    // Preserve the native catchable read-only exception for DB-tagged
+    // controls. Filter preferences already use an independent sidecar.
     const remoteControls = new Set<string>(
       (
         [
@@ -6895,11 +6928,7 @@ export class BorrowedXf000Execution {
         )
         .map(([method]) => method),
     );
-    const sessionMethods = [
-      ...borrowedSessionMethods,
-      ...remoteControls,
-      ...(this.#options.getNextNumber ? ['getNextNumber'] : []),
-    ];
+    const sessionMethods = borrowedSessionMethods;
     const files = scriptFileOperators();
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
@@ -6908,32 +6937,19 @@ export class BorrowedXf000Execution {
             name: string;
             args: unknown[];
           };
-          if (name === 'setSystemVariant' && this.#options.setSystemVariant) {
-            this.#manual(frame, (view) => this.#assertCommitView(view));
-            // The registered serializer scope and root cancellation scope are the only allowed scopes.
-            const expectedScopeDepth = frame.rootCancellationScope ? 2 : 1;
-            if (
-              frame.depth !== 0 ||
-              coordinator.activeScopeDepth(frame.owner) !== expectedScopeDepth
-            )
-              throw new StorageError('この処理の途中ではシステム変数を独立確定できません。', 422);
-            try {
-              return wire(this.#options.setSystemVariant(args[0], args[1]));
-            } catch (error) {
-              if (
-                remoteControls.has(name) &&
-                !isTerminalHostError(error) &&
-                error instanceof ReadOnlySubDbWrite
-              )
-                return { error: vm.newError(error.message) };
-              throw error;
-            }
-          }
-          if (!sessionMethods.includes(name)) throw unportedBorrow(name);
+          if (!sessionMethods.includes(name))
+            throw terminalHostError(
+              observeUnportedOwnerClose(
+                new Error('Owner close: unregistered XF000 Session method.'),
+                name,
+              ),
+            );
           const began = Date.now();
           try {
             const result = this.#manual(frame, (view) => {
               authorizeConnection(view);
+              if (name === 'setSystemVariant')
+                return writeBorrowedSystemVariant(view, document, args[0], args[1]);
               const numbers = {
                 ...this.#options.sessionNumbers,
                 getNextNumber:
@@ -6956,52 +6972,63 @@ export class BorrowedXf000Execution {
           }
         }),
       );
-      using evaluator = nativeEvaluator
-        ? vm.newFunction('__evaluator', (request) =>
-            host(() => {
-              const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
-              const release =
-                input.action === 'persistWrite' && statementTurn
-                  ? bindOperatorStatementLog(statementTurn, (entry) =>
-                      appendLog(formatStatementDiagnostic(entry)),
-                    )
-                  : undefined;
-              try {
-                return wire(nativeEvaluator.request(input));
-              } catch (error) {
-                const terminal = Boolean(isTerminalHostError(error));
-                if (error instanceof ReadOnlySubDbWrite && !terminal)
-                  return { error: vm.newError(error.message) };
-                if (terminal || !(error instanceof ProtectedFieldReadError)) throw error;
-                const exception = vm.newError(error.message);
-                try {
-                  using message = vm.newString(error.message);
-                  vm.unwrapResult(
-                    vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
-                  ).dispose();
-                  return { error: exception };
-                } catch (registrationError) {
-                  exception.dispose();
-                  throw registrationError;
-                }
-              } finally {
-                release?.();
-              }
-            }),
-          )
-        : unavailable('TableEvaluator');
-      using evaluatorCompile = nativeEvaluator
-        ? vm.newFunction('__evaluatorCompile', (request) =>
-            host(() =>
-              wire(
-                nativeEvaluator.program(
-                  JSON.parse(primitiveGuestString(vm, request)) as EvaluatorProgramRequest,
-                ),
-              ),
+      using evaluator = vm.newFunction('__evaluator', (request) =>
+        host(() => {
+          const input = JSON.parse(primitiveGuestString(vm, request)) as EvaluatorRequest;
+          const release =
+            input.action === 'persistWrite' && statementTurn
+              ? bindOperatorStatementLog(statementTurn, (entry) =>
+                  appendLog(formatStatementDiagnostic(entry)),
+                )
+              : undefined;
+          try {
+            const result = nativeEvaluator.request(input);
+            if (
+              input.action === 'persistWrite' &&
+              result &&
+              typeof result === 'object' &&
+              'after' in result &&
+              result.after
+            )
+              markDirty(true, 'count' in result ? result.count : undefined);
+            return wire(result);
+          } catch (error) {
+            const terminal = Boolean(isTerminalHostError(error));
+            if (error instanceof ReadOnlySubDbWrite && !terminal)
+              return { error: vm.newError(error.message) };
+            if (terminal || !(error instanceof ProtectedFieldReadError)) throw error;
+            const exception = vm.newError(error.message);
+            try {
+              using message = vm.newString(error.message);
+              vm.unwrapResult(
+                vm.callFunction(protectedRead!, vm.undefined, [exception, message]),
+              ).dispose();
+              return { error: exception };
+            } catch (registrationError) {
+              exception.dispose();
+              throw registrationError;
+            }
+          } finally {
+            release?.();
+          }
+        }),
+      );
+      using evaluatorCompile = vm.newFunction('__evaluatorCompile', (request) =>
+        host(() =>
+          wire(
+            nativeEvaluator.program(
+              JSON.parse(primitiveGuestString(vm, request)) as EvaluatorProgramRequest,
             ),
-          )
-        : unavailable('TableEvaluator compile');
-      using table = unavailable('legacy TableOperator');
+          ),
+        ),
+      );
+      using table = vm.newFunction('__table', () =>
+        host(() => {
+          throw terminalHostError(
+            new Error('Borrowed XF000 cannot use the legacy TableOperator bridge.'),
+          );
+        }),
+      );
       using dynamic = vm.newFunction('__dynamicProgram', (request) =>
         host(() =>
           wire(xf000DynamicProgram(JSON.parse(primitiveGuestString(vm, request)), shared, fn.id)),
@@ -7055,7 +7082,9 @@ export class BorrowedXf000Execution {
               return wire(null);
             case 'execute':
               if (input.receiver !== 'owner')
-                throw unportedBorrow('independent Session TableOperator');
+                throw terminalHostError(
+                  new Error('Independent Session operator cannot use the owner statement lane.'),
+                );
               return wire(
                 this.#manual(frame, (view) => {
                   const { request } = input;
@@ -7116,7 +7145,7 @@ export class BorrowedXf000Execution {
               return wire(null);
             }
             default:
-              throw unportedBorrow('owner routing');
+              throw terminalHostError(new Error('Invalid XF000 owner routing action.'));
           }
         }),
       );
@@ -7163,8 +7192,6 @@ export class BorrowedXf000Execution {
                 break;
               case 'call':
               case 'sessionCall':
-                if (modalReturned && this.#options.bindDetachedTimer && !borrowedUnder)
-                  throw unportedBorrow('detached timer child dispatch');
                 {
                   const atomic = this.#options.dialog && evaluators?.inOperation;
                   const checking = atomic && evaluators!.checking;
@@ -7185,11 +7212,9 @@ export class BorrowedXf000Execution {
                 break;
               case 'checklist':
               case 'workspaceFile':
-                if (modalReturned) throw unportedBorrow('detached timer dialog');
                 result = await this.#auxiliaryDialog(frame, input.action, input.args);
                 break;
               case 'dialog':
-                if (modalReturned) throw unportedBorrow('detached timer dialog');
                 result = await this.#scriptDialog(
                   frame,
                   input.args[0],
@@ -7236,7 +7261,7 @@ export class BorrowedXf000Execution {
                 appendLog(String(input.args[0] ?? ''));
                 break;
               default:
-                throw unportedBorrow(input.action);
+                throw invalidBorrowedControl('XF000', input.action);
             }
             this.#authorize('dispatch', frame.functionId);
             // Rebase/child return can supply a different view and right.
@@ -7283,7 +7308,7 @@ export class BorrowedXf000Execution {
           },
           appendLog,
         );
-      if (independent && evaluators)
+      if (independent)
         installWorkspaceSqlReplay(
           vm,
           operatorHost,
@@ -7298,6 +7323,7 @@ export class BorrowedXf000Execution {
                 statement: { notice: appendLog, replay, replayInputs },
               });
               if (result === undefined) throw new Error('No registered workspace replay lane.');
+              markDirty(isWorkspaceWrite({ input, functionId: fn.id }), result);
               return result;
             }),
           independentReplay,
@@ -7306,9 +7332,7 @@ export class BorrowedXf000Execution {
       boot = createXf000VmOwner(
         vm,
         fn.id,
-        this.#options.setSystemVariant && !console
-          ? [...sessionMethods, 'setSystemVariant']
-          : sessionMethods,
+        sessionMethods,
         parameters,
         transfer,
         [
@@ -7340,15 +7364,13 @@ export class BorrowedXf000Execution {
           control,
           dispatch: borrowed,
           independentSessionOperators: !!independent,
-          workspaceReplay: !!independent && !!evaluators,
+          workspaceReplay: !!independent,
           publicRaw: this.#options.publicRaw,
-          evaluator: nativeEvaluator
-            ? { request: evaluator, compile: evaluatorCompile }
-            : undefined,
+          evaluator: { request: evaluator, compile: evaluatorCompile },
         },
       );
       errorReader = command('errorReader');
-      if (nativeEvaluator) protectedRead = command('protectedRead');
+      protectedRead = command('protectedRead');
       if (console) {
         for (;;) {
           const releasing = !console.visible && !modalReturned;
@@ -7360,6 +7382,10 @@ export class BorrowedXf000Execution {
             // Handoff is only retirement + wire capture at the safe turn tail.
             // The close site already applied the old latch (if any).
             if (projection) {
+              if (evaluators.hasPendingOperations)
+                throw terminalHostError(
+                  new Error('An Evaluator operation outlived its console turn.'),
+                );
               this.#returnBorrow(frame);
               projection = undefined;
               if (borrowedUnder) {

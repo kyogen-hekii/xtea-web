@@ -52,6 +52,28 @@ const sessions = new WeakMap<DatabaseSync, RuntimeSession>();
 const documents = new WeakMap<DatabaseSync, ModelDocument>();
 const preparations = new WeakMap<DatabaseSync, FunctionPreparation>();
 const independentSessionNumbers = new WeakMap<DatabaseSync, SessionNumberOperations>();
+const workspaceVariantWrites = new WeakMap<DatabaseSync, (id: unknown, value: unknown) => null>();
+export function bindWorkspaceVariantWrite(
+  facade: DatabaseSync,
+  write: (id: unknown, value: unknown) => null,
+) {
+  workspaceVariantWrites.set(facade, write);
+}
+
+/** A borrowed caller must not fall through to the legacy transaction. */
+export function writeBorrowedSystemVariant(
+  db: DatabaseSync,
+  document: ModelDocument,
+  id: unknown,
+  value: unknown,
+): null {
+  const write = workspaceVariantWrites.get(db);
+  if (write) return write(id, value);
+  const table = document.tables.find(({ id }) => id === document.attributes.VariantsTable);
+  if (table?.attributes.DB) assertMainWrite(db, document.id, table, 'VariantsTable');
+  throw terminalHostError(new Error('System variant write requires an independent Session lane.'));
+}
+
 export function bindSession(
   db: DatabaseSync,
   session: RuntimeSession,

@@ -4673,7 +4673,10 @@ export class HeaderInvocation {
     parameters: ScriptParameters,
     transfer?: MapTransfer,
     private checkRead?: (offer: HeaderReadDialog) => Promise<ExecutionReply>,
-    private inputKeys?: (offer: ScriptDialog, fields: ModelField[]) => Promise<ExecutionReply>,
+    private inputKeys?: (
+      offer: ScriptDialog & { kind: 'input' },
+      fields: ModelField[],
+    ) => Promise<ExecutionReply>,
     private readonly native?: Readonly<{
       rules: () => RuleExecution;
       onFault: (error: RuleScriptError | NullHeaderKey) => void;

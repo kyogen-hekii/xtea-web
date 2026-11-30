@@ -56,6 +56,7 @@ const detachedNotice = '前の子処理の結果は不明です。保存済み�
 
 type RuntimeProjectView = RuntimeView & {
   execution?: ExecutionState;
+  retainedAggregateOpen?: true;
   /** Read-only parent restore hint; not live-child authority. */
   aggregateRestore?: NonNullable<ExecutionState['aggregateOwner']>;
 };
@@ -182,6 +183,7 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
   const [menuId, setMenuId] = useState('');
   const [functionId, setFunctionId] = useState('');
   const [initial, setInitial] = useState<ExecutionState>();
+  const [retainedAggregateOpen, setRetainedAggregateOpen] = useState(false);
   const [aggregateOwner, setAggregateOwner] = useState<{ functionId: string; key: RecordValues }>();
   const [nonce, setNonce] = useState(0);
   const [live, setLive] = useState(false);
@@ -320,6 +322,7 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
         );
         setFunctionId(root ?? '');
         setInitial(view.execution);
+        setRetainedAggregateOpen(view.retainedAggregateOpen === true);
         setAggregateOwner(owner);
         setLive(!!view.execution && ['running', 'waiting'].includes(view.execution.status));
       })
@@ -780,6 +783,7 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
                         definitionRevision={projection.revision}
                         initialState={initial}
                         autoStart={!initial}
+                        retainedAggregateOpen={fn.type === 'XF310' && retainedAggregateOpen}
                         autoOpenConsole
                         onStartResolved={(state) =>
                           setLive(['running', 'waiting'].includes(state.status))

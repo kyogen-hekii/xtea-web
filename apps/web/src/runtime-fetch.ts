@@ -926,15 +926,24 @@ async function deliver(
   const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
   // Persist BEFORE delivery: even a committed start whose response is lost must
   // suppress subsequent configured auto-starts. Only a new user start replaces it.
-  const starting = method.toUpperCase() === 'POST' && /\/execute\/[^/]+\/start$/.test(url.pathname);
+  const launch =
+    method.toUpperCase() === 'POST'
+      ? /\/execute\/([^/]+)\/(start|aggregate(?:\/open)?)$/.exec(url.pathname)
+      : null;
   let requestId: unknown;
-  if (starting && lifetime && typeof init?.body === 'string') {
+  let startEnvelope = false;
+  if (launch && typeof init?.body === 'string') {
     try {
-      requestId = JSON.parse(init.body)?.requestId;
+      const body = JSON.parse(init.body);
+      requestId = body?.requestId;
+      // Key-only aggregate reads are not launch attempts. A start envelope
+      // has a numeric revision, unlike RecordValues (string or null).
+      startEnvelope = typeof body?.definitionRevision === 'number';
     } catch {
       // An unparseable request can never establish a matching disposition.
     }
   }
+  const starting = !!launch && (launch[2] !== 'aggregate' || startEnvelope);
   // The launcher generates a fresh UUID for each explicit start. Binding its
   // warning marker to that attempt prevents a late acknowledgement from
   // clearing another invocation's marker. Owner markers remain unchanged.
@@ -975,10 +984,7 @@ async function deliver(
     let validStart = true;
     if (lifetime && starting) {
       try {
-        validStart = validRuntimeStartResponse(
-          state,
-          decodeURIComponent(url.pathname.split('/').at(-2)!),
-        );
+        validStart = validRuntimeStartResponse(state, decodeURIComponent(launch![1]!));
       } catch {
         validStart = false;
       }

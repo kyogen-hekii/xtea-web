@@ -3566,7 +3566,7 @@ for (const definition of borrowedXf000Routes) {
           'read-only code': 'registered return Map update refused',
           'malformed code': 'RETURN_CODE must be',
           'malformed child': 'RETURN_CODE must be',
-          'mixed child': 'unported',
+          'mixed child': 'mixed or unregistered frame',
           'legacy replay': 'SQL replay',
         }[mode];
         expect(outcome.error.message).toContain(diagnostic);

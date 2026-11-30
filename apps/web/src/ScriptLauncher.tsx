@@ -159,6 +159,7 @@ export function ScriptLauncher({
   embedded = false,
   aggregateInline = false,
   initialAction,
+  retainedAggregateOpen = false,
   onFinished,
   onClose,
   onStartResolved,
@@ -176,6 +177,7 @@ export function ScriptLauncher({
   embedded?: boolean;
   aggregateInline?: boolean;
   initialAction?: 'copy';
+  retainedAggregateOpen?: boolean;
   onFinished?: (state: ExecutionState) => void;
   onClose?: () => void;
   onStartResolved?: (state: ExecutionState) => void;
@@ -221,6 +223,10 @@ export function ScriptLauncher({
   const uncertainStart = startGuard?.phase === 'uncertain' && startGuard.owner === startOwner;
   const startBlocked = !!startGuard && startGuard.phase !== 'idle';
   const base = '/api/projects/' + encodeURIComponent(id) + '/execute';
+  const startPath =
+    '/' + encodeURIComponent(fn.id) + (retainedAggregateOpen ? '/aggregate' : '/start');
+  const isLaunch = (path: string, method: string) =>
+    method === 'POST' && (path === startPath || path.endsWith('/start'));
   const retirement = startGuard?.retirement ?? localStartGuard.retirement;
   const retirementGeneration = useRetirementGeneration(retirement);
   const startAttempt = useRef<
@@ -282,7 +288,7 @@ export function ScriptLauncher({
   async function request(path: string, method: string, body?: unknown): Promise<ExecutionState> {
     const watchProgress = (transport: typeof fetch) => {
       const startId =
-        path.endsWith('/start') &&
+        isLaunch(path, method) &&
         body &&
         typeof body === 'object' &&
         'requestId' in body &&
@@ -341,7 +347,7 @@ export function ScriptLauncher({
       }
       return data;
     }
-    const isStart = method === 'POST' && path.endsWith('/start');
+    const isStart = isLaunch(path, method);
     if (isStart && !startGuard.begin(startOwner)) {
       onStartFailed?.();
       throw Error('前の起動結果を確認してください。');
@@ -560,7 +566,7 @@ export function ScriptLauncher({
     // A browser reload can recover the suspended run via the authenticated session.
     if (initialState) started.current ??= request('/runs/' + initialState.id, 'GET');
     else if (autoStart || autoConsole) {
-      started.current ??= request('/' + encodeURIComponent(fn.id) + '/start', 'POST', {
+      started.current ??= request(startPath, 'POST', {
         requestId: crypto.randomUUID(),
         definitionRevision,
         parameters,

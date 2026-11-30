@@ -1151,6 +1151,8 @@ export class ProjectStore {
       user?: RuntimeUser;
       requestId: string;
       execution: ScriptExecution | WorkspaceExecution;
+      /** Immutable first delivery of a retained direct XF310 open attempt. */
+      aggregateOpen?: Promise<ExecutionState>;
       finishedAt?: number;
       outputSeconds?: number;
       outputExpiresAt?: number;
@@ -3196,9 +3198,17 @@ export class ProjectStore {
     },
     client: string = this.localClient,
     externalScript = false,
+    retainedAggregate = false,
   ): Promise<ExecutionState> {
     try {
-      return this.startExecutionAdmitted(id, functionId, input, client, externalScript);
+      return this.startExecutionAdmitted(
+        id,
+        functionId,
+        input,
+        client,
+        externalScript,
+        retainedAggregate,
+      );
     } catch (error) {
       if (error instanceof StorageError && (error.status === 409 || error.status === 422)) {
         try {
@@ -3239,11 +3249,14 @@ export class ProjectStore {
     input: Parameters<ProjectStore['startExecution']>[2],
     client: string,
     externalScript: boolean,
+    retainedAggregate: boolean,
   ): Promise<ExecutionState> {
     this.assertAcceptingWork();
     this.assertRuntimeClient(client);
     this.get(id);
     const authorize = this.executionAuthorization(id, client);
+    if (retainedAggregate && !this.#workspaceEnabled)
+      throw new StorageError('保持可能な一括編集の機能が見つかりません。', 404);
     if (externalScript) {
       if (authorize) throw new StorageError('機能がありません。', 404);
       this.assertNotLoggingOut(client);
@@ -3254,6 +3267,7 @@ export class ProjectStore {
       input.definitionRevision,
       input.parameters,
       externalScript,
+      retainedAggregate,
     ]);
     for (const [key, entry] of this.executions) {
       if (entry.finishedAt && Date.now() - entry.finishedAt > 600000) this.expireExecution(key);
@@ -3266,6 +3280,12 @@ export class ProjectStore {
           throw new StorageError('実行中の処理が見つかりません。', 404);
         if (entry.fingerprint !== fingerprint)
           throw new StorageError('同じ実行IDで異なる処理は要求できません。', 409);
+        if (entry.aggregateOpen && entry.execution instanceof WorkspaceExecution) {
+          entry.execution.assertPresentation();
+          // Owner callers may recover the exact initial delivery. The runtime
+          // projector independently fences offers after the run has advanced.
+          return entry.aggregateOpen.then((state) => structuredClone(state));
+        }
         return entry.execution instanceof WorkspaceExecution
           ? entry.execution.replayStart()
           : entry.execution.nextState();
@@ -3301,6 +3321,11 @@ export class ProjectStore {
       )
     )
       throw new StorageError('この経路で起動できる機能がありません。', 422);
+    if (
+      retainedAggregate &&
+      !active.document.functions.some((fn) => fn.id === functionId && fn.type === 'XF310')
+    )
+      throw new StorageError('保持可能な一括編集の機能が見つかりません。', 404);
     if (externalScript)
       assertExternalScriptFunction(active.document.functions.find((fn) => fn.id === functionId)!);
     const sessionKey = client + ':' + id;
@@ -3374,8 +3399,6 @@ export class ProjectStore {
           reserveBatchNumbers: (functionId) =>
             registration.reserveBatchNumbers(functionId, authorizeWorkspace),
           getNextNumber: (numberId) => registration.getNextNumber(numberId, authorizeWorkspace),
-          setSystemVariant: (id, value) =>
-            registration.setSystemVariant(id, value, authorizeWorkspace),
           sessionNumbers: workspaceNumbers,
           hostActor: `${session.principalRole ?? 'local'}:${session.user?.ID ?? session.id}`,
           reports: true,
@@ -3474,7 +3497,7 @@ export class ProjectStore {
         session.user?.ID,
         input.requestId,
       );
-      this.executions.set(execution.state.id, {
+      const entry: typeof this.executions extends Map<string, infer Entry> ? Entry : never = {
         project: id,
         client,
         user: session.user,
@@ -3485,10 +3508,14 @@ export class ProjectStore {
         aggregateOwned: false,
         active,
         design,
-      });
+      };
+      this.executions.set(execution.state.id, entry);
       this.beginExecutionActivity(id, session, execution);
       this.workspaceTurns.set(sessionKey, id);
-      return execution.start();
+      const delivery = execution.start();
+      if (!retainedAggregate) return delivery;
+      entry.aggregateOpen = delivery.then((state) => structuredClone(state));
+      return entry.aggregateOpen.then((state) => structuredClone(state));
     }
     let publishedBaseline = structuredClone(session);
     if (this.checkLists.get(sessionKey)?.sessionId !== session.id)
@@ -4088,6 +4115,25 @@ export class ProjectStore {
     }
     return result;
   }
+  writeRetainedDirectAggregate(
+    id: string,
+    fn: string,
+    runId: string,
+    attemptId: string,
+    input: Parameters<WorkspaceExecution['directAggregateAction']>[1],
+    retry: Parameters<WorkspaceExecution['directAggregateAction']>[2],
+    client: string,
+  ) {
+    const execution = this.execution(id, runId, client);
+    if (
+      !(execution instanceof WorkspaceExecution) ||
+      !this.executions.get(runId)?.aggregateOpen ||
+      execution.state.functionId !== fn
+    )
+      throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+    return execution.directAggregateAction(attemptId, input, retry);
+  }
+
   retryExecutionCheckpoint(
     id: string,
     executionId: string,

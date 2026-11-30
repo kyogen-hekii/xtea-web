@@ -443,6 +443,55 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     if (directAggregate(c)) throw new StorageError('この同期編集ではこの操作は未対応です。', 422);
     requireDirectRegistration(c);
   };
+  const retainedDirectWrite = async (
+    c: Context<ApplicationEnvironment>,
+    action: 'check' | 'save' | 'delete',
+    draft: AggregateWrite,
+  ) => {
+    const runId = c.req.header('x-xtea-aggregate-owner');
+    const step = c.req.header('x-xtea-aggregate-step');
+    if (!store.sessionWorkspaceRootsEnabled || step === undefined) return;
+    const { project, client, fn } = workspaceAggregate(c);
+    const ids = z.object({ runId: z.uuid(), stepId: z.uuid(), attemptId: z.uuid() }).safeParse({
+      runId,
+      stepId: step,
+      attemptId: c.req.header('x-xtea-aggregate-attempt'),
+    });
+    const retryId = c.req.header('x-xtea-aggregate-retry'),
+      checkpointId = c.req.header('x-xtea-aggregate-checkpoint');
+    const retry = z
+      .object({ retryId: z.uuid(), checkpointId: z.uuid() })
+      .safeParse({ retryId, checkpointId });
+    if (!ids.success || ((retryId !== undefined || checkpointId !== undefined) && !retry.success))
+      throw new StorageError('一括編集の操作IDが必要です。', 422);
+    const attempt = { stepId: ids.data.stepId, action, draft };
+    const principal = c.get('principal');
+    const state =
+      principal.role === 'runtime'
+        ? await runtimePresentation.writeRetainedDirectAggregate(
+            principal,
+            project,
+            client,
+            fn,
+            ids.data.runId,
+            ids.data.attemptId,
+            attempt,
+            retry.data,
+          )
+        : await store.writeRetainedDirectAggregate(
+            project,
+            fn,
+            ids.data.runId,
+            ids.data.attemptId,
+            attempt,
+            retry.data,
+            client,
+          );
+    return c.json(
+      { kind: 'retained' as const, execution: state },
+      state.checkpointConflict ? 409 : 200,
+    );
+  };
   const ownedWrite = (
     c: Context<ApplicationEnvironment>,
     action: 'check' | 'save' | 'delete',
@@ -725,7 +774,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       ? ['aggregate/check/approval']
       : []),
     ...(store.sessionWorkspaceRootsEnabled
-      ? ['aggregate/delete', 'aggregate/close', 'record/cancel']
+      ? ['aggregate/open', 'aggregate/delete', 'aggregate/close', 'record/cancel']
       : []),
   ])
     app.use(`/api/projects/:id/execute/:functionId/${suffix}`, async (c, next) => {
@@ -758,7 +807,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       }
       if (principal.role === 'runtime' && c.req.method === 'POST') {
         const record = runtimeSessions.detachedRecoveryRecord(principal);
-        if (record && suffix === 'start')
+        if (record && (suffix === 'start' || suffix === 'aggregate/open'))
           return c.json({ error: '前のセッションを確認してください。' }, 409);
         if (record && suffix === 'aggregate/add') {
           const intent = record.intent;
@@ -1204,10 +1253,42 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
     },
   );
+  const openRetainedAggregate = async (
+    c: Context<ApplicationEnvironment>,
+    input: z.output<typeof startExecutionSchema>,
+  ) => {
+    const { project, client, fn } = workspaceAggregate(c);
+    const principal = c.get('principal');
+    if (principal.role === 'runtime' && runtimeSessions.detachedRecoveryRecord(principal))
+      throw new StorageError('前のセッションを確認してください。', 409);
+    if (principal.role === 'runtime') {
+      try {
+        return c.json(await runtimePresentation.start(principal, project, client, fn, input, true));
+      } catch (error) {
+        if (error instanceof RuntimeStartNotDispatched)
+          return c.json(
+            {
+              error: error.message,
+              start: { requestId: error.requestId, disposition: 'not-dispatched' as const },
+            },
+            409,
+          );
+        throw error;
+      }
+    }
+    return c.json(await store.startExecution(project, fn, input, client, false, true));
+  };
+  const aggregateOpenRoutes = new Hono<ApplicationEnvironment>().post(
+    '/api/projects/:id/execute/:functionId/aggregate/open',
+    jsonBody(startExecutionSchema),
+    (c) => openRetainedAggregate(c, c.req.valid('json')),
+  );
   const aggregateDeleteRoutes = new Hono<ApplicationEnvironment>().post(
     '/api/projects/:id/execute/:functionId/aggregate/delete',
     jsonBody(aggregateWriteSchema),
-    (c) => {
+    async (c) => {
+      const retained = await retainedDirectWrite(c, 'delete', c.req.valid('json'));
+      if (retained) return retained;
       const result = ownedWrite(c, 'delete', c.req.valid('json'))!;
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
     },
@@ -1260,6 +1341,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       store.sessionWorkspaceRootsEnabled
         ? aggregateCloseRoutes
         : new Hono<ApplicationEnvironment>(),
+    )
+    .route(
+      '/',
+      store.sessionWorkspaceRootsEnabled ? aggregateOpenRoutes : new Hono<ApplicationEnvironment>(),
     )
     .route(
       '/',
@@ -2177,61 +2262,66 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         return c.json(await store.endApplicationSession(project, client));
       },
     )
-    .post('/api/projects/:id/execute/:functionId/aggregate', jsonBody(recordValuesSchema), (c) => {
-      if (store.sessionWorkspaceRootsEnabled) {
-        const { project, client, fn, authorize } = workspaceAggregate(c);
-        const registered = store.openWorkspaceAggregate(
-          project,
-          client,
-          fn,
-          c.req.valid('json'),
-          authorize,
-        );
-        return c.json({
-          ...runtimeAggregatePresentation(
-            registered.owner.offer(c.req.valid('json')),
-            registered.document,
-            registered.fn,
-            definitionSecrets(registered.document),
-          ),
-          frameId: registered.frameId,
-          directWrite: true as const,
-        });
-      }
-      const registered = directAggregate(c);
-      if (registered) {
-        const offer = registered.owner.offer(c.req.valid('json'));
-        return c.json({
-          ...runtimeAggregatePresentation(
-            offer,
-            registered.document,
-            registered.fn,
-            definitionSecrets(registered.document),
-          ),
-          directWrite: true as const,
-        });
-      }
-      requireDirectRegistration(c);
-      const principal = c.get('principal');
-      return c.json(
-        principal.role === 'runtime'
-          ? runtimePresentation.aggregate(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              c.req.header('x-xtea-restore') === '1',
-            )
-          : store.applicationAggregate(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-              c.req.header('x-xtea-restore') === '1',
+    .post(
+      '/api/projects/:id/execute/:functionId/aggregate',
+      jsonBody(z.union([startExecutionSchema, recordValuesSchema])),
+      async (c) => {
+        const input = c.req.valid('json');
+        if (typeof input.definitionRevision === 'number') {
+          if (!store.sessionWorkspaceRootsEnabled)
+            throw new StorageError('保持可能な一括編集の機能が見つかりません。', 404);
+          return openRetainedAggregate(c, startExecutionSchema.parse(input));
+        }
+        const key = recordValuesSchema.parse(input);
+        if (store.sessionWorkspaceRootsEnabled) {
+          const { project, client, fn, authorize } = workspaceAggregate(c);
+          const registered = store.openWorkspaceAggregate(project, client, fn, key, authorize);
+          return c.json({
+            ...runtimeAggregatePresentation(
+              registered.owner.offer(key),
+              registered.document,
+              registered.fn,
+              definitionSecrets(registered.document),
             ),
-      );
-    })
+            frameId: registered.frameId,
+            directWrite: true as const,
+          });
+        }
+        const registered = directAggregate(c);
+        if (registered) {
+          const offer = registered.owner.offer(key);
+          return c.json({
+            ...runtimeAggregatePresentation(
+              offer,
+              registered.document,
+              registered.fn,
+              definitionSecrets(registered.document),
+            ),
+            directWrite: true as const,
+          });
+        }
+        requireDirectRegistration(c);
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.aggregate(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                key,
+                c.req.header('x-xtea-restore') === '1',
+              )
+            : store.applicationAggregate(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                key,
+                c.get('runtimeClient'),
+                c.req.header('x-xtea-restore') === '1',
+              ),
+        );
+      },
+    )
     .post(
       '/api/projects/:id/execute/:functionId/aggregate/row',
       jsonBody(
@@ -2361,7 +2451,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     .post(
       '/api/projects/:id/execute/:functionId/aggregate/check',
       jsonBody(aggregateWriteSchema),
-      (c) => {
+      async (c) => {
+        const retained = await retainedDirectWrite(c, 'check', c.req.valid('json'));
+        if (retained) return retained;
         const owned = ownedWrite(c, 'check', c.req.valid('json'));
         if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
         const principal = c.get('principal');
@@ -2385,28 +2477,34 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         );
       },
     )
-    .put('/api/projects/:id/execute/:functionId/aggregate', jsonBody(aggregateWriteSchema), (c) => {
-      const owned = ownedWrite(c, 'save', c.req.valid('json'));
-      if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
-      const principal = c.get('principal');
-      return c.json(
-        principal.role === 'runtime'
-          ? runtimePresentation.aggregateWrite(
-              principal,
-              c.req.param('id'),
-              c.get('runtimeClient'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              false,
-            )
-          : store.writeApplicationAggregate(
-              c.req.param('id'),
-              c.req.param('functionId'),
-              c.req.valid('json'),
-              c.get('runtimeClient'),
-            ),
-      );
-    })
+    .put(
+      '/api/projects/:id/execute/:functionId/aggregate',
+      jsonBody(aggregateWriteSchema),
+      async (c) => {
+        const retained = await retainedDirectWrite(c, 'save', c.req.valid('json'));
+        if (retained) return retained;
+        const owned = ownedWrite(c, 'save', c.req.valid('json'));
+        if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
+        const principal = c.get('principal');
+        return c.json(
+          principal.role === 'runtime'
+            ? runtimePresentation.aggregateWrite(
+                principal,
+                c.req.param('id'),
+                c.get('runtimeClient'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                false,
+              )
+            : store.writeApplicationAggregate(
+                c.req.param('id'),
+                c.req.param('functionId'),
+                c.req.valid('json'),
+                c.get('runtimeClient'),
+              ),
+        );
+      },
+    )
     .get(
       '/api/projects/:id/execute/:functionId/picker',
       zValidator('query', executeQuerySchema, (result, c) => {

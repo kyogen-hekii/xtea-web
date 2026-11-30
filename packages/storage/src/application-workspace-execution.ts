@@ -14,6 +14,7 @@ import {
   sourceField,
   xf100SelectionMode,
   type AppPage,
+  type AggregateWrite,
   type ExecutionReply,
   type ExecutionState,
   type ScriptParameters,
@@ -240,6 +241,7 @@ export class WorkspaceExecution {
     if (this.#historyExpired) return;
     this.#historyExpired = true;
     this.#replies.clear();
+    this.#directAggregateAttempts.clear();
     this.#retryAttempts.clear();
     this.#queries.clear();
     this.#originalConflict = undefined;
@@ -255,6 +257,15 @@ export class WorkspaceExecution {
   #next = response<ExecutionState>();
   #reply?: { reject: (error: unknown) => void; send: (input: WorkspaceReply) => void };
   readonly #replies = new Map<string, { input: WorkspaceReply; result: Promise<ExecutionState> }>();
+  readonly #directAggregateAttempts = new Map<
+    string,
+    {
+      input: { stepId: string; action: 'check' | 'save' | 'delete'; draft: AggregateWrite };
+      result: Promise<ExecutionState>;
+      latest: Promise<ExecutionState>;
+      retries: Map<string, { checkpointId: string; result: Promise<ExecutionState> }>;
+    }
+  >();
   #queryDispatch = false;
   #initialReadFault?: { stepId: string; scopedRefusal?: string };
   #loadedList?: { stepId: string; page: AppPage };
@@ -295,7 +306,6 @@ export class WorkspaceExecution {
       | 'reserveRecordNumbers'
       | 'reserveBatchNumbers'
       | 'getNextNumber'
-      | 'setSystemVariant'
       | 'sessionNumbers'
       | 'nativeFunctionCloseObserver'
       | 'generatedListReadGuard'
@@ -707,9 +717,17 @@ export class WorkspaceExecution {
             phase === 'read-failure' ? { stepId, scopedRefusal: scopedReadRefusal } : undefined;
           const fn = options.document.functions.find((fn) => fn.id === id)!;
           const buttons = fn.type === 'XF110' ? batchButtons(options.document, fn, 'main') : [];
-          const batch = buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
-          const rowMode = xf100SelectionMode(fn);
-          const list = fn.type === 'XF100' ? listButtons(options.document, fn) : buttons;
+          const batch =
+            !!batchMain && buttons.some(({ action, enabled }) => action === 'NEXT' && enabled);
+          const batchReady = batch && phase === 'main';
+          const rowMode = fn.type === 'XF100' ? xf100SelectionMode(fn) : 'none';
+          const list = (fn.type === 'XF100' ? listButtons(options.document, fn) : buttons).map(
+            (button) =>
+              (phase === 'read-failure' && button.action !== 'EXIT') ||
+              (batch && !batchReady && button.action === 'NEXT')
+                ? { ...button, enabled: false }
+                : button,
+          );
           const allowed = (action: string) =>
             list.some((item) => item.action === action && item.enabled);
           const offered = (row: unknown) => selectable.some((item) => isDeepStrictEqual(item, row));
@@ -739,7 +757,7 @@ export class WorkspaceExecution {
                   editable: [],
                   lists: [],
                   choices: page?.fieldChoices ?? metadata.fieldChoices ?? {},
-                  buttons,
+                  buttons: list,
                   dependencies: [],
                 }
               : {
@@ -769,7 +787,7 @@ export class WorkspaceExecution {
               const button =
                 batch &&
                 reply.action === 'batchButton' &&
-                buttons.find(({ id, enabled }) => id === reply.source && enabled);
+                list.find(({ id, enabled }) => id === reply.source && enabled);
               const listButton =
                 reply.action === 'selectionButton'
                   ? list.find(
@@ -783,6 +801,10 @@ export class WorkspaceExecution {
                 (listButton && listButton.action === 'EXIT')
               )
                 return { action: 'close', menu: reply.source === 'MENU' } as const;
+              // A failed first read can only close or deliver its existing search
+              // diagnostic. Never consume the step as an unrelated row command.
+              if (phase === 'read-failure' && !(reply.action === 'selectionQuery' && reply.query))
+                return unavailable();
               if (
                 (reply.action === 'returnNull' || (listButton && listButton.action === 'NULL')) &&
                 allowed('NULL')
@@ -862,7 +884,7 @@ export class WorkspaceExecution {
                 } as const;
               }
               if (
-                batch &&
+                batchReady &&
                 reply.action === 'batchSelect' &&
                 !reply.selectionDelta &&
                 reply.selections
@@ -871,7 +893,7 @@ export class WorkspaceExecution {
                   throw new StorageError('候補を再検索して行を選び直してください。', 409);
                 return { action: 'batchSelection', rows: reply.selections } as const;
               }
-              if (batch && reply.action === 'batchSelect' && reply.selectionDelta) {
+              if (batchReady && reply.action === 'batchSelect' && reply.selectionDelta) {
                 if (
                   !reply.selectionDelta.rows.length ||
                   !reply.selectionDelta.rows.every((item) =>
@@ -882,7 +904,7 @@ export class WorkspaceExecution {
                 return { action: 'batchSelect', delta: reply.selectionDelta } as const;
               }
               const selected = reply.selections ?? batchMain?.selected;
-              if (button && button.action === 'NEXT' && selected?.length) {
+              if (batchReady && button && button.action === 'NEXT' && selected?.length) {
                 if (
                   !selected.every((selection) =>
                     [...selectable, ...(batchMain?.selected ?? [])].some((row) =>
@@ -950,18 +972,15 @@ export class WorkspaceExecution {
                     reply.selections.length <= 200 &&
                     reply.selections.every(offered) && { selections: reply.selections }),
                 } as const;
-              if (!batch && reply.action === 'selectionPrompt' && reply.source)
-                return {
-                  action: 'selectionPrompt',
-                  source: reply.source,
-                  values: reply.values,
-                } as const;
-              if (batch && reply.action === 'batchPrompt' && reply.source)
+              if (batchReady && reply.action === 'batchPrompt' && reply.source) {
+                const field = fn.filters.find(({ source }) => source === reply.source);
+                if (!field || !promptCall(field.options)) return unavailable();
                 return {
                   action: 'batchPrompt',
                   source: reply.source,
                   values: reply.values,
                 } as const;
+              }
               if (
                 !batch &&
                 (rowMode === 'single' || rowMode === 'detail') &&
@@ -1255,17 +1274,29 @@ export class WorkspaceExecution {
   }
 
   #settleHidden(outcome: BorrowedXf000Outcome) {
-    if (outcome.kind === 'merge-conflict' && !this.#retiringTimers) {
+    if (
+      !this.#retiringTimers &&
+      (outcome.kind === 'merge-conflict' ||
+        outcome.kind === 'removal-approval' ||
+        (outcome.kind === 'console' && outcome.console.visible))
+    ) {
+      // The tick still owns the Session turn. Deliver a child wait through
+      // the same route as a foreground wait, but keep the completed root Map.
       this.#settle(outcome);
       return;
     }
     const root = this.#modalResult!;
     this.#conflict = undefined;
+    this.#reply = undefined;
+    this.#console = undefined;
+    this.#hostChoices.clear();
     if (!this.#retiringTimers) this.#finishTimerTurn();
     this.#set(
       {
         status: root.status,
         result: root.result,
+        console: root.console,
+        suspendedTimers: root.suspendedTimers,
         pending: undefined,
         checkpointConflict: undefined,
         commits: outcome.receipts.length,
@@ -1327,6 +1358,69 @@ export class WorkspaceExecution {
     }
   }
 
+  directAggregateAction(
+    attemptId: string,
+    input: { stepId: string; action: 'check' | 'save' | 'delete'; draft: AggregateWrite },
+    retry?: { checkpointId: string; retryId: string },
+  ): Promise<ExecutionState> {
+    this.assertPresentation();
+    let prior = this.#directAggregateAttempts.get(attemptId);
+    if (prior && !isDeepStrictEqual(prior.input, input))
+      throw new StorageError('同じ操作IDで異なる一括編集の入力は送信できません。', 409);
+    if (retry) {
+      if (!prior) throw new StorageError('この一括編集の確定要求は終了しています。', 409);
+      return this.#retryDirectAggregate(prior, retry);
+    }
+    if (prior) return prior.result.then((state) => structuredClone(state));
+    const pending = this.state.pending;
+    if (
+      pending?.stepId !== input.stepId ||
+      pending.dialog.kind !== 'aggregate' ||
+      this.#frames.length !== 1 ||
+      pending.dialog.functionId !== this.state.functionId ||
+      this.#directAggregateAttempts.size >= 128 ||
+      this.#replies.has(input.stepId)
+    )
+      throw new StorageError('表示された一括編集画面は終了しています。', 409);
+    const result = this.reply({
+      stepId: input.stepId,
+      action: input.action,
+      aggregate: input.draft,
+      values: {},
+      cancel: false,
+    });
+    prior = { input: structuredClone(input), result, latest: result, retries: new Map() };
+    this.#directAggregateAttempts.set(attemptId, prior);
+    return result.then((state) => structuredClone(state));
+  }
+
+  async #retryDirectAggregate(
+    prior: {
+      latest: Promise<ExecutionState>;
+      retries: Map<string, { checkpointId: string; result: Promise<ExecutionState> }>;
+    },
+    retry: { checkpointId: string; retryId: string },
+  ) {
+    // Await only decision of the recorded step, not a new rule turn. Check
+    // replay again after the wait in case another request just admitted retry.
+    const latest = prior.latest;
+    const state = await latest;
+    this.assertPresentation();
+    const replay = prior.retries.get(retry.retryId);
+    if (replay?.checkpointId === retry.checkpointId) return structuredClone(await replay.result);
+    if (
+      replay ||
+      prior.latest !== latest ||
+      this.#retryAttempts.has(retry.retryId) ||
+      state.checkpointConflict?.checkpointId !== retry.checkpointId
+    )
+      throw new StorageError('この一括編集の確定要求は終了しています。', 409);
+    const result = this.retryCheckpoint(retry.checkpointId, retry.retryId);
+    prior.retries.set(retry.retryId, { checkpointId: retry.checkpointId, result });
+    prior.latest = result;
+    return structuredClone(await result);
+  }
+
   reply(input: WorkspaceReply) {
     this.assertPresentation();
     const replay = this.#replies.get(input.stepId);
@@ -1346,10 +1440,7 @@ export class WorkspaceExecution {
       const next = (this.#next = response<ExecutionState>());
       this.#set({ status: 'running', pending: undefined }, false);
       this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
-      void delivery.then(
-        (outcome) => this.#settle(outcome),
-        (error: unknown) => this.#fail(error),
-      );
+      this.#followDelivery(delivery);
       return next.promise;
     }
     if ('cancel' in input && this.#console?.stepId === input.stepId) {
@@ -1475,11 +1566,17 @@ export class WorkspaceExecution {
     this.#set({ status: 'running', pending: undefined }, false);
     if (input)
       this.#replies.set(input.stepId, { input: structuredClone(input), result: next.promise });
-    void delivery.then(
-      (result) => this.#settle(result),
-      (error: unknown) => this.#fail(error),
-    );
+    this.#followDelivery(delivery);
     return next.promise;
+  }
+
+  #followDelivery(delivery: Promise<BorrowedXf000Outcome>) {
+    const hidden = this.#releaseTimer !== undefined;
+    const work = delivery.then(
+      (outcome) => (hidden ? this.#settleHidden(outcome) : this.#settle(outcome)),
+      (error: unknown) => (hidden ? this.#failTimer(error) : this.#fail(error)),
+    );
+    if (hidden) this.#timerWork = work;
   }
 
   renewTimer(generation: number) {
@@ -1527,12 +1624,7 @@ export class WorkspaceExecution {
     this.#set({ status: 'running', error: undefined, checkpointConflict: undefined }, false);
     const result = next.promise.then((state) => this.#afterAutoSelection(state));
     this.#retryAttempts.set(retryId, { checkpointId, result });
-    const hidden = this.#releaseTimer !== undefined;
-    const work = delivery.then(
-      (outcome) => (hidden ? this.#settleHidden(outcome) : this.#settle(outcome)),
-      (error: unknown) => (hidden ? this.#failTimer(error) : this.#fail(error)),
-    );
-    if (hidden) this.#timerWork = work;
+    this.#followDelivery(delivery);
     return result;
   }
 
@@ -1585,6 +1677,15 @@ export class WorkspaceExecution {
     this.#retiringTimers = true;
     const retiring = (async () => {
       try {
+        if (this.#modalResult && this.#releaseTimer) {
+          // A detached tick can be parked in an ordinary child or dialog,
+          // not just at a timer/checkpoint wait. Abandon that exact step
+          // before awaiting the suspended task's disposal.
+          const reply = this.#reply;
+          this.#reply = undefined;
+          reply?.reject(retireBorrowedWait);
+          this.#run.retireRemovalApproval();
+        }
         await this.#run.retireConsoles();
         await this.#timerWork;
       } finally {

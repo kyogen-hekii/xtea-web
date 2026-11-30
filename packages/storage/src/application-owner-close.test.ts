@@ -357,7 +357,7 @@ for (const operation of ['mint', 'replay'] as const)
         ? `instance.createTableOperator('Select','${f.table.id}').getSqlText()`
         : `priorReplay('Select','${f.table.id}',0)`;
     await expect(probe.run(`try { ${expression}; } catch(e) {}`)).rejects.toThrow(
-      'unported bridge: SQL replay',
+      'registered XF000 bridge required: SQL replay',
     );
     expect(isTerminalHostError(probe.failure())).toBe(true);
     expect(probe.legacyTurn).not.toHaveBeenCalled();
@@ -452,7 +452,7 @@ test('XF110 keeps the Session factory refused after a receiver switch, without c
     try {sessionFactory.call(instance,query);} catch(e) {}
   `,
     ),
-  ).rejects.toThrow('Session TableOperator factory');
+  ).rejects.toThrow('independent Session binding required: Session TableOperator factory');
   expect(prepare).not.toHaveBeenCalled();
   expect(main).not.toHaveBeenCalled();
   expect(sublist).not.toHaveBeenCalled();
@@ -615,7 +615,7 @@ test('real serialization turns and offer projection deny a setter before any own
   }
 });
 
-test('private probes fail closed before unported child, SQL or replay dispatch', async () => {
+test('private probes cannot dispatch child, SQL or replay operations through legacy bridges', async () => {
   const f = fixture();
   f.store.writeApplicationRecord(f.id, f.fn.id, 'create', {
     definitionRevision: 1,
@@ -643,7 +643,7 @@ test('private probes fail closed before unported child, SQL or replay dispatch',
     if (mode === 'async') await rules.enableAsync(control);
     else rules.enableSyncControl(control, () => {});
     await expect(body(f, rules, `try{${script}}catch(e){}`, mode)).rejects.toThrow(
-      'unported bridge: ' + denied,
+      'legacy dispatch refused: ' + denied,
     );
     expect(snapshot()).toEqual(before);
   }

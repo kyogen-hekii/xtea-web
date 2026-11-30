@@ -677,6 +677,9 @@ export class RuntimePresentationService {
     )
       throw missing();
     const document = scope?.document ?? active.document;
+    const presentRun = this.store.sessionWorkspaceRootsEnabled
+      ? borrowedRemovalPresentation
+      : runtimeExecutionPresentation;
     const role =
       principal.role === 'runtime'
         ? { role: 'runtime' as const, menuGrant: scope!.menuGrant }
@@ -756,13 +759,10 @@ export class RuntimePresentationService {
       presentation: {
         ...presentation,
         ...(aggregateRestore ? { aggregateRestore } : {}),
+        ...(this.store.sessionWorkspaceRootsEnabled && { retainedAggregateOpen: true as const }),
         ...(active.execution
           ? {
-              execution: runtimeExecutionPresentation(
-                active.execution,
-                document,
-                definitionSecrets(document),
-              ),
+              execution: presentRun(active.execution, document, definitionSecrets(document)),
             }
           : {}),
       },
@@ -932,6 +932,7 @@ export class RuntimePresentationService {
     client: string,
     functionId: string,
     input: Parameters<ProjectStore['startExecution']>[2],
+    retainedAggregate = false,
   ) {
     if (
       principal.role !== 'runtime' ||
@@ -944,7 +945,14 @@ export class RuntimePresentationService {
     // LoginScript has opened. No other 4xx is evidence of non-dispatch.
     if (input.definitionRevision !== scope.revision)
       throw new RuntimeStartNotDispatched(input.requestId);
-    const state = await this.store.startExecution(project, functionId, input, client);
+    const state = await this.store.startExecution(
+      project,
+      functionId,
+      input,
+      client,
+      false,
+      retainedAggregate,
+    );
     const before = this.retainedScope(principal, project, client, state.id);
     if (
       before.run.functionId !== functionId ||
@@ -983,6 +991,35 @@ export class RuntimePresentationService {
     const before = this.retainedScope(principal, project, client, runId);
     const state = await this.store.replyExecution(project, runId, input, client);
     return this.projectRetained(principal, project, client, runId, state, before, true);
+  }
+
+  async writeRetainedDirectAggregate(
+    principal: AuthPrincipal,
+    project: string,
+    client: string,
+    fn: string,
+    runId: string,
+    attempt: string,
+    input: Parameters<ProjectStore['writeRetainedDirectAggregate']>[4],
+    retry: Parameters<ProjectStore['writeRetainedDirectAggregate']>[5],
+  ) {
+    const before = this.retainedScope(principal, project, client, runId);
+    if (
+      before.run.authorityRoot !== fn ||
+      before.run.functionId !== fn ||
+      before.run.aggregateOwned
+    )
+      throw missing();
+    const state = await this.store.writeRetainedDirectAggregate(
+      project,
+      fn,
+      runId,
+      attempt,
+      input,
+      retry,
+      client,
+    );
+    return this.projectRetained(principal, project, client, runId, state, before, true, !!retry);
   }
 
   async replyWorkspace(

@@ -261,6 +261,11 @@ export function AggregateEditor({
   const route = api.api.projects[':id'].execute[':functionId'].aggregate;
   const previewRoute = route.row;
   const param = { id, functionId: fn.id };
+  async function readSnapshot(response: Awaited<ReturnType<typeof route.$post>>) {
+    const value = await readResponse(response);
+    if (!('header' in value)) throw Error('一括編集の画面を復元できませんでした。');
+    return value;
+  }
   useLayoutEffect(() => {
     if (!table) return;
     if (retained) {
@@ -318,7 +323,7 @@ export function AggregateEditor({
           },
         },
       )
-      .then(readResponse)
+      .then(readSnapshot)
       .then((value) => {
         if (!live) return;
         // The injected switch-OFF adapter has no frame. Its original restore
@@ -456,7 +461,7 @@ export function AggregateEditor({
   }
   latestInput.current = () => input();
   async function restoreSwitchedOffer(frameId: string) {
-    const offered = await readResponse(
+    const offered = await readSnapshot(
       await route.$post(
         { param, json: headerKey },
         { headers: { 'x-xtea-restore': '1', ...aggregateFrameHeaders(frameId) } },
@@ -530,7 +535,7 @@ export function AggregateEditor({
         setDirectEnding('見出しと明細をまとめて保存しました。');
         return;
       case 'removal-reviewed': {
-        const offered = await readResponse(
+        const offered = await readSnapshot(
           await route.$post(
             { param, json: headerKey },
             {
@@ -737,7 +742,7 @@ export function AggregateEditor({
       }
       if (check) {
         receiveOffer(
-          await readResponse(
+          await readSnapshot(
             await route.$post(
               { param, json: headerKey },
               {
@@ -765,7 +770,7 @@ export function AggregateEditor({
       }
       // The original offer remains immutable; rechecked diagnostics come from the held VM.
       try {
-        const updated = await readResponse(
+        const updated = await readSnapshot(
           await route.$post({ param, json: headerKey }, { headers: { 'x-xtea-restore': '1' } }),
         );
         receiveOffer(updated);
@@ -1231,7 +1236,7 @@ export function AggregateEditor({
             retained
               ? undefined
               : async () => {
-                  const restored = await readResponse(
+                  const restored = await readSnapshot(
                     await route.$post(
                       { param, json: headerKey },
                       {

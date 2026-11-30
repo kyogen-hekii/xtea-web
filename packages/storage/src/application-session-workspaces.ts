@@ -19,7 +19,11 @@ import type {
 } from './sqlite-workspace-image';
 import { createIndependentOperators } from './application-independent-operators';
 import type { SessionLoginScriptLifecycle } from './application-session-login-script';
-import type { RuntimeSession } from './application-session';
+import { bindWorkspaceVariantWrite, type RuntimeSession } from './application-session';
+import { authorizeConnection } from './connection-authorization';
+import { assertTransactionCheckpointAllowed } from './application-transaction-preview';
+import { assertOfferAllowsIndependentWrite } from './application-offer-projection';
+import { terminalHostError } from './errors';
 import { bindWorkspaceAccounting, workspaceAccounting } from './sqlite-workspace-view';
 
 type Registration = {
@@ -53,7 +57,6 @@ type Registration = {
     value: unknown,
     authorize: () => void,
   ) => ReturnType<SqliteSessionWorkspacePort['setNextNumber']>;
-  setSystemVariant: (id: unknown, value: unknown, authorize: () => void) => null;
   runtime: boolean;
   login?: {
     lifecycle: SessionLoginScriptLifecycle;
@@ -117,6 +120,18 @@ export class ApplicationSessionWorkspaces {
       },
     });
     bindWorkspaceSidecars(facade, path);
+    bindWorkspaceVariantWrite(facade, (id, value) => {
+      assertOfferAllowsIndependentWrite(facade, 'setSystemVariant');
+      const borrow = current;
+      const authorize = () => {
+        if (!borrow || current !== borrow)
+          throw terminalHostError(new Error('System variant write lost its Session use-right.'));
+        authorizeConnection(facade);
+        assertTransactionCheckpointAllowed(facade);
+      };
+      authorize();
+      return port.setSystemVariant(borrow!, id, value, authorize);
+    });
     bindWorkspaceAccounting(facade, () => (current ? workspaceAccounting(current.view) : 0n));
     const bindBorrow = (borrow: WorkspaceBorrow<SqliteWorkspaceView> | undefined) => {
       current = borrow;
@@ -200,10 +215,6 @@ export class ApplicationSessionWorkspaces {
       setNextNumber: (numberId: unknown, value: unknown, authorize: () => void) => {
         if (!current) throw new Error('Numbering requires a current workspace use-right.');
         return port.setNextNumber(current, numberId, value, authorize);
-      },
-      setSystemVariant: (id: unknown, value: unknown, authorize: () => void) => {
-        if (!current) throw new Error('System variant requires a current workspace use-right.');
-        return port.setSystemVariant(current, id, value, authorize);
       },
       runtime,
       discard: () => coordinator.forceDiscard('revocation'),

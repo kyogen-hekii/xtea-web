@@ -469,7 +469,9 @@ test.each(['session named', 'session SQL', 'resume failure'] as const)(
           ],
           'Session factory',
         );
-        expect(() => rules.snapshotMaps()).toThrow('Session TableOperator factory');
+        expect(() => rules.snapshotMaps()).toThrow(
+          'Webの画面表示中は実行できません: Session TableOperator factory',
+        );
         expect(tx.checkpoint(owner, 'forbidden', { kind: 'explicit', permitted: true })).toEqual({
           kind: 'refused',
           reason: 'stale',

@@ -290,6 +290,7 @@ export function scriptHostEnvironment(
   independentSessionOperators = false,
   workspaceReplay = false,
   publicRaw = false,
+  sessionTableCopy = false,
 ): string {
   return `
     ${guestExtractionBootstrap}
@@ -1097,7 +1098,7 @@ export function scriptHostEnvironment(
       };
     }
     ${
-      functionType === 'XF000' && methods.includes('copyTableRecords')
+      (functionType === 'XF000' || sessionTableCopy) && methods.includes('copyTableRecords')
         ? `
     session.copyTableRecords=(...args)=>__sendControl('copyTableRecords',()=>{
       const [from,into,mode,count=0,each=true]=args;

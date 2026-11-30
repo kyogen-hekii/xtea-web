@@ -3,6 +3,8 @@ import { workspaceFilesFixture, workspaceBytes } from '../fixtures/workspace-fil
 import { sessionExcelFixture } from '../fixtures/session-excel';
 import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
+import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
+import { recordSeedHeaders } from './support/record-seed';
 
 async function prepare(page: Page, imported = false, script?: string) {
   const { project } = await (
@@ -139,6 +141,62 @@ for (const imported of [false, true])
     expect(rows.total).toBe(0);
     expect(errors).toEqual([]);
   });
+test('A04 XF300 chooser approval and cancel resume the header and return to its caller', async ({
+  page,
+}) => {
+  const { project } = await (
+    await page.request.post('/api/projects', { data: { name: 'Header chooser' } })
+  ).json();
+  const base = '/api/projects/' + project.id;
+  const f = headerExecutionFixture('FileInquiry');
+  f.document.menus = [{ id: 'MAIN', name: 'Main', functions: [f.root.id] }];
+  f.header.scripts.push(
+    headerRule(
+      `const chosen=session.showDialogToChooseFile('bin','<CURRENT>/in','payload');
+      const cancelled=session.showDialogToChooseFile('txt');
+      instance.returnMap.put('FILE',chosen); instance.returnMap.put('CANCELLED',cancelled);`,
+      'AR',
+      'AR()',
+    ),
+  );
+  f.root.scripts[0]!.text +=
+    "instance.returnMap.put('RETURN_MESSAGE','Returned from header chooser');";
+  for (const response of [
+    await page.request.put(base + '/application', {
+      data: { revision: 0, definition: f.definition },
+    }),
+    await page.request.post(base + '/application/apply', {
+      data: { revision: 1, documentId: f.document.id },
+    }),
+    await page.request.post(`${base}/execute/${f.edit.id}/records`, {
+      headers: recordSeedHeaders(),
+      data: { definitionRevision: 1, values: { TENANT: '2026', CODE: 'A', TITLE: 'Header seed' } },
+    }),
+    await page.request.put(base + '/workspace', {
+      data: { revision: 0, path: 'in/payload.bin', base64: 'AQI=' },
+    }),
+  ])
+    expect(response.ok(), await response.text()).toBe(true);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
+  const dialog = chooser(page);
+  await expect(dialog.getByLabel('ファイルのパス')).toHaveValue('in/payload');
+  await dialog.getByRole('button', { name: '選択', exact: true }).click();
+  await expect(dialog.getByText('開始フォルダー:', { exact: false })).toContainText('txt');
+  await dialog.getByRole('button', { name: 'キャンセル', exact: true }).click();
+  await expect(page.getByRole('heading', { name: f.header.name, exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  const run = (await (await page.request.get(base + '/execute')).json()).execution;
+  await page.getByRole('button', { name: '終了する', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Returned from header chooser');
+  const finished = await page.request.get(base + '/execute/runs/' + run.id);
+  expect(finished.ok()).toBe(true);
+  expect(await finished.json()).toMatchObject({
+    status: 'completed',
+    result: { FILE: 'xtea://project/in/payload.bin', CANCELLED: '' },
+  });
+});
+
 test('Driver saves a styled workbook edit without replacing formula and error cells', async ({
   page,
 }) => {

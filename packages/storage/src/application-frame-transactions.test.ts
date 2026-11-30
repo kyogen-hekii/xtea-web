@@ -1515,7 +1515,9 @@ test.each([
         if (scenario === 'setter')
           expect(projection.failure?.message).toContain('not allowed during serialization');
         if (sessionFactory) {
-          expect(projection.failure?.message).toContain('Session TableOperator factory');
+          expect(projection.failure?.message).toContain(
+            'Webの画面表示中は実行できません: Session TableOperator factory',
+          );
           unwrap(
             vm.evalCode("if(held.containsKey('LEAK'))throw Error('pending row disclosed');"),
           ).dispose();
@@ -3093,7 +3095,7 @@ for (const imported of [false, true])
     'field error closing',
     'explicit child',
     'automatic conflict',
-    'unported',
+    'wrong CHECK callback child',
     'input refusal',
     'recovery',
     'rule fault',
@@ -3335,7 +3337,8 @@ for (const imported of [false, true])
                     expect(snapshot(observer)).toEqual(durable);
                     if (ending === 'explicit child') await dispatch.callXf000(commitId);
                     if (ending === 'automatic conflict') workspace.conflicts.remaining = 1;
-                    if (ending === 'unported') await dispatch.callXf000(prefix + '_NOTE_EDIT');
+                    if (ending === 'wrong CHECK callback child')
+                      await dispatch.callXf000(prefix + '_NOTE_EDIT');
                     return null;
                   });
                   const loaded = await loadAggregateAsync(db, rules, fn.id, key);
@@ -3432,7 +3435,7 @@ for (const imported of [false, true])
           expect(await run.start()).toBe(outcome);
           outcome = await run.retryCheckpoint('CHECK retry', outcome.conflict);
         }
-        const failed = ending === 'unported' || terminalGetter;
+        const failed = ending === 'wrong CHECK callback child' || terminalGetter;
         const diagnostics = bodyFault ? [expect.stringContaining('native CHECK rule fault')] : [];
         expect(outcome.diagnostics).toEqual(diagnostics);
         if (bodyFault) expect(caughtBody).toContain('native CHECK rule fault');
@@ -3441,6 +3444,10 @@ for (const imported of [false, true])
           expect(outcome.kind).toBe('failed');
           if (outcome.kind !== 'failed') throw Error('expected terminal CHECK');
           expect(isTerminalHostError(outcome.error)).toBe(true);
+          if (ending === 'wrong CHECK callback child')
+            expect(outcome.error.message).toContain(
+              'Retained CHECK host callback requires an XF000 child',
+            );
           if (terminalGetter) expect(outcome.error.message).toContain('commit');
           if (recoveryGetter)
             expect(workspace.calls.slice(-3)).toEqual(['rewind', 'trial', 'discard']);

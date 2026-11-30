@@ -250,6 +250,21 @@ export class TableEvaluators {
     this.shared = scriptFunctionsText(document.scripts);
   }
 
+  /** Repeated console scripts keep their guest Evaluator objects. Only rebind
+   * after modal retirement and fresh host admission, never with an open write. */
+  rebindOwner(owner: TransactionOwner) {
+    const binding = this.#transaction;
+    this.assertActive();
+    if (
+      !binding ||
+      this.#view ||
+      this.hasPendingOperations ||
+      binding.coordinator.activeScopeDepth(owner) === undefined
+    )
+      throw terminalHostError(new Error('TableEvaluator: invalid console owner handoff.'));
+    this.#transaction = Object.freeze({ coordinator: binding.coordinator, owner });
+  }
+
   private get db() {
     const db = this.#view ?? this.#legacyDb;
     if (!db) throw terminalHostError(new Error('TableEvaluator: no active workspace view.'));

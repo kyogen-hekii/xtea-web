@@ -928,6 +928,38 @@ test('runtime start markers and acknowledgement are tied to the exact request', 
   setRuntimeLifetime(undefined);
 });
 
+test.each(['aggregate', 'aggregate/open'])(
+  'a retained %s launch records its run; key reads do not claim a start',
+  async (path) => {
+    locks();
+    const { runtimeFetch, setRuntimeLifetime, runtimeStartMarker } =
+      await import('./runtime-fetch');
+    setRuntimeLifetime('A'.repeat(22));
+    const requestId = crypto.randomUUID();
+    const runId = crypto.randomUUID();
+    const key = 'xtea-live-run:project';
+    const transport = vi.fn<typeof fetch>(async () => {
+      expect(sessionStorage.getItem(key)).toBe(runtimeStartMarker(requestId));
+      return Response.json({ id: runId, functionId: 'f', status: 'waiting', commits: 0, logs: [] });
+    });
+    vi.stubGlobal('fetch', transport);
+    await runtimeFetch('/api/projects/project/execute/f/' + path, {
+      method: 'POST',
+      body: JSON.stringify({ requestId, definitionRevision: 1, parameters: {} }),
+    });
+    expect(sessionStorage.getItem(key)).toBe(runId);
+    transport.mockImplementationOnce(async () => {
+      expect(sessionStorage.getItem(key)).toBe(runId);
+      return Response.json({ header: {} });
+    });
+    await runtimeFetch('/api/projects/project/execute/f/aggregate', {
+      method: 'POST',
+      body: JSON.stringify({ requestId, definitionRevision: 'natural key' }),
+    });
+    expect(sessionStorage.getItem(key)).toBe(runId);
+  },
+);
+
 test('runtime retirement gates a successor until confirmed disposal, including StrictMode-style no-op cleanup', async () => {
   vi.useFakeTimers();
   try {

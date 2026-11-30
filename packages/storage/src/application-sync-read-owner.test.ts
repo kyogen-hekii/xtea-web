@@ -957,7 +957,7 @@ for (const imported of [false, true]) {
     ['Session TableOperator', `session.createTableOperator('Select','${log}')`],
     ['refer cache', "instance.getReferOperator('SELECT ID FROM S7_LOG')"],
   ])(
-    '7c unported %s is terminal despite guest catch; definition still saves: ' + imported,
+    '7c %s requires a registered receiver despite guest catch; definition still saves: ' + imported,
     async (label, call) => {
       const f = fixture(
         imported,
@@ -976,7 +976,11 @@ for (const imported of [false, true]) {
           refusal = error;
         }
         expect(isTerminalHostError(refusal), label).toBe(true);
-        expect((refusal as Error).message).toMatch(/unported/i);
+        expect((refusal as Error).message).toContain(
+          label === 'Session TableOperator'
+            ? 'independent Session binding required: Session TableOperator factory'
+            : 'getReferOperator requires an active list receiver',
+        );
         expect(f.pending()).toEqual(durable);
         expect(f.committed()).toEqual(durable);
         expect(f.port.calls).toEqual(['commit', 'rebase', 'discard']);
