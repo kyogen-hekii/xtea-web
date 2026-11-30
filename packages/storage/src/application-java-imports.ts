@@ -2,12 +2,15 @@ import { javaListsEnvironment } from './application-java-lists';
 import { javaDatesEnvironment } from './application-java-dates';
 import { javaDecimalsEnvironment } from './application-java-decimals';
 
-/** Small Nashorn import facade over the existing, registered guest Map. No JVM,
- * reflection, filesystem or secondary VM; bindings are built only on first use. */
-export const javaImportsEnvironment = `
-  {
-    let installed;
-    const imports=()=>installed??=(function(){
+/** The static installer is compiled inside the guest only when Java is used.
+ * QuickJS would otherwise parse the entire class table at every VM startup,
+ * even though its initialization was already lazy. This eval never sees authored text. */
+const javaInstaller = `(function(
+      {Object, Function, Reflect, Proxy, String, Number, Math, Array, BigInt, WeakMap, Date, Error, Set, Symbol},
+      __transportRefusal, __arrayMap, __fromEntries, __method, __apply, __stringIncludes,
+      __weakMapGet, __weakMapSet, __isGuestProxy, __controlWire, ScriptMap, __isScriptMap,
+      LongBox, __isLongBox, getSession, __javaMapViews, __javaMapIterators, __copyJavaMapView
+    ){
       const create=Object.create, own=Object.hasOwn;
       const refuse=feature=>__transportRefusal('Web Java interop is not available for '+feature);
       const integer=Number.isInteger;
@@ -192,7 +195,11 @@ export const javaImportsEnvironment = `
           __apply(this.#run,this,[]);
         }
       }
+      const MapInterface=javaInterface('Map',__isScriptMap);
+      const errors={ConcurrentModificationException,NoSuchElementException,IllegalStateException,UnsupportedOperationException};
       const classes={'java.util.HashMap':HashMap,'java.util.ArrayList':ArrayList,'javax.swing.JOptionPane':JOptionPane,
+        'java.util.HashSet':HashSet,'java.util.Set':SetInterface,'java.util.Map':MapInterface,
+        'java.util.List':List,'java.util.Collection':Collection,'java.util.Iterator':Iterator,
         'java.lang.Runnable':Runnable,'java.util.Date':JavaDate,'java.util.GregorianCalendar':GregorianCalendar,
         'xeadDriver.XFUtility':XFUtility,
         'java.util.ConcurrentModificationException':ConcurrentModificationException,
@@ -204,6 +211,7 @@ export const javaImportsEnvironment = `
         'java.lang.NumberFormatException':NumberFormatException,
         'java.lang.ArithmeticException':ArithmeticException,
         'java.lang.IllegalStateException':IllegalStateException,
+        'java.lang.UnsupportedOperationException':UnsupportedOperationException,
         'java.lang.NullPointerException':NullPointerException,
         'java.math.BigInteger':BigInteger,'java.math.BigDecimal':BigDecimal,'java.math.RoundingMode':roundingModes};
       const className=new WeakMap();
@@ -225,6 +233,9 @@ export const javaImportsEnvironment = `
       const api=new Proxy({type(name){
         if(typeof name!=='string') return refuse('Java.type argument');
         return own(classes,name)?classes[name]:refuse(name);
+      },from(value){
+        if(arguments.length!==1) return refuse('Java.from overload');
+        return collectionCopy(value,'Java.from requires a registered Collection');
       }},{get(target,key){return own(target,key)?target[key]:refuse('Java.'+String(key));}});
       // Resolve class imports from right to left, without claiming unknown JS
       // variable names in the with scope. Known but unported imports refuse.
@@ -260,19 +271,32 @@ export const javaImportsEnvironment = `
         if(builder!==undefined) return builder;
         return refuse('String.contains CharSequence overload');
       };
-      return {Java:api,JavaImporter,Packages:packageOf(''),chars,...__fromEntries(roots.map(name=>[name,packageOf(name)]))};
-    })();
+      return {Java:api,JavaImporter,Packages:packageOf(''),chars,
+        exception:(type,message)=>new errors[type](message),
+        ...__fromEntries(__arrayMap(roots,name=>[name,packageOf(name)]))};
+    })`;
+
+export const javaImportsEnvironment = `
+  let __javaInstalled;
+  const __javaImports=((compile, builtins)=>()=>__javaInstalled??=__apply(
+    compile(${JSON.stringify(javaInstaller)}), undefined, [
+      builtins, __transportRefusal, __arrayMap, __fromEntries, __method, __apply, __stringIncludes,
+      __weakMapGet, __weakMapSet, __isGuestProxy, __controlWire, ScriptMap, __isScriptMap,
+      LongBox, __isLongBox, ()=>session, __javaMapViews, __javaMapIterators, __copyJavaMapView
+    ]
+  ))(globalThis.eval, {Object, Function, Reflect, Proxy, String, Number, Math, Array, BigInt, WeakMap, Date, Error, Set, Symbol});
+  {
     const define=Object.defineProperty;
     const unbox=Function.call.bind(String.prototype.valueOf);
     define(String.prototype,'equals',{configurable:true,writable:true,value:function(value){
       return typeof value==='string' && unbox(this)===value;
     }});
     define(String.prototype,'contains',{configurable:true,writable:true,value:function(value){
-      const query=typeof value==='string'?value:imports().chars(value);
+      const query=typeof value==='string'?value:__javaImports().chars(value);
       return __stringIncludes(unbox(this),query);
     }});
     for(const name of ['Java','JavaImporter','Packages','java','javax','org','com','edu','net'])
-      define(globalThis,name,{configurable:true,get:()=>imports()[name],set:value=>define(globalThis,name,{value,writable:true,configurable:true})});
+      define(globalThis,name,{configurable:true,get:()=>__javaImports()[name],set:value=>define(globalThis,name,{value,writable:true,configurable:true})});
     // Nashorn load can read files/URLs and execute in another global. Do not
     // accept even bundled compatibility resources as a silent no-op.
     for(const name of ['load','loadWithNewGlobal']) define(globalThis,name,{

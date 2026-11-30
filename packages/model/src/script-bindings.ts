@@ -1,5 +1,5 @@
 import { parse, Parser } from 'acorn';
-import { scriptPosition } from './native-script-syntax';
+import { parseNativeScript, scriptPosition } from './native-script-syntax';
 
 type Syntax = { type: string; start: number; end: number; [key: string]: unknown };
 const syntax = (value: unknown): value is Syntax =>
@@ -46,8 +46,9 @@ const standardNames = new Set([
 const isRetainedReservedName = (name: string) =>
   legacyInternalNames.has(name) || (name.startsWith('__') && !standardNames.has(name));
 const directEvalForm = 'eval (単一の文字列リテラル以外)';
+const nativeEvalForm = 'Nashorn構文を含む eval の文字列リテラル';
 export const retainedScopeMessage = (form: string) =>
-  isRetainedReservedName(form) || form === directEvalForm
+  isRetainedReservedName(form) || form === directEvalForm || form === nativeEvalForm
     ? `D16(a) 区分3: この実行経路では ${form} は使用できません。`
     : `D16(a) 区分3: この実行経路では通常の関数の外にある ${form} は使用できません。`;
 
@@ -112,7 +113,13 @@ function scopeProblem(
         try {
           // In a real function the literal may use new.target, etc. Parse it
           // in that context but still inspect calls and reserved names.
-          checkRetainedScope(arg.value, refuseThis, local);
+          if (!checkRetainedScope(arg.value, refuseThis, local)) {
+            const native = parseNativeScript(arg.value);
+            // Do not change the literal handed to a locally shadowed eval or
+            // alter the direct evaluator's lexical scope with a wrapper.
+            if (native.status === 'valid' && native.extensions.length)
+              found = { form: nativeEvalForm, offset: arg.start };
+          }
         } catch (error) {
           if (!(error instanceof RetainedScopeError)) throw error;
           found = { form: error.form, offset: arg.start };

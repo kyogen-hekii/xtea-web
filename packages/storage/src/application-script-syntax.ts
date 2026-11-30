@@ -98,7 +98,20 @@ export const xf000TimerProgram = (source: string) =>
   retainedScriptBindings(source, { preserveStrict: true });
 
 type NativeLowering = Extract<ReturnType<typeof parseNativeScript>, { status: 'valid' }>['lowered'];
-const compatibilityCache = new Map<string, NativeLowering | ScriptPosition>();
+// Admission and execution share grammar evidence, never a VM or guest handle.
+// Keep at most 256 small entries, including invalid verdicts. Lowering ranges
+// can cost more memory than the input itself; don't retain large ones.
+const nativeCache = new Map<string, ReturnType<typeof parseNativeScript>>();
+export function prepareNativeScript(text: string) {
+  const cached = nativeCache.get(text);
+  if (cached) return cached;
+  const native = parseNativeScript(text, true);
+  if (text.length <= 8192) {
+    if (nativeCache.size >= 256) nativeCache.delete(nativeCache.keys().next().value!);
+    nativeCache.set(text, native);
+  }
+  return native;
+}
 
 export function compatibleScriptProgram(text: string, label = 'Script') {
   // No grammar or bridge allocation for ordinary per-row business rules. A
@@ -112,18 +125,8 @@ export function compatibleScriptProgram(text: string, label = 'Script') {
     !text.includes('\\')
   )
     return undefined;
-  let prepared = compatibilityCache.get(text);
-  if (!compatibilityCache.has(text)) {
-    const native = parseNativeScript(text, true);
-    prepared = native.status === 'valid' ? (native.unlowered ?? native.lowered) : undefined;
-    // Many rule invocations append the same ScriptFunctions suffix. Do not
-    // repeat the grammar pass on each row or retain unbounded authored source.
-    if (text.length <= 8192) {
-      if (compatibilityCache.size >= 256)
-        compatibilityCache.delete(compatibilityCache.keys().next().value!);
-      compatibilityCache.set(text, prepared);
-    }
-  }
+  const native = prepareNativeScript(text);
+  const prepared = native.status === 'valid' ? (native.unlowered ?? native.lowered) : undefined;
   if (prepared && 'line' in prepared)
     throw terminalHostError(
       new Error(
@@ -147,7 +150,7 @@ export function compileScriptSyntax(
   let vm: QuickJSContext | undefined;
   let lowered: NativeLowering;
   try {
-    const native = parseNativeScript(text, true);
+    const native = prepareNativeScript(text);
     if (native.status === 'valid' && native.unlowered)
       return {
         status: 'unsupported',

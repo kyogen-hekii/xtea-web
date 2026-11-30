@@ -24,10 +24,13 @@ test('ScriptLauncher resumes Java-imported Map arguments; the same definition re
   `;
   f.child.scripts[0]!.text = `
     function message(label) ('完了: '+label);
-    var label=instance.parmMap.get('label'), parts;
-    with (new JavaImporter(java.util)) { parts=new ArrayList(); }
+    var label=instance.parmMap.get('label'), parts, set;
+    with (new JavaImporter(java.util)) { parts=new ArrayList(); set=new HashSet(); }
     parts.add(label);
-    for each (var part in parts) { if (!part.contains('記')) throw Error('String projection'); }
+    set.add(label); set.add(label);
+    for each (var part in Java.from(set)) { if (!part.contains('記') || set.size()!==1) throw Error('collection projection'); }
+    try { instance.parmMap.keySet().add('invalid'); }
+    catch (e if e instanceof java.lang.UnsupportedOperationException) {}
     with (new JavaImporter(javax.swing)) {
       JOptionPane.showMessageDialog(null,'確認してください','Java Map の子処理');
     }

@@ -204,7 +204,7 @@ class NativeLexer extends Acorn {
  * scripting/ES6/const-as-var off. NashornScriptEngineFactory:143–148 passes only -doe;
  * Options.properties:133–138 / ScriptEnvironment:233 enable early lvalue errors.
  * Source: Adoptium jdk8u 1358e1b273e2 Parser.java and Lexer.java (task E14 inventory).
- * This parses only. Extensions are neither translated nor sent to the execution engine. */
+ * Parser ranges also drive the optional shared compatibility lowering. */
 class NativeParser extends NativeLexer {
   constructor(
     options: Options,
@@ -588,10 +588,14 @@ class NativeParser extends NativeLexer {
 }
 
 export function parseNativeScript(text: string, lower = false): NativeScriptSyntax {
-  const positionAt = scriptPositions(text);
+  // Acorn offsets are sufficient. Most runtime inputs never need an indexed
+  // source map; only positioned errors/extensions build one.
+  let positions: ReturnType<typeof scriptPositions> | undefined;
+  const positionAt: ReturnType<typeof scriptPositions> = (offset, end = offset) =>
+    (positions ??= scriptPositions(text))(offset, end);
   try {
     const parser = new NativeParser(
-      { ecmaVersion: 5, sourceType: 'script', locations: true, allowReserved: false },
+      { ecmaVersion: 5, sourceType: 'script', allowReserved: false },
       text,
       positionAt,
     );
@@ -606,7 +610,7 @@ export function parseNativeScript(text: string, lower = false): NativeScriptSynt
           ? lowerNativeScript(text, root)
           : undefined,
       unlowered: parser.unlowered,
-      position: positionAt(0),
+      position: { line: 1, column: 1, selectionStart: 0, selectionEnd: 0 },
     };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error; // host failure is not a grammar verdict

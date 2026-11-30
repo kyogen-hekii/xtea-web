@@ -918,7 +918,11 @@ export function scriptHostEnvironment(
       setVariant: (key,value) => { __variants.put(key,value); },
       getVariant: (key) => __variants.containsKey(key) ? __variants.get(key) : '',
       commit: () => __xteaControl('commit'), rollback: () => __xteaControl('rollback'),
-      executeScript: (text) => { __runDynamicScript(text); },
+      executeScript: (text,...extra) => {
+        if (__functionType==='XF000' && (typeof text!=='string' || extra.length))
+          __transportRefusal('XF000 executeScript requires one primitive string');
+        __runDynamicScript(text);
+      },
       callFunction(id) {
         const {parameters,parameterId,returned,functionId}=__adapterWire(()=>{
           ${

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   checkScriptSyntax,
+  prepareNativeScript,
   syntaxSelection,
   type ScriptSyntaxResult,
   scriptSyntaxActivity,
@@ -126,6 +127,24 @@ describe('checkScriptSyntax diagnostics and positions', () => {
 });
 
 describe('original grammar versus Web compile classification', () => {
+  test('retained admission refuses a direct eval literal with native-only grammar at the literal', async () => {
+    const text = `var held=1;\neval("for each (var item in []) {}");`;
+    expect(await checkScriptSyntax(text, { scope: 'start' })).toMatchObject({
+      status: 'unsupported',
+      message: expect.stringContaining('Nashorn構文を含む eval'),
+      selectionStart: text.indexOf('"'),
+      line: 2,
+    });
+    expect(
+      await checkScriptSyntax(`var held=2; eval("held++");`, { scope: 'start' }),
+    ).toMatchObject({ status: 'valid' });
+  });
+  test('short grammar preparations are reused; long inputs do not occupy the cache', () => {
+    const source = 'function double(x) (x+x);';
+    expect(prepareNativeScript(source)).toBe(prepareNativeScript(source));
+    const large = ' '.repeat(9000) + source;
+    expect(prepareNativeScript(large)).not.toBe(prepareNativeScript(large));
+  });
   test('original-valid but Web-unsupported: a script-level yield', async () => {
     const text = 'yield 1;';
     expect(await checkScriptSyntax(text)).toMatchObject({

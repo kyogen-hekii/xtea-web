@@ -33,6 +33,30 @@ async function withScript(
 
 const launch = { definitionRevision: 1, parameters: {} };
 
+// Matched warm-path workload: admissions, fresh async VMs and two plain guest
+// invocations per start. No wall-clock assertion on shared build workers.
+test('repeated plain XF000 calls reuse source preparation without sharing guest globals', async () => {
+  await withScript(
+    true,
+    ({ root, child }) => {
+      root.scripts[0]!.text = `
+        var count = (typeof count === 'undefined' ? 0 : count) + 1;
+        instance.returnMap.put('count', count + session.executeFunction('${child.id}').get('child'));`;
+      child.scripts[0]!.text = `instance.returnMap.put('child', 2);`;
+    },
+    async (store, id, { root }) => {
+      for (let i = 0; i < 12; i++) {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.count).toBe(3);
+      }
+    },
+  );
+}, 30000);
+
 test.each([false, true])(
   'XF000 Session metadata and scalar/binary APIs, workspace=%s',
   async (workspace) => {
@@ -202,7 +226,10 @@ test.each([false, true])(
       catch(e) { types.push(e instanceof java.lang.ArithmeticException); }
       instance.returnMap.put('summary', built.toString());
       instance.returnMap.put('types', types);
-      instance.executeScript("var f=function(x) (x*2); instance.returnMap.put('dynamic',f(6));");`;
+      var changes=0;
+      var dynamic="var f=function(x) (x*2); changes += f(6); instance.returnMap.put('dynamic',changes);";
+      instance.executeScript(dynamic);
+      instance.executeScript(dynamic);`;
       },
       async (store, id, { root }) => {
         const result = await store.startExecution(id, root.id, {
@@ -214,7 +241,7 @@ test.each([false, true])(
           summary: 'value:n=3',
           types: [true, true, true, true, false, true],
           exact: ['27021597764222976', '-3002399751580331', '0', true],
-          dynamic: 12,
+          dynamic: 24,
         });
       },
     );
@@ -402,6 +429,129 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  'Java collections preserve snapshots and catch subtype errors through XF000 (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root }) => {
+        root.scripts[0]!.text = `
+        var answer=[];
+        with(new JavaImporter(java.util,java.lang)) {
+          var list=new ArrayList(); list.add('z'); list.add('z'); list.add('a');
+          var set=new HashSet(list), copy=Java.from(set);
+          copy.sort(); copy.push('unrelated');
+          var keys=instance.parmMap.keySet(), vals=instance.parmMap.values();
+          var iterator=keys.iterator(), seen=[];
+          for each (var value in Java.from(vals)) seen.push(value);
+          answer.push(list instanceof List, set instanceof Set, keys instanceof Set,
+            vals instanceof Set, vals instanceof Collection, iterator instanceof Iterator,
+            instance.parmMap instanceof Map, set.size(), set.contains('unrelated'), copy.join(','), seen[0]);
+          try { keys.add('no'); } catch(e if e instanceof UnsupportedOperationException) { answer.push(e instanceof RuntimeException); }
+          instance.parmMap.put('new','item');
+          try { iterator.next(); } catch(e if e instanceof ConcurrentModificationException) { answer.push(e instanceof Exception); }
+          var cursor=set.iterator(); cursor.next(); cursor.remove();
+          try { cursor.remove(); } catch(e if e instanceof IllegalStateException) { answer.push(set.size()); }
+        }
+        instance.returnMap.put('answer',answer);`;
+      },
+      async (store, id, { root }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          parameters: { arg: 'first' },
+          requestId: randomUUID(),
+        });
+        expect(result.status, result.error).toBe('completed');
+        expect(result.result?.answer).toEqual([
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          2,
+          false,
+          'a,z,unrelated',
+          'first',
+          true,
+          true,
+          1,
+        ]);
+      },
+    );
+  },
+);
+
+test.each([false, true])(
+  'a real guest deadline retires XF000 and rolls back the pending write (%s)',
+  async (workspace) => {
+    await withScript(
+      workspace,
+      ({ root, table }) => {
+        root.scripts[0]!.text = `
+        if (!instance.parmMap.get('retry')) {
+          var write=instance.createTableOperator('Insert','${table.id}');
+          write.setValueOf('ID',100); write.setValueOf('COUNT',2); write.execute();
+          try { for (;;) {} } catch(e) {} finally { instance.commit(); }
+        } else instance.returnMap.put('fresh',true);`;
+      },
+      async (store, id, { root, document }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status).toBe('failed');
+        expect(result.error).toMatch(/interrupted|中断/);
+        expect(result.commits).toBe(0);
+        expect(
+          store.applicationList(id, document.functions.find((fn) => fn.type === 'XF100')!.id, {})
+            .total,
+        ).toBe(0);
+        const retry = await store.startExecution(id, root.id, {
+          ...launch,
+          parameters: { retry: true },
+          requestId: randomUUID(),
+        });
+        expect(retry.status, retry.error).toBe('completed');
+        expect(retry.result?.fresh).toBe(true);
+      },
+    );
+  },
+  30000,
+);
+
+test.each([
+  [false, `function recurse(){return 1+recurse();} recurse();`, 'stack overflow'],
+  [true, `var large=new Array(16000000).fill(1);`, 'out of memory'],
+])(
+  'escaping QuickJS resource errors roll back rather than return Map99 (%s)',
+  async (workspace, source, message) => {
+    await withScript(
+      workspace,
+      ({ root, table }) => {
+        root.scripts[0]!.text = `
+        var write=instance.createTableOperator('Insert','${table.id}');
+        write.setValueOf('ID',100); write.setValueOf('COUNT',2); write.execute();
+        ${source}`;
+      },
+      async (store, id, { root, document }) => {
+        const result = await store.startExecution(id, root.id, {
+          ...launch,
+          requestId: randomUUID(),
+        });
+        expect(result.status).toBe('failed');
+        expect(result.error).toContain(message);
+        expect(result.commits).toBe(0);
+        expect(
+          store.applicationList(id, document.functions.find((fn) => fn.type === 'XF100')!.id, {})
+            .total,
+        ).toBe(0);
+      },
+    );
+  },
+);
+
 test('ordinary synchronous table rules use List/String and lowered statements on every row', async () => {
   await withScript(
     false,
@@ -485,6 +635,19 @@ test.each([
   ["session.executeFunction('child',null,'extra')", 'requires a string ID'],
   ["instance.executeScript('\\nthis')", 'executeScript 2:1: D16(a)'],
   ["instance.executeScript('yield 1')", 'Web未対応のNashorn構文: yield statement'],
+  [
+    `instance.executeScript(${JSON.stringify(`eval("function f(x) (x*2);")`)})`,
+    'Nashorn構文を含む eval',
+  ],
+  [
+    "instance.executeScript({toString:function(){throw Error('hook ran');}})",
+    'requires one primitive string',
+  ],
+  ["instance.executeScript('', 'extra')", 'requires one primitive string'],
+  ["Java.from(['not a Java Collection'])", 'requires a registered Collection'],
+  ['new java.util.HashSet().add(1)', 'HashSet supports String, Boolean and null'],
+  ['for each (var x in new java.util.HashSet()) {}', 'HashSet property enumeration'],
+  ['for each (var x in instance.parmMap.keySet()) {}', 'Map view property enumeration'],
   ['with (new JavaImporter(java.math)) { new BigDecimal(1.1); }', 'BigDecimal constructor'],
   ["with (new JavaImporter(java.math)) { new BigDecimal('1e10000'); }", 'BigDecimal scale limit'],
 ])('unsupported Java form is terminal even when caught: %s', async (source, detail) => {

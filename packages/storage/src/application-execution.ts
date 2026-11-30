@@ -6660,9 +6660,12 @@ export class BorrowedXf000Execution {
       dialogRetired ||
       (this.#retiredCheckpoint !== undefined &&
         (!this.#rootFinished || this.#retiredCheckpoint === frame.owner));
-    vm.runtime.setInterruptHandler(
-      () => !hostPending && (checkpointRetired() || Date.now() > deadline),
-    );
+    let interrupted = false;
+    vm.runtime.setInterruptHandler(() => {
+      if (hostPending) return false;
+      if (checkpointRetired()) return true;
+      return (interrupted ||= Date.now() > deadline);
+    });
     const onGuestTurn = () => {
       if (checkpointRetired()) throw retireBorrowedWait;
       if (hostPending || !projection || projection.serializing)
@@ -6710,6 +6713,10 @@ export class BorrowedXf000Execution {
       if (this.#failure) {
         (result.error ?? result.value).dispose();
         throw this.#failure;
+      }
+      if (interrupted) {
+        (result.error ?? result.value).dispose();
+        throw new RuleVMError('interrupted');
       }
       if (!result.error) return result.value;
       using error = result.error;
@@ -13702,9 +13709,12 @@ export class ScriptExecution {
     // Asyncify may still unwind the parent after the synchronous prefix of a
     // child launch. That host work (including a large record load) is not OPEN
     // guest execution. Cancellation stays interruptible while the host owns it.
-    vm.runtime.setInterruptHandler(
-      () => this.stopped || (pendingHostControls === 0 && Date.now() > deadline),
-    );
+    let interrupted = false;
+    vm.runtime.setInterruptHandler(() => {
+      if (this.stopped) return true;
+      if (pendingHostControls !== 0) return false;
+      return (interrupted ||= Date.now() > deadline);
+    });
     const noteWrite = () => {
       if (!isOfferProjection(this.db)) this.markWrite();
     };
@@ -13908,6 +13918,11 @@ export class ScriptExecution {
           else result.value.dispose();
           evaluators.abortPending();
           throw this.terminalHostFailure;
+        }
+        if (interrupted) {
+          (result.error ?? result.value).dispose();
+          evaluators.abortPending();
+          throw new RuleVMError('interrupted');
         }
         if (result.error) {
           let error: { name?: string; message?: string } = {};

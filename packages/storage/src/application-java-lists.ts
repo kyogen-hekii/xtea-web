@@ -3,7 +3,8 @@ export const javaListsEnvironment = String.raw`
       class ConcurrentModificationException extends RuntimeException {}
       class NoSuchElementException extends RuntimeException {}
       class IllegalStateException extends RuntimeException {}
-      const lists=new WeakMap();
+      class UnsupportedOperationException extends RuntimeException {}
+      const lists=new WeakMap(), iterators=new WeakMap();
       const arrayPush=Function.call.bind(Array.prototype.push);
       const arraySplice=Function.call.bind(Array.prototype.splice);
       const arraySlice=Function.call.bind(Array.prototype.slice);
@@ -24,9 +25,10 @@ export const javaListsEnvironment = String.raw`
           if(new.target!==ArrayList || args.length>1) return refuse('ArrayList constructor overload');
           let items=[];
           if(args.length) {
-            const other=__weakMapGet(lists,args[0]);
-            if(other) items=arraySlice(other.items);
-            else if(args[0]===null) throw new NullPointerException();
+            if(isCollection(args[0])) {
+              items=collectionCopy(args[0],'ArrayList Collection');
+              if(items.length>100000) return refuse('ArrayList size limit');
+            } else if(args[0]===null) throw new NullPointerException();
             else if(!integer(args[0]) || args[0]>2147483647 || args[0]<-2147483648)
               return refuse('ArrayList constructor overload');
             else if(args[0]<0) throw new IllegalArgumentException('Negative capacity');
@@ -82,7 +84,7 @@ export const javaListsEnvironment = String.raw`
           const state=listState(this);
           let cursor=0, last=-1, version=state.version;
           const check=()=>{if(version!==state.version) throw new ConcurrentModificationException();};
-          return Object.create(null,{
+          const iterator=Object.create(null,{
             hasNext:{value:()=>cursor!==state.items.length},
             next:{value:()=>{
               check();
@@ -94,6 +96,101 @@ export const javaListsEnvironment = String.raw`
               check(); removeAt(state,last); cursor=last; last=-1; version=state.version;
             }},
           });
+          __weakMapSet(iterators,iterator,true);
+          return iterator;
         }
       }
+
+      // Restrict equality to types whose Java equality we can reproduce. In
+      // particular a JS number does not carry Java's Integer/Double provenance.
+      const sets=new WeakMap(), NativeSet=Set;
+      const setAdd=__method(Set.prototype.add), setHas=__method(Set.prototype.has);
+      const setDelete=__method(Set.prototype.delete), setClear=__method(Set.prototype.clear);
+      const setValues=__method(Set.prototype.values);
+      const setSize=__method(Object.getOwnPropertyDescriptor(Set.prototype,'size').get);
+      const setState=value=>__weakMapGet(sets,value)??refuse('HashSet receiver');
+      const setKey=value=>value===null || typeof value==='string' || typeof value==='boolean'
+        ? value : refuse('HashSet supports String, Boolean and null members');
+      const collectionCopy=(value,feature)=>{
+        const list=__weakMapGet(lists,value);
+        if(list) return arraySlice(list.items);
+        const set=__weakMapGet(sets,value);
+        if(set) return Array.from(setValues(set.items));
+        if(__weakMapGet(__javaMapViews,value)) return __copyJavaMapView(value);
+        return refuse(feature);
+      };
+      class HashSet {
+        constructor(...args) {
+          if(new.target!==HashSet || args.length>2) return refuse('HashSet constructor overload');
+          const state={items:new NativeSet(),version:0};
+          const capacity=args[0];
+          if(args.length===1 && capacity===null) throw new NullPointerException();
+          if(args.length===1 && isCollection(capacity)) {
+            const entries=collectionCopy(capacity,'HashSet Collection');
+            if(entries.length>100000) return refuse('HashSet size limit');
+            for(let i=0;i<entries.length;i++) setAdd(state.items,setKey(entries[i]));
+          } else if(args.length) {
+            if(!integer(capacity) || capacity<-2147483648 || capacity>2147483647 ||
+              (args.length===2 && typeof args[1]!=='number')) return refuse('HashSet constructor overload');
+            if(capacity<0 || (args.length===2 && !(Math.fround(args[1])>0)))
+              throw new IllegalArgumentException('HashSet capacity or load factor');
+          }
+          // G3's ordinary for-each lowering uses JS property enumeration.
+          // Reject it here instead of silently reporting an empty Java set.
+          const value=new Proxy(this,{ownKeys(){return refuse('HashSet property enumeration; use iterator() or Java.from');}});
+          __weakMapSet(sets,value,state);
+          return value;
+        }
+        size() {
+          if(arguments.length) return refuse('HashSet.size overload');
+          return setSize(setState(this).items);
+        }
+        isEmpty() {
+          if(arguments.length) return refuse('HashSet.isEmpty overload');
+          return setSize(setState(this).items)===0;
+        }
+        contains(value) {
+          if(arguments.length!==1) return refuse('HashSet.contains overload');
+          return setHas(setState(this).items,setKey(value));
+        }
+        add(value) {
+          if(arguments.length!==1) return refuse('HashSet.add overload');
+          const key=setKey(value), state=setState(this);
+          if(setHas(state.items,key)) return false;
+          if(setSize(state.items)>=100000) return refuse('HashSet size limit');
+          setAdd(state.items,key);state.version++;return true;
+        }
+        remove(value) {
+          if(arguments.length!==1) return refuse('HashSet.remove overload');
+          const state=setState(this);
+          if(!setDelete(state.items,setKey(value))) return false;
+          state.version++;return true;
+        }
+        clear() {
+          if(arguments.length) return refuse('HashSet.clear overload');
+          const state=setState(this);setClear(state.items);state.version++;
+        }
+        iterator() {
+          if(arguments.length) return refuse('HashSet.iterator overload');
+          const state=setState(this), items=collectionCopy(this,'HashSet iterator');
+          let cursor=0,last=-1,version=state.version;
+          const check=()=>{if(version!==state.version) throw new ConcurrentModificationException();};
+          const iterator=Object.create(null,{
+            hasNext:{value:()=>cursor<items.length},
+            next:{value:()=>{check();if(cursor>=items.length) throw new NoSuchElementException();last=cursor++;return items[last];}},
+            remove:{value:()=>{
+              if(last<0) throw new IllegalStateException();check();setDelete(state.items,items[last]);last=-1;version=++state.version;
+            }},
+          });
+          __weakMapSet(iterators,iterator,true);
+          return iterator;
+        }
+      }
+      const javaInterface=(name,has)=>Object.defineProperty(function(){return refuse(name+' construction');},Symbol.hasInstance,{value:has});
+      const mapViewKind=value=>__weakMapGet(__javaMapViews,value);
+      const isCollection=value=>!!(__weakMapGet(lists,value) || __weakMapGet(sets,value) || mapViewKind(value));
+      const List=javaInterface('List',value=>!!__weakMapGet(lists,value));
+      const SetInterface=javaInterface('Set',value=>!!__weakMapGet(sets,value) || ['keys','entries'].includes(mapViewKind(value)));
+      const Collection=javaInterface('Collection',isCollection);
+      const Iterator=javaInterface('Iterator',value=>!!(__weakMapGet(iterators,value) || __weakMapGet(__javaMapIterators,value)));
 `;

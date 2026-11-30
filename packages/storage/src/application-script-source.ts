@@ -1,7 +1,6 @@
 import {
   checkRetainedScope,
   hasRuleEvent,
-  parseNativeScript,
   parseTimerOption,
   retainedScriptBindings,
   RetainedScopeError,
@@ -16,12 +15,17 @@ import {
   checkScriptSyntax,
   compileScriptSyntax,
   compatibleScriptProgram,
+  prepareNativeScript,
   SCRIPT_SYNTAX_BUDGET_MS,
   SCRIPT_SYNTAX_MAX_TEXT,
   type ScriptSyntaxResult,
 } from './application-script-syntax';
 
 import { terminalHostError, webLimitRefusal } from './errors';
+
+// Cache only successfully scope-checked text, not failures with call-site
+// labels or generated code tied to a script owner. Guest eval still runs every time.
+const dynamicPrograms = new Map<string, string>();
 
 /** Dynamic XF000 code runs in the same global binding environment as startup.
  * Only policy refusals are terminal here; ordinary syntax/guest exceptions
@@ -30,13 +34,21 @@ export function xf000DynamicProgram(body: string, shared: string, functionId: st
   if (body.length + shared.length > SCRIPT_SYNTAX_MAX_TEXT)
     throw webLimitRefusal('XF000 executeScript のスクリプトが大きすぎます。');
   const original = body + shared;
+  const cached = dynamicPrograms.get(original);
+  if (cached !== undefined) return { text: cached };
   const lowered = compatibleScriptProgram(original, `${functionId} / executeScript`);
   const text = lowered?.text ?? original;
   try {
-    if (!checkRetainedScope(text, true)) {
+    if (checkRetainedScope(text, true)) {
+      if (original.length <= 8192) {
+        if (dynamicPrograms.size >= 128)
+          dynamicPrograms.delete(dynamicPrograms.keys().next().value!);
+        dynamicPrograms.set(original, text);
+      }
+    } else {
       // Only consult the Nashorn grammar on a failed Web parser pass. Native
       // syntax errors still follow executeScript's ordinary exception path.
-      const native = parseNativeScript(text);
+      const native = prepareNativeScript(text);
       const extension = native.status === 'valid' ? native.extensions[0] : undefined;
       if (extension)
         throw terminalHostError(

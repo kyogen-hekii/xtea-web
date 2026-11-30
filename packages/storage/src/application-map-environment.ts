@@ -14,8 +14,14 @@ export const mapEnvironment = `
       if(value && typeof value==='object') return __mapHash(__reference(value).v);
       throw new Error('Map hashCode requires a supported value');
     };
+    const __javaMapViews=new WeakMap(), __javaMapIterators=new WeakMap(), __javaViewProxy=Proxy;
     class ScriptMapView {
-      constructor(map,kind) { this.map=map; this.kind=kind; }
+      constructor(map,kind) {
+        this.map=map; this.kind=kind;
+        // A JS property loop must not expose the backing map/kind as Java elements.
+        const view=new __javaViewProxy(this,{ownKeys(){return __transportRefusal('Map view property enumeration; use iterator() or Java.from');}});
+        __weakMapSet(__javaMapViews,view,kind);return view;
+      }
       keys() { return [...Object.keys(this.map.data),...this.map.extra.keys()]; }
       item(key) {
         if(this.kind==='keys') return key;
@@ -39,8 +45,8 @@ export const mapEnvironment = `
       equals(other) { if(this.kind==='values') return this===other;return other instanceof ScriptMapView && other.kind===this.kind && other.size()===this.size() && this.toArray().every(value=>other.contains(value)); }
       hashCode() { if(this.kind==='values') return __mapHash(__mapNonce+':values-view');return this.toArray().reduce((hash,value)=>(hash+(this.kind==='entries'?value.hashCode():__mapHash(value)))|0,0); }
       toString() { return '['+this.toArray().map(value=>this.kind==='entries'?String(value.getKey())+'='+String(value.getValue()):String(value)).join(', ')+']'; }
-      add() { throw new Error('Map view: add is unsupported'); }
-      addAll() { throw new Error('Map view: addAll is unsupported'); }
+      add() { throw __javaImports().exception('UnsupportedOperationException','Map view: add is unsupported'); }
+      addAll() { throw __javaImports().exception('UnsupportedOperationException','Map view: addAll is unsupported'); }
       containsAll(values) { return Array.from(values).every(value=>this.contains(value)); }
       removeAll(values) { const items=Array.from(values); let changed=false; for(const key of this.keys()) if(items.some(value=>this.kind==='entries' ? __mapEqual(value?.getKey?.(),key) && __mapEqual(value?.getValue?.(),this.map.get(key)) : __mapEqual(this.item(key),value))) { this.map.remove(key); changed=true; } return changed; }
       retainAll(values) { const items=Array.from(values); let changed=false; for(const key of this.keys()) if(!items.some(value=>this.kind==='entries' ? __mapEqual(value?.getKey?.(),key) && __mapEqual(value?.getValue?.(),this.map.get(key)) : __mapEqual(this.item(key),value))) { this.map.remove(key); changed=true; } return changed; }
@@ -48,14 +54,16 @@ export const mapEnvironment = `
       iterator() {
         const view=this, keys=this.keys(), version=this.map.version;
         let index=0,last,hasLast=false,expected=version;
-        const check=()=>{ if(expected!==view.map.version) throw new Error('ConcurrentModificationException: Map view'); };
-        return { hasNext() { check(); return index<keys.length; },
-          next() { check(); if(index>=keys.length) throw new Error('NoSuchElementException: Map view'); last=keys[index++]; hasLast=true; return view.item(last); },
-          remove() { check(); if(!hasLast) throw new Error('IllegalStateException: Map iterator'); view.map.remove(last); expected=view.map.version; hasLast=false; } };
+        const check=()=>{ if(expected!==view.map.version) throw __javaImports().exception('ConcurrentModificationException','ConcurrentModificationException: Map view'); };
+        const iterator={ hasNext() { check(); return index<keys.length; },
+          next() { check(); if(index>=keys.length) throw __javaImports().exception('NoSuchElementException','NoSuchElementException: Map view'); last=keys[index++]; hasLast=true; return view.item(last); },
+          remove() { check(); if(!hasLast) throw __javaImports().exception('IllegalStateException','IllegalStateException: Map iterator'); view.map.remove(last); expected=view.map.version; hasLast=false; } };
+        __weakMapSet(__javaMapIterators,iterator,true);return iterator;
       }
       *[Symbol.iterator]() { const iterator=this.iterator(); while(iterator.hasNext()) yield iterator.next(); }
       forEach(callback) { for(const value of this) callback(value); }
     }
+    const __copyJavaMapView=__method(ScriptMapView.prototype.toArray);
     // JavaScript Map uses reference identity for boxes (and conflates signed zero).
     // Keep the original key on overwrite and use the same equality as all views.
     class ScriptMapKeys {

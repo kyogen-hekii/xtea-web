@@ -48,11 +48,11 @@ export const javaDatesEnvironment = String.raw`
         if(format===null) throw new NullPointerException('dateFormat');
         if(typeof format!=='string' || withTime!==false || rest.length)
           return refuse('XFUtility.getUserExpressionOfUtilDate overload or timed format');
-        if(value===null) return session.getToday(format);
+        if(value===null) return getSession().getToday(format);
         const date=new Date(receiverTime(dates,value,'XFUtility Date'));
         const year=yearOf(date);
         if(!(year>=1583 && year<=9999)) return refuse('XFUtility Date result range');
         const day=[padStart(String(year),4,'0'),padStart(String(monthOf(date)+1),2,'0'),padStart(String(dayOf(date)),2,'0')];
-        return session.formatDate(day[0]+'-'+day[1]+'-'+day[2],format);
+        return getSession().formatDate(day[0]+'-'+day[1]+'-'+day[2],format);
       }},{get(target,key){return own(target,key)?target[key]:refuse('XFUtility.'+String(key));}});
 `;
