@@ -12,7 +12,7 @@ import { decodeXml, parseXml, LegacyImportError } from './xml';
 export { LegacyImportError, LegacyXmlLimitError, parseXml } from './xml';
 export { applicationFromLegacy } from './application';
 export { exportRuntimeFunctionsXml } from './function-export';
-export { exportLegacyDocumentXml, exportLegacyDocument } from './project-export';
+export { encodeWindows932, exportLegacyDocumentXml, exportLegacyDocument } from './project-export';
 export {
   exportNativeDefinitionTree,
   exportRuntimeReferenceXml,

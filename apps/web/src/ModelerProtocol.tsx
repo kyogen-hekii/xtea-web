@@ -15,6 +15,7 @@ import {
 export type ProtocolClipboard = { taskId: string; id: string; subtree: boolean };
 export function ModelerProtocol({
   document,
+  projectId,
   taskId,
   busy,
   onChange,
@@ -24,6 +25,7 @@ export function ModelerProtocol({
   onNavigateFunction,
 }: {
   document: ModelDocument;
+  projectId: string;
   taskId: string;
   busy: boolean;
   onChange: (next: ModelDocument) => void;
@@ -233,6 +235,7 @@ export function ModelerProtocol({
           )}
           <ModelerProcedureLinks
             document={document}
+            projectId={projectId}
             taskId={taskId}
             actionId={row.action.id}
             busy={busy}

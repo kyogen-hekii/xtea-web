@@ -8,7 +8,6 @@ import {
   saveDesignFunction,
   procedureIOs,
   procedureIOName,
-  decodeLegacyEol,
   type DesignFunctionValues,
   type ModelDocument,
 } from '@xtea/model';
@@ -17,6 +16,8 @@ import { ModelerFunctionLinks } from './ModelerFunctionLinks';
 import { ModelerIOCanvas } from './ModelerIOCanvas';
 import { ModelerTableIO } from './ModelerTableIO';
 import { ModelerWebPageIO } from './ModelerWebPageIO';
+import { ModelerIOPresentation } from './ModelerIOPresentation';
+import { ModelerIOPrint } from './ModelerPrintScenes';
 
 const empty = (): DesignFunctionValues => ({
   ID: '',
@@ -276,9 +277,17 @@ export function ModelerDesignFunctions({
                       {io.kind} · ID: {io.attributes.ID} · SortKey:{' '}
                       {io.attributes.SortKey || 'なし'}
                     </p>
-                    <p className="procedure-description">
-                      {decodeLegacyEol(io.attributes.Descriptions ?? '') || '説明なし'}
-                    </p>
+                    <ModelerIOPresentation
+                      key={io.id}
+                      fn={current}
+                      io={io}
+                      document={document}
+                      projectId={projectId}
+                      design
+                      print={(image) => (
+                        <ModelerIOPrint document={document} io={io} image={image} />
+                      )}
+                    />
                   </div>
                 );
               })()}

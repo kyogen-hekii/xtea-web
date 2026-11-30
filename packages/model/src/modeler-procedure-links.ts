@@ -7,6 +7,7 @@ import {
   type NativeDefinition,
 } from './native-definitions';
 import { protocolOf } from './modeler-protocol';
+import { ioDescription } from './modeler-io-presentation';
 import type { XmlNode } from './legacy';
 import { resolveFunctionTarget, type FunctionTarget } from './modeler-function-links';
 import { decodeLegacyEol, encodeLegacyEol } from './system-content';
@@ -306,7 +307,5 @@ export function procedureDescription(document: ModelDocument, target: ProcedureT
   if (target.io.status === 'function')
     return decodeLegacyEol(document.functions[target.function.index]!.description);
   if (target.io.status !== 'found') return '';
-  const text = decodeLegacyEol(target.io.entry.attributes.Descriptions ?? '');
-  const position = text.indexOf('@@TECHNICAL NOTES');
-  return position < 0 ? text : text.slice(0, position);
+  return ioDescription(target.io.entry.attributes.Descriptions ?? '').description;
 }

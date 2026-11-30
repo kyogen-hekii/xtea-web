@@ -268,6 +268,7 @@ export { backupDatabase } from './sqlite';
 export { sqlitePath, SQLitePathError } from './sqlite-path';
 
 export { StorageError, SqliteResourceRefusal } from './errors';
+export { modelerDesignOutput, modelerIOImage } from './modeler-design-output';
 export type { SyncAggregateOutcome, SyncRecordOutcome } from './application-runtime';
 
 export {
@@ -1160,6 +1161,10 @@ export class ProjectStore {
   removeAsset(id: string, revision: number, path: string) {
     if (assetIdentity(path) !== path) throw new StorageError('安全でないパスです', 422);
     return this.withApplication(id, (db) => deleteAsset(db, revision, path));
+  }
+  /** Owner-side design presentation uses exact legacy filename precedence over a single snapshot. */
+  modelerOutputAssets(id: string) {
+    return new Map(this.readProjectAssets(id).assets.map((asset) => [asset.path, asset]));
   }
   resolveProjectAsset(id: string, reference: string, folder = '') {
     return resolveAsset(reference, this.readProjectAssets(id).assets, folder);

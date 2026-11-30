@@ -557,7 +557,7 @@ export function exportLegacyDocumentXml(input: ModelDocument): string {
 }
 
 let cp932: Map<string, number[]> | undefined;
-function encode932(text: string): Uint8Array {
+export function encodeWindows932(text: string): Uint8Array {
   if (!cp932) {
     cp932 = new Map();
     const decoder = new TextDecoder('shift_jis', { fatal: true });
@@ -574,16 +574,18 @@ function encode932(text: string): Uint8Array {
       if (lead <= 0x9f || lead >= 0xe0)
         for (let trail = 0x40; trail <= 0xfc; trail++) if (trail !== 0x7f) add([lead, trail]);
   }
-  const bytes: number[] = [];
+  const bytes = new Uint8Array(text.length * 2);
+  let written = 0;
   for (const char of text) {
     const value = cp932.get(char);
     if (!value)
       throw new Error(
         'Edited text cannot be represented in the original CP932 encoding; export UTF-8 instead',
       );
-    bytes.push(...value);
+    bytes.set(value, written);
+    written += value.length;
   }
-  return new Uint8Array(bytes);
+  return bytes.subarray(0, written);
 }
 
 /** Preserve supported imported encoding (including BOM), not lexical XML formatting.
@@ -599,7 +601,7 @@ function encodeDocument(input: ModelDocument, original?: Uint8Array): Uint8Array
   if (!original) return new TextEncoder().encode(xml);
   const { encoding } = decodeXml(original);
   if (encoding === 'shift_jis')
-    return encode932(xml.replace('encoding="UTF-8"', 'encoding="Shift_JIS"'));
+    return encodeWindows932(xml.replace('encoding="UTF-8"', 'encoding="Shift_JIS"'));
   if (encoding.startsWith('utf-16')) {
     xml = xml.replace('encoding="UTF-8"', 'encoding="UTF-16"');
     const buffer = Buffer.from(xml, 'utf16le');

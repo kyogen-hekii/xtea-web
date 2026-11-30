@@ -5855,6 +5855,51 @@
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
     },
+    "apps/server/src/modeler-output-routes.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Owner-authorized Modeler project-asset preview and design output transport."
+    },
+    "apps/web/src/ModelerDesignOutput.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler list and workbook download dialog for the canonical draft."
+    },
+    "apps/web/src/ModelerDiagramOutput.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler ER and business flow print selector."
+    },
+    "apps/web/src/ModelerIOPresentation.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler image and technical description display implemented in React."
+    },
+    "apps/web/src/ModelerPrintPreview.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser print preview and paper setup shared across Modeler scenes."
+    },
+    "apps/web/src/ModelerPrintScenes.tsx": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Vector scenes from Modeler diagrams and I/O definitions, not verbatim Java."
+    },
+    "apps/web/src/modeler-io-mockup.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Render native fixed-width I/O text mockups and character styles."
+    },
+    "apps/web/src/modeler-print-layout.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Print canvas coverage and multi-page tiling."
+    },
+    "apps/web/src/modeler-print.css": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Print preview and delivery frame styling."
+    },
     "apps/web/src/ModelerIOCanvas.tsx": {
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE"],
@@ -8195,6 +8240,26 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/model/src/modeler-design-output.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler definition projections for lists and design sheets."
+    },
+    "packages/model/src/modeler-native-lists.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Legacy Modeler Tools list columns and values, implemented in TypeScript."
+    },
+    "packages/model/src/modeler-io-presentation.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Modeler I/O image filename precedence and technical description boundary."
+    },
+    "packages/storage/src/modeler-design-output.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Generate Modeler design exports with the shared workbook writer and portable project images."
     },
     "packages/storage/src/execution-requests.ts": {
       "classification": "ported",

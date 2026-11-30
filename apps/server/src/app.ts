@@ -42,6 +42,7 @@ import {
 import { LegacyImportError, exportLegacyDocument } from '@xtea/legacy-import';
 import { projectAssetRoutes } from './project-assets';
 import { modelerImport, modelerImportSchema } from './modeler-import';
+import { modelerOutputRoutes } from './modeler-output-routes';
 import { projectBackupRoutes } from './project-backup';
 import { projectUserRoutes } from './project-user-routes';
 import { hostAccessRoutes, hostFeedbackRoutes } from './host-access';
@@ -873,7 +874,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
-            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|matrix-export|import-preview)$/.test(
+            (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|design-output|matrix-export|import-preview)$/.test(
               c.req.path,
             ) &&
               c.req.method === 'POST')
@@ -946,6 +947,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       );
     },
   );
+  app.route('/', modelerOutputRoutes(store, ownerSessions));
   // Assets have a separate typed client to keep Hono's combined route type bounded.
   app.route(
     '/',

@@ -17,6 +17,7 @@ import { ModelerProtocol, type ProtocolClipboard } from './ModelerProtocol';
 
 export function ModelerRoles({
   document,
+  projectId,
   onChange,
   onClose,
   busy,
@@ -25,6 +26,7 @@ export function ModelerRoles({
   onNavigateFunction,
 }: {
   document: ModelDocument;
+  projectId: string;
   onChange: (next: ModelDocument) => void;
   onClose: () => void;
   busy: boolean;
@@ -363,6 +365,7 @@ export function ModelerRoles({
             orphanTasks.some((task) => task.id === selected.id)) && (
             <ModelerProtocol
               document={document}
+              projectId={projectId}
               taskId={selected.id}
               busy={busy}
               onChange={onChange}

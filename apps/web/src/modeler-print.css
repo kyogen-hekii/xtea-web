@@ -1,0 +1,35 @@
+.modeler-print-frame {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  border: 0;
+  left: -10000px;
+  top: 0;
+}
+.modeler-print-view {
+  max-height: 62vh;
+  max-width: 100%;
+  overflow: auto;
+  background: #eeeeee;
+  color: #111111;
+  padding: 12px;
+}
+.modeler-print-page {
+  background: white;
+  margin-bottom: 12px;
+}
+.modeler-print-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.modeler-print-caption span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.modeler-print-page svg {
+  display: block;
+  overflow: hidden;
+}

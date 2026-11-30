@@ -70,14 +70,26 @@ function rgb(value = 'black') {
 
 /** Minimal ECMA-376 workbook: no formula, hyperlink, macro, external relationship or local file API. */
 export function excelWorkbook(sheet: ExcelSheet): Buffer {
+  return excelWorkbookSheets([sheet]);
+}
+
+export function excelWorkbookSheets(sheets: readonly ExcelSheet[]): Buffer {
   if (
-    sheet.rows.length > 100_000 ||
-    sheet.widths.length > 512 ||
-    sheet.rows.reduce((n, row) => n + row.length, 0) > 500_000
+    !sheets.length ||
+    sheets.length > 1000 ||
+    sheets.reduce((n, sheet) => n + sheet.rows.length, 0) > 100_000 ||
+    sheets.some(
+      (sheet) => sheet.widths.length > 512 || sheet.rows.some((row) => row.length > 512),
+    ) ||
+    sheets.reduce((n, sheet) => n + sheet.rows.reduce((r, row) => r + row.length, 0), 0) > 500_000
   )
-    throw new StorageError('Excel出力の上限（10万行・50万セル・512列）を超えています。', 422);
-  if (sheet.font && sheet.font.length > 240)
-    throw new StorageError('Excelのフォント名は240文字以内です。', 422);
+    throw new StorageError(
+      'Excel出力の上限（1000シート・10万行・50万セル・512列）を超えています。',
+      422,
+    );
+  const font = sheets[0]!.font || 'Yu Gothic';
+  if (font.length > 240 || sheets.some((sheet) => (sheet.font || 'Yu Gothic') !== font))
+    throw new StorageError('Excelのフォント名は全シート共通・240文字以内です。', 422);
   const styles: { format: string; color: string; heading: boolean; align: string }[] = [];
   const styleIds = new Map<string, number>();
   const style = (cell: ExcelCell) => {
@@ -97,86 +109,122 @@ export function excelWorkbook(sheet: ExcelSheet): Buffer {
     return styleIds.get(key)!;
   };
   let textBytes = 0,
-    imageBytes = 0;
-  const pictures: { row: number; column: number; image: ExcelImage; media: number }[] = [];
+    imageBytes = 0,
+    pictureCount = 0;
   const media: ExcelImage[] = [];
-  const rows = sheet.rows
-    .map(
-      (row, r) =>
-        `<row r="${r + 1}"${sheet.heights?.[r] ? ` ht="${sheet.heights[r]}" customHeight="1"` : ''}>${row
-          .map((cell, c) => {
-            if (cell.image) {
-              if (pictures.length >= 1000)
-                throw new StorageError('Excel画像は1000個以内です。', 422);
-              let index = media.findIndex(
-                (image) =>
-                  image.format === cell.image!.format && image.bytes.equals(cell.image!.bytes),
-              );
-              if (index < 0) {
-                imageBytes += cell.image.bytes.length;
-                if (
-                  !cell.image.bytes.length ||
-                  cell.image.bytes.length > 8 * 1024 * 1024 ||
-                  imageBytes > 16 * 1024 * 1024
-                )
-                  throw new StorageError('Excel画像は各8MiB・合計16MiB以内です。', 422);
-                index = media.length;
-                media.push(cell.image);
-              }
-              pictures.push({ row: r, column: c, image: cell.image, media: index });
-            }
-            const attributes = `r="${excelColumn(c)}${r + 1}" s="${style(cell)}"`;
-            const value = cell.value;
-            if (value === null) return `<c ${attributes}/>`;
-            if (typeof value === 'number') {
-              if (!Number.isFinite(value))
-                throw new StorageError('Excel出力に有限でない数値があります。', 422);
-              return `<c ${attributes} t="n"><v>${value}</v></c>`;
-            }
-            if (typeof value === 'boolean')
-              return `<c ${attributes} t="b"><v>${Number(value)}</v></c>`;
-            if (value.length > 32767)
-              throw new StorageError('Excelのセル文字数上限（32767）を超えています。', 422);
-            textBytes += Buffer.byteLength(value);
-            if (textBytes > 16 * 1024 * 1024)
-              throw new StorageError('Excel出力は16MiB以内にしてください。', 422);
-            // Explicit inline strings are safe even when beginning with =, +, -, @ or a URL.
-            return `<c ${attributes} t="inlineStr"><is><t xml:space="preserve">${spreadsheetXml(value)}</t></is></c>`;
-          })
-          .join('')}</row>`,
-    )
-    .join('');
-  if (!styles.length) style({ value: null });
-  const styleXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${styles.length}">${styles.map((s, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(s.format)}"/>`).join('')}</numFmts><fonts count="${styles.length}">${styles.map((s) => `<font><sz val="11"/><color rgb="${s.color}"/><name val="${spreadsheetXml(sheet.font || 'Yu Gothic')}"/>${s.heading ? '<b/>' : ''}</font>`).join('')}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD3D3D3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.length}">${styles.map((s, i) => `<xf numFmtId="${164 + i}" fontId="${i}" fillId="${s.heading ? 2 : 0}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${s.align}" vertical="top" wrapText="1"/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   const ns = 'http://schemas.openxmlformats.org';
-  const name =
-    sheet.name
-      .replace(/[\\/?*[\]:]/g, '_')
-      .replace(/^'+|'+$/g, '')
-      .slice(0, 31)
-      .replace(/[\ud800-\udbff]$/, '') || 'Output';
-  const files: Record<string, string | Buffer> = {
-    '[Content_Types].xml': `<Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>${pictures.length ? `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` + [...new Set(media.map((image) => image.format))].map((format) => `<Default Extension="${format}" ContentType="image/${format}"/>`).join('') : ''}</Types>`,
-    '_rels/.rels': `<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${ns}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    'xl/workbook.xml': `<workbook xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheets><sheet name="${spreadsheetXml(name)}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${ns}/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${ns}/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    'xl/styles.xml': styleXml,
-    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheetFormatPr defaultRowHeight="20"/><cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(1, Math.min(255, w / 7))}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>${sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((ref) => `<mergeCell ref="${xml(ref)}"/>`).join('')}</mergeCells>` : ''}<headerFooter><oddFooter>&amp;R${spreadsheetXml(sheet.name.replaceAll('&', '&&'))}  Page &amp;P / &amp;N</oddFooter></headerFooter>${pictures.length ? '<drawing r:id="rId1"/>' : ''}</worksheet>`,
-  };
-  if (pictures.length) {
-    files['xl/worksheets/_rels/sheet1.xml.rels'] =
-      `<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${ns}/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`;
-    files['xl/drawings/_rels/drawing1.xml.rels'] =
-      `<Relationships xmlns="${ns}/package/2006/relationships">${media.map((image, i) => `<Relationship Id="rId${i + 1}" Type="${ns}/officeDocument/2006/relationships/image" Target="../media/image${i + 1}.${image.format}"/>`).join('')}</Relationships>`;
-    const marker = (tag: string, row: number, col: number) =>
-      `<xdr:${tag}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
-    files['xl/drawings/drawing1.xml'] =
-      `<xdr:wsDr xmlns:xdr="${ns}/drawingml/2006/spreadsheetDrawing" xmlns:a="${ns}/drawingml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships">${pictures.map((picture, i) => `<xdr:twoCellAnchor editAs="oneCell">${marker('from', picture.row, picture.column)}${marker('to', picture.row + 1, picture.column + (picture.image.columns ?? 1))}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 1}" name="Picture ${i + 1}"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${picture.media + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`).join('')}</xdr:wsDr>`;
-    media.forEach((image, i) => {
-      files[`xl/media/image${i + 1}.${image.format}`] = image.bytes;
-    });
-  }
+  const rels = (inner: string) =>
+    `<Relationships xmlns="${ns}/package/2006/relationships">${inner}</Relationships>`;
+  const rel = (id: number, kind: string, target: string) =>
+    `<Relationship Id="rId${id}" Type="${ns}/officeDocument/2006/relationships/${kind}" Target="${target}"/>`;
+  const override = (path: string, kind: string) =>
+    `<Override PartName="/xl/${path}" ContentType="application/vnd.openxmlformats-officedocument.${kind}+xml"/>`;
+  const files: Record<string, string | Buffer> = {};
+  const overrides: string[] = [];
+  const names = new Set<string>();
+  const sheetTags = sheets.map((sheet, sheetIndex) => {
+    const id = sheetIndex + 1;
+    const pictures: { row: number; column: number; image: ExcelImage; media: number }[] = [];
+    const rows = sheet.rows
+      .map(
+        (row, r) =>
+          `<row r="${r + 1}"${sheet.heights?.[r] ? ` ht="${sheet.heights[r]}" customHeight="1"` : ''}>${row
+            .map((cell, c) => {
+              if (cell.image) {
+                if (++pictureCount > 1000)
+                  throw new StorageError('Excel画像は1000個以内です。', 422);
+                let index = media.findIndex(
+                  (image) =>
+                    image.format === cell.image!.format && image.bytes.equals(cell.image!.bytes),
+                );
+                if (index < 0) {
+                  imageBytes += cell.image.bytes.length;
+                  if (
+                    !cell.image.bytes.length ||
+                    cell.image.bytes.length > 8 * 1024 * 1024 ||
+                    imageBytes > 16 * 1024 * 1024
+                  )
+                    throw new StorageError('Excel画像は各8MiB・合計16MiB以内です。', 422);
+                  index = media.length;
+                  media.push(cell.image);
+                }
+                pictures.push({ row: r, column: c, image: cell.image, media: index });
+              }
+              const attributes = `r="${excelColumn(c)}${r + 1}" s="${style(cell)}"`;
+              const value = cell.value;
+              if (value === null) return `<c ${attributes}/>`;
+              if (typeof value === 'number') {
+                if (!Number.isFinite(value))
+                  throw new StorageError('Excel出力に有限でない数値があります。', 422);
+                return `<c ${attributes} t="n"><v>${value}</v></c>`;
+              }
+              if (typeof value === 'boolean')
+                return `<c ${attributes} t="b"><v>${Number(value)}</v></c>`;
+              if (value.length > 32767)
+                throw new StorageError('Excelのセル文字数上限（32767）を超えています。', 422);
+              textBytes += Buffer.byteLength(value);
+              if (textBytes > 16 * 1024 * 1024)
+                throw new StorageError('Excel出力は16MiB以内にしてください。', 422);
+              // Explicit inline strings are safe even when beginning with =, +, -, @ or a URL.
+              return `<c ${attributes} t="inlineStr"><is><t xml:space="preserve">${spreadsheetXml(value)}</t></is></c>`;
+            })
+            .join('')}</row>`,
+      )
+      .join('');
+    const base = sheet.name.replace(/[\\/?*[\]:]/g, '_').replace(/^'+|'+$/g, '') || 'Output';
+    const namePart = (length: number) =>
+      base
+        .slice(0, length)
+        .replace(/[\ud800-\udbff]$/, '')
+        .replace(/'+$/, '') || 'Output';
+    let name = namePart(31);
+    for (let n = 2; names.has(name.toLowerCase()); n++) {
+      const suffix = ` (${n})`;
+      name = namePart(31 - suffix.length) + suffix;
+    }
+    names.add(name.toLowerCase());
+    overrides.push(override(`worksheets/sheet${id}.xml`, 'spreadsheetml.worksheet'));
+    files[`xl/worksheets/sheet${id}.xml`] =
+      `<worksheet xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheetFormatPr defaultRowHeight="20"/><cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(1, Math.min(255, w / 7))}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>${sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((ref) => `<mergeCell ref="${xml(ref)}"/>`).join('')}</mergeCells>` : ''}<headerFooter><oddFooter>&amp;R${spreadsheetXml(sheet.name.replaceAll('&', '&&'))}  Page &amp;P / &amp;N</oddFooter></headerFooter>${pictures.length ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+    if (pictures.length) {
+      overrides.push(override(`drawings/drawing${id}.xml`, 'drawing'));
+      files[`xl/worksheets/_rels/sheet${id}.xml.rels`] = rels(
+        rel(1, 'drawing', `../drawings/drawing${id}.xml`),
+      );
+      files[`xl/drawings/_rels/drawing${id}.xml.rels`] = rels(
+        [...new Set(pictures.map((picture) => picture.media))]
+          .map((i) => rel(i + 1, 'image', `../media/image${i + 1}.${media[i]!.format}`))
+          .join(''),
+      );
+      files[`xl/drawings/drawing${id}.xml`] = drawingXml(ns, pictures);
+    }
+    return `<sheet name="${spreadsheetXml(name)}" sheetId="${id}" r:id="rId${id}"/>`;
+  });
+  if (!styles.length) style({ value: null });
+  const styleXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${styles.length}">${styles.map((s, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(s.format)}"/>`).join('')}</numFmts><fonts count="${styles.length}">${styles.map((s) => `<font><sz val="11"/><color rgb="${s.color}"/><name val="${spreadsheetXml(font)}"/>${s.heading ? '<b/>' : ''}</font>`).join('')}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD3D3D3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.length}">${styles.map((s, i) => `<xf numFmtId="${164 + i}" fontId="${i}" fillId="${s.heading ? 2 : 0}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${s.align}" vertical="top" wrapText="1"/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  files['[Content_Types].xml'] =
+    `<Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${override('workbook.xml', 'spreadsheetml.sheet.main')}${override('styles.xml', 'spreadsheetml.styles')}${overrides.join('')}${[...new Set(media.map((image) => image.format))].map((format) => `<Default Extension="${format}" ContentType="image/${format}"/>`).join('')}</Types>`;
+  files['_rels/.rels'] = rels(rel(1, 'officeDocument', 'xl/workbook.xml'));
+  files['xl/workbook.xml'] =
+    `<workbook xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheets>${sheetTags.join('')}</sheets></workbook>`;
+  files['xl/_rels/workbook.xml.rels'] = rels(
+    sheetTags.map((_, i) => rel(i + 1, 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('') +
+      rel(sheets.length + 1, 'styles', 'styles.xml'),
+  );
+  files['xl/styles.xml'] = styleXml;
+  media.forEach((image, i) => {
+    files[`xl/media/image${i + 1}.${image.format}`] = image.bytes;
+  });
   return zip(files);
+}
+
+function drawingXml(
+  ns: string,
+  pictures: { row: number; column: number; image: ExcelImage; media: number }[],
+) {
+  const marker = (tag: string, row: number, col: number) =>
+    `<xdr:${tag}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${tag}>`;
+  return `<xdr:wsDr xmlns:xdr="${ns}/drawingml/2006/spreadsheetDrawing" xmlns:a="${ns}/drawingml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships">${pictures.map((picture, i) => `<xdr:twoCellAnchor editAs="oneCell">${marker('from', picture.row, picture.column)}${marker('to', picture.row + 1, picture.column + (picture.image.columns ?? 1))}<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${i + 1}" name="Picture ${i + 1}"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${picture.media + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>`).join('')}</xdr:wsDr>`;
 }
 
 function crc32(data: Buffer) {

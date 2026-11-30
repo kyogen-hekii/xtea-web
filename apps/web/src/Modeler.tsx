@@ -106,6 +106,8 @@ import { ModelerSubsystems } from './ModelerSubsystems';
 import { DefinitionSearch } from './DefinitionSearch';
 import { ModelerDdl } from './ModelerDdl';
 import { ModelerFieldCopy } from './ModelerFieldCopy';
+import { ModelerDesignOutput } from './ModelerDesignOutput';
+import { ModelerDiagramOutput } from './ModelerDiagramOutput';
 import { ERSampleEditor, ERSlideControls } from './ModelerERSamples';
 import { ModelerImport, modelerImportTitles } from './ModelerImport';
 import { ModelerMatrices } from './ModelerMatrices';
@@ -272,6 +274,7 @@ export function Modeler({
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [conditionsOpen, setConditionsOpen] = useState(false);
   const [ddlOpen, setDdlOpen] = useState(false);
+  const [designOutputOpen, setDesignOutputOpen] = useState(false);
   const [matricesOpen, setMatricesOpen] = useState(false);
   const [importMode, setImportMode] = useState<keyof typeof modelerImportTitles>();
   const [classificationsOpen, setClassificationsOpen] = useState(false);
@@ -892,6 +895,10 @@ export function Modeler({
             <button className="button secondary" disabled={busy} onClick={() => setDdlOpen(true)}>
               DDLの設定と出力
             </button>
+            <button className="button secondary" onClick={() => setDesignOutputOpen(true)}>
+              一覧・設計書出力
+            </button>
+            <ModelerDiagramOutput document={document} group={group} />
             <button
               className="button secondary"
               disabled={busy}
@@ -1450,6 +1457,13 @@ export function Modeler({
             onClose={() => setConnecting(undefined)}
           />
         ))}
+      {designOutputOpen && (
+        <ModelerDesignOutput
+          document={document}
+          projectId={projectId}
+          onClose={() => setDesignOutputOpen(false)}
+        />
+      )}
       {businessFlowOpen && (
         <ModelerBusinessFlow
           key={`business-flow:${document.id}:${externalRevision}:${historyRevision}`}
@@ -1467,6 +1481,7 @@ export function Modeler({
       )}
       {rolesOpen && (
         <ModelerRoles
+          projectId={projectId}
           key={`roles:${document.id}:${externalRevision}:${roleTarget?.id ?? ''}`}
           document={document}
           busy={busy}
