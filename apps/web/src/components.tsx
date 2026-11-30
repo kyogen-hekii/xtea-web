@@ -126,6 +126,8 @@ export function Modal({
   dismissible = true,
   focusResetKey,
   focusKey,
+  fullScreen = false,
+  onScreenKeyDown,
   width,
   height,
   buttonKeys = {},
@@ -141,6 +143,8 @@ export function Modal({
   focusResetKey?: string;
   focusKey?: string;
   buttonKeys?: Record<string, string>;
+  fullScreen?: boolean;
+  onScreenKeyDown?: (event: React.KeyboardEvent<HTMLDialogElement>) => void;
   /** Optional requested dialog width, clamped for usable controls and small viewports. */
   width?: number;
   height?: number;
@@ -237,8 +241,16 @@ export function Modal({
       return;
     const elements = focusable(dialog).filter((element) => element.closest('dialog') === dialog);
     const remembered = reset ? undefined : memory?.get(memoryKey);
+    const active = window.document.activeElement;
+    // Opt-in controls that stay enabled in the DOM may keep actual focus across
+    // an asynchronous update (for example, a disclosure whose label changes).
     const target =
       elements.find((element) => element.getAttribute('aria-invalid') === 'true') ??
+      (!reset
+        ? elements.find(
+            (element) => element === active && element.hasAttribute('data-modal-keep-focus'),
+          )
+        : undefined) ??
       elements.find((element) => focusIdentity(element) === remembered) ??
       elements.find((element) => element.hasAttribute('data-modal-initial-focus')) ??
       elements.find((element) => element.matches('input,select,textarea')) ??
@@ -248,7 +260,7 @@ export function Modal({
   return (
     <dialog
       ref={attach}
-      className="modal"
+      className={fullScreen ? 'modal modal-fullscreen' : 'modal'}
       inert={!visible}
       style={{
         width:
@@ -280,6 +292,8 @@ export function Modal({
       }}
       onKeyDown={(event) => {
         if (!visible || event.defaultPrevented) return;
+        if (!busy) onScreenKeyDown?.(event);
+        if (event.defaultPrevented) return;
         runtimeKeyDown(event, buttonKeys, busy);
         if (event.key !== 'Escape') return;
         // Native dialog cancel does not expose modifiers, repeat or composition.
@@ -298,7 +312,10 @@ export function Modal({
         }
       }}
       onCancel={(event) => {
+        // React cancel can bubble from a nested native dialog. Only its owner may close.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
+        event.stopPropagation();
         if (visible && !busy && dismissible) (onEscape ?? onClose)();
       }}
     >
@@ -347,6 +364,32 @@ export function Modal({
     </dialog>
   );
 }
+/** A separate keyboard stop for content that intentionally scrolls locally. */
+export function ScrollRegion({
+  label,
+  children,
+  className = '',
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div role="region" aria-label={label} tabIndex={0} className={`scroll-region ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+/** Keep the live node mounted before the first asynchronous update. */
+export function LiveStatus({ message }: { message: string }) {
+  return (
+    <p aria-live="polite" aria-atomic="true" className={message ? undefined : 'sr-only'}>
+      {message}
+    </p>
+  );
+}
+
 export function Notice({ children, id }: { children: ReactNode; id?: string }) {
   return (
     <div className="notice" role="alert" id={id}>

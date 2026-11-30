@@ -1,7 +1,7 @@
 import { headerTreeFixture } from '../fixtures/header-tree';
 import { test, expect } from './support/runtime-test';
 import { recordSeedHeaders } from './support/record-seed';
-import { reloadSettled, startAndSettle } from './support/settle';
+import { pressKey, reloadSettled, startAndSettle } from './support/settle';
 
 test('XF300 structure attributes save and apply; expansion, reverse and header selection keep their state', async ({
   page,
@@ -73,12 +73,19 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
   ).toBeVisible();
   await expect(tree.getByText('アイコン利用不可', { exact: true }).first()).toBeVisible();
   await expect(tree.getByText('2026 / X — 見出しなし')).toBeVisible();
-  await tree.getByRole('button', { name: '展開: 部品B: AB', exact: true }).click();
+  await pressKey(tree.getByRole('button', { name: '展開: 部品B: AB', exact: true }), 'Enter');
+  await expect(
+    tree.getByRole('button', { name: '折りたたむ: 部品B: AB', exact: true }),
+  ).toBeFocused();
+  await expect(tree.getByText(/部品B: AB: 子項目 \d+ 件/)).toBeVisible();
   await tree.getByRole('button', { name: '展開: 部品D: BD', exact: true }).click();
   await expect(tree.getByText('部品A: DA — 循環')).toBeVisible();
   await tree.getByRole('button', { name: '部品D: BD', exact: true }).click();
   await expect(dialog.locator('.record-summary').getByText('部品D', { exact: true })).toBeVisible();
-  await tree.getByRole('button', { name: '逆展開', exact: true }).click();
+  const reverse = tree.getByRole('button', { name: '逆展開', exact: true });
+  await pressKey(reverse, 'Enter');
+  await expect(reverse).toHaveAttribute('aria-pressed', 'true');
+  await expect(reverse).toBeFocused();
   await expect(tree.getByRole('button', { name: '起点: 部品D', exact: true })).toHaveAttribute(
     'aria-current',
     'true',

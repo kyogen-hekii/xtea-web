@@ -3,7 +3,7 @@ import { hc } from 'hono/client';
 import type { xf000ServiceRoutes } from '../../server/src/xf000-service';
 import { trackedFetch } from './activity';
 import { errorMessage, readResponse } from './api';
-import { Notice } from './components';
+import { LiveStatus, Notice } from './components';
 
 const route = hc<ReturnType<typeof xf000ServiceRoutes>>('/', { fetch: trackedFetch }).api.projects[
   ':id'
@@ -19,28 +19,35 @@ export function Xf000ServiceSettings({ id }: { id: string }) {
   const [state, setState] = useState<Policy>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [message, setMessage] = useState('');
   async function load(save: boolean) {
+    if (busy || (save && !state)) return;
     setBusy(true);
     setError('');
-    setSaved(false);
+    setMessage(
+      save ? 'Webサービス公開設定を保存しています…' : 'Webサービス公開設定を読み込んでいます…',
+    );
     try {
-      setState(
-        await (
-          save && state
-            ? route.$put({
-                param: { id },
-                json: {
-                  revision: state.revision,
-                  appliedRevision: state.appliedRevision,
-                  functions: state.functions,
-                },
-              })
-            : route.$get({ param: { id } })
-        ).then(readResponse),
+      const next = await (
+        save && state
+          ? route.$put({
+              param: { id },
+              json: {
+                revision: state.revision,
+                appliedRevision: state.appliedRevision,
+                functions: state.functions,
+              },
+            })
+          : route.$get({ param: { id } })
+      ).then(readResponse);
+      setState(next);
+      setMessage(
+        save
+          ? 'Webサービス公開設定を保存しました。'
+          : `Webサービス公開設定を読み込みました。公開できる機能: ${next.available.length} 件。`,
       );
-      setSaved(save);
     } catch (error) {
+      setMessage('');
       setError(errorMessage(error));
     } finally {
       setBusy(false);
@@ -60,15 +67,17 @@ export function Xf000ServiceSettings({ id }: { id: string }) {
         POST <code>{`/api/projects/${id}/xf000-service`}</code> · JSON{' '}
         <code>{'{"FUNCTION":"機能ID","arguments":{"キー":"値"}}'}</code>
       </p>
+      <LiveStatus message={message} />
       {error && <Notice>{error}</Notice>}
       {state && (
-        <fieldset disabled={busy}>
+        <fieldset>
           <legend>公開する非対話XF000</legend>
           {state.available.length === 0 && <p>公開できる機能がありません。</p>}
           {state.available.map((fn) => (
             <label key={fn.id} style={{ display: 'block' }}>
               <input
                 type="checkbox"
+                disabled={busy}
                 checked={state.functions.includes(fn.id)}
                 onChange={(event) => {
                   setState({
@@ -77,21 +86,20 @@ export function Xf000ServiceSettings({ id }: { id: string }) {
                       ? [...state.functions, fn.id]
                       : state.functions.filter((id) => id !== fn.id),
                   });
-                  setSaved(false);
+                  setMessage('');
                 }}
               />{' '}
               {fn.name} ({fn.id})
             </label>
           ))}
-          <button type="button" onClick={() => void load(true)}>
+          <button type="button" aria-disabled={busy || undefined} onClick={() => void load(true)}>
             Webサービス公開設定を保存
           </button>
         </fieldset>
       )}
-      <button type="button" disabled={busy} onClick={() => void load(false)}>
+      <button type="button" aria-disabled={busy || undefined} onClick={() => void load(false)}>
         Webサービス公開設定を再読込
       </button>
-      {saved && <p role="status">Webサービス公開設定を保存しました。</p>}
     </details>
   );
 }

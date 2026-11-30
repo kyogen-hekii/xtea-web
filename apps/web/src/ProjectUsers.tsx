@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import type { ProjectUser } from '@xtea/model';
 import { trackedFetch } from './activity';
 import { errorMessage } from './api';
@@ -50,6 +50,9 @@ export function ProjectUsers({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const refresh = useRef<HTMLButtonElement>(null);
+  const editHeading = useRef<HTMLHeadingElement>(null);
+  const focusEditor = useRef(false);
   const path = '/api/projects/' + encodeURIComponent(id) + '/users';
   async function load() {
     setLoginPolicy(await request<LoginPolicy>(path + '/login-policy'));
@@ -62,6 +65,7 @@ export function ProjectUsers({ id }: { id: string }) {
     setCharset(legacy.charset);
   }
   async function show() {
+    if (busy) return;
     setOpen(true);
     setBusy(true);
     setError('');
@@ -93,7 +97,16 @@ export function ProjectUsers({ id }: { id: string }) {
       setBusy(false);
     }
   }
-  function choose(user?: ProjectUser) {
+  useLayoutEffect(() => {
+    if (open && window.document.activeElement === window.document.body) refresh.current?.focus();
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!focusEditor.current) return;
+    focusEditor.current = false;
+    editHeading.current?.focus();
+  }, [draft]);
+  function choose(user?: ProjectUser, moveFocus = false) {
+    focusEditor.current = moveFocus;
     setLegacyReset(user?.revision === 0);
     setRevision(user?.revision);
     setPassword('');
@@ -179,7 +192,13 @@ export function ProjectUsers({ id }: { id: string }) {
           {busy && <Loading />}
           {error && <Notice>{error}</Notice>}
           {notice && <p role="status">{notice}</p>}
-          <button type="button" className="text-button" disabled={busy} onClick={() => void show()}>
+          <button
+            ref={refresh}
+            type="button"
+            className="text-button"
+            aria-disabled={busy || undefined}
+            onClick={() => void show()}
+          >
             一覧を更新
           </button>
           {loginPolicy && (
@@ -189,7 +208,11 @@ export function ProjectUsers({ id }: { id: string }) {
                 停止すると、このプロジェクトの利用者セッションと未確定の処理が終了します。所有者と旧定義の
                 LOGIN_PERMITTED 設定には影響しません。
               </p>
-              <button type="button" disabled={busy} onClick={() => void toggleLogin()}>
+              <button
+                type="button"
+                aria-disabled={busy || undefined}
+                onClick={() => void toggleLogin()}
+              >
                 {loginPolicy.enabled ? '利用者ログインを停止' : '利用者ログインの停止を解除'}
               </button>
             </section>
@@ -202,7 +225,8 @@ export function ProjectUsers({ id }: { id: string }) {
                   type="button"
                   className="text-button"
                   disabled={busy}
-                  onClick={() => choose(user)}
+                  aria-label={`編集: ${user.id}`}
+                  onClick={() => choose(user, true)}
                 >
                   編集
                 </button>
@@ -254,7 +278,7 @@ export function ProjectUsers({ id }: { id: string }) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => choose({ ...user, revision: 0 })}
+                    onClick={() => choose({ ...user, revision: 0 }, true)}
                   >
                     旧パスワードを再設定: {user.id}
                   </button>
@@ -262,10 +286,21 @@ export function ProjectUsers({ id }: { id: string }) {
               ))}
             </ul>
           </details>
-          <button type="button" className="text-button" disabled={busy} onClick={() => choose()}>
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={() => choose(undefined, true)}
+          >
             新しい利用者
           </button>
-          <h3>{revision === undefined ? '新規利用者' : '利用者の編集'}</h3>
+          <h3 ref={editHeading} tabIndex={-1}>
+            {revision === undefined
+              ? '新規利用者'
+              : legacyReset
+                ? '旧利用者のパスワード再設定'
+                : '利用者の編集'}
+          </h3>
           {!legacyReset && (
             <form aria-label="利用者の設定" onSubmit={(event) => void save(event)}>
               <fieldset className="form-fields" disabled={busy}>

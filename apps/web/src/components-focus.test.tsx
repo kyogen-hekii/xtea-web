@@ -2,8 +2,16 @@
 import { useEffect, useRef } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { Modal, RuntimeTimerStopContext, RuntimeAncestorTimerStopContext } from './components';
+import {
+  LiveStatus,
+  Modal,
+  ScrollRegion,
+  RuntimeTimerStopContext,
+  RuntimeAncestorTimerStopContext,
+} from './components';
+import { modelerSlideKey } from './modeler-slide-keys';
 import { ExecutionOption } from './ExecutionOption';
+import { ExecutionHeaderTree } from './ExecutionHeaderTree';
 import { RuntimeNavigationContext } from './RuntimeNavigationContext';
 import { RuntimeFocusProvider } from './runtime-controls';
 
@@ -329,6 +337,117 @@ test('modal names pending status and blocks native IME/repeat Enter without stea
   expect(
     fireEvent.keyDown(view.getByRole('button', { name: 'Child commit' }), { key: 'Enter' }),
   ).toBe(true);
+});
+
+test('full-screen slide keys and native cancel belong to the active dialog', () => {
+  const step = vi.fn(),
+    close = vi.fn(),
+    closePrint = vi.fn();
+  const screen = (printing: boolean) => (
+    <Modal
+      title="Slides"
+      fullScreen
+      onClose={close}
+      onScreenKeyDown={(event) => {
+        const next = modelerSlideKey(event, 1, 4);
+        if (next !== undefined) step(next);
+      }}
+    >
+      <button data-modal-initial-focus>Slideshow</button>
+      <input aria-label="Notes" />
+      <ScrollRegion label="Wide comparison">Contents</ScrollRegion>
+      {printing && (
+        <Modal title="Print" onClose={closePrint}>
+          <button>Printer</button>
+        </Modal>
+      )}
+    </Modal>
+  );
+  const view = render(screen(false));
+  const button = view.getByRole('button', { name: 'Slideshow' });
+  expect(button).toBe(window.document.activeElement);
+  expect(view.getByRole('dialog', { name: 'Slides' }).classList.contains('modal-fullscreen')).toBe(
+    true,
+  );
+  expect(view.getByRole('region', { name: 'Wide comparison' }).tabIndex).toBe(0);
+  for (const target of [view.getByLabelText('Notes'), view.getByRole('region'), button])
+    fireEvent.keyDown(target, { key: 'ArrowRight', ctrlKey: target === button });
+  for (const ignored of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+    fireEvent.keyDown(button, { key: 'ArrowRight', ...ignored });
+  expect(step).not.toHaveBeenCalled();
+  fireEvent.keyDown(button, { key: 'ArrowRight' });
+  fireEvent.keyDown(button, { key: 'ArrowRight', shiftKey: true });
+  expect(step.mock.calls).toEqual([[2], [4]]);
+  view.rerender(screen(true));
+  fireEvent.keyDown(view.getByRole('button', { name: 'Printer' }), { key: 'ArrowLeft' });
+  expect(step).toHaveBeenCalledTimes(2);
+  fireEvent(
+    view.getByRole('dialog', { name: 'Print' }),
+    new Event('cancel', { bubbles: true, cancelable: true }),
+  );
+  expect(closePrint).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  view.rerender(screen(false));
+  expect(window.document.activeElement).toBe(button);
+});
+
+test('XF300 disclosure retains focus through an empty async expansion and refuses busy activation', () => {
+  const navigate = vi.fn();
+  const presentation = (busy: boolean, loaded: boolean) => (
+    <Modal title="Header" busy={busy} onClose={() => {}}>
+      <ExecutionHeaderTree
+        projectId="test"
+        folder=""
+        busy={busy}
+        navigate={navigate}
+        tree={{
+          direction: 'forward',
+          selected: 'a',
+          root: {
+            id: 'a',
+            label: 'Assembly A',
+            status: 'available',
+            children: loaded ? [] : undefined,
+          },
+        }}
+      />
+      <input aria-label="Notes" />
+    </Modal>
+  );
+  const view = render(presentation(false, false));
+  const expand = view.getByRole('button', { name: '展開: Assembly A' });
+  expand.focus();
+  fireEvent.click(expand);
+  expect(navigate).toHaveBeenCalledExactlyOnceWith('headerTreeExpand', 'a');
+  view.rerender(presentation(true, false));
+  fireEvent.click(expand);
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(view.getByText('構成ツリーを更新しています…').getAttribute('aria-live')).toBe('polite');
+  view.rerender(presentation(false, true));
+  expect(view.getByRole('button', { name: '子項目なし: Assembly A' })).toBe(expand);
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  expect(expand.getAttribute('aria-disabled')).toBe('true');
+  expect(window.document.activeElement).toBe(expand);
+  expect(view.getByText('Assembly A: 子項目 0 件')).toBeTruthy();
+});
+
+test('polite status updates the same mounted region without moving focus', () => {
+  const withStatus = (message: string) => (
+    <>
+      <button>Export</button>
+      <LiveStatus message={message} />
+    </>
+  );
+  const view = render(withStatus(''));
+  const status = view.container.querySelector('[aria-live="polite"]');
+  const trigger = view.getByRole('button', { name: 'Export' });
+  trigger.focus();
+  for (const text of ['Preparing', 'Download started']) {
+    view.rerender(withStatus(text));
+    expect(view.container.querySelector('[aria-live="polite"]')).toBe(status);
+    expect(status?.textContent).toBe(text);
+    expect(window.document.activeElement).toBe(trigger);
+  }
 });
 
 test('modal does not cancel when a child has already consumed Escape', () => {

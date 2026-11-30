@@ -7,7 +7,7 @@ import {
   type ModelerMatrixKind,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
-import { Modal } from './components';
+import { LiveStatus, Modal, ScrollRegion } from './components';
 
 const pageSize = 25;
 export function ModelerMatrices({
@@ -37,9 +37,12 @@ export function ModelerMatrices({
     }
   }, [document, kind]);
   const current = Math.min(page, Math.max(0, Math.ceil(matrix.rows.length / pageSize) - 1));
+  const [downloadStatus, setDownloadStatus] = useState('');
   async function download(selected?: ModelerMatrixKind[]) {
+    if (pending) return;
     setPending(true);
     setDownloadError('');
+    setDownloadStatus('Excelを出力しています…');
     try {
       const response = await api.api.projects[':id'].modeler['matrix-export'].$post({
         param: { id: projectId },
@@ -55,10 +58,12 @@ export function ModelerMatrices({
       link.download = `${selected ? 'matrices' : kind}.xlsx`;
       try {
         link.click();
+        setDownloadStatus('Excelのダウンロードを開始しました。');
       } finally {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
     } catch (error) {
+      setDownloadStatus('');
       setDownloadError(errorMessage(error));
     } finally {
       setPending(false);
@@ -78,6 +83,7 @@ export function ModelerMatrices({
               setKind(next);
               setPage(0);
               setDownloadError('');
+              setDownloadStatus('');
             }}
           >
             {modelerMatrixKinds.map((key) => (
@@ -92,17 +98,21 @@ export function ModelerMatrices({
         </p>
         <button
           className="button secondary"
-          disabled={pending || !!matrix.diagnostics.length}
-          onClick={() => void download()}
+          disabled={!!matrix.diagnostics.length}
+          aria-disabled={pending || undefined}
+          onClick={() => {
+            if (!pending) void download();
+          }}
         >
           {pending ? '出力中…' : 'マトリックスをExcel出力'}
         </button>
-        <fieldset disabled={pending}>
+        <fieldset>
           <legend>まとめてExcel出力するシート</legend>
           {modelerMatrixKinds.map((key) => (
             <label key={key}>
               <input
                 type="checkbox"
+                disabled={pending}
                 checked={selection.includes(key)}
                 onChange={(event) => {
                   const checked = event.target.checked;
@@ -119,17 +129,19 @@ export function ModelerMatrices({
             type="button"
             className="button secondary"
             disabled={!selection.length}
+            aria-disabled={pending || undefined}
             onClick={() => void download(selection)}
           >
             選択シートを1つのExcelに出力
           </button>
         </fieldset>
+        <LiveStatus message={downloadStatus} />
         {downloadError && <p role="alert">{downloadError}</p>}
         {matrix.diagnostics.length ? (
           <p role="alert">マトリックスを算出できません: {matrix.diagnostics.join(' / ')}</p>
         ) : (
           <>
-            <div style={{ overflowX: 'auto' }}>
+            <ScrollRegion label={`${matrix.title}の表をスクロール`}>
               <table aria-label={matrix.title}>
                 <thead>
                   <tr>
@@ -143,23 +155,31 @@ export function ModelerMatrices({
                 <tbody>
                   {matrix.rows.slice(current * pageSize, (current + 1) * pageSize).map((row) => (
                     <tr key={row[0]}>
-                      {row.map((value, i) => (
-                        <td key={i}>{value}</td>
-                      ))}
+                      {row.map((value, i) =>
+                        i === 0 ? (
+                          <th scope="row" key={i}>
+                            {value}
+                          </th>
+                        ) : (
+                          <td key={i}>{value}</td>
+                        ),
+                      )}
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollRegion>
             <div className="modeler-tools">
               <button
                 className="button secondary small"
-                disabled={current === 0}
-                onClick={() => setPage(current - 1)}
+                aria-disabled={current === 0}
+                onClick={() => {
+                  if (current > 0) setPage(current - 1);
+                }}
               >
                 前の行
               </button>
-              <span>
+              <span aria-live="polite" aria-atomic="true">
                 {matrix.rows.length
                   ? `${current * pageSize + 1}～${Math.min((current + 1) * pageSize, matrix.rows.length)}`
                   : '0'}{' '}
@@ -167,8 +187,10 @@ export function ModelerMatrices({
               </span>
               <button
                 className="button secondary small"
-                disabled={(current + 1) * pageSize >= matrix.rows.length}
-                onClick={() => setPage(current + 1)}
+                aria-disabled={(current + 1) * pageSize >= matrix.rows.length}
+                onClick={() => {
+                  if ((current + 1) * pageSize < matrix.rows.length) setPage(current + 1);
+                }}
               >
                 次の行
               </button>

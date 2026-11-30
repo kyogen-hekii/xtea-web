@@ -1,5 +1,5 @@
 import { expect, test } from './support/owner-test';
-import { chooseFiles, pressKey, reloadSettled } from './support/settle';
+import { chooseFiles, focusOn, pressFocused, reloadSettled } from './support/settle';
 import type { Page } from '@playwright/test';
 
 const design = `<System Name="ER definitions">
@@ -60,15 +60,27 @@ test('ER examples edit, save and replay synchronized snapshots; stop cancels pla
 test('fullscreen ER presentation fits the whole diagram and supports keyboard stepping', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
   await openDesign(page);
-  await page.getByRole('button', { name: '全画面スライド' }).click();
+  const launch = page.getByRole('button', { name: '全画面スライド' });
+  await launch.click();
   const slide = page.getByRole('dialog', { name: 'ER全画面スライド' });
   await expect(slide.getByLabel('Parent のスライド例データ')).toHaveText('p:1');
   await expect(slide.getByLabel('Child のスライド例データ')).toBeEmpty();
-  await pressKey(slide, 'ArrowRight');
+  await expect(slide.getByRole('button', { name: '全画面を閉じる' })).toBeFocused();
+  await pressFocused(page, 'ArrowRight');
   await expect(slide.getByLabel('Child のスライド例データ')).toHaveText('c:1');
-  await slide.getByRole('button', { name: '現在のスライドを印刷' }).click();
-  await expect(page.getByRole('dialog', { name: '印刷プレビュー' })).toBeVisible();
+  const print = slide.getByRole('button', { name: '現在のスライドを印刷' });
+  await print.click();
+  const preview = page.getByRole('dialog', { name: '印刷プレビュー' });
+  await expect(preview).toBeVisible();
+  await expect(preview.getByLabel('用紙')).toBeFocused();
+  await pressFocused(page, 'Escape');
+  await expect(preview).toHaveCount(0);
+  await expect(print).toBeFocused();
+  await pressFocused(page, 'Escape');
+  await expect(slide).toHaveCount(0);
+  await expect(launch).toBeFocused();
 });
 
 test('internal and external field traces open the precise IO and return to the field', async ({
@@ -126,6 +138,10 @@ test('all five design matrices render and the selected sheet downloads as XLSX',
     await selector.selectOption({ label: kind });
     await expect(page.getByRole('table', { name: kind, exact: true })).toBeVisible();
   }
+  const tableScroll = page.getByRole('region', { name: 'テーブル＆機能の表をスクロール' });
+  await focusOn(tableScroll);
+  await expect(tableScroll).toBeFocused();
+  await expect(tableScroll.getByRole('rowheader').first()).toBeVisible();
   await expect(page.getByRole('table', { name: 'テーブル＆機能' })).toContainText('CU');
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'マトリックスをExcel出力' }).click();

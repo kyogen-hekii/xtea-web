@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { designOutputLabels, type DesignOutputKind, type ModelDocument } from '@xtea/model';
 import { downloadRuntimeFile } from './runtime-download';
-import { Modal } from './components';
+import { LiveStatus, Modal } from './components';
 import { errorMessage } from './api';
 
 export function ModelerDesignOutput({
@@ -21,11 +21,14 @@ export function ModelerDesignOutput({
   const [listLayout, setListLayout] = useState<'extended' | 'native'>('extended');
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState('');
+  const [status, setStatus] = useState('');
   const design = kind === 'table-design' || kind === 'function-design';
   const rows = kind === 'function-design' ? document.functions : document.tables;
   async function download(format: 'csv' | 'xlsx') {
+    if (running) return;
     setRunning(true);
     setMessage('');
+    setStatus('ファイルを出力しています…');
     try {
       await downloadRuntimeFile(
         `/api/projects/${encodeURIComponent(projectId)}/modeler/design-output`,
@@ -40,7 +43,9 @@ export function ModelerDesignOutput({
           ...(design && index !== '' && { index: Number(index) }),
         },
       );
+      setStatus('設計出力のダウンロードを開始しました。');
     } catch (cause) {
+      setStatus('');
       setMessage(errorMessage(cause));
     } finally {
       setRunning(false);
@@ -62,6 +67,7 @@ export function ModelerDesignOutput({
               setIndex('');
               setGroup('');
               setMessage('');
+              setStatus('');
             }}
           >
             {Object.entries(designOutputLabels).map(([value, label]) => (
@@ -145,19 +151,21 @@ export function ModelerDesignOutput({
           </label>
           <button
             className="button secondary"
-            disabled={running || (design && index === '')}
+            disabled={design && index === ''}
+            aria-disabled={running || undefined}
             onClick={() => void download('csv')}
           >
             CSVを出力
           </button>
           <button
             className="button secondary"
-            disabled={running}
+            aria-disabled={running || undefined}
             onClick={() => void download('xlsx')}
           >
             Excelを出力
           </button>
         </div>
+        <LiveStatus message={status} />
         {message && <p role="alert">{message}</p>}
       </div>
     </Modal>

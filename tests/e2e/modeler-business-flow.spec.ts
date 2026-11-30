@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, pressFocused, reloadSettled, settled } from './support/settle';
 
 const xml = `<System Name="Orders"><Department ID="1" Name="Floor"/><Role ID="2" Name="Operator" DepartmentID="1"/><Task ID="3" Name="Dispatch" RoleID="2" Event="Order arrives"/>
 <SubjectArea ID="4" Name="Warehouse" BoundarySetting="1" BoundaryPosition="0,0" BoundarySize="1400,850" SortKey="0010">
@@ -72,18 +72,27 @@ test('edits imported boundary, creates a store, protects references and reloads 
 test('plays cumulatively, stops without changing the draft and previews real paper/slide pages', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
   const panel = await loadFlow(page);
-  await panel.getByRole('button', { name: 'スライド再生' }).click();
+  const play = panel.getByRole('button', { name: 'スライド再生' });
+  await play.click();
+  await expect(panel.getByRole('region', { name: '業務フロースライド' })).toBeFocused();
   await expect(panel.getByRole('status')).toHaveText('スライド 0 / 2');
   await expect(panel.locator('[data-flow-node]')).toHaveCount(0);
-  await panel.getByRole('button', { name: '次のスライド' }).click();
+  await pressFocused(page, 'ArrowRight');
   await expect(panel.locator('[data-flow-node]')).toHaveCount(1);
   await expect(panel.locator('[data-flow-line]')).toHaveCount(0);
   await panel.getByRole('button', { name: '次のスライド' }).click();
   await expect(panel.locator('[data-flow-node]')).toHaveCount(2);
   await expect(panel.locator('[data-flow-line]')).toHaveCount(1);
-  await panel.getByRole('button', { name: '再生を終了' }).click();
-  await panel.getByRole('button', { name: '印刷プレビュー' }).click();
+  const text = panel.locator('summary', { hasText: 'このスライドのノードと矢印' });
+  await text.click();
+  await expect(text.locator('..')).toContainText('Order sheet');
+  await pressFocused(page, 'Escape');
+  await expect(play).toBeFocused();
+  const print = panel.getByRole('button', { name: '印刷プレビュー' });
+  await print.click();
+  await expect(panel.getByRole('button', { name: '編集に戻る' })).toBeFocused();
   const preview = panel.getByRole('region', { name: '業務フロー印刷プレビュー' });
   await expect(preview.getByRole('article')).toHaveCount(1);
   await preview.getByLabel('ページ設定').selectOption('tile');
@@ -94,6 +103,7 @@ test('plays cumulatively, stops without changing the draft and previews real pap
   await expect(preview.getByRole('article').last().locator('[data-flow-node]')).toHaveCount(2);
   await expect(preview.getByRole('button', { name: '印刷 / PDF を保存' })).toBeEnabled();
   await panel.getByRole('button', { name: '編集に戻る' }).click();
+  await expect(print).toBeFocused();
   await expect(panel.getByRole('button', { name: '境界・説明' })).toBeVisible();
 });
 

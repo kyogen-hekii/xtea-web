@@ -8,6 +8,7 @@ import {
 import { trackedFetch } from './activity';
 import { readResponse } from './api';
 import { RuntimeRenderScopeContext } from './RuntimeRenderScope';
+import { LiveStatus } from './components';
 
 type Navigation = (action: HeaderTreeAction, source: string) => void;
 
@@ -25,11 +26,17 @@ export function ExecutionHeaderTree({
   folder: string;
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [expansion, setExpansion] = useState<{ id: string; label: string }>();
+  let selectedLabel = '';
+  let expansionCount: number | undefined;
   const scope = useContext(RuntimeRenderScopeContext);
   const names = new Set<string>();
   const collect = (node: HeaderTreeNode | undefined) => {
-    if (node?.icon) names.add(node.icon);
-    node?.children?.forEach(collect);
+    if (!node) return;
+    if (node.icon) names.add(node.icon);
+    if (node.id === tree.selected) selectedLabel = node.label;
+    if (node.id === expansion?.id) expansionCount = node.children?.length;
+    node.children?.forEach(collect);
   };
   collect(tree.root);
   const key = JSON.stringify([...names].sort());
@@ -101,16 +108,26 @@ export function ExecutionHeaderTree({
       <li key={node.id}>
         {node.status === 'available' ? (
           <>
-            {(!loaded || Boolean(node.children?.length)) && (
+            {(!loaded || Boolean(node.children?.length) || expansion?.id === node.id) && (
               <button
                 type="button"
                 className="text-button"
-                aria-label={(loaded && open ? '折りたたむ: ' : '展開: ') + node.label}
-                aria-expanded={loaded && open}
-                disabled={busy}
+                aria-label={
+                  (loaded && !node.children?.length
+                    ? '子項目なし: '
+                    : loaded && open
+                      ? '折りたたむ: '
+                      : '展開: ') + node.label
+                }
+                aria-expanded={loaded && !!node.children?.length && open}
+                aria-disabled={busy || (loaded && !node.children?.length) || undefined}
+                data-modal-keep-focus
                 onClick={() => {
-                  if (!loaded) navigate('headerTreeExpand', node.id);
-                  else
+                  if (busy) return;
+                  if (!loaded) {
+                    setExpansion({ id: node.id, label: node.label });
+                    navigate('headerTreeExpand', node.id);
+                  } else if (node.children?.length)
                     setCollapsed((previous) => {
                       const next = new Set(previous);
                       if (open) next.add(node.id);
@@ -119,7 +136,7 @@ export function ExecutionHeaderTree({
                     });
                 }}
               >
-                {loaded && open ? '−' : '+'}
+                {loaded && !node.children?.length ? '—' : loaded && open ? '−' : '+'}
               </button>
             )}
             <button
@@ -127,8 +144,14 @@ export function ExecutionHeaderTree({
               className="text-button"
               aria-current={node.id === tree.selected || undefined}
               aria-label={node.label}
-              disabled={busy}
-              onClick={() => navigate('headerTreeSelect', node.id)}
+              aria-disabled={busy || undefined}
+              data-modal-keep-focus
+              onClick={() => {
+                if (!busy) {
+                  setExpansion(undefined);
+                  navigate('headerTreeSelect', node.id);
+                }
+              }}
             >
               {renderIcon(node.icon)}
               {node.label}
@@ -146,22 +169,41 @@ export function ExecutionHeaderTree({
       </li>
     );
   };
-  if (!tree.root) return <p>構成ツリーの見出しが見つかりません。</p>;
+  if (!tree.root) return <p role="status">構成ツリーの見出しが見つかりません。</p>;
+  const direction = tree.direction === 'forward' ? '正展開' : '逆展開';
+  function changeDirection(next: HeaderTreeView['direction']) {
+    if (busy || tree.direction === next) return;
+    setExpansion(undefined);
+    navigate('headerTreeDirection', next);
+  }
   return (
     <nav aria-label="構成ツリー" style={{ overflowWrap: 'anywhere' }}>
+      <LiveStatus
+        message={
+          busy
+            ? '構成ツリーを更新しています…'
+            : expansion && expansionCount !== undefined
+              ? `${expansion.label}: 子項目 ${expansionCount} 件`
+              : `${direction}${selectedLabel ? `・選択中: ${selectedLabel}` : ''}`
+        }
+      />
       <button
         type="button"
         className="text-button"
-        disabled={busy || tree.direction === 'forward'}
-        onClick={() => navigate('headerTreeDirection', 'forward')}
+        aria-disabled={busy || tree.direction === 'forward'}
+        aria-pressed={tree.direction === 'forward'}
+        data-modal-keep-focus
+        onClick={() => changeDirection('forward')}
       >
         正展開
       </button>{' '}
       <button
         type="button"
         className="text-button"
-        disabled={busy || tree.direction === 'reverse'}
-        onClick={() => navigate('headerTreeDirection', 'reverse')}
+        aria-disabled={busy || tree.direction === 'reverse'}
+        aria-pressed={tree.direction === 'reverse'}
+        data-modal-keep-focus
+        onClick={() => changeDirection('reverse')}
       >
         逆展開
       </button>

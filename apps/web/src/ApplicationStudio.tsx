@@ -973,7 +973,8 @@ export function ApplicationStudio({
             />
             <button
               className="button secondary"
-              disabled={busy || !!plan || !dirty}
+              disabled={!dirty}
+              aria-disabled={busy || !!plan || undefined}
               onClick={() => void inspectUnsaved()}
             >
               未保存の変更をDBと照合
@@ -1059,7 +1060,10 @@ export function ApplicationStudio({
           onClose={() => setPlan(undefined)}
         >
           {plan.unsaved ? (
-            <p>現在のDBでの検査結果です。設計もDBも保存・適用していません。</p>
+            <p tabIndex={-1} data-modal-initial-focus>
+              現在のDBでの検査結果です。構造変更 {plan.changes.length} 件、定義診断{' '}
+              {plan.blockingIssues.length} 件。設計もDBも保存・適用していません。
+            </p>
           ) : plan.blockingIssues.some((issue) => issue.code === 'sql-predicate') ? (
             <p>
               保存版 {plan.revision}{' '}

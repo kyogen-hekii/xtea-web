@@ -40,6 +40,7 @@ import {
   type SelectionBox,
   type Style,
 } from '@xtea/model';
+import { acceptsRuntimeKey } from './runtime-controls';
 import './modeler-io-canvas.css';
 
 type Run = (action: () => ModelDocument) => boolean;
@@ -60,11 +61,12 @@ export function ModelerIOCanvas({
   const [selected, select] = useState(initialIO ?? '');
   const [error, setError] = useState('');
   const [block, setBlock] = useState<ReportBlock>();
+  const picker = useRef<HTMLSelectElement>(null);
   let canvases: IOCanvas[];
   try {
     canvases = ioCanvases(document, index);
   } catch (e) {
-    return <p role="status">{String(e)}</p>;
+    return <p role="alert">{String(e)}</p>;
   }
   const current = canvases.find((item) => item.id === selected);
   const run: Run = (action) => {
@@ -96,6 +98,7 @@ export function ModelerIOCanvas({
         <label>
           キャンバスを選択{' '}
           <select
+            ref={picker}
             value={current?.id ?? ''}
             onChange={(e) => {
               select(e.target.value);
@@ -134,7 +137,10 @@ export function ModelerIOCanvas({
               <button
                 className="button secondary"
                 onClick={() => {
-                  if (run(() => deleteCanvas(document, index, current.id))) select('');
+                  if (run(() => deleteCanvas(document, index, current.id))) {
+                    select('');
+                    picker.current?.focus();
+                  }
                 }}
               >
                 キャンバスを削除
@@ -499,7 +505,15 @@ function Preview({
       aria-label="キャンバス プレビュー"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (!onClipboard || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        if (
+          !onClipboard ||
+          e.defaultPrevented ||
+          !acceptsRuntimeKey(e) ||
+          !(e.ctrlKey || e.metaKey) ||
+          e.altKey ||
+          e.shiftKey
+        )
+          return;
         const action = { c: 'copy', x: 'cut', v: 'paste' }[e.key.toLowerCase()] as
           | 'copy'
           | 'cut'

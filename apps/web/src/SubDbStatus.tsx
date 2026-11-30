@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage, readResponse } from './api';
+import { LiveStatus } from './components';
 
 type Entry = {
   document: string;
@@ -51,12 +52,27 @@ export function SubDbStatus({ id }: { id: string }) {
         <code>npm run subdb -- unbind {id} SUBDB --document SYSTEM</code> です。 SYSTEM
         は下記のシステムIDです（IDが一意なら省略可）。解除・再割当後も旧スナップショットは復旧用に保存されます。
       </p>
-      <button type="button" onClick={() => setRefresh((value) => value + 1)}>
+      <button
+        type="button"
+        aria-disabled={loading || undefined}
+        onClick={() => {
+          if (!loading) setRefresh((value) => value + 1);
+        }}
+      >
         サブDB状態を再読込
       </button>
       {error && <p role="alert">{error}</p>}
-      {loading && <p>接続状態を確認中です。</p>}
-      {!loading && !entries.length && !error && <p>サブDBの定義はありません。</p>}
+      <LiveStatus
+        message={
+          loading
+            ? '接続状態を確認中です。'
+            : error
+              ? ''
+              : entries.length
+                ? `サブDBの状態: ${entries.length} 件を表示しています。`
+                : 'サブDBの定義はありません。'
+        }
+      />
       <ul aria-label="サブDB状態一覧" aria-busy={loading}>
         {!loading &&
           !error &&

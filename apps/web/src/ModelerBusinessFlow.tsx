@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   businessFlow,
   businessFlows,
@@ -23,6 +23,7 @@ import {
   type ModelDocument,
 } from '@xtea/model';
 import { Modal } from './components';
+import { modelerSlideKey } from './modeler-slide-keys';
 import { FlowCanvas, flowCanvasBounds } from './ModelerFlowCanvas';
 import { FlowPrint } from './ModelerFlowPresentation';
 import './modeler-business-flow.css';
@@ -59,6 +60,42 @@ function Select({
 
 const title = (entry: FlowEntry) => entry.attributes.Name || entry.attributes.ID || '（名称なし）';
 
+function FlowSlideText({
+  flow,
+  owners,
+}: {
+  flow: ReturnType<typeof flowSlide>;
+  owners: ReturnType<typeof businessFlow>['owners'];
+}) {
+  const name = (node: FlowNode) =>
+    businessFlowNodeText(node, owners.get(node.id)).name || title(node);
+  const byId = new Map(flow.nodes.map((node) => [node.attributes.ID, name(node)]));
+  return (
+    <details>
+      <summary>このスライドのノードと矢印</summary>
+      {!flow.nodes.length && <p>表示するノードはありません。</p>}
+      <ul>
+        {flow.nodes.map((node) => {
+          const text = businessFlowNodeText(node, owners.get(node.id));
+          return (
+            <li key={node.id}>
+              {name(node)} [{node.attributes.ID}]{text.event && ` — ${text.event}`}
+            </li>
+          );
+        })}
+        {flow.lines.map((line) => (
+          <li key={line.id}>
+            {title(line)}: {byId.get(line.attributes.NodeID1) ?? line.attributes.NodeID1}{' '}
+            {line.attributes.ShowArrow1 === 'true' ? '←' : '—'}
+            {line.attributes.ShowArrow2 === 'true' ? '→' : '—'}{' '}
+            {byId.get(line.attributes.NodeID2) ?? line.attributes.NodeID2}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function ModelerBusinessFlow({
   document,
   busy,
@@ -79,10 +116,32 @@ export function ModelerBusinessFlow({
   const [step, setStep] = useState<number>();
   const [showPrint, setShowPrint] = useState(false);
   const slidePanel = useRef<HTMLElement>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
+  const printButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const addAreaButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLFieldSetElement>(null);
+  const editOpener = useRef<HTMLElement>(null);
+  const focusEditor = useRef(false);
   const playing = step !== undefined;
-  useEffect(() => {
-    if (playing) slidePanel.current?.focus();
-  }, [playing]);
+  const view = playing ? 'slide' : showPrint ? 'print' : 'edit';
+  const previousView = useRef(view);
+  useLayoutEffect(() => {
+    const previous = previousView.current;
+    previousView.current = view;
+    if (view === previous) return;
+    if (view === 'slide') slidePanel.current?.focus();
+    else if (view === 'print') backButton.current?.focus();
+    else (previous === 'slide' ? playButton : printButton).current?.focus();
+  }, [view]);
+  useLayoutEffect(() => {
+    if (!focusEditor.current) return;
+    focusEditor.current = false;
+    if (draft) editor.current?.focus();
+    else if (editOpener.current?.isConnected && editOpener.current.closest('dialog'))
+      editOpener.current.focus();
+    else addAreaButton.current?.focus();
+  }, [draft]);
   const [shiftFollowing, setShiftFollowing] = useState(false);
   const flow = useMemo(
     () => (areas.some((area) => area.id === areaId) ? businessFlow(document, areaId) : undefined),
@@ -90,12 +149,20 @@ export function ModelerBusinessFlow({
   );
   const bounds = useMemo(() => flow && flowCanvasBounds(flow), [flow]);
 
+  function openEditor() {
+    const active = window.document.activeElement;
+    editOpener.current =
+      active instanceof HTMLElement && !editor.current?.contains(active) ? active : null;
+    focusEditor.current = true;
+  }
   function select(entry: FlowEntry) {
+    openEditor();
     setShiftFollowing(false);
     setDraft({ ...entry, attributes: { ...entry.attributes } });
     setError('');
   }
   function create(kind: FlowEntry['kind']) {
+    openEditor();
     setShiftFollowing(false);
     if (kind === 'SubjectArea')
       setDraft({ kind, parentId: '$system', attributes: businessFlowDefaults(document, kind) });
@@ -132,6 +199,7 @@ export function ModelerBusinessFlow({
       onChange(deleteBusinessFlowEntry(document, draft.id));
       if (draft.kind === 'SubjectArea')
         setAreaId(areas.find((area) => area.id !== draft.id)?.id ?? '');
+      focusEditor.current = true;
       setDraft(undefined);
       setError('');
     } catch (e) {
@@ -219,7 +287,7 @@ export function ModelerBusinessFlow({
       {error && <p role="alert">{error}</p>}
       {showPrint && flow && bounds ? (
         <>
-          <button type="button" onClick={() => setShowPrint(false)}>
+          <button ref={backButton} type="button" onClick={() => setShowPrint(false)}>
             編集に戻る
           </button>
           <FlowPrint document={document} flow={flow} bounds={bounds} />
@@ -230,28 +298,37 @@ export function ModelerBusinessFlow({
           tabIndex={-1}
           aria-label="業務フロースライド"
           onKeyDown={(e) => {
-            if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-            e.preventDefault();
-            const right = e.key === 'ArrowRight';
-            setStep(
-              e.shiftKey ? (right ? max : 0) : Math.min(max, Math.max(0, step + (right ? 1 : -1))),
-            );
+            const next = modelerSlideKey(e, step, max);
+            if (next !== undefined) setStep(next);
           }}
         >
           <div className="actions">
-            <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)}>
+            <button
+              type="button"
+              aria-disabled={step === 0}
+              onClick={() => {
+                if (step > 0) setStep(step - 1);
+              }}
+            >
               前のスライド
             </button>
             <span role="status">
               スライド {step} / {max}
             </span>
-            <button type="button" disabled={step >= max} onClick={() => setStep(step + 1)}>
+            <button
+              type="button"
+              aria-disabled={step >= max}
+              onClick={() => {
+                if (step < max) setStep(step + 1);
+              }}
+            >
               次のスライド
             </button>
             <button type="button" onClick={() => setStep(undefined)}>
               再生を終了
             </button>
           </div>
+          <p className="muted">左右の矢印で移動、Shift と左右の矢印で最初・最後へ移動します。</p>
           <div className="flow-board">
             <FlowCanvas
               document={document}
@@ -260,6 +337,7 @@ export function ModelerBusinessFlow({
               bounds={bounds}
             />
           </div>
+          <FlowSlideText flow={flowSlide(flow, step)} owners={flow.owners} />
         </section>
       ) : (
         <>
@@ -277,7 +355,12 @@ export function ModelerBusinessFlow({
                 setError('');
               }}
             />
-            <button type="button" disabled={busy} onClick={() => create('SubjectArea')}>
+            <button
+              ref={addAreaButton}
+              type="button"
+              disabled={busy}
+              onClick={() => create('SubjectArea')}
+            >
               図を追加
             </button>
             {flow && (
@@ -295,10 +378,16 @@ export function ModelerBusinessFlow({
                 >
                   矢印を追加
                 </button>
-                <button type="button" disabled={busy || flow.diagnostics.size > 0} onClick={start}>
+                <button
+                  ref={playButton}
+                  type="button"
+                  disabled={busy || flow.diagnostics.size > 0}
+                  onClick={start}
+                >
                   スライド再生
                 </button>
                 <button
+                  ref={printButton}
                   type="button"
                   disabled={busy || flow.diagnostics.size > 0}
                   onClick={() => setShowPrint(true)}
@@ -380,7 +469,7 @@ export function ModelerBusinessFlow({
                   save(draft, shiftFollowing);
                 }}
               >
-                <fieldset className="flow-properties" disabled={busy}>
+                <fieldset ref={editor} tabIndex={-1} className="flow-properties" disabled={busy}>
                   <legend>
                     {draft.kind === 'SubjectArea'
                       ? '図の設定'
@@ -557,6 +646,7 @@ export function ModelerBusinessFlow({
                     <button
                       type="button"
                       onClick={() => {
+                        focusEditor.current = true;
                         setDraft(undefined);
                         setError('');
                       }}

@@ -1,5 +1,5 @@
 import { expect, test } from './support/owner-test';
-import { chooseFiles } from './support/settle';
+import { chooseFiles, pressFocused, pressKey } from './support/settle';
 
 const spool = Array.from({ length: 120 }, (_, i) => `Line ${i + 1}`).join('#EOL#');
 const xml = `<System Name="Design output">
@@ -28,18 +28,25 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('downloads list CSV and design Excel from the Modeler menu', async ({ page }) => {
-  await page.getByRole('button', { name: '一覧・設計書出力' }).click();
+  await page.setViewportSize({ width: 390, height: 820 });
+  const launch = page.getByRole('button', { name: '一覧・設計書出力' });
+  await launch.click();
   await page.getByLabel('出力内容').selectOption('notes');
   await page.getByLabel('CSV文字コード').selectOption('cp932');
   await page.getByLabel('一覧の列').selectOption('native');
   const csv = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'CSVを出力' }).click();
+  const csvButton = page.getByRole('button', { name: 'CSVを出力' });
+  await pressKey(csvButton, 'Enter');
   expect((await csv).suggestedFilename()).toBe('注釈付項目一覧.csv');
+  await expect(page.getByText('設計出力のダウンロードを開始しました。')).toBeVisible();
+  await expect(csvButton).toBeFocused();
   await page.getByLabel('出力内容').selectOption('function-design');
   await expect(page.getByRole('button', { name: 'CSVを出力' })).toBeDisabled();
   const excel = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Excelを出力' }).click();
   expect((await excel).suggestedFilename()).toBe('機能設計書.xlsx');
+  await pressFocused(page, 'Escape');
+  await expect(launch).toBeFocused();
 });
 
 test('selected table field list exports directly from its context menu', async ({ page }) => {

@@ -171,12 +171,17 @@ test('publishes a revision-checked, standalone manual with screen images and esc
     'Confirm\nSave',
     'href="#screen-0"',
     'href="#step-0-0-0"',
+    'id="role-0" class="role" tabindex="-1" aria-labelledby="role-title-0"',
+    'id="step-0-0-0" tabindex="-1" aria-labelledby="step-title-0-0-0"',
+    'id="screen-0" tabindex="-1" aria-labelledby="screen-0-title"',
+    '<summary>画面のテキスト</summary><pre>&lt;OK&gt;\nSave</pre>',
     '使用する手順に戻る',
     'data:image/svg+xml;base64,',
     'data:image/png;base64,',
   ])
     expect(html).toContain(value);
   expect(html).not.toContain('<unsafe>');
+  expect(html).not.toContain('<OK>');
   const svg = Buffer.from(
     /data:image\/svg\+xml;base64,([\w+/=]+)/.exec(html)![1]!,
     'base64',

@@ -2,11 +2,13 @@ import { expect, test } from './support/owner-test';
 import { maintenanceFixture } from '../fixtures/table-maintenance';
 import { importedApplyXml } from '../fixtures/application-apply';
 import type { ApplicationDefinition } from '@xtea/model';
+import { pressKey } from './support/settle';
 
 const price = '12345678901234567890.0001';
 test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and records only commits', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
   const f = maintenanceFixture('Browser');
   const created = await page.request.post('/api/projects', {
     data: { name: 'Editor maintenance rows' },
@@ -39,7 +41,8 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   const panel = page.getByRole('region', { name: 'テーブルデータ保守', exact: true });
   await panel.getByRole('button', { name: 'テーブルデータ保守を開く', exact: true }).click();
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
-  await panel.getByRole('button', { name: '追加モード', exact: true }).click();
+  await pressKey(panel.getByRole('button', { name: '追加モード', exact: true }), 'Enter');
+  await expect(panel.getByRole('group', { name: '新しい行' })).toBeFocused();
   await panel.getByLabel('入力 GROUP_ID', { exact: true }).fill('A');
   await panel.getByLabel('入力 SEQ', { exact: true }).fill('9007199254740993');
   await panel.getByLabel('PRICE をNULLにする').uncheck();
@@ -50,6 +53,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   const rows = panel.getByRole('table', { name: '保守データ一覧', exact: true });
   await expect(rows).toContainText(price);
   await expect(rows).toContainText('9007199254740993');
+  await expect(panel.getByRole('button', { name: '保守データを一覧', exact: true })).toBeFocused();
   const where = panel.getByLabel('Select Where（SQL条件）', { exact: true });
   await where.fill('SEQ < 10');
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
@@ -66,7 +70,8 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByRole('button', { name: '編集モード', exact: true }).click();
   await expect(panel.getByLabel('入力 SEQ', { exact: true })).toBeDisabled();
   await panel.getByLabel('入力 PRICE', { exact: true }).fill('1.0100');
-  await panel.getByRole('button', { name: '保守入力を取消', exact: true }).click();
+  await pressKey(panel.getByRole('button', { name: '保守入力を取消', exact: true }), 'Enter');
+  await expect(panel.getByRole('button', { name: '編集モード', exact: true })).toBeFocused();
   await expect(rows).toContainText(price);
   expect((await browse()).history).toHaveLength(1);
   await panel.getByRole('button', { name: '編集モード', exact: true }).click();

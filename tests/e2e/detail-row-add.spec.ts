@@ -8,7 +8,7 @@ import {
   type Route,
 } from './support/runtime-test';
 import { rowAdditionFixture } from '../fixtures/detail-row-add';
-import { pressFocused, reloadSettled, settled } from './support/settle';
+import { focusOn, pressFocused, reloadSettled, settled } from './support/settle';
 import { test as workspaceTest } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { newField } from '@xtea/model';
@@ -281,7 +281,10 @@ test('candidate F keys use the final slot, restore focus, and stage the shown so
   const picker = page.getByRole('dialog', { name: '行追加候補', exact: true });
   await opener.click();
   await expect(picker.getByText('候補0', { exact: true })).toBeVisible();
-  await picker.getByRole('checkbox').first().check();
+  const results = picker.getByRole('region', { name: '行追加候補をスクロール' });
+  await focusOn(results.getByRole('checkbox').first());
+  await pressFocused(page, 'Space');
+  await expect(picker.getByRole('status')).toContainText('1行を選択');
   await pressFocused(page, 'F6');
   await expect(picker).toHaveCount(0);
   await expect(opener).toBeFocused();

@@ -24,6 +24,7 @@ export function FlowPrint({
   const [error, setError] = useState('');
   const preview = useRef<HTMLDivElement>(null);
   const clearPrint = useRef<() => void>(undefined);
+  const printButton = useRef<HTMLButtonElement>(null);
   useEffect(() => () => clearPrint.current?.(), []);
   let pages: { bounds: FlowBox; slide?: number }[] = [];
   let layoutError = '';
@@ -46,6 +47,8 @@ export function FlowPrint({
     clearPrint.current?.();
     const frame = window.document.createElement('iframe');
     frame.title = '業務フロー印刷';
+    frame.tabIndex = -1;
+    frame.setAttribute('aria-hidden', 'true');
     // Safari needs a layout box; do not use display:none.
     frame.style.cssText =
       'position:fixed;inset:auto auto 0 0;width:1px;height:1px;opacity:0;border:0;pointer-events:none';
@@ -73,13 +76,19 @@ export function FlowPrint({
       for (const page of preview.current.children)
         target.body.append(target.importNode(page, true));
       const listenerOptions = { once: true, signal: listeners.signal };
-      view.addEventListener('afterprint', remove, listenerOptions);
+      const finish = () => {
+        if (clearPrint.current !== remove) return;
+        const active = window.document.activeElement;
+        remove();
+        if (active === frame || active === window.document.body) printButton.current?.focus();
+      };
+      view.addEventListener('afterprint', finish, listenerOptions);
       // Some engines omit afterprint on cancellation. Remove the finished preview
       // when the user returns to this page, or at the next print/unmount.
       window.addEventListener(
         'focus',
         () => {
-          window.setTimeout(remove, 1000);
+          window.setTimeout(finish, 1000);
         },
         listenerOptions,
       );
@@ -121,7 +130,7 @@ export function FlowPrint({
             <option value="slides">スライドごとに 1 ページ</option>
           </select>
         </label>
-        <button type="button" disabled={!pages.length} onClick={print}>
+        <button ref={printButton} type="button" disabled={!pages.length} onClick={print}>
           印刷 / PDF を保存
         </button>
       </div>

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from './support/owner-test';
 import { newDocument } from '@xtea/model';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 import { standaloneSubDbCli } from './support/subdb-cli';
 
 test('local WAL snapshot binding is read-only in the browser and survives whole-project restore', async ({
@@ -89,8 +89,11 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
     } finally {
       await anonymous.dispose();
     }
-    await page.getByRole('button', { name: 'サブDB状態を再読込', exact: true }).click();
+    const refresh = page.getByRole('button', { name: 'サブDB状態を再読込', exact: true });
+    await pressKey(refresh, 'Enter');
     await expect(list).toContainText('LOOKUP: 割当済み');
+    await expect(page.getByText(/サブDBの状態: \d+ 件を表示しています/)).toBeVisible();
+    await expect(refresh).toBeFocused();
     await expect(list).toContainText(bound.file);
     const response = await (await page.request.get(base + '/subdb')).text();
     expect(response).not.toContain(source);

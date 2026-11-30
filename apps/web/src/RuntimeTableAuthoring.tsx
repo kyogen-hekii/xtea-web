@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   addTableField,
   canMoveTableField,
@@ -12,6 +12,7 @@ import {
   type ModelTable,
 } from '@xtea/model';
 import { errorMessage } from './api';
+import { LiveStatus } from './components';
 
 export function RuntimeTableAuthoring({
   document,
@@ -27,6 +28,16 @@ export function RuntimeTableAuthoring({
   onChange: (next: ModelDocument) => void;
 }) {
   const [error, setError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const newTableName = useRef<HTMLInputElement>(null);
+  const focusNew = useRef(false);
+  const addField = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (focusNew.current && newTableName.current) {
+      focusNew.current = false;
+      newTableName.current.focus();
+    }
+  }, [selected]);
   const matches = document.tables.filter((table) => table.id === selected);
   const table = matches.length === 1 ? matches[0] : undefined;
   function update(value: ModelTable) {
@@ -45,6 +56,8 @@ export function RuntimeTableAuthoring({
     const value = newTable('TABLE_' + n, '新しいテーブル', document.tables.length);
     value.fields = [{ ...newField('ID', '識別子'), nullable: false }];
     value.keys = [{ type: 'PK', fields: ['ID'] }];
+    focusNew.current = true;
+    setAnnouncement(`${value.id} を下書きに追加しました。`);
     onChange({ ...document, tables: [...document.tables, value] });
     onSelect(value.id);
     setError('');
@@ -53,8 +66,10 @@ export function RuntimeTableAuthoring({
     try {
       onChange(operation());
       setError('');
+      return true;
     } catch (cause) {
       setError(errorMessage(cause));
+      return false;
     }
   }
   const withAttribute = (attributes: Record<string, string>, name: string, value: string) => {
@@ -67,6 +82,7 @@ export function RuntimeTableAuthoring({
     <details className="field-definition">
       <summary>実行テーブルと物理項目を編集</summary>
       <fieldset disabled={disabled}>
+        <LiveStatus message={announcement} />
         <button type="button" className="button secondary" onClick={add}>
           実行テーブルを追加
         </button>
@@ -101,6 +117,7 @@ export function RuntimeTableAuthoring({
             <label>
               実行テーブル名
               <input
+                ref={newTableName}
                 value={table.name}
                 maxLength={240}
                 onChange={(event) => update({ ...table, name: event.target.value })}
@@ -155,7 +172,11 @@ export function RuntimeTableAuthoring({
             <button
               type="button"
               className="button secondary"
-              onClick={() => action(() => addTableField(document, table.id))}
+              ref={addField}
+              onClick={() => {
+                if (action(() => addTableField(document, table.id)))
+                  setAnnouncement(`実行項目を追加しました（${table.fields.length + 1} 件）。`);
+              }}
             >
               実行項目を追加
             </button>
@@ -223,8 +244,14 @@ export function RuntimeTableAuthoring({
                         window.confirm(
                           field.id + ' を下書きから削除しますか？DBは次の適用まで変更しません。',
                         )
-                      )
-                        action(() => deleteTableField(document, table.id, fieldIdentity(field)));
+                      ) {
+                        if (
+                          action(() => deleteTableField(document, table.id, fieldIdentity(field)))
+                        ) {
+                          setAnnouncement(`${field.id} を下書きから削除しました。`);
+                          addField.current?.focus();
+                        }
+                      }
                     }}
                   >
                     実行項目を削除: {field.id}

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
-import { chooseFiles, reloadSettled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled } from './support/settle';
 
 async function openFunction(page: Page) {
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
@@ -34,7 +34,7 @@ test('new form: field roles, placed text, M16 undo/redo, save and reopen', async
   await page.getByLabel('開始行').fill('2');
   await page.getByLabel('開始列').fill('3');
   await page.getByLabel('配置する文字').fill('[OK]');
-  await page.getByRole('button', { name: '開始位置に文字を配置' }).click();
+  await pressKey(page.getByRole('button', { name: '開始位置に文字を配置' }), 'Enter');
   await expect(page.getByLabel('キャンバス テキスト')).toHaveValue('\n  [OK]');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByRole('button', { name: '定義を元に戻す', exact: true }).click();

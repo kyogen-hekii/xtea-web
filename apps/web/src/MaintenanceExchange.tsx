@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModelDocument } from '@xtea/model';
 import { trackedFetch } from './activity';
 import { errorMessage } from './api';
-import { Modal, Notice } from './components';
+import { LiveStatus, Modal, Notice } from './components';
 import { encodeFile } from './ImportProject';
 
 export function MaintenanceExchange({
@@ -22,6 +22,17 @@ export function MaintenanceExchange({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
+  const returnToPicker = useRef(false);
+  useLayoutEffect(() => {
+    if (file || busy || !returnToPicker.current) return;
+    returnToPicker.current = false;
+    picker.current?.focus();
+  }, [busy, file]);
+  function closeImport() {
+    returnToPicker.current = true;
+    setFile(undefined);
+  }
   const table = definition.tables.find((t) => t.id === selection)?.id ?? '';
   const options = {
     document: definition.id,
@@ -53,13 +64,14 @@ export function MaintenanceExchange({
       if (input) {
         const { rows, changed } = (await response.json()) as { rows: number; changed: number };
         setResult(`${rows}行を確認し、${changed}件を確定しました。`);
-        setFile(undefined);
+        closeImport();
       } else {
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');
         link.href = url;
         link.download = `maintenance.${format}`;
         link.click();
+        setResult('交換ファイルのダウンロードを開始しました。');
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
     } catch (reason) {
@@ -148,6 +160,7 @@ export function MaintenanceExchange({
         <label>
           交換ファイルを選択
           <input
+            ref={picker}
             type="file"
             disabled={!table}
             accept={format === 'tsv' ? '.tsv,.txt' : '.xlsx'}
@@ -159,11 +172,12 @@ export function MaintenanceExchange({
             }}
           />
         </label>
+        {!file && <LiveStatus message={busy ? '交換ファイルを出力しています…' : ''} />}
         {result && <p role="status">{result}</p>}
         {!file && error && <Notice>{error}</Notice>}
       </fieldset>
       {file && (
-        <Modal title="データ取り込みの確認" busy={busy} onClose={() => setFile(undefined)}>
+        <Modal title="データ取り込みの確認" busy={busy} onClose={closeImport}>
           <p>
             {file.name} → {table}。この操作はデータベースへ直接確定します。
           </p>
@@ -171,8 +185,9 @@ export function MaintenanceExchange({
           <button
             type="button"
             className="button secondary"
+            data-modal-initial-focus
             disabled={busy}
-            onClick={() => setFile(undefined)}
+            onClick={closeImport}
           >
             取り消す
           </button>

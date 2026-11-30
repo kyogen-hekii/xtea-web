@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   LEGACY_FILE_LIMIT,
   previewXeafMerge,
@@ -7,7 +7,7 @@ import {
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
 import { encodeFile } from './ImportProject';
-import { Modal, Notice } from './components';
+import { LiveStatus, Modal, Notice } from './components';
 
 export function XeafMerge({
   project,
@@ -31,6 +31,10 @@ export function XeafMerge({
   const [result, setResult] = useState<ReturnType<typeof previewXeafMerge>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const resultPanel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (result) resultPanel.current?.focus();
+  }, [result]);
   function close() {
     setBaseline(undefined);
     setFile(undefined);
@@ -100,6 +104,10 @@ export function XeafMerge({
             </>
           ) : (
             <fieldset disabled={stale || disabled}>
+              <legend>取り込む定義の選択</legend>
+              <LiveStatus
+                message={`マージ元を読み込みました。テーブル ${source.tables.length} 件、機能 ${source.functions.length} 件。`}
+              />
               <label>
                 マージ先サブシステム
                 <select
@@ -156,7 +164,10 @@ export function XeafMerge({
             </fieldset>
           )}
           {result && (
-            <section aria-label="マージ差分">
+            <section ref={resultPanel} tabIndex={-1} aria-label="マージ差分">
+              <p>
+                {result.changes.length} 件の差分・{result.diagnostics.length} 件の診断
+              </p>
               {result.diagnostics.map((item, index) => (
                 <p className="field-error" key={index}>
                   {item}

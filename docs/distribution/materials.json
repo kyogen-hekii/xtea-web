@@ -5903,6 +5903,11 @@
       "originals": ["XeadModeler/LICENSE"],
       "change": "Inspect external design references and preview a table synchronization draft."
     },
+    "apps/web/src/modeler-slide-keys.ts": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Web slide navigation: scoped keyboard ownership and IME safety for Modeler presentations."
+    },
     "apps/web/src/ModelerERSamples.tsx": {
       "classification": "ported",
       "originals": [

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { authenticationChanged, trackedFetch } from './activity';
-import { Notice } from './components';
+import { LiveStatus, Notice } from './components';
 import { validRuntimeLifetime } from './runtime-fetch';
 
 type RuntimeIdentity = { id: string; project: string; lifetime: string };
@@ -18,8 +18,16 @@ export function RuntimeLogin({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const passwordField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => heading.current?.focus(), []);
+  useLayoutEffect(() => {
+    if (error && !busy && window.document.activeElement === window.document.body)
+      passwordField.current?.focus();
+  }, [busy, error]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
@@ -56,9 +64,12 @@ export function RuntimeLogin({
     <main className="auth-layout" id="main">
       <section className="auth-panel" aria-labelledby="runtime-login-heading">
         <p className="eyebrow">X-TEA WEB</p>
-        <h1 id="runtime-login-heading">利用者ログイン</h1>
+        <h1 ref={heading} tabIndex={-1} id="runtime-login-heading">
+          利用者ログイン
+        </h1>
         <p>管理者から共有されたプロジェクトIDと利用者の認証情報を入力してください。</p>
-        {error && <Notice>{error}</Notice>}
+        <LiveStatus message={busy ? 'ログインしています…' : ''} />
+        {error && <Notice id="runtime-login-error">{error}</Notice>}
         <form onSubmit={(event) => void submit(event)}>
           <fieldset className="form-fields" disabled={busy}>
             <label>
@@ -79,7 +90,9 @@ export function RuntimeLogin({
               パスワード
               <input
                 type="password"
+                ref={passwordField}
                 autoComplete="current-password"
+                aria-describedby={error ? 'runtime-login-error' : undefined}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -115,8 +128,18 @@ export function RuntimeAccount({
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const currentField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (window.document.activeElement === window.document.body) heading.current?.focus();
+  }, []);
+  useLayoutEffect(() => {
+    if (error && !busy && window.document.activeElement === window.document.body)
+      currentField.current?.focus();
+  }, [busy, error]);
   async function change(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || loggingOut) return;
     setBusy(true);
     setError('');
     try {
@@ -142,21 +165,26 @@ export function RuntimeAccount({
     <header className="runtime-account" aria-labelledby="runtime-account-heading">
       <div>
         <p className="eyebrow">X-TEA WEB</p>
-        <h1 id="runtime-account-heading">利用者: {identity.id}</h1>
+        <h1 ref={heading} tabIndex={-1} id="runtime-account-heading">
+          利用者: {identity.id}
+        </h1>
         <p>プロジェクトID: {identity.project}</p>
       </div>
       <details className="runtime-account-settings">
         <summary>アカウント設定</summary>
         <section className="auth-panel">
           <p>新しいパスワードは5文字以上にしてください。変更後はログインし直してください。</p>
-          {error && <Notice>{error}</Notice>}
+          <LiveStatus message={busy ? 'パスワードを変更しています…' : ''} />
+          {error && <Notice id="runtime-password-error">{error}</Notice>}
           <form aria-label="パスワード変更" onSubmit={(event) => void change(event)}>
             <fieldset className="form-fields" disabled={busy || loggingOut}>
               <label>
                 現在のパスワード
                 <input
                   type="password"
+                  ref={currentField}
                   autoComplete="current-password"
+                  aria-describedby={error ? 'runtime-password-error' : undefined}
                   required
                   value={currentPassword}
                   onChange={(e) => setCurrent(e.target.value)}

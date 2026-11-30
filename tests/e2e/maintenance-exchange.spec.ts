@@ -1,6 +1,6 @@
 import { expect, test } from './support/owner-test';
 import { executionFixture } from '../fixtures/execution';
-import { chooseFiles, settled } from './support/settle';
+import { chooseFiles, pressFocused, settled } from './support/settle';
 
 test('Editor maintenance cancels before writing, rolls back a bad row, and downloads current data', async ({
   page,
@@ -34,8 +34,10 @@ test('Editor maintenance cancels before writing, rolls back a bad row, and downl
       buffer: Buffer.from(text),
     });
   await choose('ID\tCOUNT\tNOTE\n1\t2\t取り込み\n');
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '取り消す', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: '取り消す', exact: true })).toBeFocused();
+  await pressFocused(page, 'Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(file).toBeFocused();
   const params = new URLSearchParams({
     document: document.id,
     table: table.id,
@@ -52,6 +54,7 @@ test('Editor maintenance cancels before writing, rolls back a bad row, and downl
   await choose('ID\tCOUNT\tNOTE\n1\t2\t取り込み\n');
   await dialog.getByRole('button', { name: '取り込みを確定', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '1件を確定' })).toBeVisible();
+  await expect(file).toBeFocused();
   expect(await tsv()).toContain('1\t2\t取り込み');
   await page.getByLabel('交換形式', { exact: true }).selectOption('xlsx');
   const downloaded = page.waitForEvent('download');

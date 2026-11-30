@@ -199,19 +199,20 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
   >();
   add(`${pageStart}${offlinePolicy}<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(document.name)} — 業務マニュアル</title><style>
     body{font:1rem/1.6 system-ui;margin:1.5rem auto;padding:0 1rem;max-width:76rem;color:#172638;background:#f5f7fa}
+    body{overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere}
     main{background:white;border:1px solid #aab9cc;border-radius:.4rem;padding:clamp(.6rem,3vw,2rem)}
     p{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%;height:auto;border:1px solid #99a9bd}
-    section{margin:1.7rem 0;scroll-margin:1rem}a{color:#125282}a:focus-visible{outline:2px solid currentColor}
+    section{margin:1.7rem 0;scroll-margin:1rem}a{color:#125282}a:focus-visible,:target:focus{outline:3px solid #125282;outline-offset:3px}
     nav,.role h2,.task h3{background:#ebf0f6;padding:.5rem 1rem;border-left:4px solid #325e85}
     article{padding:.5rem .7rem;border-left:3px solid #9eb4cb;margin-block:.75rem}
     article h4{margin:.15rem 0}figure{margin:.5rem 0}figcaption{font-size:.9rem} :target{outline:2px solid #728fab;outline-offset:3px}
     @media (max-width:38rem){article{margin-left:0!important}main{overflow-wrap:anywhere}}
     @media print{body,main{background:white;border:0;margin:0;padding:0}article,figure{break-inside:avoid} :target{outline:0}}
-    </style><main><h1 id="top">${escape(document.name)} — 業務マニュアル</h1>${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
+    </style><main><h1 id="top" tabindex="-1">${escape(document.name)} — 業務マニュアル</h1>${document.system?.version ? paragraph(`版: ${document.system.version}`) : ''}${paragraph(document.system?.description)}<nav aria-label="職種"><h2>職種一覧</h2><ul>${roles.map((role, i) => `<li><a href="#role-${i}">${escape(role.attributes.Name || role.attributes.ID)}</a></li>`).join('')}</ul></nav>`);
   for (const [i, role] of roles.entries()) {
     const owned = tasks.filter((task) => task.attributes.RoleID === role.attributes.ID);
     add(
-      `<section id="role-${i}" class="role"><h2>${escape(role.attributes.Name || role.attributes.ID)}</h2>${paragraph(role.attributes.Descriptions)}<p><a href="#top">職種一覧へ</a></p><ul>${owned.map((task, j) => `<li><a href="#task-${i}-${j}">${escape(task.attributes.Name || task.attributes.ID)}</a></li>`).join('')}</ul>`,
+      `<section id="role-${i}" class="role" tabindex="-1" aria-labelledby="role-title-${i}"><h2 id="role-title-${i}">${escape(role.attributes.Name || role.attributes.ID)}</h2>${paragraph(role.attributes.Descriptions)}<p><a href="#top">職種一覧へ</a></p><ul>${owned.map((task, j) => `<li><a href="#task-${i}-${j}">${escape(task.attributes.Name || task.attributes.ID)}</a></li>`).join('')}</ul>`,
     );
     for (const [j, task] of owned.entries()) {
       const protocol = protocolOf(document, task.id);
@@ -221,12 +222,12 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
           422,
         );
       add(
-        `<section id="task-${i}-${j}" class="task"><h3>${escape(task.attributes.Name || task.attributes.ID)}</h3><p><a href="#role-${i}">担当職種へ</a></p>${paragraph(task.attributes.Event && `開始イベント: ${task.attributes.Event}`)}${paragraph(task.attributes.Descriptions)}${protocol.rows.length ? `<nav aria-label="業務の手順"><ol>${protocol.rows.map(({ action }, k) => `<li><a href="#step-${i}-${j}-${k}">手順 ${k + 1}: ${escape(action.attributes.Label || '手順')}</a></li>`).join('')}</ol></nav>` : '<p>手順なし</p>'}`,
+        `<section id="task-${i}-${j}" class="task" tabindex="-1" aria-labelledby="task-title-${i}-${j}"><h3 id="task-title-${i}-${j}">${escape(task.attributes.Name || task.attributes.ID)}</h3><p><a href="#role-${i}">担当職種へ</a></p>${paragraph(task.attributes.Event && `開始イベント: ${task.attributes.Event}`)}${paragraph(task.attributes.Descriptions)}${protocol.rows.length ? `<nav aria-label="業務の手順"><ol>${protocol.rows.map(({ action }, k) => `<li><a href="#step-${i}-${j}-${k}">手順 ${k + 1}: ${escape(action.attributes.Label || '手順')}</a></li>`).join('')}</ol></nav>` : '<p>手順なし</p>'}`,
       );
       for (const [k, row] of protocol.rows.entries()) {
         const { Label, Descriptions, ExecuteIf } = row.action.attributes;
         add(
-          `<article id="step-${i}-${j}-${k}" style="margin-left:${Math.min(12, row.level) * 0.8}rem"><h4>${k + 1}. ${escape(Label || '手順')}</h4>${paragraph(ExecuteIf && `実行条件: ${ExecuteIf}`)}${paragraph(Descriptions)}`,
+          `<article id="step-${i}-${j}-${k}" tabindex="-1" aria-labelledby="step-title-${i}-${j}-${k}" style="margin-left:${Math.min(12, row.level) * 0.8}rem"><h4 id="step-title-${i}-${j}-${k}">${k + 1}. ${escape(Label || '手順')}</h4>${paragraph(ExecuteIf && `実行条件: ${ExecuteIf}`)}${paragraph(Descriptions)}`,
         );
         for (const { entry, target } of procedureAssociations(document, task.id, row.action.id)) {
           add(paragraph(entry.attributes.Operations));
@@ -283,8 +284,12 @@ export function buildManual(store: ProjectStore, project: string, document: Mode
     const caption = image.startsWith('data:image/svg+xml;')
       ? '設計キャンバスから生成（実行画面のキャプチャではありません）。'
       : 'プロジェクト資料に保存された画像。';
+    const text = entry.kind === 'IOPanel' || entry.kind === 'IOSpool' ? canvasText(entry) : '';
+    const transcript = text
+      ? `<details><summary>画面のテキスト</summary><pre>${escape(text)}</pre></details>`
+      : '';
     add(
-      `<section id="${id}"><h3>${name}</h3>${paragraph(ioDescription(entry.attributes.Descriptions ?? '').description)}${image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
+      `<section id="${id}" tabindex="-1" aria-labelledby="${id}-title"><h3 id="${id}-title">${name}</h3>${paragraph(ioDescription(entry.attributes.Descriptions ?? '').description)}${image.startsWith('data:') ? `<figure><img alt="${name}" src="${image}"><figcaption>${caption}</figcaption></figure>` : paragraph(image)}${transcript}<h4>使用する手順に戻る</h4><ul>${[...callers].map(([step, label]) => `<li><a href="#${step}">${escape(label)}</a></li>`).join('')}</ul><p><a href="#top">職種一覧へ</a></p></section>`,
     );
   }
   add('</main></html>');

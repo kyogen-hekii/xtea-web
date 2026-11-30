@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { newDocument, newField, newTable } from '@xtea/model';
 import { expect, test } from './support/owner-test';
 import { e2eDataRoot } from './support/data-root';
-import { chooseFiles, settled } from './support/settle';
+import { chooseFiles, pressFocused, settled } from './support/settle';
 
 const exact = (name: string) => ({ name, exact: true });
 
@@ -112,6 +112,7 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
     await merge.getByLabel('マージするテーブル', { exact: true }).selectOption('T');
     await merge.getByLabel('置換する機能', { exact: true }).selectOption('Browse');
     await merge.getByRole('button', exact('マージ差分を確認')).click();
+    await expect(merge.getByRole('region', { name: 'マージ差分', exact: true })).toBeFocused();
   };
   await open('Donor');
   await expect(merge.getByText(/PK不一致/)).toBeVisible();
@@ -172,7 +173,9 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   await comparison.getByText(/MODULE \/ メインDB/).click();
   const preview = comparison.getByRole('button', exact('モジュール除去を確認: MODULE'));
   await preview.click();
-  await comparison.getByRole('button', exact('除去を取消')).click();
+  await expect(comparison.getByRole('region', { name: 'モジュール除去の差分' })).toBeFocused();
+  await pressFocused(page, 'Escape');
+  await expect(preview).toBeFocused();
   await expect(comparison.getByRole('button', exact('バックアップしてモジュール除去'))).toHaveCount(
     0,
   );

@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   decodeLegacyEol,
   editERInstanceDecoration,
   editERSample,
   erSampleBoxes,
+  erSlideLayout,
   sampleRows,
   type ModelDocument,
 } from '@xtea/model';
 import { activityTimeout } from './activity';
+import { Modal } from './components';
+import { modelerSlideKey } from './modeler-slide-keys';
 import { erPrintScene } from './ModelerPrintScenes';
 import { ModelerPrintPreview } from './ModelerPrintPreview';
 
@@ -17,50 +20,59 @@ export function ERSlideControls({
   onFrame,
   playable,
   onPresent,
+  navigation = 0,
 }: {
   last: number;
   frame: number | undefined;
   onFrame: (number: number | undefined) => void;
   playable: boolean;
   onPresent?: () => void;
+  navigation?: number;
 }) {
-  const [playing, setPlaying] = useState(false);
+  const [playAt, setPlayAt] = useState<number>();
+  const playing = playAt === navigation;
   const advancing = playable && playing && frame !== undefined && frame < last;
   useEffect(() => {
     if (!playable || !playing || frame === undefined || frame >= last) return;
     return activityTimeout(() => {
       onFrame(frame + 1);
-      if (frame + 1 >= last) setPlaying(false);
+      if (frame + 1 >= last) setPlayAt(undefined);
     }, 1200);
   }, [playable, playing, frame, last, onFrame]);
   return (
-    <div className="modeler-tools" aria-label="ER例データの再生">
+    <div className="modeler-tools" role="group" aria-label="ER例データの再生">
       <button
         className="button secondary small"
-        disabled={!playable || advancing}
+        disabled={!playable}
+        aria-disabled={advancing || undefined}
         onClick={() => {
+          if (advancing) return;
           const start = frame !== undefined && frame < last ? frame : 0;
           onFrame(start);
-          setPlaying(start < last);
+          setPlayAt(start < last ? navigation : undefined);
         }}
       >
         スライドを再生
       </button>
       <button
         className="button secondary small"
-        disabled={!playable || frame === undefined || frame <= 0}
+        disabled={!playable}
+        aria-disabled={frame === undefined || frame <= 0}
         onClick={() => {
-          setPlaying(false);
-          onFrame((frame ?? 0) - 1);
+          if (frame === undefined || frame <= 0) return;
+          setPlayAt(undefined);
+          onFrame(frame - 1);
         }}
       >
         前のスライド
       </button>
       <button
         className="button secondary small"
-        disabled={!playable || (frame !== undefined && frame >= last)}
+        disabled={!playable}
+        aria-disabled={frame !== undefined && frame >= last}
         onClick={() => {
-          setPlaying(false);
+          if (frame !== undefined && frame >= last) return;
+          setPlayAt(undefined);
           onFrame((frame ?? -1) + 1);
         }}
       >
@@ -70,7 +82,7 @@ export function ERSlideControls({
         className="button secondary small"
         disabled={!playable}
         onClick={() => {
-          setPlaying(false);
+          setPlayAt(undefined);
           onFrame(last);
         }}
       >
@@ -78,9 +90,11 @@ export function ERSlideControls({
       </button>
       <button
         className="button secondary small"
-        disabled={frame === undefined}
+        disabled={!playable}
+        aria-disabled={frame === undefined}
         onClick={() => {
-          setPlaying(false);
+          if (frame === undefined) return;
+          setPlayAt(undefined);
           onFrame(undefined);
         }}
       >
@@ -109,14 +123,9 @@ export function ERSlidePresentation({
   last: number;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [frame, setFrame] = useState<number | undefined>(0);
   const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
+  const [navigation, setNavigation] = useState(0);
   let scene: ReturnType<typeof erPrintScene> | undefined;
   let error = '';
   try {
@@ -125,73 +134,89 @@ export function ERSlidePresentation({
     error = cause instanceof Error ? cause.message : String(cause);
   }
   return (
-    <dialog
-      ref={dialog}
-      aria-label="ER全画面スライド"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        padding: '12px',
-        width: '100vw',
-        height: '100dvh',
-        maxWidth: 'none',
-        maxHeight: 'none',
-        margin: 0,
-        border: 0,
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(event) => {
-        if (printing || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
-        event.preventDefault();
-        setFrame((value) =>
-          event.key === 'ArrowLeft'
-            ? event.shiftKey
-              ? 0
-              : Math.max(0, (value ?? 0) - 1)
-            : event.shiftKey
-              ? last
-              : Math.min(last, (value ?? 0) + 1),
-        );
+    <Modal
+      title="ER全画面スライド"
+      fullScreen
+      onClose={onClose}
+      onScreenKeyDown={(event) => {
+        if (printing) return;
+        const next = modelerSlideKey(event, frame ?? 0, last);
+        if (next === undefined) return;
+        setFrame(next);
+        setNavigation((value) => value + 1);
       }}
     >
       <header className="modeler-tools">
         <strong>{diagram.name}</strong>
-        <button className="button secondary small" onClick={onClose}>
+        <button className="button secondary small" data-modal-initial-focus onClick={onClose}>
           全画面を閉じる
         </button>
         {scene && (
-          <button className="button secondary small" onClick={() => setPrinting(!printing)}>
-            {printing ? 'スライドに戻る' : '現在のスライドを印刷'}
+          <button
+            className="button secondary small"
+            onClick={() => {
+              setNavigation((value) => value + 1);
+              setPrinting(true);
+            }}
+          >
+            現在のスライドを印刷
           </button>
         )}
       </header>
       {error && <p role="alert">{error}</p>}
-      {scene &&
-        (printing ? (
-          <ModelerPrintPreview scene={scene} onClose={() => setPrinting(false)} />
-        ) : (
-          <>
-            <ERSlideControls
-              last={last}
-              frame={frame}
-              onFrame={(value) => (value === undefined ? onClose() : setFrame(value))}
-              playable
-            />
-            <svg
-              role="img"
-              aria-label={`ERスライド ${frame ?? 0}`}
-              width="100%"
-              height="82%"
-              viewBox={`${scene.bounds.x} ${scene.bounds.y} ${scene.bounds.width} ${scene.bounds.height}`}
-            >
-              {scene.drawing}
-            </svg>
-          </>
-        ))}
-    </dialog>
+      {scene && (
+        <>
+          <p className="muted">左右の矢印で移動、Shift と左右の矢印で最初・最後へ移動します。</p>
+          <ERSlideControls
+            navigation={navigation}
+            last={last}
+            frame={frame}
+            onFrame={(value) => (value === undefined ? onClose() : setFrame(value))}
+            playable={!printing}
+          />
+          <svg
+            role="img"
+            aria-label={`ERスライド ${frame ?? 0}`}
+            width="100%"
+            height="82%"
+            viewBox={`${scene.bounds.x} ${scene.bounds.y} ${scene.bounds.width} ${scene.bounds.height}`}
+          >
+            {scene.drawing}
+          </svg>
+          <ERSlideText document={document} diagram={diagram} frame={frame ?? 0} />
+          {printing && <ModelerPrintPreview scene={scene} onClose={() => setPrinting(false)} />}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function ERSlideText({
+  document,
+  diagram,
+  frame,
+}: {
+  document: ModelDocument;
+  diagram: ModelDocument['diagrams'][number];
+  frame: number;
+}) {
+  const layout = erSlideLayout(document, diagram, frame);
+  return (
+    <details>
+      <summary>このスライドのテーブルと例データ</summary>
+      <ul>
+        {document.tables
+          .filter((table) => diagram.nodes.some((node) => node.visible && node.table === table.id))
+          .map((table) => (
+            <li key={table.id}>
+              <strong>{table.name || table.id}</strong> [{table.id}]
+              {layout.get(table.id)?.text && (
+                <p style={{ whiteSpace: 'pre-wrap' }}>{layout.get(table.id)?.text}</p>
+              )}
+            </li>
+          ))}
+      </ul>
+    </details>
   );
 }
 

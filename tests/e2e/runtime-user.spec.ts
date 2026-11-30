@@ -1,6 +1,6 @@
 import { expect, test } from './support/owner-test';
 import { executionFixture } from '../fixtures/execution';
-import { reloadSettled, settled } from './support/settle';
+import { pressKey, reloadSettled, settled } from './support/settle';
 
 test('project user can authenticate, run granted menus and change password without owner access', async ({
   page,
@@ -43,14 +43,19 @@ test('project user can authenticate, run granted menus and change password witho
   const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
   try {
     const user = await context.newPage();
+    await user.setViewportSize({ width: 390, height: 820 });
     await user.goto('/');
     await user.getByRole('button', { name: '利用者としてログイン' }).click();
-    await expect(user.getByRole('heading', { name: '利用者ログイン' })).toBeVisible();
+    await expect(user.getByRole('heading', { name: '利用者ログイン' })).toBeFocused();
     await user.getByLabel('プロジェクトID').fill(project);
     await user.getByLabel('利用者ID').fill('alice');
-    await user.getByLabel('パスワード', { exact: true }).fill('wrong');
-    await user.getByRole('button', { name: 'ログイン', exact: true }).click();
+    const loginPassword = user.getByLabel('パスワード', { exact: true });
+    await loginPassword.fill('wrong');
+    await pressKey(loginPassword, 'Enter');
     await expect(user.getByRole('alert')).toContainText('IDまたはパスワード');
+    await expect(loginPassword).toBeFocused();
+    await expect(loginPassword).toHaveAccessibleDescription(/IDまたはパスワード/);
+    await expect(user.getByLabel('利用者ID')).toHaveValue('alice');
     await user.getByLabel('パスワード', { exact: true }).fill('first password');
     await user.getByRole('button', { name: 'ログイン', exact: true }).click();
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
@@ -85,6 +90,7 @@ test('project user can authenticate, run granted menus and change password witho
     await form.getByLabel('新しいパスワード（確認）').fill('second password');
     await form.getByRole('button', { name: 'パスワードを変更' }).click();
     await expect(settings.getByRole('alert')).toContainText('IDまたはパスワード');
+    await expect(form.getByLabel('現在のパスワード')).toBeFocused();
     await expect(user.getByRole('heading', { name: '利用者: alice' })).toBeVisible();
     await form.getByLabel('現在のパスワード').fill('first password');
     await form.getByLabel('新しいパスワード', { exact: true }).fill('1234');

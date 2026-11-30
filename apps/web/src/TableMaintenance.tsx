@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type {
   MaintenanceBrowse,
   MaintenanceCommand,
@@ -9,6 +9,7 @@ import type {
 import { api, errorMessage, readResponse } from './api';
 import { downloadRuntimeFile } from './runtime-download';
 import { trackedFetch } from './activity';
+import { LiveStatus, ScrollRegion } from './components';
 
 const routes = api.api.projects[':id'].maintenance;
 const listTables = (id: string) => routes.tables.$get({ param: { id } }).then(readResponse);
@@ -34,6 +35,7 @@ export function TableMaintenance({ project, disabled }: { project: string; disab
   const [error, setError] = useState('');
   const [tables, setTables] = useState<Tables>();
   const [selected, setSelected] = useState('');
+  const panelId = useId();
   async function load() {
     setOpen(true);
     setPending(true);
@@ -53,13 +55,21 @@ export function TableMaintenance({ project, disabled }: { project: string; disab
     <section aria-label="テーブルデータ保守">
       <button
         className="button secondary"
-        disabled={disabled || pending}
-        onClick={() => (open ? setOpen(false) : void load())}
+        disabled={disabled}
+        aria-disabled={pending || undefined}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          if (pending) return;
+          if (open) setOpen(false);
+          else void load();
+        }}
       >
         テーブルデータ保守{open ? 'を閉じる（未確定の入力を破棄）' : 'を開く'}
       </button>
+      <LiveStatus message={pending ? '保守データを処理しています…' : ''} />
       {open && (
-        <fieldset disabled={disabled || pending}>
+        <fieldset id={panelId} disabled={disabled || pending}>
           <legend>適用済みテーブルのデータ保守</legend>
           <p>
             適用済みの主DBを直接更新します。業務ルールや設計上の関連検査は実行されません。設計の保存・取消とは独立しています。
@@ -85,6 +95,7 @@ export function TableMaintenance({ project, disabled }: { project: string; disab
                 <MaintenanceRows
                   key={selected}
                   project={project}
+                  pending={pending}
                   setPending={setPending}
                   target={{
                     document: tables.document,
@@ -107,10 +118,12 @@ type Draft = { operation: 'create' | 'update' | 'delete'; row?: Row; values: Rec
 function MaintenanceRows({
   project,
   target,
+  pending,
   setPending,
 }: {
   project: string;
   target: MaintenanceTarget;
+  pending: boolean;
   setPending: (pending: boolean) => void;
 }) {
   const [data, setData] = useState<Browse>();
@@ -139,6 +152,39 @@ function MaintenanceRows({
   const [compact, setCompact] = useState(false);
   const [ids, setIds] = useState(false);
   const [history, setHistory] = useState(false);
+  const browseButton = useRef<HTMLButtonElement>(null);
+  const draftPanel = useRef<HTMLFieldSetElement>(null);
+  const compactPanel = useRef<HTMLParagraphElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const pendingFocus = useRef<'draft' | 'compact' | 'return' | 'browse' | undefined>(undefined);
+  const requestOpener = useRef<HTMLElement>(null);
+  const planButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (pending) return;
+    const target = pendingFocus.current;
+    const request = requestOpener.current;
+    pendingFocus.current = undefined;
+    requestOpener.current = null;
+    if (target === 'draft') draftPanel.current?.focus();
+    else if (target === 'compact') compactPanel.current?.focus();
+    else if (target === 'return') opener.current?.focus();
+    else if (
+      window.document.activeElement === window.document.body ||
+      window.document.activeElement === request
+    ) {
+      if (
+        target === 'browse' ||
+        (request && (!request.isConnected || request.matches(':disabled')))
+      )
+        browseButton.current?.focus();
+      else request?.focus();
+    }
+  }, [pending, draft, compact]);
+  function moveTo(target: 'draft' | 'compact') {
+    const active = window.document.activeElement;
+    opener.current = active instanceof HTMLElement ? active : null;
+    pendingFocus.current = target;
+  }
   const query: Query = {
     whereText,
     filter: filterField ? [{ field: filterField, value: filterNull ? null : filterValue }] : [],
@@ -146,6 +192,8 @@ function MaintenanceRows({
     order: sortField && !orderText.trim() ? [{ field: sortField, direction }] : [],
   };
   async function run(work: () => Promise<void>) {
+    const active = window.document.activeElement;
+    requestOpener.current = active instanceof HTMLElement ? active : null;
     setPending(true);
     setError('');
     setNotice('');
@@ -169,6 +217,7 @@ function MaintenanceRows({
     const result = await routes.commit
       .$post({ param: { id: project }, json: input })
       .then(readResponse);
+    pendingFocus.current = 'browse';
     setDraft(undefined);
     setCompact(false);
     setPlan(undefined);
@@ -208,6 +257,7 @@ function MaintenanceRows({
   }
   const name = (field: Browse['fields'][number]) => (ids ? field.id : field.name || field.id);
   const openDraft = (operation: Draft['operation']) => {
+    moveTo('draft');
     setError('');
     setNotice('');
     setPlan(undefined);
@@ -300,7 +350,11 @@ function MaintenanceRows({
             </label>
           </>
         )}
-        <button className="button secondary" onClick={() => void run(() => browse(0, query))}>
+        <button
+          ref={browseButton}
+          className="button secondary"
+          onClick={() => void run(() => browse(0, query))}
+        >
           保守データを一覧
         </button>
         {data && (
@@ -327,6 +381,7 @@ function MaintenanceRows({
                       undefined,
                       trackedFetch,
                     );
+                    setNotice('保守データのダウンロードを開始しました。');
                   })
                 }
               >
@@ -334,7 +389,7 @@ function MaintenanceRows({
               </button>
             ))}
             {data.omitted.length > 0 && <p>非表示（仮想・バイナリ）: {data.omitted.join(', ')}</p>}
-            <div style={{ overflowX: 'auto' }}>
+            <ScrollRegion label="保守データ一覧をスクロール">
               <table aria-label="保守データ一覧">
                 <thead>
                   <tr>
@@ -399,8 +454,14 @@ function MaintenanceRows({
                   ))}
                 </tbody>
               </table>
-            </div>
-            {!data.rows.length && <p>該当する行がありません。</p>}
+            </ScrollRegion>
+            <LiveStatus
+              message={
+                data.rows.length
+                  ? `${offset + 1}～${offset + data.rows.length} 行を表示しています。`
+                  : '該当する行がありません。'
+              }
+            />
             <button
               className="button secondary"
               disabled={offset === 0}
@@ -436,7 +497,7 @@ function MaintenanceRows({
         )}
       </fieldset>
       {draft && data && (
-        <fieldset>
+        <fieldset ref={draftPanel} tabIndex={-1}>
           <legend>{draft.operation === 'create' ? '新しい行' : showKey(draft.row!.key)}</legend>
           {draft.operation === 'delete' ? (
             <p>この行を削除します。コミット前はデータは変更されません。</p>
@@ -490,6 +551,7 @@ function MaintenanceRows({
           <button
             className="button secondary"
             onClick={() => {
+              pendingFocus.current = 'return';
               setDraft(undefined);
               setError('');
             }}
@@ -570,31 +632,33 @@ function MaintenanceRows({
               </label>
             </>
           )}
-          <button className="button secondary" onClick={() => void run(inspect)}>
+          <button ref={planButton} className="button secondary" onClick={() => void run(inspect)}>
             選択範囲を確認
           </button>
           {plan && (
             <>
-              <table aria-label="選択範囲の確認">
-                <thead>
-                  <tr>
-                    <th>行番号</th>
-                    <th>現在のキー</th>
-                    <th>提案キー</th>
-                    <th>競合</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {previewKeys.map((entry) => (
-                    <tr key={entry.position}>
-                      <td>{entry.position}</td>
-                      <td>{showKey(entry.before)}</td>
-                      <td>{showKey(entry.after)}</td>
-                      <td>{entry.conflict ? '既存キーと競合' : '—'}</td>
+              <ScrollRegion label="選択範囲の表をスクロール">
+                <table aria-label="選択範囲の確認">
+                  <thead>
+                    <tr>
+                      <th>行番号</th>
+                      <th>現在のキー</th>
+                      <th>提案キー</th>
+                      <th>競合</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {previewKeys.map((entry) => (
+                      <tr key={entry.position}>
+                        <td>{entry.position}</td>
+                        <td>{showKey(entry.before)}</td>
+                        <td>{showKey(entry.after)}</td>
+                        <td>{entry.conflict ? '既存キーと競合' : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollRegion>
               {plan.input.numbering ? (
                 <button
                   className="button primary"
@@ -621,7 +685,13 @@ function MaintenanceRows({
                   確認した並べ替えで一覧
                 </button>
               )}
-              <button className="button secondary" onClick={() => setPlan(undefined)}>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setPlan(undefined);
+                  planButton.current?.focus();
+                }}
+              >
                 範囲確認を取消
               </button>
             </>
@@ -634,6 +704,7 @@ function MaintenanceRows({
             className="button secondary"
             disabled={!!draft || compact}
             onClick={() => {
+              moveTo('compact');
               setCompact(true);
               setPlan(undefined);
             }}
@@ -641,7 +712,7 @@ function MaintenanceRows({
             圧縮を確認
           </button>
           {compact && (
-            <p>
+            <p ref={compactPanel} tabIndex={-1}>
               SQLiteでは選択表だけでなく主DB全体を圧縮します（32MiBまで）。論理データは変更しません。{' '}
               <button
                 className="button primary"
@@ -651,12 +722,22 @@ function MaintenanceRows({
               >
                 主DBを圧縮
               </button>
-              <button className="button secondary" onClick={() => setCompact(false)}>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  pendingFocus.current = 'return';
+                  setCompact(false);
+                }}
+              >
                 圧縮を取消
               </button>
             </p>
           )}
-          <button className="button secondary" onClick={() => setHistory(!history)}>
+          <button
+            className="button secondary"
+            aria-expanded={history}
+            onClick={() => setHistory(!history)}
+          >
             保守操作ログ{history ? 'を閉じる' : 'を表示'}
           </button>
           {history && (

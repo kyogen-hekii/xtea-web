@@ -6,7 +6,7 @@ import {
   type SqlCompatibilityContext,
 } from '@xtea/model';
 import { api, errorMessage, readResponse } from './api';
-import { Modal, Notice } from './components';
+import { LiveStatus, Modal, Notice } from './components';
 
 const application = api.api.projects[':id'].application;
 // Infer the wire shape from the project-owned route, not from native SQL strings.
@@ -60,6 +60,24 @@ export function EditorSchemaComparison({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const confirmationOpener = useRef<HTMLElement>(null);
+  const [returning, setReturning] = useState(false);
+  useLayoutEffect(() => {
+    if (returning) {
+      setReturning(false);
+      confirmationOpener.current?.focus();
+    }
+  }, [returning]);
+  function preview(work: () => Promise<void>) {
+    const active = window.document.activeElement;
+    confirmationOpener.current = active instanceof HTMLElement ? active : null;
+    request(work);
+  }
+  function cancelPreview() {
+    setCreation(undefined);
+    setArchive(undefined);
+    setReturning(true);
+  }
   const stale =
     !!snapshot &&
     (snapshot.revision !== revision || snapshot.document !== document || dirty || disabled);
@@ -79,6 +97,7 @@ export function EditorSchemaComparison({
       .finally(() => setBusy(false));
   }
   function start() {
+    if (busy || disabled || dirty) return;
     setOpened(true);
     setArchive(undefined);
     setCreation(undefined);
@@ -218,22 +237,41 @@ export function EditorSchemaComparison({
       <button
         type="button"
         className="text-button"
-        disabled={disabled || dirty || busy}
+        disabled={disabled || dirty}
+        aria-disabled={busy || undefined}
         title="保存版とプロジェクトのSQLiteを比較します"
         onClick={start}
       >
         DB構造を照合
       </button>
       {opened && (
-        <Modal title="保存版とSQLiteの照合" busy={busy} onClose={() => setOpened(false)}>
+        <Modal
+          title="保存版とSQLiteの照合"
+          busy={busy}
+          onClose={() => setOpened(false)}
+          onEscape={archive || creation ? cancelPreview : undefined}
+        >
           <p>
             保存版 {revision}{' '}
             を読み取り専用で照合します。補完は下書きのみです。実行に適用する前に変更計画を確認してください。
           </p>
           {stale && <Notice>定義が変更されました。閉じて再照合してください。</Notice>}
           {error && <Notice>{error}</Notice>}
-          {message && <p role="status">{message}</p>}
-          {busy && <p>DBを確認しています…</p>}
+          {message && !busy && <p role="status">{message}</p>}
+          <LiveStatus
+            message={
+              busy
+                ? 'DBを確認しています…'
+                : data && !message
+                  ? `照合結果: ${data.tables.length} 表。`
+                  : ''
+            }
+          />
+          {!creation && !archive && (
+            <p tabIndex={-1} data-modal-initial-focus>
+              照合結果{data ? `（${data.tables.length} 表）` : ''}
+            </p>
+          )}
           {data?.tables.map((table, index) => (
             <details key={index} open={table.differences.length > 0 || !!table.error}>
               <summary>
@@ -321,7 +359,7 @@ export function EditorSchemaComparison({
                   type="button"
                   className="text-button"
                   disabled={stale || busy || !!creation || !!archive}
-                  onClick={() => request(() => requestCreation(table.table))}
+                  onClick={() => preview(() => requestCreation(table.table))}
                 >
                   モジュール単独作成を確認: {table.table}
                 </button>
@@ -331,7 +369,7 @@ export function EditorSchemaComparison({
                   type="button"
                   className="text-button"
                   disabled={stale || busy || !!archive || !!creation}
-                  onClick={() => request(() => requestArchive(table.table))}
+                  onClick={() => preview(() => requestArchive(table.table))}
                 >
                   モジュール除去を確認: {table.table}
                 </button>
@@ -339,7 +377,7 @@ export function EditorSchemaComparison({
             </details>
           ))}
           {creation && (
-            <section aria-label="モジュール作成の差分">
+            <section aria-label="モジュール作成の差分" tabIndex={-1} data-modal-initial-focus>
               <p>
                 {creation.table} の物理表 {creation.physical}{' '}
                 を単独作成します。他の割当と有効版は変更しません。
@@ -353,7 +391,7 @@ export function EditorSchemaComparison({
                 type="button"
                 className="button secondary"
                 disabled={busy}
-                onClick={() => setCreation(undefined)}
+                onClick={cancelPreview}
               >
                 作成を取消
               </button>
@@ -368,7 +406,7 @@ export function EditorSchemaComparison({
             </section>
           )}
           {archive && (
-            <section aria-label="モジュール除去の差分">
+            <section aria-label="モジュール除去の差分" tabIndex={-1} data-modal-initial-focus>
               <p>
                 {archive.table} の割当だけを除去します。定義、物理表 {archive.physical}
                 、制約・関連オブジェクトと全データは残します。先に復旧用バックアップを作成します。
@@ -388,7 +426,7 @@ export function EditorSchemaComparison({
                 type="button"
                 className="button secondary"
                 disabled={busy}
-                onClick={() => setArchive(undefined)}
+                onClick={cancelPreview}
               >
                 除去を取消
               </button>

@@ -47,10 +47,34 @@ test('slide layout reserves tallest sample across frames and moves only lower or
   expect(JSON.stringify(diagram)).toBe(snapshot);
 });
 
-function Player() {
+function Player({ navigation = 0 }: { navigation?: number }) {
   const [frame, setFrame] = useState<number>();
-  return <ERSlideControls last={3} frame={frame} onFrame={setFrame} playable />;
+  return (
+    <ERSlideControls last={3} frame={frame} onFrame={setFrame} playable navigation={navigation} />
+  );
 }
+
+test('manual slide keys cancel pending auto-advance and boundary buttons keep focus', () => {
+  vi.useFakeTimers();
+  try {
+    const view = render(<Player />);
+    const play = screen.getByRole('button', { name: 'スライドを再生' });
+    const next = screen.getByRole('button', { name: '次のスライド' });
+    const frame = screen.getByLabelText('現在のERスライド');
+    fireEvent.click(play);
+    view.rerender(<Player navigation={1} />);
+    act(() => vi.advanceTimersByTime(2400));
+    expect(frame.textContent).toBe('0 / 3');
+    next.focus();
+    for (let n = 0; n < 4; n++) fireEvent.click(next);
+    expect(frame.textContent).toBe('3 / 3');
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect(window.document.activeElement).toBe(next);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
 
 test('play, step backward, stop, and unmount never leave a stale advance', () => {
   vi.useFakeTimers();

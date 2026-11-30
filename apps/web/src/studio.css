@@ -1,6 +1,13 @@
 .studio-page {
   max-width: 1800px;
 }
+.project-operations {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.project-operations input {
+  max-inline-size: 100%;
+}
 .project-users {
   margin-top: 28px;
   padding: 20px;

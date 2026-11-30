@@ -37,7 +37,7 @@ import {
   errorMessage,
   readResponse,
 } from './api';
-import { Modal, Notice } from './components';
+import { Modal, Notice, ScrollRegion } from './components';
 import { ScriptLauncher } from './ScriptLauncher';
 import { MetadataFilters } from './MetadataFilters';
 import { ExecutionReturnContext, useRuntimeDetachedAggregate } from './ExecutionReturnContext';
@@ -549,6 +549,7 @@ export function AggregateRowAdditions({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (busy || delivery || state.child) return;
                   setSelected([]);
                   void send({
                     action: 'list',
@@ -602,61 +603,68 @@ export function AggregateRowAdditions({
                     disabled={busy}
                   />
                 </label>
-                <button className="button secondary" disabled={busy}>
+                <button
+                  className="button secondary"
+                  disabled={!!delivery || !!state.child}
+                  aria-disabled={busy || undefined}
+                  data-modal-keep-focus
+                >
                   検索
                 </button>
               </form>
-              <p role="status">
+              <p role="status" aria-atomic="true">
                 {selected.length}行を選択・{state.candidates?.length ?? 0}
                 件の候補（一度に200行まで）
+                {!state.candidates?.length && '。条件に合う候補はありません。'}
               </p>
-              <div className="aggregate-candidates">
-                {state.candidates?.map((row) => {
-                  const key = JSON.stringify(row.key);
-                  return (
-                    <label key={key} className="aggregate-candidate">
-                      <input
-                        type="checkbox"
-                        aria-label={'候補 ' + Object.values(row.key).join(' / ')}
-                        checked={selected.includes(key)}
-                        disabled={busy}
-                        onChange={(event) =>
-                          setSelected((previous) =>
-                            event.target.checked
-                              ? [...previous, key]
-                              : previous.filter((item) => item !== key),
-                          )
-                        }
-                      />
-                      <span
-                        className="aggregate-candidate-values"
-                        style={{
-                          gridTemplateColumns: grid.tracks,
-                          gridTemplateRows: `repeat(${grid.rows}, minmax(2.5rem, auto))`,
-                        }}
-                      >
-                        {columns.map((column, index) => (
-                          <span
-                            key={column.source}
-                            data-candidate-source={column.source}
-                            style={grid.cells[index]}
-                          >
-                            <strong>
-                              {screenItemLayout(document, list!.table, column, 'columns').caption}
-                            </strong>
-                            <span>
-                              {row.displayValues?.[column.source] ??
-                                row.values[column.source] ??
-                                '（空値）'}
+              {!!state.candidates?.length && (
+                <ScrollRegion className="aggregate-candidates" label="行追加候補をスクロール">
+                  {state.candidates?.map((row) => {
+                    const key = JSON.stringify(row.key);
+                    return (
+                      <label key={key} className="aggregate-candidate">
+                        <input
+                          type="checkbox"
+                          aria-label={'候補 ' + Object.values(row.key).join(' / ')}
+                          checked={selected.includes(key)}
+                          disabled={busy || !!delivery || !!state.child}
+                          onChange={(event) =>
+                            setSelected((previous) =>
+                              event.target.checked
+                                ? [...previous, key]
+                                : previous.filter((item) => item !== key),
+                            )
+                          }
+                        />
+                        <span
+                          className="aggregate-candidate-values"
+                          style={{
+                            gridTemplateColumns: grid.tracks,
+                            gridTemplateRows: `repeat(${grid.rows}, minmax(2.5rem, auto))`,
+                          }}
+                        >
+                          {columns.map((column, index) => (
+                            <span
+                              key={column.source}
+                              data-candidate-source={column.source}
+                              style={grid.cells[index]}
+                            >
+                              <strong>
+                                {screenItemLayout(document, list!.table, column, 'columns').caption}
+                              </strong>
+                              <span>
+                                {row.displayValues?.[column.source] ??
+                                  row.values[column.source] ??
+                                  '（空値）'}
+                              </span>
                             </span>
-                          </span>
-                        ))}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              {!state.candidates?.length && <p>条件に合う候補はありません。</p>}
+                          ))}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </ScrollRegion>
+              )}
               <div className="aggregate-actions">
                 {candidateControls.buttons.map((button) => (
                   <span key={button.id}>

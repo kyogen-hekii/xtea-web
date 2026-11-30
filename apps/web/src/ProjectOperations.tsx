@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ActivityOutcome, OperationalHistory, OperationalPolicy } from '@xtea/model';
 import { trackedFetch } from './activity';
 import { errorMessage } from './api';
-import { Notice } from './components';
+import { LiveStatus, Notice, ScrollRegion } from './components';
 import { downloadRuntimeFile } from './runtime-download';
 type LegacyHistory = {
   tables: {
@@ -33,16 +33,33 @@ export function ProjectOperations({ id }: { id: string }) {
   const path = '/api/projects/' + encodeURIComponent(id) + '/operation-history';
   const [history, setHistory] = useState<OperationalHistory>();
   const [legacy, setLegacy] = useState<LegacyHistory>();
-  const [legacyLabel, setLegacyLabel] = useState('');
   const [archive, setArchive] = useState<{
     revision: number;
     name: string;
     function?: { id: string; name: string; type: string; table: string };
   }>();
   const [focus, setFocus] = useState<string>();
+  const filteredButton = useRef<HTMLButtonElement>(null);
+  const latestButton = useRef<HTMLButtonElement>(null);
+  const olderButton = useRef<HTMLButtonElement>(null);
+  const returnSegment = useRef<string | undefined>(undefined);
+  const detailsBySegment = useRef(new Map<string, HTMLDetailsElement>());
+  useLayoutEffect(() => {
+    if (focus) filteredButton.current?.focus();
+    else if (returnSegment.current) {
+      const detail = detailsBySegment.current.get(returnSegment.current);
+      if (detail) {
+        detail.open = true;
+        detail.querySelector('summary')?.focus();
+      } else latestButton.current?.focus();
+      returnSegment.current = undefined;
+    }
+  }, [focus]);
   async function loadArchive(document: string, revision: number, functionId: string) {
+    if (busy) return;
     setBusy(true);
     setError('');
+    setAnnouncement('');
     setArchive(undefined);
     try {
       const response = await trackedFetch(
@@ -55,6 +72,7 @@ export function ProjectOperations({ id }: { id: string }) {
         name: data.name,
         function: data.functions.find((fn: { id: string }) => fn.id === functionId),
       });
+      setAnnouncement(`${data.name} — 定義版 ${data.revision} を読み込みました。`);
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -62,8 +80,10 @@ export function ProjectOperations({ id }: { id: string }) {
     }
   }
   async function loadLegacy(mode: 'live' | 'migrate' | 'managed' = 'live') {
+    if (busy) return;
     setBusy(true);
     setError('');
+    setAnnouncement('');
     try {
       const response = await trackedFetch(path + '/legacy' + (mode === 'live' ? '' : '/managed'), {
         method: mode === 'migrate' ? 'POST' : 'GET',
@@ -71,12 +91,10 @@ export function ProjectOperations({ id }: { id: string }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '旧制御表を読み取れませんでした。');
       setLegacy(data ?? undefined);
-      setLegacyLabel(
-        mode === 'live'
-          ? ''
-          : data
-            ? `移行済み履歴（定義版 ${data.revision}）`
-            : '移行済み履歴はありません。',
+      setAnnouncement(
+        data
+          ? `${mode === 'live' ? '旧制御表の履歴' : `移行済み履歴（定義版 ${data.revision}）`}: ${data.tables.length} 表を表示しています。`
+          : '移行済み履歴はありません。',
       );
     } catch (error) {
       setError(errorMessage(error));
@@ -87,10 +105,12 @@ export function ProjectOperations({ id }: { id: string }) {
   const [policy, setPolicy] = useState<OperationalPolicy>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [announcement, setAnnouncement] = useState('');
   const [error, setError] = useState('');
   async function load(before?: string) {
     setBusy(true);
     setError('');
+    setAnnouncement('');
     try {
       const response = await trackedFetch(
         path + (before ? '?before=' + encodeURIComponent(before) : ''),
@@ -100,6 +120,11 @@ export function ProjectOperations({ id }: { id: string }) {
       const next = result as OperationalHistory;
       setHistory(next);
       setPolicy(next.policy);
+      setAnnouncement(
+        `${before ? '過去' : '最新'}の実行履歴: ${next.entries.length} 件を表示しています。`,
+      );
+      if (before && !next.next && window.document.activeElement === olderButton.current)
+        latestButton.current?.focus();
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -111,6 +136,7 @@ export function ProjectOperations({ id }: { id: string }) {
     setBusy(true);
     setMessage('');
     setError('');
+    setAnnouncement('');
     try {
       const response = await trackedFetch(path + '/retention', {
         method: 'PUT',
@@ -128,9 +154,10 @@ export function ProjectOperations({ id }: { id: string }) {
     }
   }
   return (
-    <section aria-label="実行履歴と保持設定">
+    <section className="project-operations" aria-label="実行履歴と保持設定">
       <h2>実行履歴と保持設定</h2>
       {error && <Notice>{error}</Notice>}
+      <LiveStatus message={busy ? '実行履歴と保持設定を処理しています…' : announcement} />
       {archive && (
         <section aria-label="履歴の定義">
           <h3>
@@ -148,10 +175,13 @@ export function ProjectOperations({ id }: { id: string }) {
         </section>
       )}
       <button
+        ref={latestButton}
         type="button"
         className="button secondary"
-        disabled={busy}
-        onClick={() => void load()}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) void load();
+        }}
       >
         {history ? '最新の実行履歴を表示' : '実行履歴を表示'}
       </button>
@@ -182,7 +212,12 @@ export function ProjectOperations({ id }: { id: string }) {
             </ul>
           )}
           {focus && (
-            <button type="button" className="button secondary" onClick={() => setFocus(undefined)}>
+            <button
+              ref={filteredButton}
+              type="button"
+              className="button secondary"
+              onClick={() => setFocus(undefined)}
+            >
               このページの全履歴を表示
             </button>
           )}
@@ -192,7 +227,12 @@ export function ProjectOperations({ id }: { id: string }) {
               .filter(({ record }) => !focus || record.executionId === focus)
               .map(({ segment, record }) => (
                 <li key={segment}>
-                  <details>
+                  <details
+                    ref={(element) => {
+                      if (element) detailsBySegment.current.set(segment, element);
+                      else detailsBySegment.current.delete(segment);
+                    }}
+                  >
                     <summary>
                       {record.sessionEvent
                         ? `Session ${record.sessionEvent}`
@@ -215,7 +255,7 @@ export function ProjectOperations({ id }: { id: string }) {
                           <button
                             type="button"
                             className="button secondary"
-                            disabled={busy}
+                            aria-disabled={busy || undefined}
                             onClick={() =>
                               void loadArchive(
                                 record.documentId,
@@ -249,7 +289,10 @@ export function ProjectOperations({ id }: { id: string }) {
                         <button
                           type="button"
                           className="button secondary"
-                          onClick={() => setFocus(record.executionId)}
+                          onClick={() => {
+                            returnSegment.current = segment;
+                            setFocus(record.executionId);
+                          }}
                         >
                           この実行の呼出経路を表示
                         </button>
@@ -270,10 +313,13 @@ export function ProjectOperations({ id }: { id: string }) {
           </ul>
           {history.next && (
             <button
+              ref={olderButton}
               type="button"
               className="button secondary"
-              disabled={busy}
-              onClick={() => void load(history.next)}
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) void load(history.next);
+              }}
             >
               過去の実行履歴
             </button>
@@ -283,15 +329,17 @@ export function ProjectOperations({ id }: { id: string }) {
       <button
         type="button"
         className="button secondary"
-        disabled={busy}
-        onClick={() => void loadLegacy()}
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (!busy) void loadLegacy();
+        }}
       >
         旧制御表の履歴を表示
       </button>
       <button
         type="button"
         className="button secondary"
-        disabled={busy}
+        aria-disabled={busy || undefined}
         onClick={() => void loadLegacy('migrate')}
       >
         旧履歴を管理領域へ移行
@@ -299,36 +347,39 @@ export function ProjectOperations({ id }: { id: string }) {
       <button
         type="button"
         className="button secondary"
-        disabled={busy}
+        aria-disabled={busy || undefined}
         onClick={() => void loadLegacy('managed')}
       >
         移行済み履歴を表示
       </button>
-      {legacyLabel && <p role="status">{legacyLabel}</p>}
       {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
       {legacy?.tables.map(({ role, table, columns, rows, more }) => (
         <details key={role}>
           <summary>
             {role}: {table}
           </summary>
-          <table>
-            <thead>
-              <tr>
-                {columns.map((column) => (
-                  <th key={column}>{column}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
+          <ScrollRegion label={`${role}: ${table} の履歴をスクロール`}>
+            <table aria-label={`${role}: ${table} の履歴`}>
+              <thead>
+                <tr>
                   {columns.map((column) => (
-                    <td key={column}>{row[column] ?? '—'}</td>
+                    <th scope="col" key={column}>
+                      {column}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={index}>
+                    {columns.map((column) => (
+                      <td key={column}>{row[column] ?? '—'}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollRegion>
           {more && <p>最新の100件のみ表示しています。</p>}
         </details>
       ))}
@@ -336,7 +387,7 @@ export function ProjectOperations({ id }: { id: string }) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void save();
+            if (!busy) void save();
           }}
         >
           <h3>保持設定</h3>
@@ -360,7 +411,7 @@ export function ProjectOperations({ id }: { id: string }) {
               />
             </label>
           ))}
-          <button className="button secondary" disabled={busy}>
+          <button className="button secondary" aria-disabled={busy || undefined}>
             保持設定を保存
           </button>
           {message && <p role="status">{message}</p>}

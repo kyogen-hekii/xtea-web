@@ -1,6 +1,6 @@
 import { expect, test } from './support/owner-test';
 import { newFunction, newTable, systemFields } from '@xtea/model';
-import { chooseFiles, reloadSettled, settled } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled } from './support/settle';
 
 test('system settings and subsystem structure survive save/reload; rejected changes remain drafts', async ({
   page,
@@ -173,6 +173,15 @@ test('all original System settings, both scripts and child list CRUD roundtrip; 
   };
   for (const [key, text] of Object.entries(db))
     await inspector.getByLabel(`subDBs READ ${key}`).fill(text);
+  const visibility = inspector.getByRole('button', { name: 'READ のパスワードの表示' });
+  const credential = inspector.getByLabel('subDBs READ Password');
+  await expect(credential).toHaveAttribute('type', 'password');
+  await pressKey(visibility, 'Space');
+  await expect(visibility).toHaveAttribute('aria-pressed', 'true');
+  await expect(credential).toHaveAttribute('type', 'text');
+  await pressKey(visibility, 'Space');
+  await expect(credential).toHaveAttribute('type', 'password');
+  await expect(visibility).toBeFocused();
   await inspector.getByText('印刷用フォント').click();
   page.once('dialog', (dialog) => dialog.accept('PDF'));
   await inspector

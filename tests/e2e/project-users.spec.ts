@@ -14,6 +14,9 @@ test('owner can suspend and resume project user login from the administration pa
   const policy = users.getByRole('region', { name: '利用者ログイン制御' });
   await policy.getByRole('button', { name: '利用者ログインを停止', exact: true }).click();
   await expect(policy).toContainText('状態: 停止中');
+  await expect(
+    policy.getByRole('button', { name: '利用者ログインの停止を解除', exact: true }),
+  ).toBeFocused();
   await reloadSettled(page);
   await users.getByRole('button', { name: '利用者を管理' }).click();
   await expect(policy).toContainText('状態: 停止中');

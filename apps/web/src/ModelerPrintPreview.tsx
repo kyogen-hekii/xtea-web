@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Modal } from './components';
+import { LiveStatus, Modal, ScrollRegion } from './components';
 import { errorMessage } from './api';
 import {
   captionHeight,
@@ -28,6 +28,7 @@ export function ModelerPrintPreview({
   const [printing, setPrinting] = useState(false);
   const contents = useRef<HTMLDivElement>(null);
   const activeFrame = useRef<HTMLIFrameElement>(null);
+  const printButton = useRef<HTMLButtonElement>(null);
   useEffect(
     () => () => {
       activeFrame.current?.remove();
@@ -49,14 +50,18 @@ export function ModelerPrintPreview({
     setError('');
     const frame = document.createElement('iframe');
     frame.title = '印刷用ページ';
+    frame.tabIndex = -1;
+    frame.setAttribute('aria-hidden', 'true');
     frame.className = 'modeler-print-frame';
     document.body.append(frame);
     activeFrame.current = frame;
     const remove = () => {
       if (activeFrame.current !== frame) return;
+      const active = document.activeElement;
       frame.remove();
       activeFrame.current = null;
       setPrinting(false);
+      if (active === frame || active === document.body) printButton.current?.focus();
     };
     try {
       const target = frame.contentDocument;
@@ -146,50 +151,55 @@ export function ModelerPrintPreview({
           </label>
           <button
             className="button primary"
-            disabled={!layout || printing}
+            ref={printButton}
+            disabled={!layout}
+            aria-disabled={printing || undefined}
             onClick={() => void print()}
           >
             プレビューを印刷
           </button>
         </div>
+        <LiveStatus message={printing ? '印刷ページを準備しています…' : ''} />
         {(invalid || error) && <p role="alert">{invalid || error}</p>}
         {layout && (
           <>
             <p role="status">
               {scene.title} · {layout.tiles.length} ページ
             </p>
-            <div className="modeler-print-view" ref={contents} aria-label="印刷ページ" tabIndex={0}>
-              <svg width={0} height={0} style={{ position: 'absolute' }} aria-hidden="true">
-                <defs>
-                  <g id={id}>{scene.drawing}</g>
-                </defs>
-              </svg>
-              {layout.tiles.map((tile, i) => (
-                <section
-                  className="modeler-print-page"
-                  key={i}
-                  style={{ width: layout.width }}
-                  aria-label={`${i + 1} ページ目`}
-                >
-                  <header className="modeler-print-caption" style={{ height: captionHeight }}>
-                    <span>{scene.title}</span>
-                    <span>
-                      {i + 1} / {layout.tiles.length}
-                    </span>
-                  </header>
-                  <svg
-                    width={layout.width}
-                    height={Math.floor(layout.height) - 1}
-                    viewBox={`${tile.x} ${tile.y} ${tile.width} ${tile.height}`}
-                    preserveAspectRatio="none"
-                    aria-label={`${scene.title}: ${i + 1}`}
-                    role="img"
+            <ScrollRegion className="modeler-print-view" label="印刷ページ">
+              <div ref={contents}>
+                <svg width={0} height={0} style={{ position: 'absolute' }} aria-hidden="true">
+                  <defs>
+                    <g id={id}>{scene.drawing}</g>
+                  </defs>
+                </svg>
+                {layout.tiles.map((tile, i) => (
+                  <section
+                    className="modeler-print-page"
+                    key={i}
+                    style={{ width: layout.width }}
+                    aria-label={`${i + 1} ページ目`}
                   >
-                    <use href={`#${id}`} />
-                  </svg>
-                </section>
-              ))}
-            </div>
+                    <header className="modeler-print-caption" style={{ height: captionHeight }}>
+                      <span>{scene.title}</span>
+                      <span>
+                        {i + 1} / {layout.tiles.length}
+                      </span>
+                    </header>
+                    <svg
+                      width={layout.width}
+                      height={Math.floor(layout.height) - 1}
+                      viewBox={`${tile.x} ${tile.y} ${tile.width} ${tile.height}`}
+                      preserveAspectRatio="none"
+                      aria-label={`${scene.title}: ${i + 1}`}
+                      role="img"
+                    >
+                      <use href={`#${id}`} />
+                    </svg>
+                  </section>
+                ))}
+              </div>
+            </ScrollRegion>
           </>
         )}
       </div>

@@ -118,6 +118,8 @@ test('publishes the saved model and follows role, task and screen links', async 
     await expect(page.getByText('設計を保存しました')).toBeVisible();
   }
   await publish.click();
+  await expect(page.getByText('マニュアルを公開しました（別タブで開きます）。')).toBeVisible();
+  await expect(publish).toBeFocused();
   const file = page.waitForEvent('download');
   await page.getByRole('link', { name: 'マニュアルHTMLを保存' }).click();
   expect((await file).suggestedFilename()).toBe('index.html');
@@ -125,8 +127,11 @@ test('publishes the saved model and follows role, task and screen links', async 
   const popup = page.waitForEvent('popup');
   await link.click();
   const manual = await popup;
-  await manual.getByRole('link', { name: 'Technician' }).click();
+  await manual.setViewportSize({ width: 390, height: 820 });
+  // raw-keys: static manual has no app activity tracker; the popup link is the readiness boundary.
+  await manual.getByRole('link', { name: 'Technician' }).press('Enter');
   await expect(manual).toHaveURL(/#role-0$/);
+  await expect(manual.getByRole('region', { name: 'Technician' })).toBeFocused();
   await manual.getByRole('link', { name: 'Stock check' }).click();
   await expect(manual).toHaveURL(/#task-0-0$/);
   await manual.getByRole('link', { name: '手順 1: Count parts' }).click();
@@ -136,6 +141,11 @@ test('publishes the saved model and follows role, task and screen links', async 
   await manual.getByRole('link', { name: 'Parts screen' }).click();
   await expect(manual).toHaveURL(/#screen-0$/);
   await expect(manual.getByRole('img', { name: 'Parts screen' })).toBeVisible();
+  const screen = manual.getByRole('region', { name: 'Parts screen' });
+  await expect(screen).toBeFocused();
+  // raw-keys: static manual has no app activity tracker; the focused fragment is ready.
+  await screen.locator('summary', { hasText: '画面のテキスト' }).press('Enter');
+  await expect(screen.getByText('[ Count ]', { exact: true })).toBeVisible();
   await manual.getByRole('link', { name: 'Stock check — 1. Count parts' }).click();
   await expect(manual).toHaveURL(/#step-0-0-0$/);
   const workspace = await (await page.request.get(`${base}/workspace`)).json();

@@ -1,7 +1,7 @@
 import { expect, test } from './support/runtime-test';
 import { executionFixture } from '../fixtures/execution';
 import { reportFixture } from '../fixtures/report-pdf';
-import { settled, reloadSettled } from './support/settle';
+import { pressKey, settled, reloadSettled } from './support/settle';
 
 test('restores progress and lets the owner inspect the settled log and change retention', async ({
   page,
@@ -61,9 +61,14 @@ test('restores progress and lets the owner inspect the settled log and change re
   await settled(page);
   await expect(page.locator('progress')).toHaveCount(0);
   const panel = page.getByRole('region', { name: '実行履歴と保持設定' });
-  await panel.getByRole('button', { name: '実行履歴を表示', exact: true }).click();
+  const loadHistory = panel.getByRole('button', { name: '実行履歴を表示', exact: true });
+  await loadHistory.click();
+  await expect(panel.getByText(/最新の実行履歴: \d+ 件を表示/)).toBeVisible();
+  await expect(
+    panel.getByRole('button', { name: '最新の実行履歴を表示', exact: true }),
+  ).toBeFocused();
   const frame = panel.locator('details').filter({ hasText: '処理を記録しました' });
-  await frame.locator('summary').click();
+  await pressKey(frame.locator('summary'), 'Enter');
   await expect(frame.getByText('状態: 置換後', { exact: true })).toBeVisible();
   await expect(frame.getByText('置換前')).toHaveCount(0);
   await frame.getByRole('button', { name: 'この実行の定義版を確認' }).click();

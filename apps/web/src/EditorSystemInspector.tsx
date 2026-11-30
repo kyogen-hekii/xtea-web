@@ -291,7 +291,7 @@ export function EditorSystemInspector({
                           )
                         }
                       >
-                        {revealed.includes(key) ? '隠す' : '表示'}
+                        {revealed.includes(key) ? '隠す' : '表示'}: {labels[key] ?? key}
                       </button>
                     )}
                   </span>
@@ -339,9 +339,16 @@ export function EditorSystemInspector({
                 {kind === 'subDBs' && (
                   <button
                     type="button"
-                    onClick={() => setRevealed((list) => [...list, `${kind}:${child.id}`])}
+                    aria-label={`${child.attributes.ID || child.id} のパスワードの表示`}
+                    aria-pressed={revealed.includes(`${kind}:${child.id}`)}
+                    onClick={() => {
+                      const key = `${kind}:${child.id}`;
+                      setRevealed((list) =>
+                        list.includes(key) ? list.filter((item) => item !== key) : [...list, key],
+                      );
+                    }}
                   >
-                    パスワードを表示
+                    パスワードを{revealed.includes(`${kind}:${child.id}`) ? '隠す' : '表示'}
                   </button>
                 )}
                 <button

@@ -8,7 +8,8 @@
   font-size: 14px;
   --green: #146954;
   --border: #e3e8e6;
-  --muted: #6b7872;
+  --muted: #52645b;
+  --focus-ring: #146954;
 }
 * {
   box-sizing: border-box;
@@ -36,7 +37,7 @@ a {
 button {
   cursor: pointer;
 }
-button:disabled {
+button:is(:disabled, [aria-disabled='true']) {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -51,8 +52,18 @@ select {
   outline-offset: 3px;
 }
 :focus-visible {
-  outline: 3px solid #7cc4ad;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 3px;
+}
+.scroll-region {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.scroll-region :is(th, td) {
+  min-inline-size: 5ch;
+  max-inline-size: 32ch;
 }
 h1,
 h2,
@@ -138,7 +149,23 @@ svg {
 @media (max-width: 600px) {
   .runtime-account {
     flex-wrap: wrap;
+    align-items: flex-start;
     padding: 16px;
+  }
+  .runtime-account > div {
+    flex: 1 0 100%;
+  }
+  .runtime-account-settings {
+    flex: 1 1 12rem;
+    min-inline-size: 0;
+  }
+  .runtime-account-settings > summary {
+    white-space: normal;
+  }
+  .runtime-account-settings > .auth-panel {
+    position: static;
+    width: min(450px, 100%);
+    margin-block-start: 0.75rem;
   }
   .runtime-user-main {
     padding: 20px 16px;
@@ -831,7 +858,7 @@ code {
 .loading {
   padding: 50px 25px;
   text-align: center;
-  color: #8b9990;
+  color: var(--muted);
   font-size: 13px;
 }
 .modal {
@@ -843,6 +870,18 @@ code {
   overflow: auto;
   color: #344239;
   box-shadow: 0 20px 100px #132f3425;
+}
+.modal-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 0;
 }
 .modal::backdrop {
   background: #192c3040;
@@ -857,7 +896,7 @@ code {
 .icon-button {
   border: 0;
   background: #f4f6f4;
-  color: #91a096;
+  color: var(--muted);
   border-radius: 6px;
   display: grid;
   place-items: center;
@@ -867,7 +906,7 @@ code {
 .form-intro {
   font-size: 13px;
   line-height: 1.9;
-  color: #819086;
+  color: var(--muted);
   margin-top: 12px;
   margin-bottom: 25px;
 }
@@ -1158,7 +1197,7 @@ code {
     grid-template-columns: 1fr;
     gap: 20px;
   }
-  .modal {
+  .modal:not(.modal-fullscreen) {
     padding: 23px;
   }
   .page {

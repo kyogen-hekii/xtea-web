@@ -1,5 +1,6 @@
 import { expect, test } from './support/owner-test';
 import { executionFixture } from '../fixtures/execution';
+import { pressKey } from './support/settle';
 
 test('owner can explicitly publish and withdraw a noninteractive XF000', async ({ page }) => {
   const { definition, document, root } = executionFixture('WebService');
@@ -31,17 +32,25 @@ test('owner can explicitly publish and withdraw a noninteractive XF000', async (
     });
   expect((await call()).status()).toBe(404);
   await page.goto(`/#/projects/${id}/editor`);
-  await page.getByText('XF000 Webサービス公開（所有者のみ）', { exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 820 });
+  await pressKey(
+    page.locator('summary').filter({ hasText: 'XF000 Webサービス公開（所有者のみ）' }),
+    'Enter',
+  );
+  await expect(
+    page.getByText(/Webサービス公開設定を読み込みました。公開できる機能:/),
+  ).toBeVisible();
   const rootCheckbox = page.getByRole('checkbox', {
     name: `${root.name} (${root.id})`,
     exact: true,
   });
   await rootCheckbox.check();
   const save = page.getByRole('button', { name: 'Webサービス公開設定を保存', exact: true });
-  await save.click();
+  await pressKey(save, 'Enter');
   await expect(
     page.getByText('Webサービス公開設定を保存しました。', { exact: true }),
   ).toBeVisible();
+  await expect(save).toBeFocused();
   const response = await call();
   expect(response.status()).toBe(200);
   expect(await response.json()).toEqual({ RESULT: '応答' });

@@ -1214,7 +1214,7 @@ export function ScriptLauncher({
       {(liveProgress ?? state?.progress)?.map((item) => (
         <label key={item.frameId}>
           {item.text || item.functionId} ({item.value}/{item.max}){' '}
-          <progress max={item.max} value={item.value} />
+          <progress aria-label={item.text || item.functionId} max={item.max} value={item.value} />
         </label>
       ))}
       {!embedded && !state?.console && (
@@ -1239,7 +1239,7 @@ export function ScriptLauncher({
           )}
           {state?.status === 'cancelled' && <p role="status">処理を中止しました。</p>}
           {!!state?.logs.length && (
-            <div className="execution-log" role="log">
+            <div className="execution-log" role="log" aria-label="処理ログ">
               <ExecutionLog
                 lines={state.logs}
                 errorIndices={!state.pending && !state.error ? state.errorLogIndices : undefined}

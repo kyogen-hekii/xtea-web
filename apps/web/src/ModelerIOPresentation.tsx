@@ -182,6 +182,8 @@ function IOPresentation({
               <p role="alert">{mockupError}</p>
             ) : (
               <pre
+                role="region"
+                aria-label="入出力のレイアウト"
                 tabIndex={0}
                 style={{
                   overflow: 'auto',
