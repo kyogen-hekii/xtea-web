@@ -503,6 +503,7 @@ function ApplicationRunnerContent({
                   document={active.document}
                   fn={fn}
                   headerKey={active.execution.aggregateOwner.key}
+                  restoreChildId={active.execution.id}
                 />
               ) : startupFunctionId === fn.id ||
                 fn.type === 'XF000' ||

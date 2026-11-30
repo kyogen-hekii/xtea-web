@@ -146,6 +146,7 @@ import {
   projectInputSchema,
   definitionSchema,
   legacyBundleSchema,
+  recordValuesSchema,
   type Project,
   type ProjectInput,
   type Definition,
@@ -1166,6 +1167,8 @@ export class ProjectStore {
       execution: ScriptExecution | WorkspaceExecution;
       /** Immutable first delivery of a retained direct XF310 open attempt. */
       aggregateOpen?: Promise<ExecutionState>;
+      /** Original keys for keyed lookup before the first aggregate offer. */
+      aggregateOpenKeys?: RecordValues;
       finishedAt?: number;
       outputSeconds?: number;
       outputExpiresAt?: number;
@@ -2747,12 +2750,13 @@ export class ProjectStore {
     );
   }
   /** Return a caller-owned snapshot. Mutating it must not poison prepared runtime plans. */
-  activeApplication(id: string, client?: string) {
-    return structuredClone(this.runtimeState(id, client).state);
+  activeApplication(id: string, client?: string, restoreDetachedAggregate = false) {
+    return structuredClone(this.runtimeState(id, client, restoreDetachedAggregate).state);
   }
   private runtimeState(
     id: string,
     client?: string,
+    restoreDetachedAggregate = false,
   ): {
     state: {
       document: ModelDocument;
@@ -2771,25 +2775,39 @@ export class ProjectStore {
           entry.client === (client ?? this.localClient) &&
           ['running', 'waiting'].includes(entry.execution.state.status),
       );
-      if (running) {
-        const identity = this.authenticatedContext(id, client ?? this.localClient);
-        if (!isDeepStrictEqual(running.user, identity.user))
+      // The detached child can be terminal while the sync parent still holds
+      // the turn awaiting `/aggregate/add` finish. Project its pinned metadata
+      // without starting another Session/SQL turn or publishing it as a live run.
+      const terminal =
+        !running &&
+        restoreDetachedAggregate &&
+        client &&
+        this.workspaceAggregates.get(client + ':' + id)?.owner.additionPending()
+          ? this.terminalAggregateRestore(id, client)
+          : undefined;
+      const display = running ?? (terminal && this.executions.get(terminal.execution.id));
+      if (display) {
+        const owner = client ?? this.localClient;
+        this.assertNotLoggingOut(owner);
+        this.assertSessionNotEnding(id, owner);
+        const identity = this.authenticatedContext(id, owner);
+        if (!isDeepStrictEqual(display.user, identity.user))
           throw new StorageError('実行中の処理が見つかりません。', 404);
         // The launch snapshot predates child/explicit checkpoints. Expose only
         // the owner's published session, never the retained VM's pending effects.
-        const session = this.sessions.get((client ?? this.localClient) + ':' + id)!;
-        const preparation = this.preparationFor(id, running.active, identity);
+        const session = this.sessions.get(owner + ':' + id)!;
+        const preparation = this.preparationFor(id, display.active, identity);
         return {
           preparation,
           state: {
-            ...running.active,
+            ...display.active,
             preload: structuredClone(preparation.summary),
             session: {
               id: session.id,
               startedAt: session.startedAt,
               attributes: { ...session.attributes },
             },
-            execution: running.execution.snapshot(),
+            ...(running && { execution: running.execution.snapshot() }),
           },
         };
       }
@@ -3596,6 +3614,9 @@ export class ProjectStore {
         fingerprint,
         authorityRoot: functionId,
         aggregateOwned: false,
+        ...(retainedAggregate && {
+          aggregateOpenKeys: recordValuesSchema.safeParse(input.parameters).data,
+        }),
         active,
         design,
       };
@@ -4242,6 +4263,41 @@ export class ProjectStore {
     }
     return result;
   }
+  /** Flat-key recovery of an already admitted direct run. Never call launch
+   * or replay a guest rule; headerless legacy starts are a separate contract. */
+  lookupRetainedDirectAggregate(
+    id: string,
+    client: string,
+    fn: string,
+    key: RecordValues,
+    runId?: string,
+  ) {
+    for (const [candidateId, candidate] of this.executions) {
+      if (
+        candidate.project !== id ||
+        candidate.client !== client ||
+        candidate.finishedAt ||
+        !candidate.aggregateOpen ||
+        candidate.authorityRoot !== fn ||
+        (runId !== undefined && candidateId !== runId) ||
+        !(candidate.execution instanceof WorkspaceExecution)
+      )
+        continue;
+      const execution = this.execution(id, candidateId, client);
+      const dialog = execution.state.pending?.dialog;
+      const offeredKey =
+        dialog?.kind === 'aggregate' && dialog.functionId === fn
+          ? dialog.snapshot.header.key
+          : undefined;
+      if (
+        !isDeepStrictEqual(key, candidate.aggregateOpenKeys) &&
+        !isDeepStrictEqual(key, offeredKey)
+      )
+        throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+      return candidateId;
+    }
+  }
+
   writeRetainedDirectAggregate(
     id: string,
     fn: string,
@@ -4250,6 +4306,7 @@ export class ProjectStore {
     input: Parameters<WorkspaceExecution['directAggregateAction']>[1],
     retry: Parameters<WorkspaceExecution['directAggregateAction']>[2],
     client: string,
+    recoverOnly = false,
   ) {
     const execution = this.execution(id, runId, client);
     if (
@@ -4258,7 +4315,7 @@ export class ProjectStore {
       execution.state.functionId !== fn
     )
       throw new StorageError('表示された一括編集画面が見つかりません。', 404);
-    return execution.directAggregateAction(attemptId, input, retry);
+    return execution.directAggregateAction(attemptId, input, retry, recoverOnly);
   }
 
   retryExecutionCheckpoint(

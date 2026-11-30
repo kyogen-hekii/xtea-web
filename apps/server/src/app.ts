@@ -27,6 +27,7 @@ import {
   detailQuerySchema,
   aggregateWriteSchema,
   ownedAggregateApprovalReplySchema,
+  primaryKey,
   type AggregateWrite,
   type RecordWrite,
   type ModelDocument,
@@ -443,10 +444,17 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     if (directAggregate(c)) throw new StorageError('この同期編集ではこの操作は未対応です。', 422);
     requireDirectRegistration(c);
   };
-  const retainedDirectWrite = async (
+  type DirectAggregatePayload = Parameters<
+    ProjectStore['writeRetainedDirectAggregate']
+  >[4] extends infer T
+    ? T extends { stepId: string }
+      ? Omit<T, 'stepId'>
+      : never
+    : never;
+  const retainedDirectAction = async (
     c: Context<ApplicationEnvironment>,
-    action: 'check' | 'save' | 'delete',
-    draft: AggregateWrite,
+    input: DirectAggregatePayload,
+    approvalStep?: string,
   ) => {
     const runId = c.req.header('x-xtea-aggregate-owner');
     const step = c.req.header('x-xtea-aggregate-step');
@@ -464,7 +472,12 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       .safeParse({ retryId, checkpointId });
     if (!ids.success || ((retryId !== undefined || checkpointId !== undefined) && !retry.success))
       throw new StorageError('一括編集の操作IDが必要です。', 422);
-    const attempt = { stepId: ids.data.stepId, action, draft };
+    if (approvalStep !== undefined && approvalStep !== ids.data.stepId)
+      throw new StorageError('明細削除の確認が一致しません。', 409);
+    if (c.req.header('x-xtea-detached-request') !== undefined)
+      throw new StorageError('保持された一括編集では子処理の終了応答を使用できません。', 422);
+    const attempt = { stepId: ids.data.stepId, ...input };
+    const recoverOnly = c.req.header('x-xtea-aggregate-recover') === '1';
     const principal = c.get('principal');
     const state =
       principal.role === 'runtime'
@@ -477,6 +490,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             ids.data.attemptId,
             attempt,
             retry.data,
+            recoverOnly,
           )
         : await store.writeRetainedDirectAggregate(
             project,
@@ -486,6 +500,7 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
             attempt,
             retry.data,
             client,
+            recoverOnly,
           );
     return c.json(
       { kind: 'retained' as const, execution: state },
@@ -1235,7 +1250,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       return next();
     },
     jsonBody(ownedAggregateApprovalReplySchema),
-    (c) => {
+    async (c) => {
+      const { stepId, ...approval } = c.req.valid('json');
+      const retained = await retainedDirectAction(c, { action: 'approval', ...approval }, stepId);
+      if (retained) return retained;
       if (store.sessionWorkspaceRootsEnabled) {
         const { entry } = workspaceAggregateOwner(c);
         const result = workspaceAggregateResult(entry, () =>
@@ -1287,7 +1305,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
     '/api/projects/:id/execute/:functionId/aggregate/delete',
     jsonBody(aggregateWriteSchema),
     async (c) => {
-      const retained = await retainedDirectWrite(c, 'delete', c.req.valid('json'));
+      const retained = await retainedDirectAction(c, {
+        action: 'delete',
+        draft: c.req.valid('json'),
+      });
       if (retained) return retained;
       const result = ownedWrite(c, 'delete', c.req.valid('json'))!;
       return c.json(result, result.kind === 'checkpoint-conflict' ? 409 : 200);
@@ -1295,7 +1316,9 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
   );
   const aggregateCloseRoutes = new Hono<ApplicationEnvironment>().post(
     '/api/projects/:id/execute/:functionId/aggregate/close',
-    (c) => {
+    async (c) => {
+      const retained = await retainedDirectAction(c, { action: 'close' });
+      if (retained) return retained;
       const { entry, project, client, fn } = workspaceAggregateOwner(c);
       store.closeWorkspaceAggregate(project, client, fn, entry.frameId);
       return c.json({ closed: true as const });
@@ -2275,15 +2298,104 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       jsonBody(z.union([startExecutionSchema, recordValuesSchema])),
       async (c) => {
         const input = c.req.valid('json');
+        const requestId = c.req.header('x-xtea-aggregate-open');
+        const revisionHeader = c.req.header('x-xtea-definition-revision');
+        const restoreChild = c.req.header('x-xtea-aggregate-restore');
+        const frame = c.req.header('x-xtea-aggregate-owner');
+        if (
+          store.sessionWorkspaceRootsEnabled &&
+          c.req.header('x-xtea-aggregate-step') !== undefined
+        ) {
+          if (
+            typeof input.definitionRevision === 'number' ||
+            requestId !== undefined ||
+            revisionHeader !== undefined ||
+            restoreChild !== undefined
+          )
+            throw new StorageError('一括編集の起動形式を確認してください。', 422);
+          return (await retainedDirectAction(c, {
+            action: 'reload',
+            key: recordValuesSchema.parse(input),
+          }))!;
+        }
         if (typeof input.definitionRevision === 'number') {
           if (!store.sessionWorkspaceRootsEnabled)
             throw new StorageError('保持可能な一括編集の機能が見つかりません。', 404);
+          if (
+            requestId !== undefined ||
+            revisionHeader !== undefined ||
+            restoreChild !== undefined ||
+            frame !== undefined
+          )
+            throw new StorageError('一括編集の起動形式を確認してください。', 422);
           return openRetainedAggregate(c, startExecutionSchema.parse(input));
         }
         const key = recordValuesSchema.parse(input);
+        if (requestId !== undefined || revisionHeader !== undefined) {
+          // Flat-key clients can migrate without changing the business-key body.
+          // Selecting the retained protocol must never fall through to the sync frame.
+          if (!store.sessionWorkspaceRootsEnabled)
+            throw new StorageError('保持可能な一括編集の機能が見つかりません。', 404);
+          const { project, fn } = workspaceAggregate(c);
+          const launch = startExecutionSchema.safeParse({
+            requestId,
+            definitionRevision: /^[1-9]\d*$/.test(revisionHeader ?? '')
+              ? Number(revisionHeader)
+              : undefined,
+            parameters: key,
+          });
+          if (!launch.success || restoreChild !== undefined || frame !== undefined)
+            throw new StorageError('一括編集の起動IDと定義版を確認してください。', 422);
+          const { document } = store.authorizationDefinition(project);
+          const target = document.functions.find(
+            (candidate) => candidate.id === fn && candidate.type === 'XF310',
+          );
+          const table = document.tables.find((candidate) => candidate.id === target?.table);
+          if (!target || !table) throw new StorageError('一括編集の機能が見つかりません。', 404);
+          const fields = target.headerKeys.length ? target.headerKeys : primaryKey(table);
+          if (
+            !fields.length ||
+            Object.keys(key).length !== fields.length ||
+            fields.some(
+              (field) => !Object.hasOwn(key, field) || key[field] == null || key[field] === '',
+            )
+          )
+            throw new StorageError('見出しキーをすべて指定してください。', 422);
+          return openRetainedAggregate(c, launch.data);
+        }
         if (store.sessionWorkspaceRootsEnabled) {
           const { project, client, fn, authorize } = workspaceAggregate(c);
-          const registered = store.openWorkspaceAggregate(project, client, fn, key, authorize);
+          const runId =
+            restoreChild === undefined
+              ? store.lookupRetainedDirectAggregate(project, client, fn, key, frame)
+              : undefined;
+          if (runId) {
+            const principal = c.get('principal');
+            const execution =
+              principal.role === 'runtime'
+                ? (await runtimePresentation.retained(principal, project, client, runId)).execution
+                : await store.awaitExecutionState(project, runId, client);
+            return c.json(
+              { kind: 'retained' as const, execution },
+              execution.checkpointConflict ? 409 : 200,
+            );
+          }
+          // Recovery and subsequent reads of a known frame are lookups, not
+          // launch requests. An expired frame must never replay the read rules.
+          const restoring =
+            restoreChild !== undefined ||
+            (frame !== undefined && c.req.header('x-xtea-restore') === '1');
+          const existing = restoring ? store.workspaceAggregate(project, client, fn) : undefined;
+          if (
+            restoring &&
+            (!existing ||
+              existing.owner.ended ||
+              (frame !== undefined && frame !== existing.frameId) ||
+              (restoreChild !== undefined && existing.child()?.state.id !== restoreChild))
+          )
+            throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+          const registered =
+            existing ?? store.openWorkspaceAggregate(project, client, fn, key, authorize);
           return c.json({
             ...runtimeAggregatePresentation(
               registered.owner.offer(key),
@@ -2346,7 +2458,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
           })
           .strict(),
       ),
-      (c) => {
+      async (c) => {
+        const { key, revision, rows, ...row } = c.req.valid('json');
+        const retained = await retainedDirectAction(c, { action: 'row', key, revision, rows, row });
+        if (retained) return retained;
         const principal = c.get('principal');
         if (store.sessionWorkspaceRootsEnabled) {
           const { project, client, fn, entry } = workspaceAggregateOwner(c);
@@ -2386,12 +2501,14 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       '/api/projects/:id/execute/:functionId/aggregate/add',
       jsonBody(aggregateAdditionSchema),
       async (c) => {
+        const input = c.req.valid('json');
+        const retained = await retainedDirectAction(c, { action: 'add', input });
+        if (retained) return retained;
         const workspace = store.sessionWorkspaceRootsEnabled
           ? workspaceAggregateOwner(c)
           : undefined;
         if (!workspace) guardUnportedAggregateOperation(c);
         const principal = c.get('principal');
-        const input = c.req.valid('json');
         const attempt = z.uuid().safeParse(c.req.header('x-xtea-aggregate-attempt'));
         if (
           workspace &&
@@ -2460,7 +2577,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       '/api/projects/:id/execute/:functionId/aggregate/check',
       jsonBody(aggregateWriteSchema),
       async (c) => {
-        const retained = await retainedDirectWrite(c, 'check', c.req.valid('json'));
+        const retained = await retainedDirectAction(c, {
+          action: 'check',
+          draft: c.req.valid('json'),
+        });
         if (retained) return retained;
         const owned = ownedWrite(c, 'check', c.req.valid('json'));
         if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);
@@ -2489,7 +2609,10 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       '/api/projects/:id/execute/:functionId/aggregate',
       jsonBody(aggregateWriteSchema),
       async (c) => {
-        const retained = await retainedDirectWrite(c, 'save', c.req.valid('json'));
+        const retained = await retainedDirectAction(c, {
+          action: 'save',
+          draft: c.req.valid('json'),
+        });
         if (retained) return retained;
         const owned = ownedWrite(c, 'save', c.req.valid('json'));
         if (owned) return c.json(owned, owned.kind === 'checkpoint-conflict' ? 409 : 200);

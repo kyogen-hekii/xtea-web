@@ -87,6 +87,7 @@ export function AggregateEditor({
   fn,
   headerKey,
   retained,
+  restoreChildId,
   onChildStarting,
   onChildStarted,
   onChildFinished,
@@ -96,6 +97,8 @@ export function AggregateEditor({
   document: ModelDocument;
   fn: ModelFunction;
   headerKey: RecordValues;
+  /** A detached-child recovery hint is not authority to start a new parent. */
+  restoreChildId?: string;
   onChildStarting?: () => void;
   onChildStarted?: () => void;
   onChildFinished?: (message?: string) => void;
@@ -320,6 +323,7 @@ export function AggregateEditor({
         {
           headers: {
             ...(refresh === 0 && { 'x-xtea-restore': '1' }),
+            ...(refresh === 0 && restoreChildId && { 'x-xtea-aggregate-restore': restoreChildId }),
             ...aggregateFrameHeaders(directRegistered.current),
           },
         },
@@ -371,7 +375,7 @@ export function AggregateEditor({
       previewGeneration.current++;
       rowPreviews.current.clear();
     };
-  }, [id, fn.id, headerKey, refresh, retained?.dialog]);
+  }, [id, fn.id, headerKey, refresh, retained?.dialog, restoreChildId]);
   useEffect(() => {
     if (!dirty) return;
     const unload = (event: BeforeUnloadEvent) => {
@@ -866,6 +870,7 @@ export function AggregateEditor({
         ),
       );
       if (!current()) return;
+      if ('execution' in offer) throw Error('保持された実行画面で明細操作を続けてください。');
       if (switched && snapshot.frameId) {
         const refreshed = await restoreSwitchedOffer(snapshot.frameId);
         if (!current()) return;

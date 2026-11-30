@@ -20,7 +20,12 @@ import {
   referenceTable,
   runtimeReadProjection,
 } from './application-reference-table';
-import { StorageError, terminalHostError, webLimitRefusal } from './errors';
+import {
+  OwnerTurnInvariantError,
+  StorageError,
+  terminalHostError,
+  webLimitRefusal,
+} from './errors';
 import { getNextNumber, setNextNumber } from './application-numbering';
 import { hasNumberingPreview } from './numbering-journal';
 import { userVariantDescription } from './application-field-options';
@@ -283,6 +288,17 @@ function yearMonth(input: unknown) {
   const text = String(input);
   if (!/^\d{6}$/.test(text)) throw new Error('年月は6桁で指定してください。');
   return dateParts(text + '01');
+}
+
+/** Only the registered host operations share this wire. Dialog/control/transfer
+ * wrappers do not land here. Reject before acquiring the borrowed SQL view. */
+export function admittedSessionRequest(packet: unknown, methods: readonly string[]) {
+  const request = packet as { name?: unknown; args?: unknown } | null;
+  if (!request || typeof request !== 'object' || !Array.isArray(request.args))
+    throw new OwnerTurnInvariantError('protocol', 'Owner close: malformed Session request.');
+  if (typeof request.name !== 'string' || !methods.includes(request.name))
+    throw new OwnerTurnInvariantError('protocol', 'Owner close: unregistered Session method.');
+  return { name: request.name, args: request.args as unknown[] };
 }
 
 /** Enumerated bridge; external effects go only through the project host policy. */

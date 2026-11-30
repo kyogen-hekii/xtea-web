@@ -14,8 +14,10 @@ import {
   sourceField,
   xf100SelectionMode,
   type AppPage,
+  type AggregateAdditionInput,
   type AggregateWrite,
   type ExecutionReply,
+  type RecordValues,
   type ExecutionState,
   type ScriptParameters,
 } from '@xtea/model';
@@ -50,6 +52,24 @@ function response<T>() {
 }
 
 type Pending = NonNullable<ExecutionState['pending']>;
+
+/** Direct paths use the original DTOs but name a retained aggregate step.
+ * The body is part of the attempt identity, even when some defaults have to
+ * be resolved from the current offer. Never rebuild it on replay. */
+export type DirectAggregateCommand = { stepId: string } & (
+  | { action: 'check' | 'save' | 'delete'; draft: AggregateWrite }
+  | { action: 'approval'; approvalId: string; revision: string; approve: boolean }
+  | {
+      action: 'row';
+      key: RecordValues;
+      revision: string;
+      rows?: AggregateWrite['rows'];
+      row: NonNullable<ExecutionReply['row']>;
+    }
+  | { action: 'add'; input: AggregateAdditionInput }
+  | { action: 'reload'; key: RecordValues }
+  | { action: 'close' }
+);
 export type WorkspaceReply =
   | ExecutionReply
   | import('@xtea/model').RetainedAggregateRemovalReply
@@ -260,7 +280,7 @@ export class WorkspaceExecution {
   readonly #directAggregateAttempts = new Map<
     string,
     {
-      input: { stepId: string; action: 'check' | 'save' | 'delete'; draft: AggregateWrite };
+      input: DirectAggregateCommand;
       result: Promise<ExecutionState>;
       latest: Promise<ExecutionState>;
       retries: Map<string, { checkpointId: string; result: Promise<ExecutionState> }>;
@@ -1360,8 +1380,9 @@ export class WorkspaceExecution {
 
   directAggregateAction(
     attemptId: string,
-    input: { stepId: string; action: 'check' | 'save' | 'delete'; draft: AggregateWrite },
+    input: DirectAggregateCommand,
     retry?: { checkpointId: string; retryId: string },
+    recoverOnly = false,
   ): Promise<ExecutionState> {
     this.assertPresentation();
     let prior = this.#directAggregateAttempts.get(attemptId);
@@ -1374,24 +1395,101 @@ export class WorkspaceExecution {
     if (prior) return prior.result.then((state) => structuredClone(state));
     const pending = this.state.pending;
     if (
+      recoverOnly ||
       pending?.stepId !== input.stepId ||
-      pending.dialog.kind !== 'aggregate' ||
+      (pending.dialog.kind !== 'aggregate' && pending.dialog.kind !== 'aggregateRemovalApproval') ||
+      (pending.dialog.kind === 'aggregateRemovalApproval') !== (input.action === 'approval') ||
       this.#frames.length !== 1 ||
       pending.dialog.functionId !== this.state.functionId ||
       this.#directAggregateAttempts.size >= 128 ||
       this.#replies.has(input.stepId)
     )
       throw new StorageError('表示された一括編集画面は終了しています。', 409);
-    const result = this.reply({
-      stepId: input.stepId,
-      action: input.action,
-      aggregate: input.draft,
-      values: {},
-      cancel: false,
-    });
+    const result = this.reply(this.#directAggregateReply(pending, input));
     prior = { input: structuredClone(input), result, latest: result, retries: new Map() };
     this.#directAggregateAttempts.set(attemptId, prior);
     return result.then((state) => structuredClone(state));
+  }
+
+  #directAggregateReply(pending: Pending, input: DirectAggregateCommand): WorkspaceReply {
+    const { stepId } = input;
+    if (input.action === 'approval')
+      return {
+        stepId,
+        approvalId: input.approvalId,
+        revision: input.revision,
+        approve: input.approve,
+      };
+    if (pending.dialog.kind !== 'aggregate') return unavailable();
+    const base = { stepId, values: {}, cancel: false };
+    const { dialog } = pending;
+    const { snapshot } = dialog;
+    switch (input.action) {
+      case 'check':
+      case 'save':
+      case 'delete':
+        // Validate the offered view before waking the rule owner. The engine
+        // independently revalidates the complete write set under its lease.
+        if (
+          input.draft.definitionRevision !== snapshot.definitionRevision ||
+          input.draft.revision !== snapshot.revision ||
+          (input.draft.offerRevision !== undefined &&
+            input.draft.offerRevision !== snapshot.offerRevision) ||
+          !isDeepStrictEqual(input.draft.key, snapshot.header.key)
+        )
+          throw new StorageError('一括編集の版が変更されています。', 409);
+        return { ...base, action: input.action, aggregate: input.draft };
+      case 'close':
+        return { ...base, cancel: true };
+      case 'reload':
+        if (
+          !isDeepStrictEqual(input.key, this.state.aggregateKey ?? snapshot.header.key) &&
+          !isDeepStrictEqual(input.key, snapshot.header.key)
+        )
+          throw new StorageError('表示された一括編集画面を読み直してください。', 409);
+        return { ...base, action: 'aggregateReload' };
+      case 'add': {
+        const operation = input.input;
+        if (
+          operation.action === 'prompt' &&
+          operation.frameId !== undefined &&
+          operation.frameId !== this.state.id
+        )
+          throw new StorageError('表示された一括編集画面が見つかりません。', 404);
+        // CALL_TO_ADD and PROMPT run inline. There is no detached child to
+        // finish or transfer and a legacy finish packet must not consume a step.
+        return { ...base, action: 'aggregateAddition', aggregateAddition: operation };
+      }
+      case 'row': {
+        if (
+          !isDeepStrictEqual(input.key, snapshot.header.key) ||
+          input.revision !== snapshot.revision ||
+          input.row.offerRevision !== snapshot.offerRevision
+        )
+          throw new StorageError('明細の版が変更されています。', 409);
+        return {
+          ...base,
+          action: 'aggregateRow',
+          row: input.row,
+          aggregate: {
+            key: snapshot.header.key,
+            revision: snapshot.revision,
+            definitionRevision: snapshot.definitionRevision,
+            offerRevision: snapshot.offerRevision,
+            rows:
+              input.rows ??
+              dialog.input?.rows ??
+              snapshot.rows.map(({ key, revision }) => ({
+                key,
+                revision,
+                operation: 'update',
+                values: {},
+              })),
+            header: input.row.header ?? dialog.input?.header ?? {},
+          },
+        };
+      }
+    }
   }
 
   async #retryDirectAggregate(

@@ -269,7 +269,9 @@ export function AggregateRowAdditions({
             return { child };
         }
         try {
-          return await readResponse(response);
+          const delivery = await readResponse(response);
+          if ('execution' in delivery) throw Error('保持された実行画面で行追加を続けてください。');
+          return delivery;
         } catch (error) {
           if (
             response.status >= 400 &&

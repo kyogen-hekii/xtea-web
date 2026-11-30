@@ -667,7 +667,7 @@ export class RuntimePresentationService {
     // Storage installs the persistent credential SQL policy before LoginScript.
     // Credential-source reads are denied before bytes can reach VM/output.
     // The identity/grant check above happens before opening a runtime/session.
-    const active = this.store.activeApplication(project, client);
+    const active = this.store.activeApplication(project, client, principal.role === 'runtime');
     if (
       scope &&
       (scope.revision !== active.revision || scope.definitionTag !== tag(active.document))
@@ -683,6 +683,7 @@ export class RuntimePresentationService {
         : { role: 'owner' as const };
     let children: string[] = [];
     let aggregateRestore: ExecutionState['aggregateOwner'];
+    let aggregateRestoreRunId: string | undefined;
     if (!active.execution && principal.role === 'runtime') {
       const terminal = this.store.terminalAggregateRestore(project, client);
       if (terminal) {
@@ -699,6 +700,7 @@ export class RuntimePresentationService {
         )
           throw missing();
         aggregateRestore = projected.aggregateOwner;
+        if (this.store.sessionWorkspaceRootsEnabled) aggregateRestoreRunId = projected.id;
       }
     }
     if (active.execution) {
@@ -756,6 +758,7 @@ export class RuntimePresentationService {
       presentation: {
         ...presentation,
         ...(aggregateRestore ? { aggregateRestore } : {}),
+        ...(aggregateRestoreRunId ? { aggregateRestoreRunId } : {}),
         ...(this.store.sessionWorkspaceRootsEnabled && { retainedAggregateOpen: true as const }),
         ...(active.execution
           ? {
@@ -1021,6 +1024,7 @@ export class RuntimePresentationService {
     attempt: string,
     input: Parameters<ProjectStore['writeRetainedDirectAggregate']>[4],
     retry: Parameters<ProjectStore['writeRetainedDirectAggregate']>[5],
+    recoverOnly = false,
   ) {
     const before = this.retainedScope(principal, project, client, runId);
     if (
@@ -1037,6 +1041,7 @@ export class RuntimePresentationService {
       input,
       retry,
       client,
+      recoverOnly,
     );
     return this.projectRetained(principal, project, client, runId, state, before, true, !!retry);
   }

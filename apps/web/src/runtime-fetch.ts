@@ -943,7 +943,12 @@ async function deliver(
       // An unparseable request can never establish a matching disposition.
     }
   }
-  const starting = !!launch && (launch[2] !== 'aggregate' || startEnvelope);
+  // Flat-key retained launches use an explicit header to distinguish a
+  // potentially effectful start from the legacy snapshot/restore body.
+  const flatLaunch =
+    launch?.[2] === 'aggregate' && !startEnvelope ? headers.get('X-Xtea-Aggregate-Open') : null;
+  if (flatLaunch !== null) requestId = flatLaunch;
+  const starting = !!launch && (launch[2] !== 'aggregate' || startEnvelope || flatLaunch !== null);
   // The launcher generates a fresh UUID for each explicit start. Binding its
   // warning marker to that attempt prevents a late acknowledgement from
   // clearing another invocation's marker. Owner markers remain unchanged.

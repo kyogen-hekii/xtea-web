@@ -258,6 +258,103 @@ for (const invocation of ['instance', 'session'] as const) {
   });
 }
 
+test('A03 XF310 key launch keeps the cancellation notice through reload', async ({ page }) => {
+  const f = aggregateKeyInputFixture();
+  f.aggregate.scripts.push({
+    ...keyRule("instance.cancelWithMessage('Stop before display');", 'AR'),
+    phase: 'AR()',
+  });
+  const { base, project } = await seed(page, f);
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.locator('.function-browser button').filter({ hasText: f.aggregate.id }).click();
+  for (const [field, value] of Object.entries(f.key))
+    await page.getByLabel('見出しキー ' + field, { exact: true }).fill(value!);
+  await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
+  const notice = page.getByRole('dialog', { name: 'お知らせ', exact: true });
+  await expect(notice).toContainText('Stop before display');
+  const before = (await (await page.request.get(base + '/execute')).json()).execution;
+  await reloadSettled(page);
+  await expect(notice).toContainText('Stop before display');
+  const restored = (await (await page.request.get(base + '/execute')).json()).execution;
+  expect(restored.id).toBe(before.id);
+  expect(restored.pending.stepId).toBe(before.pending.stepId);
+  await notice.getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(notice).not.toBeVisible();
+  await expect(page.locator('.aggregate-header')).toHaveCount(0);
+});
+
+test('A03 direct reload resumes its rule on the same XF310 after browser reload', async ({
+  page,
+}) => {
+  const f = aggregateKeyInputFixture();
+  f.aggregate.scripts.push({
+    ...keyRule(
+      `
+      if (instance.getVariant('READ')) {
+        const d=session.getOptionDialog(); d.addOption('Continue');
+        if(d.request('Retained reload')!==0) throw Error('unexpected reload reply');
+      }
+      instance.setVariant('READ',true);
+    `,
+      'AR',
+    ),
+    phase: 'AR()',
+  });
+  const { base, project } = await seed(page, f);
+  // Launch this studio editor through the direct retained alias, preserving
+  // the real browser tab, start envelope and response consumed by the UI.
+  await page.route(
+    `**${base}/execute/${f.aggregate.id}/start`,
+    async (route) => {
+      const url = route
+        .request()
+        .url()
+        .replace(/\/start$/, '/aggregate/open');
+      await route.fulfill({ response: await route.fetch({ url }) });
+    },
+    { times: 1 },
+  );
+  await page.goto('/#/projects/' + project.id + '/run');
+  await page.locator('.function-browser button').filter({ hasText: f.aggregate.id }).click();
+  for (const [field, value] of Object.entries(f.key))
+    await page.getByLabel('見出しキー ' + field, { exact: true }).fill(value!);
+  const start = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/execute/${f.aggregate.id}/start`) &&
+      response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: '見出しを開く', exact: true }).click();
+  const opened = await start;
+  expect(opened.ok(), await opened.text()).toBe(true);
+  const initial = await opened.json();
+  const headers = await opened.request().allHeaders();
+  const path = base + '/execute/' + f.aggregate.id + '/aggregate';
+  const delivered = await page.request.post(path, {
+    headers: {
+      'X-Xtea-Tab': headers['x-xtea-tab']!,
+      'X-Xtea-Tab-Page': headers['x-xtea-tab-page']!,
+      'X-Xtea-Aggregate-Owner': initial.id,
+      'X-Xtea-Aggregate-Step': initial.pending.stepId,
+      'X-Xtea-Aggregate-Attempt': crypto.randomUUID(),
+    },
+    data: f.key,
+  });
+  expect(delivered.ok(), await delivered.text()).toBe(true);
+  const { execution } = await delivered.json();
+  expect(execution).toMatchObject({
+    id: initial.id,
+    pending: { dialog: { title: 'Retained reload' } },
+  });
+  await reloadSettled(page);
+  await page
+    .getByRole('dialog', { name: 'Retained reload', exact: true })
+    .getByRole('button', { name: 'Continue', exact: true })
+    .click();
+  await expect(
+    page.locator('.aggregate-header').getByLabel('見出し名', { exact: true }),
+  ).toHaveValue('parent');
+});
+
 test('R22 XF300 UI ADD to XF310: rebound child Map never overwrites parent arguments; shared aliases return', async ({
   page,
 }) => {

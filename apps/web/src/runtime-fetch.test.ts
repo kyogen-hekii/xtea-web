@@ -928,9 +928,13 @@ test('runtime start markers and acknowledgement are tied to the exact request', 
   setRuntimeLifetime(undefined);
 });
 
-test.each(['aggregate', 'aggregate/open'])(
-  'a retained %s launch records its run; key reads do not claim a start',
-  async (path) => {
+test.each([
+  ['aggregate', false],
+  ['aggregate/open', false],
+  ['aggregate', true],
+] as const)(
+  'a retained %s launch (flat=%s) records its run; key reads do not claim a start',
+  async (path, flat) => {
     locks();
     const { runtimeFetch, setRuntimeLifetime, runtimeStartMarker } =
       await import('./runtime-fetch');
@@ -945,7 +949,12 @@ test.each(['aggregate', 'aggregate/open'])(
     vi.stubGlobal('fetch', transport);
     await runtimeFetch('/api/projects/project/execute/f/' + path, {
       method: 'POST',
-      body: JSON.stringify({ requestId, definitionRevision: 1, parameters: {} }),
+      ...(flat && {
+        headers: { 'X-Xtea-Aggregate-Open': requestId, 'X-Xtea-Definition-Revision': '1' },
+      }),
+      body: JSON.stringify(
+        flat ? { CODE: 'A' } : { requestId, definitionRevision: 1, parameters: {} },
+      ),
     });
     expect(sessionStorage.getItem(key)).toBe(runId);
     transport.mockImplementationOnce(async () => {

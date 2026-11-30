@@ -1,13 +1,3 @@
-import { channel } from 'node:diagnostics_channel';
-
-const unportedOwnerClose = channel('xtea.owner-close.unported');
-
-/** Stage 12 trace point. The public host installs no recorder. */
-export function observeUnportedOwnerClose<T extends Error>(error: T, operation?: string): T {
-  if (unportedOwnerClose.hasSubscribers) unportedOwnerClose.publish({ error, operation });
-  return error;
-}
-
 export class StorageError extends Error {
   constructor(
     message: string,
@@ -86,6 +76,17 @@ export function sqliteResourceBoundarySource() {
 
 export function isTerminalHostError(error: unknown): error is Error {
   return error instanceof Error && terminalHostFailures.has(error);
+}
+
+/** Not a native script failure: the host has no matching turn or wire operation. */
+export class OwnerTurnInvariantError extends Error {
+  constructor(
+    readonly reason: 'registration' | 'receiver' | 'protocol' | 'turn',
+    message: string,
+  ) {
+    super(message);
+    terminalHostError(this);
+  }
 }
 
 /** An ordinary field/value validation count, not an unsupported definition,

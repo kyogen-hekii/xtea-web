@@ -59,6 +59,7 @@ type RuntimeProjectView = RuntimeView & {
   retainedAggregateOpen?: true;
   /** Read-only parent restore hint; not live-child authority. */
   aggregateRestore?: NonNullable<ExecutionState['aggregateOwner']>;
+  aggregateRestoreRunId?: string;
 };
 async function loadRuntimeView(id: string, fetcher: typeof fetch) {
   const result = await readResponse(
@@ -184,7 +185,11 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
   const [functionId, setFunctionId] = useState('');
   const [initial, setInitial] = useState<ExecutionState>();
   const [retainedAggregateOpen, setRetainedAggregateOpen] = useState(false);
-  const [aggregateOwner, setAggregateOwner] = useState<{ functionId: string; key: RecordValues }>();
+  const [aggregateOwner, setAggregateOwner] = useState<{
+    functionId: string;
+    key: RecordValues;
+    childId?: string;
+  }>();
   const [nonce, setNonce] = useState(0);
   const [live, setLive] = useState(false);
   const [ended, setEnded] = useState(false);
@@ -323,7 +328,9 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
         setFunctionId(root ?? '');
         setInitial(view.execution);
         setRetainedAggregateOpen(view.retainedAggregateOpen === true);
-        setAggregateOwner(owner);
+        setAggregateOwner(
+          owner && { ...owner, childId: view.execution?.id ?? view.aggregateRestoreRunId },
+        );
         setLive(!!view.execution && ['running', 'waiting'].includes(view.execution.status));
       })
       .catch((cause) => {
@@ -742,6 +749,7 @@ function RuntimeRunnerContent({ id, onSessionEnd }: { id: string; onSessionEnd: 
                         document={projection.document}
                         fn={fn}
                         headerKey={aggregateOwner.key}
+                        restoreChildId={aggregateOwner.childId}
                         onChildStarting={clearDetachedNotice}
                         onChildStarted={() => setLive(true)}
                         onChildFinished={(message) => {

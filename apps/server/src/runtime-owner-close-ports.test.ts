@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -18,6 +18,8 @@ import {
 import { ProjectStore } from '@xtea/storage';
 import { expect, test } from 'vitest';
 import { physicalTable, quoteIdentifier } from '../../../packages/storage/src/application-store';
+import { admittedSessionRequest } from '../../../packages/storage/src/application-session';
+import { isTerminalHostError, OwnerTurnInvariantError } from '../../../packages/storage/src/errors';
 import { reportFixture, reportRule } from '../../../tests/fixtures/report-pdf';
 import { headerExecutionFixture, headerRule } from '../../../tests/fixtures/header-execution';
 import { executionFixture } from '../../../tests/fixtures/execution';
@@ -33,6 +35,17 @@ const routes = ['authored', 'imported'] as const;
 const key = { KEY: 'one' };
 const headerKey = { TENANT: '2026', CODE: 'A' };
 const rmSync = runtimeRootRemover();
+const aggregateAttempt = (state: ExecutionState) => ({
+  'x-xtea-aggregate-owner': state.id,
+  'x-xtea-aggregate-step': state.pending!.stepId,
+  'x-xtea-aggregate-attempt': randomUUID(),
+});
+const retainedDelivery = async (response: Response, status = 200): Promise<ExecutionState> => {
+  expect(response.status, await response.clone().text()).toBe(status);
+  const { kind, execution } = await response.json();
+  expect(kind).toBe('retained');
+  return execution;
+};
 
 async function withHost(
   route: (typeof routes)[number],
@@ -646,7 +659,17 @@ test.each(routes)(
     await withHost(
       route,
       f.definition,
-      async ({ store, project, root, documentId, executePost, state, reply, readState }) => {
+      async ({
+        store,
+        project,
+        root,
+        documentId,
+        executePost,
+        direct,
+        state,
+        reply,
+        readState,
+      }) => {
         store.writeApplicationRecord(project, f.edit.id, 'create', {
           definitionRevision: 1,
           values: { ...headerKey, TITLE: 'seed' },
@@ -659,9 +682,24 @@ test.each(routes)(
         const path = `${batch.id}/aggregate/open`;
         const open = { requestId: randomUUID(), definitionRevision: 1, parameters: headerKey };
         expect((await executePost(`${f.edit.id}/aggregate/open`, open)).status).toBe(404);
-        const waiting = await readState(await executePost(path, open));
+        const flatPath = `${batch.id}/aggregate`;
+        const retained = {
+          'x-xtea-aggregate-open': open.requestId,
+          'x-xtea-definition-revision': '1',
+        };
+        expect(
+          (await direct(flatPath, 'POST', headerKey, { 'x-xtea-aggregate-restore': '1' })).status,
+        ).toBe(404);
+        expect((await direct(flatPath, 'POST', { TENANT: '2026' }, retained)).status).toBe(422);
+        expect(
+          (await direct(flatPath, 'POST', headerKey, { 'x-xtea-aggregate-open': open.requestId }))
+            .status,
+        ).toBe(422);
+        const waiting = await readState(await direct(flatPath, 'POST', headerKey, retained));
         expect(waiting.status, waiting.error).toBe('waiting');
         expect(waiting.pending?.dialog).toMatchObject({ kind: 'option', title: 'Suspend open' });
+        expect(await retainedDelivery(await executePost(flatPath, headerKey))).toEqual(waiting);
+        expect((await executePost(flatPath, { ...headerKey, CODE: 'other' })).status).toBe(409);
         expect(await readState(await executePost(path, open))).toEqual(waiting);
         expect(
           (await executePost(path, { ...open, parameters: { ...headerKey, CODE: 'B' } })).status,
@@ -709,6 +747,52 @@ test.each(routes)(
       },
       undefined,
       () => retryAuthorized,
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
+  'A03 %s XF310 cancellation acknowledges the notice before the live Map changes',
+  async (route) => {
+    const f = headerExecutionFixture('CancelNotice');
+    const batch = f.document.functions.find(({ type }) => type === 'XF310')!;
+    batch.scripts.push(
+      headerRule(
+        `
+      instance.returnMap.put('RETURN_CODE','77');
+      instance.cancelWithMessage('Stop before display');
+      if (instance.returnMap.get('RETURN_CODE') !== '21') throw Error('wrong cancel code');
+      instance.returnMap.put('CANCEL_RETURNED', true);
+    `,
+        'AR',
+        'AR()',
+      ),
+    );
+    await withHost(
+      route,
+      f.definition,
+      async ({ store, project, start, reply, state, readState }) => {
+        store.writeApplicationRecord(project, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ...headerKey, TITLE: 'seed' },
+        });
+        const waiting = await start(batch.id, headerKey);
+        expect(waiting.pending?.dialog).toMatchObject({
+          kind: 'option',
+          message: 'Stop before display',
+          options: ['OK'],
+        });
+        expect((await reply(waiting, { choice: 1 })).status).toBe(422);
+        expect(await state(waiting)).toEqual(waiting);
+        const done = await readState(await reply(waiting, { choice: 0 }));
+        expect(done).toMatchObject({
+          status: 'completed',
+          commits: 0,
+          result: { RETURN_CODE: '21', CANCEL_RETURNED: true },
+        });
+        expect(await readState(await reply(waiting, { choice: 0 }))).toEqual(done);
+      },
     );
   },
   30000,
@@ -801,7 +885,17 @@ test.each(routes)(
     await withHost(
       route,
       f.definition,
-      async ({ store, project, root, documentId, executePost, presentation, readState, state }) => {
+      async ({
+        store,
+        project,
+        root,
+        documentId,
+        executePost,
+        direct,
+        presentation,
+        readState,
+        state,
+      }) => {
         store.writeApplicationRecord(project, f.edit.id, 'create', {
           definitionRevision: 1,
           values: { ...headerKey, TITLE: 'seed' },
@@ -867,7 +961,15 @@ test.each(routes)(
           (await executePost(`runs/${approval.id}/reply`, { ...decision, stepId: randomUUID() }))
             .status,
         ).toBe(409);
-        const restored = await readState(await executePost(`runs/${approval.id}/reply`, decision));
+        const ids = aggregateAttempt(approval);
+        const decide = (body = decision, headers = ids) =>
+          direct(`${batch.id}/aggregate/check/approval`, 'POST', body, headers);
+        expect((await decide({ ...decision, stepId: randomUUID() })).status).toBe(409);
+        expect((await decide({ ...decision, approvalId: randomUUID() })).status).toBe(409);
+        expect(await state(approval)).toEqual(approval);
+        const restored = await retainedDelivery(await decide());
+        expect(await retainedDelivery(await decide())).toEqual(restored);
+        expect((await decide({ ...decision, approve: true })).status).toBe(409);
         expect(restored).toMatchObject({
           id: ready.id,
           commits: 0,
@@ -901,7 +1003,17 @@ test.each(routes)(
     await withHost(
       route,
       f.definition,
-      async ({ store, project, root, documentId, executePost, presentation, readState, reply }) => {
+      async ({
+        store,
+        project,
+        root,
+        documentId,
+        executePost,
+        direct,
+        presentation,
+        readState,
+        reply,
+      }) => {
         store.writeApplicationRecord(project, f.header.id + '_CRUD', 'create', {
           definitionRevision: 1,
           values: { ...f.key, TITLE: 'seed' },
@@ -915,25 +1027,40 @@ test.each(routes)(
         const dialog = ready.pending?.dialog;
         if (dialog?.kind !== 'aggregate') throw Error(JSON.stringify(ready));
         const add = {
-          action: 'aggregateAddition',
-          aggregateAddition: {
-            action: 'call',
-            button: Number(
-              dialog.buttons!.find(({ action }) => action.startsWith('CALL_TO_ADD'))!.id,
-            ),
-            key: dialog.snapshot.header.key,
-            revision: dialog.snapshot.revision,
-            draft: { header: { TITLE: 'unsaved parent' }, rows: [] },
-          },
+          action: 'call',
+          button: Number(
+            dialog.buttons!.find(({ action }) => action.startsWith('CALL_TO_ADD'))!.id,
+          ),
+          key: dialog.snapshot.header.key,
+          revision: dialog.snapshot.revision,
+          draft: { header: { TITLE: 'unsaved parent' }, rows: [] },
         };
-        const waiting = await readState(await reply(ready, add));
+        const ids = aggregateAttempt(ready);
+        const send = (body: object = add, headers = ids) =>
+          direct(`${f.edit.id}/aggregate/add`, 'POST', body, headers);
+        expect(
+          (
+            await send({
+              action: 'finish',
+              key: add.key,
+              revision: add.revision,
+              executionId: randomUUID(),
+            })
+          ).status,
+        ).toBe(422);
+        // A rejected packet leaves the attempt and the aggregate offer available.
+        const waiting = await retainedDelivery(await send());
         expect(waiting).toMatchObject({
           id: ready.id,
           functionId: f.edit.id,
           pending: { dialog: { kind: 'option', title: 'Prepare mapped rows' } },
         });
         expect((await executePost(`${f.edit.id}/aggregate`, open)).status).toBe(404);
-        expect(await readState(await reply(ready, add))).toEqual(waiting);
+        expect(await retainedDelivery(await send())).toEqual(waiting);
+        expect(await retainedDelivery(await executePost(`${f.edit.id}/aggregate`, f.key))).toEqual(
+          waiting,
+        );
+        expect((await send({ ...add, draft: { header: {}, rows: [] } })).status).toBe(409);
         const recovered = await presentation();
         expect(recovered.status, await recovered.clone().text()).toBe(200);
         expect((await recovered.json()).execution.pending).toEqual(waiting.pending);
@@ -958,6 +1085,342 @@ test.each(routes)(
         expect(await readState(await reply(waiting, { choice: 0 }))).toEqual(added);
         expect(db.prepare(`SELECT SKU FROM ${detail}`).all()).toEqual([]);
         expect(history()).toEqual(baseline);
+      },
+      undefined,
+      undefined,
+      true,
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
+  'A03 %s direct row, reload and close DTOs use one retained XF310 rule VM',
+  async (route) => {
+    const f = headerExecutionFixture('DirectRowReload');
+    const batch = f.document.functions.find(({ type }) => type === 'XF310')!;
+    batch.buttons.push({ action: 'ADD_ROW', caption: 'Add row', number: '1', position: 1 });
+    batch.scripts.push(
+      headerRule(
+        `
+      var visits=Number(instance.getVariant('VISITS')||0)+1;
+      instance.setVariant('VISITS', visits);
+      if(visits>1) {
+        const d=session.getOptionDialog();d.addOption('Reload');
+        if(d.request('Reload the aggregate')!==0) throw Error('wrong reload reply');
+      }
+      instance.returnMap.put('VISITS', visits);
+    `,
+        'AR',
+        'AR()',
+      ),
+    );
+    f.rows.scripts.push(
+      headerRule(
+        `
+      const d=session.getOptionDialog();d.addOption('Preview');
+      if(d.request('Preview the row')!==0) throw Error('wrong preview reply');
+    `,
+        'BC',
+        '',
+      ),
+    );
+    await withHost(
+      route,
+      f.definition,
+      async ({ store, project, direct, executePost, readState, reply, state }) => {
+        store.writeApplicationRecord(project, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ...headerKey, TITLE: 'seed' },
+        });
+        const path = `${batch.id}/aggregate`;
+        const ready = await readState(
+          await executePost(path + '/open', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: headerKey,
+          }),
+        );
+        const dialog = ready.pending?.dialog;
+        if (dialog?.kind !== 'aggregate') throw Error(JSON.stringify(ready));
+        const { snapshot } = dialog;
+        const rowId = randomUUID();
+        const row = {
+          key: snapshot.header.key,
+          revision: snapshot.revision,
+          offerRevision: snapshot.offerRevision,
+          rowId,
+          version: 1,
+          values: { SEQ: '1' },
+        };
+        const previewIds = aggregateAttempt(ready);
+        const preview = (input = row, headers: Record<string, string> = previewIds) =>
+          direct(path + '/row', 'POST', input, headers);
+        expect((await preview({ ...row, offerRevision: '0'.repeat(64) })).status).toBe(409);
+        expect((await preview(row, { ...previewIds, 'x-xtea-tab': randomUUID() })).status).toBe(
+          404,
+        );
+        expect(
+          (await preview(row, { ...previewIds, 'x-xtea-aggregate-recover': '1' })).status,
+        ).toBe(409);
+        expect(await state(ready)).toEqual(ready);
+        const parked = await retainedDelivery(await preview());
+        expect(parked.pending?.dialog).toMatchObject({ title: 'Preview the row' });
+        const previewed = await readState(await reply(parked, { choice: 0 }));
+        expect(previewed.pending?.dialog).toMatchObject({
+          kind: 'aggregate',
+          previews: { [rowId]: expect.any(Object) },
+        });
+        expect(
+          await retainedDelivery(
+            await preview(row, { ...previewIds, 'x-xtea-aggregate-recover': '1' }),
+          ),
+        ).toEqual(parked);
+        const refreshing = await retainedDelivery(
+          await direct(path, 'POST', headerKey, aggregateAttempt(previewed)),
+        );
+        expect(refreshing.pending?.dialog).toMatchObject({ title: 'Reload the aggregate' });
+        const refreshed = await readState(await reply(refreshing, { choice: 0 }));
+        const closeIds = aggregateAttempt(refreshed);
+        const closed = await retainedDelivery(await direct(path + '/close', 'POST', {}, closeIds));
+        expect(closed).toMatchObject({
+          id: ready.id,
+          status: 'completed',
+          commits: 0,
+          result: { VISITS: 2 },
+        });
+        expect(await retainedDelivery(await direct(path + '/close', 'POST', {}, closeIds))).toEqual(
+          closed,
+        );
+      },
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
+  'A03 %s legacy CHECK retry headers resume only the retained checkpoint that the attempt delivered',
+  async (route) => {
+    const f = headerExecutionFixture('DirectCheckRetry');
+    const batch = f.document.functions.find(({ type }) => type === 'XF310')!;
+    const extra = { ...structuredClone(f.table), id: 'RETRY_TARGET', scripts: [] };
+    const writer = newFunction('RetrySeed', extra, 'XF200');
+    f.document.tables.push(extra);
+    f.document.functions.push(writer);
+    batch.scripts.push(
+      headerRule(
+        `
+      const n=Number(instance.getVariant('TURNS')||0)+1;
+      instance.setVariant('TURNS',n);
+      instance.returnMap.put('TURNS',n);
+      if(n>1){
+        const op=instance.createTableOperator('Update','${extra.id}');
+        op.addKeyValue('TENANT',2026);op.addKeyValue('CODE','A');op.setValueOf('TITLE','checked');
+        if(op.execute()!==1)throw Error('unexpected CHECK update count');
+      }
+    `,
+        'BU',
+        'AS()',
+      ),
+    );
+    let retryAllowed = false;
+    await withHost(
+      route,
+      f.definition,
+      async ({ store, project, root, documentId, direct, executePost, readState, reply }) => {
+        for (const fn of [f.edit, writer])
+          store.writeApplicationRecord(project, fn.id, 'create', {
+            definitionRevision: 1,
+            values: { ...headerKey, TITLE: 'seed' },
+          });
+        const run = await readState(
+          await executePost(batch.id + '/aggregate/open', {
+            requestId: randomUUID(),
+            definitionRevision: 1,
+            parameters: headerKey,
+          }),
+        );
+        const dialog = run.pending?.dialog;
+        if (dialog?.kind !== 'aggregate') throw Error(JSON.stringify(run));
+        const { snapshot } = dialog;
+        const attempt = aggregateAttempt(run);
+        const draft = {
+          key: snapshot.header.key,
+          revision: snapshot.revision,
+          offerRevision: snapshot.offerRevision,
+          definitionRevision: 1,
+          header: {},
+          rows: [],
+        };
+        const check = (headers: Record<string, string> = attempt, d: object = draft) =>
+          direct(batch.id + '/aggregate/check', 'POST', d, headers);
+        using db = new DatabaseSync(join(root, project, 'data.sqlite3'));
+        const table = quoteIdentifier(physicalTable(db, documentId, extra.id));
+        const history = () => db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all();
+        const before = history();
+        db.prepare(`UPDATE ${table} SET TITLE=?`).run('peer');
+        const conflict = await retainedDelivery(await check(), 409);
+        const checkpointId = conflict.checkpointConflict?.checkpointId;
+        expect(checkpointId).toBeTruthy();
+        const retry = {
+          ...attempt,
+          'x-xtea-aggregate-checkpoint': checkpointId!,
+          'x-xtea-aggregate-retry': randomUUID(),
+        };
+        expect((await check(retry)).status).toBe(401);
+        expect(history()).toEqual(before);
+        db.prepare(`UPDATE ${table} SET TITLE=?`).run('seed');
+        retryAllowed = true;
+        expect(
+          (await check(retry, { ...draft, header: { TITLE: 'different please' } })).status,
+        ).toBe(409);
+        const checked = await retainedDelivery(await check(retry));
+        expect(checked).toMatchObject({
+          id: run.id,
+          commits: 1,
+          pending: { dialog: { kind: 'aggregate' } },
+        });
+        expect(await retainedDelivery(await check(retry))).toEqual(checked);
+        expect(await retainedDelivery(await check(), 409)).toEqual(conflict);
+        expect(await readState(await reply(checked, { cancel: true }))).toMatchObject({
+          result: { TURNS: 2 },
+        });
+        expect(db.prepare(`SELECT TITLE FROM ${table}`).get()).toEqual({ TITLE: 'checked' });
+        expect(history()).toHaveLength(before.length + 1);
+      },
+      undefined,
+      () => retryAllowed,
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
+  'A03 %s the remaining headerless initial lane rejects unhandled suspension atomically',
+  async (route) => {
+    const f = headerExecutionFixture('LegacySyncFence');
+    const batch = f.document.functions.find(({ type }) => type === 'XF310')!;
+    batch.scripts.push(
+      headerRule(
+        `
+      const op = instance.createTableOperator('Update','${f.table.id}');
+      op.addKeyValue('TENANT',2026); op.addKeyValue('CODE','A'); op.setValueOf('TITLE','pending');
+      if(op.execute()!==1) throw Error('seed missing');
+      try {
+        const d=session.getOptionDialog();d.addOption('OK');d.request('cannot park this frame');
+      } catch (e) {
+        instance.returnMap.put('AFTER_CATCH', true);
+        instance.commit();
+      }
+    `,
+        'AR',
+        'AR()',
+      ),
+    );
+    await withHost(
+      route,
+      f.definition,
+      async ({ store, project, root, documentId, executePost }) => {
+        store.writeApplicationRecord(project, f.edit.id, 'create', {
+          definitionRevision: 1,
+          values: { ...headerKey, TITLE: 'seed' },
+        });
+        using db = new DatabaseSync(join(root, project, 'data.sqlite3'), { readOnly: true });
+        const table = quoteIdentifier(physicalTable(db, documentId, f.table.id));
+        const durable = () => ({
+          rows: db.prepare(`SELECT TITLE FROM ${table}`).all(),
+          history: db.prepare('SELECT * FROM xtea_app_history ORDER BY rowid').all(),
+          versions: db
+            .prepare('SELECT * FROM xtea_app_versions ORDER BY table_id,record_key')
+            .all(),
+        });
+        const baseline = durable();
+        const legacy = await executePost(`${batch.id}/aggregate`, headerKey);
+        expect(legacy.ok).toBe(false);
+        expect(await legacy.json()).not.toHaveProperty('frameId');
+        expect(durable()).toEqual(baseline);
+      },
+    );
+  },
+  30000,
+);
+
+test.each(routes)(
+  'A03 %s detached child restoration recovers only the frame that owns the child',
+  async (route) => {
+    const f = rowAdditionFixture('RestoreLegacyFrame');
+    await withHost(
+      route,
+      f.definition,
+      async ({ store, project, executePost, direct, presentation }) => {
+        store.writeApplicationRecord(project, f.header.id + '_CRUD', 'create', {
+          definitionRevision: 1,
+          values: { ...f.key, TITLE: 'seed' },
+        });
+        const path = f.edit.id + '/aggregate';
+        const initial = await executePost(path, f.key);
+        expect(initial.status, await initial.clone().text()).toBe(200);
+        const { frameId, revision } = await initial.json();
+        const intentResponse = await executePost('session-recovery/intent', {
+          requestId: randomUUID(),
+          functionId: f.edit.id,
+        });
+        expect(intentResponse.status, await intentResponse.clone().text()).toBe(200);
+        const intent = await intentResponse.json();
+        const draft = { header: { TITLE: 'unsaved parent' }, rows: [] };
+        const added = await direct(
+          path + '/add',
+          'POST',
+          { action: 'call', key: f.key, revision, button: 0, draft },
+          {
+            'X-Xtea-Aggregate-Owner': frameId,
+            'X-Xtea-Aggregate-Attempt': randomUUID(),
+            'X-Xtea-Detached-Request': intent.attemptId,
+          },
+        );
+        expect(added.status, await added.clone().text()).toBe(200);
+        const { child } = await added.json();
+        expect(child.status).toBe('completed');
+        const confirmed = await executePost('session-recovery/confirm', {
+          attemptId: intent.attemptId,
+          runId: child.id,
+        });
+        expect(confirmed.status, await confirmed.clone().text()).toBe(200);
+        const projected = await presentation();
+        expect(projected.status, await projected.clone().text()).toBe(200);
+        expect(await projected.json()).toMatchObject({
+          aggregateRestore: { functionId: f.edit.id, key: f.key },
+          aggregateRestoreRunId: child.id,
+        });
+        const restore = (childId: string) =>
+          direct(path, 'POST', f.key, { 'X-Xtea-Aggregate-Restore': childId });
+        expect((await restore(randomUUID())).status).toBe(404);
+        const restored = await restore(child.id);
+        expect(restored.status, await restored.clone().text()).toBe(200);
+        expect(await restored.json()).toMatchObject({
+          frameId,
+          rowAddition: { child: { id: child.id }, draft },
+        });
+        const finish = await direct(
+          path + '/add',
+          'POST',
+          {
+            action: 'finish',
+            executionId: child.id,
+            key: f.key,
+            revision,
+          },
+          { 'X-Xtea-Aggregate-Owner': frameId, 'X-Xtea-Aggregate-Attempt': randomUUID() },
+        );
+        expect(finish.status, await finish.clone().text()).toBe(200);
+        expect(
+          (await direct(path + '/close', 'POST', {}, { 'X-Xtea-Aggregate-Owner': frameId })).status,
+        ).toBe(200);
+        expect((await restore(child.id)).status).toBe(404);
+        const replacement = await executePost(path, f.key);
+        expect(replacement.status, await replacement.clone().text()).toBe(200);
+        expect((await replacement.json()).frameId).not.toBe(frameId);
+        expect((await restore(child.id)).status).toBe(404);
       },
       undefined,
       undefined,
@@ -1130,6 +1593,60 @@ test.each(routes)(
   30000,
 );
 
+const helpSessionApi = (
+  JSON.parse(
+    readFileSync(new URL('../../../docs/inventory/details.json', import.meta.url), 'utf8'),
+  ) as {
+    documentedApis: { source: string; scope: string; signature: string }[];
+  }
+).documentedApis
+  .filter(({ source, scope }) => source === 'driver/help/Session.HTML' && scope === 'session')
+  .map(({ signature }) => /^session\.(\w+)(\()?/u.exec(signature)!)
+  .map(([, name, call]) => [name, !!call]);
+
+const verifySessionCatalog = `
+  for (const [name, call] of ${JSON.stringify(helpSessionApi)}) {
+    const member=Object.getOwnPropertyDescriptor(session,name);
+    if (!member || typeof (call ? member.value : member.get)!=='function')
+      throw Error('Missing Session catalog member: '+name);
+  }
+`;
+
+test('A07 a foreign or malformed borrowed Session packet is a terminal protocol error', () => {
+  const allowed = ['getAttribute'];
+  expect(admittedSessionRequest({ name: 'getAttribute', args: ['x'] }, allowed)).toEqual({
+    name: 'getAttribute',
+    args: ['x'],
+  });
+  for (const packet of [
+    null,
+    { name: 'getAttribute', args: 'x' },
+    { name: 'constructor', args: [] },
+  ]) {
+    try {
+      admittedSessionRequest(packet, allowed);
+      expect.unreachable('unexpected Session admission');
+    } catch (error) {
+      expect(error).toBeInstanceOf(OwnerTurnInvariantError);
+      expect(error).toMatchObject({ reason: 'protocol' });
+      expect(isTerminalHostError(error)).toBe(true);
+    }
+  }
+});
+
+test.each(routes)(
+  'A07 %s XF000 registers the same documented Session catalog',
+  async (route) => {
+    const f = executionFixture('BootCatalog');
+    f.root.scripts[0]!.text = verifySessionCatalog + "instance.returnMap.put('CATALOG',true);";
+    await withHost(route, f.definition, async ({ start }) => {
+      const done = await start(f.root.id, {});
+      expect(done).toMatchObject({ status: 'completed', commits: 0, result: { CATALOG: true } });
+    });
+  },
+  30000,
+);
+
 test.each(routes)(
   'A07 %s XF300 keeps text handles, metadata and maintenance on the retained turn',
   async (route) => {
@@ -1139,6 +1656,7 @@ test.each(routes)(
     f.header.scripts.push(
       headerRule(
         `
+      ${verifySessionCatalog}
       session.startProgress('Copying rows',2);
       if(session.fileFolder!=='xtea://project')throw Error('wrong workspace folder');
       const t=session.createTextFileOperator('Write','result.txt',',','UTF-8');

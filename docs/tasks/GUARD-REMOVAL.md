@@ -1,5 +1,7 @@
 # Owner-close scope guard removal plan
 
+Current disposition: see [M2-G5GUARD](M2-G5GUARD.md). The observer and recorder below are historical; the known-control refusal on the synchronous XF310 compatibility lane still applies.
+
 **Baseline:** `760efd7e` (`task/guard-1130`). **Plan only; do not remove the guard yet.** There are ordinary public gaps, not just obsolete private probes. For example, `session.showDialogToChooseFile(...)` in an XF300 read rule emits `workspaceFile`, but the retained XF300 handler falls through to the guard. In the direct XF310 lane, a rule running during the initial read can request a documented dialog or explicitly commit, but its synchronous control handler cannot suspend. Neither is a D16(a) difference.
 
 [Final M1 integration](../milestones/m1-criteria-audit.md#final-m1-integration-2ec2bffc) reports zero **observed** ordinary-path events. The gate does not preload the recorder; the S12 sweeps and [G082](G082.md#verification-commands-reference-and-remaining-edge) do. These are regression evidence for the selected definitions, not a reachability proof for arbitrary authored/imported rules. Some adjacent refusals do not publish to this channel at all. Follow [the owner-close design](FIX-1124b-owner-close-design.md) (§§2–5, especially “Rollout vs permanent faults”): no legacy fallback, no guest catch→commit, preserve committed receipts and the existing native Map/close/rewind distinctions.

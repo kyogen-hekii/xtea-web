@@ -133,6 +133,7 @@ import {
   runtimeApplication,
   runtimeSession,
   sessionApi,
+  admittedSessionRequest,
   writeBorrowedSystemVariant,
   restoreRuntimeSession,
   type RuntimeSession,
@@ -141,6 +142,7 @@ import {
 import { copySessionTable } from './application-session-copy';
 import {
   FieldValidationError,
+  OwnerTurnInvariantError,
   StorageError,
   TimerPreviewBoundaryError,
   isTerminalHostError,
@@ -390,12 +392,15 @@ export function createXf000VmOwner(
       !projection() ||
       replay)
   )
-    throw terminalHostError(new Error('Invalid borrowed XF000 bridge registration.'));
+    throw new OwnerTurnInvariantError(
+      'registration',
+      'Invalid borrowed XF000 bridge registration.',
+    );
   projection()?.assertReceiver(boundOwner, route?.db);
   const receiver = () => {
     const live = route?.receiver();
     if (live !== boundOwner || (live && live.kind !== 'XF000'))
-      throw terminalHostError(new Error('Owner close: incorrect XF000 receiver.'));
+      throw new OwnerTurnInvariantError('receiver', 'Owner close: incorrect XF000 receiver.');
     return live;
   };
   const rememberFailure = (error: Error) => {
@@ -425,11 +430,12 @@ export function createXf000VmOwner(
       const existing = projection()?.failure ?? route?.failure?.();
       const error =
         existing ??
-        terminalHostError(
-          projection()?.serializing
-            ? new Error('Webの画面表示中は実行できません: ' + operation)
-            : new Error('Owner close: registered XF000 bridge required: ' + operation),
-        );
+        (projection()?.serializing
+          ? terminalHostError(new Error('Webの画面表示中は実行できません: ' + operation))
+          : new OwnerTurnInvariantError(
+              'registration',
+              'Owner close: registered XF000 bridge required: ' + operation,
+            ));
       throw rememberFailure(error);
     };
     const own = (handle: QuickJSHandle) => {
@@ -1072,10 +1078,9 @@ type ParkedXf000Checkpoint = {
 export class NativeFunctionDispatchError extends Error {}
 
 const borrowedSessionMethods = borrowedRuleSessionMethods;
-import { observeUnportedOwnerClose } from './errors';
 
 const invalidBorrowedControl = (receiver: string, action: string) =>
-  terminalHostError(new Error(`Invalid ${receiver} control action: ${action}`));
+  new OwnerTurnInvariantError('protocol', `Invalid ${receiver} control action: ${action}`);
 
 /** Private XF000 owner turns. Neither ScriptExecution nor any store/HTTP entry
  * constructs this graph. The coordinator owns rights/epochs; the live VM stack
@@ -1710,7 +1715,7 @@ export class BorrowedXf000Execution {
     if (frame.checkView && (frame.checkView !== view || !view.isOpen || !view.isTransaction))
       throw terminalHostError(new Error('Retained CHECK lost its bound view.'));
     if (frame.statements && operatorStatementTurn(view) !== frame.statements.turn)
-      throw terminalHostError(new Error('Owner close: changed XF000 statement policy.'));
+      throw new OwnerTurnInvariantError('turn', 'Owner close: changed XF000 statement policy.');
   }
 
   #sessionLookupFailure(action: string, args: unknown[]) {
@@ -1771,7 +1776,10 @@ export class BorrowedXf000Execution {
       !record &&
       !aggregate
     )
-      throw terminalHostError(new Error('Retained CHECK requires a registered child driver.'));
+      throw new OwnerTurnInvariantError(
+        'registration',
+        'Retained CHECK requires a registered child driver.',
+      );
     if (
       ((selection || header || record || aggregate || report) && adapter) ||
       (fn.type !== 'XF000' &&
@@ -1782,7 +1790,10 @@ export class BorrowedXf000Execution {
         !report &&
         (!parent || !adapter))
     )
-      throw terminalHostError(new Error(`Owner close: ${fn.type} mixed or unregistered frame.`));
+      throw new OwnerTurnInvariantError(
+        'registration',
+        `Owner close: ${fn.type} mixed or unregistered frame.`,
+      );
     const timer =
       fn.type === 'XF000' ? parseTimerOption(fn.attributes.TimerOption ?? '') : undefined;
     const timerWrites: BorrowedTimerWrites | undefined = parent?.timerWrites
@@ -1945,7 +1956,12 @@ export class BorrowedXf000Execution {
     if (this.#options.externalScript) throw this.#terminal(externalScriptInteraction());
     const present = this.#options.dialog;
     if (!present)
-      throw this.#terminal(new Error('Borrowed script dialog presenter is not registered.'));
+      throw this.#terminal(
+        new OwnerTurnInvariantError(
+          'registration',
+          'Borrowed script dialog presenter is not registered.',
+        ),
+      );
     const { coordinator } = this.#options;
     const stepId = randomUUID();
     const waiting = coordinator.wait(frame.owner, { stepId });
@@ -2478,10 +2494,23 @@ export class BorrowedXf000Execution {
             case 'checklist':
             case 'workspaceFile':
               return await this.#auxiliaryDialog(frame, action, args);
-            case 'cancel':
+            case 'cancel': {
+              // XF310.java:1086–1091: dismissing the notification precedes
+              // the closing flag and the guest's update to its live Map.
+              const message = args[0] ? boundedConsoleText(String(args[0])).text : '';
+              if (message) {
+                await this.#scriptDialog(frame, {
+                  kind: 'option',
+                  title: 'お知らせ',
+                  message,
+                  options: ['OK'],
+                  fields: [],
+                });
+                this.#logs.push(message);
+              }
               closing = true;
-              if (args[0]) this.#logs.push(boundedConsoleText(String(args[0])).text);
               return null;
+            }
             case 'log':
             case 'status':
               this.#logs.push(boundedConsoleText(String(args[0] ?? '')).text);
@@ -5217,9 +5246,10 @@ export class BorrowedXf000Execution {
             isTransactionCheckpointProhibited(db)
           )
             throw new Error('Borrowed list lost its transaction view or entered a legacy scope.');
-          if (batchView && db !== batchView) throw new Error('Owner close: changed SubList view.');
+          if (batchView && db !== batchView)
+            throw new OwnerTurnInvariantError('turn', 'Owner close: changed SubList view.');
           if (operatorStatementTurn(db))
-            throw new Error('Owner close: mixed list statement policy.');
+            throw new OwnerTurnInvariantError('turn', 'Owner close: mixed list statement policy.');
         } catch (error) {
           throw this.#terminal(error);
         }
@@ -6966,17 +6996,10 @@ export class BorrowedXf000Execution {
     try {
       using sessionBridge = vm.newFunction('__session', (request) =>
         host(() => {
-          const { name, args } = JSON.parse(primitiveGuestString(vm, request)) as {
-            name: string;
-            args: unknown[];
-          };
-          if (!sessionMethods.includes(name))
-            throw terminalHostError(
-              observeUnportedOwnerClose(
-                new Error('Owner close: unregistered XF000 Session method.'),
-                name,
-              ),
-            );
+          const { name, args } = admittedSessionRequest(
+            JSON.parse(primitiveGuestString(vm, request)),
+            sessionMethods,
+          );
           const began = Date.now();
           try {
             const result = this.#manual(frame, (view) => {

@@ -1,4 +1,3 @@
-import { observeUnportedOwnerClose } from './errors';
 import {
   executionActivityScope,
   progressControl,
@@ -47,6 +46,7 @@ import {
 } from '@xtea/model';
 import {
   FieldValidationError,
+  OwnerTurnInvariantError,
   StorageError,
   TimerPreviewBoundaryError,
   isTerminalHostError,
@@ -67,6 +67,7 @@ import {
   runtimeApplication,
   runtimeSession,
   sessionApi,
+  admittedSessionRequest,
   writeBorrowedSystemVariant,
   type SessionNumberOperations,
 } from './application-session';
@@ -879,7 +880,10 @@ export class RuleExecution {
   setBatchEditing(editing: boolean) {
     if (this.batchEditing === editing) return;
     if (editing && this.borrowedList && !this.borrowedList.sublist)
-      throw terminalHostError(new Error('Owner close: XF110 SubList receiver is not registered.'));
+      throw new OwnerTurnInvariantError(
+        'registration',
+        'Owner close: XF110 SubList receiver is not registered.',
+      );
     this.batchEditing = editing;
     if (this.vm) {
       this.deadline = Date.now() + SCRIPT_STEP_BUDGET_MS;
@@ -1194,13 +1198,13 @@ export class RuleExecution {
         '__refuseSessionTableOperator',
         vm.newFunction('__refuseSessionTableOperator', () => {
           const operation = 'Session TableOperator factory';
-          const error = terminalHostError(
-            new Error(
-              this.serializationTurns || this.registeredProjection?.serializing
-                ? 'Webの画面表示中は実行できません: ' + operation
-                : 'Owner close: independent Session binding required: ' + operation,
-            ),
-          );
+          const error =
+            this.serializationTurns || this.registeredProjection?.serializing
+              ? terminalHostError(new Error('Webの画面表示中は実行できません: ' + operation))
+              : new OwnerTurnInvariantError(
+                  'registration',
+                  'Owner close: independent Session binding required: ' + operation,
+                );
           this.rememberHostFailure(error);
           throw this.terminalHostFailure;
         }),
@@ -1210,8 +1214,9 @@ export class RuleExecution {
     // private-to-legacy dispatch must stop before child input or SQL (2c/3a).
     const legacyOnly = (operation: string) => {
       if (this.ownerClose) {
-        const error = terminalHostError(
-          new Error('Owner close: legacy dispatch refused: ' + operation),
+        const error = new OwnerTurnInvariantError(
+          'registration',
+          'Owner close: legacy dispatch refused: ' + operation,
         );
         this.rememberHostFailure(error);
         throw error;
@@ -1429,27 +1434,22 @@ export class RuleExecution {
       guardProjected(input.name);
       if (borrowed) {
         if (!this.ruleBodyTurns || this.serializationTurns)
-          throw terminalHostError(
-            new Error('Owner close: Session API outside the live rule turn.'),
+          throw new OwnerTurnInvariantError(
+            'turn',
+            'Owner close: Session API outside the live rule turn.',
           );
-        if (!sessionMethods.includes(input.name))
-          throw terminalHostError(
-            observeUnportedOwnerClose(
-              new Error('Owner close: unregistered rule Session method.'),
-              input.name,
-            ),
-          );
+        const { name, args } = admittedSessionRequest(input, sessionMethods);
         const began = Date.now();
         const result = borrowed.withView((view) =>
-          input.name === 'setSystemVariant'
-            ? writeBorrowedSystemVariant(view, this.document, input.args[0], input.args[1])
-            : fileOperatorMethods.includes(input.name)
-              ? files(view, input.name, input.args)
+          name === 'setSystemVariant'
+            ? writeBorrowedSystemVariant(view, this.document, args[0], args[1])
+            : fileOperatorMethods.includes(name)
+              ? files(view, name, args)
               : sessionApi(view, this.document, undefined, undefined, borrowed.sessionNumbers)[
-                  input.name
-                ]!(...input.args),
+                  name
+                ]!(...args),
         );
-        if (regulatedSessionMethods.includes(input.name)) this.deadline += Date.now() - began;
+        if (regulatedSessionMethods.includes(name)) this.deadline += Date.now() - began;
         return result;
       }
       legacyOnly('Session');
@@ -1748,7 +1748,10 @@ export class RuleExecution {
               return null;
             }
           }
-          throw terminalHostError(new Error('Owner close: invalid borrowed operator dispatch.'));
+          throw new OwnerTurnInvariantError(
+            'protocol',
+            'Owner close: invalid borrowed operator dispatch.',
+          );
         },
       );
     }
@@ -4581,11 +4584,26 @@ export function withOwnedReadRules<T, Prepared>(
             case 'log':
               log(String(args[0] ?? ''));
               return null;
+            case 'commit':
+            case 'call':
+            case 'sessionCall':
+            case 'dialog':
+            case 'checklist':
+            case 'workspaceFile':
+              break;
+            default:
+              throw new OwnerTurnInvariantError(
+                'protocol',
+                'Invalid synchronous read control: ' + action,
+              );
           }
           // In particular, never start a merge from a sync JS frame that
           // cannot suspend on conflict. W1 admits a retained checkpoint lane.
-          throw observeUnportedOwnerClose(
-            new Error('Owner close: unported synchronous read control: ' + action),
+          // A03 compatibility guard: the old synchronous XF310 frame cannot
+          // deliver a suspended guest continuation. Never retry the read here.
+          throw new OwnerTurnInvariantError(
+            'turn',
+            'Owner close: unported synchronous read control: ' + action,
           );
         },
       },
