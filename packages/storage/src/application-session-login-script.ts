@@ -121,11 +121,11 @@ export class SessionLoginScriptLifecycle {
   }
 
   /** No checkpoint or authority survives host-forced retirement. */
-  forceClose() {
+  forceClose(trace?: (run: () => void) => void) {
     if (this.#lifecycle !== 'active') return;
     this.#forcedClose = true;
     this.#lifecycle = 'ending';
-    return this.#close();
+    return this.#close(trace);
   }
 
   #complete<Receipt>(

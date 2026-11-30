@@ -353,7 +353,7 @@ test('forced close uses the retained ERR scope once, with projected identity and
     else {
       if (session.status !== 'ERR' || binding !== session.sessionID) throw Error('bad close scope');
       session.setAttribute('closeUser', session.getUserAttribute('Name'));
-      session.setUserAttribute('closedRegion', session.getAttribute('Region'));
+      session.setUserAttribute('closedRegion', session.getUserAttribute('Region'));
       try { session.createTableOperator('Select', '${'ForcedClose'}'); } catch (_) {}
     }
   `,
@@ -379,6 +379,34 @@ test('LoginScript cannot override the authenticated identity with setUserAttribu
   expect(f.login.forceClose()).toMatchObject({ status: 'ERR', diagnostic: expect.any(String) });
   expect(f.session.user.ID).toBe('operator');
   expect(Object.hasOwn(f.session.attributes, 'ID')).toBe(false);
+});
+
+test('graceful store shutdown traces one ERR turn with the retained ACT binding', async () => {
+  const f = setup(
+    'ShutdownLogin',
+    false,
+    `
+    if (session.status === 'ACT') {
+      var bound=session.sessionID;
+      session.setUserAttribute('site','east');
+    } else if (session.status !== 'ERR' || bound !== session.sessionID || session.getUserAttribute('site') !== 'east') {
+      throw Error('not the startup binding');
+    }
+  `,
+  );
+  f.store.enableSessionWorkspaceRoots();
+  const session = f.store.activeApplication(f.id, 'host shutdown').session.id;
+  await Promise.all([f.store.closeExecutions(), f.store.closeExecutions()]);
+  expect(f.store.observedApplicationSession(f.id, 'host shutdown')).toBeUndefined();
+  const history = f.store.operationalHistory(f.id).entries.map(({ record }) => record);
+  const ends = history.filter(
+    (record) => record.sessionId === session && record.sessionEvent === 'ERR',
+  );
+  expect(ends).toMatchObject([{ outcome: 'failed' }]);
+  expect(ends[0]!.error).toBeUndefined();
+  expect(
+    history.filter((record) => record.sessionId === session && record.phase === 'login-end'),
+  ).toMatchObject([{ outcome: 'completed' }]);
 });
 
 test('conflicted explicit end and forced discard do not run closing LoginScript', async () => {

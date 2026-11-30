@@ -82,7 +82,7 @@ export const sessionDataEnvironment = String.raw`
       getPreviousSibling() { return this.#parent?.#children[this.#parent.#children.indexOf(this)-1]??null; }
       hasChildNodes() { return this.#children.length>0; }
       hasAttributes() { return Object.keys(this.#attributes).length>0; }
-      getNodeType() { return {element:1,text:3,cdata:4,pi:7,comment:8,document:9}[this.#kind]; }
+      getNodeType() { return {element:1,text:3,cdata:4,pi:7,comment:8,document:9,fragment:11}[this.#kind]; }
       getNodeValue() { return characterData.includes(this.#kind)?this.#value:null; }
       setNodeValue(value) { if(characterData.includes(this.#kind)) this.setData(value); }
       getData() { if(!characterData.includes(this.#kind)) bad(); return this.#value; }
@@ -115,36 +115,57 @@ export const sessionDataEnvironment = String.raw`
       #createData(kind,name,value) {
         if(this.#kind!=='document') bad();return new XmlNode(kind,this,name,checkedXmlData(kind,value));
       }
+      createDocumentFragment() {
+        if(this.#kind!=='document') bad();return new XmlNode('fragment',this,'#document-fragment');
+      }
       createTextNode(text) { return this.#createData('text','#text',text); }
       createCDATASection(text) { return this.#createData('cdata','#cdata-section',text); }
       createComment(text) { return this.#createData('comment','#comment',text); }
       createProcessingInstruction(target,data) {
         if(nameOf(target).toLowerCase()==='xml') bad();return this.#createData('pi',target,data);
       }
-      #admitChild(child,replaced=null) {
-        if(!(child instanceof XmlNode) || child.#doc!==(this.#doc??this) || !['element','document'].includes(this.#kind)) bad();
+      #admitChildren(child,replaced=null) {
+        if(!(child instanceof XmlNode) || child.#doc!==(this.#doc??this) || !['element','document','fragment'].includes(this.#kind)) bad();
+        const fragment=child.#kind==='fragment', items=fragment?child.#children:[child];
+        // Check all candidates first; an invalid fragment stays entirely attached to its old parent.
+        const moves=new Set(items);
         let depth=0;
-        for(let p=this;p;p=p.#parent) { if(child===p) bad();if(++depth>64) limit(); }
+        for(let p=this;p;p=p.#parent) {if(child===p||moves.has(p)) bad();if(++depth>64) limit();}
         if(this.#kind==='document') {
-          if(child.#kind==='text'||child.#kind==='cdata') bad();
-          const root=this.getDocumentElement();if(child.#kind==='element'&&root&&root!==child&&root!==replaced) bad();
+          const root=this.getDocumentElement();let elements=root&&root!==replaced&&!moves.has(root)?1:0;
+          for(const node of items) {
+            if(node.#kind==='text'||node.#kind==='cdata') bad();
+            if(node.#kind==='element'&&++elements>1) bad();
+          }
         }
+        return items.slice();
       }
       appendChild(child) { return this.insertBefore(child,null); }
       insertBefore(child,reference) {
         if(reference!==null && !this.#children.includes(reference)) bad();
-        this.#admitChild(child);
+        const items=this.#admitChildren(child);
         if(child===reference) return child;
-        if(child.#parent) child.#parent.removeChild(child);
-        const i=reference===null?this.#children.length:this.#children.indexOf(reference);
-        this.#children.splice(i,0,child);child.#parent=this;return child;
+        this.#move(items,reference,0);return child;
       }
       replaceChild(child,old) {
         if(!this.#children.includes(old)) bad();
-        this.#admitChild(child,old);
+        const items=this.#admitChildren(child,old);
         if(child===old) return old;
-        if(child.#parent) child.#parent.removeChild(child);
-        this.#children[this.#children.indexOf(old)]=child;child.#parent=this;old.#parent=null;return old;
+        this.#move(items,old,1);old.#parent=null;return old;
+      }
+      #move(items,reference,remove) {
+        if(items.length>16384) limit();
+        for(const node of items) {
+          // A fragment has exactly these children; detach it once, below.
+          if(node.#parent?.#kind!=='fragment') node.#parent?.removeChild(node);
+        }
+        const previous=items[0]?.#parent;
+        if(previous?.#kind==='fragment') {
+          if(items.length===1) previous.removeChild(items[0]);else previous.#children=[];
+        }
+        const at=reference===null?this.#children.length:this.#children.indexOf(reference);
+        this.#children.splice(at,remove,...items);
+        for(const node of items) node.#parent=this;
       }
       #clone(owner,deep,depth) {
         if(depth>64) limit();
@@ -163,14 +184,14 @@ export const sessionDataEnvironment = String.raw`
       }
       getTextContent() {
         if(this.#kind==='document') return null;
-        if(this.#kind!=='element') return this.#value;
+        if(this.#kind!=='element'&&this.#kind!=='fragment') return this.#value;
         let text='';
         this.#walk(node=>{ if(node.#kind==='text'||node.#kind==='cdata') { text+=node.#value;if(text.length>max) limit(); } });
         return text;
       }
       setTextContent(value) {
         if(this.#kind==='document') return;
-        if(this.#kind!=='element') {this.setData(value);return;}
+        if(this.#kind!=='element'&&this.#kind!=='fragment') {this.setData(value);return;}
         const text=value===null?'':xmlText(value);
         for (const child of this.#children) child.#parent=null;
         this.#children=[]; if(text) this.appendChild(this.#doc.createTextNode(text));
@@ -354,6 +375,42 @@ export const sessionDataEnvironment = String.raw`
       putOpt(key,value) {
         if(this.#array) bad();return key==null||value==null?this:this.put(key,value);
       }
+      putOnce(key,value) {
+        if(this.#array) bad();
+        if(key==null||value==null) return this;
+        if(this.has(key)) bad();return this.put(key,value);
+      }
+      append(key,value) {
+        if(this.#array) bad();
+        const current=this.opt(key);
+        if(current===null) return this.put(key,new JsonContainer(true).put(value));
+        JsonContainer.check(current,true).put(value);return this;
+      }
+      toJSONArray(names) {
+        if(this.#array) bad();
+        if(names===null) return null;
+        JsonContainer.check(names,true);
+        if(!names.length()) return null;
+        const array=new JsonContainer(true);
+        for(let i=0;i<names.length();i++) array.#values.push(this.#values[names.getString(i)]??jsonNull);
+        return array;
+      }
+      toJSONObject(names) {
+        if(!this.#array) bad();
+        if(names===null) return null;
+        JsonContainer.check(names,true);
+        if(!names.length()||!this.length()) return null;
+        const object=new JsonContainer(false);
+        for(let i=0;i<names.length();i++) {
+          const key=names.getString(i);
+          if(i<this.length()) object.#values[key]=this.#values[i];else delete object.#values[key];
+        }
+        return object;
+      }
+      join(separator) {
+        if(!this.#array || (separator!==null&&typeof separator!=='string')) bad();
+        return this.#stringify(0,String(separator));
+      }
       accumulate(key,value) {
         if(this.#array) bad();key=this.#key(key);
         const prior=this.#values[key];
@@ -384,6 +441,9 @@ export const sessionDataEnvironment = String.raw`
         const indent=args.length?args[0]:0;
         if(args.length>1||!Number.isInteger(indent)) bad();
         if(indent>64) limit();
+        try {return this.#stringify(indent);} catch(e) {if(!args.length&&e instanceof Error)return null;throw e;}
+      }
+      #stringify(indent,separator) {
         const seen=new Set();let result='';
         const add=part=>{result+=part;if(result.length>max) limit();};
         function emit(value,depth,level=0) {
@@ -412,7 +472,12 @@ export const sessionDataEnvironment = String.raw`
             add(typeof item==='string'?quote(item):Object.is(item,-0)?'-0':JSON.stringify(item));
           }
         }
-        try {emit(this,0);return result;} catch(e) {if(!args.length&&e instanceof Error)return null;throw e;}
+        if(separator===undefined) emit(this,0);
+        else {
+          seen.add(this);
+          for(let i=0;i<this.#values.length;i++) {if(i) add(separator);emit(this.#values[i],0,1);}
+        }
+        return result;
       }
       static parse(input,array) {
         if(typeof input!=='string') return null;if(input.length>max) limit();

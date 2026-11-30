@@ -51,6 +51,38 @@ function fixture() {
   return { fn, document, state };
 }
 
+test('runtime shows a pending command without inventing counts, then displays the polled meter', async () => {
+  const f = fixture();
+  let finish!: (value: Response) => void;
+  fetcher.mockImplementation(async (input) => {
+    if (String(input).endsWith('/start')) return new Promise((resolve) => (finish = resolve));
+    if (String(input).includes('/progress/request/'))
+      return Response.json({
+        progress: [{ frameId: 'frame', functionId: '', text: '', value: 1, max: 4 }],
+      });
+    return Response.json({});
+  });
+  const view = render(
+    <RuntimeRenderScopeContext.Provider value={{ role: 'runtime', refresh: async () => {} }}>
+      <ScriptLauncher
+        id="project"
+        fn={f.fn}
+        document={f.document}
+        definitionRevision={1}
+        autoStart
+      />
+    </RuntimeRenderScopeContext.Provider>,
+  );
+  const pending = await view.findByRole('progressbar', { name: '処理の応答待ち' });
+  expect(pending.hasAttribute('value')).toBe(false);
+  const progress = await view.findByRole('progressbar', { name: '処理の進捗' });
+  expect(progress.getAttribute('value')).toBe('1');
+  await act(async () =>
+    finish(Response.json({ ...f.state, status: 'completed', pending: undefined })),
+  );
+  expect(view.queryByRole('progressbar')).toBeNull();
+});
+
 test('runtime waits for fresh live-frame presentation before displaying a retained child', async () => {
   const f = fixture();
   fetcher.mockResolvedValue(Response.json(f.state));

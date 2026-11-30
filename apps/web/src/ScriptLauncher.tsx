@@ -304,6 +304,9 @@ export function ScriptLauncher({
       const controller = new AbortController();
       let wake: ReturnType<typeof setTimeout> | undefined;
       if (activityPath) {
+        // The browser can show an outstanding command even when CPU-bound
+        // guest work prevents the server from answering its progress poll.
+        setLiveProgress([]);
         const poll = async () => {
           if (!mounted.current || controller.signal.aborted) return;
           try {
@@ -1217,12 +1220,16 @@ export function ScriptLauncher({
     <div className="function-runtime script-launcher">
       {(!embedded || !!state?.console) && startWarning}
       {state?.activityLogUnavailable && <Notice>実行履歴を保存できませんでした。</Notice>}
-      {(liveProgress ?? state?.progress)?.map((item) => (
-        <label key={item.frameId}>
-          {item.text || item.functionId} ({item.value}/{item.max}){' '}
-          <progress aria-label={item.text || item.functionId} max={item.max} value={item.value} />
-        </label>
-      ))}
+      {liveProgress?.length === 0 && <progress aria-label="処理の応答待ち" />}
+      {(liveProgress ?? state?.progress)?.map((item) => {
+        const label = item.text || item.functionId || '処理の進捗';
+        return (
+          <label key={item.frameId}>
+            {label} ({item.value}/{item.max}){' '}
+            <progress aria-label={label} max={item.max} value={item.value} />
+          </label>
+        );
+      })}
       {!embedded && !state?.console && (
         <>
           <div className="section-heading">

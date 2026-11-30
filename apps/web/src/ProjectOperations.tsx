@@ -48,7 +48,12 @@ export function ProjectOperations({ id }: { id: string }) {
     functionId: string;
   }>();
   const [focus, setFocus] = useState<string>();
-  const [destination, setDestination] = useState<{ run: string; output: string; path: string }>();
+  const [destination, setDestination] = useState<{
+    run: string;
+    output: string;
+    path: string;
+    target: 'attachment' | 'workspace';
+  }>();
   const filteredButton = useRef<HTMLButtonElement>(null);
   const latestButton = useRef<HTMLButtonElement>(null);
   const olderButton = useRef<HTMLButtonElement>(null);
@@ -182,7 +187,7 @@ export function ProjectOperations({ id }: { id: string }) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ destination: destination.path }),
+          body: JSON.stringify({ destination: destination.path, target: destination.target }),
         },
       );
       const result = await response.json();
@@ -303,6 +308,7 @@ export function ProjectOperations({ id }: { id: string }) {
                         run: file.run,
                         output: file.output,
                         path: `outputs/${file.name}`,
+                        target: 'attachment',
                       });
                     }}
                   >
@@ -319,6 +325,24 @@ export function ProjectOperations({ id }: { id: string }) {
                 void saveOutput();
               }}
             >
+              <label>
+                保存領域{' '}
+                <select
+                  value={destination.target}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setDestination({
+                      ...destination,
+                      target: event.target.value === 'workspace' ? 'workspace' : 'attachment',
+                    })
+                  }
+                >
+                  <option value="attachment">添付ファイル</option>
+                  <option value="workspace">
+                    作業領域（プロジェクトのスクリプトから利用可能）
+                  </option>
+                </select>
+              </label>
               <label>
                 出力先の相対パス{' '}
                 <input

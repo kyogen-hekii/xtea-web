@@ -26,7 +26,7 @@ const segmentPattern = /^\d{13}-[0-9a-f-]{36}\.jsonl$/;
 const day = 86_400_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const output = /^\d{13}-[0-9a-f-]{36}-[0-9a-f-]{36}\.(pdf|xlsx)\.retained$/;
-const stagingPattern = /^\.stage-(\d{1,10})-[0-9a-f-]{36}$/;
+const stagingPattern = /^\.stage-([1-9]\d{0,9})-([0-9a-f-]{36})$/;
 const stagingFile = (dir: string) => join(dir, `.stage-${process.pid}-${randomUUID()}`);
 
 export function retainedOutputMime(name: string) {
@@ -452,7 +452,7 @@ export class OperationalJournal {
     const before = this.now() - this.policy().logDays * day;
     for (const name of readdirSync(dir)) {
       const staging = stagingPattern.exec(name);
-      if (staging && writerGone(Number(staging[1]))) {
+      if (staging && uuid.test(staging[2]!) && writerGone(Number(staging[1]))) {
         const path = join(dir, name);
         try {
           const stat = lstatSync(path);

@@ -5431,6 +5431,11 @@
       "originals": ["driver/help/Table.HTML", "driver/help/Session.HTML"],
       "change": "E21/S21 strict charset and delimited text adapters."
     },
+    "packages/storage/src/exchange-xls.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Session.HTML", "XeadDriver/src/xeadDriver/XFExcelFileOperator.java"],
+      "change": "S20 bounded read-only CFB v3 and BIFF8 interpreter based on Microsoft MS-CFB and MS-XLS format specifications; no Java source incorporated."
+    },
     "packages/storage/src/exchange-xlsx.ts": {
       "classification": "project-authored",
       "originals": ["driver/help/Session.HTML"],

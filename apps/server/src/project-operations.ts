@@ -3,7 +3,12 @@ import { z } from 'zod';
 import { checkOperationalPolicy, type ProjectStore } from '@xtea/storage';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
 
-const archiveOutput = z.object({ destination: z.string().min(1).max(1024) }).strict();
+const archiveOutput = z
+  .object({
+    destination: z.string().min(1).max(1024),
+    target: z.enum(['attachment', 'workspace']).optional(),
+  })
+  .strict();
 
 export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessions) {
   return new Hono<AuthEnvironment>()
@@ -45,6 +50,7 @@ export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessi
           c.req.param('run'),
           c.req.param('output'),
           input.data.destination,
+          input.data.target,
         ),
         201,
       );

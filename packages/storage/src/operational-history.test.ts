@@ -36,8 +36,9 @@ test('retains XLSX in the owner namespace and reclaims only aged staging files f
     const orphan = join(dir, `.stage-${dead.pid}-${randomUUID()}`);
     const live = join(dir, `.stage-${process.pid}-${randomUUID()}`);
     const unrecognized = join(dir, randomUUID() + '.output-staging');
+    const malformed = join(dir, `.stage-${dead.pid}-${'-'.repeat(36)}`);
     const old = new Date(Date.now() - 2 * 86_400_000);
-    for (const file of [orphan, live, unrecognized]) {
+    for (const file of [orphan, live, unrecognized, malformed]) {
       writeFileSync(file, 'staging');
       utimesSync(file, old, old);
     }
@@ -45,11 +46,39 @@ test('retains XLSX in the owner namespace and reclaims only aged staging files f
     expect(existsSync(orphan)).toBe(false);
     expect(existsSync(live)).toBe(true);
     expect(existsSync(unrecognized)).toBe(true);
+    expect(existsSync(malformed)).toBe(true);
     const policy = { ...retention, segmentKiB: 256 };
     expect(operationalSegmentKiB(policy, '22000') * 1024).toBe(22000);
     expect(operationalSegmentKiB(policy, '200') * 1024).toBe(8192);
     expect(operationalSegmentKiB(policy, '0')).toBe(256);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a live store removes expired output without a request and cancels the periodic timer on close', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea-output-periodic-'));
+  vi.useFakeTimers();
+  const store = new ProjectStore(root);
+  try {
+    const id = store.create({ name: 'Periodic output' }).id;
+    store.configureOperationalRetention(id, retention);
+    const path = join(root, id, '.execution-history');
+    store.retainExecutionOutput(id, randomUUID(), 'owner', 'Output.xlsx', Buffer.from('bytes'));
+    const file = readdirSync(path).find((item) => item.endsWith('.retained'))!;
+    const unrelated = join(path, '.stage-unknown');
+    writeFileSync(unrelated, 'leave alone');
+    await vi.advanceTimersByTimeAsync(26_000);
+    expect(existsSync(join(path, file))).toBe(true);
+    await vi.advanceTimersByTimeAsync(274_000);
+    expect(existsSync(join(path, file))).toBe(false);
+    expect(existsSync(unrelated)).toBe(true);
+    const count = vi.getTimerCount();
+    await store.closeExecutions();
+    expect(vi.getTimerCount()).toBe(count - 1);
+  } finally {
+    await store.closeExecutions();
+    vi.useRealTimers();
     rmSync(root, { recursive: true, force: true });
   }
 });

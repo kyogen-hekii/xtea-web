@@ -47,6 +47,7 @@ test('restores progress and lets the owner inspect the settled log and change re
       (response) => response.url().includes('/progress/request/') && response.ok(),
     );
     await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+    await expect(page.getByRole('progressbar', { name: '処理の応答待ち' })).toBeVisible();
     expect(await (await polled).json()).toMatchObject({ progress: [{ value: 1, max: 3 }] });
     await expect(page.locator('progress')).toHaveAttribute('value', '1');
   } finally {
@@ -131,5 +132,14 @@ test('owner can download a settled PDF from operational history', async ({ page 
   await expect(panel.getByRole('status')).toContainText('exports/kept.pdf');
   const asset = await page.request.get(`${base}/assets/download?path=exports%2Fkept.pdf`);
   expect(asset.ok()).toBe(true);
-  expect((await asset.body()).subarray(0, 5).toString()).toBe('%PDF-');
+  const bytes = await asset.body();
+  expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+  await panel.getByRole('button', { name: /^report-.*\.pdf をプロジェクトに保存$/ }).click();
+  await panel.getByLabel('保存領域').selectOption('workspace');
+  await panel.getByLabel('出力先の相対パス').fill('scripts/kept.pdf');
+  await panel.getByRole('button', { name: '出力の保存を確定' }).click();
+  await expect(panel.getByRole('status')).toContainText('scripts/kept.pdf');
+  const work = await page.request.get(`${base}/workspace/download?path=scripts%2Fkept.pdf`);
+  expect(work.ok()).toBe(true);
+  expect(await work.body()).toEqual(bytes);
 });

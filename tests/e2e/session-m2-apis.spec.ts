@@ -11,7 +11,8 @@ const script = (from: string, to: string) => `
   var json=session.createJsonObject("{answer=>{message:'copied',},}");
   item.setTextContent(session.getJsonObject(json,'answer').optString('message','missing'));
   var root=doc.getDocumentElement(), children=root.getChildNodes();
-  root.appendChild(item);
+  var fragment=doc.createDocumentFragment(); fragment.appendChild(item);root.appendChild(fragment);
+  if(fragment.hasChildNodes() || session.createJsonArray('[1,2]').join('/')!=='1/2') throw Error('guest collections');
   if(children.getLength()!==1 || children.item(0)!==item) throw Error('expected live children');
   var value=session.parseStringToGetXmlDocument(session.parseXmlDocumentToGetString(doc)).getElementsByTagNameNS('urn:result','value').item(0).getTextContent();
   var bytes=session.decodeBase64StringToByteArray(' _-A=');

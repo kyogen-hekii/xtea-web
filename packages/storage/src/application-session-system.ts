@@ -72,20 +72,24 @@ const algorithms = new Map(
 const available = new Set(getHashes());
 const text = (value: unknown) => (value === null ? 'null' : String(value));
 function digest(value: unknown, name: unknown, expand: unknown = 1, salt: unknown = '') {
-  const algorithm = algorithms.get(
-    String(name)
-      .toUpperCase()
-      .replace(/^OID\./, ''),
-  );
+  if (
+    typeof name !== 'string' ||
+    (value !== null && typeof value !== 'string') ||
+    (salt !== null && typeof salt !== 'string') ||
+    typeof expand !== 'number'
+  )
+    throw terminalHostError(new Error('ダイジェストの引数を確認してください。'));
+  const algorithm = algorithms.get(name.toUpperCase().replace(/^OID\./, ''));
   if (!algorithm) return ''; // Source's NoSuchAlgorithmException branch.
   if (algorithm !== 'md2' && !available.has(algorithm))
     throw terminalHostError(new Error('このダイジェスト方式は実行環境で利用できません。'));
-  const rounds = Number(expand);
-  if (!Number.isInteger(rounds) || rounds <= -2147483648 || rounds > 2147483647)
+  const rounds = expand;
+  if (!Number.isInteger(rounds) || rounds < -2147483648 || rounds > 2147483647)
     throw terminalHostError(new Error('ダイジェストの反復回数は32ビット整数で指定してください。'));
   const suffix = text(salt);
   let result = text(value);
-  const count = Math.max(1, rounds);
+  // Java calculates int (expand - 1); INT_MIN would schedule 2^31 rounds.
+  const count = rounds === -2147483648 ? 2147483648 : Math.max(1, rounds);
   if (count > 10000 || (Math.max(result.length, 128) + suffix.length) * count > 4 * 1024 * 1024)
     throw webLimitRefusal('ダイジェストの入力・反復回数が上限を超えています。');
   // Java's UTF-8 encoder replaces malformed UTF-16 with '?', not U+FFFD.
@@ -120,7 +124,7 @@ export function sessionSystemApi(document: ModelDocument, userId: string) {
       if (!args.length) return userDigest(userId, value);
       if (args.length !== 1 && args.length !== 3)
         throw new Error('ダイジェストの引数を確認してください。');
-      return digest(value, args[0], args[1], args[2]);
+      return args.length === 1 ? digest(value, args[0]) : digest(value, args[0], args[1], args[2]);
     },
     getDigestedValueForUser: (...args: unknown[]) => {
       if (args.length === 1) return userDigest(userId, args[0]);

@@ -141,10 +141,10 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
     expect(pdf.status).toBe(200);
     const bytes = Buffer.from(await pdf.arrayBuffer());
     expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
-    const archive = (destination: string) => ({
+    const archive = (destination: string, target?: 'workspace') => ({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ destination }),
+      body: JSON.stringify({ destination, target }),
     });
     expect(
       (await fresh.rawRequest(download + '/archive', archive('reports/result.pdf'))).status,
@@ -156,11 +156,31 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
     expect((await fresh.request(download + '/archive', archive('reports/result.pdf'))).status).toBe(
       409,
     );
+    expect(
+      (await fresh.rawRequest(download + '/archive', archive('delivery/result.pdf', 'workspace')))
+        .status,
+    ).toBe(401);
+    expect(
+      (await fresh.request(download + '/archive', archive('delivery/result.pdf', 'workspace')))
+        .status,
+    ).toBe(201);
+    expect(
+      (await fresh.request(download + '/archive', archive('delivery/RESULT.pdf', 'workspace')))
+        .status,
+    ).toBe(409);
+    expect(
+      (await fresh.request(download + '/archive', archive('../out.pdf', 'workspace'))).status,
+    ).toBe(422);
     const clock = vi.spyOn(Date, 'now').mockReturnValue(log.downloads[0].expiresAt + 1);
     try {
       expect((await fresh.request(download)).status).toBe(404);
       const asset = await fresh.request(`${path}/assets/download?path=reports%2Fresult.pdf`);
       expect(Buffer.from(await asset.arrayBuffer())).toEqual(bytes);
+      const workspace = await fresh.request(
+        `${path}/workspace/download?path=delivery%2Fresult.pdf`,
+      );
+      expect(workspace.status).toBe(200);
+      expect(Buffer.from(await workspace.arrayBuffer())).toEqual(bytes);
     } finally {
       clock.mockRestore();
     }

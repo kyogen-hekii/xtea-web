@@ -653,9 +653,10 @@ export function sessionApi(
     getUserID: () => userAttribute('ID'),
     getUserName: () => userAttribute('Name'),
     getUserAttribute: (name) => {
-      if (!identityKey(name))
-        throw terminalHostError(new Error('この利用者属性はWebの公開対象ではありません。'));
-      return userAttribute(name);
+      if (identityKey(name)) return userAttribute(name);
+      if (typeof name === 'string' && Object.hasOwn(state.attributes, name))
+        return state.attributes[name];
+      else throw terminalHostError(new Error('この利用者属性はWebの公開対象ではありません。'));
     },
     getUserEmployeeNo: () => userAttribute('EmployeeNo'),
     getUserEmailAddress: () => userAttribute('EmailAddress'),

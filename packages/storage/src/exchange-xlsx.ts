@@ -127,7 +127,7 @@ const cellError = new Set([
   '#N/A',
   '#GETTING_DATA',
 ]);
-function numberFormat(id: number, format: string) {
+export function numberFormat(id: number, format: string) {
   const code = format.replace(/"[^"]*"|\\.|[_*].|\[(?![hms]+\])[^\]]*\]/gi, '');
   if (dateBuiltin.has(id) || /[yd]/i.test(code) || /^m+$/i.test(code)) return 'date';
   if (timeBuiltin.has(id) || /[hs]/i.test(code)) return 'time';
@@ -149,7 +149,7 @@ export function excelDateSerial(iso: string, date1904 = false) {
   if (day < 0 || (!date1904 && day === 0)) throw bad('Excelで表現できない日付です。');
   return !date1904 && day >= 60 ? day + 1 : day;
 }
-function serialDate(value: number, date1904: boolean) {
+export function serialDate(value: number, date1904: boolean) {
   const day = Math.floor(value);
   if (!Number.isFinite(day) || (date1904 ? day < 0 : day <= 0 || day === 60) || day > 2958465)
     throw bad('無効または未対応のExcel日付です。');
@@ -171,6 +171,27 @@ const richText = (n: XmlNode) =>
     .join('');
 const numeric = (value: string) =>
   /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value) && Number.isFinite(Number(value));
+type FormulaRange = { top: number; left: number; bottom: number; right: number };
+const covers = (range: FormulaRange, row: number, column: number) =>
+  row >= range.top && row <= range.bottom && column >= range.left && column <= range.right;
+function formulaRange(value: string | undefined) {
+  const match = /^([A-Z]{1,3})([1-9]\d*)(?::([A-Z]{1,3})([1-9]\d*))?$/.exec(value ?? '');
+  const column = (letters: string) =>
+    [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  if (!match) throw bad('数式の範囲が不正です。');
+  const left = column(match[1]!),
+    top = Number(match[2]) - 1;
+  const right = match[3] ? column(match[3]) : left,
+    bottom = match[4] ? Number(match[4]) - 1 : top;
+  if (
+    !coord(bottom, exchangeRowLimit) ||
+    !coord(right, exchangeColumnLimit) ||
+    top > bottom ||
+    left > right
+  )
+    throw bad('数式の範囲が不正です。');
+  return { top, left, bottom, right };
+}
 function rewriteRichString(source: XmlNode, value: string) {
   const runs = structuredClone(source.children);
   const leaves = runs.map((run) => {
@@ -312,6 +333,7 @@ export function openExchangeWorkbook(
     if (Object.keys(files).some((path) => path.startsWith('xl/worksheets/') && !paths.has(path)))
       throw bad('参照されていないシートがあります。');
     const dirty = new Set<XmlNode>();
+    const protectedFormulas = new Map<XmlNode, FormulaRange[]>();
     let structureChanged = false;
     let stagedBytes = Object.values(files).reduce((sum, file) => sum + file.length, 0);
     function data(tree: XmlNode) {
@@ -324,13 +346,7 @@ export function openExchangeWorkbook(
         v = child(cell, 'v')?.text;
       const formula = child(cell, 'f');
       if (profile === 'operator' && formula) {
-        if (
-          !formula.text.trim() ||
-          Object.keys(formula.attributes).length ||
-          formula.children.length ||
-          child(cell, 'is') ||
-          !['n', 'b', 'str', 'e'].includes(t)
-        )
+        if (formula.children.length || child(cell, 'is') || !['n', 'b', 'str', 'e'].includes(t))
           throw bad('共有・配列または未対応の数式です。');
         if (
           v &&
@@ -394,6 +410,9 @@ export function openExchangeWorkbook(
         )
       )
         throw bad('シートに未対応の機能があります。');
+      const ranges: FormulaRange[] = [];
+      const shared = new Map<string, FormulaRange>();
+      const followers: { id: string; row: number; column: number }[] = [];
       let prev = -1;
       for (const row of data(tree).children) {
         const r = rowNum(row);
@@ -419,9 +438,51 @@ export function openExchangeWorkbook(
             throw bad('数式・未対応の書式またはセル構造です。');
           column = index;
           value(c);
-          formulas ||= !!child(c, 'f');
+          const formula = child(c, 'f');
+          if (!formula) continue;
+          formulas = true;
+          const { t, ref, si } = formula.attributes;
+          const keys = Object.keys(formula.attributes);
+          if (t === undefined || t === 'normal') {
+            if (keys.some((key) => key !== 't') || !formula.text.trim())
+              throw bad('通常の数式の属性が不正です。');
+            continue;
+          }
+          if (
+            (t !== 'shared' && t !== 'array') ||
+            keys.some((key) => key !== 't' && key !== 'ref' && !(key === 'si' && t === 'shared')) ||
+            (t === 'shared' && (!si || !/^(?:0|[1-9]\d{0,9})$/.test(si) || Number(si) > 0xffffffff))
+          )
+            throw bad('未対応の数式です。');
+          if (t === 'shared' && ref === undefined && !formula.text.trim()) {
+            followers.push({ id: si!, row: r, column: index });
+            continue;
+          }
+          const range = formulaRange(ref);
+          if (
+            !formula.text.trim() ||
+            range.top !== r ||
+            range.left !== index ||
+            (t === 'shared' && shared.has(si!)) ||
+            ranges.length >= 256 ||
+            ranges.some(
+              (old) =>
+                range.top <= old.bottom &&
+                old.top <= range.bottom &&
+                range.left <= old.right &&
+                old.left <= range.right,
+            )
+          )
+            throw bad('共有・配列数式の範囲が重複しているか不正です。');
+          if (t === 'shared') shared.set(si!, range);
+          ranges.push(range);
         }
       }
+      for (const { id, row, column } of followers) {
+        const master = shared.get(id);
+        if (!master || !covers(master, row, column)) throw bad('共有数式の親がありません。');
+      }
+      if (ranges.length) protectedFormulas.set(tree, ranges);
     }
     const locate = (i: number, r: number, c: number) =>
       sheetsByIndex[i] &&
@@ -546,7 +607,11 @@ export function openExchangeWorkbook(
       set(i: number, r: number, c: number, input: unknown) {
         const cell = locate(i, r, c);
         if (!cell || !['string', 'number', 'boolean'].includes(typeof input)) return false;
-        if (child(cell, 'f') || cell.attributes.t === 'e')
+        if (
+          child(cell, 'f') ||
+          cell.attributes.t === 'e' ||
+          protectedFormulas.get(sheetsByIndex[i]!.tree)?.some((range) => covers(range, r, c))
+        )
           throw bad('数式・エラーセルの値は変更できません。');
         const rich = richString(cell);
         if (rich && profile !== 'operator') throw bad('リッチテキストのセル値は編集できません。');

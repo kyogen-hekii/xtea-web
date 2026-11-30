@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -172,6 +172,58 @@ test.each([false, true])(
       configure,
       { AMOUNT: '1234567890123456.25' },
     );
+  },
+);
+
+test.each([false, true])(
+  'copy reads an applied SubDB snapshot with a physical table alias (workspace=%s)',
+  async (workspace) => {
+    const f = sessionCopyFixture('Mapped');
+    f.source.attributes = { ...f.source.attributes, DB: 'READ', ModuleID: 'source_rows' };
+    f.document.editorSystem!.subDBs = [{ id: 'READ', attributes: { ID: 'READ' } }];
+    const dir = mkdtempSync(join(tmpdir(), 'xtea-session-copy-snapshot-'));
+    const source = join(dir, 'snapshot.sqlite');
+    const store = new ProjectStore(join(dir, 'projects'));
+    if (workspace) store.enableSessionWorkspaceRoots();
+    try {
+      const db = new DatabaseSync(source);
+      try {
+        db.exec(
+          "CREATE TABLE source_rows (ID INTEGER NOT NULL, CAT TEXT NOT NULL, LABEL TEXT, PRIMARY KEY(ID,CAT)); INSERT INTO source_rows VALUES(1,'A    ','from snapshot')",
+        );
+      } finally {
+        db.close();
+      }
+      const before = readFileSync(source);
+      const id = store.create({ name: 'Copy snapshot' }).id;
+      store.saveApplication(id, 0, f.definition);
+      store.bindSubDb(id, 'READ', source, f.document.id);
+      store.applyApplication(id, 1, f.document.id);
+      const result = await store.startExecution(
+        id,
+        f.run.id,
+        {
+          requestId: randomUUID(),
+          definitionRevision: 1,
+          parameters: { MODE: 'ADD', END: 'commit' },
+        },
+        'writer',
+      );
+      expect(result, result.error).toMatchObject({
+        status: 'completed',
+        commits: 1,
+        result: { COPIED: 1 },
+      });
+      expect(
+        store.applicationRecord(id, f.output.id, { ID: '1', CAT: 'A' }, 'reader').values[
+          f.target.id + '.LABEL'
+        ],
+      ).toBe('from snapshot');
+      expect(readFileSync(source)).toEqual(before);
+    } finally {
+      await store.closeExecutions();
+      rmSync(dir, { recursive: true, force: true });
+    }
   },
 );
 

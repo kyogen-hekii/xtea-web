@@ -635,9 +635,11 @@ export class ProjectStore {
   private readonly tabPages = new Map<string, { page: string; timer?: NodeJS.Timeout }>();
   private readonly releasingTabs = new Map<string, Promise<void>>();
   private readonly unlabelledLeases = new Map<string, NodeJS.Timeout>();
+  private readonly operationalSweep: NodeJS.Timeout;
   /** Cookie-scoped HTTP clients cannot send a dependable page-close signal. */
   observeUnlabelledClient(client: string) {
-    if (!/^xtea-auth:[0-9a-f]{64}:[0-9a-f-]{36}$/.test(client)) return;
+    if (!/^xtea-auth:[0-9a-f]{64}:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(client))
+      return;
     this.assertRuntimeClient(client);
     const previous = this.unlabelledLeases.get(client);
     if (!previous && ![...this.sessions.keys()].some((key) => key.startsWith(client + ':'))) return;
@@ -1195,6 +1197,13 @@ export class ProjectStore {
     this.reportAdapters = { ...defaultReportAdapters, ...reportAdapters };
     mkdirSync(root, { recursive: true });
     this.sweepOperationalLogs(true);
+    this.operationalSweep = setInterval(() => {
+      try {
+        this.sweepOperationalLogs();
+      } catch {
+        console.warn('Periodic operational history cleanup failed.');
+      }
+    }, 5 * 60_000).unref();
   }
 
   private journal(id: string) {
@@ -1229,7 +1238,9 @@ export class ProjectStore {
     run: string,
     output: string,
     destination: string,
+    target: 'attachment' | 'workspace' = 'attachment',
   ) {
+    this.assertAcceptingWork();
     const result = this.retainedDownload(id, owner, run, output);
     const suffix = result.name.toLowerCase().endsWith('.xlsx') ? '.xlsx' : '.pdf';
     if (assetPath(destination) !== destination || !destination.toLowerCase().endsWith(suffix))
@@ -1237,6 +1248,11 @@ export class ProjectStore {
         `出力先にはプロジェクト内の相対パス（${suffix}）を指定してください。`,
         422,
       );
+    if (target === 'workspace') {
+      const main = join(this.directory(id), 'data.sqlite3');
+      const { revision } = workspaceInventory(main);
+      return putWorkspaceFile(main, revision, destination, result.bytes.toString('base64'), true);
+    }
     return this.withApplication(id, (db) => {
       const current = readAssets(db);
       const saved = writeAsset(
@@ -3144,7 +3160,9 @@ export class ProjectStore {
     let failed = false;
     try {
       login.prepareForcedClose(session);
-      failed = !!login.lifecycle.forceClose()?.diagnostic;
+      failed = !!login.lifecycle.forceClose((evaluate) =>
+        this.runDirectActivity(project, session, '', 'login-end', evaluate),
+      )?.diagnostic;
     } catch {
       failed = true;
     }
@@ -3197,6 +3215,13 @@ export class ProjectStore {
       this.workspaceDirectRecords.delete(key);
       this.hostFeedbackJournal.clearClient(id, client);
       this.checkLists.delete(key);
+    }
+    // Explicit End should release a cookie's timer, not leave a no-op lease
+    // around for half an hour. Do not touch other projects on the same cookie.
+    const lease = this.unlabelledLeases.get(client);
+    if (lease && ![...this.sessions.keys()].some((other) => other.startsWith(client + ':'))) {
+      clearTimeout(lease);
+      this.unlabelledLeases.delete(client);
     }
   }
   startExecution(
@@ -3978,6 +4003,7 @@ export class ProjectStore {
     // Synchronous admission barrier precedes the first await and owner snapshot.
     // Already-admitted HTTP bodies may finish parsing while shutdown drains.
     this.shuttingDown = true;
+    clearInterval(this.operationalSweep);
     const serviceTurns = Promise.allSettled(this.serviceTurns);
     for (const lease of this.tabPages.values()) clearTimeout(lease.timer);
     this.tabPages.clear();
@@ -4015,12 +4041,17 @@ export class ProjectStore {
     const failures = results.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     );
-    if (this.#workspaceEnabled) {
-      for (const [key, session] of this.sessions)
-        this.forceCloseLogin(key.slice(key.lastIndexOf(':') + 1), session);
-      this.sessions.clear();
+    // A separate drain may already have retired some sessions. Take each
+    // remaining namespace out of the registry before running its close hook.
+    for (const [key, session] of this.sessions) {
+      this.sessions.delete(key);
+      this.forceCloseLogin(key.slice(key.lastIndexOf(':') + 1), session);
     }
-    this.sweepOperationalLogs();
+    try {
+      this.sweepOperationalLogs();
+    } catch (error) {
+      failures.push(error);
+    }
     try {
       this.sessionWorkspaces.close();
     } catch (error) {

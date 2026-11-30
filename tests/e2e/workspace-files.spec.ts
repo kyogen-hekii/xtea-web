@@ -1,6 +1,7 @@
 import { expect, test, type Page } from './support/runtime-test';
 import { workspaceFilesFixture, workspaceBytes } from '../fixtures/workspace-files';
 import { sessionExcelFixture } from '../fixtures/session-excel';
+import { sessionXlsFixture } from '../fixtures/session-xls';
 import { chooseFiles, reloadSettled, settled, startAndSettle } from './support/settle';
 import { readRecords } from './support/read-records';
 import { headerExecutionFixture, headerRule } from '../fixtures/header-execution';
@@ -204,6 +205,8 @@ test('Driver saves a styled workbook edit without replacing formula and error ce
     page,
     false,
     `
+    const xls=session.createExcelFileOperator('legacy.xls');
+    if(xls.getLastRowIndex(0)!==4 || xls.getValueAt(0,0,0)!=='日本') throw Error('legacy read');
     const book=session.createExcelFileOperator('styled.xlsx');
     if(book.getValueAt(0,0,0)!=='' || book.getValueAt(0,0,1)!=='') throw Error('formula/error');
     if(!book.setValueAt(0,0,2,'WXYZ') || !book.commit()) throw Error('save');
@@ -214,6 +217,10 @@ test('Driver saves a styled workbook edit without replacing formula and error ce
     data: { revision: 2, path: 'styled.xlsx', base64: sessionExcelFixture().toString('base64') },
   });
   expect(upload.ok(), await upload.text()).toBe(true);
+  const legacy = await page.request.put(base + '/workspace', {
+    data: { revision: 3, path: 'legacy.xls', base64: sessionXlsFixture(true).toString('base64') },
+  });
+  expect(legacy.ok(), await legacy.text()).toBe(true);
   await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect(page.getByText('Saved WXYZ', { exact: true }).first()).toBeVisible();
   const download = await page.request.get(base + '/workspace/download?path=styled.xlsx');

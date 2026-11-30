@@ -9,6 +9,7 @@ import {
 import { exactDecimalCanonical } from './application-decimal';
 import { assertRuntimeReadFields } from './application-reference-table';
 import { bindQueryValue } from './application-sql';
+import { physicalTable } from './application-store';
 import { executeTableOperator, type OperatorRequest } from './application-table-operator';
 import { isTerminalHostError, terminalHostError, webLimitRefusal } from './errors';
 import { executeWorkspaceOperator } from './sqlite-workspace-image';
@@ -101,6 +102,14 @@ export async function copySessionTable(
   }
   const ids = common.map(({ id }) => id);
   const snapshot = lane.view((db) => {
+    // Never let a mapped/local alias turn REPLACE into a destructive self-copy.
+    // A declared sub-DB read goes through the independent read-only projection.
+    const destination = physicalTable(db, document.id, target.id);
+    if (
+      !source.attributes.DB &&
+      physicalTable(db, document.id, source.id).toLowerCase() === destination.toLowerCase()
+    )
+      throw unsupported();
     assertRuntimeReadFields(db, document, source, ids);
     assertRuntimeReadFields(
       db,

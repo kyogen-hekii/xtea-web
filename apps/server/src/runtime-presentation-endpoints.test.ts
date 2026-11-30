@@ -72,18 +72,14 @@ test('owned completed PDF and reply are retained, and copied tabs, users, projec
       run: (project, run, owner) => store.authorizationRun(project, run, owner),
     });
     const service = new RuntimePresentationService(store, authority);
-    const state = await store.startExecution(
-      id,
-      f.root.id,
-      {
-        requestId: randomUUID(),
-        definitionRevision: 1,
-        parameters: {},
-      },
-      client,
-    );
+    const state = await service.start(alice, id, client, f.root.id, {
+      requestId: randomUUID(),
+      definitionRevision: 1,
+      parameters: {},
+    });
     expect(state.status, state.error).toBe('completed');
     const outputId = state.outputs![0]!.id;
+    expect(service.library(alice, id, client)).toMatchObject([{ run: state.id, output: outputId }]);
     expect((await service.retained(alice, id, client, state.id)).execution.outputs).toEqual(
       state.outputs,
     );

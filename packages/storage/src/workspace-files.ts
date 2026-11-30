@@ -198,6 +198,7 @@ export function putWorkspaceFile(
   expected: number,
   input: string,
   base64: string,
+  createOnly = false,
 ) {
   const path = workspacePath(input),
     bytes = Buffer.from(base64, 'base64');
@@ -205,10 +206,13 @@ export function putWorkspaceFile(
   return withWorkspace(main, (db) =>
     mutate(db, () => {
       if (revision(db) !== expected) throw new StorageError('作業領域を再読込してください。', 409);
+      const identity = path.toLowerCase();
+      if (createOnly && db.prepare('SELECT 1 FROM workspace_files WHERE identity=?').get(identity))
+        throw new StorageError('出力先にファイルが存在します。', 409);
       checkQuota(db, path, bytes);
       db.prepare(
         'INSERT INTO workspace_files VALUES(?,?,?) ON CONFLICT(path) DO UPDATE SET bytes=excluded.bytes',
-      ).run(path, path.toLowerCase(), bytes);
+      ).run(path, identity, bytes);
       return { path, revision: revision(db) + 1 };
     }),
   );

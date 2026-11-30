@@ -172,6 +172,32 @@ test('an unlabelled cookie session expires after inactivity without replacing a 
   }
 });
 
+test('ending the last project session clears its unlabelled timer immediately', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-idle-end-'));
+  vi.useFakeTimers();
+  const store = new ProjectStore(directory);
+  try {
+    const f = executionFixture('Idle timer');
+    const client = 'xtea-auth:' + 'e'.repeat(64) + ':' + randomUUID();
+    const projects = [store.create({ name: 'First' }).id, store.create({ name: 'Second' }).id];
+    for (const project of projects) {
+      store.saveApplication(project, 0, f.definition);
+      store.applyApplication(project, 1, f.document.id);
+    }
+    const baseline = vi.getTimerCount();
+    for (const project of projects) store.activeApplication(project, client);
+    expect(vi.getTimerCount()).toBe(baseline + 1);
+    await store.endApplicationSession(projects[0]!, client);
+    expect(vi.getTimerCount()).toBe(baseline + 1);
+    await store.endApplicationSession(projects[1]!, client);
+    expect(vi.getTimerCount()).toBe(baseline);
+  } finally {
+    await store.closeExecutions();
+    vi.useRealTimers();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('closed tab reclamation ignores a stale page and discards only its own Session', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xtea-m2-tab-'));
   const store = new ProjectStore(directory);

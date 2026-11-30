@@ -128,6 +128,40 @@ test('JSON optional getters, checked long and indent overload keep types and ide
   ).toBe('{\n  "ok": true,\n  "value": [2]\n}');
 });
 
+test('DOM fragments move as a unit, validate the destination first and preserve namespace ownership', () => {
+  expect(
+    run(`
+    const d=session.createXmlDocument('r'), r=d.documentElement, fragment=d.createDocumentFragment();
+    const a=d.createElementNS('urn:test','n:a'), b=d.createElement('b');
+    fragment.appendChild(a);fragment.appendChild(b);b.setTextContent('value');
+    const children=fragment.getChildNodes();
+    if(fragment.getNodeType()!==11||children.getLength()!==2) throw Error('fragment');
+    try {d.replaceChild(fragment,r);throw Error('invalid accepted');} catch(e){if(e.message==='invalid accepted')throw e;}
+    if(d.documentElement!==r||children.getLength()!==2||a.getParentNode()!==fragment) throw Error('atomicity');
+    const placeholder=d.createElement('placeholder');r.appendChild(placeholder);
+    if(r.replaceChild(fragment,placeholder)!==placeholder||children.getLength()!==0||r.getFirstChild()!==a||a.getParentNode()!==r) throw Error('move');
+    session.setAttribute('RESULT',session.parseXmlDocumentToGetString(d));
+  `),
+  ).toContain('<r><n:a xmlns:n="urn:test"/><b>value</b></r>');
+});
+
+test('org.json joins and projects containers without dropping NULL or exact Long values', () => {
+  expect(
+    run(`
+    const data=session.createJsonObject('{a:9007199254740993,b:null,c:{value:true}}');
+    const names=session.createJsonArray('["a","b","missing","c"]');
+    const values=data.toJSONArray(names);
+    if(values.getJSONObject(3)!==data.getJSONObject('c')||!values.isNull(2)) throw Error('projection');
+    if(values.toJSONObject(names).getJSONObject('c')!==data.getJSONObject('c')) throw Error('identity');
+    const o=session.createJsonObject().putOnce('q','quoted').append('seq',1).append('seq',2);
+    try {o.putOnce('q',42);throw Error('duplicate accepted');}catch(e){if(e.message==='duplicate accepted')throw e;}
+    try {o.append('q',42);throw Error('scalar accepted');}catch(e){if(e.message==='scalar accepted')throw e;}
+    if(o.get('q')!=='quoted'||o.getJSONArray('seq').join('/')!=='1/2') throw Error('insert');
+    session.setAttribute('RESULT',values.join('|'));
+  `),
+  ).toBe('9007199254740993|null|null|{"value":true}');
+});
+
 test('released org.json grammar, checked values and exact Java long versus double conversion', () => {
   expect(
     run(String.raw`
@@ -153,6 +187,8 @@ test.each([
   ['session.getSystemProperty("user.home")', /公開対象/],
   ['session.databasePassword', /databasePassword/],
   ['session.getSubDBUser(0)', /getSubDBUser/],
+  ['session.getDigestedValue("text",null)', /ダイジェスト/],
+  ['session.getDigestedValue("text","MD5",-2147483648,"")', /上限/],
 ])(
   'protected or lossy forms visibly refuse even when guest catches: %s',
   (expression, diagnostic) => {

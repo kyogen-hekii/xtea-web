@@ -2561,6 +2561,9 @@ test('runtime retained PDF is usable only by its real owning user and tab until 
     const link = user.getByRole('link', { name: 'PDFをダウンロード', exact: true });
     await expect(link).toBeVisible();
     const href = (await link.getAttribute('href'))!;
+    const library = user.getByRole('region', { name: '再ダウンロード可能な出力' });
+    await library.getByRole('button', { name: '保持済み出力を取得' }).click();
+    await expect(library.getByRole('button', { name: /\.pdf$/ })).toBeVisible();
     const downloaded = user.waitForEvent('download');
     await link.click();
     const bytes = readFileSync((await (await downloaded).path())!);
@@ -2569,8 +2572,6 @@ test('runtime retained PDF is usable only by its real owning user and tab until 
       'Uncommitted record / Reference party / computed',
     );
     expect(bytes.includes(Buffer.from('runtime-output-secret'))).toBe(false);
-    const library = user.getByRole('region', { name: '再ダウンロード可能な出力' });
-    await library.getByRole('button', { name: '保持済み出力を取得' }).click();
     const recoveredDownload = user.waitForEvent('download');
     await library.getByRole('button', { name: /\.pdf$/ }).click();
     expect(readFileSync((await (await recoveredDownload).path())!)).toEqual(bytes);

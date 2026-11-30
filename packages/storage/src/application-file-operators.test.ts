@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from 'vitest';
 import { executionFixture } from '../../../tests/fixtures/execution';
 import { sessionExcelFixture } from '../../../tests/fixtures/session-excel';
+import { sessionXlsFixture } from '../../../tests/fixtures/session-xls';
 import { scriptFileOperators } from './application-file-operators';
 import { excelWorkbook, workbookZip } from './excel-workbook';
 import { openExchangeWorkbook, excelDateSerial } from './exchange-xlsx';
@@ -184,6 +185,69 @@ test('Excel operator preserves formulas, cached errors and rich-run styles when 
   expect(book.get(0, 0, 3)).toBe('2024/03/01');
   expect(book.get(0, 1, 0)).toBe(10);
 });
+
+test('Excel operator protects shared and array groups without blocking unrelated inputs', () => {
+  const bytes = sessionExcelFixture('valid');
+  const book = openExchangeWorkbook(bytes, 'operator');
+  expect(book.get(0, 1, 0)).toBe('');
+  expect(book.get(0, 1, 1)).toBe(3); // Array result written as a plain numeric cell by Excel.
+  expect(() => book.set(0, 1, 0, 5)).toThrow(/数式/);
+  expect(() => book.set(0, 1, 1, 5)).toThrow(/数式/);
+  expect(book.save()).toEqual(bytes);
+  expect(book.set(0, 1, 2, 8)).toBe(true);
+  const saved = book.save();
+  expect(saved.includes('<f t="shared" si="1" ref="A1:A2">C1+2</f><v>3</v>')).toBe(true);
+  expect(saved.includes('<f t="array" ref="B1:B2">C1:C2+1</f>')).toBe(true);
+  expect(saved.includes('fullCalcOnLoad="1"')).toBe(true);
+  expect(openExchangeWorkbook(saved, 'operator').get(0, 1, 2)).toBe(8);
+  expect(() => openExchangeWorkbook(saved)).toThrow(/数式/);
+  expect(() => openExchangeWorkbook(sessionExcelFixture('orphan'), 'operator')).toThrow(/親/);
+});
+
+test.each([false, true])(
+  'legacy BIFF8 workbooks are typed and read only (mini stream=%s)',
+  (mini) => {
+    using db = new DatabaseSync(':memory:');
+    const call = scriptFileOperators();
+    const bytes = sessionXlsFixture(mini);
+    putWorkspaceFile(db, 0, 'input.xls', bytes.toString('base64'));
+    const id = call(db, 'createExcelFileOperator', ['input.xls']);
+    const run = (method: string, ...args: unknown[]) =>
+      call(db, '__fileOperatorCall', [id, method, ...args]);
+    expect(run('getLastRowIndex', 0)).toBe(4);
+    expect(run('getLastRowIndex', 1)).toBe(-1);
+    expect([0, 1, 2, 3, 4, 5].map((column) => run('getValueAt', 0, 0, column))).toEqual([
+      '日本',
+      12.5,
+      true,
+      '2024/02/29',
+      '',
+      '',
+    ]);
+    for (const method of [
+      'cloneSheet',
+      'setSheetNameAt',
+      'setValueAt',
+      'removeRowAt',
+      'removeRowsBetween',
+      'commit',
+    ])
+      expect(() => run(method, 0, 0, 0, 'new')).toThrow(/読み取り専用/);
+    expect(Buffer.from(readWorkspaceFile(db, 'input.xls').bytes)).toEqual(bytes);
+  },
+);
+
+test.each(['cycle', 'encrypted'] as const)(
+  'unsupported XLS refuses before assigning a handle: %s',
+  (format) => {
+    using db = new DatabaseSync(':memory:');
+    const call = scriptFileOperators();
+    const bytes = sessionXlsFixture(false, format);
+    putWorkspaceFile(db, 0, 'input.xls', bytes.toString('base64'));
+    expect(() => call(db, 'createExcelFileOperator', ['input.xls'])).toThrow(/BIFF8/);
+    expect(Buffer.from(readWorkspaceFile(db, 'input.xls').bytes)).toEqual(bytes);
+  },
+);
 
 test.each([false, true])(
   'Session file operators cross the XF000 guest bridge (workspace roots: %s)',

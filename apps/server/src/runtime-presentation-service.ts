@@ -899,7 +899,29 @@ export class RuntimePresentationService {
     const present = this.store.sessionWorkspaceRootsEnabled
       ? borrowedRemovalPresentation
       : runtimeExecutionPresentation;
-    return present(state, before.document, definitionSecrets(before.document));
+    const secrets = definitionSecrets(before.document);
+    // Seal only the currently admitted terminal delivery, before the user has
+    // to open any download. Replays still use the same run/output identity.
+    if (principal.role === 'runtime' && state.status === 'completed') {
+      for (const item of state.outputs ?? []) {
+        try {
+          const file = this.store.executionOutput(project, runId, item.id, client);
+          if (file.mime === 'application/pdf' && !containsSecret(Buffer.from(file.bytes), secrets))
+            this.retainRuntimeOutput(
+              principal,
+              project,
+              runId,
+              after,
+              file.name,
+              file.bytes,
+              item.id,
+            );
+        } catch {
+          // Retention is supplementary and must not change the settled transaction.
+        }
+      }
+    }
+    return present(state, before.document, secrets);
   }
 
   progress(principal: AuthPrincipal, project: string, client: string, runId: string) {
