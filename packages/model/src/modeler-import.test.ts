@@ -172,6 +172,49 @@ test('M36 parses multiple statements with shared E18 quoting, type sizing, defau
   ]);
 });
 
+test('M36 imports Modeler dialect types without extending E18; nonrepresentable forms refuse the batch', () => {
+  const input = { group: 'G', domains: true, hideFields: 'audit' };
+  const text = `CREATE TABLE Mixed (
+    id INT(11) PRIMARY KEY, score NUMBER(12,3), tag VARCHAR2(56),
+    initials NATIONAL CHARACTER(8), ok BOOL, bytes RAW(20), audit DATETIME,
+    body LONGTEXT, payload BYTEA, rate FLOAT(24)
+  );`;
+  const result = sql(design(), { ...input, text });
+  expect(result.log.filter((item) => item.level === 'error')).toEqual([]);
+  expect(
+    result.document?.tables[0]?.fields.map(({ type, size, scale }) => [type, size, scale]),
+  ).toEqual([
+    ['INTEGER', 10, 0],
+    ['NUMBER', 12, 3],
+    ['VARCHAR2', 56, 0],
+    ['NCHAR', 8, 0],
+    ['BOOLEAN', 0, 0],
+    ['RAW', 20, 0],
+    ['DATETIME', 0, 0],
+    ['LONGTEXT', 0, 0],
+    ['BYTEA', 0, 0],
+    ['FLOAT', 24, 0],
+  ]);
+  expect(result.document?.domains?.entries.map((item) => item.sqlExpression)).toContain(
+    'NUMBER(12,3)',
+  );
+  for (const invalid of [
+    "n ENUM('x')",
+    'n INT UNSIGNED',
+    'n SERIAL',
+    'n INT CHECK(n>0)',
+    'n VARCHAR2(10 CHAR)',
+  ]) {
+    const preview = sql(design(), {
+      ...input,
+      text: `${text}\nCREATE TABLE Broken (\n${invalid}\n);`,
+    });
+    expect(preview.document).toBeUndefined();
+    expect(preview.log.at(-1)).toMatchObject({ level: 'error', line: 7 });
+  }
+  expect(() => parseCreateTable('CREATE TABLE T (col VARCHAR2(8))')).toThrow('未対応の型');
+});
+
 test('M36 diagnoses physical lines and refuses all additions on unknown SQL, modifiers or malformed lexemes', () => {
   const doc = design();
   const input = { group: 'G', domains: true, hideFields: '' };

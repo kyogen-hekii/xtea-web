@@ -1322,16 +1322,22 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         z
           .object({
             document: modelDocumentSchema,
-            kind: z.enum(modelerMatrixKinds),
+            kind: z.enum(modelerMatrixKinds).optional(),
+            kinds: z
+              .array(z.enum(modelerMatrixKinds))
+              .min(1)
+              .max(modelerMatrixKinds.length)
+              .optional(),
           })
-          .strict(),
+          .strict()
+          .refine(({ kind, kinds }) => Boolean(kind) !== Boolean(kinds)),
       ),
       (c) => {
         store.get(c.req.param('id'));
-        const { document, kind } = c.req.valid('json');
-        const bytes = exportModelerMatrix(document, kind);
+        const { document, kind, kinds } = c.req.valid('json');
+        const bytes = exportModelerMatrix(document, kinds ?? [kind!]);
         c.header('Cache-Control', 'no-store');
-        c.header('Content-Disposition', `attachment; filename="${kind}.xlsx"`);
+        c.header('Content-Disposition', `attachment; filename="${kind ?? 'matrices'}.xlsx"`);
         c.header(
           'Content-Type',
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

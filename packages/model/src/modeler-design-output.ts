@@ -15,8 +15,16 @@ export const designOutputLabels = {
   'function-design': '機能設計書',
 } as const;
 export type DesignOutputKind = keyof typeof designOutputLabels;
-export type DesignOutputRow = { values: string[]; heading?: boolean; image?: IOImageKeys };
-export type DesignOutputSheet = { name: string; rows: DesignOutputRow[] };
+export type DesignOutputRow = {
+  values: string[];
+  heading?: boolean;
+  image?: IOImageKeys;
+  section?: boolean;
+  spans?: readonly (readonly [number, number])[];
+  strong?: number[];
+  sequence?: boolean;
+};
+export type DesignOutputSheet = { name: string; rows: DesignOutputRow[]; printLabel?: string };
 const sortKey = (key: string, other: string) => (key < other ? -1 : key > other ? 1 : 0);
 const ordered = <T extends { attributes: Record<string, string | undefined> }>(
   rows: readonly T[],
@@ -27,6 +35,7 @@ export function designOutputSheets(
   kind: DesignOutputKind,
   group?: string,
   index?: number,
+  workbook = false,
 ): DesignOutputSheet[] {
   if (document.kind !== 'design') throw new Error('設計モデルを選択してください。');
   const entries = nativeDefinitionsOf(document).entries;
@@ -47,6 +56,14 @@ export function designOutputSheets(
     );
   const groups = new Map(document.groups.map((e) => [e.id, e]));
   const groupName = (id: string) => groups.get(id)?.name || id;
+  const printLabel = (id: string, name: string) => {
+    const group = groups.get(id);
+    return group
+      ? `(${group.sortKey ?? group.attributes?.SortKey ?? group.id})${group.name} - ${name}`
+      : name;
+  };
+  const sheetName = (item: ModelTable | ModelFunction) =>
+    `(${item.attributes.SortKey || item.id})${item.name}`;
   const belongs = (x: { group: string }) => group === undefined || x.group === group;
   const tables = ordered(document.tables.filter(belongs));
   const functions = ordered(document.functions.filter(belongs));
@@ -141,6 +158,21 @@ export function designOutputSheets(
   const baseHeading = ['ID', '順序', '名前', 'サブシステム'];
   const row = (...values: string[]): DesignOutputRow => ({ values });
   const head = (...values: string[]): DesignOutputRow => ({ values, heading: true });
+  const section = (title: string): DesignOutputRow => ({
+    values: [title],
+    heading: true,
+    section: true,
+    spans: [[0, 8]],
+  });
+  const domainById = new Map(document.domains?.entries.map((domain) => [domain.id, domain]));
+  const fieldTitle = (table: ModelTable, id: string) => {
+    const field = table.fields.find((item) => item.id === id);
+    if (!field) return `? (${id})`;
+    const label = [field.attributes.Alias, field.name || field.id].filter(Boolean).join(' / ');
+    return field.attributes.AttributeType && field.attributes.AttributeType !== 'NATIVE'
+      ? `(${label})`
+      : label;
+  };
   const csvTable = (heading: string[], data: string[][]) => [
     {
       name: designOutputLabels[kind],
@@ -260,8 +292,172 @@ export function designOutputSheets(
       return csvTable(['種類', 'ID', '名前', '注釈を含む説明'], data);
     }
     case 'table-design':
+      if (workbook)
+        return select(tables, document.tables).map((table) => {
+          const name = sheetName(table);
+          const fieldSpans = [
+            [1, 2],
+            [6, 8],
+          ] as const;
+          const keySpans = [[2, 8]] as const;
+          const keys = ordered(
+            table.keys.map((key) => ({ ...key, attributes: { SortKey: key.sortKey } })),
+          );
+          const fields = ordered(table.fields);
+          const rows: DesignOutputRow[] = [
+            section(name),
+            { ...head('サブシステム'), spans: [[0, 8]] },
+            { ...row(groupName(table.group)), spans: [[0, 8]] },
+            {
+              ...head('テーブル名', '', '', '', '', 'テーブルタイプ'),
+              spans: [
+                [0, 4],
+                [5, 8],
+              ],
+            },
+            {
+              ...row(
+                [table.attributes.Alias || table.code, table.name].filter(Boolean).join(' / '),
+                '',
+                '',
+                '',
+                '',
+                tableTypes.get(table.attributes.TableTypeID) ?? table.attributes.TableTypeID ?? '',
+              ),
+              spans: [
+                [0, 4],
+                [5, 8],
+              ],
+            },
+            { ...head('説明'), spans: [[0, 8]] },
+            { ...row(text(table.description)), spans: [[0, 8]] },
+            section('フィールド一覧'),
+            {
+              ...head('No.', 'フィールド名', '', 'タイプ', 'Null', '省略値', '説明'),
+              spans: fieldSpans,
+            },
+            ...fields.map((field, i) => {
+              const domain = domainById.get(field.domainId ?? field.attributes.DataTypeID ?? '');
+              const type = domain
+                ? [domain.name, domain.sqlExpression].filter(Boolean).join(' ')
+                : [
+                    field.type,
+                    field.size ? `(${field.size}${field.scale ? `,${field.scale}` : ''})` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('');
+              return {
+                ...row(
+                  String(i + 1),
+                  fieldTitle(table, field.id),
+                  '',
+                  type,
+                  field.nullable ? '可' : '',
+                  field.attributes.Default ?? '',
+                  text(field.description),
+                ),
+                spans: fieldSpans,
+                sequence: true,
+                strong: primaryKey(table).includes(field.id) ? [1] : [],
+              };
+            }),
+            section('キー定義一覧'),
+            { ...head('No.', 'キータイプ', 'フィールド構成'), spans: keySpans },
+            ...keys.map((key, i) => ({
+              ...row(
+                String(i + 1),
+                key.type,
+                key.fields.map((id) => fieldTitle(table, id)).join(' / '),
+              ),
+              spans: keySpans,
+              sequence: true,
+            })),
+            section('利用機能一覧'),
+            head('No.', 'サブシステム', '機能ID', '機能名', '入出力ID', 'CRUD', '範囲'),
+            ...(uses.get(table.id) ?? []).map(({ fn, id, flags }, i) => ({
+              ...row(
+                String(i + 1),
+                groupName(fn.group),
+                fn.id,
+                fn.name,
+                id,
+                flags,
+                fn.group === table.group ? '内部' : '外部',
+              ),
+              sequence: true,
+            })),
+          ];
+          for (const [i, key] of keys.entries()) {
+            rows.push(
+              section(`キー定義 (${i + 1}/${keys.length})`),
+              {
+                ...head('キータイプ', '', 'フィールド構成'),
+                spans: [
+                  [0, 1],
+                  [2, 8],
+                ],
+              },
+              {
+                ...row(
+                  key.type,
+                  '',
+                  key.fields
+                    .map((id, i) =>
+                      [fieldTitle(table, id), key.components?.[i]?.ascDesc]
+                        .filter(Boolean)
+                        .join(' '),
+                    )
+                    .join(' / '),
+                ),
+                spans: [
+                  [0, 1],
+                  [2, 8],
+                ],
+              },
+              {
+                ...head('No.', '関連タイプ', '関連テーブル名', '', '', '関連キー定義'),
+                spans: [
+                  [2, 4],
+                  [5, 8],
+                ],
+              },
+            );
+            const related = key.id
+              ? document.relationships.filter(
+                  (r) =>
+                    (r.from === table.id && r.attributes.TableKey1ID === key.id) ||
+                    (r.to === table.id && r.attributes.TableKey2ID === key.id),
+                )
+              : [];
+            for (const [index, r] of related.entries()) {
+              const outgoing = r.from === table.id && r.attributes.TableKey1ID === key.id;
+              const other = document.tables.find((t) => t.id === (outgoing ? r.to : r.from));
+              const otherKey = other?.keys.find(
+                (k) => k.id === r.attributes[outgoing ? 'TableKey2ID' : 'TableKey1ID'],
+              );
+              rows.push({
+                ...row(
+                  String(index + 1),
+                  r.type,
+                  other?.name ?? (outgoing ? r.to : r.from),
+                  '',
+                  '',
+                  other && otherKey
+                    ? `${otherKey.type}: ${otherKey.fields.map((id) => fieldTitle(other, id)).join(' / ')}`
+                    : '?',
+                ),
+                sequence: true,
+                spans: [
+                  [2, 4],
+                  [5, 8],
+                ],
+              });
+            }
+          }
+          return { name, rows, printLabel: printLabel(table.group, name) };
+        });
       return select(tables, document.tables).map((table) => ({
-        name: `(${table.attributes.SortKey || table.id})${table.name}`,
+        name: sheetName(table),
         rows: [
           head(...baseHeading),
           row(...base(table)),
@@ -302,6 +498,7 @@ export function designOutputSheets(
             ) ?? []
           ).filter((e) => e.kind === 'FunctionUsedByThis');
         const rows = [
+          ...(workbook ? [section(sheetName(fn))] : []),
           head(...baseHeading),
           row(...base(fn)),
           head('機能タイプ', '概要', '引数', '戻り値', '説明'),
@@ -312,16 +509,20 @@ export function designOutputSheets(
             text(fn.attributes.Return ?? ''),
             text(fn.description),
           ),
+          ...(workbook ? [section('この機能が呼び出す機能')] : []),
           head('呼び出し先', '呼出事象'),
           ...calls(fn).map((e) =>
             row(e.attributes.FunctionID ?? '', text(e.attributes.LaunchEvent ?? '')),
           ),
+          ...(workbook ? [section('この機能を呼び出す機能')] : []),
           head('呼び出し元'),
           ...document.functions
             .filter((owner) => calls(owner).some((e) => e.attributes.FunctionID === fn.id))
             .map((owner) => row(owner.id, owner.name)),
+          ...(workbook ? [section('この機能を利用する業務')] : []),
           head('利用業務'),
           ...Array.from(taskUses.get(fn.id) ?? []).map((name) => row(name)),
+          ...(workbook ? [section('入出力一覧')] : []),
           head(
             '入出力タイプ',
             'ID',
@@ -351,7 +552,11 @@ export function designOutputSheets(
                 .trim(),
             ),
           );
-          details.push(head(io.kind, a.ID ?? '', procedureIOName(io)));
+          details.push(
+            workbook
+              ? section(`入出力詳細 — ${io.kind} ${a.ID ?? ''} ${procedureIOName(io)}`)
+              : head(io.kind, a.ID ?? '', procedureIOName(io)),
+          );
           const image = ioImageKeys(fn, io);
           if (image) details.push({ values: [text(a.ImageText ?? '')], image });
           if (a.FileName) details.push(row('ファイル', a.FileName));
@@ -371,8 +576,9 @@ export function designOutputSheets(
           }
         }
         return {
-          name: `(${fn.attributes.SortKey || fn.id})${fn.name}`,
+          name: sheetName(fn),
           rows: [...rows, ...details],
+          ...(workbook ? { printLabel: printLabel(fn.group, sheetName(fn)) } : {}),
         };
       });
   }

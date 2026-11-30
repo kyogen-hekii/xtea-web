@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
+import { getSmoothStepPath, Position } from '@xyflow/react';
+import { RelationTerminalGlyph } from './ModelerRelationEdge';
 import {
   effectiveDiagramTerminals,
   modelRelationIdentity,
+  modelRelationTerminals,
+  type RelationTerminal,
   primaryKey,
   relationLabel,
   relationshipExistenceLabel,
@@ -38,39 +42,61 @@ type Connection = {
   a: readonly [number, number];
   b: readonly [number, number];
   labels: string[];
-  start?: boolean;
-  end?: boolean;
+  terminals?: [RelationTerminal, RelationTerminal];
+  sides?: [Position, Position];
   loop?: boolean;
 };
+const side = (index: number) =>
+  index >= 23 ? Position.Top : index >= 18 ? Position.Left : Position.Bottom;
+function boxSide(box: PrintBounds, point: readonly [number, number]) {
+  if (Math.abs(point[0] - box.x) < 0.01) return Position.Left;
+  if (Math.abs(point[0] - box.x - box.width) < 0.01) return Position.Right;
+  return Math.abs(point[1] - box.y) < 0.01 ? Position.Top : Position.Bottom;
+}
+function connectionRoute(c: Connection) {
+  const [x, y] = c.a,
+    [u, v] = c.b;
+  if (c.sides)
+    return getSmoothStepPath({
+      sourceX: x,
+      sourceY: y,
+      targetX: u,
+      targetY: v,
+      sourcePosition: c.sides[0],
+      targetPosition: c.sides[1],
+      offset: 24,
+      borderRadius: 5,
+    });
+  const above = Math.min(y, v) - 42;
+  return c.loop
+    ? ([`M${x},${y} V${above} H${u + 20} V${v} H${u}`, (x + u) / 2, above] as const)
+    : ([`M${x},${y} L${u},${v}`, (x + u) / 2, (y + v) / 2] as const);
+}
 function Connections({ entries }: { entries: Connection[] }) {
-  return entries.map(({ key, a, b, labels, start, end, loop }) => {
-    const [x, y] = a,
-      [u, v] = b;
-    const arrow = (tip: readonly [number, number], from: readonly [number, number]) => {
-      const angle = Math.atan2(tip[1] - from[1], tip[0] - from[0]);
-      return (
-        <path
-          fill="#285e5a"
-          d={`M ${tip[0]} ${tip[1]} L ${tip[0] - Math.cos(angle - 0.5) * 12} ${tip[1] - Math.sin(angle - 0.5) * 12} L ${tip[0] - Math.cos(angle + 0.5) * 12} ${tip[1] - Math.sin(angle + 0.5) * 12} Z`}
-        />
-      );
-    };
-    const above = Math.min(y, v) - (loop ? 42 : 0);
+  return entries.map((entry) => {
+    const { key, a, b, labels, terminals, sides } = entry;
+    const [path, labelX, labelY] = connectionRoute(entry);
     return (
-      <g key={key}>
-        <path
-          fill="none"
-          stroke="#285e5a"
-          strokeWidth="1.5"
-          d={loop ? `M${x},${y} V${above} H${u + 20} V${v} H${u}` : `M${x},${y} L${u},${v}`}
-        />
-        {start && arrow(a, loop ? [x, above] : b)}
-        {end && arrow(b, loop ? [u + 20, v] : a)}
+      <g key={key} style={{ color: '#285e5a' }}>
+        <path fill="none" stroke="currentColor" strokeWidth="1.5" d={path} />
+        {terminals &&
+          sides &&
+          [a, b].map(([x, y], index) => (
+            <RelationTerminalGlyph
+              key={index}
+              x={x}
+              y={y}
+              terminal={terminals[index]!}
+              position={sides[index]!}
+              side={index ? 'target' : 'source'}
+              label={labels[0] ?? ''}
+            />
+          ))}
         {labels.map((text, i) => (
           <text
             key={i}
-            x={(x + u) / 2}
-            y={(above + (loop ? above : v)) / 2 - 5 - (labels.length - 1 - i) * 16}
+            x={labelX}
+            y={labelY - 5 - (labels.length - 1 - i) * 16}
             textAnchor="middle"
             fontFamily={font}
             fontSize="13"
@@ -88,15 +114,15 @@ function Connections({ entries }: { entries: Connection[] }) {
 }
 function connectionBounds(c: Connection): PrintBounds {
   const width = c.labels.reduce((n, s) => Math.max(n, pointSize(s, 14)), 0);
-  const x = (c.a[0] + c.b[0]) / 2,
-    y = c.loop ? Math.min(c.a[1], c.b[1]) - 42 : (c.a[1] + c.b[1]) / 2;
+  const [, x, y] = connectionRoute(c);
+  const padding = c.sides ? 35 : 0;
+  const left = Math.min(x - width / 2, c.a[0], c.b[0]) - padding;
+  const top = Math.min(y - c.labels.length * 16 - 5, c.a[1], c.b[1]) - padding;
   return {
-    x: Math.min(x - width / 2, c.a[0], c.b[0]),
-    y: Math.min(y - c.labels.length * 16 - 5, c.a[1], c.b[1]),
-    width:
-      Math.max(x + width / 2, c.a[0], c.b[0] + (c.loop ? 20 : 0)) -
-      Math.min(x - width / 2, c.a[0], c.b[0]),
-    height: Math.max(y, c.a[1], c.b[1]) - Math.min(y - c.labels.length * 16 - 5, c.a[1], c.b[1]),
+    x: left,
+    y: top,
+    width: Math.max(x + width / 2, c.a[0], c.b[0] + (c.loop ? 20 : 0)) + padding - left,
+    height: Math.max(y, c.a[1], c.b[1]) + padding - top,
   };
 }
 
@@ -149,10 +175,17 @@ export function erPrintScene(
       )
         continue;
       const indices = diagram && effectiveDiagramTerminals(diagram, e.id, e.from, e.to);
+      const a = endpoint(source, middle(target), indices?.sourceIndex ?? -1);
+      const b = endpoint(target, middle(source), indices?.targetIndex ?? -1);
+      const { source: left, target: right } = modelRelationTerminals(document, e);
       connections.push({
         key: modelRelationIdentity(e),
-        a: endpoint(source, middle(target), indices ? indices.sourceIndex : -1),
-        b: endpoint(target, middle(source), indices ? indices.targetIndex : -1),
+        a,
+        b,
+        sides: indices
+          ? [side(indices.sourceIndex), side(indices.targetIndex)]
+          : [boxSide(source, a), boxSide(target, b)],
+        terminals: [left, right],
         labels: [`${relationLabel(e.type)} — ${relationshipExistenceLabel(document, e)}`],
         loop: source === target,
       });

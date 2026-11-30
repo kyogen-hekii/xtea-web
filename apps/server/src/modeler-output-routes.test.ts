@@ -20,8 +20,11 @@ import { ownerApp } from '../../../tests/fixtures/owner-auth';
 import { readXlsxEntries } from '../../../tests/fixtures/read-xlsx';
 
 const xml = `<System Name="Design" Descriptions="@NOTE@ system">
-  <Task ID="Work" Name="=work" Event="Start" Descriptions="Before#EOL#After"/>
-  <Table ID="T" Name="Inventory"><TableField ID="F" Name="Quantity" Descriptions="@NOTE@ count"/></Table>
+  <Role ID="ops" SortKey="010" Name="Operations"/>
+  <Task ID="Work" RoleID="ops" Name="=work" Event="Start" Descriptions="Before#EOL#After"/>
+  <Task ID="Other" Name="Other work"/>
+  <Table ID="T" Name="Inventory"><TableField ID="F" Alias="qty" Name="Quantity" Descriptions="@NOTE@ count"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="F"/></TableKey></Table>
+  <Table ID="U" Name="Other"><TableField ID="X" Name="Do not export"/></Table>
   <Function ID="A" Name="Inputs" SortKey="040">
     <IOPanel ID="P" Name="First" SortKey="0010" FormID="entry" ImageText="Mock" Descriptions="Business#EOL#@@TECHNICAL NOTES#EOL#Technical"/>
     <IOTable ID="R" TableID="T" OpR="+"/>
@@ -138,6 +141,15 @@ test('owner design output uses the unsaved canonical definition and the requeste
       const xlsx = await output(kind, 'xlsx');
       expect(xlsx.status, `${kind} Excel: ${xlsx.ok ? '' : await xlsx.clone().text()}`).toBe(200);
       const parts = readXlsxEntries(Buffer.from(await xlsx.arrayBuffer()));
+      if (kind === 'table-design') {
+        const sheet = parts['xl/worksheets/sheet1.xml']!.toString();
+        expect(sheet).toContain('フィールド一覧');
+        expect(sheet).toContain('qty / Quantity');
+        expect(sheet).toContain('<mergeCell ref="B9:C9"/>');
+        expect(sheet).toContain('キー定義 (1/1)');
+        expect(sheet).toContain('orientation="landscape"');
+        expect(parts['xl/styles.xml']!.toString()).toContain('fillId="3"');
+      }
       if (kind === 'function-design') {
         expect(parts['xl/media/image1.png']).toEqual(Buffer.from(pixel, 'base64'));
         expect(parts['xl/worksheets/sheet1.xml']?.toString()).toContain('Technical');
@@ -145,6 +157,29 @@ test('owner design output uses the unsaved canonical definition and the requeste
       }
     }
     expect((await output('function-design', 'csv')).status).toBe(422);
+    const grid = {
+      document: doc,
+      kind: 'fields',
+      listLayout: 'native',
+      format: 'csv',
+      folder: '',
+      index: 0,
+    };
+    const scoped = await post(a, 'design-output', grid);
+    expect(scoped.status).toBe(200);
+    const text = await scoped.text();
+    expect(text).toContain('Quantity');
+    expect(text).not.toContain('Do not export');
+    expect((await post(a, 'design-output', { ...grid, index: 2 })).status).toBe(422);
+    expect((await post(a, 'design-output', { ...grid, listLayout: 'extended' })).status).toBe(422);
+    const { index: _index, ...gridRequest } = grid;
+    const byRole = { ...gridRequest, kind: 'tasks', roleId: 'ops' };
+    const tasks = await post(a, 'design-output', byRole);
+    expect(tasks.status).toBe(200);
+    const taskText = await tasks.text();
+    expect(taskText).toContain('=work');
+    expect(taskText).not.toContain('Other work');
+    expect((await post(a, 'design-output', { ...byRole, roleId: 'missing' })).status).toBe(422);
     const request932 = {
       document: doc,
       kind: 'notes',

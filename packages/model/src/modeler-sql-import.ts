@@ -6,6 +6,7 @@ import {
   type ModelTable,
 } from './application';
 import { hydrateDomainDictionary } from './modeler-domain-provenance';
+import { modelerSqlType } from './modeler-sql-types';
 import { addModelRelation } from './model-relations';
 import { setDiagramRelation } from './diagram-operations';
 import { relationshipWriteProblems } from './modeler-relationship-diagnostics';
@@ -42,10 +43,20 @@ function expression(field: ModelField) {
   switch (field.type) {
     case 'CHAR':
     case 'VARCHAR':
+    case 'NCHAR':
+    case 'NVARCHAR':
+    case 'NVARCHAR2':
+    case 'VARCHAR2':
+    case 'RAW':
+    case 'BINARY':
+    case 'VARBINARY':
       return `${field.type}(${field.size})`;
     case 'DECIMAL':
     case 'NUMERIC':
+    case 'NUMBER':
       return `${field.type}(${field.size},${field.scale})`;
+    case 'FLOAT':
+      return field.size ? `FLOAT(${field.size})` : 'FLOAT';
     case 'TIMETZ':
       return 'TIME WITH TIME ZONE';
     case 'TIMESTAMPTZ':
@@ -95,8 +106,10 @@ export function previewModelerSqlImport(
       const line = lineAt(first.start);
       try {
         const keys: ParsedSqlForeignKey[] = [];
-        const { table } = parseCreateTable(input.text.slice(first.start, last.end), (key) =>
-          keys.push(key),
+        const { table } = parseCreateTable(
+          input.text.slice(first.start, last.end),
+          (key) => keys.push(key),
+          modelerSqlType,
         );
         const invalid = [table.id, ...table.fields.map((field) => field.id)].find(
           (id) => !/^[A-Za-z0-9_-]{1,128}$/.test(id),

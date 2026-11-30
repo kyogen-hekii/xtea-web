@@ -1971,10 +1971,16 @@ export type ParsedSqlForeignKey = {
   targetFields?: string[];
   modifiers: boolean;
 };
+export type CreateTableTypeReader = (
+  tokens: readonly string[],
+  at: number,
+) => { type: string; size: number; scale: number; end: number } | undefined;
+
 /** Deliberately finite CREATE TABLE grammar; unknown clauses never disappear. */
 export function parseCreateTable(
   sql: string,
   onForeignKey?: (key: ParsedSqlForeignKey) => void,
+  readType?: CreateTableTypeReader,
 ): ParsedCreateTable {
   const tokens = sqlTokens(sql);
   let at = 0;
@@ -2050,67 +2056,80 @@ export function parseCreateTable(
       need('REFERENCES');
       foreign(fields, at - 1);
     } else {
+      if (
+        readType &&
+        ['CHECK', 'EXCLUDE', 'KEY', 'INDEX', 'PERIOD'].includes(upper(tokens[at]) ?? '')
+      )
+        fail('設計に表現できないテーブル制約です: ' + tokens[at]);
       const field = newField(id(), '');
       field.name = field.id;
       field.size = 0;
-      const typeToken = at;
-      let type = upper(tokens[at++]) ?? '';
-      if (
-        ['TIME', 'TIMESTAMP'].includes(type) &&
-        (upper(tokens[at]) === 'WITH' || upper(tokens[at]) === 'WITHOUT')
-      ) {
-        const zoned = take('WITH');
-        if (!zoned) need('WITHOUT');
-        need('TIME');
-        need('ZONE');
-        if (zoned) type = type === 'TIME' ? 'TIMETZ' : 'TIMESTAMPTZ';
-      }
-      if (
-        ![
-          'CHAR',
-          'VARCHAR',
-          'TEXT',
-          'INTEGER',
-          'SMALLINT',
-          'BIGINT',
-          'DOUBLE',
-          'DECIMAL',
-          'NUMERIC',
-          'REAL',
-          'DATE',
-          'TIME',
-          'TIMETZ',
-          'TIMESTAMP',
-          'TIMESTAMPTZ',
-        ].includes(type)
-      )
-        throw new CreateTableSyntaxError('未対応の型です: ' + type, typeToken);
-      field.type = type === 'TEXT' ? 'LONG VARCHAR' : type;
-      if (type === 'TEXT') field.size = 1_000_000;
-      if (type === 'CHAR') field.size = 1;
-      if (type === 'VARCHAR') field.size = 100;
-      if (type === 'DECIMAL' || type === 'NUMERIC') field.size = 38;
-      if (type === 'INTEGER') field.size = 10;
-      if (type === 'SMALLINT') field.size = 5;
-      if (type === 'BIGINT') field.size = 19;
-      if (type === 'DOUBLE') take('PRECISION');
-      if (take('(')) {
-        if (!['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(type))
-          fail('この型の桁数指定は未対応です。');
-        field.size = number();
-        if (take(',')) {
-          if (!['DECIMAL', 'NUMERIC'].includes(type)) fail('小数桁は数値型のみです。');
-          field.scale = number();
+      const extraType = readType?.(tokens, at);
+      if (extraType) {
+        at = extraType.end;
+        field.type = extraType.type;
+        field.size = extraType.size;
+        field.scale = extraType.scale;
+      } else {
+        const typeToken = at;
+        let type = upper(tokens[at++]) ?? '';
+        if (
+          ['TIME', 'TIMESTAMP'].includes(type) &&
+          (upper(tokens[at]) === 'WITH' || upper(tokens[at]) === 'WITHOUT')
+        ) {
+          const zoned = take('WITH');
+          if (!zoned) need('WITHOUT');
+          need('TIME');
+          need('ZONE');
+          if (zoned) type = type === 'TIME' ? 'TIMETZ' : 'TIMESTAMPTZ';
         }
-        need(')');
+        if (
+          ![
+            'CHAR',
+            'VARCHAR',
+            'TEXT',
+            'INTEGER',
+            'SMALLINT',
+            'BIGINT',
+            'DOUBLE',
+            'DECIMAL',
+            'NUMERIC',
+            'REAL',
+            'DATE',
+            'TIME',
+            'TIMETZ',
+            'TIMESTAMP',
+            'TIMESTAMPTZ',
+          ].includes(type)
+        )
+          throw new CreateTableSyntaxError('未対応の型です: ' + type, typeToken);
+        field.type = type === 'TEXT' ? 'LONG VARCHAR' : type;
+        if (type === 'TEXT') field.size = 1_000_000;
+        if (type === 'CHAR') field.size = 1;
+        if (type === 'VARCHAR') field.size = 100;
+        if (type === 'DECIMAL' || type === 'NUMERIC') field.size = 38;
+        if (type === 'INTEGER') field.size = 10;
+        if (type === 'SMALLINT') field.size = 5;
+        if (type === 'BIGINT') field.size = 19;
+        if (type === 'DOUBLE') take('PRECISION');
+        if (take('(')) {
+          if (!['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(type))
+            fail('この型の桁数指定は未対応です。');
+          field.size = number();
+          if (take(',')) {
+            if (!['DECIMAL', 'NUMERIC'].includes(type)) fail('小数桁は数値型のみです。');
+            field.scale = number();
+          }
+          need(')');
+        }
+        if (
+          field.size > 1_000_000 ||
+          field.scale > 100 ||
+          (['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(type) &&
+            (!field.size || field.scale > field.size))
+        )
+          fail('桁数・小数桁が範囲外です。');
       }
-      if (
-        field.size > 1_000_000 ||
-        field.scale > 100 ||
-        (['CHAR', 'VARCHAR', 'DECIMAL', 'NUMERIC'].includes(type) &&
-          (!field.size || field.scale > field.size))
-      )
-        fail('桁数・小数桁が範囲外です。');
       const seen = new Set<string>();
       while (tokens[at] !== ',' && tokens[at] !== ')' && at < tokens.length) {
         if (take('CONSTRAINT')) id();
@@ -2132,7 +2151,14 @@ export function parseCreateTable(
           const parsed = readDefault(tokens, at);
           at = parsed.end;
           field.attributes.Default = parsed.node.sql;
-        } else if (take('GENERATED'))
+        } else if (
+          readType &&
+          ['CHECK', 'COLLATE', 'UNSIGNED', 'ZEROFILL', 'AUTO_INCREMENT', 'IDENTITY'].includes(
+            clause,
+          )
+        )
+          fail('設計に表現できない列制約です: ' + clause);
+        else if (take('GENERATED'))
           fail(
             'GENERATED列/IDENTITY列の作成は未対応です。identity宣言を無視して通常列へ変換しません。',
           );

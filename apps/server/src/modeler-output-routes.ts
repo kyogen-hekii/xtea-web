@@ -19,10 +19,22 @@ const outputSchema = z
     listLayout: z.enum(['extended', 'native']).optional(),
     folder: z.string().max(1024),
     group: z.string().max(128).optional(),
+    roleId: z.string().min(1).max(128).optional(),
     index: z.number().int().min(0).max(4999).optional(),
   })
   .strict()
-  .refine((input) => input.format === 'csv' || input.encoding === undefined);
+  .refine((input) => input.format === 'csv' || input.encoding === undefined)
+  .refine(
+    ({ roleId, kind, listLayout }) =>
+      roleId === undefined || (kind === 'tasks' && listLayout === 'native'),
+  )
+  .refine(
+    ({ index, kind, listLayout }) =>
+      index === undefined ||
+      kind === 'table-design' ||
+      kind === 'function-design' ||
+      (kind === 'fields' && listLayout === 'native'),
+  );
 const imageSchema = z
   .object({
     functionSortKey: z.string().max(1024),

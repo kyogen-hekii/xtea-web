@@ -19,6 +19,7 @@ import { ModelerFunctionLinks } from './ModelerFunctionLinks';
 import { ModelerIOCanvas } from './ModelerIOCanvas';
 import { ModelerTableIO } from './ModelerTableIO';
 import { ModelerWebPageIO } from './ModelerWebPageIO';
+import { ModelerGridExport } from './ModelerGridExport';
 import { ModelerResourceLink } from './ModelerResourceLink';
 import { ModelerIOPresentation } from './ModelerIOPresentation';
 import { ModelerIOPrint } from './ModelerPrintScenes';
@@ -96,26 +97,33 @@ export function ModelerDesignFunctions({
         <p className="muted">
           設計機能の分類は Driver の実行タイプとは別です。設計機能は実行定義ではありません。
         </p>
-        <label>
-          機能一覧{' '}
-          <select
-            aria-label="設計機能を選択"
-            value={selected ?? ''}
-            disabled={busy}
-            onChange={(event) =>
-              event.target.value
-                ? choose(Number(event.target.value))
-                : (select(undefined), setDraft(undefined))
-            }
-          >
-            <option value="">機能を選択</option>
-            {document.functions.map((fn, index) => (
-              <option key={fn.sourceNodeId ?? `web:${index}`} value={index}>
-                {fn.id} — {fn.name} {fn.group ? `(${fn.group})` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="functions"
+          label="機能一覧"
+        >
+          <label>
+            機能一覧{' '}
+            <select
+              aria-label="設計機能を選択"
+              value={selected ?? ''}
+              disabled={busy}
+              onChange={(event) =>
+                event.target.value
+                  ? choose(Number(event.target.value))
+                  : (select(undefined), setDraft(undefined))
+              }
+            >
+              <option value="">機能を選択</option>
+              {document.functions.map((fn, index) => (
+                <option key={fn.sourceNodeId ?? `web:${index}`} value={index}>
+                  {fn.id} — {fn.name} {fn.group ? `(${fn.group})` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ModelerGridExport>
         <button
           className="button secondary"
           disabled={busy}

@@ -28,7 +28,16 @@ const bulkKinds: Record<ModelerBulkList['kind'], string> = {
   Task: '担当業務',
   SubjectArea: '業務フロー',
 };
-const mergeKinds = { ...bulkKinds, domain: 'データタイプ', relationship: '関連' };
+const mergeKinds = {
+  ...bulkKinds,
+  domain: 'データタイプ',
+  relationship: '関連',
+  department: '部門',
+  'task-type': '業務タイプ',
+  role: '職種',
+  task: '担当業務',
+  flow: '業務フロー',
+};
 const optionId = (option: Options[number]) => `${option.kind}:${option.index}`;
 
 export function ModelerImport({
@@ -314,7 +323,7 @@ export function ModelerImport({
                     }}
                   />{' '}
                   {mergeKinds[option.kind]}: {option.code || '(ID なし)'} — {option.name}
-                  {option.group && ` [${option.group}]`}
+                  {'group' in option && option.group && ` [${option.group}]`}
                 </label>
               ))}
             </div>

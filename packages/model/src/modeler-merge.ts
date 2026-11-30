@@ -6,7 +6,14 @@ import { fieldWriteProblems, hydrateFieldIdentities } from './modeler-fields';
 import { relationshipWriteProblems } from './modeler-relationship-diagnostics';
 import { resolveDesignFunctionProvenance } from './modeler-design-functions';
 import { saveSubsystem } from './modeler-subsystems';
-import { nativeDefinitionsOf, type NativeDefinition } from './native-definitions';
+import {
+  nativeDefinitionDescriptors,
+  nativeDefinitionsOf,
+  type NativeDefinition,
+} from './native-definitions';
+import { businessMergeOptions, mergeBusinessDefinitions } from './modeler-merge-business';
+import { erSampleBoxes } from './modeler-er-samples';
+import { resolveProcedureTarget } from './modeler-procedure-links';
 import {
   appendImportTables,
   importIds,
@@ -18,7 +25,18 @@ import {
   type ModelerImportPreview,
 } from './modeler-import-common';
 
-const kinds = ['subsystem', 'domain', 'table', 'function', 'relationship'] as const;
+const kinds = [
+  'subsystem',
+  'domain',
+  'table',
+  'function',
+  'relationship',
+  'department',
+  'task-type',
+  'role',
+  'task',
+  'flow',
+] as const;
 const pickSchema = z.object({ kind: z.enum(kinds), index: z.number().int().min(0) }).strict();
 export const modelerMergeSelectionSchema = z.array(pickSchema).min(1).max(5000);
 type Pick = z.infer<typeof pickSchema>;
@@ -68,6 +86,7 @@ export function modelerMergeOptions(document: ModelDocument) {
         group: group(item.group),
       })),
     ),
+    ...businessMergeOptions(nativeDefinitionsOf(document).entries),
     ...options(
       'relationship',
       document.relationships.map((item) => ({
@@ -129,10 +148,24 @@ export function previewModelerMerge(
     );
     source = hydrateDomainDictionary(source, true);
     const root = source.sourceTree ? (JSON.parse(source.sourceTree) as XmlNode) : undefined;
-    const originalNodes = new Map(root?.children.map((node) => [node.id, node]));
+    const originalNodes = new Map<string, XmlNode>();
+    const indexOriginal = (node: XmlNode) => {
+      originalNodes.set(node.id, node);
+      node.children.forEach(indexOriginal);
+    };
+    if (root) indexOriginal(root);
     function checkChildren(node: XmlNode | undefined, allowed: readonly string[]) {
       const unknown = node?.children.find((item) => !allowed.includes(item.name));
       if (unknown) throw new Error('未対応の元定義を省略できません: ' + unknown.path);
+    }
+    function checkNative(entry: NativeDefinition, allowed: readonly string[]) {
+      const node = originalNodes.get(entry.sourceId ?? '');
+      checkChildren(node, allowed);
+      const known: readonly string[] = nativeDefinitionDescriptors[entry.kind].attributes;
+      const extra = node && Object.keys(node.attributes).filter((attr) => !known.includes(attr));
+      if (extra?.length) throw new Error(`未対応の元定義属性: ${entry.kind} / ${extra.join(', ')}`);
+      if (entry.templateSourceId)
+        throw new Error(`テンプレート付き定義は未対応です: ${entry.kind}`);
     }
     const sourceDomains = source.domains?.entries ?? [];
     let domains = draft.domains?.entries ?? [];
@@ -161,12 +194,10 @@ export function previewModelerMerge(
       if (old) unique(draft.groups, (item) => item.id === id, 'サブシステム内部 ID');
       const node = originalNodes.get(group.sourceNodeId ?? '');
       checkChildren(node, ['SubsystemTable', 'SubsystemRelationship']);
-      if (node?.children.length)
-        log.push({
-          level: 'warning',
-          message: `サブシステム ${visibleGroupId(group)}: 元の図の配置と表示設定は取り込みません。`,
-        });
-      // Diagram geometry and membership are separate from subsystem metadata.
+      for (const child of node?.children ?? []) {
+        checkChildren(child, child.name === 'SubsystemTable' ? ['Instance'] : []);
+        child.children.forEach((instance) => checkChildren(instance, []));
+      }
       draft = saveSubsystem(
         draft,
         {
@@ -300,10 +331,6 @@ export function previewModelerMerge(
       let fields = old?.fields ?? [];
       const allocateField = importIds(fields.map((item) => item.id));
       for (const field of table.fields) {
-        if (field.attributes.ByteaTypeField)
-          throw new Error(
-            'バイナリ項目の付帯参照は未対応です: ' + table.code + '.' + visibleFieldId(field),
-          );
         const oldField = byVisible(
           table.fields,
           fields,
@@ -377,6 +404,19 @@ export function previewModelerMerge(
           TableTypeID: classificationId('TableType', table.attributes.TableTypeID),
         },
       };
+      for (const field of table.fields) {
+        const companion = field.attributes.ByteaTypeField;
+        if (!companion) continue;
+        const local = fieldId(table, value, field.id);
+        const bound = fieldId(table, value, companion);
+        if (local === bound)
+          throw new Error('バイナリ付帯項目は自分自身を参照できません: ' + table.code);
+        value.fields = value.fields.map((item) =>
+          item.id === local
+            ? { ...item, attributes: { ...item.attributes, ByteaTypeField: bound } }
+            : item,
+        );
+      }
       for (const key of table.keys) {
         if (
           !['PK', 'SK', 'FK', 'XK'].includes(key.type) ||
@@ -468,17 +508,16 @@ export function previewModelerMerge(
       )
         throw new Error('実行定義を含む機能の取り込みは未対応: ' + visibleFunctionId(fn));
       const node = originalNodes.get(fn.sourceNodeId ?? '');
-      checkChildren(node, ['FunctionUsedByThis', 'IOTable']);
-      for (const child of node?.children ?? []) {
-        checkChildren(child, child.name === 'IOTable' ? ['IOTableField'] : []);
-        for (const field of child.children) checkChildren(field, []);
-      }
+      checkChildren(node, ['FunctionUsedByThis', 'IOTable', 'IOPanel', 'IOSpool', 'IOWebPage']);
+      if (node?.children.some((child) => !children.some((entry) => entry.sourceId === child.id)))
+        throw new Error('元の機能の子定義を照合できません: ' + visibleFunctionId(fn));
       function mergeChild(
         entry: NativeDefinition,
         parentId: string,
         attrs: Record<string, string>,
         match: (item: NativeDefinition) => boolean,
       ) {
+        checkNative(entry, nativeDefinitionDescriptors[entry.kind].children);
         const old = unique(
           entries,
           (item) => item.parentId === parentId && item.kind === entry.kind && match(item),
@@ -496,6 +535,21 @@ export function previewModelerMerge(
         return value;
       }
       const seen = new Set<string>();
+      const ioCode = (entry: NativeDefinition & { attributes: { ID?: string } }) => {
+        const code = entry.attributes.ID;
+        if (!code || code === '0') throw new Error('機能の入出力 ID が空または予約値です。');
+        once(`io:${code}`);
+        if (
+          entries.some(
+            (item) =>
+              item.parentId === parent &&
+              item.kind !== entry.kind &&
+              (item.attributes as { ID?: string }).ID === code,
+          )
+        )
+          throw new Error('同じ入出力 ID が別の種類の入出力を参照しています: ' + code);
+        return code;
+      };
       const once = (key: string) => {
         if (seen.has(key))
           throw new Error('機能内の入出力・呼出の可視 ID が重複しています: ' + key);
@@ -518,9 +572,7 @@ export function previewModelerMerge(
         } else if (entry.kind === 'IOTable') {
           const from = fromTable(entry.attributes.TableID ?? '');
           const to = toTable(from);
-          const code = entry.attributes.ID;
-          if (!code) throw new Error('機能の入出力に可視 ID がありません。');
-          once(`io:${code}`);
+          const code = ioCode(entry);
           if (
             entries.some(
               (item) =>
@@ -549,6 +601,51 @@ export function previewModelerMerge(
               (item) => item.kind === 'IOTableField' && item.attributes.FieldID === id,
             );
           }
+        } else if (
+          entry.kind === 'IOPanel' ||
+          entry.kind === 'IOSpool' ||
+          entry.kind === 'IOWebPage'
+        ) {
+          const code = ioCode(entry);
+          if (entry.kind === 'IOWebPage' && entry.attributes.FileName)
+            throw new Error(
+              'HTML 添付付き定義はコピーできません。添付なしの定義を選択してください: ' + code,
+            );
+          const io = mergeChild(
+            entry,
+            parent,
+            {},
+            (item) => (item.attributes as { ID?: string }).ID === code,
+          );
+          const childEntries = native.filter((item) => item.parentId === entry.id);
+          // Styles index the selected canvas's text and must be replaced as one unit.
+          const styleKind = `${entry.kind}Style`;
+          entries = entries.filter((item) => item.parentId !== io.id || item.kind !== styleKind);
+          if (entry.kind !== 'IOWebPage')
+            log.push({
+              level: 'warning',
+              message: `入出力 ${code}: 文字レイアウトと書式のみ取り込みます。画像添付はコピーしません。`,
+            });
+          for (const part of childEntries) {
+            if (part.kind === 'IOPanelStyle' || part.kind === 'IOSpoolStyle') {
+              if (part.kind !== styleKind) throw new Error('不正なキャンバス書式: ' + part.kind);
+              mergeChild(part, io.id, {}, () => false);
+            } else if (
+              part.kind === 'IOPanelField' ||
+              part.kind === 'IOSpoolField' ||
+              part.kind === 'IOWebPageField'
+            ) {
+              const name = part.attributes.Name || '';
+              const sort = part.attributes.SortKey || '';
+              // Meaningful field names are stable within an IO; unnamed annotations use order.
+              const key = name ? `name:${name}` : `order:${sort}`;
+              once(`io:${code}:${key}`);
+              mergeChild(part, io.id, {}, (item) => {
+                const a = item.attributes as { Name?: string; SortKey?: string };
+                return name ? a.Name === name : !a.Name && (a.SortKey || '') === sort;
+              });
+            } else throw new Error('未対応の入出力の子定義: ' + part.kind);
+          }
         } else throw new Error('未対応の機能定義: ' + entry.kind);
       }
       const value = {
@@ -573,7 +670,41 @@ export function previewModelerMerge(
       draft = { ...draft, functions: integrate(draft.functions, old, value) };
       change('機能', visibleFunctionId(fn), id, old);
     }
-    if (planned.size) draft = { ...draft, nativeDefinitions: { format: 1, entries } };
+    if (
+      planned.size ||
+      [...selected].some((key) => /^(?:department|task-type|role|task|flow):/.test(key))
+    ) {
+      const withFunctions = { ...draft, nativeDefinitions: { format: 1 as const, entries } };
+      draft = mergeBusinessDefinitions({
+        source: native,
+        draft: withFunctions,
+        selected,
+        nextId: () => `merge:${allocateEntry()}`,
+        checkSource: checkNative,
+        change,
+        functionIO: (fnId, ioId) => {
+          const fn = fromFn(fnId);
+          const dest = required(
+            planned.get(fn) ?? lookupFn(fn),
+            '宛先機能 ' + visibleFunctionId(fn),
+          );
+          const original = resolveProcedureTarget(source, fnId, ioId);
+          const target = resolveProcedureTarget(withFunctions, dest.id, ioId);
+          if (
+            !ioId ||
+            (ioId !== '0' &&
+              (original.io.status !== 'found' ||
+                target.io.status !== 'found' ||
+                original.io.entry.kind !== target.io.entry.kind))
+          )
+            throw new Error(
+              `業務手順の機能入出力を照合できません: ${visibleFunctionId(fn)} / ${ioId}`,
+            );
+          return dest.id;
+        },
+      });
+    }
+    const mappedRelations = new Map<string, string>();
     const allocateRelation = importIds(draft.relationships.map((item) => item.id));
     const relationPicks = new Set<string>();
     for (const relation of picked('relationship', source.relationships)) {
@@ -655,7 +786,70 @@ export function previewModelerMerge(
         },
       };
       draft = { ...draft, relationships: integrate(draft.relationships, old, value) };
+      mappedRelations.set(relation.id, id);
       change('関連', codeDescription(source, relation), id, old);
+    }
+    for (const group of picked('subsystem', source.groups)) {
+      const original = unique(source.diagrams, (item) => item.id === group.id, '元の関連図');
+      if (!original) continue;
+      const targetId = groupId(group.id);
+      const target = required(
+        unique(draft.diagrams, (item) => item.id === targetId, '宛先の関連図'),
+        '宛先の関連図',
+      );
+      let nodes = target.nodes,
+        relations = target.relations;
+      const copied = new Set<string>();
+      const warn = (text: string) =>
+        log.push({ level: 'warning', message: `関連図 ${original.name}: ${text}` });
+      for (const node of erSampleBoxes(source, original)) {
+        const sourceTable = fromTable(node.table);
+        const table = locateTable(sourceTable);
+        if (!table) {
+          warn(`未選択テーブル ${sourceTable.code} の配置を除外しました。`);
+          continue;
+        }
+        if (copied.has(table.id))
+          throw new Error('元の関連図でテーブルが重複しています: ' + sourceTable.code);
+        copied.add(table.id);
+        const old = unique(nodes, (item) => item.table === table.id, '宛先の関連図ボックス');
+        const { samples, ...box } = withoutSource(node);
+        nodes = integrate(nodes, old, {
+          ...box,
+          table: table.id,
+          ...(old?.sourceNodeId ? { sourceNodeId: old.sourceNodeId } : {}),
+          ...(samples
+            ? { samples: samples.map(({ sourceId: _foreign, ...sample }) => sample) }
+            : {}),
+          attributes: { ...old?.attributes, ...box.attributes, TableID: table.id },
+        });
+      }
+      for (const relation of original.relations) {
+        const id = mappedRelations.get(relation.relationship);
+        if (!id) {
+          warn(
+            `元の関連 ${relation.relationship} の表示設定を除外しました。関連も選択してください。`,
+          );
+          continue;
+        }
+        const old = unique(relations, (item) => item.relationship === id, '宛先の関連図の関連');
+        relations = integrate(relations, old, {
+          ...relation,
+          relationship: id,
+          attributes: { ...old?.attributes, ...relation.attributes, RelationshipID: id },
+        });
+      }
+      const value = { ...target, nodes, relations };
+      // New diagrams can mirror explicit source visibility without hiding destination edges.
+      if (!destination.diagrams.some((item) => item.id === targetId))
+        value.nativeRelationsExplicit = original.nativeRelationsExplicit;
+      draft = { ...draft, diagrams: integrate(draft.diagrams, target, value) };
+      change(
+        '関連図配置',
+        visibleGroupId(group),
+        targetId,
+        destination.diagrams.find((item) => item.id === targetId),
+      );
     }
     const candidate = modelDocumentSchema.parse(draft);
     const problems = new Set([

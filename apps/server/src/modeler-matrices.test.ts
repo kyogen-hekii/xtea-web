@@ -85,7 +85,28 @@ test('design revision reload keeps Web ER examples; export reads exact draft, fo
       expect(readXlsx(bytes)['xl/worksheets/sheet1.xml']).not.toContain('<f>');
       if (kind === 'table-function') expect(readXlsxStrings(bytes).E1).toBe('=2+2 (T)');
     }
+    const combined = await app.request(
+      route,
+      request({ document, kinds: ['table-function', 'flow-task'] }),
+    );
+    expect(combined.status).toBe(200);
+    expect(combined.headers.get('content-disposition')).toBe(
+      'attachment; filename="matrices.xlsx"',
+    );
+    const workbook = readXlsx(Buffer.from(await combined.arrayBuffer()));
+    expect(workbook['xl/workbook.xml']).toMatch(/業務フロー＆業務.*テーブル＆機能/);
+    expect(workbook['xl/workbook.xml']).toContain('_xlnm.Print_Titles');
+    expect(workbook['xl/styles.xml']).toContain('textRotation="180"');
+    expect(workbook['xl/worksheets/sheet2.xml']).toMatch(/ht="125".*orientation="landscape"/);
+    expect(workbook['xl/worksheets/sheet3.xml']).toBeUndefined();
+    expect(
+      (await app.request(route, request({ document, kinds: ['flow-task', 'flow-task'] }))).status,
+    ).toBe(422);
     const broken = { ...document, tables: [] };
+    expect(
+      (await app.request(route, request({ document: broken, kinds: ['flow-task', 'task-table'] })))
+        .status,
+    ).toBe(422);
     const rejected = await app.request(route, request({ document: broken, kind: 'task-table' }));
     expect(rejected.status).toBe(422);
     expect((await rejected.json()).error).toContain('テーブル入出力');

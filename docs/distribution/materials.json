@@ -5905,6 +5905,16 @@
       "originals": ["XeadModeler/LICENSE"],
       "change": "Browser print preview and paper setup shared across Modeler scenes."
     },
+    "apps/web/src/ModelerGridExport.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Contextual list CSV menus with keyboard alternatives in the design editors."
+    },
+    "apps/web/src/ModelerHtmlPrint.tsx": {
+      "classification": "project-authored",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Browser print controls for the sanitized project HTML mockup."
+    },
     "apps/web/src/ModelerPrintScenes.tsx": {
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE"],
@@ -7152,10 +7162,20 @@
       "originals": ["XeadModeler/LICENSE"],
       "change": "Shared Web design-import diagnostics, visible-ID and diagram insertion adapters."
     },
+    "packages/model/src/modeler-merge-business.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Role, task and dataflow merge with local IDs and re-bound references; no wholesale replacement."
+    },
     "packages/model/src/modeler-merge.ts": {
       "classification": "ported",
       "originals": ["XeadModeler/LICENSE"],
       "change": "Selective design merge by visible ID and composition, reimplemented from Modeler import semantics."
+    },
+    "packages/model/src/modeler-sql-types.ts": {
+      "classification": "ported",
+      "originals": ["XeadModeler/LICENSE"],
+      "change": "Parse-only SQL type profile for Modeler design imports; reimplemented from the original catalog."
     },
     "packages/model/src/modeler-sql-import.ts": {
       "classification": "ported",

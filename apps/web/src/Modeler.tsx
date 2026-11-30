@@ -115,6 +115,7 @@ import {
 } from './ModelerExternalModels';
 import { ModelerManual } from './ModelerManual';
 import { ModelerDesignOutput } from './ModelerDesignOutput';
+import { ModelerGridExport } from './ModelerGridExport';
 import { ModelerDiagramOutput } from './ModelerDiagramOutput';
 import { ERSampleEditor, ERSlideControls, ERSlidePresentation } from './ModelerERSamples';
 import { ModelerImport, modelerImportTitles } from './ModelerImport';
@@ -979,37 +980,44 @@ export function Modeler({
           </>
         )}
         <span className="muted">{tables.length} テーブル</span>
-        <label>
-          テーブル定義を選ぶ
-          <select
-            aria-label="テーブル定義を選ぶ"
-            value={activeTable ? tableIdentity(activeTable) : ''}
-            onChange={(event) => {
-              const table = document.tables.find(
-                (item) => tableIdentity(item) === event.target.value,
-              );
-              if (!table) return;
-              setSelected(table.id);
-              setTableIdentitySelection(tableIdentity(table));
-              setTableError('');
-            }}
-          >
-            <option value="">テーブルを選択</option>
-            {[...document.tables]
-              .sort((a, b) =>
-                (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
-              )
-              .map((table, index) => (
-                <option key={tableIdentity(table)} value={tableIdentity(table)}>
-                  {table.name || '名称なし'} (
-                  {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
-                    ? 'IDなし'
-                    : table.id}
-                  ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
-                </option>
-              ))}
-          </select>
-        </label>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="tables"
+          label="テーブル一覧"
+        >
+          <label>
+            テーブル定義を選ぶ
+            <select
+              aria-label="テーブル定義を選ぶ"
+              value={activeTable ? tableIdentity(activeTable) : ''}
+              onChange={(event) => {
+                const table = document.tables.find(
+                  (item) => tableIdentity(item) === event.target.value,
+                );
+                if (!table) return;
+                setSelected(table.id);
+                setTableIdentitySelection(tableIdentity(table));
+                setTableError('');
+              }}
+            >
+              <option value="">テーブルを選択</option>
+              {[...document.tables]
+                .sort((a, b) =>
+                  (a.attributes.SortKey ?? '').localeCompare(b.attributes.SortKey ?? ''),
+                )
+                .map((table, index) => (
+                  <option key={tableIdentity(table)} value={tableIdentity(table)}>
+                    {table.name || '名称なし'} (
+                    {table.sourceNodeId && table.id === `native:${table.sourceNodeId}`
+                      ? 'IDなし'
+                      : table.id}
+                    ) · {table.group || '未割当'} · {table.sourceNodeId ?? `Web ${index + 1}`}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </ModelerGridExport>
       </div>
       <DefinitionBookmarks
         key={`table-bookmarks:${document.id}:${externalRevision}`}
@@ -2328,7 +2336,15 @@ function TableEditor({
         </button>
       </div>
       <div className="section-heading">
-        <h3>項目とキー</h3>
+        <ModelerGridExport
+          projectId={projectId}
+          document={document}
+          kind="fields"
+          label="項目一覧"
+          index={document.tables.indexOf(table)}
+        >
+          <h3>項目とキー</h3>
+        </ModelerGridExport>
         <button
           className="button secondary small"
           disabled={busy}

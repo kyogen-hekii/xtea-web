@@ -20,6 +20,7 @@ export function ModelerMatrices({
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<ModelerMatrixKind>('flow-task');
+  const [selection, setSelection] = useState<ModelerMatrixKind[]>([]);
   const [page, setPage] = useState(0);
   const [pending, setPending] = useState(false);
   const [downloadError, setDownloadError] = useState('');
@@ -36,13 +37,13 @@ export function ModelerMatrices({
     }
   }, [document, kind]);
   const current = Math.min(page, Math.max(0, Math.ceil(matrix.rows.length / pageSize) - 1));
-  async function download() {
+  async function download(selected?: ModelerMatrixKind[]) {
     setPending(true);
     setDownloadError('');
     try {
       const response = await api.api.projects[':id'].modeler['matrix-export'].$post({
         param: { id: projectId },
-        json: { document, kind },
+        json: selected ? { document, kinds: selected } : { document, kind },
       });
       if (!response.ok) {
         await readResponse(response);
@@ -51,7 +52,7 @@ export function ModelerMatrices({
       const url = URL.createObjectURL(await response.blob());
       const link = window.document.createElement('a');
       link.href = url;
-      link.download = `${kind}.xlsx`;
+      link.download = `${selected ? 'matrices' : kind}.xlsx`;
       try {
         link.click();
       } finally {
@@ -96,6 +97,33 @@ export function ModelerMatrices({
         >
           {pending ? '出力中…' : 'マトリックスをExcel出力'}
         </button>
+        <fieldset disabled={pending}>
+          <legend>まとめてExcel出力するシート</legend>
+          {modelerMatrixKinds.map((key) => (
+            <label key={key}>
+              <input
+                type="checkbox"
+                checked={selection.includes(key)}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setSelection((old) =>
+                    checked ? [...old, key] : old.filter((item) => item !== key),
+                  );
+                  setDownloadError('');
+                }}
+              />{' '}
+              {modelerMatrixTitles[key]}
+            </label>
+          ))}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!selection.length}
+            onClick={() => void download(selection)}
+          >
+            選択シートを1つのExcelに出力
+          </button>
+        </fieldset>
         {downloadError && <p role="alert">{downloadError}</p>}
         {matrix.diagnostics.length ? (
           <p role="alert">マトリックスを算出できません: {matrix.diagnostics.join(' / ')}</p>

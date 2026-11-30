@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { newDocument, newNativeDefinition } from '@xtea/model';
+import { newDocument, newNativeDefinition, newTable } from '@xtea/model';
 import { erPrintScene, mockupScene } from './ModelerPrintScenes';
 import { flowForPrint } from './ModelerDiagramOutput';
 import { flowCanvasBounds } from './ModelerFlowCanvas';
 import { FlowPrint } from './ModelerFlowPresentation';
+import { htmlPrintSheet, printableProjectHtml } from './ModelerHtmlPrint';
 import { printBounds, printTiles } from './modeler-print-layout';
 
 test('fixed-scale pages cover a negative-origin scene horizontally and vertically without a gap', () => {
@@ -70,6 +71,49 @@ test('flow print uses native definition topology, includes off-screen nodes, and
     flowForPrint({ ...doc, nativeDefinitions: { format: 1, entries: [area, a, edge] } }, area.id),
   ).toThrow(/未解決/);
   expect(() => erPrintScene(doc, '')).toThrow(/印刷対象/);
+});
+
+test('ER uses shared native terminal glyphs and routes a left to top relationship', () => {
+  const doc = newDocument('design', 'erd', 'ER');
+  doc.tables = [newTable('A', 'Parent'), newTable('B', 'Child')];
+  doc.relationships = [{ id: 'r', from: 'A', to: 'B', type: 'REFFER', attributes: {} }];
+  doc.diagrams = [
+    {
+      id: 'D',
+      name: 'Diagram',
+      attributes: {},
+      nodes: [
+        { table: 'A', x: 0, y: 0, visible: true, attributes: {}, instance: '' },
+        { table: 'B', x: -230, y: 210, visible: true, attributes: {}, instance: '' },
+      ],
+      relations: [
+        { relationship: 'r', sourceIndex: 20, targetIndex: 31, visible: true, attributes: {} },
+      ],
+    },
+  ];
+  const scene = erPrintScene(doc, 'D');
+  const markup = renderToStaticMarkup(<svg>{scene.drawing}</svg>);
+  expect(markup).toContain('model-relation-terminal source');
+  expect(markup).toContain('rotate(180)');
+  expect(markup).toContain('rotate(-90)');
+  expect(markup).toMatch(/d="M[^"]*Q/);
+  expect(scene.bounds.x).toBeLessThan(-230);
+});
+
+test('HTML print takes a complete current project preview and validates page settings', () => {
+  const preview = {
+    reference: { status: 'asset' as const, path: 'page.html' },
+    html: '<!doctype html>',
+    errors: [],
+  };
+  expect(printableProjectHtml(preview, 'page.html')).toBe(preview.html);
+  expect(printableProjectHtml(preview, 'other.html')).toBeUndefined();
+  expect(
+    printableProjectHtml({ ...preview, errors: ['missing image'] }, 'page.html'),
+  ).toBeUndefined();
+  expect(htmlPrintSheet('A3', true, 125)).toContain('size: 420mm 297mm');
+  expect(htmlPrintSheet('A4', false, 125)).toContain('zoom: 1.25');
+  expect(() => htmlPrintSheet('A4', false, 0)).toThrow('10～300');
 });
 
 test('a styled mockup prints every row even if its nominal box is smaller', () => {

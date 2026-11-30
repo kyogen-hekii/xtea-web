@@ -40,6 +40,8 @@ export function nativeListValues(
   document: ModelDocument,
   kind: NativeListKind,
   group?: string,
+  fieldTableIndex?: number,
+  taskRoleId?: string,
 ): string[][] {
   if (document.kind !== 'design') throw new Error('設計モデルを選択してください。');
   const entries = nativeDefinitionsOf(document).entries;
@@ -91,10 +93,25 @@ export function nativeListValues(
       sort(groups.get(scope.id) ?? [], key).map((item) => ({ item, scope: scope.columns })),
     );
   };
+  const fieldTable = fieldTableIndex === undefined ? undefined : document.tables[fieldTableIndex];
+  if (
+    fieldTableIndex !== undefined &&
+    (kind !== 'fields' || !fieldTable || (group !== undefined && fieldTable.group !== group))
+  )
+    throw new Error('項目一覧の対象テーブルが見つかりません。');
   const tableOrder = () =>
-    byGroup(document.tables, (x) => x.attributes.SortKey ?? (x.sourceNodeId ? '' : x.id));
+    byGroup(
+      fieldTable ? [fieldTable] : document.tables,
+      (x) => x.attributes.SortKey ?? (x.sourceNodeId ? '' : x.id),
+    );
   const functionOrder = () => byGroup(document.functions, visibleFunctionId);
   const role = byId('Role');
+  if (
+    taskRoleId !== undefined &&
+    (kind !== 'tasks' ||
+      (kinds.get('Role') ?? []).filter((item) => attrs(item).ID === taskRoleId).length !== 1)
+  )
+    throw new Error('担当業務一覧の職種が不明または重複しています。');
   const taskRows = () => {
     const roleRank = new Map(
       sort(kinds.get('Role') ?? [], (e) => attrs(e).SortKey ?? '').map((e, i) => [attrs(e).ID, i]),
@@ -109,21 +126,23 @@ export function nativeListValues(
     case 'tasks': {
       const department = byId('Department'),
         type = byId('TaskType');
-      rows = taskRows().map((task) => {
-        const a = attrs(task),
-          r = role(a.RoleID),
-          t = type(a.TaskTypeID);
-        return [
-          r.SortKey ?? '',
-          r.Name ?? '',
-          department(r.DepartmentID).Name ?? '',
-          a.SortKey ?? '',
-          a.Name ?? '',
-          decodeLegacyEol(a.Event ?? ''),
-          t.SortKey ?? '',
-          t.Name ?? '',
-        ];
-      });
+      rows = taskRows()
+        .filter((task) => taskRoleId === undefined || attrs(task).RoleID === taskRoleId)
+        .map((task) => {
+          const a = attrs(task),
+            r = role(a.RoleID),
+            t = type(a.TaskTypeID);
+          return [
+            r.SortKey ?? '',
+            r.Name ?? '',
+            department(r.DepartmentID).Name ?? '',
+            a.SortKey ?? '',
+            a.Name ?? '',
+            decodeLegacyEol(a.Event ?? ''),
+            t.SortKey ?? '',
+            t.Name ?? '',
+          ];
+        });
       break;
     }
     case 'tables': {

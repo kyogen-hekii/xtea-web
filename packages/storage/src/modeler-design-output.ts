@@ -9,13 +9,14 @@ import {
   resolveIOImage,
   assetPath,
   type DesignOutputKind,
+  type DesignOutputSheet,
   type IOImageKeys,
   type ModelDocument,
   type ProjectAsset,
 } from '@xtea/model';
 import { StorageError } from './errors';
 import { validateAsset } from './project-assets';
-import { excelWorkbookSheets, type ExcelSheet } from './excel-workbook';
+import { excelColumn, excelWorkbookSheets, type ExcelSheet } from './excel-workbook';
 
 type Assets = ReadonlyMap<string, ProjectAsset>;
 export function modelerIOImage(
@@ -52,6 +53,7 @@ export async function modelerDesignOutput(
     encoding?: 'utf8' | 'cp932';
     listLayout?: 'extended' | 'native';
     group?: string;
+    roleId?: string;
     index?: number;
     folder: string;
   },
@@ -61,6 +63,7 @@ export async function modelerDesignOutput(
     kind,
     format,
     group,
+    roleId,
     index,
     folder,
     encoding = 'utf8',
@@ -68,7 +71,7 @@ export async function modelerDesignOutput(
   } = options;
   if (kind === 'function-design' && !assetPath('image.png', folder))
     throw new StorageError('画像フォルダーは安全なプロジェクト相対パスを指定してください。', 422);
-  let sheets;
+  let sheets: DesignOutputSheet[];
   try {
     if (listLayout === 'native') {
       if (!Object.hasOwn(nativeListHeadings, kind))
@@ -76,14 +79,16 @@ export async function modelerDesignOutput(
       sheets = [
         {
           name: designOutputLabels[kind],
-          rows: nativeListValues(document, kind as NativeListKind, group).map((values, i) => ({
-            values,
-            heading: i === 0,
-            image: undefined,
-          })),
+          rows: nativeListValues(document, kind as NativeListKind, group, index, roleId).map(
+            (values, i) => ({
+              values,
+              heading: i === 0,
+              image: undefined,
+            }),
+          ),
         },
       ];
-    } else sheets = designOutputSheets(document, kind, group, index);
+    } else sheets = designOutputSheets(document, kind, group, index, format === 'xlsx');
   } catch (cause) {
     throw new StorageError((cause as Error).message, 422);
   }
@@ -122,15 +127,23 @@ export async function modelerDesignOutput(
   const rendered: ExcelSheet[] = [];
   const dimensions = new Map<string, { width: number; height: number }>();
   for (const sheet of sheets) {
-    const widths = Array.from(
-      {
-        length: Math.max(
-          8,
-          sheet.rows.reduce((n, r) => Math.max(n, r.values.length), 0),
-        ),
-      },
-      () => 150,
-    );
+    const widths = sheet.printLabel
+      ? Array.from({ length: 9 }, (_, i) =>
+          i === 0
+            ? (1100 * 7) / 256
+            : i === 1 || (i === 3 && kind === 'table-design')
+              ? (4100 * 7) / 256
+              : 63,
+        )
+      : Array.from(
+          {
+            length: Math.max(
+              8,
+              sheet.rows.reduce((n, r) => Math.max(n, r.values.length), 0),
+            ),
+          },
+          () => 150,
+        );
     const rows: ExcelSheet['rows'] = [],
       heights: NonNullable<ExcelSheet['heights']> = {},
       merges: string[] = [];
@@ -152,9 +165,13 @@ export async function modelerDesignOutput(
           }
           dimensions.set(asset.path, size);
         }
-        let columns = Math.min(8, Math.max(1, Math.ceil(size.width / 150)));
-        while (columns > 1 && ((150 * columns * size.height) / size.width) * 0.75 > 409) columns--;
-        const height = ((150 * columns * size.height) / size.width) * 0.75;
+        const cumulative = widths.map((_, i) =>
+          widths.slice(0, i + 1).reduce((n, width) => n + width, 0),
+        );
+        let columns = cumulative.findIndex((width) => width >= size.width) + 1 || widths.length;
+        const heightFor = (n: number) => ((cumulative[n - 1]! * size!.height) / size!.width) * 0.75;
+        while (columns > 1 && heightFor(columns) > 409) columns--;
+        const height = heightFor(columns);
         if (height > 409)
           throw new StorageError('入出力画像がExcelの行に収まりません: ' + asset.path, 422);
         heights[rows.length] = Math.max(1, height);
@@ -167,12 +184,36 @@ export async function modelerDesignOutput(
       } else if (row.image && row.values[0]) {
         // Preserve every line; a single Excel row cannot grow indefinitely.
         for (const line of row.values[0].split('\n')) {
-          merges.push(`A${rows.length + 1}:H${rows.length + 1}`);
+          merges.push(`A${rows.length + 1}:${excelColumn(widths.length - 1)}${rows.length + 1}`);
           rows.push([{ value: line }]);
         }
-      } else rows.push(row.values.map((value) => ({ value, heading: row.heading })));
+      } else {
+        for (const [start, end] of row.spans ?? [])
+          merges.push(
+            `${excelColumn(start)}${rows.length + 1}:${excelColumn(end)}${rows.length + 1}`,
+          );
+        if (row.section) heights[rows.length] = 22;
+        const columns = Math.max(row.values.length, ...(row.spans ?? []).map(([, end]) => end + 1));
+        rows.push(
+          Array.from({ length: columns }, (_, i) => ({
+            value: i === 0 && row.sequence ? Number(row.values[i]) : (row.values[i] ?? null),
+            heading: row.heading || row.strong?.includes(i),
+            color: row.section ? 'white' : undefined,
+            fill: row.section ? 'dark' : row.heading ? 'gray' : 'none',
+            points: sheet.printLabel ? (row.section ? 12 : 10) : undefined,
+          })),
+        );
+      }
     }
-    rendered.push({ name: sheet.name, rows, widths, heights, merges });
+    rendered.push({
+      name: sheet.name,
+      rows,
+      widths,
+      heights,
+      merges,
+      printLabel: sheet.printLabel,
+      ...(sheet.printLabel ? { rowHeight: 15, landscape: true } : {}),
+    });
   }
   return {
     name,

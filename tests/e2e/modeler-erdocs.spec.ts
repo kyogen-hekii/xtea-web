@@ -127,4 +127,9 @@ test('all five design matrices render and the selected sheet downloads as XLSX',
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'マトリックスをExcel出力' }).click();
   expect((await pending).suggestedFilename()).toBe('table-function.xlsx');
+  await page.getByRole('checkbox', { name: '業務フロー＆業務', exact: true }).check();
+  await page.getByRole('checkbox', { name: 'テーブル＆機能', exact: true }).check();
+  const combined = page.waitForEvent('download');
+  await page.getByRole('button', { name: '選択シートを1つのExcelに出力' }).click();
+  expect((await combined).suggestedFilename()).toBe('matrices.xlsx');
 });

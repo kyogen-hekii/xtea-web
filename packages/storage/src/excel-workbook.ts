@@ -13,6 +13,11 @@ export type ExcelCell = {
   heading?: boolean;
   numeric?: boolean;
   align?: 'left' | 'right' | 'center';
+  vertical?: 'top' | 'center' | 'bottom';
+  rotate?: 90 | 180;
+  wrap?: boolean;
+  points?: number;
+  fill?: 'gray' | 'dark' | 'none';
 };
 export type ExcelSheet = {
   name: string;
@@ -21,6 +26,10 @@ export type ExcelSheet = {
   widths: number[];
   merges?: string[];
   heights?: Record<number, number>;
+  rowHeight?: number;
+  repeatHeader?: boolean;
+  landscape?: boolean;
+  printLabel?: string;
 };
 const xml = (v: unknown) => {
   const text = String(v);
@@ -90,15 +99,21 @@ export function excelWorkbookSheets(sheets: readonly ExcelSheet[]): Buffer {
   const font = sheets[0]!.font || 'Yu Gothic';
   if (font.length > 240 || sheets.some((sheet) => (sheet.font || 'Yu Gothic') !== font))
     throw new StorageError('Excelのフォント名は全シート共通・240文字以内です。', 422);
-  const styles: { format: string; color: string; heading: boolean; align: string }[] = [];
+  const cellStyle = (cell: ExcelCell) => ({
+    format: cell.format ?? (typeof cell.value === 'number' ? 'General' : '@'),
+    color: rgb(cell.color),
+    heading: !!cell.heading,
+    align: cell.align ?? (cell.numeric || typeof cell.value === 'number' ? 'right' : 'left'),
+    vertical: cell.vertical ?? 'top',
+    rotate: cell.rotate,
+    wrap: cell.wrap ?? true,
+    points: cell.points ?? 11,
+    fill: cell.fill ?? (cell.heading ? 'gray' : 'none'),
+  });
+  const styles: ReturnType<typeof cellStyle>[] = [];
   const styleIds = new Map<string, number>();
   const style = (cell: ExcelCell) => {
-    const entry = {
-      format: cell.format ?? (typeof cell.value === 'number' ? 'General' : '@'),
-      color: rgb(cell.color),
-      heading: !!cell.heading,
-      align: cell.align ?? (cell.numeric || typeof cell.value === 'number' ? 'right' : 'left'),
-    };
+    const entry = cellStyle(cell);
     const key = JSON.stringify(entry);
     if (!styleIds.has(key)) {
       if (styles.length >= 2048)
@@ -122,6 +137,7 @@ export function excelWorkbookSheets(sheets: readonly ExcelSheet[]): Buffer {
   const files: Record<string, string | Buffer> = {};
   const overrides: string[] = [];
   const names = new Set<string>();
+  const printTitles: string[] = [];
   const sheetTags = sheets.map((sheet, sheetIndex) => {
     const id = sheetIndex + 1;
     const pictures: { row: number; column: number; image: ExcelImage; media: number }[] = [];
@@ -183,9 +199,16 @@ export function excelWorkbookSheets(sheets: readonly ExcelSheet[]): Buffer {
       name = namePart(31 - suffix.length) + suffix;
     }
     names.add(name.toLowerCase());
+    if (sheet.repeatHeader)
+      printTitles.push(
+        `<definedName name="_xlnm.Print_Titles" localSheetId="${sheetIndex}">${spreadsheetXml(`'${name.replaceAll("'", "''")}'!$1:$1`)}</definedName>`,
+      );
+    const page = sheet.landscape
+      ? '<pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape"/>'
+      : '';
     overrides.push(override(`worksheets/sheet${id}.xml`, 'spreadsheetml.worksheet'));
     files[`xl/worksheets/sheet${id}.xml`] =
-      `<worksheet xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheetFormatPr defaultRowHeight="20"/><cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(1, Math.min(255, w / 7))}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>${sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((ref) => `<mergeCell ref="${xml(ref)}"/>`).join('')}</mergeCells>` : ''}<headerFooter><oddFooter>&amp;R${spreadsheetXml(sheet.name.replaceAll('&', '&&'))}  Page &amp;P / &amp;N</oddFooter></headerFooter>${pictures.length ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
+      `<worksheet xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheetFormatPr defaultRowHeight="${sheet.rowHeight ?? 20}"/><cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.max(1, Math.min(255, w / 7))}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>${sheet.merges?.length ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((ref) => `<mergeCell ref="${xml(ref)}"/>`).join('')}</mergeCells>` : ''}${page}<headerFooter><oddFooter>&amp;R${spreadsheetXml((sheet.printLabel ?? sheet.name).replaceAll('&', '&&'))}  Page &amp;P / &amp;N</oddFooter></headerFooter>${pictures.length ? '<drawing r:id="rId1"/>' : ''}</worksheet>`;
     if (pictures.length) {
       overrides.push(override(`drawings/drawing${id}.xml`, 'drawing'));
       files[`xl/worksheets/_rels/sheet${id}.xml.rels`] = rels(
@@ -201,12 +224,12 @@ export function excelWorkbookSheets(sheets: readonly ExcelSheet[]): Buffer {
     return `<sheet name="${spreadsheetXml(name)}" sheetId="${id}" r:id="rId${id}"/>`;
   });
   if (!styles.length) style({ value: null });
-  const styleXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${styles.length}">${styles.map((s, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(s.format)}"/>`).join('')}</numFmts><fonts count="${styles.length}">${styles.map((s) => `<font><sz val="11"/><color rgb="${s.color}"/><name val="${spreadsheetXml(font)}"/>${s.heading ? '<b/>' : ''}</font>`).join('')}</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD3D3D3"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.length}">${styles.map((s, i) => `<xf numFmtId="${164 + i}" fontId="${i}" fillId="${s.heading ? 2 : 0}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${s.align}" vertical="top" wrapText="1"/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const styleXml = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="${styles.length}">${styles.map((s, i) => `<numFmt numFmtId="${164 + i}" formatCode="${xml(s.format)}"/>`).join('')}</numFmts><fonts count="${styles.length}">${styles.map((s) => `<font><sz val="${s.points}"/><color rgb="${s.color}"/><name val="${spreadsheetXml(font)}"/>${s.heading ? '<b/>' : ''}</font>`).join('')}</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD3D3D3"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF404040"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${styles.length}">${styles.map((s, i) => `<xf numFmtId="${164 + i}" fontId="${i}" fillId="${s.fill === 'dark' ? 3 : s.fill === 'gray' ? 2 : 0}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${s.align}" vertical="${s.vertical}" wrapText="${Number(s.wrap)}"${s.rotate ? ` textRotation="${s.rotate}"` : ''}/></xf>`).join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   files['[Content_Types].xml'] =
     `<Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${override('workbook.xml', 'spreadsheetml.sheet.main')}${override('styles.xml', 'spreadsheetml.styles')}${overrides.join('')}${[...new Set(media.map((image) => image.format))].map((format) => `<Default Extension="${format}" ContentType="image/${format}"/>`).join('')}</Types>`;
   files['_rels/.rels'] = rels(rel(1, 'officeDocument', 'xl/workbook.xml'));
   files['xl/workbook.xml'] =
-    `<workbook xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheets>${sheetTags.join('')}</sheets></workbook>`;
+    `<workbook xmlns="${ns}/spreadsheetml/2006/main" xmlns:r="${ns}/officeDocument/2006/relationships"><sheets>${sheetTags.join('')}</sheets>${printTitles.length ? `<definedNames>${printTitles.join('')}</definedNames>` : ''}</workbook>`;
   files['xl/_rels/workbook.xml.rels'] = rels(
     sheetTags.map((_, i) => rel(i + 1, 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('') +
       rel(sheets.length + 1, 'styles', 'styles.xml'),

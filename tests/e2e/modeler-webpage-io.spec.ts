@@ -14,6 +14,45 @@ async function setup(page: Page) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
 }
 const project = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;
+test('project HTML has print settings and uses a scriptless print preview', async ({ page }) => {
+  await setup(page);
+  await page.getByRole('button', { name: 'Webページを追加' }).click();
+  await page.getByLabel('Webページ ファイル名').fill('print.html');
+  await expect(page.getByRole('button', { name: 'HTMLの印刷設定' })).toBeDisabled();
+  await page.getByLabel('コンテンツ相対パス').fill('print.html');
+  await chooseFiles(page.getByLabel('コンテンツファイル'), {
+    name: 'print.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from('<h1>Print me</h1><script>throw Error()</script>'),
+  });
+  await page.getByRole('button', { name: 'コンテンツを関連付け' }).click();
+  await page.getByRole('button', { name: 'HTMLの印刷設定' }).click();
+  const dialog = page.getByRole('dialog', { name: 'HTMLの印刷' });
+  await dialog.getByLabel('用紙').selectOption('A3');
+  await dialog.getByLabel('縮尺 (%)').fill('120');
+  await expect(dialog.locator('iframe')).toHaveAttribute(
+    'sandbox',
+    'allow-same-origin allow-modals',
+  );
+  const printable = dialog.frameLocator('iframe');
+  await expect(printable.getByText('Print me')).toBeVisible();
+  await expect(printable.locator('script')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'HTMLを印刷' })).toBeEnabled();
+  await printable.locator('body').evaluate(() => {
+    window.print = () => {
+      document.body.setAttribute(
+        'data-printed',
+        String(
+          [...document.querySelectorAll('style')].some((s) => s.textContent?.includes('zoom: 1.2')),
+        ),
+      );
+      window.dispatchEvent(new Event('afterprint'));
+    };
+  });
+  await dialog.getByRole('button', { name: 'HTMLを印刷' }).click();
+  await expect(printable.locator('body')).toHaveAttribute('data-printed', 'true');
+});
+
 test('WebPage and fields CRUD/copy, nested relative content, reload, security and persistence', async ({
   page,
 }) => {

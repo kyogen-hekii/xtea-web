@@ -42,6 +42,14 @@ test('downloads list CSV and design Excel from the Modeler menu', async ({ page 
   expect((await excel).suggestedFilename()).toBe('機能設計書.xlsx');
 });
 
+test('selected table field list exports directly from its context menu', async ({ page }) => {
+  await page.getByLabel('テーブル定義を選ぶ').selectOption({ index: 1 });
+  await page.getByRole('heading', { name: '項目とキー' }).click({ button: 'right' });
+  const csv = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'UTF-8 CSVを保存' }).click();
+  expect((await csv).suggestedFilename()).toBe('フィールド一覧.csv');
+});
+
 test('project image preference is reused when the I/O inspector is reopened', async ({ page }) => {
   await page.getByRole('button', { name: '設計機能', exact: true }).click();
   const inspector = page.getByRole('dialog', { name: '設計機能' });
