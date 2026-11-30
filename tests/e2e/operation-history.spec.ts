@@ -189,7 +189,7 @@ test('owner can download a settled PDF from operational history', async ({ page 
   await panel.getByRole('button', { name: /^report-.*\.pdf をプロジェクトに保存$/ }).click();
   await panel.getByLabel('出力先の相対パス').fill('exports/kept.pdf');
   await panel.getByRole('button', { name: '出力の保存を確定' }).click();
-  await expect(panel.getByRole('status')).toContainText('exports/kept.pdf');
+  await expect(panel.getByText('プロジェクト内に保存しました: exports/kept.pdf')).toBeVisible();
   const asset = await page.request.get(`${base}/assets/download?path=exports%2Fkept.pdf`);
   expect(asset.ok()).toBe(true);
   const bytes = await asset.body();
@@ -198,7 +198,7 @@ test('owner can download a settled PDF from operational history', async ({ page 
   await panel.getByLabel('保存領域').selectOption('workspace');
   await panel.getByLabel('出力先の相対パス').fill('scripts/kept.pdf');
   await panel.getByRole('button', { name: '出力の保存を確定' }).click();
-  await expect(panel.getByRole('status')).toContainText('scripts/kept.pdf');
+  await expect(panel.getByText('プロジェクト内に保存しました: scripts/kept.pdf')).toBeVisible();
   const work = await page.request.get(`${base}/workspace/download?path=scripts%2Fkept.pdf`);
   expect(work.ok()).toBe(true);
   expect(await work.body()).toEqual(bytes);

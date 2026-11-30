@@ -575,6 +575,15 @@ export function AggregateRowAdditions({
                 </button>
               )}
               <form
+                onKeyDownCapture={(event) => {
+                  // Modified Enter is not a candidate search shortcut. Cancel the
+                  // browser's implicit form submit without consuming child shortcuts.
+                  if (
+                    event.key === 'Enter' &&
+                    (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)
+                  )
+                    event.preventDefault();
+                }}
                 onSubmit={(event) => {
                   event.preventDefault();
                   searchPage(0);

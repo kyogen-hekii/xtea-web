@@ -1,7 +1,7 @@
 import { recordSeedHeaders } from './support/record-seed';
 import { test, expect } from './support/runtime-test';
 import { computedQueryFixture } from '../fixtures/computed-query';
-import { startAndSettle } from './support/settle';
+import { settled, startAndSettle } from './support/settle';
 
 test('XF100 source-row blocks use the physical order before computed selection', async ({
   page,
@@ -73,7 +73,7 @@ test('XF100 source-row blocks use the physical order before computed selection',
   await dialog
     .getByRole('textbox', { name: '検索条件 候補ベクトル', exact: true })
     .fill('row %9;row 3_0;row %0');
-  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await settled(page);
   await expect(dialog.getByRole('cell', { name: 'row 30', exact: true })).toBeVisible();
   await expect(dialog.getByRole('cell', { name: 'row 31', exact: true })).toHaveCount(0);
 });

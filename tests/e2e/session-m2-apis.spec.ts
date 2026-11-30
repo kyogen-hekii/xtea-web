@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from './support/runtime-test';
 import { sessionCopyFixture } from '../fixtures/session-copy';
-import { reloadSettled } from './support/settle';
+import { reloadSettled, startAndSettle } from './support/settle';
 
 const script = (from: string, to: string) => `
   var count=session.copyTableRecords('${from}','${to}','MERGE',0,false);
@@ -61,8 +61,10 @@ test('Editor saves a generic Session API script and Driver runs it through its e
   });
   expect(seed.status(), await seed.text()).toBe(201);
   await page.goto('/#/projects/' + project.id + '/run');
+  // Applying via the API does not refresh the already mounted project's revision.
+  await reloadSettled(page);
   await fn.click();
-  await page.getByRole('button', { name: '処理を開始', exact: true }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   await expect
     .poll(
       async () =>

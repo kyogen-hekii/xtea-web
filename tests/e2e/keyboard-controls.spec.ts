@@ -1252,6 +1252,7 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...properties }),
       );
   });
+  await settled(page);
   expect(replies).toBe(0);
   await editor.getByRole('button', { name: '候補から行を追加', exact: true }).click();
   await settled(page);
@@ -1265,7 +1266,9 @@ test('RV-R31-01: portalled candidate search Enter belongs to the child; guarded 
   expect(replies).toBe(before + 1);
   await expect(child).toBeVisible();
   await expect(search).toBeFocused();
-  await pressKey(search, 'Shift+Enter');
+  for (const key of ['Shift+Enter', 'Control+Enter', 'Alt+Enter', 'Meta+Enter'])
+    await pressKey(search, key);
+  await settled(page);
   expect(replies).toBe(before + 1);
   await pressKey(search, 'Escape');
   await expect(child).toHaveCount(0);

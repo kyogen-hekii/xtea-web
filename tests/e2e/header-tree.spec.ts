@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { headerTreeFixture } from '../fixtures/header-tree';
 import { test, expect } from './support/runtime-test';
 import { recordSeedHeaders } from './support/record-seed';
@@ -53,6 +54,10 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
   await expect(caption).toHaveValue('ブラウザー構成');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   await page.getByRole('button', { name: 'バックアップして適用', exact: true }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: '保存した定義を実行に適用しました' }),
+  ).toBeVisible();
+  const seedTab = { 'X-Xtea-Tab': randomUUID() };
   const definitionRevision = (await (await page.request.get(base + '/application')).json())
     .revision;
   for (const [fn, rows] of [
@@ -61,13 +66,15 @@ test('XF300 structure attributes save and apply; expansion, reverse and header s
   ] as const)
     for (const values of rows) {
       const seeded = await page.request.post(base + '/execute/' + fn.id + '/records', {
-        headers: recordSeedHeaders(),
+        headers: recordSeedHeaders(seedTab),
         data: { definitionRevision, values },
       });
       expect(seeded.ok(), await seeded.text()).toBe(true);
     }
   await page.getByRole('link', { name: 'アプリを実行', exact: true }).click();
-  await startAndSettle(page.getByRole('button', { name: new RegExp(f.root.id) }));
+  await expect(page.getByTestId('launch-identity')).toContainText('有効版 2');
+  await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.header.name, exact: true });
   const tree = dialog.getByRole('navigation', { name: '構成ツリー', exact: true });
   await expect(dialog.getByRole('heading', { name: 'ブラウザー構成' })).toBeVisible();

@@ -114,7 +114,8 @@ test('O01 import and edit stock movements, add a line, audit it and download bot
   await page.getByRole('link', { name: 'PDFをダウンロード', exact: true }).click();
   const pdf = await inspectPdf(readFileSync((await (await downloadPdf).path())!));
   expect(pdf.text).toContain('Rubber gasket');
-  expect(pdf.text).toContain('Total5.75');
+  // Without an edit code the manifest uses the Driver's one-place PDF format.
+  expect(pdf.text).toContain('Total5.8');
 
   await startAndSettle(menu.getByRole('button', { name: /\bStockAudit\b/ }));
   const console = page.getByRole('region', { name: 'タイマー・コンソール', exact: true });

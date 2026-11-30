@@ -153,27 +153,42 @@ async function setup(
   await expect(page.getByLabel('見出し名', { exact: true })).toBeVisible();
   return { model, project, base };
 }
-test('XF310 candidates page after filtering and restore the active page', async ({ page }) => {
+test('XF310 candidates page after filtering and restore the active page', async ({
+  page,
+  runtimeSessionCleanup,
+}) => {
+  // Seed more than one full page through committed XF200 writes.
+  test.setTimeout(60_000);
   await setup(page, false, false, undefined, ({ candidates }) => {
-    for (let i = 0; i < 200; i++)
+    for (let i = 0; i < 201; i++)
       candidates.push({
         ...candidates[0],
         CODE: `Q${String(i).padStart(3, '0')}`,
-        NAME: `候補${i + 10}`,
+        NAME: `ページ候補${i}`,
       });
   });
   await page.getByRole('button', { name: '候補から行を追加' }).click();
-  const dialog = page.getByRole('dialog', { name: '行追加候補' });
-  await expect(dialog.getByRole('checkbox')).toHaveCount(200);
-  const next = dialog.getByRole('button', { name: '次の候補ページ' });
-  await next.click();
-  await expect(dialog.getByRole('checkbox')).toHaveCount(3);
-  await expect(next).toBeFocused();
-  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  await settled(page);
+  const dialog = page.getByRole('dialog', { name: '行追加候補', exact: true });
+  const count = dialog.getByRole('status').filter({ hasText: '候補 全' });
+  await expect(count).toContainText('候補 全204件');
+  const filter = dialog.getByLabel('検索条件 候補名条件', { exact: true });
+  await filter.fill('ページ候補');
+  await dialog.getByRole('button', { name: '検索', exact: true }).click();
+  await settled(page);
+  await expect(count).toContainText('200件を表示（候補 全201件）');
+  await dialog.getByRole('button', { name: '次の候補ページ' }).click();
+  await settled(page);
+  const lastRow = dialog.getByRole('checkbox', { name: '候補 2026 / A / Q200 / 1' });
+  await expect(lastRow).toBeVisible();
+  // The cleanup observer also reads response bodies; let it finish before navigating.
+  await runtimeSessionCleanup.drain();
   await reloadSettled(page);
-  await expect(dialog.getByRole('checkbox')).toHaveCount(3);
-  await dialog.getByRole('checkbox').first().check();
+  await expect(filter).toHaveValue('ページ候補');
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+  await lastRow.check();
   await dialog.getByRole('button', { name: '選択した行を追加' }).click();
+  await settled(page);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('region', { name: '明細行 1', exact: true })).toBeVisible();
 });

@@ -108,16 +108,53 @@ test('reloading the Driver page preserves a tab Session while navigation sends a
       })
     ).ok(),
   ).toBe(true);
+  // Chromium may detach the old page before Playwright can see its keepalive
+  // response. Record the actual outgoing notice across the document boundary.
+  const releaseKey = 'observed-release-notice';
+  await page.addInitScript(
+    ({ path, key }) => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (input === path) {
+          const headers = new Headers(init?.headers);
+          sessionStorage.setItem(
+            key,
+            JSON.stringify({
+              method: init?.method,
+              keepalive: init?.keepalive,
+              tab: headers.get('x-xtea-tab'),
+              page: headers.get('x-xtea-tab-page'),
+            }),
+          );
+        }
+        return fetch(input, init);
+      };
+    },
+    { path: base + '/execute/session/tab-release', key: releaseKey },
+  );
   const readSession = () =>
     page.waitForResponse((r) => new URL(r.url()).pathname === base + '/execute' && r.ok());
   const first = readSession();
   await page.goto('/#/projects/' + project.id + '/run');
-  const initial = (await (await first).json()).session.id;
+  const opened = await first;
+  const initial = (await opened.json()).session.id;
+  const headers = await opened.request().allHeaders();
+  expect(headers['x-xtea-tab']).toBeTruthy();
+  expect(headers['x-xtea-tab-page']).toBeTruthy();
   const reopened = readSession();
-  const released = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === base + '/execute/session/tab-release',
-  );
   await reloadSettled(page);
-  expect((await released).status()).toBe(204);
-  expect((await (await reopened).json()).session.id).toBe(initial);
+  expect(
+    await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? 'null'), releaseKey),
+  ).toEqual({
+    method: 'POST',
+    keepalive: true,
+    tab: headers['x-xtea-tab'],
+    page: headers['x-xtea-tab-page'],
+  });
+  const recovered = await reopened;
+  expect((await recovered.json()).session.id).toBe(initial);
+  const recoveredHeaders = await recovered.request().allHeaders();
+  expect(recoveredHeaders['x-xtea-tab']).toBe(headers['x-xtea-tab']);
+  expect(recoveredHeaders['x-xtea-tab-page']).toBeTruthy();
+  expect(recoveredHeaders['x-xtea-tab-page']).not.toBe(headers['x-xtea-tab-page']);
 });

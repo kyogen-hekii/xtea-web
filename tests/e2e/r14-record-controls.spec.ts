@@ -75,7 +75,8 @@ test('XF200 list choices cannot clear a hidden dependent key on a disabled tab',
       ).ok(),
     ).toBe(true);
   await page.goto('/#/projects/' + project.id + '/run');
-  await startAndSettle(page.getByRole('button', { name: new RegExp(f.root.id) }));
+  await page.getByRole('button', { name: new RegExp(f.root.id) }).click();
+  await startAndSettle(page.getByRole('button', { name: '処理を開始', exact: true }));
   const dialog = page.getByRole('dialog', { name: f.form.name, exact: true });
   await expect(dialog.getByRole('tab', { name: '連絡先', exact: true })).toBeDisabled();
   const list = dialog.getByLabel('参照候補', { exact: true });
@@ -86,7 +87,8 @@ test('XF200 list choices cannot clear a hidden dependent key on a disabled tab',
   await reloadSettled(page);
   await expect(list).toHaveValue('0');
   await expect(list.getByRole('option', { name: 'Locked choice' })).toBeAttached();
-  await dialog.getByRole('button', { name: '閉じて戻る', exact: true }).click();
+  await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(dialog).toBeHidden();
 });
 
 for (const legacy of [false, true])

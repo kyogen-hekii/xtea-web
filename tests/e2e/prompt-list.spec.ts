@@ -699,6 +699,15 @@ test('record prompt choices follow exact numeric order instead of SQLite text or
   );
   f.list.filters = [{ ...f.list.filters[3]!, options: 'PROMPT_LIST2' }];
   const { base, project } = await install(page, f, false);
+  // Opening the standalone list requires a valid KUBUN for the record control too.
+  const code = await page.request.post(base + '/execute/NumericChoices_CodesEdit/records', {
+    headers: recordSeedHeaders(),
+    data: {
+      definitionRevision: 1,
+      values: { IDUSERKUBUN: 'STATE', KBUSERKUBUN: 'A', TXUSERKUBUN: '受付', SQLIST: '10' },
+    },
+  });
+  expect(code.ok(), await code.text()).toBe(true);
   for (const [ID, TITLE] of [
     ['11', '10.00'],
     ['12', '2.00'],
