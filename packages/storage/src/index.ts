@@ -152,6 +152,7 @@ import {
   migrateDetailDefinitions,
 } from './application-store';
 import { inspectDocumentStartIssues } from './application-script-source';
+import { archiveEditorModule, createEditorModule, inspectEditorSchema } from './editor-schema';
 import {
   applicationList,
   applicationPicker,
@@ -1741,6 +1742,78 @@ export class ProjectStore {
         );
       },
       options.owner,
+    );
+  }
+  inspectEditorSchema(id: string, documentId: string, revision: number) {
+    return this.withApplication(
+      id,
+      (db, initial) => {
+        db.exec('BEGIN');
+        try {
+          return inspectEditorSchema(db, initial, documentId, revision, this.directory(id));
+        } finally {
+          db.exec('ROLLBACK');
+        }
+      },
+      false,
+      false,
+    );
+  }
+  archiveEditorModule(
+    id: string,
+    documentId: string,
+    table: string,
+    revision: number,
+    token?: string,
+    deactivate = false,
+  ) {
+    const result = this.withApplication(
+      id,
+      (db, initial) =>
+        archiveEditorModule(
+          db,
+          initial,
+          this.directory(id),
+          documentId,
+          table,
+          revision,
+          token,
+          deactivate,
+          () => {
+            if (
+              [...this.sessions.keys()].some((key) => key.endsWith(':' + id)) ||
+              [...this.aggregateFrames.values()].some((entry) => entry.project === id) ||
+              this.aggregateClosures.size > 0
+            )
+              throw new StorageError(
+                'Driverのセッションをすべて終了してから実行定義を停止してください。',
+                409,
+              );
+          },
+        ),
+      false,
+      false,
+    );
+    if (token && result.deactivates) {
+      this.preparedApplications.delete(id);
+      this.hostFeedbackGenerations.set(id, (this.hostFeedbackGenerations.get(id) ?? 0) + 1);
+      this.hostFeedbackJournal.clearProject(id);
+    }
+    return result;
+  }
+  createEditorModule(
+    id: string,
+    documentId: string,
+    table: string,
+    revision: number,
+    token?: string,
+  ) {
+    return this.withApplication(
+      id,
+      (db, initial) =>
+        createEditorModule(db, initial, this.directory(id), documentId, table, revision, token),
+      false,
+      false,
     );
   }
   planApplication(id: string, documentId: string) {

@@ -8,6 +8,7 @@ import {
 import { DefinitionPreview } from './DefinitionPreview';
 import { DefinitionNodes } from './DefinitionNodes';
 import { ReferenceEditor } from './ReferenceEditor';
+import { RuntimeTableAuthoring } from './RuntimeTableAuthoring';
 import { TableSchemaEditor } from './TableSchemaEditor';
 import { RecordLayoutEditor } from './RecordLayoutEditor';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -640,6 +641,15 @@ export function DefinitionEditor({
         onChange={onChange}
       />
       <DefinitionDiagnostics document={document} onNavigate={navigate} />
+      {document.kind === 'runtime' && (
+        <RuntimeTableAuthoring
+          document={document}
+          selected={tableId}
+          disabled={busy}
+          onSelect={setTableId}
+          onChange={onChange}
+        />
+      )}
       <details className="field-definition">
         <summary>キー・参照を編集</summary>
         <label>

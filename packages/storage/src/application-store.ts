@@ -654,7 +654,7 @@ export function applicationDefinitionDifferences(db: DatabaseSync, document: Mod
   visit(previous ?? {}, document, document.id);
   return changes;
 }
-function existingTable(
+export function existingTable(
   db: DatabaseSync,
   document: ModelDocument,
   table: string,

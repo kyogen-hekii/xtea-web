@@ -8,6 +8,7 @@ export * from './legacy-data';
 export * from './table-field-definition';
 export * from './application';
 export * from './design-runtime-conversion';
+export * from './xeaf-merge';
 export { designFunctionRuntimeId } from './design-function-conversion';
 export * from './sql-ddl';
 export * from './sql-temporal';

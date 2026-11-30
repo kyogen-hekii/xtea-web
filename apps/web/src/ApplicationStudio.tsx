@@ -26,6 +26,8 @@ import { Icon, Loading, Modal, Notice } from './components';
 import { Modeler } from './Modeler';
 import { DefinitionEditor } from './DefinitionEditor';
 import { DesignRuntimeConversion } from './DesignRuntimeConversion';
+import { XeafMerge } from './XeafMerge';
+import { EditorSchemaComparison } from './EditorSchemaComparison';
 import { SQLTools } from './SQLTools';
 import { ApplicationRunner } from './ApplicationRunner';
 import { ApplicationMigrationOptions } from './ApplicationMigrationOptions';
@@ -425,15 +427,21 @@ export function ApplicationStudio({
     link.click();
     URL.revokeObjectURL(url);
   }
-  async function downloadLegacy(utf8 = false) {
-    if (busy || dirty || !selectionId || pendingWrite.current) return;
+  async function downloadLegacy(utf8 = false, active = false) {
+    const id = active ? state?.activeDocument : selectionId;
+    const revision = active ? state?.activeRevision : state?.revision;
+    if (busy || (!active && dirty) || !id || revision == null || pendingWrite.current) return;
     const epoch = projectEpoch.current;
     setBusy(true);
     setError('');
     try {
       const response = await api.api.projects[':id'].application.export[':documentId'].$get({
-        param: { id: project.id, documentId: selectionId },
-        query: utf8 ? { encoding: 'utf8' } : {},
+        param: { id: project.id, documentId: id },
+        query: {
+          ...(utf8 ? { encoding: 'utf8' } : {}),
+          ...(active ? { version: 'active' } : {}),
+          revision: String(revision),
+        },
       });
       if (!response.ok) {
         await readResponse(response);
@@ -444,7 +452,9 @@ export function ApplicationStudio({
       const url = URL.createObjectURL(blob);
       const link = window.document.createElement('a');
       link.href = url;
-      link.download = `edited.${document?.kind === 'design' ? 'xead' : 'xeaf'}`;
+      link.download = active
+        ? `active-${revision}.xeaf`
+        : `edited.${document?.kind === 'design' ? 'xead' : 'xeaf'}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (error) {
@@ -724,6 +734,49 @@ export function ApplicationStudio({
           >
             旧形式をUTF-8でダウンロード
           </button>
+          {state.activeRevision !== null && (
+            <button
+              className="text-button"
+              disabled={busy || !!plan}
+              onClick={() => void downloadLegacy(true, true)}
+            >
+              有効版 {state.activeRevision} のxeafをダウンロード
+            </button>
+          )}
+          {mode === 'editor' && document?.kind === 'runtime' && (
+            <>
+              <XeafMerge
+                key={`merge:${project.id}:${document.id}`}
+                project={project.id}
+                document={document}
+                context={context}
+                disabled={busy || !!plan}
+                onChange={(next) => {
+                  update(next);
+                  noteExternalChange();
+                }}
+              />
+              <EditorSchemaComparison
+                key={`schema:${project.id}:${document.id}`}
+                project={project.id}
+                document={document}
+                revision={state.revision}
+                activeDocument={state.activeDocument}
+                onDeactivate={() =>
+                  setState(
+                    (value) => value && { ...value, activeDocument: null, activeRevision: null },
+                  )
+                }
+                context={context}
+                dirty={dirty}
+                disabled={busy || !!plan}
+                onChange={(next) => {
+                  update(next);
+                  noteExternalChange();
+                }}
+              />
+            </>
+          )}
           <label className="text-button file-label">
             Web定義をインポート
             <input

@@ -5187,6 +5187,11 @@
       "originals": ["XeadEditor/LICENSE"],
       "change": "E02 explicit Modeler function type and Primary/Header/Detail conversion following DialogImportModel.java ee19a276, retaining source defaults and refusing unresolved definitions."
     },
+    "packages/model/src/xeaf-merge.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/MainMenu.HTML"],
+      "change": "Canonical XEAF merge matching, replacement, and conflict diagnostics based on the Editor documentation."
+    },
     "packages/model/src/design-runtime-conversion.ts": {
       "classification": "ported",
       "originals": ["XeadEditor/LICENSE", "XeadModeler/LICENSE", "XeadDriver/LICENSE"],
@@ -5459,6 +5464,21 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "apps/web/src/EditorSchemaComparison.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/MainMenu.HTML"],
+      "change": "Browser schema comparison, draft field correction and explicit SQLite module archival UX."
+    },
+    "apps/web/src/RuntimeTableAuthoring.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/XeafFileFormat.pdf"],
+      "change": "React authoring controls for physical runtime tables and fields."
+    },
+    "apps/web/src/XeafMerge.tsx": {
+      "classification": "project-authored",
+      "originals": ["driver/help/MainMenu.HTML"],
+      "change": "Browser selection and atomic preview of XEAF table and function imports."
     },
     "apps/web/src/ApplicationMigrationOptions.tsx": {
       "classification": "ported",
@@ -8061,6 +8081,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/editor-schema.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML", "driver/help/System.HTML"],
+      "change": "SQLite-specific physical module comparison, field suggestions and guarded archival."
     },
     "packages/storage/src/application-store.ts": {
       "classification": "ported",

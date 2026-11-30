@@ -230,6 +230,7 @@ function runtimeTables(document: ModelDocument, root: XmlNode) {
             'ColumnName',
             'NoUpdate',
             'ByteaTypeField',
+            'Default',
             'PhysicalID',
           ]);
           const options = optionTokens(field.attributes.TypeOptions ?? '').filter(
