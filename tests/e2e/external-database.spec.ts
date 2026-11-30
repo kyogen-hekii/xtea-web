@@ -153,10 +153,12 @@ test('a PostgreSQL repair suggestion changes only the draft and requires a new p
     ).ok(),
   ).toBe(true);
   // Isolate the UI contract; catalog construction is covered independently by the fake storage adapter.
-  await page.route('**' + path + '/application/plan/Repair', (route) =>
-    route.fulfill({
+  let previews = 0;
+  await page.route('**' + path + '/application/plan/Repair', (route) => {
+    const revision = ++previews;
+    return route.fulfill({
       json: {
-        revision: 1,
+        revision,
         documentId: doc.id,
         planToken: 'inspected',
         definitionChanges: [],
@@ -169,25 +171,32 @@ test('a PostgreSQL repair suggestion changes only the draft and requires a new p
             action: 'reuse',
             additions: [],
             differences: [],
-            errors: ['NAME: width mismatch'],
+            errors: revision === 1 ? ['NAME: width mismatch'] : [],
             destructive: false,
-            externalRepairs: [{ field: 'NAME', size: 40, nullable: false }],
+            externalRepairs: revision === 1 ? [{ field: 'NAME', size: 40, nullable: false }] : [],
           },
         ],
       },
-    }),
-  );
+    });
+  });
   await page.goto('/#/projects/' + project.id + '/editor');
   await page.getByRole('button', { name: '実行に適用', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '実行への適用内容' });
   await expect(dialog.getByRole('button', { name: 'バックアップして適用' })).toBeDisabled();
   await dialog.getByRole('button', { name: /NAME: PostgreSQL実体に下書きを合わせる/ }).click();
   await expect(dialog).toBeHidden();
-  const persisted = async () =>
-    (await (await page.request.get(path + '/application')).json()).definition.documents[0].tables[0]
-      .fields[1];
-  expect(await persisted()).toMatchObject({ size: 20 });
+  await expect(page.getByText('未保存の変更あり', { exact: true })).toBeVisible();
+  const persisted = async () => (await page.request.get(path + '/application')).json();
+  const savedField = async () => (await persisted()).definition.documents[0].tables[0].fields[1];
+  expect(await persisted()).toMatchObject({ revision: 1, activeRevision: null });
+  expect(await savedField()).toMatchObject({ size: 20, nullable: true });
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await settled(page);
-  await expect.poll(persisted).toMatchObject({ size: 40, nullable: false });
+  expect(await persisted()).toMatchObject({ revision: 2, activeRevision: null });
+  expect(await savedField()).toMatchObject({ size: 40, nullable: false });
+  expect(previews).toBe(1);
+  await page.getByRole('button', { name: '実行に適用', exact: true }).click();
+  await expect(dialog).toContainText('保存版 2');
+  await expect(dialog.getByRole('button', { name: 'バックアップして適用' })).toBeEnabled();
+  expect(previews).toBe(2);
 });

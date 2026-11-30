@@ -20,17 +20,23 @@ test('authors an empty definition, exports the active revision and compares and 
   await page.getByLabel('新しいサブシステムID', { exact: true }).fill('AUTHOR');
   await page.getByLabel('新しいサブシステム名', { exact: true }).fill('Author');
   await page.getByRole('button', exact('サブシステムを追加')).click();
+  await page.getByRole('button', exact('設定を下書きに反映')).click();
   await page.getByText('実行テーブルと物理項目を編集', { exact: true }).click();
   await page.getByRole('button', exact('実行テーブルを追加')).click();
   await page.getByLabel('実行テーブル名', { exact: true }).fill('Inventory');
-  await page.getByLabel('実行テーブルの所属', { exact: true }).selectOption('AUTHOR');
+  await page.getByRole('combobox', exact('実行テーブルの所属')).selectOption('AUTHOR');
   await page.getByRole('button', exact('実行項目を追加')).click();
-  await page.getByText('FIELD_2 / 新しい項目', { exact: false }).click();
+  await page
+    .locator('summary')
+    .filter({ hasText: /^FIELD_2 \/ 新しい項目$/ })
+    .click();
   await page.getByRole('button', exact('FIELD_2 を上へ移動')).click();
   await page.getByText('キー・参照を編集', { exact: true }).click();
   await page.getByText('テーブル・項目の型と制約を編集', { exact: true }).click();
   await page.getByLabel('更新番号項目', { exact: true }).fill('*NONE');
-  await page.getByLabel('編集する項目', { exact: true }).selectOption('1');
+  await page
+    .getByRole('combobox', exact('編集する項目'))
+    .selectOption({ label: '新しい項目 (FIELD_2)' });
   await page.getByLabel('列の表示名（ColumnName）', { exact: true }).fill('Issued label');
   await page.getByText('旧形式の出力属性', { exact: true }).click();
   await page.getByLabel('FormatVersion', { exact: true }).fill('1.2');
@@ -45,15 +51,20 @@ test('authors an empty definition, exports the active revision and compares and 
   await page.getByRole('button', exact('実行に適用')).click();
   await page.getByRole('button', exact('バックアップして適用')).click();
   await expect(page.getByTestId('launch-identity')).toContainText('有効版 1');
+  const list = page.getByRole('dialog', exact('Inventory一覧'));
+  await list.getByRole('button', exact('閉じて戻る')).click();
+  await expect(list).toBeHidden();
   await settled(page);
   await page.getByRole('link', exact('画面・ルールを設計')).click();
+  await expect(page).toHaveURL(/\/editor$/);
   const download = page.waitForEvent('download');
   await page.getByRole('button', exact('有効版 1 のxeafをダウンロード')).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe('active-1.xeaf');
   const xml = await readFile((await file.path())!, 'utf8');
-  expect(xml).toContain('ColumnName="Issued label"');
-  expect(xml).toMatch(/<Field[^>]*ID="FIELD_2"[\s\S]*<Field[^>]*ID="ID"/);
+  expect(xml).toMatch(
+    /<Field\b(?=[^>]*\bID="FIELD_2")(?=[^>]*\bColumnName="Issued label")[^>]*>[\s\S]*<Field\b[^>]*\bID="ID"/,
+  );
   expect(xml).toContain('FormatVersion="1.2"');
   expect(xml).toMatch(/CurrencyTable="[^"]+"/);
   expect(xml).toContain('x-note="editor provenance"');
@@ -89,6 +100,11 @@ test('authors an empty definition, exports the active revision and compares and 
   });
   await page.getByRole('button', exact('設計を保存')).click();
   await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
+  const saved = await (await page.request.get(base + '/application')).json();
+  expect(
+    saved.definition.documents.find((doc: { id: string }) => doc.id === activeDocument).tables[0]
+      .fields,
+  ).toContainEqual(expect.objectContaining({ id: 'Extra', type: 'LONG VARCHAR', nullable: true }));
   await page.getByRole('link', exact('アプリを実行')).click();
   await expect(page.getByTestId('launch-identity')).toContainText('有効版 1');
 });
@@ -128,9 +144,9 @@ test('refuses an incompatible selected PK, cancels a valid preview, then saves o
       ),
     });
     await merge.getByRole('button', exact('マージ元を読み込む')).click();
-    await merge.getByLabel('マージ先サブシステム', { exact: true }).selectOption('G');
-    await merge.getByLabel('マージするテーブル', { exact: true }).selectOption('T');
-    await merge.getByLabel('置換する機能', { exact: true }).selectOption('Browse');
+    await merge.getByRole('combobox', exact('マージ先サブシステム')).selectOption('G');
+    await merge.getByRole('listbox', exact('マージするテーブル')).selectOption('T');
+    await merge.getByRole('listbox', exact('置換する機能')).selectOption('Browse');
     await merge.getByRole('button', exact('マージ差分を確認')).click();
     await expect(merge.getByRole('region', { name: 'マージ差分', exact: true })).toBeFocused();
   };
@@ -216,6 +232,7 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   await comparison.getByRole('button', exact('割当復元を確認')).click();
   await comparison.getByRole('button', exact('退避表の操作を確定')).click();
   await expect(comparison.getByRole('status')).toContainText('割当を復元');
+  await comparison.getByText(/MODULE \/ メインDB/).click();
   await preview.click();
   await comparison.getByRole('button', exact('バックアップしてモジュール除去')).click();
   await comparison.getByRole('button', exact('物理削除を確認')).click();
@@ -258,6 +275,7 @@ test('previews and cancels module removal, then archives only an inactive SQLite
   await comparison.getByRole('button', exact('バックアップしてモジュール変更')).click();
   await expect(comparison.getByRole('status')).toContainText('MODULE のモジュールを変更しました');
   await expect(comparison.getByText(/DB項目不足 EXTRA_NOTE/)).toHaveCount(0);
+  await comparison.getByText(/MODULE \/ メインDB/).click();
   await comparison.getByRole('button', exact('モジュール物理削除を確認: MODULE')).click();
   const drop = comparison.getByRole('region', { name: 'モジュール除去の差分' });
   await expect(drop).toContainText(/物理表 .*全 \d+ 行を削除/);

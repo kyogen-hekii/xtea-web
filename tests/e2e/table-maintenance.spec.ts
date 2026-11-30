@@ -13,6 +13,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   f.table.fields.find((field) => field.id === 'MEMO')!.attributes.Default = "'初期値'";
   f.document.attributes.ImageFileFolder = 'photos';
   f.table.fields.push(
+    { ...newField('OPTIONAL_NOTE', 'Optional note'), nullable: true },
     {
       ...newField('BINARY_NOTE', 'Binary note'),
       type: 'BYTEA',
@@ -79,6 +80,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByLabel('PRICE をNULLにする').uncheck();
   await panel.getByLabel('入力 PRICE', { exact: true }).fill(price);
   await panel.getByLabel('MEMO をDEFAULTにする').check();
+  await panel.getByLabel('OPTIONAL_NOTE をNULLにする').check();
   await chooseFiles(panel.getByLabel('BINARY_NOTE 格納バイトを選択', { exact: true }), {
     name: 'stored-bytes.bin',
     mimeType: 'application/octet-stream',
@@ -98,6 +100,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   expect((await browse()).rows[0].values).toMatchObject({
     BINARY_NOTE: 'AP8=',
     PICTURE: 'pixel.png',
+    OPTIONAL_NOTE: null,
   });
   await expect(rows).toContainText('初期値');
   await expect(rows).toContainText('9007199254740993');
@@ -110,7 +113,7 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByLabel('Order By（項目と昇順・降順）').fill('COALESCE(PRICE, 0) DESC, SEQ');
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
   await expect(rows).toContainText('9007199254740993');
-  await expect(rows).toContainText('NULL');
+  await expect(rows.getByRole('cell', { name: 'NULL', exact: true })).toBeVisible();
   const download = page.waitForEvent('download');
   await panel.getByRole('button', { name: '絞り込み結果をExcel出力', exact: true }).click();
   expect((await download).suggestedFilename()).toBe('maintenance-list.xlsx');
@@ -211,9 +214,10 @@ test('E20 previews sorted ranges and proposed keys on an imported table, then ap
   const panel = page.getByRole('region', { name: 'テーブルデータ保守', exact: true });
   await panel.getByRole('button', { name: 'テーブルデータ保守を開く', exact: true }).click();
   await panel.getByRole('button', { name: '保守データを一覧', exact: true }).click();
-  await panel.getByLabel('並べ替え項目', { exact: true }).selectOption('QTY');
+  await panel.getByRole('combobox', { name: '並べ替え項目', exact: true }).selectOption('QTY');
   await panel.getByLabel('行数', { exact: true }).fill('2');
-  await panel.getByLabel('再採番項目', { exact: true }).selectOption('SKU');
+  const renumberField = panel.getByRole('combobox', { name: '再採番項目', exact: true });
+  await renumberField.selectOption('SKU');
   await panel.getByLabel('開始番号', { exact: true }).fill('1');
   const verify = panel.getByRole('button', { name: '選択範囲を確認', exact: true });
   const apply = panel.getByRole('button', { name: '確認した再採番を確定', exact: true });
@@ -231,7 +235,7 @@ test('E20 previews sorted ranges and proposed keys on an imported table, then ap
   await expect(
     rows.getByRole('row').filter({ has: page.getByRole('cell', { name: '10', exact: true }) }),
   ).toContainText('2.10');
-  await panel.getByLabel('再採番項目', { exact: true }).selectOption('RANK');
+  await renumberField.selectOption('RANK');
   await panel.getByLabel('開始番号', { exact: true }).fill('100');
   await verify.click();
   await expect(preview.getByRole('row').nth(1)).toContainText('NULL → 100');

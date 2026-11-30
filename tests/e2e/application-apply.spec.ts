@@ -70,8 +70,9 @@ test('unsupported Java SQL declarations remain editable but cannot replace the a
   await page.goto('/#/projects/' + project.id + '/editor');
   await inspect(page);
   await confirm(page);
-  await expect(dialog(page)).toHaveCount(0);
-  const before = snapshot(project.id);
+  await expect(page).toHaveURL(/\/run$/);
+  const activeSchema = snapshot(project.id).schema;
+  await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   doc.tables[0]!.fields.push({
     ...newField('OBJECT_VALUE', 'Object'),
     type: '"Types"."BusinessDay"',
@@ -80,16 +81,19 @@ test('unsupported Java SQL declarations remain editable but cannot replace the a
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByText('保存版 2', { exact: true })).toBeVisible();
   await reloadSettled(page);
+  const beforeInspection = snapshot(project.id);
+  expect(beforeInspection.schema).toEqual(activeSchema);
   await inspect(page);
   await expect(dialog(page)).toContainText('D16(a)区分3: Java SQL UDT');
   await expect(
     dialog(page).getByRole('button', { name: 'バックアップして適用', exact: true }),
   ).toBeDisabled();
-  expect(snapshot(project.id).schema).toEqual(before.schema);
-  expect(await (await page.request.get(base + '/application')).json()).toMatchObject({
-    revision: 2,
-    activeRevision: 1,
-  });
+  expect(snapshot(project.id)).toEqual(beforeInspection);
+  const saved = await (await page.request.get(base + '/application')).json();
+  expect(saved).toMatchObject({ revision: 2, activeRevision: 1 });
+  expect(saved.definition.documents[0].tables[0].fields).toContainEqual(
+    expect.objectContaining({ id: 'OBJECT_VALUE', type: '"Types"."BusinessDay"' }),
+  );
 });
 
 test('native default values: inspect/apply/copy/reload retain historical dates and end-of-day; DB identity refuses before apply', async ({

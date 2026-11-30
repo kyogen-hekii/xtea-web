@@ -24,7 +24,10 @@ test('Editor maintenance cancels before writing, rolls back a bad row, and downl
   ).toBe(true);
   await page.goto(`/#/projects/${project.id}/editor`);
   await page.getByText('データ保守・ファイル交換', { exact: true }).click();
-  await page.getByLabel('交換テーブル', { exact: true }).selectOption(table.id);
+  const exchange = page.getByRole('group', { name: 'テーブルのTSV・Excel交換', exact: true });
+  await exchange
+    .getByRole('combobox', { name: '交換テーブル', exact: true })
+    .selectOption(table.id);
   const file = page.getByLabel('交換ファイルを選択', { exact: true });
   const dialog = page.getByRole('dialog', { name: 'データ取り込みの確認' });
   const choose = (text: string) =>
@@ -56,15 +59,15 @@ test('Editor maintenance cancels before writing, rolls back a bad row, and downl
   await expect(page.getByRole('status').filter({ hasText: '1件を確定' })).toBeVisible();
   await expect(file).toBeFocused();
   expect(await tsv()).toContain('1\t2\t取り込み');
-  await page.getByLabel('交換形式', { exact: true }).selectOption('xlsx');
+  const format = exchange.getByRole('combobox', { name: '交換形式', exact: true });
+  await format.selectOption('xlsx');
   const downloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: '交換ファイルを出力', exact: true }).click();
   await settled(page);
   expect((await downloaded).suggestedFilename()).toBe('maintenance.xlsx');
-  await page.getByLabel('交換形式', { exact: true }).selectOption('tsv');
-  const exchange = page.getByRole('group', { name: 'テーブルのTSV・Excel交換', exact: true });
-  await exchange.getByLabel('TSVの形式', { exact: true }).selectOption('raw');
-  await exchange.getByLabel('文字コード', { exact: true }).selectOption('EUC-JP');
+  await format.selectOption('tsv');
+  await exchange.getByRole('combobox', { name: 'TSVの形式', exact: true }).selectOption('raw');
+  await exchange.getByRole('combobox', { name: '文字コード', exact: true }).selectOption('EUC-JP');
   await choose('ID\tNOTE\n2\ttemporary\n2\tfinal\n');
   await dialog.getByRole('button', { name: '取り込みを確定', exact: true }).click();
   await expect(exchange.getByRole('status').filter({ hasText: '2件を確定' })).toBeVisible();

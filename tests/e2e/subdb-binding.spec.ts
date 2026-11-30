@@ -139,8 +139,16 @@ test('local WAL snapshot binding is read-only in the browser and survives whole-
     expect(
       JSON.parse(command(['unbind', project.id, 'LOOKUP', '--document', doc.id])).removed,
     ).toBe(true);
-    expect(JSON.parse(command(['list', project.id]))[0].status).toBe('unsupported');
-    expect(JSON.parse(command(['list', restored]))[0].status).toBe('bound');
+    expect(JSON.parse(command(['list', project.id]))).toContainEqual(
+      expect.objectContaining({
+        document: doc.id,
+        id: 'LOOKUP',
+        status: 'postgresql-unconfigured',
+      }),
+    );
+    expect(JSON.parse(command(['list', restored]))).toContainEqual(
+      expect.objectContaining({ document: doc.id, id: 'LOOKUP', status: 'bound' }),
+    );
   } finally {
     writer.close();
     rmSync(root, { recursive: true, force: true });

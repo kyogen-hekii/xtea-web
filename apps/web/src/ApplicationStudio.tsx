@@ -203,9 +203,20 @@ export function ApplicationStudio({
   const selectionId = mode === 'editor' ? editorDocumentId : documentId;
   const document = draft?.documents.find((item) => item.id === selectionId);
   const editorDocument = draft?.documents.find((item) => item.id === editorDocumentId);
-  function updateDefinition(next: ApplicationDefinition, replay = false, baseline?: ModelDocument) {
+  type DraftUpdate = { replay?: boolean; baseline?: ModelDocument; repairPlan?: typeof plan };
+  function updateDefinition(
+    next: ApplicationDefinition,
+    { replay, baseline, repairPlan }: DraftUpdate = {},
+  ) {
     const previous = draftRef.current;
-    if (!previous || busy || pendingWrite.current || plan || loadedProject.current !== project.id)
+    // Only the repair offered by the current preview may edit through its modal.
+    if (
+      !previous ||
+      busy ||
+      pendingWrite.current ||
+      (plan && plan !== repairPlan) ||
+      loadedProject.current !== project.id
+    )
       return;
     next = {
       ...next,
@@ -318,7 +329,7 @@ export function ApplicationStudio({
       }
     }
   }
-  function update(value: ModelDocument, replay = false, baseline?: ModelDocument) {
+  function update(value: ModelDocument, options?: DraftUpdate) {
     const previous = draftRef.current;
     if (!previous || busy || loadedProject.current !== project.id) return;
     // Replay restores exact document snapshots, but keeps current application mappings.
@@ -327,8 +338,7 @@ export function ApplicationStudio({
         ...previous,
         documents: previous.documents.map((item) => (item.id === value.id ? value : item)),
       },
-      replay,
-      baseline,
+      options,
     );
   }
   function travel(direction: 'undo' | 'redo') {
@@ -340,7 +350,7 @@ export function ApplicationStudio({
     histories.current.set(document.id, next);
     journal.current.set(document.id, next.journal);
     textTransaction.current = undefined;
-    update(next.present, true);
+    update(next.present, { replay: true });
     noteExternalChange();
   }
   function revertDocument() {
@@ -354,7 +364,7 @@ export function ApplicationStudio({
     )
       return;
     // Canonical savepoint only; sourceTree is provenance, not an editable backup.
-    update(structuredClone(saved), true);
+    update(structuredClone(saved), { replay: true });
     histories.current.delete(saved.id);
     journal.current.delete(saved.id);
     textTransaction.current = undefined;
@@ -987,7 +997,7 @@ export function ApplicationStudio({
               visible={mode === 'editor'}
               maintenanceActions={journal.current.get(editorDocument.id) ?? []}
               busy={busy}
-              onChange={(next, baseline) => update(next, false, baseline)}
+              onChange={(next, baseline) => update(next, { baseline })}
             />
           </>
         ) : (
@@ -1136,28 +1146,38 @@ export function ApplicationStudio({
                     type="button"
                     className="button secondary"
                     key={field}
-                    disabled={busy || dirty || document?.id !== plan.documentId}
+                    disabled={busy || dirty || plan.unsaved || document?.id !== plan.documentId}
                     onClick={() => {
-                      if (busy || dirty || !document || document.id !== plan.documentId) return;
-                      update({
-                        ...document,
-                        tables: document.tables.map((table) =>
-                          table.id !== change.table
-                            ? table
-                            : {
-                                ...table,
-                                fields: table.fields.map((item) =>
-                                  item.id !== field
-                                    ? item
-                                    : {
-                                        ...item,
-                                        ...(size !== undefined && { size }),
-                                        ...(nullable !== undefined && { nullable }),
-                                      },
-                                ),
-                              },
-                        ),
-                      });
+                      if (
+                        busy ||
+                        dirty ||
+                        plan.unsaved ||
+                        !document ||
+                        document.id !== plan.documentId
+                      )
+                        return;
+                      update(
+                        {
+                          ...document,
+                          tables: document.tables.map((table) =>
+                            table.id !== change.table
+                              ? table
+                              : {
+                                  ...table,
+                                  fields: table.fields.map((item) =>
+                                    item.id !== field
+                                      ? item
+                                      : {
+                                          ...item,
+                                          ...(size !== undefined && { size }),
+                                          ...(nullable !== undefined && { nullable }),
+                                        },
+                                  ),
+                                },
+                          ),
+                        },
+                        { repairPlan: plan },
+                      );
                       setPlan(undefined);
                       setConfirmDestructive(false);
                       setMessage(

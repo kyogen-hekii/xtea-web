@@ -46,7 +46,7 @@ for (const [kind, utf32] of [
       .filter({ hasText: `Table (${tableId})` })
       .getAttribute('value');
     await picker.selectOption(tableOption!);
-    await page.locator('.table-editor .field-definition').first().locator('summary').click();
+    await page.locator('.table-editor .field-definition > summary').first().click();
     const downloadButton = page.getByRole('button', {
       name: '保存版を旧形式でダウンロード',
       exact: true,

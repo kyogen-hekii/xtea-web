@@ -42,8 +42,9 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   ).toBe(true);
   await page.goto(`/#/projects/${project.id}/editor`);
   let schema = await openSchema(page);
-  const select = () => schema.getByLabel('編集する項目', { exact: true });
-  await select().selectOption('2');
+  const select = () => schema.getByRole('combobox', { name: '編集する項目', exact: true });
+  const type = () => schema.getByRole('combobox', { name: 'データ型', exact: true });
+  await select().selectOption({ label: '説明 (NOTE)' });
   const declaration = schema.getByLabel(/DB型宣言から変換/);
   await declaration.fill('NUMBER(20,-2)');
   await expect(schema.getByText(/未対応の型宣言/)).toBeVisible();
@@ -58,33 +59,25 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   await expect(schema.getByLabel('小数桁数', { exact: true })).toHaveValue('2');
   await schema.getByLabel('必須（NULL不可）', { exact: true }).check();
   await schema.getByLabel('更新不可（NoUpdate）', { exact: true }).check();
-  await select().selectOption('3');
+  await select().selectOption({ label: 'Derived (CALC)' });
   await schema.getByText('型オプション（TypeOptions）', { exact: true }).click();
   await schema.getByLabel('型オプションの原文', { exact: true }).fill('FUTURE(a,b)');
   await schema.getByLabel('VIRTUAL', { exact: true }).check();
   await expect(schema.getByRole('list', { name: '項目の診断' })).toContainText('FUTURE(a,b)');
-  await select().selectOption('4');
-  await schema.getByLabel('データ型', { exact: true }).selectOption('CHAR');
+  await select().selectOption({ label: 'Photo (PHOTO)' });
+  await type().selectOption('CHAR');
   await schema.getByLabel('IMAGE', { exact: true }).check();
   await expect(schema).toContainText('単票での既定入力: image');
-  await select().selectOption('5');
-  await schema.getByLabel('データ型', { exact: true }).selectOption('BYTEA');
+  await select().selectOption({ label: 'Attachment (DATA)' });
+  await type().selectOption('BYTEA');
   await schema.getByLabel('BYTEA型項目', { exact: true }).selectOption('EXT');
-  await schema
-    .getByLabel('編集する項目', { exact: true })
-    .selectOption({ label: 'Extension (EXT)' });
+  await select().selectOption({ label: 'Extension (EXT)' });
   await schema.getByLabel('VIRTUAL', { exact: true }).check();
-  await schema
-    .getByLabel('編集する項目', { exact: true })
-    .selectOption({ label: 'Attachment (DATA)' });
+  await select().selectOption({ label: 'Attachment (DATA)' });
   await expect(schema.getByText(/BYTEA型項目には同じテーブル/)).toBeVisible();
-  await schema
-    .getByLabel('編集する項目', { exact: true })
-    .selectOption({ label: 'Extension (EXT)' });
+  await select().selectOption({ label: 'Extension (EXT)' });
   await schema.getByLabel('VIRTUAL', { exact: true }).uncheck();
-  await schema
-    .getByLabel('編集する項目', { exact: true })
-    .selectOption({ label: 'Attachment (DATA)' });
+  await select().selectOption({ label: 'Attachment (DATA)' });
   await page.getByRole('button', { name: '未保存の変更をDBと照合', exact: true }).click();
   const inspection = page.getByRole('dialog', { name: '未保存の変更とDBの照合' });
   await expect(inspection).toContainText('テーブルを作成');
@@ -95,7 +88,7 @@ test('Edit physical types, virtual, image and BYTEA, then use the saved definiti
   await saveDraft(page);
   await reloadSettled(page);
   schema = await openSchema(page);
-  await select().selectOption('5');
+  await select().selectOption({ label: 'Attachment (DATA)' });
   await expect(schema.getByLabel('BYTEA型項目', { exact: true })).toHaveValue('EXT');
   const saved = await (await page.request.get(route)).json();
   const fields = (saved.definition as ApplicationDefinition).documents[0]!.tables[0]!.fields;
@@ -154,7 +147,7 @@ test('Imported table and field physical names save and reload with logical keys,
   target!.fields[0]!.attributes.PhysicalID = 'old_field';
   target!.attributes.ActiveWhere = 'not evaluated';
   doc.editorSystem!.subDBs = [
-    { id: 'SNAPSHOT', attributes: { ID: 'SNAPSHOT', Name: 'jdbc:provenance' } },
+    { id: 'SNAPSHOT', attributes: { ID: 'SNAPSHOT', Name: 'jdbc:sqlite:provenance' } },
   ];
   const { project } = await (
     await page.request.post('/api/projects', { data: { name: 'Imported schema' } })
@@ -166,11 +159,12 @@ test('Imported table and field physical names save and reload with logical keys,
   await page.getByLabel('キー・参照のテーブル', { exact: true }).selectOption(target!.id);
   await page.getByLabel('テーブルの接続先', { exact: true }).selectOption('SNAPSHOT');
   await page.getByText('テーブル・項目の型と制約を編集', { exact: true }).click();
-  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue(declaration);
+  const type = page.getByRole('combobox', { name: 'データ型', exact: true });
+  await expect(type).toHaveValue(declaration);
   await page
     .getByRole('button', { name: `VARCHAR に変換（${priorSize},0・制約を維持）`, exact: true })
     .click();
-  await expect(page.getByLabel('データ型', { exact: true })).toHaveValue('VARCHAR');
+  await expect(type).toHaveValue('VARCHAR');
   await page.getByLabel('物理テーブル名', { exact: true }).fill('catalog_snapshot');
   await page.getByLabel('物理項目名', { exact: true }).fill('key_space');
   await saveDraft(page);
@@ -191,5 +185,10 @@ test('Imported table and field physical names save and reload with logical keys,
   });
   expect(saved.documents[0]!.sourceTree).toBe(doc.sourceTree);
   const plan = await (await page.request.get(route + `/plan/${doc.id}`)).json();
-  expect(JSON.stringify(plan.changes)).toContain('SQLiteファイルが割り当てられていません');
+  expect(plan.changes).toContainEqual(
+    expect.objectContaining({
+      table: target!.id,
+      errors: [expect.stringContaining('SQLiteファイルが割り当てられていません')],
+    }),
+  );
 });
