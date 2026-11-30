@@ -160,7 +160,9 @@ function checkStats(report, expected) {
 }
 
 /** Plan from a successful Playwright --list --reporter=json invocation, never an execution. */
-export function createBrowserPlan(report, options) {
+export function createBrowserPlan(report, options, parallelWorkers = 4) {
+  if (!Number.isInteger(parallelWorkers) || parallelWorkers < 1 || parallelWorkers > 4)
+    throw Error('Browser plan requires 1–4 parallel workers');
   const cases = readReport(report, options);
   const counters = { expected: 0, skipped: 0 };
   for (const { descriptor, spec, test } of cases) {
@@ -181,7 +183,7 @@ export function createBrowserPlan(report, options) {
     if (!selected.length) continue;
     phases.push({
       name,
-      workers: name === 'parallel' ? 4 : 1,
+      workers: name === 'parallel' ? parallelWorkers : 1,
       specs: [...new Set(selected.map(({ file }) => file))],
       expected: selected,
     });

@@ -79,7 +79,19 @@ export function summarize(name, text) {
 }
 
 // No shell: callers launch JS tooling through process.execPath. Start errors are verdicts too.
-export async function runCommand({ name, command, args = [], cwd, env, log, logPath }) {
+export async function runCommand({
+  name,
+  command,
+  args = [],
+  cwd,
+  env,
+  log,
+  logPath,
+  job,
+  signal,
+}) {
+  if (signal && !job) throw Error('Cancellation requires an owned process tree');
+  signal?.throwIfAborted();
   const started = Date.now();
   const file = createWriteStream(logPath, { flags: 'wx' });
   let stdout = '';
@@ -93,7 +105,21 @@ export async function runCommand({ name, command, args = [], cwd, env, log, logP
   };
   const code = await new Promise((done) => {
     try {
-      const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(job?.command ?? command, job?.args ?? args, {
+        cwd,
+        env,
+        stdio: [job ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        ...(job ? { windowsHide: true } : {}),
+      });
+      const cancel = () => child.stdin.end();
+      if (job) {
+        child.stdin.on('error', (error) => {
+          startError ??= error.message;
+          collect(String(error));
+        });
+        child.stdin.write(job.input);
+        signal?.addEventListener('abort', cancel, { once: true });
+      }
       child.stdout.on('data', (chunk) => {
         stdout += chunk;
         collect(chunk);
@@ -103,7 +129,10 @@ export async function runCommand({ name, command, args = [], cwd, env, log, logP
         startError = error.message;
         collect(String(error));
       });
-      child.on('close', done);
+      child.on('close', (exit) => {
+        signal?.removeEventListener('abort', cancel);
+        done(exit);
+      });
     } catch (error) {
       startError = error.message;
       collect(String(error));
@@ -116,10 +145,11 @@ export async function runCommand({ name, command, args = [], cwd, env, log, logP
     name,
     command: [command, ...args].join(' '),
     exit: code,
-    ok: code === 0 && !startError,
+    ok: code === 0 && !startError && !signal?.aborted,
     seconds: Math.round((Date.now() - started) / 1000),
     summary,
     log: logPath,
+    ...(signal?.aborted ? { error: String(signal.reason?.message ?? signal.reason) } : {}),
     ...(startError ? { error: startError } : {}),
   };
   if (name === 'unit') {
@@ -149,10 +179,36 @@ export function gateStages(tier, tasks, { docsUnits = false } = {}) {
 }
 
 // Shared by the real gate and offline subprocess regressions. Every planned stage is accounted for.
-export async function executeStages(stages) {
+export async function executeStages(stages, { overlap } = {}) {
   const results = [];
   let failure;
-  for (const stage of stages) {
+  for (let index = 0; index < stages.length; index++) {
+    const stage = stages[index];
+    if (
+      overlap &&
+      !failure &&
+      index === stages.length - 2 &&
+      stage.name === 'unit' &&
+      stages[index + 1].name === 'e2e'
+    ) {
+      try {
+        const pair = await overlap();
+        if (
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          !pair.every(
+            (step, i) => step?.name === stages[index + i].name && typeof step.ok === 'boolean',
+          )
+        )
+          throw Error('Overlap must account for both unit and e2e stages');
+        results.push(...pair);
+      } catch (error) {
+        results.push(
+          ...stages.slice(index).map(({ name }) => ({ name, ok: false, error: error.message })),
+        );
+      }
+      break;
+    }
     if (failure) {
       results.push({ name: stage.name, ok: false, skipped: `${failure} failed` });
       continue;

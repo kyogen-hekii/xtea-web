@@ -120,6 +120,15 @@ for (const selection of ['ordinary', 'backup', 'mixed']) {
   });
 }
 
+test('overlap lowers only ordinary worker count, not inventory or backup exclusivity', () => {
+  const list = inventory([spec('ordinary'), spec('backup', BACKUP)]);
+  const solo = createBrowserPlan(list, options);
+  const overlapped = createBrowserPlan(list, options, 3);
+  solo.phases[0].workers = 3;
+  assert.deepEqual(overlapped, solo);
+  assert.throws(() => createBrowserPlan(list, options, 5), /parallel workers/);
+});
+
 test('nested suites, repeated file suites and projects retain stable IDs instead of file/title counts', () => {
   const list = inventory([spec('a', 'nested/a.spec.ts', 'chrome')]);
   list.suites[0].specs = [];

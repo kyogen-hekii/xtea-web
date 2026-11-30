@@ -28,6 +28,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { createSlots } from './gate-slots.mjs';
+import { executeOverlap, OVERLAP, overlapConfiguration, windowsJob } from './gate-overlap.mjs';
 import { join, relative, resolve } from 'node:path';
 import { assertGateRuntime } from './gate-runtime.mjs';
 
@@ -90,6 +91,13 @@ const tier = flag('full')
     : changed.every(isDocs)
       ? 'docs'
       : 'quick';
+let overlap = false;
+let overlapError;
+try {
+  overlap = overlapConfiguration(argv);
+} catch (error) {
+  overlapError = error;
+}
 const fileReaders =
   tier === 'full'
     ? []
@@ -118,7 +126,7 @@ const runOut = `${out}.${randomUUID()}`;
 const vpCli = resolve(root, 'node_modules/vite-plus/bin/vp');
 const playwrightCli = resolve(root, 'node_modules/@playwright/test/cli.js');
 
-// Unit and E2E steps take one of XTEA_GATE_SLOTS (default 2) machine-wide slots; see gate-slots.mjs.
+// All heavy stages share one machine-wide slot, including the overlap pair.
 const mainRoot = resolve(
   git('worktree', 'list', '--porcelain')
     .split('\n')[0]
@@ -128,10 +136,18 @@ const mainRoot = resolve(
 const unitEvidenceDir = resolve(mainRoot, '../../worktrees/xtea-web/.orchestration/gate-unit');
 const { withSlot } = createSlots({
   dir: join(mainRoot, '.scratch', 'gate-slots'),
-  slots: Math.max(1, Number(process.env.XTEA_GATE_SLOTS) || 2),
+  slots: 1,
+  reclaimStale: false,
   owner: { root },
 });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
+let activeOverlap;
+let interrupted = false;
+for (const signal of ['SIGINT', 'SIGTERM'])
+  process.on(signal, () => {
+    if (!activeOverlap) process.exit(130);
+    interrupted = true;
+    activeOverlap.abort(Error(`Overlap interrupted by ${signal}`));
+  });
 
 function capture(cmd, args, timeoutMs) {
   return captureServiceCommand(cmd, args, { cwd: root, timeoutMs });
@@ -276,7 +292,8 @@ const freePort = () =>
     });
   });
 
-async function run(name, args, extra = {}, validate = (result) => result) {
+async function run(name, args, extra = {}, validate = (result) => result, signal) {
+  const budget = name === 'unit' ? OVERLAP.unitBytes : OVERLAP.browserBytes;
   const result = validate(
     await runCommand({
       name,
@@ -286,6 +303,7 @@ async function run(name, args, extra = {}, validate = (result) => result) {
       env: childEnvironment(process.env, extra),
       log,
       logPath: `${runOut}.${name}.log`,
+      ...(signal ? { signal, job: windowsJob(process.execPath, args, budget) } : {}),
     }),
   );
   result.log = relative(root, result.log).replaceAll('\\', '/');
@@ -293,8 +311,10 @@ async function run(name, args, extra = {}, validate = (result) => result) {
   return result;
 }
 
-async function unitStep() {
-  const request = unitFingerprint({ root, base });
+async function unitStep(signal) {
+  const request = signal
+    ? { eligible: false, reason: 'experimental overlap does not publish reusable unit evidence' }
+    : unitFingerprint({ root, base });
   if (tier !== 'full') {
     const hit = findUnitEvidence(root, request, unitEvidenceDir, tier);
     if (hit) {
@@ -306,9 +326,14 @@ async function unitStep() {
   const result = await run(
     'unit',
     [vpCli, 'test', ...selection],
-    process.env.XTEA_NATIVE_SAMPLE === undefined
-      ? {}
-      : { XTEA_NATIVE_SAMPLE: process.env.XTEA_NATIVE_SAMPLE },
+    {
+      ...(process.env.XTEA_NATIVE_SAMPLE === undefined
+        ? {}
+        : { XTEA_NATIVE_SAMPLE: process.env.XTEA_NATIVE_SAMPLE }),
+      ...(signal ? { XTEA_TEST_WORKERS: String(OVERLAP.unitWorkers) } : {}),
+    },
+    undefined,
+    signal,
   );
   result.reused = false;
   result.cache = {
@@ -335,7 +360,7 @@ async function unitStep() {
   return result;
 }
 
-async function browserStep(chosen) {
+async function browserStep(chosen, signal, waitForUnit) {
   const started = Date.now();
   let plan;
   const inventory = await run(
@@ -352,12 +377,17 @@ async function browserStep(chosen) {
     (result) => {
       if (!result.ok) return result;
       try {
-        plan = createBrowserPlan(JSON.parse(result.stdout), { root });
+        plan = createBrowserPlan(
+          JSON.parse(result.stdout),
+          { root },
+          signal ? OVERLAP.browserWorkers : undefined,
+        );
         return { ...result, summary: String(plan.expected.length) + ' selected cases' };
       } catch (error) {
         return { ...result, ok: false, error: 'Invalid browser inventory: ' + error.message };
       }
     },
+    signal,
   );
   if (!inventory.ok)
     return {
@@ -372,6 +402,8 @@ async function browserStep(chosen) {
   const planPath = runOut + '.e2e-plan.json';
   writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
   const phases = await executeBrowserPhases(plan, async (phase) => {
+    if (phase.name === 'exclusive' && waitForUnit) await waitForUnit();
+    signal?.throwIfAborted();
     const name = 'e2e-' + phase.name;
     const reportPath = runOut + '.' + name + '.json';
     const result = await run(
@@ -403,6 +435,7 @@ async function browserStep(chosen) {
         }
         return validateBrowserPhase(commandResult, report, phase, { root });
       },
+      signal,
     );
     return {
       ...result,
@@ -440,8 +473,8 @@ console.log(`runtime ${runtime.node}, SQLite ${runtime.sqlite}, ${runtime.execPa
 if (tier !== 'full') console.log(`unit file readers: ${fileReaders.join(', ') || 'none'}`);
 if (flag('dry-run')) {
   // Show the tier and E2E selection without running anything or writing a verdict.
-  if (focus.error) {
-    console.error(focus.error);
+  if (focus.error || overlapError) {
+    console.error(focus.error ?? overlapError.message);
     process.exit(1);
   }
   console.log(JSON.stringify(tier === 'docs' ? null : await selectE2E(), null, 2));
@@ -458,6 +491,7 @@ const tasks = {
   runtime: async () => {
     assertGateRuntime();
     if (focus.error) throw new Error(focus.error);
+    if (overlapError) throw overlapError;
     return { name: 'runtime', ok: true, ...runtime };
   },
   tooling: () =>
@@ -521,7 +555,35 @@ const tasks = {
   },
 };
 const stages = gateStages(tier, tasks, { docsUnits: fileReaders.length > 0 });
-const steps = await executeStages(stages);
+async function overlapSteps() {
+  const controller = new AbortController();
+  activeOverlap = controller;
+  try {
+    const group = await withSlot(
+      'unit+e2e',
+      async () => ({
+        steps: await executeOverlap({
+          unit: unitStep,
+          e2e: async (signal, waitForUnit) => {
+            e2e = await selectE2E(); // --full: unchanged all-browser selection.
+            return browserStep([], signal, waitForUnit);
+          },
+          signal: controller.signal,
+          inspect: true,
+          log: (line) => {
+            console.log(line);
+            log.write(line + '\n');
+          },
+        }),
+      }),
+      { signal: controller.signal },
+    );
+    return group.steps.map((step) => ({ ...step, slotWaitSeconds: group.slotWaitSeconds }));
+  } finally {
+    activeOverlap = undefined;
+  }
+}
+const steps = await executeStages(stages, { overlap: overlap ? overlapSteps : undefined });
 await new Promise((done) => log.end(done));
 copyFileSync(runOut + '.log', out + '.log');
 
@@ -529,7 +591,7 @@ const finalDirty =
   dirty ||
   git('status', '--porcelain', '--untracked-files=no') !== '' ||
   git('rev-parse', 'HEAD') !== sha;
-const ok = !finalDirty && steps.every((s) => s.ok);
+const ok = !interrupted && !finalDirty && steps.every((s) => s.ok);
 const verdict = {
   ok,
   tier,
@@ -550,4 +612,4 @@ writeFileSync(out + '.json', JSON.stringify(verdict, null, 2) + '\n');
 console.log(
   `${ok ? 'GATE PASS' : 'GATE FAIL'} ${tier} ${sha.slice(0, 12)}${finalDirty ? ' (dirty tree: not valid evidence)' : ''} -> ${relative(root, out + '.json')}`,
 );
-process.exit(ok ? 0 : 1);
+process.exit(interrupted ? 130 : ok ? 0 : 1);
