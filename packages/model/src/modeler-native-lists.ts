@@ -15,6 +15,7 @@ export const nativeListHeadings = {
     '№,サブシステムＩＤ,サブシステム名,テーブルＩＤ,テーブル名,Key,フィールドＩＤ,フィールド名,属性,データタイプ,Null,UPD,省略値,モデル,説明',
   functions:
     '№,サブシステムＩＤ,サブシステム名,機能ＩＤ,機能名,タイプ,概要,この機能を直接利用する業務',
+  keys: '№,サブシステムＩＤ,テーブルＩＤ,キーＩＤ,種別,順序,構成項目,昇順・降順',
   notes: '№,定義タイプ,名称',
 } as const;
 export type NativeListKind = keyof typeof nativeListHeadings;
@@ -96,9 +97,11 @@ export function nativeListValues(
   const fieldTable = fieldTableIndex === undefined ? undefined : document.tables[fieldTableIndex];
   if (
     fieldTableIndex !== undefined &&
-    (kind !== 'fields' || !fieldTable || (group !== undefined && fieldTable.group !== group))
+    (!['fields', 'keys'].includes(kind) ||
+      !fieldTable ||
+      (group !== undefined && fieldTable.group !== group))
   )
-    throw new Error('項目一覧の対象テーブルが見つかりません。');
+    throw new Error('項目・キー一覧の対象テーブルが見つかりません。');
   const tableOrder = () =>
     byGroup(
       fieldTable ? [fieldTable] : document.tables,
@@ -173,6 +176,25 @@ export function nativeListValues(
           ...split(crud.external),
         ];
       });
+      break;
+    }
+    case 'keys': {
+      rows = tableOrder().flatMap(({ item: table, scope }) =>
+        sort(table.keys, (key) => key.sortKey ?? '').map((key) => [
+          scope[0] ?? '',
+          table.attributes.SortKey ?? table.code,
+          key.id ?? '',
+          key.type,
+          key.sortKey ?? '',
+          key.fields
+            .map((id) => {
+              const options = table.fields.filter((field) => field.id === id);
+              return options.length === 1 ? visibleFieldId(options[0]!) : id;
+            })
+            .join(' / '),
+          key.fields.map((_, i) => key.components?.[i]?.ascDesc ?? '').join(' / '),
+        ]),
+      );
       break;
     }
     case 'fields': {

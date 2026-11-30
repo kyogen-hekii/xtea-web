@@ -2781,7 +2781,15 @@ function TableEditor({
           </details>
         );
       })}
-      <KeyEditor table={table} relationships={relationships} busy={busy} onChange={onChange} />
+      <ModelerGridExport
+        projectId={projectId}
+        document={document}
+        kind="keys"
+        label="キー一覧"
+        index={document.tables.indexOf(table)}
+      >
+        <KeyEditor table={table} relationships={relationships} busy={busy} onChange={onChange} />
+      </ModelerGridExport>
       <ReferenceEditor
         key={JSON.stringify([externalRevision, document.id, table.id])}
         document={document}

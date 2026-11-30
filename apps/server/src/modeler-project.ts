@@ -65,6 +65,9 @@ export function modelerProjectRoutes(store: ProjectStore, sessions: OwnerSession
           "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         );
         c.header('Referrer-Policy', 'no-referrer');
+        c.header('X-Content-Type-Options', 'nosniff');
+        if (c.req.query('download') === '1')
+          c.header('Content-Disposition', 'attachment; filename="index.html"');
         return c.html(html);
       },
     );

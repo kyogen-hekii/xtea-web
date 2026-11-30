@@ -69,6 +69,7 @@ test('resolves saved function documents and previews/reloads an external table u
   }
   await selectPart();
   await expect(page.getByText('追加項目: SCAN', { exact: false })).toBeVisible();
+  await expect(page.getByText('削除キー: なし / 削除項目: なし', { exact: false })).toBeVisible();
   const apply = page.getByRole('button', { name: '同期結果を下書きに反映' });
   const save = page.getByRole('button', { name: '設計を保存', exact: true });
   const recheck = page.getByRole('button', { name: '外部テーブルの同期を確認' });
@@ -117,6 +118,9 @@ test('publishes the saved model and follows role, task and screen links', async 
     await expect(page.getByText('設計を保存しました')).toBeVisible();
   }
   await publish.click();
+  const file = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'マニュアルHTMLを保存' }).click();
+  expect((await file).suggestedFilename()).toBe('index.html');
   const link = page.getByRole('link', { name: '公開したマニュアルを開く' });
   const popup = page.waitForEvent('popup');
   await link.click();

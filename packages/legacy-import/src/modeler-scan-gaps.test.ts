@@ -42,6 +42,25 @@ test('extension text edits survive save schema, native exchange and mixed-conten
   expect(scanHits(load(xml), 'new & safe')).toHaveLength(3);
 });
 
+test('indexes and updates sample rows, nested key components and labeled extension prose independently', () => {
+  const doc = load(
+    '<System Name="Scan"><Subsystem ID="S"><SubsystemTable TableID="T"><Instance SortKey="1" Text="needle#EOL#second"/></SubsystemTable></Subsystem><Table ID="T" Name="Table" SubsystemID="S"><TableField ID="X"/><TableKey ID="k" Type="XK"><TableKeyField FieldID="X" UserRemarks="needle"/></TableKey></Table><Extra UserLabel="needle" TargetID="needle"/></System>',
+  );
+  const hits = scanHits(doc, 'needle');
+  expect(hits.map(({ address }) => address.collection).sort()).toEqual([
+    'erSamples',
+    'keyComponents',
+    'nativeExtension',
+  ]);
+  const preview = previewScanReplacement(doc, 'needle', 'changed', hits)!;
+  const updated = applyScanReplacement(doc, preview, 'needle', 'changed')!;
+  const xml = exportNativeDefinitionsXml(updated);
+  expect(xml).toContain('Text="changed#EOL#second"');
+  expect(xml).toContain('UserRemarks="changed"');
+  expect(xml).toContain('TargetID="needle"');
+  expect(scanHits(load(xml), 'changed')).toHaveLength(3);
+});
+
 test('disjoint replacements rebase canvas styles without clearing the styled text between them', () => {
   const xml =
     '<System Name="Scan"><Function ID="F"><IOPanel ID="1" Name="Form" ImageText="x#EOL#KEEP#EOL#x"><IOPanelStyle Value="2,6,UL"/></IOPanel></Function></System>';

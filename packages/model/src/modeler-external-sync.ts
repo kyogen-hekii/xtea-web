@@ -6,6 +6,7 @@ import {
   type ModelTable,
 } from './application';
 import { tableByIdentity } from './modeler-tables';
+import type { XmlNode } from './legacy';
 import { modelRelationDiagnostics } from './model-relations';
 import { fieldDependencies } from './modeler-fields';
 import { renumberNativeFieldOrder } from './modeler-field-order';
@@ -30,6 +31,18 @@ export type ExternalUsageReport = {
 
 type Key = ModelTable['keys'][number];
 const keyShape = (key: Key) => JSON.stringify([key.type, key.fields]);
+const semanticJson = (value: unknown) =>
+  JSON.stringify(value, (name, item: unknown) => {
+    if (name === 'sourceNodeId' || name === 'SortKey') return undefined;
+    return item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : item;
+  });
+const same = (a: unknown, b: unknown) => semanticJson(a) === semanticJson(b);
+const withoutSource = <T extends { sourceNodeId?: string }>({
+  sourceNodeId: _source,
+  ...rest
+}: T) => rest;
 const fieldShape = (field: ModelField) =>
   JSON.stringify([
     field.domainId,
@@ -83,16 +96,37 @@ export function previewExternalTable(
       throw new Error(`互換性のあるデータタイプ ${field.domainId} を同期先に定義してください。`);
   }
   const byId = new Map(upstream.fields.map((field) => [field.id, field]));
+  const baseline = local.externalSync?.path === source.path ? local.externalSync : undefined;
+  const fieldBase = new Map(baseline?.fields?.map((entry) => [entry.local.id, entry]));
+  const keyBase = new Map(baseline?.keys?.map((entry) => [entry.local.id, entry]));
+  const fieldSnapshots: NonNullable<typeof baseline>['fields'] = [];
+  const keySnapshots: NonNullable<typeof baseline>['keys'] = [];
   const addedFields: string[] = [],
     updatedFields: string[] = [],
+    deletedFields: string[] = [],
     retainedFields: string[] = [];
-  const fields = local.fields.map((field) => {
+  const fields = local.fields.flatMap((field) => {
     const other = byId.get(field.id);
+    const base = fieldBase.get(field.id);
     if (!other) {
+      if (base) {
+        if (
+          !same(field, base.local) ||
+          fieldDependencies(document, { ...local, keys: [] }, field).length ||
+          local.fields.some((item) => item.attributes.ByteaTypeField === field.id)
+        )
+          throw new Error(`使用中または編集済みの項目 ${field.id} を削除できません。`);
+        deletedFields.push(field.id);
+        return [];
+      }
       retainedFields.push(field.id);
       return field;
     }
-    const { sourceNodeId: _foreign, ...props } = other;
+    const props = withoutSource(other);
+    if (base && same(props, base.upstream)) {
+      fieldSnapshots.push(base);
+      return field;
+    }
     // Preserve local ordering and native identity, even for a matched definition.
     const attributes = { ...field.attributes, ...props.attributes };
     if (field.attributes.SortKey === undefined) delete attributes.SortKey;
@@ -102,17 +136,71 @@ export function previewExternalTable(
     if (!other.domainId) delete next.domainId;
     if (fieldShape(field) !== fieldShape(next) && fieldDependencies(document, local, field).length)
       throw new Error(`使用中の項目 ${field.id} の型または制約が競合しています。同期しません。`);
-    if (JSON.stringify(field) !== JSON.stringify(next)) updatedFields.push(field.id);
+    if (base && !same(field, base.local) && !same(field, next))
+      throw new Error(`同期元と同期先が項目 ${field.id} を変更しました。同期しません。`);
+    if (!same(field, next)) updatedFields.push(field.id);
+    fieldSnapshots.push({ local: withoutSource(next), upstream: props });
     return next;
   });
   const localIds = new Set(local.fields.map((field) => field.id));
   for (const { sourceNodeId: _foreign, ...field } of upstream.fields) {
     if (localIds.has(field.id)) continue;
     addedFields.push(field.id);
+    if (fieldBase.has(field.id))
+      throw new Error(`同期先で削除済みの項目 ${field.id} と競合しています。`);
     fields.push(field);
+    fieldSnapshots.push({ local: field, upstream: field });
   }
-  const keys = [...local.keys],
-    addedKeys: string[] = [];
+  let keys = [...local.keys];
+  const addedKeys: string[] = [],
+    updatedKeys: string[] = [],
+    deletedKeys: string[] = [];
+  const root = document.sourceTree ? (JSON.parse(document.sourceTree) as XmlNode) : undefined;
+  const owners = root?.children.filter(
+    (node) =>
+      node.name === 'Table' &&
+      (local.sourceNodeId ? node.id === local.sourceNodeId : node.attributes.ID === local.id),
+  );
+  const keyHasUnmanagedContent = (key: Key) => {
+    if (!owners?.length) return false;
+    if (owners.length > 1) return true;
+    const original = owners[0]!.children.filter(
+      (node) =>
+        node.name === 'TableKey' &&
+        (key.sourceNodeId ? node.id === key.sourceNodeId : node.attributes.ID === key.id),
+    );
+    return (
+      original.length > 1 ||
+      original.some(
+        (node) =>
+          node.text.trim() ||
+          node.children.some(
+            (part) => part.name !== 'TableKeyField' || part.text.trim() || part.children.length,
+          ),
+      )
+    );
+  };
+  const keyIsUsed = (key: Key) =>
+    keyHasUnmanagedContent(key) ||
+    document.relationships.some(
+      (relation) =>
+        (relation.from === local.id &&
+          (!relation.attributes.TableKey1ID || relation.attributes.TableKey1ID === key.id)) ||
+        (relation.to === local.id &&
+          (!relation.attributes.TableKey2ID || relation.attributes.TableKey2ID === key.id)),
+    ) ||
+    document.tables.some((table) =>
+      table.references.some((ref) => ref.target === local.id && same(ref.targetFields, key.fields)),
+    );
+  for (const [id, base] of keyBase) {
+    if (upstream.keys.some((key) => key.id === base.upstream.id)) continue;
+    const key = keys.find((item) => item.id === id);
+    if (!key) continue;
+    if (!same(key, base.local) || keyIsUsed(key))
+      throw new Error(`使用中または編集済みのキー ${id} を削除できません。`);
+    keys = keys.filter((item) => item !== key);
+    deletedKeys.push(id!);
+  }
   for (const key of upstream.keys) {
     if (
       !['PK', 'SK', 'FK', 'XK'].includes(key.type) ||
@@ -121,18 +209,47 @@ export function previewExternalTable(
       new Set(key.fields).size !== key.fields.length
     )
       throw new Error(`同期元のキー ${key.id ?? key.type} の形式または項目参照が不正です。`);
+    const incoming = withoutSource(key);
+    const prior = [...keyBase.values()].find((entry) => entry.upstream.id === key.id);
     const collision = keys.find(
-      (old) => (key.id && old.id === key.id) || (old.type === 'PK' && key.type === 'PK'),
+      (old) =>
+        (key.id && old.id === (prior?.local.id ?? key.id)) ||
+        (old.type === 'PK' && key.type === 'PK'),
     );
-    if (collision && keyShape(collision) !== keyShape(key))
+    if (prior && !collision) throw new Error(`同期先で削除済みのキー ${key.id} と競合しています。`);
+    if (prior && collision) {
+      if (same(incoming, prior.upstream)) {
+        keySnapshots.push(prior);
+        continue;
+      }
+      const next = {
+        ...incoming,
+        id: collision.id,
+        ...(collision.sourceNodeId ? { sourceNodeId: collision.sourceNodeId } : {}),
+      };
+      if (!same(collision, next) && (!same(collision, prior.local) || keyIsUsed(collision)))
+        throw new Error(`使用中または編集済みのキー ${key.id} を更新できません。`);
+      if (!same(collision, next)) {
+        keys[keys.indexOf(collision)] = next;
+        updatedKeys.push(key.id!);
+      }
+      keySnapshots.push({ local: withoutSource(next), upstream: incoming });
+    } else if (collision && keyShape(collision) !== keyShape(key)) {
       throw new Error(
         `キー ${key.id ?? key.type} が同期先と競合しています。関連を保護するため同期しません。`,
       );
-    if (!collision && !keys.some((old) => keyShape(old) === keyShape(key))) {
-      keys.push(key);
+    } else if (collision && key.id && collision.id === key.id && same(collision, incoming)) {
+      keySnapshots.push({ local: withoutSource(collision), upstream: incoming });
+    } else if (!collision && !keys.some((old) => keyShape(old) === keyShape(key))) {
+      keys.push(incoming);
       addedKeys.push(key.id ?? key.type);
+      if (key.id) keySnapshots.push({ local: incoming, upstream: incoming });
     }
   }
+  if (keys.some((key) => key.fields.some((id) => deletedFields.includes(id))))
+    throw new Error('同期先のキーで使用中の項目を削除できません。');
+  if (keys.filter((key) => key.type === 'PK').length > 1)
+    throw new Error('同期結果に複数の一次識別子があります。');
   const updated = modelDocumentSchema.parse({
     ...document,
     tables: document.tables.map((table) =>
@@ -144,7 +261,12 @@ export function previewExternalTable(
                 ? renumberNativeFieldOrder(fields, 'SortKey')
                 : fields,
             keys,
-            externalSync: { path: source.path, sha256: source.sha256 },
+            externalSync: {
+              path: source.path,
+              sha256: source.sha256,
+              fields: fieldSnapshots,
+              keys: keySnapshots,
+            },
           }
         : table,
     ),
@@ -163,8 +285,12 @@ export function previewExternalTable(
     addedFields,
     updatedFields,
     retainedFields,
+    deletedFields,
     addedKeys,
+    updatedKeys,
+    deletedKeys,
     changedSource:
       local.externalSync?.path !== source.path || local.externalSync?.sha256 !== source.sha256,
+    needsBaseline: !baseline?.fields || !baseline.keys,
   };
 }

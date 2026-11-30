@@ -171,6 +171,10 @@ test('owner design output uses the unsaved canonical definition and the requeste
     expect(text).toContain('Quantity');
     expect(text).not.toContain('Do not export');
     expect((await post(a, 'design-output', { ...grid, index: 2 })).status).toBe(422);
+    const keyList = await post(a, 'design-output', { ...grid, kind: 'keys' });
+    expect(keyList.status).toBe(200);
+    expect(await keyList.text()).toContain('昇順・降順');
+    expect((await post(a, 'design-output', { ...grid, kind: 'keys', index: 2 })).status).toBe(422);
     expect((await post(a, 'design-output', { ...grid, listLayout: 'extended' })).status).toBe(422);
     const { index: _index, ...gridRequest } = grid;
     const byRole = { ...gridRequest, kind: 'tasks', roleId: 'ops' };

@@ -156,7 +156,16 @@ export const modelTableSchema = z
     templateSourceNodeId: z.string().max(256).optional(),
     /** Last accepted external model snapshot; not part of the native Table attributes. */
     externalSync: z
-      .object({ path: z.string().min(1).max(1024), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+      .object({
+        path: z.string().min(1).max(1024),
+        sha256: z.string().regex(/^[0-9a-f]{64}$/),
+        fields: z
+          .array(z.object({ local: modelFieldSchema, upstream: modelFieldSchema }).strict())
+          .optional(),
+        keys: z
+          .array(z.object({ local: modelKeySchema, upstream: modelKeySchema }).strict())
+          .optional(),
+      })
       .strict()
       .optional(),
     name: z.string().max(240),

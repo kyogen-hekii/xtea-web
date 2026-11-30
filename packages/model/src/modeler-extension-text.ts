@@ -7,8 +7,8 @@ import {
   nativeDefinitionsOf,
 } from './native-definitions';
 
-const prose = ['Description', 'Descriptions', 'Remarks', 'Text', 'Label', 'Summary'] as const;
-const proseSet = new Set<string>(prose);
+const proseAttribute = (name: string) =>
+  /^(?:(?:[A-Za-z]+)?(?:Description|Descriptions|Remarks|Label|Summary)|Text)$/.test(name);
 const projected = new Set<string>([
   'System',
   ...Object.values(nativeDefinitionDescriptors).map((spec) => spec.path),
@@ -45,7 +45,7 @@ export const modelerExtensionTextSchema = z
           z
             .string()
             .regex(/^@[A-Za-z]+$/)
-            .refine((name) => proseSet.has(name.slice(1))),
+            .refine((name) => proseAttribute(name.slice(1))),
           z.string().regex(/^text(?::\d+)?$/),
         ]),
         text: z.string().max(2_000_000).refine(isNativeXmlText),
@@ -77,8 +77,8 @@ function sourceSlots(root: XmlNode, skip?: (node: XmlNode, path: string) => bool
     if (!projected.has(path)) {
       const add = (slot: string, text: string, set: (text: string) => void) =>
         slots.set(identity(node.id, slot), { node, slot, text, set });
-      for (const attribute of prose)
-        if (typeof node.attributes[attribute] === 'string')
+      for (const attribute of Object.keys(node.attributes))
+        if (proseAttribute(attribute))
           add(`@${attribute}`, node.attributes[attribute]!, (text) => {
             node.attributes[attribute] = text;
           });

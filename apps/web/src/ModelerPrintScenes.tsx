@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getSmoothStepPath, Position } from '@xyflow/react';
 import { RelationTerminalGlyph } from './ModelerRelationEdge';
 import {
+  decodeLegacyEol,
   effectiveDiagramTerminals,
   modelRelationIdentity,
   modelRelationTerminals,
@@ -146,15 +147,21 @@ export function erPrintScene(
         .filter((f) => tableFieldProperties(table, f).showOnModel)
         .map((f) => (keys.has(f.id) ? '◆ ' : '   ') + (f.name || f.id));
       const labels = [name, code, ...fields];
+      const note =
+        !layout && placement?.attributes.ShowInstance === 'true' && placement.instance
+          ? decodeLegacyEol(placement.instance).replace(/\n$/, '').split(/\r?\n/)
+          : [];
       const width = Math.max(
         180,
         placement ? (renderedDiagramWidth(placement.attributes) ?? 180) : 180,
         ...labels.map((s) => pointSize(s) + 24),
+        ...note.map((line) => pointSize(line) + 24),
       );
       const { x, y } = placement ?? table.position;
       return {
         table,
         labels,
+        note,
         x,
         y: layout?.get(table.id)?.y ?? y,
         width,
@@ -208,7 +215,11 @@ export function erPrintScene(
     bounds: printBounds([
       ...boxes.map((box) => ({
         ...box,
-        height: box.height + (layout?.get(box.table.id)?.sampleHeight ?? 0),
+        height:
+          box.height +
+          (box.note.length
+            ? box.note.length * 20 + 8
+            : (layout?.get(box.table.id)?.sampleHeight ?? 0)),
       })),
       ...connections.map(connectionBounds),
     ]),
@@ -245,6 +256,28 @@ export function erPrintScene(
                   {s}
                 </text>
               ))}
+              {!!box.note.length && (
+                <g aria-label="ERインスタンス注記">
+                  <rect
+                    x={box.x}
+                    y={box.y + box.height}
+                    width={box.width}
+                    height={box.note.length * 20 + 8}
+                    fill="#f3f8f7"
+                    stroke="#285e5a"
+                  />
+                  {box.note.map((line, index) => (
+                    <text
+                      key={index}
+                      x={box.x + 8}
+                      y={box.y + box.height + 18 + index * 20}
+                      xmlSpace="preserve"
+                    >
+                      {line}
+                    </text>
+                  ))}
+                </g>
+              )}
               {!!layout?.get(box.table.id)?.sampleHeight && (
                 <foreignObject
                   x={box.x}

@@ -1,5 +1,6 @@
 import { primaryKey, type ModelDocument, type ModelFunction, type ModelTable } from './application';
 import { tableFieldProperties } from './modeler-fields';
+import { nativeListValues } from './modeler-native-lists';
 import { nativeDefinitionsOf, type NativeDefinition } from './native-definitions';
 import { ioDescription, ioImageKeys, type IOImageKeys } from './modeler-io-presentation';
 import { procedureIOName, type ProcedureIO } from './modeler-procedure-links';
@@ -9,6 +10,7 @@ export const designOutputLabels = {
   tasks: '業務一覧',
   tables: 'テーブル一覧',
   fields: 'フィールド一覧',
+  keys: 'キー一覧',
   functions: '機能一覧',
   notes: '注釈付項目一覧',
   'table-design': 'テーブル設計書',
@@ -241,6 +243,10 @@ export function designOutputSheets(
           ];
         }),
       );
+    case 'keys': {
+      const [header, ...rows] = nativeListValues(document, 'keys', group, index);
+      return csvTable(header!, rows);
+    }
     case 'fields':
       return csvTable(
         [...baseHeading, ...fieldHeading],
@@ -501,13 +507,14 @@ export function designOutputSheets(
           ...(workbook ? [section(sheetName(fn))] : []),
           head(...baseHeading),
           row(...base(fn)),
-          head('機能タイプ', '概要', '引数', '戻り値', '説明'),
+          head('機能タイプ', '概要', '引数', '戻り値', '説明', '外部設計書'),
           row(
             functionTypes.get(fn.attributes.FunctionTypeID) ?? fn.attributes.FunctionTypeID ?? '',
             text(fn.attributes.Summary ?? ''),
             text(fn.attributes.Parameters ?? ''),
             text(fn.attributes.Return ?? ''),
             text(fn.description),
+            fn.attributes.DocFile ?? '',
           ),
           ...(workbook ? [section('この機能が呼び出す機能')] : []),
           head('呼び出し先', '呼出事象'),
@@ -560,7 +567,7 @@ export function designOutputSheets(
           const image = ioImageKeys(fn, io);
           if (image) details.push({ values: [text(a.ImageText ?? '')], image });
           if (a.FileName) details.push(row('ファイル', a.FileName));
-          details.push(head('項目', 'ラベル', '種類', '説明'));
+          details.push(head('項目', 'ラベル', '種類', '説明', 'X', 'Y', '入出力元', 'CRUD'));
           for (const f of ordered(children.get(io.id) ?? []).filter(
             (e) => e.kind === `${io.kind}Field`,
           )) {
@@ -571,6 +578,12 @@ export function designOutputSheets(
                 b.Label ?? '',
                 b.IOType ?? '',
                 text(b.Descriptions ?? ''),
+                b.Position?.split(',')[0] ?? '',
+                b.Position?.split(',')[1] ?? '',
+                b.DataSource ?? '',
+                Array.from('CRUD')
+                  .filter((flag) => b[`Op${flag}`] === '+')
+                  .join(''),
               ),
             );
           }

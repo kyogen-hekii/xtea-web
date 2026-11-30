@@ -310,17 +310,18 @@ export function previewModelerMerge(
       unique(to.fields, (item) => item.id === target.id, '宛先項目内部 ID');
       return target.id;
     }
-    for (const table of picked('table', source.tables)) {
+    const pickedTables = picked('table', source.tables);
+    for (const table of pickedTables) {
       const node = originalNodes.get(table.sourceNodeId ?? '');
-      checkChildren(node, ['TableField', 'TableKey']);
+      checkChildren(node, ['TableField', 'TableKey', 'Refer']);
       for (const child of node?.children ?? []) {
         checkChildren(child, child.name === 'TableKey' ? ['TableKeyField'] : []);
+        if (child.name === 'Refer' && child.text.trim())
+          throw new Error('未対応の参照本文を省略できません: ' + child.path);
         for (const component of child.children) checkChildren(component, []);
       }
-      if (table.references.length || table.scripts.length || table.templateSourceNodeId)
-        throw new Error(
-          '参照・スクリプト・テンプレート付きテーブルの取り込みは未対応: ' + table.code,
-        );
+      if (table.scripts.length || table.templateSourceNodeId)
+        throw new Error('スクリプト・テンプレート付きテーブルの取り込みは未対応: ' + table.code);
       fromTable(table.id);
       const old = locateTable(table);
       if (old) unique(draft.tables, (item) => item.id === old.id, '宛先テーブル内部 ID');
@@ -386,7 +387,7 @@ export function previewModelerMerge(
       }
       let keys = old?.keys ?? [];
       const allocateKey = importIds(keys.flatMap((key) => (key.id ? [key.id] : [])));
-      const value = {
+      const value: ModelTable = {
         ...withoutSource(table),
         id,
         group,
@@ -404,6 +405,9 @@ export function previewModelerMerge(
           TableTypeID: classificationId('TableType', table.attributes.TableTypeID),
         },
       };
+      delete value.externalSync;
+      if (old?.externalSync && old.attributes.SynchFile === value.attributes.SynchFile)
+        value.externalSync = old.externalSync;
       for (const field of table.fields) {
         const companion = field.attributes.ByteaTypeField;
         if (!companion) continue;
@@ -457,6 +461,67 @@ export function previewModelerMerge(
         ? { ...draft, tables: integrate(draft.tables, old, value) }
         : appendImportTables(draft, [value]);
       change('テーブル', table.code, id, old);
+    }
+    // Bind references after all selected tables and their fields have been integrated.
+    for (const table of pickedTables) {
+      if (!table.references.length) continue;
+      const local = toTable(table);
+      let references = local.references;
+      const allocate = importIds(references.map((item) => item.id));
+      for (const ref of table.references) {
+        const alias = required(ref.alias, '元参照テーブル別名');
+        unique(table.references, (item) => item.alias === alias, '元参照テーブル別名');
+        const old = unique(references, (item) => item.alias === alias, '宛先参照テーブル別名');
+        const target = fromTable(ref.target);
+        const bound = toTable(target);
+        if (old && old.target !== bound.id)
+          throw new Error('参照テーブル別名が別の宛先と競合しています: ' + alias);
+        if (!ref.fields.length || ref.fields.length !== ref.targetFields.length)
+          throw new Error('参照キーの数が不正です: ' + alias);
+        if (
+          Object.keys(ref.attributes).some(
+            (name) =>
+              ![
+                'Order',
+                'ToTable',
+                'TableAlias',
+                'ToKeyFields',
+                'WithKeyFields',
+                'Fields',
+                'ID',
+                'SortKey',
+              ].includes(name),
+          )
+        )
+          throw new Error('未対応の参照属性があります: ' + alias);
+        const fields = ref.fields.map((id) => fieldId(table, local, id));
+        const targetFields = ref.targetFields.map((id) => fieldId(target, bound, id));
+        const displayFields = ref.displayFields.map((id) => fieldId(target, bound, id));
+        const id = old?.id ?? `merge-refer:${allocate()}`;
+        const attributes = {
+          ...old?.attributes,
+          ...ref.attributes,
+          ToTable: bound.id,
+          TableAlias: alias,
+          WithKeyFields: fields.join(';'),
+          ToKeyFields: targetFields.join(';'),
+          Fields: displayFields.join(';'),
+        };
+        delete (attributes as Record<string, string>).ID;
+        if (old?.attributes.ID !== undefined)
+          (attributes as Record<string, string>).ID = old.attributes.ID;
+        references = integrate(references, old, {
+          ...ref,
+          id,
+          target: bound.id,
+          fields,
+          targetFields,
+          displayFields,
+          attributes,
+        });
+        change('参照', `${table.code}.${alias}`, id, old);
+      }
+      draft = { ...draft, tables: integrate(draft.tables, local, { ...local, references }) };
     }
     const allocateFunction = importIds(draft.functions.map((item) => item.id));
     const functions = draft.functions;
@@ -682,6 +747,7 @@ export function previewModelerMerge(
         nextId: () => `merge:${allocateEntry()}`,
         checkSource: checkNative,
         change,
+        warn: (message) => log.push({ level: 'warning', message }),
         functionIO: (fnId, ioId) => {
           const fn = fromFn(fnId);
           const dest = required(

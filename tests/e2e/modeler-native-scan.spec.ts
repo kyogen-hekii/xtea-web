@@ -1,7 +1,7 @@
 import { expect, test } from './support/owner-test';
 import { chooseFiles, reloadSettled } from './support/settle';
 
-const xml = `<System Name="Native scan"><Subsystem ID="1" Name="Diagram"><SubsystemTable TableID="2" Instance="First object"/><SubsystemTable TableID="2" Instance="Second object"/></Subsystem><Department ID="3" Name="Documentation"/><Extension ID="immutable">Old extension notes</Extension><Table ID="2" Name="Items" SubsystemID="1"><TableKey Type="PK"/></Table></System>`;
+const xml = `<System Name="Native scan"><Subsystem ID="1" Name="Diagram"><SubsystemTable TableID="2" Instance="First object"/><SubsystemTable TableID="2" Instance="Second object"/></Subsystem><Department ID="3" Name="Documentation"/><Extension ID="immutable">Old extension notes</Extension><Table ID="2" Name="Items" SubsystemID="1"><TableField ID="F"/><TableKey ID="K" Type="XK"><TableKeyField FieldID="F" UserRemarks="Nested original notes"/></TableKey></Table></System>`;
 
 test('browse native fields, add absent text, and bookmark a repeated instance', async ({
   page,
@@ -27,6 +27,11 @@ test('browse native fields, add absent text, and bookmark a repeated instance', 
   await query.fill('Old extension notes');
   await results.getByRole('button').click();
   await text.fill('New extension notes');
+  await page.getByRole('button', { name: '編集を閉じる' }).click();
+  await query.fill('Nested original notes');
+  await results.getByRole('button').click();
+  await expect(text).toHaveValue('Nested original notes');
+  await text.fill('Updated key component');
   await page.getByRole('button', { name: '編集を閉じる' }).click();
   await query.fill('Second object');
   await results.getByRole('button').click();
