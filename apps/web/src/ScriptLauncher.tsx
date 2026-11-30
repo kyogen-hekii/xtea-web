@@ -1418,9 +1418,14 @@ export function ScriptLauncher({
                       });
                       receive(next);
                       if (next.pending?.dialog.kind === 'aggregate') {
-                        if (next.pending.dialog.message)
-                          throw new Error(next.pending.dialog.message);
-                        return next.pending.dialog.snapshot.rowAddition;
+                        const { message, snapshot } = next.pending.dialog;
+                        if (message) {
+                          // The editor renders retained errors. Only a live candidate
+                          // modal needs the error forwarded inside its focus boundary.
+                          if (snapshot.rowAddition?.offerId) throw new Error(message);
+                          return;
+                        }
+                        return snapshot.rowAddition;
                       }
                     } finally {
                       if (mounted.current) setBusy(false);

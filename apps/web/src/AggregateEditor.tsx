@@ -145,7 +145,7 @@ export function AggregateEditor({
   const previewGeneration = useRef(0);
   const latestInput = useRef<() => AggregateWrite>(() => input());
   const retainedPreview = useRef(false);
-  const [suppressedMessage, setSuppressedMessage] = useState('');
+  const [suppressedDialog, setSuppressedDialog] = useState<AggregateDialog>();
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [directEnding, setDirectEnding] = useState<string>();
@@ -817,7 +817,7 @@ export function AggregateEditor({
         if (dialog) {
           if (current()) {
             receiveOffer(dialog.snapshot);
-            setSuppressedMessage('');
+            setSuppressedDialog(undefined);
           } else {
             // The exact stale intent was cancelled before any scripts ran.
             // Its static baseline offer may recover a first row's identity, but
@@ -834,7 +834,7 @@ export function AggregateEditor({
                 return { ...row, original };
               }),
             );
-            setSuppressedMessage(dialog.message);
+            setSuppressedDialog(dialog);
           }
         } else retainedPreview.current = false;
       } finally {
@@ -1197,8 +1197,8 @@ export function AggregateEditor({
         </div>
       )}
       {retained?.dialog.message &&
-        retained.dialog.message !== suppressedMessage &&
-        !snapshot?.rowAddition?.offerId && (
+        retained.dialog !== suppressedDialog &&
+        !retained.dialog.snapshot.rowAddition?.offerId && (
           <ExecutionMessage dialog={retained.dialog} fallback="error" />
         )}
       {injectedDirect ? (

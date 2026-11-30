@@ -379,10 +379,13 @@ test('unsupported virtual SQL prompt candidates are visible; external add can st
     });
   });
   await page.getByRole('button', { name: '候補から行を追加', exact: true }).click();
-  await expect(page.getByText(/仮想SQL、D8/)).toBeVisible();
+  await settled(page);
+  const refusal = page.getByRole('alert').filter({ hasText: /仮想SQL、D8.*未対応/ });
+  await expect(refusal).toBeVisible();
   await expect(page.getByRole('dialog', { name: '行追加候補', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '外部から行を追加', exact: true }).click();
   await expect(page.getByRole('region', { name: '明細行 2', exact: true })).toBeVisible();
+  await expect(refusal).toHaveCount(0);
   expect((await records(page, base, model.detail.id + '_CRUD')).total).toBe(0);
 });
 
