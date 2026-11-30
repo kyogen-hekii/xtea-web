@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { compositeConditionRepairXml } from '../fixtures/modeler-condition-repair';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
@@ -149,12 +150,8 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
     ).status(),
   ).toBe(422);
   expect(await state(page)).toEqual(initial);
-  const fieldSummary = (name: string) =>
-    page
-      .locator('.table-editor .field-definition > summary')
-      .filter({ has: page.getByText(name, { exact: true }) });
   await page.locator('.table-selector button').filter({ hasText: 'Child' }).click();
-  for (const name of ['Y', 'W']) await fieldSummary(name).click();
+  for (const name of ['Y', 'W']) await fieldEditorSummaries(page, name).click();
   await page.getByLabel('Y の共有データタイプ').selectOption('D1');
   await expect(page.getByLabel('Y の共有データタイプ')).toHaveValue('D1');
   await save(page);
@@ -184,7 +181,7 @@ test('RV-M11-01: field selector repairs composite import in stages and refuses d
   ).toBe(422);
   expect(await state(page)).toEqual(partial);
   await page.locator('.table-selector button').filter({ hasText: 'Child' }).click();
-  await fieldSummary('W').click();
+  await fieldEditorSummaries(page, 'W').click();
   await page.getByLabel('W の共有データタイプ').selectOption('D2');
   await expect(page.getByLabel('W の共有データタイプ')).toHaveValue('D2');
   await save(page);
@@ -259,7 +256,7 @@ test('new design relationships use the same two native condition fields at creat
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   for (let i = 0; i < 2; i++) {
     await page.getByRole('button', { name: 'テーブルを追加' }).click();
-    await page.locator('.table-editor .field-definition > summary').first().click();
+    await fieldEditorSummaries(page).first().click();
     await page.getByLabel('ID の共有データタイプ').selectOption('DOMAIN_1');
   }
   await page.getByRole('button', { name: 'Fit View' }).click();

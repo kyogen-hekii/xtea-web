@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
+import { fieldEditorSummaries, fieldEditorSummary } from './support/modeler-fields';
 import { chooseFiles, reloadSettled, pressKey, settled } from './support/settle';
 
 const projectId = (page: Page) => /#\/projects\/([^/]+)/.exec(page.url())![1]!;
@@ -137,7 +138,7 @@ test('runtime Web BYTEA companion survives type switching, save and reload along
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   const field = page.locator('.table-editor .field-definition').nth(1);
-  await field.locator('summary').click();
+  await fieldEditorSummary(field).click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('Attachment');
   await page.getByLabel('FIELD_2 の型', { exact: true }).selectOption('BYTEA');
   await page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true }).fill('ID');
@@ -161,9 +162,9 @@ test('runtime Web BYTEA companion survives type switching, save and reload along
   expect(saved.activeRevision).toBeNull();
   await reloadSettled(page);
   await selectTable(page, '新しいテーブル');
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
-  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await fieldEditorSummaries(page).first().click();
   await page.getByLabel('ID の長さ', { exact: true }).fill('24');
   await page.getByLabel('FIELD_2 の長さ', { exact: true }).fill('48');
   await save(page);
@@ -178,9 +179,9 @@ test('runtime Web BYTEA companion survives type switching, save and reload along
   });
   await reloadSettled(page);
   await selectTable(page, '新しいテーブル');
-  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await fieldEditorSummaries(page).first().click();
   await expect(page.getByLabel('ID の長さ', { exact: true })).toHaveValue('24');
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await expect(page.getByLabel('FIELD_2 の長さ', { exact: true })).toHaveValue('48');
   await expect(page.getByLabel('FIELD_2 のBYTEA型項目', { exact: true })).toHaveValue('ID');
 });
@@ -192,7 +193,7 @@ test('imported BYTEA companion is editable and retained without replacing native
     '<System Name="Attachments"><Table ID="T" Name="Documents"><Field ID="ID" Name="Key" Type="CHAR" Size="8"/><Field ID="DATA" Name="Attachment" Type="BYTEA" ByteaTypeField="ID" Future="retain"/><Field ID="EXT" Name="Extension" Type="CHAR" Size="8"/><Key Type="PK" Fields="ID"/></Table><Function ID="F" Name="List" Type="XF100" PrimaryTable="T"><Column DataSource="T.ID"/></Function></System>';
   await imported(page, xml, 'binary.xeaf');
   await selectTable(page, 'Documents');
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('ID');
   await page.getByLabel('DATA のBYTEA型項目', { exact: true }).fill('EXT');
   await page.getByLabel('DATA の長さ', { exact: true }).fill('42');
@@ -207,7 +208,7 @@ test('imported BYTEA companion is editable and retained without replacing native
   expect(saved.definition.documents[0].sourceTree).toContain('ByteaTypeField');
   await reloadSettled(page);
   await selectTable(page, 'Documents');
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await expect(page.getByLabel('DATA のBYTEA型項目', { exact: true })).toHaveValue('EXT');
   await expect(page.getByLabel('DATA の長さ', { exact: true })).toHaveValue('42');
 });
@@ -224,7 +225,7 @@ test('whole Web field editing at narrow width: attributes confirm/cancel, type/r
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   const field = page.locator('.table-editor .field-definition').nth(1);
-  await field.locator('summary').click();
+  await fieldEditorSummary(field).click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('Amount');
   await page.getByLabel('FIELD_2 の型', { exact: true }).selectOption('DECIMAL');
   await page.getByLabel('FIELD_2 の長さ', { exact: true }).fill('12');
@@ -261,7 +262,7 @@ test('whole Web field editing at narrow width: attributes confirm/cancel, type/r
   ]);
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   const extra = page.locator('.table-editor .field-definition').last();
-  await extra.locator('summary').click();
+  await fieldEditorSummary(extra).click();
   await extra.getByRole('button', { name: '項目を削除', exact: true }).click();
   await expect(page.locator('.table-editor .field-definition')).toHaveCount(2);
   const id = projectId(page);
@@ -315,7 +316,7 @@ test('whole Web field editing at narrow width: attributes confirm/cancel, type/r
   await reloadSettled(page);
   await page.getByLabel('編集中の定義').selectOption({ label: '新しい設計モデル / 設計モデル' });
   await selectTable(page, '新しいテーブル');
-  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await fieldEditorSummaries(page).first().click();
   await expect(page.getByLabel('VALUE の属性区分')).toHaveValue('DERIVABLE');
   await expect(page.getByLabel('VALUE の長さ', { exact: true })).toHaveValue('12');
   await expect(page.getByLabel('VALUE の小数桁', { exact: true })).toHaveValue('2');
@@ -334,7 +335,7 @@ test('imported native properties, unknown metadata, PK effective rules and depen
   await imported(page, xml);
   await selectTable(page, 'Table');
   const key = page.locator('.table-editor .field-definition').first();
-  await key.locator('summary').click();
+  await fieldEditorSummary(key).click();
   await expect(page.getByLabel('A の更新不可')).toBeChecked();
   await expect(page.getByLabel('A の更新不可')).toBeDisabled();
   await expect(key.getByRole('checkbox', { name: '必須', exact: true })).not.toBeChecked();
@@ -345,7 +346,7 @@ test('imported native properties, unknown metadata, PK effective rules and depen
   await expect(page.locator('.model-table-node .model-table-fields')).toContainText('Key');
   await expect(key.getByRole('button', { name: '項目を削除', exact: true })).toBeDisabled();
   const editable = page.locator('.table-editor .field-definition').nth(1);
-  await editable.locator('summary').click();
+  await fieldEditorSummary(editable).click();
   await expect(page.getByLabel('B の属性区分')).toHaveValue('FUTURE');
   await expect(page.getByLabel('B の属性区分')).toContainText('不明: FUTURE');
   await page.getByLabel('B の項目ID').fill('RENAMED');
@@ -353,7 +354,7 @@ test('imported native properties, unknown metadata, PK effective rules and depen
   await page.getByLabel('B の属性区分').selectOption('NATIVE');
   await editable.getByRole('button', { name: '項目属性を確定' }).click();
   const used = page.locator('.table-editor .field-definition').last();
-  await used.locator('summary').click();
+  await fieldEditorSummary(used).click();
   await expect(used.getByRole('button', { name: '項目を削除', exact: true })).toBeDisabled();
   await save(page);
   const saved = await state(page);
@@ -378,7 +379,7 @@ test('imported native properties, unknown metadata, PK effective rules and depen
   expect((await state(page)).revision).toBe(saved.revision);
   await reloadSettled(page);
   await selectTable(page, 'Table');
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await expect(page.getByLabel('RENAMED のエイリアス')).toHaveValue('NEWCOL');
 });
 
@@ -391,7 +392,7 @@ test('RV-01 unknown native I/O attributes disable field deletion and cannot be b
   );
   await selectTable(page, 'Table');
   const field = page.locator('.table-editor .field-definition').first();
-  await field.locator('summary').click();
+  await fieldEditorSummary(field).click();
   await expect(field.getByRole('button', { name: '項目を削除', exact: true })).toBeDisabled();
   await expect(field.getByRole('button', { name: '項目を削除', exact: true })).toHaveAttribute(
     'title',
@@ -422,12 +423,12 @@ test('common-domain selection rejects relation inconsistencies atomically; field
     '<System Name="Related"><DataType ID="D1" Name="One" BasicType="String" Length="10" Decimal="0"/><DataType ID="D2" Name="Two" BasicType="String" Length="10" Decimal="0"/><Table ID="A" Name="Parent"><TableField ID="X" Name="X" DataTypeID="D1"/><TableField ID="EXTRA" Name="Extra"/><TableKey ID="1" Type="PK"><TableKeyField FieldID="X"/></TableKey></Table><Table ID="B" Name="Child"><TableField ID="Y" Name="Y" DataTypeID="D1"/><TableKey ID="2" Type="FK"><TableKeyField FieldID="Y"/></TableKey></Table><Relationship ID="R" Type="REFFER" Table1ID="A" TableKey1ID="1" Table2ID="B" TableKey2ID="2"/></System>';
   await imported(page, xml);
   await selectTable(page, 'Child');
-  await page.locator('.table-editor .field-definition summary').first().click();
+  await fieldEditorSummaries(page).first().click();
   await page.getByLabel('Y の共有データタイプ').selectOption('D2');
   await expect(page.getByRole('alert')).toContainText('関連');
   await expect(page.getByLabel('Y の共有データタイプ')).toHaveValue('D1');
   await selectTable(page, 'Parent');
-  await page.locator('.table-editor .field-definition').last().locator('summary').click();
+  await fieldEditorSummaries(page).last().click();
   await page.getByRole('button', { name: '項目からデータタイプを作成' }).last().click();
   await page.getByLabel('データタイプ名').fill('Individual');
   await page.getByLabel('データタイプの桁').fill('25');

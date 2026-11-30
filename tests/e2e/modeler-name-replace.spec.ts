@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles, reloadSettled } from './support/settle';
 
 const panel = (page: Page) => page.getByRole('region', { name: 'モデルのテーブル・項目名を置換' });
@@ -21,7 +22,7 @@ test('new design: preview, cancel, edit/stale rejection, confirm and save/reload
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
   const name = page.getByLabel('テーブル名');
   await name.fill('東京東京');
-  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await fieldEditorSummaries(page).first().click();
   await page.getByLabel('ID の項目名').fill('東京');
   await page.getByLabel('テーブル説明', { exact: true }).fill('東京の説明');
   await expect(

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 /**
@@ -36,9 +37,9 @@ test('new model: creates an index key with order and direction, saves and reload
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
-  await page.locator('.table-editor .field-definition').nth(2).locator('summary').click();
+  await fieldEditorSummaries(page).nth(2).click();
   await page.getByLabel('FIELD_3 の項目名', { exact: true }).fill('購入日');
 
   // テーブル作成でPKが自動追加され、一覧の先頭に来る（一覧順は"*TOP"で編集できない）。
@@ -270,7 +271,7 @@ test('referenced key: composition controls are disabled with the native reason w
   ).toHaveCount(0);
   // 項目編集側の迂回路も同じ根拠で塞がっている: 関係使用中のPKの主キーチェックと、
   // キーに含まれる項目の削除（原典S3858）はできない。無効でモデルも変わらない。
-  await page.locator('.table-editor .field-definition').first().locator('summary').click();
+  await fieldEditorSummaries(page).first().click();
   const pkFieldCheckbox = page
     .locator('.table-editor .field-definition')
     .first()
@@ -358,7 +359,7 @@ test('saving holds new key edits until the response arrives, and edits survive a
   await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
   await page.getByLabel('追加するキーの種類', { exact: true }).selectOption('XK');
   await page.getByRole('button', { name: 'キーを追加', exact: true }).click();

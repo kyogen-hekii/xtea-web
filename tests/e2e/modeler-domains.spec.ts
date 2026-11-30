@@ -1,4 +1,5 @@
 import { expect, test, type Page } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 async function open(page: Page) {
@@ -180,12 +181,7 @@ test('field-created domain previews final FK assignment and blocks invalid relat
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   await page.getByRole('button', { name: 'Fit View' }).click();
   await page.locator('.react-flow__node[data-id="A"]').click();
-  await page
-    .locator('.field-definition')
-    .filter({ has: page.locator('summary', { hasText: 'X' }) })
-    .first()
-    .locator('summary')
-    .click();
+  await fieldEditorSummaries(page, 'X').click();
   await page.getByRole('button', { name: '項目からデータタイプを作成' }).first().click();
   await page.getByLabel('データタイプの型').fill('Number');
   await page.getByLabel('データタイプの桁').fill('9');
@@ -223,12 +219,7 @@ test('field-origin creation on FAMILY extra key previews selected field, confirm
   const projectId = /#\/projects\/([^/]+)/.exec(page.url())![1]!;
   await page.getByRole('button', { name: 'Fit View' }).click();
   await page.locator('.react-flow__node[data-id="B"]').click();
-  await page
-    .locator('.field-definition')
-    .filter({ has: page.locator('summary', { hasText: 'Z' }) })
-    .first()
-    .locator('summary')
-    .click();
+  await fieldEditorSummaries(page, 'Z').click();
   await page.getByRole('button', { name: '項目からデータタイプを作成' }).last().click();
   await page.getByLabel('データタイプのSQL表現').fill('NUMERIC(9)');
   await page.getByLabel('データタイプの型').fill('Number');

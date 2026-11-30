@@ -1,4 +1,5 @@
 import { expect, test } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles, reloadSettled, settled } from './support/settle';
 
 /**
@@ -7,7 +8,7 @@ import { chooseFiles, reloadSettled, settled } from './support/settle';
  * sleepやforceは使わない。
  */
 const summaryNames = (page: import('@playwright/test').Page) =>
-  page.locator('.table-editor .field-definition > summary > strong');
+  fieldEditorSummaries(page).locator(':scope > strong');
 
 const orderButton = (
   page: import('@playwright/test').Page,
@@ -38,9 +39,9 @@ test('new model: moves fields up/down with boundary states and persists the orde
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.table-editor .field-definition').nth(1).locator('summary').click();
+  await fieldEditorSummaries(page).nth(1).click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
-  await page.locator('.table-editor .field-definition').nth(2).locator('summary').click();
+  await fieldEditorSummaries(page).nth(2).click();
   await page.getByLabel('FIELD_3 の項目名', { exact: true }).fill('購入日');
 
   await expect(summaryNames(page)).toHaveText(['識別子', '品名', '購入日']);
@@ -266,7 +267,7 @@ test('runnable definition: reordering fields after apply keeps stored values and
   await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.field-definition').last().locator('summary').click();
+  await fieldEditorSummaries(page).last().click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
   await page.getByRole('link', { name: '画面・ルールを設計', exact: true }).click();
   await page.getByRole('button', { name: '一覧を作る', exact: true }).click();
@@ -328,7 +329,7 @@ test('saving holds new moves until the response arrives; later moves survive a s
   await page.getByRole('button', { name: 'テーブルを追加', exact: true }).click();
   await page.getByLabel('テーブル名', { exact: true }).fill('備品');
   await page.getByRole('button', { name: '項目を追加', exact: true }).click();
-  await page.locator('.field-definition').last().locator('summary').click();
+  await fieldEditorSummaries(page).last().click();
   await page.getByLabel('FIELD_2 の項目名', { exact: true }).fill('品名');
   await orderButton(page, 'FIELD_2', 'up').click();
   await expect(summaryNames(page)).toHaveText(['品名', '識別子']);

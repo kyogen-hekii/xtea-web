@@ -1,4 +1,5 @@
 import { expect, test } from './support/owner-test';
+import { fieldEditorSummaries } from './support/modeler-fields';
 import { chooseFiles } from './support/settle';
 
 async function query(page: import('@playwright/test').Page, value: string) {
@@ -140,10 +141,10 @@ test('table/field results navigate by ID across duplicate names, reorder and del
   await page.getByRole('button', { name: 'テーブルを追加' }).click();
   await page.getByLabel('テーブル名').fill('同名 検索');
   await page.getByRole('button', { name: '項目を追加' }).click();
-  await page.locator('.field-definition').last().locator('summary').click();
+  await fieldEditorSummaries(page).last().click();
   await page.getByLabel('FIELD_2 の項目名').fill('検索して移動');
   await page.getByRole('button', { name: '項目を追加' }).click();
-  await page.locator('.field-definition').last().locator('summary').click();
+  await fieldEditorSummaries(page).last().click();
   await page.getByLabel('FIELD_3 の項目名').fill('検索して移動');
   await query(page, '検索して移動');
   await expect(page.getByRole('status').filter({ hasText: '2 件の一致' })).toBeVisible();

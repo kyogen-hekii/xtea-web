@@ -1,4 +1,5 @@
 import { expect, test } from './support/owner-test';
+import { fieldEditorSummary } from './support/modeler-fields';
 import { chooseFiles, reloadSettled } from './support/settle';
 import {
   importedReferenceEditorFixture,
@@ -143,9 +144,9 @@ test('copied fields keep independent required constraints and safe field replace
   await page.getByRole('button', { name: 'Base' }).click();
   await page.getByRole('button', { name: 'テーブルをコピー' }).click();
   const optional = page
-    .locator('.field-definition')
-    .filter({ has: page.locator('summary strong', { hasText: 'Optional' }) });
-  await optional.locator('summary').click();
+    .locator('.table-editor .field-definition')
+    .filter({ has: page.locator(':scope > summary > strong', { hasText: /^Optional$/ }) });
+  await fieldEditorSummary(optional).click();
   await optional.locator('label.check-label').filter({ hasText: '必須' }).locator('input').check();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('設計を保存しました');
@@ -153,7 +154,7 @@ test('copied fields keep independent required constraints and safe field replace
   const first = await (await page.request.get(`/api/projects/${project}/application`)).json();
   expect(first.definition.documents[0].tables[0].fields[0].nullable).toBe(true);
   expect(first.definition.documents[0].tables[1].fields[0].nullable).toBe(false);
-  if ((await optional.getAttribute('open')) === null) await optional.locator('summary').click();
+  if ((await optional.getAttribute('open')) === null) await fieldEditorSummary(optional).click();
   await optional.getByRole('button', { name: '項目を削除' }).click();
   await page.getByRole('button', { name: '項目を追加' }).click();
   await page.getByRole('button', { name: '設計を保存', exact: true }).click();
