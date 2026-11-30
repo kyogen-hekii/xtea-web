@@ -249,6 +249,9 @@ export function applicationFromLegacy(
             rawFieldNodes,
             document.kind === 'design' ? 'SortKey' : 'Order',
           );
+          const keyIdCounts = new Map<string, number>();
+          for (const key of table.keys)
+            if (key.id) keyIdCounts.set(key.id, (keyIdCounts.get(key.id) ?? 0) + 1);
           return {
             id: table.id || `native:${node.id}`,
             sourceNodeId: node.id,
@@ -348,6 +351,9 @@ export function applicationFromLegacy(
                   : key.id !== undefined
                     ? { id: key.id }
                     : {}),
+                ...(document.kind === 'design' && (!key.id || keyIdCounts.get(key.id)! > 1)
+                  ? { sourceNodeId: keyNode.id }
+                  : {}),
                 ...(key.sortKey !== undefined ? { sortKey: key.sortKey } : {}),
                 ...(components && hasComponentMetadata ? { components } : {}),
                 ...(Object.keys(unknownKeyAttributes).length

@@ -11,7 +11,9 @@ import {
   paddingEdits,
   parseIOStyle,
   rebaseRange,
+  subtractTextRanges,
   type IOStyle,
+  type TextRange,
   type SelectionBox,
   type TextEdit,
 } from './io-canvas-text';
@@ -318,6 +320,155 @@ export function formatCanvas(
     ),
   ]);
 }
+export type ReportBlock = { rows: string[]; styles: (IOStyle & { row: number })[] };
+
+function reportContext(doc: ModelDocument, index: number, id: string) {
+  const item = getCanvas(doc, index, id);
+  if (item.kind !== 'IOSpool') throw new Error('帳票でのみ使用できます');
+  const text = canvasText(item);
+  const styles = canvasStyles(doc, id);
+  if (text.length > maxCanvasText || styles.length > maxCanvasStyles)
+    throw new Error('キャンバスの文字数または書式数が上限を超えています');
+  const formats = styles.map((entry) => {
+    const style = parseIOStyle(entry.attributes.Value ?? '', text.length);
+    if (!style) throw new Error('未対応の書式があります。先に書式一覧を確認してください');
+    return { entry, style };
+  });
+  return { item, text, formats, size: sizeOf(item) };
+}
+
+export function clearReportBox(doc: ModelDocument, index: number, id: string, box: SelectionBox) {
+  const { text, formats, size } = reportContext(doc, index, id);
+  const masks = boxRanges(text, size, box);
+  const changes = new Map<string, Style[]>();
+  let count = formats.length;
+  for (const { entry, style } of formats) {
+    const pieces = subtractTextRanges(style, masks);
+    if (pieces.length === 1 && pieces[0]!.start === style.start && pieces[0]!.end === style.end)
+      continue;
+    if (pieces.length !== 1 && nativeDefinitionHasUnmanagedMetadata(doc, entry))
+      throw new Error('追加のXML情報を持つ書式は自動で分割・削除できません');
+    count += pieces.length - 1;
+    if (count > maxCanvasStyles) throw new Error('書式数が上限を超えています');
+    changes.set(
+      entry.id,
+      pieces.map((range, i) => {
+        const attributes = { Value: encodeIOStyle({ ...style, ...range }) };
+        return i === 0 ? { ...entry, attributes } : newNativeDefinition(entry.kind, id, attributes);
+      }),
+    );
+  }
+  return changes.size
+    ? persist(
+        doc,
+        entries(doc).flatMap((entry) => changes.get(entry.id) ?? [entry]),
+      )
+    : doc;
+}
+
+/** Clipboard ranges are UTF-16 offsets relative to each row, in source precedence order. */
+export function copyReportBox(
+  doc: ModelDocument,
+  index: number,
+  id: string,
+  box: SelectionBox,
+): ReportBlock {
+  const { text, formats, size } = reportContext(doc, index, id);
+  boxRanges(text, size, box); // Validate even when the selected cells are implicit spaces.
+  const lines = text.split('\n');
+  const rows: string[] = [];
+  const ranges: (TextRange & { row: number })[] = [];
+  let offset = 0;
+  for (let i = 0; i < box.row - 1; i++) offset += (lines[i]?.length ?? 0) + 1;
+  for (let row = 0; row < box.height; row++) {
+    const line = lines[box.row - 1 + row] ?? '';
+    const cells = [...line];
+    const slice = cells.slice(box.column - 1, box.column - 1 + box.width);
+    const value = slice.join('');
+    if (value.includes('\t') || value.includes('\r'))
+      throw new Error('タブまたはCRを含む矩形はコピーできません');
+    const start = offset + cells.slice(0, box.column - 1).join('').length;
+    rows.push(value + ' '.repeat(box.width - slice.length));
+    if (value) ranges.push({ start, end: start + value.length, row });
+    offset += line.length + 1;
+  }
+  const styles: ReportBlock['styles'] = [];
+  for (const { entry, style } of formats) {
+    const pieces = ranges.filter(({ start, end }) => style.start < end && style.end > start);
+    if (pieces.length && nativeDefinitionHasUnmanagedMetadata(doc, entry))
+      throw new Error('追加のXML情報を持つ書式はコピーできません');
+    for (const { start, end, row } of pieces) {
+      if (styles.length >= maxCanvasStyles) throw new Error('書式数が上限を超えています');
+      styles.push({
+        ...style,
+        row,
+        start: Math.max(0, style.start - start),
+        end: Math.min(end, style.end) - start,
+      });
+    }
+  }
+  return { rows, styles };
+}
+
+export function pasteReportBox(
+  doc: ModelDocument,
+  index: number,
+  id: string,
+  origin: Pick<SelectionBox, 'row' | 'column'>,
+  block: ReportBlock,
+) {
+  const { item, text, size } = reportContext(doc, index, id);
+  const width = [...(block.rows[0] ?? '')].length;
+  const box = { ...origin, width, height: block.rows.length };
+  if (block.rows.some((row) => /[\t\r\n]/.test(row) || [...row].length !== width))
+    throw new Error('矩形の各行はタブ・改行を含まない同じ幅にしてください');
+  // Padding first makes each destination row addressable without moving other cells.
+  const padded = changeText(doc, item, paddingEdits(text, size, box));
+  const paddedItem = getCanvas(padded, index, id);
+  const next = changeText(
+    padded,
+    paddedItem,
+    boxRanges(canvasText(paddedItem), size, box).map((range, i) => ({
+      ...range,
+      text: block.rows[i]!,
+    })),
+  );
+  const ranges = boxRanges(canvasText(getCanvas(next, index, id)), size, box);
+  if (canvasStyles(next, id).length + block.styles.length > maxCanvasStyles)
+    throw new Error('書式数が上限を超えています');
+  return block.styles.length
+    ? persist(next, [
+        ...entries(next),
+        ...block.styles.map((style) => {
+          const range = ranges[style.row];
+          if (
+            !range ||
+            style.end > range.end - range.start ||
+            !parseIOStyle(encodeIOStyle(style), range.end - range.start)
+          )
+            throw new Error('クリップボードの書式が無効です');
+          return newNativeDefinition('IOSpoolStyle', id, {
+            Value: encodeIOStyle({
+              ...style,
+              start: range.start + style.start,
+              end: range.start + style.end,
+            }),
+          });
+        }),
+      ])
+    : next;
+}
+
+export function cutReportBox(doc: ModelDocument, index: number, id: string, box: SelectionBox) {
+  const block = copyReportBox(doc, index, id, box);
+  const { item, size, text } = reportContext(doc, index, id);
+  const edits = boxRanges(text, size, box).map((range) => ({
+    ...range,
+    text: ' '.repeat(Array.from(text.slice(range.start, range.end)).length),
+  }));
+  return { block, document: changeText(doc, item, edits) };
+}
+
 export function removeCanvasStyle(
   doc: ModelDocument,
   index: number,

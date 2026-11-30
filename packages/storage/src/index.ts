@@ -96,6 +96,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -1549,6 +1550,107 @@ export class ProjectStore {
     return this.withApplication(id, (db, initial) =>
       saveApplication(db, initial, revision, definition),
     );
+  }
+  saveDesignAs(id: string, revision: number, name: string, document: ModelDocument) {
+    if (document.kind !== 'design') throw new StorageError('設計モデルのみ別名保存できます。', 422);
+    // Read the revision and portable content together. Never save or apply the source draft.
+    const { baseline, assets } = this.withApplication(
+      id,
+      (db, initial) => {
+        db.exec('BEGIN');
+        try {
+          const current = applicationState(db, initial);
+          if (current.revision !== revision)
+            throw new StorageError(
+              '別の画面で設計が変更されています。最新版を確認してください。',
+              409,
+            );
+          const original = current.definition.documents.find((item) => item.id === document.id);
+          if (original && original.kind !== 'design')
+            throw new StorageError('設計モデルのみ別名保存できます。', 422);
+          if (
+            original &&
+            (original.sourceTree !== document.sourceTree ||
+              original.sourceHash !== document.sourceHash)
+          )
+            throw new StorageError(
+              '取込元の定義が変わっています。別の設計モデルとして取り込んでください。',
+              422,
+            );
+          return { baseline: original, assets: readAssets(db).assets };
+        } finally {
+          // The asset reader can migrate a pre-portable schema on read; don't commit it here.
+          db.exec('ROLLBACK');
+        }
+      },
+      false,
+      false,
+    );
+    // Keep the matching original design archive (and its encoding), never a paired runtime source.
+    const original =
+      this.get(id).template === 'legacy'
+        ? this.legacy(id).documents.find(
+            (item) =>
+              item.kind === 'design' &&
+              item.id === document.id &&
+              item.sha256 === document.sourceHash,
+          )
+        : undefined;
+    const source = original && {
+      bytes: this.legacySource(id, original.id).bytes,
+      tree: readFileSync(join(this.directory(id), 'sources', original.id + '.json')),
+    };
+    const values = projectInputSchema.parse({ name });
+    const project = projectSchema.parse({
+      ...values,
+      ...(source ? { template: 'legacy' } : {}),
+      id: randomUUID(),
+      formatVersion: 1,
+      createdAt: new Date().toISOString(),
+    });
+    const initial: ApplicationDefinition = {
+      formatVersion: 2,
+      documents: baseline ? [baseline] : [],
+      mappings: [],
+    };
+    try {
+      return this.publish(project, (directory) => {
+        if (source && original) {
+          mkdirSync(join(directory, 'sources'));
+          const prefix = join(directory, 'sources', original.id);
+          writeFileSync(prefix + '.xead', source.bytes, { flag: 'wx' });
+          writeFileSync(prefix + '.json', source.tree, { flag: 'wx' });
+          const bundle: LegacyBundle = {
+            formatVersion: 1,
+            documents: [original],
+            mappingCandidates: [],
+          };
+          writeFileSync(join(directory, 'legacy.json'), JSON.stringify(bundle, null, 2) + '\n', {
+            flag: 'wx',
+          });
+        }
+        const db = this.openProjectDatabase(project.id, join(directory, 'data.sqlite3'));
+        try {
+          if (assets.length) migrateAssets(db);
+          saveApplication(
+            db,
+            initial,
+            0,
+            { ...initial, documents: [document] },
+            assets.length ? () => replaceAssets(db, 0, assets, true) : undefined,
+          );
+        } finally {
+          db.close();
+        }
+      });
+    } catch (error) {
+      try {
+        rmSync(join(this.root, '.creating-' + project.id), { recursive: true, force: true });
+      } catch {
+        /* A failed staging directory is never published. */
+      }
+      throw error;
+    }
   }
   consoleDatabases(id: string) {
     return this.withApplication(id, (db) => consoleDatabases(db), false, false);

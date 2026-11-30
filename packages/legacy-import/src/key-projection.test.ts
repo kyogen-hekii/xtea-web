@@ -10,6 +10,10 @@ import {
   addKeyComponent,
   toggleKeyComponentDirection,
   setPrimaryKeyFields,
+  editScanText,
+  scanBookmarkOwners,
+  scanHits,
+  resolveModelerScanHit,
 } from '@xtea/model';
 
 const file = (text: string, name = 'test.xeaf') => ({
@@ -206,7 +210,7 @@ test('duplicate table ids keep each table key projection separate and physical o
   });
 });
 
-test('design keys without identity attributes keep the old key shape', () => {
+test('design keys without identity attributes keep native identity separate from provenance', () => {
   const { definition } = importOf(
     file(
       `<?xml version="1.0"?><System Name="最小の設計">
@@ -221,7 +225,51 @@ test('design keys without identity attributes keep the old key shape', () => {
   );
   const table = definition.documents[0]!.tables[0]!;
   // ID/SortKey/AscDescが無い設計ファイルでは、失われた属性を補ってメタデータを作らない。
-  expect(table.keys).toEqual([{ type: 'PK', fields: ['1'] }]);
+  expect(table.keys).toEqual([{ type: 'PK', fields: ['1'], sourceNodeId: expect.any(String) }]);
+  expect(exportNativeDefinitionsXml(definition.documents[0]!)).toContain('<TableKey Type="PK">');
+});
+
+test('source identities follow ID-less keys, duplicate keys, and repeated subsystem instances after reorder', () => {
+  const { definition } = importOf(
+    file(
+      `<System Name="Repeated">
+    <Subsystem ID="1" Name="Design"><SubsystemTable TableID="2" Instance="first"/><SubsystemTable TableID="2" Instance="second"/></Subsystem>
+    <Table ID="2" Name="Table" SubsystemID="1"><TableField ID="3" Name="Code"/>
+      <TableKey Type="PK" Hint="id-less"><TableKeyField FieldID="3"/></TableKey>
+      <TableKey ID="4" Type="SK" Hint="first"><Extra>one</Extra><TableKeyField FieldID="3"/></TableKey>
+      <TableKey ID="4" Type="XK" Hint="second"><Extra>two</Extra><TableKeyField FieldID="3"/></TableKey>
+    </Table></System>`,
+      'repeat.xead',
+    ),
+  );
+  const doc = definition.documents[0]!;
+  const before = scanBookmarkOwners(doc).filter(({ collection }) => collection === 'keys');
+  expect(before).toHaveLength(3);
+  expect(new Set(before.map(({ ids }) => ids[1])).size).toBe(3);
+  const hit = scanHits(doc, 'second', true, ['SubsystemTable'])[0]!;
+  expect(hit.address.ids[1]).toMatch(/^source:/);
+  doc.diagrams[0]!.nodes.reverse();
+  doc.tables[0]!.keys.reverse();
+  expect(resolveModelerScanHit(doc, 'second', hit, true)).toBe(true);
+  expect(scanBookmarkOwners(doc).filter(({ collection }) => collection === 'keys')).toEqual(
+    [...before].reverse(),
+  );
+  const next = editScanText(doc, hit.address, 'renamed')!;
+  expect(next.diagrams[0]!.nodes.map(({ instance }) => instance)).toEqual(['renamed', 'first']);
+  expect(next.sourceTree).toBe(doc.sourceTree);
+  const xml = exportNativeDefinitionsXml(next);
+  expect(xml).toMatch(/<TableKey[^>]+Hint="second"[^>]*>\s*<Extra>two<\/Extra>/);
+  expect(xml).toMatch(/<TableKey[^>]+Hint="first"[^>]*>\s*<Extra>one<\/Extra>/);
+  expect(xml).toContain('Instance="renamed"');
+  const removed = {
+    ...next,
+    diagrams: next.diagrams.map((diagram) => ({ ...diagram, nodes: diagram.nodes.slice(1) })),
+  };
+  expect(
+    scanBookmarkOwners(removed).some(
+      ({ collection, ids }) => collection === 'diagramNodes' && ids[1] === hit.address.ids[1],
+    ),
+  ).toBe(false);
 });
 
 test('unresolvable source key/component pairing is reported explicitly, never silently emptied', () => {

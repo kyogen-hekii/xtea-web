@@ -433,6 +433,15 @@ export function ModelerWholeScan({
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          disabled={busy || !active || !usable(active)}
+          onClick={() => {
+            if (active) open(active);
+          }}
+        >
+          選択ノードを開く
+        </button>
         <div className="bookmark-slots">
           {Array.from({ length: 9 }, (_, i) => i + 1).map((slot) => (
             <div className="bookmark-slot" key={slot}>
@@ -483,6 +492,34 @@ export function ModelerWholeScan({
               `${target.address.collection} / ${target.address.ids.join('/') || 'System'}`}
             {activeEntry(target.address) && ` / ${target.address.attribute}`}
           </h4>
+          {entries.some((entry) => ownerKey(entry.address) === ownerKey(target.address)) && (
+            <label>
+              編集する属性{' '}
+              <select
+                value={addressKey(target.address)}
+                disabled={busy}
+                onChange={(event) => {
+                  const field = entries.find(
+                    ({ address }) =>
+                      addressKey(address) === event.target.value &&
+                      ownerKey(address) === ownerKey(target.address),
+                  );
+                  if (field) {
+                    setTarget({ address: field.address });
+                    setNotice('');
+                  }
+                }}
+              >
+                {entries
+                  .filter(({ address }) => ownerKey(address) === ownerKey(target.address))
+                  .map(({ address }) => (
+                    <option key={addressKey(address)} value={addressKey(address)}>
+                      {address.attribute}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {entries.some((entry) => addressKey(entry.address) === addressKey(target.address)) ? (
             <textarea
               data-whole-scan-editor

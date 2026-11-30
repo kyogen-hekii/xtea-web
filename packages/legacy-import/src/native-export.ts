@@ -566,11 +566,26 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
     });
     reconcile(node, new Set(oldFields.map((child) => child.id)), fields);
     const oldKeys = node.children.filter((child) => child.name === 'TableKey');
+    const templateKeys = !source && template?.children.filter((child) => child.name === 'TableKey');
+    const keySource = (id: string) =>
+      templateKeys ? oldKeys[templateKeys.findIndex((child) => child.id === id)]?.id : id;
     const taken = new Set<string>();
+    const anchored = new Set(
+      table.keys.flatMap((key) => (key.sourceNodeId ? [keySource(key.sourceNodeId)] : [])),
+    );
     const keys = table.keys.map((key, index): XmlNode => {
-      // Keys have table-local IDs. A fresh ID cannot inherit a removed key's
-      // position, source identity, unknown attributes or descendants.
-      const match = oldKeys.find((child) => !taken.has(child.id) && child.attributes.ID === key.id);
+      // Ambiguous native business IDs must not move retained children between keys.
+      const available = oldKeys.filter((child) => !taken.has(child.id));
+      const candidates = available.filter((child) =>
+        key.sourceNodeId
+          ? child.id === keySource(key.sourceNodeId)
+          : !anchored.has(child.id) && child.attributes.ID === key.id,
+      );
+      if ((key.sourceNodeId && candidates.length !== 1) || candidates.length > 1)
+        throw new Error(
+          'Missing or ambiguous TableKey source; reopen the original design to recover key identities',
+        );
+      const match = candidates[0];
       if (match) taken.add(match.id);
       const child: XmlNode = match ?? {
         id: `${node.id}:key:${index}`,
@@ -582,6 +597,7 @@ function overlayTables(document: ModelDocument, root: XmlNode, templates: Map<st
       };
       child.attributes = { ...child.attributes, ...key.attributes, Type: key.type };
       if (key.id !== undefined) child.attributes.ID = key.id;
+      else delete child.attributes.ID;
       if (key.sortKey !== undefined) child.attributes.SortKey = key.sortKey;
       else delete child.attributes.SortKey;
       const oldParts = child.children.filter((part) => part.name === 'TableKeyField');

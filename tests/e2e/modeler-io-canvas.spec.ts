@@ -115,3 +115,43 @@ test('imported report: rectangular style, border, order and xead download/reimpo
     '0010 Total',
   );
 });
+
+test('drag selects a report rectangle; cut, paste and clear affect only its cells', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '旧X-TEAを取り込む' }).click();
+  await chooseFiles(page.getByLabel('取り込む定義ファイル'), {
+    name: 'drag-report.xead',
+    mimeType: 'application/xml',
+    buffer: Buffer.from(report),
+  });
+  await page.getByLabel('プロジェクト名 必須').fill('Rectangle tools');
+  await page.getByRole('button', { name: '取り込む', exact: true }).click();
+  await openFunction(page);
+  await page.getByLabel('キャンバスを選択').selectOption({ index: 1 });
+  const preview = page.getByRole('region', { name: 'キャンバス プレビュー' });
+  await preview.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await preview.locator('.io-canvas-metric').boundingBox())!;
+  await page.mouse.move(x + 1.5 * width, y + 1.5 * height);
+  await page.mouse.down();
+  await page.mouse.move(x + 0.5 * width, y + 0.5 * height);
+  await page.mouse.up();
+  await expect(page.getByLabel('選択幅')).toHaveValue('2');
+  await expect(page.getByLabel('選択高')).toHaveValue('2');
+  await page.getByRole('button', { name: '文字色を適用', exact: true }).click();
+  await page.getByRole('button', { name: '矩形を切り取り' }).click();
+  await expect(page.getByLabel('キャンバス テキスト')).toHaveValue('  \n  ');
+  await page.getByLabel('開始列').fill('3');
+  await page.getByRole('button', { name: '矩形を貼り付け' }).click();
+  await expect(page.getByLabel('キャンバス テキスト')).toHaveValue('  AB\n  CD');
+  await expect(preview.getByText('AB', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await page.getByLabel('開始列').fill('4');
+  await page.getByLabel('選択幅').fill('1');
+  await page.getByRole('button', { name: '選択範囲の書式をクリア' }).click();
+  await expect(preview.getByText('A', { exact: true })).toHaveCSS('color', 'rgb(0, 0, 255)');
+  await expect(page.getByLabel('キャンバス テキスト')).toHaveValue('  AB\n  CD');
+  await page.getByRole('button', { name: '閉じる', exact: true }).click();
+  await page.getByRole('button', { name: '設計を保存', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '設計を保存しました' })).toBeVisible();
+});

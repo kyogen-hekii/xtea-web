@@ -402,7 +402,7 @@ export function previewModelerMerge(
         }));
         keys = integrate(keys, oldKey, {
           ...oldKey,
-          ...key,
+          ...withoutSource(key),
           fields,
           id: oldKey?.id ?? allocateKey(),
           ...(components ? { components } : {}),

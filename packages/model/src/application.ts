@@ -138,6 +138,8 @@ export const modelKeySchema = z
     type: z.string().max(32),
     fields: z.array(id),
     id: id.optional(),
+    /** Source identity for native keys with missing or repeated business IDs. */
+    sourceNodeId: z.string().min(1).max(256).optional(),
     sortKey: z.string().max(64).optional(),
     components: z.array(modelKeyComponentSchema).optional(),
     attributes: attributes.optional(),

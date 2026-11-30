@@ -1,7 +1,8 @@
 import { modelDocumentSchema, type ModelDocument } from './application';
 import { caseInsensitiveSpans, type SearchSpan } from './modeler-search';
 import { maintenanceLogsOf } from './model-maintenance';
-import { systemContentOf } from './system-content';
+import { encodeLegacyEol, systemContentOf } from './system-content';
+import { saveSubsystem } from './modeler-subsystems';
 import {
   nativeDefinitionsOf,
   nativeDefinitionScanAttributes,
@@ -41,7 +42,7 @@ export const nativeScanAttributes: Record<string, readonly string[]> = {
   Task: ['SortKey', 'Name', 'Event', 'Descriptions'],
   TaskAction: ['ExecuteIf', 'Label', 'Descriptions'],
   TaskFunctionIO: ['Operations'],
-  Subsystem: ['Name', 'Descriptions', 'DatamodelDescriptions'],
+  Subsystem: ['Name', 'Descriptions', 'DatamodelDescriptions', 'DatamodelDescription'],
   SubsystemTable: ['Instance'],
   Table: ['Name', 'SortKey', 'Alias', 'SynchFile', 'Descriptions'],
   TableField: ['Name', 'Alias', 'Descriptions', 'Default'],
@@ -66,6 +67,25 @@ export const modelerScanScopes = [
 ] as const;
 
 type Node = Record<string, unknown>;
+const keyId = (item: ModelDocument['tables'][number]['keys'][number]) =>
+  item.sourceNodeId ? `source:${item.sourceNodeId}` : item.id;
+const instanceId = (item: ModelDocument['diagrams'][number]['nodes'][number]) =>
+  item.sourceNodeId ? `source:${item.sourceNodeId}` : item.table;
+// Bookmark identity is independent of duplicate/missing business IDs and array order.
+const addressedKeys = (items: ModelDocument['tables'][number]['keys']) =>
+  unique(
+    items.flatMap((item) => {
+      const id = keyId(item);
+      return id ? [{ id, item }] : [];
+    }),
+  );
+const addressedInstances = (items: ModelDocument['diagrams'][number]['nodes']) =>
+  unique(items.map((item) => ({ id: instanceId(item), item })));
+const nativeSubsystem = (document: ModelDocument, group: ModelDocument['groups'][number]) =>
+  document.kind === 'design' &&
+  (!!group.attributes ||
+    !!group.sourceNodeId ||
+    document.diagrams.some((diagram) => diagram.id === group.id));
 const key = (address: ScanAddress) => JSON.stringify(address);
 function unique<T extends { id: string }>(values: readonly T[]): T[] {
   const counts = new Map<string, number>();
@@ -87,13 +107,11 @@ export function scanBookmarkOwners(document: ModelDocument): ScanAddress[] {
   } catch {
     /* Invalid old provenance has no safe address. */
   }
-  // Native keys need their own stable ID. Web-created PKs have one; legacy or
-  // runtime keys without an ID cannot safely follow reorders or deletions.
+  for (const diagram of unique(document.diagrams))
+    put({ collection: 'diagrams', ids: [diagram.id], attribute: '', native: 'Subsystem' });
   for (const table of unique(document.tables)) {
-    for (const key of unique(
-      table.keys.filter((item): item is typeof item & { id: string } => !!item.id),
-    ))
-      put({ collection: 'keys', ids: [table.id, key.id], attribute: '', native: 'TableKey' });
+    for (const { id } of addressedKeys(table.keys))
+      put({ collection: 'keys', ids: [table.id, id], attribute: '', native: 'TableKey' });
     for (const reference of unique(table.references))
       put({
         collection: 'references',
@@ -121,8 +139,9 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
     native: string,
   ) => {
     for (const [attribute, source] of Object.entries(fields)) {
+      const attrs = node.attributes as Record<string, string> | undefined;
       const text = source.startsWith('@')
-        ? (node.attributes as Record<string, string> | undefined)?.[source.slice(1)]
+        ? (attrs?.[source.slice(1)] ?? (collection === 'nativeDefinitions' ? '' : undefined))
         : node[source];
       if (typeof text === 'string')
         entries.push({
@@ -296,40 +315,59 @@ export function scanEntries(document: ModelDocument): ScanEntry[] {
       'WebScript',
     );
   for (const diagram of unique(document.diagrams)) {
-    add(
-      'diagrams',
-      [diagram.id],
-      `Subsystem ${diagram.name} (${diagram.id})`,
-      diagram,
-      {
-        name: 'name',
-        description: '@Descriptions',
-        datamodelDescriptions: '@DatamodelDescriptions',
-      },
-      'Subsystem',
-    );
-    // Diagram instances are addressed by table ID only when unique within their diagram.
-    const counts = new Map<string, number>();
-    for (const node of diagram.nodes) counts.set(node.table, (counts.get(node.table) ?? 0) + 1);
-    for (const node of diagram.nodes.filter((n) => counts.get(n.table) === 1))
+    if (
+      !document.groups.some((group) => group.id === diagram.id && nativeSubsystem(document, group))
+    )
+      add(
+        'diagrams',
+        [diagram.id],
+        `Subsystem ${diagram.name} (${diagram.id})`,
+        diagram,
+        {
+          name: 'name',
+          description: '@Descriptions',
+          datamodelDescription: '@DatamodelDescription',
+          datamodelDescriptions: '@DatamodelDescriptions',
+        },
+        'Subsystem',
+      );
+    for (const { id, item: node } of addressedInstances(diagram.nodes))
       add(
         'diagramNodes',
-        [diagram.id, node.table],
-        `SubsystemTable ${diagram.id}/${node.table}`,
+        [diagram.id, id],
+        `SubsystemTable ${diagram.id}/${node.table} (${node.instance || id})`,
         node,
         { instance: 'instance' },
         'SubsystemTable',
       );
   }
-  for (const group of unique(document.groups))
+  for (const group of unique(document.groups)) {
+    const native = nativeSubsystem(document, group);
+    const diagram = document.diagrams.find((item) => item.id === group.id);
     add(
       'groups',
       [group.id],
-      `Subsystem ${group.name} (${group.id})`,
-      group,
-      { name: 'name' },
-      'WebGroup',
+      `${native ? 'Subsystem' : 'WebGroup'} ${group.name} (${group.id})`,
+      native
+        ? {
+            description: '',
+            sortKey: '',
+            ...group,
+            attributes: { ...diagram?.attributes, ...group.attributes },
+          }
+        : group,
+      native
+        ? {
+            name: 'name',
+            description: 'description',
+            sortKey: 'sortKey',
+            datamodelDescription: '@DatamodelDescription',
+            datamodelDescriptions: '@DatamodelDescriptions',
+          }
+        : { name: 'name' },
+      native ? 'Subsystem' : 'WebGroup',
     );
+  }
   try {
     for (const entry of nativeDefinitionsOf(document).entries) {
       const attributes: Record<string, string | undefined> = entry.attributes;
@@ -443,19 +481,11 @@ function nodeFor(document: ModelDocument, address: ScanAddress): Node | undefine
     case 'diagrams':
       return diagram as Node | undefined;
     case 'diagramNodes':
-      return diagram?.nodes.filter((node) => node.table === b).length === 1
-        ? (diagram.nodes.find((node) => node.table === b) as Node)
-        : undefined;
+      return diagram && (one(addressedInstances(diagram.nodes), b)?.item as Node | undefined);
     case 'groups':
       return one(document.groups, a) as Node | undefined;
     case 'keys':
-      return (
-        table &&
-        (one(
-          table.keys.filter((item): item is typeof item & { id: string } => !!item.id),
-          b,
-        ) as Node | undefined)
-      );
+      return table && (one(addressedKeys(table.keys), b)?.item as Node | undefined);
     case 'references':
       return table && (one(table.references, b) as Node | undefined);
     case 'menus':
@@ -471,6 +501,33 @@ export function editScanText(
   if (!isNativeXmlText(value)) return null;
   const entry = scanEntries(document).find((item) => key(item.address) === key(address));
   if (!entry) return null;
+  if (entry.text === value) return document;
+  if (address.collection === 'groups' && address.native === 'Subsystem') {
+    const group = document.groups.find((item) => item.id === address.ids[0])!;
+    const attr = address.attribute.slice(1);
+    try {
+      const saved = saveSubsystem(
+        document,
+        address.attribute.startsWith('@')
+          ? { ...group, attributes: { ...group.attributes, [attr]: value } }
+          : { ...group, [address.attribute]: value },
+        group.id,
+      );
+      const next = address.attribute.startsWith('@')
+        ? {
+            ...saved,
+            diagrams: saved.diagrams.map((item) =>
+              item.id === group.id
+                ? { ...item, attributes: { ...item.attributes, [attr]: value } }
+                : item,
+            ),
+          }
+        : saved;
+      return modelDocumentSchema.safeParse(next).success ? next : null;
+    } catch {
+      return null;
+    }
+  }
   const next = structuredClone(document);
   if (address.collection === 'nativeDefinitions') {
     const projected = nativeDefinitionsOf(next);
@@ -504,9 +561,18 @@ export function editScanText(
   if (address.attribute.startsWith('@')) {
     const attr = address.attribute.slice(1);
     const attributes = node.attributes as Record<string, string> | undefined;
-    if (!attributes || !(attr in attributes)) return null;
+    if (!attributes) return null;
     attributes[attr] = value;
-  } else node[address.attribute] = value;
+  } else {
+    node[address.attribute] = value;
+    // The design writer distinguishes an omitted native description from an explicit edit.
+    if (
+      address.collection === 'functions' &&
+      address.attribute === 'description' &&
+      next.kind === 'design'
+    )
+      (node.attributes as Record<string, string>).Descriptions = encodeLegacyEol(value);
+  }
   return modelDocumentSchema.safeParse(next).success ? next : null;
 }
 export function previewScanReplacement(

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { newDocument } from './application';
+import { rectangleBetween } from './io-canvas-text';
 import { saveDesignFunction } from './modeler-design-functions';
 import {
   addCanvas,
@@ -7,6 +8,10 @@ import {
   canvasStyles,
   canvasText,
   copyCanvas,
+  copyReportBox,
+  cutReportBox,
+  pasteReportBox,
+  clearReportBox,
   deleteCanvas,
   formatCanvas,
   ioCanvases,
@@ -124,6 +129,62 @@ test('formatting an empty rectangle materializes and colors only its cells', () 
     '2,4,BG,YELLOW',
     '7,9,BG,YELLOW',
   ]);
+});
+
+test('drag normalization and clipboard use columns, not newline-spanning offsets', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = saveCanvas(doc, 0, id, { Size: '8,4' }, 'A😀xy\nB1');
+  const box = rectangleBetween({ row: 2, column: 3 }, { row: 1, column: 2 });
+  expect(box).toEqual({ row: 1, column: 2, width: 2, height: 2 });
+  doc = formatCanvas(doc, 0, id, { ...box, column: 1, width: 4 }, { type: 'UL' });
+  doc = formatCanvas(doc, 0, id, box, { type: 'FG', color: 'RED' });
+  const { block, document: cut } = cutReportBox(doc, 0, id, box);
+  expect(block).toEqual(copyReportBox(doc, 0, id, box));
+  expect(block.rows).toEqual(['😀x', '1 ']);
+  expect(canvasText(ioCanvases(cut, 0)[0]!)).toBe('A  y\nB   ');
+  const next = pasteReportBox(cut, 0, id, { row: 3, column: 3 }, block);
+  expect(canvasText(ioCanvases(next, 0)[0]!)).toBe('A  y\nB   \n  😀x\n  1 ');
+  expect(canvasStyles(next, id).map(({ attributes }) => attributes.Value)).toEqual([
+    '0,1,UL',
+    '3,4,UL',
+    '5,6,UL',
+    '8,9,UL',
+    '12,15,UL',
+    '18,20,UL',
+    '12,15,FG,RED',
+    '18,20,FG,RED',
+  ]);
+  expect(() => pasteReportBox(cut, 0, id, { row: 4, column: 8 }, block)).toThrow('キャンバスの外');
+  expect(canvasText(ioCanvases(cut, 0)[0]!)).toBe('A  y\nB   ');
+});
+
+test('clear-format subtracts just the requested cells while preserving text and precedence', () => {
+  let doc = addCanvas(design(), 0, 'IOSpool');
+  const id = ioCanvases(doc, 0)[0]!.id;
+  doc = saveCanvas(doc, 0, id, {}, 'A😀xy\n1234');
+  const full = { row: 1, column: 1, width: 4, height: 2 };
+  doc = formatCanvas(doc, 0, id, full, { type: 'FG', color: 'BLUE' });
+  doc = formatCanvas(doc, 0, id, full, { type: 'FG', color: 'RED' });
+  const cleared = clearReportBox(doc, 0, id, { ...full, column: 2, width: 2 });
+  expect(canvasText(ioCanvases(cleared, 0)[0]!)).toBe('A😀xy\n1234');
+  expect(canvasStyles(cleared, id).map(({ attributes }) => attributes.Value)).toEqual([
+    '0,1,FG,BLUE',
+    '4,5,FG,BLUE',
+    '6,7,FG,BLUE',
+    '9,10,FG,BLUE',
+    '0,1,FG,RED',
+    '4,5,FG,RED',
+    '6,7,FG,RED',
+    '9,10,FG,RED',
+  ]);
+  expect(clearReportBox(cleared, 0, id, { ...full, column: 2, width: 2 })).toBe(cleared);
+  const unknown = structuredClone(doc);
+  const style = unknown.nativeDefinitions!.entries.find((item) => item.kind === 'IOSpoolStyle')!;
+  style.attributes.Value = '0,1,UNSUPPORTED';
+  expect(() => clearReportBox(unknown, 0, id, full)).toThrow('未対応');
+  expect(() => cutReportBox(unknown, 0, id, full)).toThrow('未対応');
+  expect(style.attributes.Value).toBe('0,1,UNSUPPORTED');
 });
 
 test('field order moves are saved and respect the reserved tail', () => {

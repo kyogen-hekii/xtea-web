@@ -874,6 +874,8 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
         : (/^\/api\/projects\/[^/]+\/content$/.test(c.req.path) && c.req.method === 'PUT') ||
             (c.req.path === '/api/imports' && c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/application$/.test(c.req.path) && c.req.method === 'PUT') ||
+            (/^\/api\/projects\/[^/]+\/application\/save-as$/.test(c.req.path) &&
+              c.req.method === 'POST') ||
             (/^\/api\/projects\/[^/]+\/modeler\/(?:sqlite-(?:preview|compare)|design-output|matrix-export|import-preview)$/.test(
               c.req.path,
             ) &&
@@ -1336,6 +1338,27 @@ function buildApp(store: ProjectStore, allowedOrigins: string[], options: AppOpt
       },
     )
     .get('/api/projects/:id/application', (c) => c.json(store.application(c.req.param('id'))))
+    .post(
+      '/api/projects/:id/application/save-as',
+      jsonBody(
+        projectInputSchema
+          .pick({ name: true })
+          .extend({
+            revision: saveApplicationSchema.shape.revision,
+            document: modelDocumentSchema,
+          })
+          .strict(),
+      ),
+      (c) => {
+        if (c.get('principal').role !== 'owner')
+          throw new StorageError('設計モデルが見つかりません。', 404);
+        const { revision, name, document } = c.req.valid('json');
+        return c.json(
+          { project: store.saveDesignAs(c.req.param('id'), revision, name, document) },
+          201,
+        );
+      },
+    )
     .get(
       '/api/projects/:id/application/export/:documentId',
       zValidator('query', z.object({ encoding: z.literal('utf8').optional() })),

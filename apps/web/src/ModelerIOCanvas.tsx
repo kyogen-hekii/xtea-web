@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import {
   addCanvas,
   boxRanges,
@@ -8,6 +8,11 @@ import {
   canvasStyles,
   canvasText,
   copyCanvas,
+  clearReportBox,
+  copyReportBox,
+  cutReportBox,
+  pasteReportBox,
+  rectangleBetween,
   decodeLegacyEol,
   deleteCanvas,
   deleteCanvasField,
@@ -25,6 +30,8 @@ import {
   removeCanvasStyle,
   saveCanvas,
   saveCanvasField,
+  type CanvasCell,
+  type ReportBlock,
   type CanvasValues,
   type FieldValues,
   type IOCanvas,
@@ -51,6 +58,7 @@ export function ModelerIOCanvas({
 }) {
   const [selected, select] = useState(initialIO ?? '');
   const [error, setError] = useState('');
+  const [block, setBlock] = useState<ReportBlock>();
   let canvases: IOCanvas[];
   try {
     canvases = ioCanvases(document, index);
@@ -133,7 +141,12 @@ export function ModelerIOCanvas({
             </>
           )}
         </div>
-        {current && <CanvasEditor key={current.id} {...{ document, index, current, run }} />}
+        {current && (
+          <CanvasEditor
+            key={current.id}
+            {...{ document, index, current, run, busy, block, setBlock }}
+          />
+        )}
       </fieldset>
       {error && <p role="alert">{error}</p>}
     </section>
@@ -154,11 +167,17 @@ function CanvasEditor({
   index,
   current,
   run,
+  busy,
+  block,
+  setBlock,
 }: {
   document: ModelDocument;
   index: number;
   current: IOCanvas;
   run: Run;
+  busy: boolean;
+  block?: ReportBlock;
+  setBlock: (block: ReportBlock) => void;
 }) {
   const [draft, setDraft] = useState<CanvasValues>({});
   const [image, setImage] = useState<string>();
@@ -175,6 +194,22 @@ function CanvasEditor({
   const unsupportedStyle = styles.some(
     (entry) => !parseIOStyle(entry.attributes.Value ?? '', stored.length),
   );
+  const reportTools = kind === 'IOSpool' && !!size && !busy && !dirty;
+  function clipboard(action: 'copy' | 'cut' | 'paste') {
+    if (!reportTools) return;
+    if (action === 'copy')
+      run(() => {
+        setBlock(copyReportBox(document, index, id, box));
+        return document;
+      });
+    else if (action === 'cut')
+      run(() => {
+        const result = cutReportBox(document, index, id, box);
+        setBlock(result.block);
+        return result.document;
+      });
+    else if (block) run(() => pasteReportBox(document, index, id, box, block));
+  }
   function save() {
     if (run(() => saveCanvas(document, index, id, draft, image))) {
       setDraft({});
@@ -243,6 +278,9 @@ function CanvasEditor({
           {...{ background, size, box, styles }}
           text={stored}
           fontSize={attributes.FontSize}
+          onSelect={reportTools ? setBox : undefined}
+          onClipboard={reportTools ? clipboard : undefined}
+          rectangular={kind === 'IOSpool'}
         />
       ) : (
         <p role="status">プレビュー可能な文字数または書式数を超えています。</p>
@@ -294,6 +332,37 @@ function CanvasEditor({
           >
             下線を付ける
           </button>
+          {kind === 'IOSpool' && (
+            <>
+              <button
+                className="button secondary"
+                onClick={() => clipboard('copy')}
+                disabled={!size}
+              >
+                矩形をコピー
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => clipboard('cut')}
+                disabled={!size}
+              >
+                矩形を切り取り
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => clipboard('paste')}
+                disabled={!size || !block}
+              >
+                矩形を貼り付け
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => run(() => clearReportBox(document, index, id, box))}
+              >
+                選択範囲の書式をクリア
+              </button>
+            </>
+          )}
           <button
             className="button secondary"
             onClick={() => run(() => positionCanvas(document, index, id, box))}
@@ -359,6 +428,9 @@ function Preview({
   fontSize,
   box,
   styles,
+  onSelect,
+  onClipboard,
+  rectangular,
 }: {
   text: string;
   size?: [number, number];
@@ -366,7 +438,21 @@ function Preview({
   fontSize?: string;
   box: SelectionBox;
   styles: Style[];
+  onSelect?: (box: SelectionBox) => void;
+  onClipboard?: (action: 'copy' | 'cut' | 'paste') => void;
+  rectangular: boolean;
 }) {
+  const metric = useRef<HTMLSpanElement>(null);
+  const anchor = useRef<{ pointer: number; cell: CanvasCell } | null>(null);
+  function cell(e: PointerEvent<HTMLPreElement>): CanvasCell | undefined {
+    if (!size || !metric.current) return;
+    const rect = metric.current.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    return {
+      row: Math.min(size[1], Math.max(1, 1 + Math.floor((e.clientY - rect.top) / rect.height))),
+      column: Math.min(size[0], Math.max(1, 1 + Math.floor((e.clientX - rect.left) / rect.width))),
+    };
+  }
   const formats = styles.flatMap(
     (entry) => parseIOStyle(entry.attributes.Value ?? '', text.length) ?? [],
   );
@@ -382,7 +468,7 @@ function Preview({
     ...new Set([
       0,
       text.length,
-      ...[...formats, ...selection].flatMap(({ start, end }) => [
+      ...[...formats, ...(rectangular ? [] : selection)].flatMap(({ start, end }) => [
         start,
         Math.min(end, text.length),
       ]),
@@ -395,19 +481,67 @@ function Preview({
       role="region"
       aria-label="キャンバス プレビュー"
       tabIndex={0}
+      onKeyDown={(e) => {
+        if (!onClipboard || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+        const action = { c: 'copy', x: 'cut', v: 'paste' }[e.key.toLowerCase()] as
+          | 'copy'
+          | 'cut'
+          | 'paste'
+          | undefined;
+        if (action) {
+          e.preventDefault();
+          onClipboard(action);
+        }
+      }}
     >
       <pre
+        className={onSelect ? 'io-canvas-drag' : undefined}
+        onPointerDown={(e) => {
+          if (!onSelect || e.button !== 0 || e.pointerType !== 'mouse') return;
+          const start = cell(e);
+          if (!start) return;
+          e.preventDefault();
+          e.currentTarget.parentElement?.focus();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          anchor.current = { pointer: e.pointerId, cell: start };
+          onSelect(rectangleBetween(start, start));
+        }}
+        onPointerMove={(e) => {
+          if (anchor.current?.pointer !== e.pointerId) return;
+          const end = cell(e);
+          if (end) onSelect?.(rectangleBetween(anchor.current.cell, end));
+        }}
+        onLostPointerCapture={() => {
+          anchor.current = null;
+        }}
         style={{
           backgroundColor: bg,
           color: ['BLACK', 'BLUE', 'GRAY'].includes(background) ? 'white' : 'black',
-          minWidth: size ? `${size[0]}ch` : undefined,
-          minHeight: size ? `${size[1] * 1.35}em` : undefined,
+          minWidth: size ? `calc(${size[0]}ch + 0.5rem)` : undefined,
+          minHeight: size ? `calc(${size[1] * 1.35}em + 0.5rem)` : undefined,
           fontSize:
             fontSize && /^\d+$/.test(fontSize) && +fontSize >= 8 && +fontSize <= 48
               ? `${fontSize}px`
               : undefined,
         }}
       >
+        {rectangular && <span ref={metric} aria-hidden="true" className="io-canvas-metric" />}
+        {rectangular &&
+          size &&
+          Object.values(box).every((n) => Number.isInteger(n) && n > 0) &&
+          box.column + box.width - 1 <= size[0] &&
+          box.row + box.height - 1 <= size[1] && (
+            <span
+              aria-hidden="true"
+              className="io-canvas-box io-canvas-selected"
+              style={{
+                top: `calc(0.25rem + ${(box.row - 1) * 1.35}em)`,
+                left: `calc(0.25rem + ${box.column - 1}ch)`,
+                width: `${box.width}ch`,
+                height: `${box.height * 1.35}em`,
+              }}
+            />
+          )}
         {edges.slice(0, -1).map((start, i) => {
           const css: CSSProperties = {};
           for (const style of formats) {
@@ -416,7 +550,8 @@ function Preview({
             else if (style.type === 'BG') css.backgroundColor = ioColors[style.color];
             else css.color = ioColors[style.color];
           }
-          const selected = selection.some((range) => range.start <= start && range.end > start);
+          const selected =
+            !rectangular && selection.some((range) => range.start <= start && range.end > start);
           return (
             <span key={start} style={css} className={selected ? 'io-canvas-selected' : undefined}>
               {text.slice(start, edges[i + 1])}

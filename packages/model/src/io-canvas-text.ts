@@ -21,6 +21,27 @@ export type TextRange = { start: number; end: number };
 export type TextEdit = TextRange & { text: string };
 export type IOStyle = TextRange & ({ type: 'UL' } | { type: 'BG' | 'FG'; color: IOColor });
 export type SelectionBox = { row: number; column: number; width: number; height: number };
+export type CanvasCell = { row: number; column: number };
+export function rectangleBetween(a: CanvasCell, b: CanvasCell): SelectionBox {
+  return {
+    row: Math.min(a.row, b.row),
+    column: Math.min(a.column, b.column),
+    width: Math.abs(a.column - b.column) + 1,
+    height: Math.abs(a.row - b.row) + 1,
+  };
+}
+export function subtractTextRanges(range: TextRange, masks: TextRange[]): TextRange[] {
+  const pieces: TextRange[] = [];
+  let start = range.start;
+  for (const mask of masks) {
+    if (mask.end <= start) continue;
+    if (mask.start >= range.end) break;
+    if (mask.start > start) pieces.push({ start, end: mask.start });
+    start = Math.min(mask.end, range.end);
+  }
+  if (start < range.end) pieces.push({ start, end: range.end });
+  return pieces;
+}
 export const maxCanvasText = 100_000;
 export const maxCanvasStyles = 2000;
 
