@@ -301,28 +301,37 @@ export class RuntimeSessionCleanup {
     const observe = (response: import('@playwright/test').Response) => {
       const acquisition = requests.get(response.request());
       if (!acquisition) return;
+      // Start reading at the response event: Chromium can drop the body while
+      // the request's full headers are still being resolved. Do not use the
+      // result until those headers establish the exact owner.
+      const headers = response.headers();
+      const body =
+        response.ok() && headers['content-type']?.includes('application/json')
+          ? response.json().then(
+              (value: unknown) => ({ ok: true as const, value }),
+              (error: unknown) => ({ ok: false as const, error }),
+            )
+          : undefined;
       this.track(
         (async () => {
           const { owner, token, completeHeaders } = await acquisition;
-          try {
-            // Content-Type is non-sensitive and already in the response snapshot;
-            // another asynchronous allHeaders call only adds a target-close race.
-            // A failed start can still carry the exact observed Session.
-            const headers = response.headers();
-            owner.sessionId = headers['x-xtea-session-id'] ?? owner.sessionId;
-            if (response.ok() && headers['content-type']?.includes('application/json'))
-              this.remember(owner, await response.json());
-            if (completeHeaders) owner.unresolved.delete(token);
-          } catch (error) {
-            // Chromium may also drop a response body while the context is still
-            // open. Keep this exact owner's token for server recovery/cancel/end.
+          // A failed start can still carry the exact observed Session.
+          owner.sessionId = headers['x-xtea-session-id'] ?? owner.sessionId;
+          const result = await body;
+          if (result?.ok === false) {
+            const { error } = result;
             const lostBody =
               error instanceof Error &&
-              /^response\.(?:json|body): Protocol error \(Network\.getResponseBody\): No data found for resource with given identifier\b/.test(
+              /^(?:response\.(?:json|body): )?Protocol error \(Network\.getResponseBody\): (?:No data found for resource with given identifier|No resource with given identifier found)\b/.test(
                 error.message,
               );
             if (!closedTarget(error) && !lostBody) throw error;
+            // The owner and request are known but the reply is not. Leave its
+            // token unresolved so finish must recover before cancel/discard.
+            return;
           }
+          this.remember(owner, result?.value);
+          if (completeHeaders) owner.unresolved.delete(token);
         })(),
       );
     };

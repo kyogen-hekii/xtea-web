@@ -966,6 +966,7 @@ test('failed body observation and failed test/close still unwatch; retained reco
 for (const scenario of [
   'closed-body',
   'chromium-lost-body',
+  'chromium-cleared-resource',
   'unexpected-headers',
   'changed-cookie',
   'api-cookie-changed',
@@ -973,7 +974,10 @@ for (const scenario of [
   'ambiguous-cookie',
 ] as const)
   test(`lost browser observation is recoverable only with an exact dispatch identity: ${scenario}`, async () => {
-    const recoverBody = scenario === 'closed-body' || scenario === 'chromium-lost-body';
+    const recoverBody =
+      scenario === 'closed-body' ||
+      scenario === 'chromium-lost-body' ||
+      scenario === 'chromium-cleared-resource';
     const origin = 'http://127.0.0.1:43219';
     const base = origin + '/api/projects/' + randomUUID() + '/execute';
     const cookie = randomUUID();
@@ -1025,26 +1029,38 @@ for (const scenario of [
       },
     } as unknown as Request;
     events.emit('request', request);
-    if (recoverBody)
+    if (recoverBody) {
+      let startedReading = false;
       events.emit('response', {
         request: () => request,
         ok: () => true,
         headers: () => ({ 'content-type': 'application/json' }),
         json: async () => {
-          throw Error(
+          startedReading = true;
+          if (scenario === 'closed-body')
+            throw Error('response.body: Target page, context or browser has been closed');
+          const detail =
             scenario === 'chromium-lost-body'
-              ? 'response.json: Protocol error (Network.getResponseBody): No data found for resource with given identifier'
-              : 'response.body: Target page, context or browser has been closed',
+              ? 'No data found for resource with given identifier'
+              : 'No resource with given identifier found';
+          throw Error(
+            'response.json: Protocol error (Network.getResponseBody): ' +
+              detail +
+              '\nResponse body is not available for a response that was navigated away from. Read response.body() before triggering any navigation.',
           );
         },
       });
-    if (recoverBody) await cleanup.drain();
-    else
+      // Start reading as soon as the response is observed, before waiting for
+      // asynchronous request headers. Chromium can discard a document's body.
+      expect(startedReading).toBe(true);
+      await cleanup.drain();
+    } else {
       await expect(cleanup.drain()).rejects.toThrow(
         scenario === 'unexpected-headers'
           ? 'unexpected protocol failure'
           : 'Target page, context or browser has been closed',
       );
+    }
     stop();
     expect(context.clearCookies).toBe(clearCookies);
     const sessionId = randomUUID();
