@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
-import { sqlTokens } from '@xtea/model';
+import { sqlTokensSource, type sqlTokens } from '@xtea/model';
 import { consoleStatement, type ConsoleResult } from './sql-console-statement';
 import { StorageError } from './errors';
 import { sqlitePath, sqlitePathSource } from './sqlite-path';
@@ -178,7 +178,7 @@ function consoleChildProgram(
 
 /** Inspectable closed program boundary, shared by execution and serialization guard. */
 export function consoleProcessSource(): string {
-  return `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); ${sqlitePathSource()} (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokens.toString()},sqlitePath);`;
+  return `const __name=(fn,name)=>Object.defineProperty(fn,'name',{value:name,configurable:true}); ${sqlitePathSource()} (${consoleChildProgram.toString()})(require,${consoleStatement.toString()},${sqlTokensSource()},sqlitePath);`;
 }
 
 export function runConsoleProcess(

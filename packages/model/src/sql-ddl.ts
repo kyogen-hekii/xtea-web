@@ -15,39 +15,50 @@ export class SqlLexicalError extends Error {
     super('SQL: 閉じていない引用符・コメントです。');
   }
 }
-/** Shared scanner, including statement delimiters (never delimiters inside literals/comments). */
-export function scanSqlTokens(sql: string): { text: string; start: number; end: number }[] {
-  if (sql.length > 100_000) throw new Error('SQL: 1〜100000文字で指定してください。');
-  const result: { text: string; start: number; end: number }[] = [];
-  for (let at = 0; at < sql.length;) {
-    const rest = sql.slice(at);
-    const space = /^(?:\s+|--[^\r\n]*|\/\*[\s\S]*?\*\/)/.exec(rest);
-    if (space) {
-      at += space[0].length;
-      continue;
+// Keep the scanner and its wrappers in one serializable lexical scope. The SQL
+// console child uses the same lexer without loading the model module at runtime.
+function createSqlLexer(LexicalError: typeof SqlLexicalError) {
+  /** Shared scanner, including statement delimiters (never delimiters inside literals/comments). */
+  function scanSqlTokens(sql: string): { text: string; start: number; end: number }[] {
+    if (sql.length > 100_000) throw new Error('SQL: 1〜100000文字で指定してください。');
+    const result: { text: string; start: number; end: number }[] = [];
+    for (let at = 0; at < sql.length;) {
+      const rest = sql.slice(at);
+      const space = /^(?:\s+|--[^\r\n]*|\/\*[\s\S]*?\*\/)/.exec(rest);
+      if (space) {
+        at += space[0].length;
+        continue;
+      }
+      const match =
+        /^(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[^\s'"`[])/u.exec(
+          rest,
+        );
+      if (!match || rest.startsWith('/*')) throw new LexicalError(at);
+      result.push({ text: match[0], start: at, end: at + match[0].length });
+      at += match[0].length;
     }
-    const match =
-      /^(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\p{L}_][\p{L}\p{N}_$]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[^\s'"`[])/u.exec(
-        rest,
-      );
-    if (!match || rest.startsWith('/*')) throw new SqlLexicalError(at);
-    result.push({ text: match[0], start: at, end: at + match[0].length });
-    at += match[0].length;
+    return result;
   }
-  return result;
+  /** Source spans for one statement, keeping the existing E18 single-statement boundary. */
+  function sqlTokenSpans(sql: string) {
+    if (!sql.trim()) throw new Error('SQL: 1〜100000文字で指定してください。');
+    const result = scanSqlTokens(sql);
+    if (result.at(-1)?.text === ';') result.pop();
+    if (!result.length || result.some((token) => token.text === ';'))
+      throw new Error('SQL: 一度に1文だけ指定してください。');
+    return result;
+  }
+  /** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
+  function sqlTokens(sql: string): string[] {
+    return sqlTokenSpans(sql).map((token) => token.text);
+  }
+  return { scanSqlTokens, sqlTokenSpans, sqlTokens };
 }
-/** Source spans for one statement, keeping the existing E18 single-statement boundary. */
-export function sqlTokenSpans(sql: string) {
-  if (!sql.trim()) throw new Error('SQL: 1〜100000文字で指定してください。');
-  const result = scanSqlTokens(sql);
-  if (result.at(-1)?.text === ';') result.pop();
-  if (!result.length || result.some((token) => token.text === ';'))
-    throw new Error('SQL: 一度に1文だけ指定してください。');
-  return result;
-}
-/** Parse-only SQL lexical adapter. No connection, evaluation, or schema mutation. */
-export function sqlTokens(sql: string): string[] {
-  return sqlTokenSpans(sql).map((token) => token.text);
+export const { scanSqlTokens, sqlTokenSpans, sqlTokens } = createSqlLexer(SqlLexicalError);
+
+/** Expression for the single-statement tokenizer and all of its lexical dependencies. */
+export function sqlTokensSource(): string {
+  return `(${createSqlLexer.toString()})(${SqlLexicalError.toString()}).sqlTokens`;
 }
 const upper = (value: string | undefined) => value?.toUpperCase();
 const identifier = (value: string | undefined) =>

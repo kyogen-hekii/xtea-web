@@ -16,7 +16,7 @@ import {
   javaDoubleString,
   unpadChar,
   isLongTransfer,
-  sqlTokens,
+  sqlTokensSource,
   sqlConnectionRegister,
 } from '@xtea/model';
 import { sqlitePathSource } from './sqlite-path';
@@ -187,6 +187,7 @@ test('every SQL child and closed console/path boundary has no undeclared module 
     operatorReadSource,
     oneShotOperatorSource,
     consoleProcessSource(),
+    sqlTokensSource(),
     `(${consoleStatement.toString()});`,
     sqlitePathSource(),
   ])
@@ -198,7 +199,6 @@ test('every SQL child and closed console/path boundary has no undeclared module 
     javaDoubleString,
     unpadChar,
     isLongTransfer,
-    sqlTokens,
     sqlConnectionRegister,
   ])
     expect(freeIdentifiers('(' + fn.toString() + ');')).toEqual([]);
