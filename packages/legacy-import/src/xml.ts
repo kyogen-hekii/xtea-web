@@ -1,5 +1,6 @@
 import { SaxesParser } from 'saxes';
 import type { XmlMisc, XmlNode } from '@xtea/model';
+import { decodeUtf32, detectUtf32 } from './utf32';
 
 export class LegacyImportError extends Error {}
 /** Typed quota provenance; import callers still receive the same base error/message. */
@@ -10,8 +11,10 @@ export class LegacyXmlLimitError extends LegacyImportError {
 }
 
 export function decodeXml(bytes: Uint8Array): { text: string; encoding: string } {
+  const utf32 = detectUtf32(bytes);
   let encoding = 'utf-8';
-  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0x3c && bytes[1] === 0))
+  if (utf32) encoding = utf32;
+  else if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0x3c && bytes[1] === 0))
     encoding = 'utf-16le';
   else if ((bytes[0] === 0xfe && bytes[1] === 0xff) || (bytes[0] === 0 && bytes[1] === 0x3c))
     encoding = 'utf-16be';
@@ -40,7 +43,9 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
   }
   let text: string;
   try {
-    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    text = utf32
+      ? decodeUtf32(bytes, utf32)
+      : new TextDecoder(encoding, { fatal: true }).decode(bytes);
   } catch {
     throw new LegacyImportError('文字コードを読み取れません。UTF-8で保存して取り込んでください。');
   }
@@ -48,6 +53,7 @@ export function decodeXml(bytes: Uint8Array): { text: string; encoding: string }
   const utf8Bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   if (
     (utf8Bom && encoding !== 'utf-8') ||
+    (utf32 && label && label !== 'utf-32' && label !== utf32) ||
     (encoding.startsWith('utf-16') && label && label !== 'utf-16' && label !== encoding)
   )
     throw new LegacyImportError('XML宣言と実際の文字コードが一致しません。');

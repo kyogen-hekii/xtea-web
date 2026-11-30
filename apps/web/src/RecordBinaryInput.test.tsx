@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-for (const type of ['BYTEA', 'BINARY', 'BLOB']) {
+for (const type of ['BYTEA', 'BINARY', 'BLOB', 'VARCHAR FOR BIT DATA']) {
   test(`${type} upload, cancelled picker, empty bytes, download and clear use the S03 envelope`, async () => {
     const onChange = vi.fn();
     const create = vi.fn((_blob: Blob) => 'blob:binary');

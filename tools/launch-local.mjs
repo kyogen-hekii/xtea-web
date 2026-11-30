@@ -94,7 +94,7 @@ export function serverEnvironment(data, port) {
   return { ...env, XTEA_DATA_DIR: data, XTEA_PORT: port, XTEA_HOST: '127.0.0.1' };
 }
 
-async function launch(root, args) {
+export async function launch(root, args, candidate) {
   assertNode();
   const [action, dataRoot, port = '4317', ...rest] = args;
   if (!['start', 'owner-setup', 'owner-recover'].includes(action) || !dataRoot || rest.length)
@@ -104,10 +104,14 @@ async function launch(root, args) {
   const [install, data] = separateRoots(root, dataRoot);
   const env = serverEnvironment(data, port);
   await withInstallLock(install, async () => {
-    const release = releaseDirectory(
-      install,
-      readFileSync(join(install, 'active.txt'), 'utf8').trim(),
-    );
+    const active = readFileSync(join(install, 'active.txt'), 'utf8').trim();
+    const release = releaseDirectory(install, candidate ?? active);
+    if (candidate) {
+      if (active === candidate) throw new Error('The rehearsal release is already active.');
+      const marker = lstatSync(join(release, 'LOCAL-INSTALL.json'));
+      if (!marker.isFile() || marker.isSymbolicLink())
+        throw new Error('Not a completed local install.');
+    }
     mkdirSync(data, { recursive: true });
     const params =
       action === 'start' ? [] : ['owner', action === 'owner-setup' ? 'setup' : 'recover'];

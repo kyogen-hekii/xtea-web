@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { digest, json, treeDigest, verifyFiles, walk } from './distribution.mjs';
 import {
   assertNode,
+  launch,
   releaseDirectory,
   selectRelease,
   separateRoots,
@@ -146,7 +147,7 @@ function installPayload(checkout, directory) {
   );
 }
 
-export async function installRelease(root, prepare) {
+export async function installRelease(root, prepare, activate = true) {
   return withInstallLock(root, async () => {
     const releases = join(root, 'releases');
     mkdirSync(releases, { recursive: true });
@@ -158,11 +159,26 @@ export async function installRelease(root, prepare) {
     try {
       await prepare(pending);
       renameSync(pending, join(releases, id));
-      selectRelease(root, id);
+      if (activate) selectRelease(root, id);
       return id;
     } finally {
       rmSync(pending, { recursive: true, force: true });
     }
+  });
+}
+
+export async function promoteRelease(root, candidate, expected) {
+  return withInstallLock(root, () => {
+    if (
+      readFileSync(join(root, 'active.txt'), 'utf8').trim() !== expected ||
+      candidate === expected
+    )
+      throw new Error('Active release has changed. Review the current selection before promoting.');
+    const directory = releaseDirectory(root, candidate);
+    const marker = lstatSync(join(directory, 'LOCAL-INSTALL.json'));
+    if (!marker.isFile() || marker.isSymbolicLink())
+      throw new Error('Not a completed local install.');
+    selectRelease(root, candidate);
   });
 }
 
@@ -173,17 +189,31 @@ async function main([action, installRoot, dataRoot, option, ...rest]) {
   if (
     !installRoot ||
     !dataRoot ||
-    rest.length ||
-    !['install', 'rollback'].includes(action) ||
-    (action === 'install' && option && option !== '--backup-confirmed') ||
-    (action === 'rollback' && !option)
+    !['install', 'rollback', 'stage', 'rehearse', 'promote'].includes(action) ||
+    (action === 'install' && (rest.length || (option && option !== '--backup-confirmed'))) ||
+    (action === 'stage' && (option || rest.length)) ||
+    (action === 'rollback' && (!option || rest.length)) ||
+    (action === 'rehearse' && (!option || rest.length < 2 || rest.length > 3)) ||
+    (action === 'promote' && (!option || rest.length !== 2 || rest[1] !== '--backup-confirmed'))
   )
     throw new Error(
-      'Usage: node tools/install-windows.mjs install <absolute install root> <absolute data root> [--backup-confirmed] | rollback <install root> <data root> <release ID>',
+      'Usage after <action> <absolute install root> <absolute source data root>: install [--backup-confirmed] | stage | rehearse <candidate ID> <alternate absolute data root> <owner-setup|owner-recover|start> [port] | promote <candidate ID> <expected active ID> --backup-confirmed | rollback <release ID>',
     );
-  const [root] = separateRoots(installRoot, dataRoot);
+  const [root, data] = separateRoots(installRoot, dataRoot);
   const checkout = dirname(dirname(fileURLToPath(import.meta.url)));
   separateRoots(root, checkout);
+  if (action === 'rehearse') {
+    const [alternate, lane, port = '4328'] = rest;
+    separateRoots(data, alternate);
+    separateRoots(checkout, alternate);
+    await launch(root, [lane, alternate, port], option);
+    return;
+  }
+  if (action === 'promote') {
+    await promoteRelease(root, option, rest[0]);
+    console.log(`Selected release ${option}. Project data was not modified.`);
+    return;
+  }
   mkdirSync(root, { recursive: true });
   if (action === 'rollback') {
     await withInstallLock(root, () => {
@@ -195,19 +225,31 @@ async function main([action, installRoot, dataRoot, option, ...rest]) {
     });
     return;
   }
-  const id = await installRelease(root, (pending) => {
-    if (existsSync(join(root, 'active.txt')) && option !== '--backup-confirmed')
-      throw new Error(
-        'Back up each project and retain the prior release ID before updating; then pass --backup-confirmed.',
-      );
-    installPayload(checkout, pending);
-    const launcher = join(root, 'launch-local.mjs');
-    if (!existsSync(launcher))
-      writeFileSync(launcher, readFileSync(join(checkout, 'tools/launch-local.mjs')), {
-        flag: 'wx',
-      });
-  });
-  console.log(`Selected release ${id}. Local use only; no project data was modified.`);
+  const id = await installRelease(
+    root,
+    (pending) => {
+      if (action === 'stage' && !existsSync(join(root, 'active.txt')))
+        throw new Error('Install an initial release before staging an update.');
+      if (
+        action === 'install' &&
+        existsSync(join(root, 'active.txt')) &&
+        option !== '--backup-confirmed'
+      )
+        throw new Error(
+          'Back up each project and retain the prior release ID before updating; then pass --backup-confirmed.',
+        );
+      installPayload(checkout, pending);
+      const launcher = join(root, 'launch-local.mjs');
+      if (!existsSync(launcher))
+        writeFileSync(launcher, readFileSync(join(checkout, 'tools/launch-local.mjs')), {
+          flag: 'wx',
+        });
+    },
+    action !== 'stage',
+  );
+  console.log(
+    `${action === 'stage' ? 'Staged candidate' : 'Selected release'} ${id}. Local use only; no project data was modified.`,
+  );
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

@@ -64,6 +64,38 @@ test('imports and exports an edited EUC-JP definition without replacing unencoda
   expect(() => exportLegacyDocument({ ...doc, name: 'New 🌏' }, original)).toThrow('EUC-JP');
 });
 
+test.each([
+  [true, true],
+  [false, false],
+] as const)('preserves edited UTF-32 (little=%s, BOM=%s)', (little, bom) => {
+  const text = `<?xml version="1.0" encoding="UTF-32${bom ? '' : 'BE'}"?><System Name="日本🌏"><Future X="keep"/></System>`;
+  const values = [...(bom ? '\uFEFF' + text : text)];
+  const bytes = Buffer.alloc(values.length * 4);
+  for (const [index, char] of values.entries()) {
+    if (little) bytes.writeUInt32LE(char.codePointAt(0)!, index * 4);
+    else bytes.writeUInt32BE(char.codePointAt(0)!, index * 4);
+  }
+  const read = (input: Uint8Array) => {
+    const { bundle, sources } = importLegacyFiles({
+      name: 'UTF-32 test',
+      files: [{ name: 'test.xeaf', base64: Buffer.from(input).toString('base64') }],
+    });
+    return applicationFromLegacy(bundle, { [sources[0]!.document.id]: sources[0]!.tree })
+      .documents[0]!;
+  };
+  const doc = read(bytes);
+  expect(doc.name).toBe('日本🌏');
+  const output = exportLegacyDocument({ ...doc, name: '編集済み 🌏' }, bytes);
+  expect(Buffer.from(output.subarray(0, 4))).toEqual(bytes.subarray(0, 4));
+  expect(read(output).name).toBe('編集済み 🌏');
+  expect(read(output).sourceTree).toContain('keep');
+  expect(() => read(bytes.subarray(0, -1))).toThrow(LegacyImportError);
+  const broken = Buffer.from(bytes);
+  if (little) broken.writeUInt32LE(0xd800, 8);
+  else broken.writeUInt32BE(0xd800, 8);
+  expect(() => read(broken)).toThrow(LegacyImportError);
+});
+
 test.each(['nodes', 'depth'] as const)(
   'XML %s quota keeps the original bound/base error and exposes typed host provenance',
   (kind) => {

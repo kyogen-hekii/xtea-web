@@ -125,7 +125,7 @@ test('Order By text shares exact ordering with the range preview', async () => {
   });
 });
 
-test('an imported definition uses the same maintenance model and leaves omitted binary data intact', async () => {
+test('an imported definition uses the same maintenance model for binary values, distinct from NULL and empty', async () => {
   const root = mkdtempSync(join(tmpdir(), 'xtea-maint-import-'));
   const store = new ProjectStore(root);
   try {
@@ -152,8 +152,18 @@ test('an imported definition uses the same maintenance model and leaves omitted 
         offset: 0,
       });
       const [row] = view.rows;
-      expect(view.omitted).toContain('PHOTO');
-      expect(row!.values).not.toHaveProperty('PHOTO');
+      expect(view.omitted).not.toContain('PHOTO');
+      expect(row!.values.PHOTO).toBe('//8A');
+      expect(view.fields.find((field) => field.id === 'PHOTO')?.binary).toBe(true);
+      const command = {
+        ...target,
+        operation: 'update' as const,
+        key: row!.key,
+        revision: row!.revision,
+      };
+      expect(() =>
+        store.maintenanceCommand(project, { ...command, values: { PHOTO: 'not Base64' } }),
+      ).toThrow('Base64');
       store.maintenanceCommand(project, {
         ...target,
         operation: 'update',
@@ -165,6 +175,23 @@ test('an imported definition uses the same maintenance model and leaves omitted 
         bytes: 'FFFF00',
         MEMO: '保存',
       });
+      expect(() =>
+        store.maintenanceCommand(project, { ...command, values: { PHOTO: '' } }),
+      ).toThrow('変更');
+      const latest = () =>
+        store.maintenanceBrowse(project, { ...target, order: [], filter: [], offset: 0 }).rows[0]!;
+      store.maintenanceCommand(project, {
+        ...command,
+        revision: latest().revision,
+        values: { PHOTO: '' },
+      });
+      expect(latest().values.PHOTO).toBe('');
+      store.maintenanceCommand(project, {
+        ...command,
+        revision: latest().revision,
+        values: { PHOTO: null },
+      });
+      expect(latest().values.PHOTO).toBeNull();
     } finally {
       db.close();
     }

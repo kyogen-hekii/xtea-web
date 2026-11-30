@@ -45,7 +45,10 @@ test('retains XLSX in the owner namespace and reclaims only aged staging files f
     expect(existsSync(orphan)).toBe(false);
     expect(existsSync(live)).toBe(true);
     expect(existsSync(unrecognized)).toBe(true);
-    expect(operationalSegmentKiB({ ...retention, segmentKiB: 256 }, '22000')).toBe(22);
+    const policy = { ...retention, segmentKiB: 256 };
+    expect(operationalSegmentKiB(policy, '22000') * 1024).toBe(22000);
+    expect(operationalSegmentKiB(policy, '200') * 1024).toBe(8192);
+    expect(operationalSegmentKiB(policy, '0')).toBe(256);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -273,10 +276,26 @@ test('shows configured imported history without modifying control tables, and lo
       },
     ]);
     expect(JSON.stringify(legacy)).not.toContain('/private/');
-    expect(store.managedLegacyOperationalHistory(id, true)).toMatchObject({
-      revision: 1,
-      tables: legacy,
-    });
+    for (let i = 2; i <= 101; i++) {
+      store.maintenanceCommand(id, {
+        document: f.document.id,
+        table: f.table.id,
+        definitionRevision: 1,
+        operation: 'create',
+        values: {
+          ID: String(i),
+          COUNT: '1',
+          NRSESSION: 'archive-' + String(i).padStart(3, '0'),
+          SQPROGRAM: '1',
+          IDPROGRAM: f.root.id,
+        },
+      });
+    }
+    expect(store.legacyOperationalHistory(id)[0]).toMatchObject({ more: true });
+    const second = store.legacyOperationalHistory(id, 100)[0]!;
+    expect(second.rows).toHaveLength(1);
+    expect(store.managedLegacyOperationalHistory(id, true)?.tables[0]?.rows).toHaveLength(101);
+    expect(store.managedLegacyOperationalHistoryPage(id, false, 100)?.tables[0]).toEqual(second);
     expect(store.managedLegacyOperationalHistory(id, true)).toEqual(
       store.managedLegacyOperationalHistory(id),
     );
@@ -290,7 +309,12 @@ test('shows configured imported history without modifying control tables, and lo
     );
     expect(() => store.operationalDefinition(id, 1, 'unknown')).toThrow();
     expect(() => store.managedLegacyOperationalHistory(id, true)).toThrow();
-    expect(new ProjectStore(path).managedLegacyOperationalHistory(id)?.tables).toEqual(legacy);
+    expect(
+      new ProjectStore(path).managedLegacyOperationalHistoryPage(id, false, 100)?.tables[0],
+    ).toEqual(second);
+    expect(store.operationalDefinition(id, 1, f.document.id).tables[0]?.fields).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'NRSESSION' })]),
+    );
   } finally {
     await store.closeExecutions();
     rmSync(path, { recursive: true, force: true });

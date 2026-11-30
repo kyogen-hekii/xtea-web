@@ -295,7 +295,8 @@ function MaintenanceRows({
           : {},
     });
   };
-  const comparable = data?.fields.filter((f) => !['TIMETZ', 'TIMESTAMPTZ'].includes(f.type)) ?? [];
+  const comparable =
+    data?.fields.filter((f) => !f.binary && !['TIMETZ', 'TIMESTAMPTZ'].includes(f.type)) ?? [];
   const previewKeys = plan?.view.entries ?? [];
   return (
     <fieldset>
@@ -428,7 +429,12 @@ function MaintenanceRows({
                 絞り込み結果を{format === 'xlsx' ? 'Excel' : 'TSV'}出力
               </button>
             ))}
-            {data.omitted.length > 0 && <p>非表示（仮想・バイナリ）: {data.omitted.join(', ')}</p>}
+            {data.omitted.length > 0 && <p>非表示（仮想項目）: {data.omitted.join(', ')}</p>}
+            {data.fields.some((f) => f.binary) && (
+              <p>
+                バイナリ項目は格納バイトのBase64で編集します。絞り込み・並べ替え・一覧出力には含まれません。
+              </p>
+            )}
             <ScrollRegion label="保守データ一覧をスクロール">
               <table aria-label="保守データ一覧">
                 <thead>
@@ -487,7 +493,11 @@ function MaintenanceRows({
                       </td>
                       {data.fields.map((f) => (
                         <td key={f.id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                          {show(row.values[f.id] ?? null)}
+                          {f.binary && row.values[f.id] != null
+                            ? row.values[f.id] === ''
+                              ? '空のバイナリ'
+                              : 'バイナリあり'
+                            : show(row.values[f.id] ?? null)}
                         </td>
                       ))}
                     </tr>
@@ -561,6 +571,7 @@ function MaintenanceRows({
                     <textarea
                       aria-label={`入力 ${f.id}`}
                       rows={1}
+                      placeholder={f.binary ? '格納バイトのBase64' : undefined}
                       disabled={locked || value === null || useDefault}
                       value={value ?? ''}
                       onChange={(e) => change(e.target.value)}

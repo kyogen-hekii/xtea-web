@@ -62,14 +62,15 @@ function tableContext(db: DatabaseSync, target: MaintenanceTarget) {
   const columns = db.prepare("SELECT * FROM pragma_table_xinfo(?, 'main') ORDER BY cid").all(name);
   const fields = table.fields.filter((f) => !f.virtual);
   const keys = primaryKey(table);
-  const visible = fields.filter((f) => !sqlTypeBinary(f.type));
+  const visible = fields;
+  const scalar = visible.filter((f) => !sqlTypeBinary(f.type));
   const counterId = table.attributes.UpdateCounter || 'UPDCOUNTER';
   const counter = counterId !== '*NONE' ? columns.find((col) => col.name === counterId) : undefined;
   const physicalKey = columns.filter((col) => col.pk).sort((a, b) => Number(a.pk) - Number(b.pk));
   if (
     !keys.length ||
     JSON.stringify(keys) !== JSON.stringify(physicalKey.map((col) => col.name)) ||
-    keys.some((id) => !visible.some((f) => f.id === id)) ||
+    keys.some((id) => !scalar.some((f) => f.id === id)) ||
     fields.some(
       (f) =>
         applicationTypeProblem(f) ||
@@ -135,7 +136,8 @@ const rawImage = (row: Raw) =>
 
 function comparable(ctx: Context, id: string) {
   const field = ctx.visible.find((f) => f.id === id);
-  if (!field) return invalid('検索・並べ替えに使用できない項目です: ' + id);
+  if (!field || sqlTypeBinary(field.type))
+    return invalid('検索・並べ替えに使用できない項目です: ' + id);
   if (['TIMETZ', 'TIMESTAMPTZ'].includes(field.type))
     invalid('タイムゾーン付き項目の検索・並べ替えには対応していません。');
   return field;
@@ -254,7 +256,8 @@ export function maintenanceExportRows(
 ) {
   const ctx = tableContext(db, input);
   for (const field of fields) {
-    if (!ctx.visible.some((f) => f.id === field)) invalid('出力できない項目です: ' + field);
+    if (!ctx.visible.some((f) => f.id === field && !sqlTypeBinary(f.type)))
+      invalid('出力できない項目です: ' + field);
   }
   const { statement, params } = selectionQuery(ctx, input, fields.map(q).join(', '));
   return statement.iterate(...params, count, 0);
@@ -313,15 +316,14 @@ export function maintenanceBrowse(db: DatabaseSync, input: MaintenanceBrowse) {
           type,
           nullable,
           scale,
+          binary: sqlTypeBinary(type),
           key: ctx.keys.includes(id),
           editable: ctx.editable.some((f) => f.id === id),
           hasDefault:
             !ctx.keys.includes(id) &&
             ctx.columns.some((c) => c.name === id && c.dflt_value !== null),
         })),
-        omitted: ctx.table.fields
-          .filter((f) => f.virtual || sqlTypeBinary(f.type))
-          .map((f) => f.id),
+        omitted: ctx.table.fields.filter((f) => f.virtual).map((f) => f.id),
         rows: rows.slice(0, pageSize).map((row) => row.offer),
         more: rows.length > pageSize,
         pageSize,

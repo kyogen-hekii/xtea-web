@@ -5,6 +5,7 @@ import { errorMessage } from './api';
 import { LiveStatus, Notice, ScrollRegion } from './components';
 import { downloadRuntimeFile } from './runtime-download';
 type LegacyHistory = {
+  offset: number;
   tables: {
     role: string;
     table: string;
@@ -33,12 +34,21 @@ export function ProjectOperations({ id }: { id: string }) {
   const path = '/api/projects/' + encodeURIComponent(id) + '/operation-history';
   const [history, setHistory] = useState<OperationalHistory>();
   const [legacy, setLegacy] = useState<LegacyHistory>();
+  const [legacyMode, setLegacyMode] = useState<'live' | 'managed'>('live');
+  const [archiveTable, setArchiveTable] = useState('');
   const [archive, setArchive] = useState<{
     revision: number;
     name: string;
-    function?: { id: string; name: string; type: string; table: string };
+    functions: { id: string; name: string; type: string; table: string }[];
+    tables: {
+      id: string;
+      name: string;
+      fields: { id: string; name: string; type: string; virtual: boolean }[];
+    }[];
+    functionId: string;
   }>();
   const [focus, setFocus] = useState<string>();
+  const [destination, setDestination] = useState<{ run: string; output: string; path: string }>();
   const filteredButton = useRef<HTMLButtonElement>(null);
   const latestButton = useRef<HTMLButtonElement>(null);
   const olderButton = useRef<HTMLButtonElement>(null);
@@ -70,8 +80,13 @@ export function ProjectOperations({ id }: { id: string }) {
       setArchive({
         revision: data.revision,
         name: data.name,
-        function: data.functions.find((fn: { id: string }) => fn.id === functionId),
+        functions: data.functions,
+        tables: data.tables,
+        functionId,
       });
+      setArchiveTable(
+        data.functions.find((fn: { id: string }) => fn.id === functionId)?.table ?? '',
+      );
       setAnnouncement(`${data.name} — 定義版 ${data.revision} を読み込みました。`);
     } catch (error) {
       setError(errorMessage(error));
@@ -79,18 +94,22 @@ export function ProjectOperations({ id }: { id: string }) {
       setBusy(false);
     }
   }
-  async function loadLegacy(mode: 'live' | 'migrate' | 'managed' = 'live') {
+  async function loadLegacy(mode: 'live' | 'migrate' | 'managed' = 'live', offset = 0) {
     if (busy) return;
     setBusy(true);
     setError('');
     setAnnouncement('');
     try {
-      const response = await trackedFetch(path + '/legacy' + (mode === 'live' ? '' : '/managed'), {
-        method: mode === 'migrate' ? 'POST' : 'GET',
-      });
+      const response = await trackedFetch(
+        path + '/legacy' + (mode === 'live' ? '' : '/managed') + `?offset=${offset}`,
+        {
+          method: mode === 'migrate' ? 'POST' : 'GET',
+        },
+      );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? '旧制御表を読み取れませんでした。');
       setLegacy(data ?? undefined);
+      setLegacyMode(mode === 'live' ? 'live' : 'managed');
       setAnnouncement(
         data
           ? `${mode === 'live' ? '旧制御表の履歴' : `移行済み履歴（定義版 ${data.revision}）`}: ${data.tables.length} 表を表示しています。`
@@ -153,6 +172,31 @@ export function ProjectOperations({ id }: { id: string }) {
       setBusy(false);
     }
   }
+  async function saveOutput() {
+    if (!destination || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await trackedFetch(
+        `${path}/downloads/${encodeURIComponent(destination.run)}/${encodeURIComponent(destination.output)}/archive`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ destination: destination.path }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? '出力を保存できませんでした。');
+      setDestination(undefined);
+      setAnnouncement(`プロジェクト内に保存しました: ${result.path}`);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const archiveFunction = archive?.functions.find((fn) => fn.id === archive.functionId);
+  const archiveFields = archive?.tables.find((table) => table.id === archiveTable)?.fields;
   return (
     <section className="project-operations" aria-label="実行履歴と保持設定">
       <h2>実行履歴と保持設定</h2>
@@ -163,11 +207,53 @@ export function ProjectOperations({ id }: { id: string }) {
           <h3>
             {archive.name} — 定義版 {archive.revision}
           </h3>
-          {archive.function && (
+          {archiveFunction && (
             <p>
-              {archive.function.name} ({archive.function.id}, {archive.function.type}) —{' '}
-              {archive.function.table}
+              {archiveFunction.name} ({archiveFunction.id}, {archiveFunction.type}) —{' '}
+              {archiveFunction.table}
             </p>
+          )}
+          <label>
+            履歴版の機能{' '}
+            <select
+              value={archiveFunction?.id ?? ''}
+              onChange={(event) => {
+                const functionId = event.target.value;
+                setArchive({ ...archive, functionId });
+                setArchiveTable(archive.functions.find((fn) => fn.id === functionId)?.table ?? '');
+              }}
+            >
+              <option value="">選択してください</option>
+              {archive.functions.map((fn) => (
+                <option key={fn.id} value={fn.id}>
+                  {fn.name} ({fn.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            履歴版のテーブル{' '}
+            <select
+              value={archiveFields ? archiveTable : ''}
+              onChange={(event) => setArchiveTable(event.target.value)}
+            >
+              <option value="">選択してください</option>
+              {archive.tables.map((table) => (
+                <option key={table.id} value={table.id}>
+                  {table.name} ({table.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          {archiveFields && (
+            <ul aria-label="履歴版の項目">
+              {archiveFields.map((field) => (
+                <li key={field.id}>
+                  {field.name} ({field.id}) — {field.type}
+                  {field.virtual ? ' · 仮想' : ''}
+                </li>
+              ))}
+            </ul>
           )}
           <button type="button" className="button secondary" onClick={() => setArchive(undefined)}>
             定義の確認を閉じる
@@ -206,10 +292,55 @@ export function ProjectOperations({ id }: { id: string }) {
                     }}
                   >
                     {file.name}
+                  </button>{' '}
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={busy}
+                    aria-label={`${file.name} をプロジェクトに保存`}
+                    onClick={() => {
+                      setDestination({
+                        run: file.run,
+                        output: file.output,
+                        path: `outputs/${file.name}`,
+                      });
+                    }}
+                  >
+                    プロジェクトに保存
                   </button>
                 </li>
               ))}
             </ul>
+          )}
+          {destination && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveOutput();
+              }}
+            >
+              <label>
+                出力先の相対パス{' '}
+                <input
+                  required
+                  maxLength={1024}
+                  disabled={busy}
+                  value={destination.path}
+                  onChange={(event) => setDestination({ ...destination, path: event.target.value })}
+                />
+              </label>
+              <button className="button secondary" disabled={busy}>
+                出力の保存を確定
+              </button>{' '}
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => setDestination(undefined)}
+              >
+                出力の保存を取消
+              </button>
+            </form>
           )}
           {focus && (
             <button
@@ -353,6 +484,27 @@ export function ProjectOperations({ id }: { id: string }) {
         移行済み履歴を表示
       </button>
       {legacy && !legacy.tables.length && <p>適用済み定義に旧制御表の設定はありません。</p>}
+      {legacy && (legacy.offset > 0 || legacy.tables.some((table) => table.more)) && (
+        <div aria-label="旧履歴ページ">
+          <span>{legacy.offset + 1} 件目から</span>{' '}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || legacy.offset === 0}
+            onClick={() => void loadLegacy(legacyMode, Math.max(0, legacy.offset - 100))}
+          >
+            旧履歴の前の100件
+          </button>{' '}
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || !legacy.tables.some((table) => table.more)}
+            onClick={() => void loadLegacy(legacyMode, legacy.offset + 100)}
+          >
+            旧履歴の次の100件
+          </button>
+        </div>
+      )}
       {legacy?.tables.map(({ role, table, columns, rows, more }) => (
         <details key={role}>
           <summary>
@@ -380,7 +532,7 @@ export function ProjectOperations({ id }: { id: string }) {
               </tbody>
             </table>
           </ScrollRegion>
-          {more && <p>最新の100件のみ表示しています。</p>}
+          {more && <p>この表には次のページがあります。</p>}
         </details>
       ))}
       {policy && (

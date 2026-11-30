@@ -4,7 +4,12 @@ import { StorageError } from './errors';
 
 /** Control-table roles come from System metadata. Expose a read-only projection of
  * native rows; native log text and external file references never cross this seam. */
-export function legacySessionHistory(db: DatabaseSync, exact = false) {
+export const legacyHistoryPageSize = 100;
+export const legacyHistoryMigrationLimit = 2000;
+export function legacySessionHistory(db: DatabaseSync, exact = false, offset = 0) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000)
+    throw new StorageError('旧履歴のページ位置が不正です。', 422);
+  const limit = exact ? legacyHistoryMigrationLimit : legacyHistoryPageSize;
   const active = activeApplication(db);
   const layouts = [
     ['SessionTable', ['NRSESSION'], ['IDUSER', 'DTSTART', 'DTEND', 'KBSESSIONSTATUS']],
@@ -38,15 +43,18 @@ export function legacySessionHistory(db: DatabaseSync, exact = false) {
       exact &&
       db
         .prepare(
-          `SELECT 1 FROM ${q(name)} WHERE ${columns.map((field) => `length(CAST(${q(field)} AS TEXT)) > 256`).join(' OR ')} LIMIT 1`,
+          `SELECT 1 FROM ${q(name)} WHERE ${columns.map((field) => `(length(CAST(${q(field)} AS TEXT)) > 256 OR instr(CAST(${q(field)} AS TEXT), char(0)) > 0 OR typeof(${q(field)}) = 'blob')`).join(' OR ')} LIMIT 1`,
         )
         .get()
     )
-      throw new StorageError(`${role}: 256文字を超える履歴項目は移行できません。`, 422);
+      throw new StorageError(
+        `${role}: 256文字を超えるか、文字列に変換できない履歴項目は移行できません。`,
+        422,
+      );
     const statement = db.prepare(
-      `SELECT ${columns.map((field) => `substr(CAST(${q(field)} AS TEXT), 1, 256) AS ${q(field)}`).join(', ')} FROM ${q(name)} ORDER BY ${required.map((field) => `${q(name)}.${q(field)} DESC`).join(', ')} LIMIT 101`,
+      `SELECT ${columns.map((field) => `substr(CAST(${q(field)} AS TEXT), 1, 256) AS ${q(field)}`).join(', ')} FROM ${q(name)} ORDER BY ${columns.map((field) => `${q(name)}.${q(field)} DESC`).join(', ')} LIMIT ? OFFSET ?`,
     );
-    const rows = statement.all() as Record<string, string | null>[];
-    return [{ role, table: id, columns, rows: rows.slice(0, 100), more: rows.length > 100 }];
+    const rows = statement.all(limit + 1, offset) as Record<string, string | null>[];
+    return [{ role, table: id, columns, rows: rows.slice(0, limit), more: rows.length > limit }];
   });
 }

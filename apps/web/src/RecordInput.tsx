@@ -100,16 +100,25 @@ export function RecordInput({
     );
   if (input.kind === 'base64')
     return (
-      <input
-        {...props}
-        type="text"
-        autoCapitalize="none"
-        autoComplete="off"
-        spellCheck={false}
-        placeholder={props.placeholder ?? 'Base64'}
-        value={value ?? ''}
-        onChange={(event) => onChange(empty(event.target.value))}
-      />
+      <>
+        <input
+          {...props}
+          type="text"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={props.placeholder ?? 'Base64'}
+          value={value ?? ''}
+          onChange={(event) => onChange(empty(event.target.value))}
+        />
+        <RecordBinaryInput
+          type={field.type}
+          value={value}
+          props={{ ...props, 'aria-label': `${props['aria-label'] ?? field.name}（バイト）` }}
+          binaryReads={binaryReads}
+          onChange={(next) => onChange(next)}
+        />
+      </>
     );
   if (input.kind === 'ymonth')
     return (

@@ -7068,6 +7068,11 @@
       "originals": ["XeadModeler/LICENSE", "XeadEditor/LICENSE", "XeadDriver/LICENSE"],
       "change": "Project-authored XF310 candidate XML attribute adapter. It preserves native metadata and writes explicit Web exchange extensions; no verbatim Java or inferred native exchange."
     },
+    "packages/legacy-import/src/utf32.ts": {
+      "classification": "project-authored",
+      "originals": ["modeler/help/XeadFileFormat.pdf", "driver/help/XeafFileFormat.pdf"],
+      "change": "I01 project-authored UTF-32 scalar, byte order and BOM adapter for the XML document transport."
+    },
     "packages/legacy-import/src/xml.ts": {
       "classification": "ported",
       "originals": [
@@ -8756,6 +8761,11 @@
         "XeadDriver/LICENSE"
       ],
       "change": "Project TypeScript/React implementation of original compatibility semantics, not verbatim Java. Conservative repository-level origin mapping; all 82 audited source pins and distinct notices retained in originals.json. Platform glue/build metadata included conservatively; not a claim that every file is legally derivative."
+    },
+    "packages/storage/src/legacy-data-bindings.ts": {
+      "classification": "project-authored",
+      "originals": ["driver/help/Table.HTML"],
+      "change": "I03 project-authored transfer alias validation; not a native exporter or provider mapping implementation."
     },
     "packages/storage/src/legacy-data-values.ts": {
       "classification": "project-authored",

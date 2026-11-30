@@ -14,8 +14,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { componentInventory, componentNotices } from '../../../tools/distribution-components.mjs';
-import { installRelease } from '../../../tools/install-windows.mjs';
-import { separateRoots, serverEnvironment, withInstallLock } from '../../../tools/launch-local.mjs';
+import { installRelease, promoteRelease } from '../../../tools/install-windows.mjs';
+import {
+  launch,
+  separateRoots,
+  serverEnvironment,
+  withInstallLock,
+} from '../../../tools/launch-local.mjs';
 
 test('local update lock and failed preparation leave the prior release and separate data intact', async () => {
   const home = mkdtempSync(join(tmpdir(), 'xtea install 日本 '));
@@ -109,6 +114,49 @@ test('installed launcher uses the active release from another cwd and selects th
     expect(existsSync(join(install, 'operation.lock'))).toBe(false);
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('a staged release rehearses on isolated data without replacing the active pointer; promotion is compare-and-swap', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'xtea candidate 日本 '));
+  const oldExit = process.exitCode;
+  try {
+    const install = join(root, 'installed');
+    const data = join(root, 'main');
+    const alternate = join(root, 'recovered');
+    mkdirSync(install);
+    mkdirSync(data);
+    const previous = await installRelease(install, () => {});
+    const active = () => readFileSync(join(install, 'active.txt'), 'utf8').trim();
+    writeFileSync(join(data, 'original.txt'), 'unchanged');
+    const candidate = await installRelease(
+      install,
+      (pending) => {
+        mkdirSync(join(pending, 'server'));
+        writeFileSync(join(pending, 'LOCAL-INSTALL.json'), '{}');
+        writeFileSync(
+          join(pending, 'server', 'index.mjs'),
+          `import {writeFileSync} from 'node:fs';
+        import {join} from 'node:path';
+        writeFileSync(join(process.env.XTEA_DATA_DIR, 'rehearsed.txt'), process.env.XTEA_PORT);`,
+        );
+      },
+      false,
+    );
+    expect(active()).toBe(previous);
+    await launch(install, ['start', alternate, '4328'], candidate);
+    expect(readFileSync(join(alternate, 'rehearsed.txt'), 'utf8')).toBe('4328');
+    expect(active()).toBe(previous);
+    await expect(promoteRelease(install, candidate, candidate)).rejects.toThrow('changed');
+    expect(active()).toBe(previous);
+    await promoteRelease(install, candidate, previous);
+    expect(active()).toBe(candidate);
+    expect(readFileSync(join(data, 'original.txt'), 'utf8')).toBe('unchanged');
+    expect(existsSync(join(data, 'rehearsed.txt'))).toBe(false);
+    expect(existsSync(join(install, 'operation.lock'))).toBe(false);
+  } finally {
+    process.exitCode = oldExit;
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

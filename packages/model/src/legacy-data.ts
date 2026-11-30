@@ -96,6 +96,22 @@ export const legacyDataExportSchema = z
       })
       .strict(),
     tables: z.array(dataTableSchema).min(1).max(2000),
+    // Explicit physical -> logical identifier map. Missing entries are identity.
+    bindings: z
+      .array(
+        z
+          .object({
+            physicalTable: identifier,
+            table: identifier,
+            columns: z
+              .array(z.object({ physical: identifier, field: identifier }).strict())
+              .max(100)
+              .optional(),
+          })
+          .strict(),
+      )
+      .max(2000)
+      .optional(),
     assets: z.array(assetSchema).max(100).optional(),
   })
   .strict();
@@ -122,6 +138,7 @@ export type LegacyDataReport = {
   verified: true;
   tables: DataTableReport[];
   referenceComparison?: 'typed-v1';
+  bindings?: LegacyDataExport['bindings'];
   references: { name: string; missing: number }[];
   unverifiedReferences?: string[];
   assets?: { path: string; size: number; sha256: string }[];

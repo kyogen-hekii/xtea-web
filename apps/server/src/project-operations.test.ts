@@ -139,10 +139,28 @@ test('owner can recover a settled PDF from a fresh login after reopening the sto
     ).toThrow();
     const pdf = await fresh.request(download);
     expect(pdf.status).toBe(200);
-    expect((await pdf.text()).slice(0, 5)).toBe('%PDF-');
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    const archive = (destination: string) => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ destination }),
+    });
+    expect(
+      (await fresh.rawRequest(download + '/archive', archive('reports/result.pdf'))).status,
+    ).toBe(401);
+    expect((await fresh.request(download + '/archive', archive('../result.pdf'))).status).toBe(422);
+    expect((await fresh.request(download + '/archive', archive('reports/result.pdf'))).status).toBe(
+      201,
+    );
+    expect((await fresh.request(download + '/archive', archive('reports/result.pdf'))).status).toBe(
+      409,
+    );
     const clock = vi.spyOn(Date, 'now').mockReturnValue(log.downloads[0].expiresAt + 1);
     try {
       expect((await fresh.request(download)).status).toBe(404);
+      const asset = await fresh.request(`${path}/assets/download?path=reports%2Fresult.pdf`);
+      expect(Buffer.from(await asset.arrayBuffer())).toEqual(bytes);
     } finally {
       clock.mockRestore();
     }

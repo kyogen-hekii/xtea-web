@@ -72,7 +72,16 @@ test('restores progress and lets the owner inspect the settled log and change re
   await expect(frame.getByText('状態: 置換後', { exact: true })).toBeVisible();
   await expect(frame.getByText('置換前')).toHaveCount(0);
   await frame.getByRole('button', { name: 'この実行の定義版を確認' }).click();
-  await expect(panel.getByRole('region', { name: '履歴の定義' })).toContainText('定義版 1');
+  const archive = panel.getByRole('region', { name: '履歴の定義' });
+  await expect(archive).toContainText('定義版 1');
+  await expect(archive.getByLabel('履歴版の機能')).toBeVisible();
+  const archiveTable = archive.getByLabel('履歴版のテーブル');
+  const tableId = await archiveTable
+    .locator('option:not([value=""])')
+    .first()
+    .getAttribute('value');
+  await archiveTable.selectOption(tableId!);
+  await expect(archive.getByRole('list', { name: '履歴版の項目' })).toContainText('(ID)');
   await panel.getByRole('button', { name: '移行済み履歴を表示' }).click();
   await expect(panel.getByText('移行済み履歴はありません。')).toBeVisible();
   await panel.getByRole('button', { name: '旧制御表の履歴を表示', exact: true }).click();
@@ -115,4 +124,11 @@ test('owner can download a settled PDF from operational history', async ({ page 
     .getByRole('button', { name: /^report-.*\.pdf$/ })
     .click();
   expect((await download).suggestedFilename()).toMatch(/^report-.*\.pdf$/);
+  await panel.getByRole('button', { name: /^report-.*\.pdf をプロジェクトに保存$/ }).click();
+  await panel.getByLabel('出力先の相対パス').fill('exports/kept.pdf');
+  await panel.getByRole('button', { name: '出力の保存を確定' }).click();
+  await expect(panel.getByRole('status')).toContainText('exports/kept.pdf');
+  const asset = await page.request.get(`${base}/assets/download?path=exports%2Fkept.pdf`);
+  expect(asset.ok()).toBe(true);
+  expect((await asset.body()).subarray(0, 5).toString()).toBe('%PDF-');
 });

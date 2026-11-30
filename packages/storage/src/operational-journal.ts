@@ -35,11 +35,12 @@ export function retainedOutputMime(name: string) {
     : 'application/pdf';
 }
 
-/** Desktop LoggingSize is approximated by a portable byte bound, not an external path. */
+/** Portable segment ceiling: keep a header/line safety floor, but do not round
+ * a supported positive byte threshold up to the next whole KiB. No native path. */
 export function operationalSegmentKiB(policy: OperationalPolicy, native?: string) {
   const threshold = Number(native);
   return native && /^\d+$/.test(native.trim()) && Number.isSafeInteger(threshold) && threshold > 0
-    ? Math.min(policy.segmentKiB, Math.max(8, Math.ceil(threshold / 1024)))
+    ? Math.min(policy.segmentKiB, Math.max(8, threshold / 1024))
     : policy.segmentKiB;
 }
 

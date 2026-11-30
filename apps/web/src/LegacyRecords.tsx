@@ -274,6 +274,21 @@ export function LegacyRecords({ id, document }: { id: string; document: LegacyDo
               <p>この定義に対応する参照関係の検査はありません。</p>
             )}
             <p>取り込み日時：{new Date(report.importedAt).toLocaleString('ja-JP')}</p>
+            {!!report.bindings?.length && (
+              <ul aria-label="転送元の物理名と定義ID">
+                {report.bindings.map(({ physicalTable, table, columns }) => (
+                  <li key={physicalTable}>
+                    <code>{physicalTable}</code> → <code>{table}</code>
+                    {columns?.map(({ physical, field }) => (
+                      <span key={physical}>
+                        {' '}
+                        · {physical} → {field}
+                      </span>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
             {!!report.assets?.length && (
               <ul aria-label="移行した添付ファイル">
                 {report.assets.map(({ path, size, sha256 }) => (

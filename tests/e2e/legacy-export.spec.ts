@@ -2,8 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from './support/owner-test';
 import { reloadSettled, settled } from './support/settle';
 
-for (const kind of ['design', 'runtime'] as const) {
-  test(`${kind}: saves edited native values, downloads the edited format and leaves original bytes immutable`, async ({
+for (const [kind, utf32] of [
+  ['design', false],
+  ['runtime', false],
+  ['runtime', true],
+] as const) {
+  test(`${kind}${utf32 ? ' UTF-32' : ''}: saves edited native values, downloads the edited format and leaves original bytes immutable`, async ({
     page,
   }) => {
     const extension = kind === 'design' ? 'xead' : 'xeaf';
@@ -17,10 +21,19 @@ for (const kind of ['design', 'runtime'] as const) {
       '<?extension keep?>\n' +
       system.replace('<Unknown/>', '<Unknown><![CDATA[<x>&y]]></Unknown>') +
       '\n<!--outside-->';
+    const originalBytes = utf32
+      ? Buffer.concat(
+          [...('\uFEFF' + xml)].map((c) => {
+            const word = Buffer.alloc(4);
+            word.writeUInt32LE(c.codePointAt(0)!);
+            return word;
+          }),
+        )
+      : Buffer.from(xml);
     const created = await page.request.post('/api/imports', {
       data: {
         name: 'Edited export',
-        files: [{ name: `original.${extension}`, base64: Buffer.from(xml).toString('base64') }],
+        files: [{ name: `original.${extension}`, base64: originalBytes.toString('base64') }],
       },
     });
     expect(created.ok()).toBe(true);
@@ -53,12 +66,18 @@ for (const kind of ['design', 'runtime'] as const) {
     const file = await downloaded;
     expect(file.suggestedFilename()).toBe(`edited.${extension}`);
     const bytes = await readFile((await file.path())!);
-    expect(bytes.toString('utf8')).toContain('Name="Edited 日本語"');
-    expect(bytes.toString('utf8')).toContain('Extra="keep"');
-    expect(bytes.toString('utf8')).toContain('<?extension keep?>');
-    expect(bytes.toString('utf8')).toContain('<Unknown><![CDATA[<x>&y]]></Unknown>');
-    expect(bytes.toString('utf8')).toContain('<!--outside-->');
-    expect(bytes.toString('utf8')).toContain('<Future Flag="root"');
+    if (utf32) expect(bytes.subarray(0, 4)).toEqual(originalBytes.subarray(0, 4));
+    const decoded = utf32
+      ? Array.from({ length: bytes.length / 4 }, (_, i) =>
+          String.fromCodePoint(bytes.readUInt32LE(i * 4)),
+        ).join('')
+      : bytes.toString('utf8');
+    expect(decoded).toContain('Name="Edited 日本語"');
+    expect(decoded).toContain('Extra="keep"');
+    expect(decoded).toContain('<?extension keep?>');
+    expect(decoded).toContain('<Unknown><![CDATA[<x>&y]]></Unknown>');
+    expect(decoded).toContain('<!--outside-->');
+    expect(decoded).toContain('<Future Flag="root"');
     const roundResponse = await page.request.post('/api/imports', {
       data: {
         name: 'Export round trip',
@@ -80,7 +99,7 @@ for (const kind of ['design', 'runtime'] as const) {
     const original = await page.request.get(
       `/api/projects/${project.id}/legacy/${current.definition.documents[0].id}/original`,
     );
-    expect(await original.text()).toBe(xml);
+    expect(await original.body()).toEqual(originalBytes);
     const jsonDownload = page.waitForEvent('download');
     await page.getByRole('button', { name: '定義をエクスポート', exact: true }).click();
     expect((await jsonDownload).suggestedFilename()).toBe('xtea-definition.json');

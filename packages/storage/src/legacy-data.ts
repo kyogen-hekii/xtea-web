@@ -15,6 +15,7 @@ import {
   type DataTableReport,
 } from '@xtea/model';
 import { StorageError } from './errors';
+import { legacyBoundTables } from './legacy-data-bindings';
 import { transaction } from './sqlite';
 import { assetInventoryOf, readAssets, replaceAssets, validateAsset } from './project-assets';
 import {
@@ -331,7 +332,8 @@ export function importData(
       '対応するデータ形式ではありません。X-TEAデータの取り出しツールで作成したJSONを選んでください。',
     );
   const data = parsedData.data;
-  const extraColumns = checkTables(data.tables, bundle, data.source.definitionSha256);
+  const boundTables = legacyBoundTables(data);
+  const extraColumns = checkTables(boundTables, bundle, data.source.definitionSha256);
   const fileSha256 = hash(bytes);
   return transaction(db, () => {
     const previous = dataReport(db);
@@ -343,7 +345,7 @@ export function importData(
       );
     }
     const tables: DataTableReport[] = [];
-    for (const [index, table] of data.tables.entries()) {
+    for (const [index, table] of boundTables.entries()) {
       db.exec(
         `CREATE TABLE ${physical(table.name)} (${table.columns.map((column) => identifier(column.name) + ' ' + sqliteType(column) + (!column.nullable || table.primaryKey.includes(column.name) ? ' NOT NULL' : '')).join(', ')}, PRIMARY KEY (${table.primaryKey.map(identifier).join(', ')})) STRICT`,
       );
@@ -414,10 +416,11 @@ export function importData(
       source: data.source,
       verified: true,
       tables,
+      ...(data.bindings?.length ? { bindings: data.bindings } : {}),
       ...(comparison === 'typed-v1' ? { referenceComparison: comparison } : {}),
       ...checkReferences(
         db,
-        data.tables,
+        boundTables,
         bundle,
         data.source.definitionSha256,
         comparison === 'typed-v1',

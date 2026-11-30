@@ -28,7 +28,11 @@ import { serviceFunction } from './xf000-service';
 export { serviceFunction } from './xf000-service';
 import { resolveOutputAssetFromAssets } from './runtime-output-assets';
 import type { WorkspaceMergeConflict } from './application-workspace-port';
-import { legacySessionHistory } from './legacy-session-history';
+import {
+  legacyHistoryMigrationLimit,
+  legacyHistoryPageSize,
+  legacySessionHistory,
+} from './legacy-session-history';
 export { ApplicationSessionWorkspaces } from './application-session-workspaces';
 type LogoutSessionOutcome = Readonly<{
   project: string;
@@ -129,6 +133,7 @@ import {
   editorSystemOf,
   contentPath,
   assetIdentity,
+  assetPath,
   assetReference,
   resolveAsset,
   assetDiagnostics,
@@ -1214,6 +1219,39 @@ export class ProjectStore {
     return this.journal(id).downloads(user, target, true);
   }
 
+  archiveExecutionOutput(
+    id: string,
+    owner: string,
+    run: string,
+    output: string,
+    destination: string,
+  ) {
+    const result = this.retainedDownload(id, owner, run, output);
+    const suffix = result.name.toLowerCase().endsWith('.xlsx') ? '.xlsx' : '.pdf';
+    if (assetPath(destination) !== destination || !destination.toLowerCase().endsWith(suffix))
+      throw new StorageError(
+        `出力先にはプロジェクト内の相対パス（${suffix}）を指定してください。`,
+        422,
+      );
+    return this.withApplication(id, (db) => {
+      const current = readAssets(db);
+      const saved = writeAsset(
+        db,
+        current.revision,
+        {
+          path: destination,
+          name: destination.split('/').at(-1)!,
+          kind: 'attachment',
+          mime: result.mime,
+          metadata: {},
+          base64: result.bytes.toString('base64'),
+        },
+        true,
+      );
+      return { path: destination, revision: saved.revision };
+    });
+  }
+
   retainExecutionOutput(
     id: string,
     run: string,
@@ -1238,8 +1276,24 @@ export class ProjectStore {
     return this.journal(id).configure(policy);
   }
 
-  legacyOperationalHistory(id: string) {
-    return this.withApplication(id, (db) => legacySessionHistory(db), false, false);
+  legacyOperationalHistory(id: string, offset = 0) {
+    return this.withApplication(id, (db) => legacySessionHistory(db, false, offset), false, false);
+  }
+
+  managedLegacyOperationalHistoryPage(id: string, migrate: boolean, offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000)
+      throw new StorageError('旧履歴のページ位置が不正です。', 422);
+    const snapshot = this.managedLegacyOperationalHistory(id, migrate);
+    if (!snapshot) return null;
+    const end = offset + legacyHistoryPageSize;
+    return {
+      ...snapshot,
+      tables: snapshot.tables.map((table) => ({
+        ...table,
+        rows: table.rows.slice(offset, end),
+        more: table.rows.length > end,
+      })),
+    };
   }
 
   managedLegacyOperationalHistory(id: string, migrate = false) {
@@ -1254,7 +1308,7 @@ export class ProjectStore {
         const tables = legacySessionHistory(db, true);
         if (!tables.length || tables.some((table) => table.more))
           throw new StorageError(
-            '旧制御表の履歴を移行できません（対象なし、または各表100件を超えています）。',
+            `旧制御表の履歴を移行できません（対象なし、または各表${legacyHistoryMigrationLimit}件を超えています）。`,
             422,
           );
         return journal.saveLegacySnapshot({
@@ -1301,6 +1355,11 @@ export class ProjectStore {
             name,
             type,
             table,
+          })),
+          tables: document.tables.map(({ id, name, fields }) => ({
+            id,
+            name,
+            fields: fields.map(({ id, name, type, virtual }) => ({ id, name, type, virtual })),
           })),
         };
       },
@@ -4106,7 +4165,9 @@ export class ProjectStore {
         !['XF100', 'XF110'].includes(fn.type) ||
         Number(fn.attributes.InitialReadCount ?? 0) !== 0
       )
-        return applicationList(requestDb, functionId, query);
+        return this.runDirectActivity(id, session, functionId, 'direct', () =>
+          applicationList(requestDb, functionId, query),
+        );
       const identity = this.authenticatedContext(id, owner);
       const key = JSON.stringify([
         id,
@@ -5207,7 +5268,13 @@ export class ProjectStore {
       // A suspended editor must not mutate the published session before its save.
       bindSession(db, structuredClone(sessionBaseline), active.document, preparation);
       this.bindStandaloneHostFeedback(db, id, owner);
-      const frame = new AggregateFrame(db, functionId, key);
+      const frame = this.runDirectActivity(
+        id,
+        sessionBaseline,
+        functionId,
+        'direct',
+        () => new AggregateFrame(db, functionId, key),
+      );
       this.aggregateFrames.set(frameKey, {
         project: id,
         client: owner,

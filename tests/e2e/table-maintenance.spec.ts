@@ -1,7 +1,7 @@
 import { expect, test } from './support/owner-test';
 import { maintenanceFixture } from '../fixtures/table-maintenance';
 import { importedApplyXml } from '../fixtures/application-apply';
-import type { ApplicationDefinition } from '@xtea/model';
+import { newField, type ApplicationDefinition } from '@xtea/model';
 import { pressKey } from './support/settle';
 
 const price = '12345678901234567890.0001';
@@ -11,6 +11,12 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await page.setViewportSize({ width: 390, height: 820 });
   const f = maintenanceFixture('Browser');
   f.table.fields.find((field) => field.id === 'MEMO')!.attributes.Default = "'初期値'";
+  f.table.fields.push({
+    ...newField('BINARY_NOTE', 'Binary note'),
+    type: 'BLOB',
+    size: 0,
+    nullable: true,
+  });
   const created = await page.request.post('/api/projects', {
     data: { name: 'Editor maintenance rows' },
   });
@@ -49,11 +55,15 @@ test('E19 commits and cancels typed maintenance drafts, refuses a stale row, and
   await panel.getByLabel('PRICE をNULLにする').uncheck();
   await panel.getByLabel('入力 PRICE', { exact: true }).fill(price);
   await panel.getByLabel('MEMO をDEFAULTにする').check();
+  await panel.getByLabel('BINARY_NOTE をNULLにする').uncheck();
+  await panel.getByLabel('入力 BINARY_NOTE', { exact: true }).fill('AP8=');
   expect((await browse()).rows).toHaveLength(0);
   await panel.getByRole('button', { name: '保守をコミット', exact: true }).click();
   await expect(panel.getByRole('status')).toHaveText('1 件を確定しました。');
   const rows = panel.getByRole('table', { name: '保守データ一覧', exact: true });
   await expect(rows).toContainText(price);
+  await expect(rows).toContainText('バイナリあり');
+  expect((await browse()).rows[0].values.BINARY_NOTE).toBe('AP8=');
   await expect(rows).toContainText('初期値');
   await expect(rows).toContainText('9007199254740993');
   await expect(panel.getByRole('button', { name: '保守データを一覧', exact: true })).toBeFocused();

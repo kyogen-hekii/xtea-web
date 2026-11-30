@@ -139,7 +139,7 @@ test('Imported table and field physical names save and reload with logical keys,
   const doc = definition.documents[0]!;
   const [entry, target] = doc.tables;
   const priorSize = target!.fields[0]!.size;
-  const declaration = `CHARACTER VARYING(${priorSize})`;
+  const declaration = `CHAR VARYING(${priorSize})`;
   target!.fields[0]!.type = declaration;
   target!.fields[0]!.attributes.Type = declaration;
   target!.fields[0]!.attributes.PhysicalID = 'old_field';

@@ -38,7 +38,10 @@ export function sqliteFieldTypeAlias(raw: string): string | undefined {
     case 'CHARACTER':
       return 'CHAR';
     case 'CHARACTER VARYING':
+    case 'CHAR VARYING':
       return 'VARCHAR';
+    case 'BINARY VARYING':
+      return 'VARBINARY';
     case 'FLOAT4':
       return 'REAL';
     case 'FLOAT8':
@@ -54,15 +57,32 @@ export function sqliteFieldTypeAlias(raw: string): string | undefined {
 export function sqliteFieldTypeConversion(field: Pick<ModelField, 'type' | 'size' | 'scale'>) {
   const alias = sqliteFieldTypeAlias(field.type);
   if (alias) return { type: alias };
-  const declaration = /^([A-Z]+(?: [A-Z]+)*)\s*\(\s*(\d{1,7})(?:\s*,\s*(\d{1,3}))?\s*\)$/.exec(
-    field.type.trim().toUpperCase().replace(/\s+/g, ' '),
-  );
+  const raw = field.type.trim().toUpperCase().replace(/\s+/g, ' ');
+  const declaration =
+    /^([A-Z]+(?: [A-Z]+)*)\s*\(\s*(\d{1,7})(?:\s*,\s*(\d{1,3}))?\s*\)( FOR BIT DATA)?$/.exec(raw);
   if (!declaration) return;
-  const type = sqliteFieldTypeAlias(declaration[1]!) ?? declaration[1]!;
+  const source = declaration[1]!;
+  let type = sqliteFieldTypeAlias(source) ?? source;
+  if (declaration[4]) {
+    if (!['CHAR', 'VARCHAR'].includes(type) || declaration[3] !== undefined) return;
+    type += declaration[4];
+  } else if (source === 'NUMBER') {
+    // Only the explicit bounded, nonnegative-scale Oracle decimal shape.
+    if (declaration[3] === undefined || Number(declaration[2]) > 38) return;
+    type = 'DECIMAL';
+  }
   const decimal = type === 'DECIMAL' || type === 'NUMERIC';
   if (
     !decimal &&
-    (!['CHAR', 'VARCHAR', 'BINARY', 'VARBINARY'].includes(type) || declaration[3] !== undefined)
+    (![
+      'CHAR',
+      'VARCHAR',
+      'BINARY',
+      'VARBINARY',
+      'CHAR FOR BIT DATA',
+      'VARCHAR FOR BIT DATA',
+    ].includes(type) ||
+      declaration[3] !== undefined)
   )
     return;
   const size = Number(declaration[2]);

@@ -54,13 +54,30 @@ test('explicit JDBC-style lengths and precision preserve dimensions and reject c
   expect(
     sqliteFieldTypeConversion({ type: 'CHARACTER VARYING (100)', size: 100, scale: 0 }),
   ).toEqual({ type: 'VARCHAR', size: 100, scale: 0 });
+  expect(sqliteFieldTypeConversion({ type: 'NUMBER(10,2)', size: 0, scale: 0 })).toEqual({
+    type: 'DECIMAL',
+    size: 10,
+    scale: 2,
+  });
+  expect(
+    sqliteFieldTypeConversion({ type: 'character varying(64) for bit data', size: 64, scale: 0 }),
+  ).toEqual({ type: 'VARCHAR FOR BIT DATA', size: 64, scale: 0 });
+  expect(sqliteFieldTypeConversion({ type: 'BINARY VARYING(20)', size: 0, scale: 0 })).toEqual({
+    type: 'VARBINARY',
+    size: 20,
+    scale: 0,
+  });
   for (const [type, size, scale] of [
     ['DECIMAL(24,4)', 20, 4],
     ['DECIMAL(24,4)', 24, 3],
     ['DECIMAL(5,9)', 0, 0],
     ['VARCHAR(10,2)', 0, 0],
     ['VARCHAR2(100 BYTE)', 0, 0],
-    ['NUMBER(10,2)', 0, 0],
+    ['NUMBER(10)', 0, 0],
+    ['NUMBER(10,-2)', 0, 0],
+    ['NUMBER(39,2)', 0, 0],
+    ['DECIMAL(10,2) FOR BIT DATA', 0, 0],
+    ['CHAR(12) FOR BIT DATA', 10, 0],
   ] as const)
     expect(sqliteFieldTypeConversion({ type, size, scale }), type).toBeUndefined();
 });

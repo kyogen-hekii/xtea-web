@@ -24,6 +24,7 @@ import {
   serializeNativeTree,
 } from './native-export';
 import { decodeXml, parseXml } from './xml';
+import { encodeUtf32 } from './utf32';
 import { prepareNativeReaderTree } from './native-reader-export';
 
 const make = (id: string, name: string): XmlNode => ({
@@ -635,6 +636,11 @@ function encodeDocument(input: ModelDocument, original?: Uint8Array): Uint8Array
     return encodeWindows932(xml.replace('encoding="UTF-8"', 'encoding="Shift_JIS"'));
   if (encoding === 'euc-jp')
     return encodeJapanese(xml.replace('encoding="UTF-8"', 'encoding="EUC-JP"'), encoding);
+  if (encoding === 'utf-32be' || encoding === 'utf-32le') {
+    const bom = original[0] === 0xff || original[2] === 0xfe;
+    const label = bom ? 'UTF-32' : encoding.toUpperCase();
+    return encodeUtf32(xml.replace('encoding="UTF-8"', `encoding="${label}"`), encoding, bom);
+  }
   if (encoding.startsWith('utf-16')) {
     xml = xml.replace('encoding="UTF-8"', 'encoding="UTF-16"');
     const buffer = Buffer.from(xml, 'utf16le');

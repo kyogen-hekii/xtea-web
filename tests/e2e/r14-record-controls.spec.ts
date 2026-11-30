@@ -31,7 +31,7 @@ import {
   recordReportControlsFixture,
   recordReportControlSeeds,
 } from '../fixtures/r14-record-report';
-import { pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
+import { chooseFiles, pressKey, reloadSettled, settled, startAndSettle } from './support/settle';
 
 test('XF200 list choices cannot clear a hidden dependent key on a disabled tab', async ({
   page,
@@ -759,6 +759,12 @@ test('FOR BIT DATA Base64 inputs remain editable and use shared validation befor
     await expect(dialog.getByLabel(field.id, { exact: true })).toHaveValue(field.invalid);
     await dialog.getByLabel(field.id, { exact: true }).fill(field.value);
   }
+  await chooseFiles(dialog.getByLabel('FIXED_BIN（バイト）を選択', { exact: true }), {
+    name: 'raw.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from([0, 255]),
+  });
+  await expect(dialog.getByLabel('FIXED_BIN', { exact: true })).toHaveValue('AP8=');
   await dialog.getByRole('tab', { name: '日付と数値', exact: true }).click();
   await reloadSettled(page);
   for (const field of fields)

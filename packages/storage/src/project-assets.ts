@@ -220,11 +220,17 @@ export function replaceAssets(
   db.prepare('UPDATE xtea_asset_state SET revision=revision+1 WHERE id=1').run();
   return assetInventory(db);
 }
-export function writeAsset(db: DatabaseSync, expected: number, asset: ProjectAsset) {
+export function writeAsset(
+  db: DatabaseSync,
+  expected: number,
+  asset: ProjectAsset,
+  createOnly = false,
+) {
   migrateAssets(db);
   return transaction(db, () => {
     const current = readAssets(db);
     const existing = current.assets.find((item) => item.path === asset.path);
+    if (existing && createOnly) throw new StorageError('出力先のファイルが既にあります。', 409);
     validateAsset(asset, !!existing);
     if (asset.name.length > 255 && asset.name !== existing?.name)
       throw new StorageError('新しいファイル名は255文字以内です', 422);

@@ -1,6 +1,9 @@
 import { Hono } from 'hono';
+import { z } from 'zod';
 import { checkOperationalPolicy, type ProjectStore } from '@xtea/storage';
 import { requireCurrentOwner, type AuthEnvironment, type OwnerSessions } from './auth';
+
+const archiveOutput = z.object({ destination: z.string().min(1).max(1024) }).strict();
 
 export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessions) {
   return new Hono<AuthEnvironment>()
@@ -29,19 +32,41 @@ export function projectOperationRoutes(store: ProjectStore, sessions: OwnerSessi
       c.header('Cache-Control', 'no-store');
       return c.body(new Uint8Array(result.bytes));
     })
+    .post('/api/projects/:id/operation-history/downloads/:run/:output/archive', async (c) => {
+      requireCurrentOwner(c, sessions);
+      const input = archiveOutput.safeParse(await c.req.json().catch(() => undefined));
+      const owner = requireCurrentOwner(c, sessions);
+      if (!input.success) return c.json({ error: '出力先を確認してください。' }, 422);
+      c.header('Cache-Control', 'no-store');
+      return c.json(
+        store.archiveExecutionOutput(
+          c.req.param('id'),
+          sessions.resolveSessionKey(owner)!.id,
+          c.req.param('run'),
+          c.req.param('output'),
+          input.data.destination,
+        ),
+        201,
+      );
+    })
     .get('/api/projects/:id/operation-history/legacy', (c) => {
       requireCurrentOwner(c, sessions);
-      return c.json({ tables: store.legacyOperationalHistory(c.req.param('id')) });
+      const offset = Number(c.req.query('offset') ?? 0);
+      c.header('Cache-Control', 'no-store');
+      return c.json({ offset, tables: store.legacyOperationalHistory(c.req.param('id'), offset) });
     })
     .get('/api/projects/:id/operation-history/legacy/managed', (c) => {
       requireCurrentOwner(c, sessions);
       c.header('Cache-Control', 'no-store');
-      return c.json(store.managedLegacyOperationalHistory(c.req.param('id')) ?? null);
+      const offset = Number(c.req.query('offset') ?? 0);
+      const page = store.managedLegacyOperationalHistoryPage(c.req.param('id'), false, offset);
+      return c.json(page && { ...page, offset });
     })
     .post('/api/projects/:id/operation-history/legacy/managed', (c) => {
       requireCurrentOwner(c, sessions);
       c.header('Cache-Control', 'no-store');
-      return c.json(store.managedLegacyOperationalHistory(c.req.param('id'), true));
+      const page = store.managedLegacyOperationalHistoryPage(c.req.param('id'), true, 0);
+      return c.json(page && { ...page, offset: 0 });
     })
     .get('/api/projects/:id/operation-history/definition/:revision', (c) => {
       requireCurrentOwner(c, sessions);

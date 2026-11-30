@@ -26,6 +26,39 @@ test('preserves padded CHAR, leading zeros, NULL, empty string, dates and counte
   expect(reopened.legacyDataOriginal(id).toString()).toBe(JSON.stringify(data));
   expect(reopened.legacyDataReport(id)).toEqual(result.report);
 });
+test('normalizes explicit physical table and composite key column names without rewriting the transfer', () => {
+  const { store, id, data } = setup();
+  const table = data.tables[1]!;
+  table.name = 'HISTORICAL_ROWS';
+  table.columns[0]!.name = 'OLD_CODE';
+  table.columns[1]!.name = 'OLD_START';
+  table.primaryKey = ['OLD_CODE', 'OLD_START'];
+  data.bindings = [
+    {
+      physicalTable: table.name,
+      table: 'AT011',
+      columns: [
+        { physical: 'OLD_CODE', field: 'CDBUMON' },
+        { physical: 'OLD_START', field: 'CDBUMON' },
+      ],
+    },
+  ];
+  expect(() => store.importLegacyData(id, encodeData(data))).toThrow();
+  expect(store.legacyDataReport(id)).toBeNull();
+  data.bindings[0]!.columns![1]!.field = 'DTHAKKOUNENGETSU';
+  const report = store.importLegacyData(id, encodeData(data)).report;
+  expect(report.tables[1]).toMatchObject({
+    name: 'AT011',
+    primaryKey: ['CDBUMON', 'DTHAKKOUNENGETSU'],
+  });
+  expect(report.references).toHaveLength(5);
+  expect(report.references.every(({ missing }) => missing === 0)).toBe(true);
+  const reopened = new ProjectStore(store.root);
+  expect(reopened.legacyDataPage(id, 'AT011').rows).toEqual(table.rows);
+  expect(reopened.legacyDataOriginal(id).toString()).toBe(JSON.stringify(data));
+  expect(reopened.importLegacyData(id, encodeData(data)).unchanged).toBe(true);
+});
+
 test('stores 64-bit integers and decimal scale without JavaScript number conversion, and binary exactly', () => {
   const { store, id, data } = setup();
   data.tables[2]!.columns.push(
