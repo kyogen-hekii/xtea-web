@@ -15,7 +15,46 @@ import { RuntimeSessions } from './runtime-auth';
 
 const rmSync = runtimeRootRemover();
 const origin = 'http://localhost';
-const recordCancelPath = '/api/projects/:id/execute/:functionId/record/cancel';
+const directFunctionBase = '/api/projects/:id/execute/:functionId';
+const recordCancelPath = `${directFunctionBase}/record/cancel`;
+
+function directFunctionRoutes(app: ReturnType<typeof createApp>, switched: boolean) {
+  const routes = app.routes.filter(
+    (route) => route.method !== 'ALL' && route.path.includes('/:functionId/'),
+  );
+  const direct = new Map(routes.map((route) => [`${route.method} ${route.path}`, route]));
+  const expected = [
+    ['POST', 'start'],
+    ['GET', 'picker'],
+    ['GET', 'records'],
+    ['POST', 'records'],
+    ['PUT', 'records'],
+    ['DELETE', 'records'],
+    ['GET', 'field-options'],
+    ['POST', 'record'],
+    ['POST', 'details/:detailId'],
+    ['GET', 'references/:referenceId'],
+    ['POST', 'aggregate'],
+    ['PUT', 'aggregate'],
+    ['POST', 'aggregate/row'],
+    ['POST', 'aggregate/add'],
+    ['POST', 'aggregate/check'],
+    ...(switched
+      ? [
+          ['POST', 'aggregate/check/approval'],
+          ['POST', 'aggregate/close'],
+          ['POST', 'aggregate/delete'],
+          ['POST', 'aggregate/open'],
+          ['POST', 'record/cancel'],
+        ]
+      : []),
+  ];
+  expect([...direct.keys()].sort()).toEqual(
+    expected.map(([method, suffix]) => `${method} ${directFunctionBase}/${suffix}`).sort(),
+  );
+  return [...direct.values()];
+}
+
 function scratch() {
   mkdirSync(resolve('.scratch'), { recursive: true });
   return mkdtempSync(join(resolve('.scratch'), 's12-cp2b-auth-'));
@@ -343,16 +382,7 @@ test('missing lifetime and ungranted runtime functions deny every direct route b
     const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
     const lifetime = (await response.json()).runtimeLifetime as string;
     const before = readFileSync(join(root, project, 'data.sqlite3'));
-    const routes = app.routes.filter(
-      (route) => route.method !== 'ALL' && route.path.includes('/:functionId/'),
-    );
-    const direct = [
-      ...new Map(routes.map((route) => [`${route.method} ${route.path}`, route])).values(),
-    ];
-    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 19 : 15);
-    expect(
-      direct.filter(({ path }) => path === recordCancelPath).map(({ method }) => method),
-    ).toEqual(store.sessionWorkspaceRootsEnabled ? ['POST'] : []);
+    const direct = directFunctionRoutes(app, store.sessionWorkspaceRootsEnabled);
     const cancel = vi.spyOn(store, 'cancelWorkspaceDirectRecord');
     for (const route of direct) {
       const path = route.path
@@ -423,18 +453,12 @@ test('every registered direct function route reaches the one authorizer before p
     await setupOwner(root, 'owner', 'owner secret');
     const app = createApp(store, [origin]);
     const { cookie } = await loginOwner(app, 'owner', 'owner secret');
-    const routes = app.routes.filter(
-      (route) => route.method !== 'ALL' && route.path.includes('/:functionId/'),
-    );
-    const direct = [
-      ...new Map(routes.map((route) => [`${route.method} ${route.path}`, route])).values(),
-    ];
+    const direct = directFunctionRoutes(app, store.sessionWorkspaceRootsEnabled);
     const guarded = new Set(
       app.routes
         .filter((route) => route.method === 'ALL' && route.path.includes('/:functionId/'))
         .map((route) => route.path),
     );
-    expect(direct).toHaveLength(store.sessionWorkspaceRootsEnabled ? 19 : 15);
     expect(new Set(direct.map((route) => route.path))).toEqual(guarded);
     for (const route of direct) {
       const path = route.path
